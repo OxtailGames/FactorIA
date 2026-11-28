@@ -78,6 +78,56 @@ built into `factoria`, and on Windows the C++ runtime is too, so a fresh PC need
    package the same way. No engine source is involved; see [EXPORTING.md](exporting/EXPORTING_MOBILE.md#mobile-exports-prebuilt-or-source)
    and [MOBILE.md](MOBILE.md). Build from source if you want to change the engine itself.
 
+#### Check your download
+
+Every release lists the SHA-256 of each of its files in `SHA256SUMS` and carries a signature of that list,
+`SHA256SUMS.sig`, made with the FactorIA release key. Download both next to your package (the same
+[Releases page](https://github.com/OxtailGames/FactorIA/releases); `releases/latest/download/SHA256SUMS` and
+`releases/latest/download/SHA256SUMS.sig` are the newest). The editor's update and `factoria setup players` check a
+download against the signed list too, since the release that added these files; this is how to do it by hand.
+
+1. The package against the list (run it in the folder with the downloads; `--ignore-missing` skips the files you did not
+   download):
+   - macOS or Linux: `shasum -a 256 -c SHA256SUMS --ignore-missing` (or `sha256sum -c SHA256SUMS --ignore-missing`)
+   - Windows (PowerShell): `(Get-FileHash FactorIA-windows-x64.zip -Algorithm SHA256).Hash.ToLower()` and compare it with
+     the line of `FactorIA-windows-x64.zip` in `SHA256SUMS`.
+2. The list against the key. The release key (Ed25519, name `release-1`, key id `f2c47a90b888d83f`) is:
+
+   ```
+   d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e
+   ```
+
+   - With `factoria` already installed (an older release you trust):
+     `factoria call crypto.verify_file '{"file":"SHA256SUMS","publicKey":"d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e"}'`
+     prints `"ok": true` and the key id. An error means the list or the signature is not the one the key made: do not
+     install from that download. (PowerShell 5.1 drops the quotes inside `'{...}'`: put the JSON in a file and pass
+     `@args.json`.)
+   - For a first download, with OpenSSL 3 or newer (macOS's own `/usr/bin/openssl` is LibreSSL 3.3 and cannot read Ed25519
+     keys: `brew install openssl`, then run `$(brew --prefix openssl)/bin/openssl`). Save this as `release.pem`:
+
+     ```
+     -----BEGIN PUBLIC KEY-----
+     MCowBQYDK2VwAyEA1EO1/XwomeUVJvzE2LxDdBhtFReoL+7NBKH+cz0P4G4=
+     -----END PUBLIC KEY-----
+     ```
+
+     (an Ed25519 public key in this format is the 12 bytes `302a300506032b6570032100` followed by the 32 bytes of the key
+     above, in base64). The signature file is 78 bytes, a 14-byte header (`FASG`, version, algorithm, key id) and the 64-byte
+     signature, which OpenSSL takes alone:
+
+     ```
+     tail -c 64 SHA256SUMS.sig > sig.bin
+     openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in SHA256SUMS -sigfile sig.bin
+     ```
+
+     It prints `Signature Verified Successfully` for a good list and `Signature Verification Failure` otherwise.
+3. Where the package came from: `gh attestation verify FactorIA-linux-x64.tar.gz --repo OxtailGames/FactorIA` (GitHub's CLI)
+   checks the signed statement GitHub keeps of every release file, that this repository's release workflow built it.
+
+The releases before the one that added these files have no `SHA256SUMS`. A second key, `release-2` (key id
+`cd4dd5207c33b706`), is kept offline for the day the current one has to be replaced: this FactorIA already carries its public key, and a
+release signed with it is announced here.
+
 #### Updates
 
 When the editor opens, it asks GitHub whether a newer release is out. If one is, a window shows the release notes of
