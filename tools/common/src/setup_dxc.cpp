@@ -51,10 +51,7 @@ namespace fa::setup_detail {
 
 namespace {
 
-std::string dxc_url(const DxcBuild& b) {
-    return std::string("https://github.com/microsoft/DirectXShaderCompiler/releases/download/") + kSetupDxcRelease +
-           "/" + b.asset;
-}
+const SetupPin* dxc_pin(const DxcBuild& b) { return find_setup_pin("dxc", b.host, b.arch); }
 
 std::string dxc_archive_name(const DxcBuild& b) {
     const std::string asset = b.asset;
@@ -152,10 +149,16 @@ SetupResult dxc_install_build(const SetupContext& ctx, const SetupInstallOptions
     const stdfs::path file = in.staging() / dxc_archive_name(*build);
     std::uint64_t bytes = 0;
     const std::string what = std::string("DXC ") + kSetupDxcVersion;
-    if (auto f = download_file(ctx, url.empty() ? dxc_url(*build) : url, file, what, std::uint64_t(build->sizeMb) << 20,
-                               &bytes))
+    const SetupPin* pin = dxc_pin(*build);
+    if (url.empty() && !pin)
+        return in.fail("unsupported", make_error("DXC has no pinned download for " + std::string(build->host) + "-" +
+                                                     build->arch + ".",
+                                                 "This is a bug in FactorIA's pin table; please report it."));
+    if (auto f =
+            download_file(ctx, url.empty() ? pin->url : url, file, what, std::uint64_t(build->sizeMb) << 20, &bytes))
         return in.fail(*f);
     if (auto f = verify_checksum(file, "sha256", build->sha256, what)) return in.fail(*f);
+    if (pin) in.record_pin(*pin, true);
     const stdfs::path unpacked = in.make_staging_subdir("unpacked");
     if (auto f = extract_archive(ctx, file, unpacked)) return in.fail(*f);
     const stdfs::path ready = in.make_staging_subdir("ready");

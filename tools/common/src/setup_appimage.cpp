@@ -24,16 +24,17 @@ struct Download {
     std::string url;
     const char* sha256;
     int sizeMb;
+    const SetupPin* pin;
 };
 
 std::vector<Download> downloads() {
     const std::string tool = kSetupAppimagetoolVersion, runtime = kSetupAppImageRuntimeVersion;
-    return {{"appimagetool", "appimagetool", "appimagetool-" + tool + "-x86_64.AppImage",
-             "https://github.com/AppImage/appimagetool/releases/download/" + tool + "/appimagetool-x86_64.AppImage",
-             kSetupAppimagetoolSha256, 15},
-            {"runtime", "AppImage runtime", "runtime-" + runtime + "-x86_64",
-             "https://github.com/AppImage/type2-runtime/releases/download/" + runtime + "/runtime-x86_64",
-             kSetupAppImageRuntimeSha256, 1}};
+    const SetupPin* toolPin = find_setup_pin("appimagetool", "linux", "x64");
+    const SetupPin* runtimePin = find_setup_pin("appimage-runtime", "linux", "x64");
+    return {{"appimagetool", "appimagetool", "appimagetool-" + tool + "-x86_64.AppImage", toolPin->url,
+             toolPin->sha256.c_str(), 15, toolPin},
+            {"runtime", "AppImage runtime", "runtime-" + runtime + "-x86_64", runtimePin->url,
+             runtimePin->sha256.c_str(), 1, runtimePin}};
 }
 
 stdfs::path tools_dir(const SetupContext& ctx) { return fs::path_from_utf8(ctx.home_dir()) / "tools" / "appimage"; }
@@ -115,6 +116,7 @@ SetupResult appimage_install(const SetupContext& ctx, const SetupInstallOptions&
                 0, &bytes))
             return in.fail(*f);
         if (auto f = verify_checksum(file, "sha256", d.sha256, d.file)) return in.fail(*f);
+        in.record_pin(*d.pin, true);
         stdfs::create_directories(dir, ec);
         if (ec)
             return in.fail("failed", make_error("Cannot create " + dir.string() + ": " + ec.message(),

@@ -44,6 +44,11 @@ Json paths_json(const std::vector<std::pair<std::string, std::string>>& paths) {
 
 // ---- JSON -------------------------------------------------------------------------------------------------------------
 
+Json SetupOrigin::to_json() const {
+    return Json::object(
+        {{"pin", pin}, {"version", version}, {"urlHost", urlHost}, {"source", source}, {"hashChecked", hashChecked}});
+}
+
 Json SetupComponent::to_json() const {
     Json j = Json::object();
     j["id"] = id;
@@ -58,6 +63,9 @@ Json SetupComponent::to_json() const {
         lic.push_back(Json::object({{"id", l.id}, {"title", l.title}, {"text", l.text}}));
     j["licenses"] = lic;
     j["canInstall"] = canInstall;
+    Json org = Json::array();
+    for (const SetupOrigin& o : origin) org.push_back(o.to_json());
+    j["origin"] = org;
     return j;
 }
 
@@ -139,6 +147,8 @@ SetupStatus setup_status(const SetupContext& ctx, const std::string& component, 
         else
             st.components.push_back(setup_detail::ffmpeg_status(ctx));
     }
+    for (SetupComponent& c : st.components)
+        if (c.state == "installed") c.origin = setup_detail::component_origin(ctx, c.id);
     return st;
 }
 
@@ -204,7 +214,12 @@ void register_setup_commands(CommandRegistry& registry) {
                        "Intel XeSS, AMD FidelityFX) a Windows game ships with.";
         info.description =
             "Returns {home, host, components[]}; each component is {id, title, state, details, paths, "
-            "problems[], installSizeMb, licenses[], canInstall}. Example: "
+            "problems[], installSizeMb, licenses[], canInstall, origin[]}; an installed component's origin[] says "
+            "where "
+            "its files came from: {pin (the id in the download table of docs/exporting/EXPORTING_SETUP.md), version, "
+            "urlHost, source (pinned | vendor checksum | per-file pins), hashChecked (yes: the install checked the "
+            "SHA-256 or the vendor's checksum; unknown: nothing was recorded, so it was installed by an older factoria "
+            "or by hand)}. Example: "
             "{\"component\":\"android\"}." FA_COMMAND_DETAILS
             "Components: `android` (JDK + Android SDK for APK/AAB exports), `players` (the factoria_player "
             "of the other desktop OSes and the prebuilt Android/iOS libraries, from the GitHub release of "
