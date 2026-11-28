@@ -12,6 +12,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/perf.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/agent_cost.h"
 #include "fa/tooling/self_update.h"
@@ -37,6 +38,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
+    register_project_trust_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
     register_ci_workflow_commands(registry, projectDir);
@@ -179,6 +181,8 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
             if (a.contains("example")) return create_example_for_command(a, dir);
             auto r = create_project(dir, a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
+            // A project the user made is their own; an AI's or an MCP client's is not (fa/tooling/project_trust.h).
+            trust_project_created_by_command(fs::path_from_utf8(r->dir));
             return r->to_json();
         });
     }

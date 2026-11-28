@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -35,6 +36,9 @@ Command make_ai_command();
 Command make_feedback_command();
 Command make_docs_command();
 Command make_hooks_command();
+Command make_trust_command();
+// Tests only: what `factoria trust` takes for "stdin is a terminal" (an empty function = ask the operating system).
+void set_trust_terminal_probe_for_test(std::function<bool()> probe);
 
 // ---- output ----
 void print_json(std::ostream& out, const Json& j);  // pretty, newline-terminated
@@ -69,6 +73,10 @@ std::string resolve_input_path(const std::string& path, const std::string& proje
 // containing the cwd. Throws CliError when none (or when `required` and it is not a project).
 std::string resolve_project_dir(const Context& ctx, std::size_t posIndex, bool required = true);
 // Same as above but returns "" instead of throwing when nothing is found and no path was given.
+// The project folder at or above `startDir` (or the current directory), in the command line's narrow path encoding;
+// "" = none. find_project_root itself works in UTF-8.
+std::string find_project_root_narrow(const std::string& startDir);
+std::string current_project_root_narrow();
 std::string find_project_dir_or_empty(const Context& ctx, std::size_t posIndex);
 // Feedback file path of a project (honours factoria.json "feedbackFile").
 std::string feedback_path(const std::string& projectDir);

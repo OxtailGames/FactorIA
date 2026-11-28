@@ -9,6 +9,7 @@
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/project_trust.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -28,11 +29,11 @@ static void scan_projects(std::vector<std::string>& out) {
             for (auto& d : stdfs::directory_iterator(sub, ec)) {
                 if (++n > 200) break;
                 if (d.is_directory(ec) && stdfs::exists(d.path() / kProjectFileName, ec))
-                    out.push_back(d.path().string());
+                    out.push_back(fs::path_to_utf8(d.path()));
             }
         }
     } else {
-        out.push_back(root.string());
+        out.push_back(fs::path_to_utf8(root));
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -42,17 +43,17 @@ static void scan_projects(std::vector<std::string>& out) {
 // "" or what went wrong.
 static std::string delete_project_folder(const std::string& dir) {
     std::error_code ec;
-    if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec))
+    if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
         return "'" + dir + "' is not a FactorIA project (no " + std::string(kProjectFileName) +
                "); nothing was deleted.";
-    if (fs::remove_tree(dir, ec) == static_cast<std::uintmax_t>(-1) || ec) {
+    if (fs::remove_tree(fs::path_from_utf8(dir), ec) == static_cast<std::uintmax_t>(-1) || ec) {
         // Read-only files (a .git folder's objects) stop remove_all on Windows: make them writable and try again.
         std::error_code ec2;
         for (auto it = stdfs::recursive_directory_iterator(dir, ec2);
              !ec2 && it != stdfs::recursive_directory_iterator(); it.increment(ec2))
             stdfs::permissions(it->path(), stdfs::perms::owner_write, stdfs::perm_options::add, ec2);
         ec.clear();
-        fs::remove_tree(dir, ec);
+        fs::remove_tree(fs::path_from_utf8(dir), ec);
     }
     if (ec)
         return "Could not delete everything in '" + dir + "': " + ec.message() +
@@ -281,9 +282,9 @@ void Editor::draw_project_dialog() {
         // New projects go to Documents by default, not to the working directory (factoria's own folder when the
         // editor was started from Explorer).
         if (std::string h = home_dir(); dlgNewParent_.empty()) {
-            stdfs::path docs = stdfs::path(h) / "Documents";
-            dlgNewParent_ =
-                !h.empty() && stdfs::is_directory(docs, ec) ? docs.string() : stdfs::current_path(ec).string();
+            stdfs::path docs = fs::path_from_utf8(h) / "Documents";
+            dlgNewParent_ = !h.empty() && stdfs::is_directory(docs, ec) ? fs::path_to_utf8(docs)
+                                                                        : fs::path_to_utf8(stdfs::current_path(ec));
         }
         if (dlgOpenPath_.empty() && !recentProjects_.empty()) dlgOpenPath_ = recentProjects_.front();
     }
@@ -326,11 +327,11 @@ void Editor::draw_project_dialog() {
         if (ImGui::Button("Open", ImVec2(80, 0)) || openNow) {
             std::string dir = dlgOpenPath_;
             std::error_code ec;
-            if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec)) {
+            if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec)) {
                 std::string root = find_project_root(dir);
                 if (!root.empty()) dir = root;
             }
-            if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec))
+            if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
                 dlgError_ = "No " + std::string(kProjectFileName) + " in '" + dir +
                             "'. Pick the project's root folder, or create a new project below.";
             else {
@@ -341,8 +342,9 @@ void Editor::draw_project_dialog() {
         ImGui::SameLine();
         {
             std::error_code ec;
-            const bool isOpen = engine_ && stdfs::equivalent(dlgOpenPath_, projectDir_, ec);
-            ImGui::BeginDisabled(isOpen || !stdfs::exists(stdfs::path(dlgOpenPath_) / kProjectFileName, ec));
+            const bool isOpen =
+                engine_ && stdfs::equivalent(fs::path_from_utf8(dlgOpenPath_), fs::path_from_utf8(projectDir_), ec);
+            ImGui::BeginDisabled(isOpen || !stdfs::exists(fs::path_from_utf8(dlgOpenPath_) / kProjectFileName, ec));
             if (ImGui::Button("Delete...", ImVec2(80, 0))) dlgDelete_ = dlgOpenPath_;
             at_track("project:delete");
             ImGui::EndDisabled();
@@ -354,7 +356,7 @@ void Editor::draw_project_dialog() {
             // The folder name; the full path in the tooltip.
             auto project_row = [&](const std::string& r) {
                 ImGui::PushID(r.c_str());
-                if (ImGui::Selectable(stdfs::path(r).filename().string().c_str(), dlgOpenPath_ == r,
+                if (ImGui::Selectable(fs::path_to_utf8(fs::path_from_utf8(r).filename()).c_str(), dlgOpenPath_ == r,
                                       ImGuiSelectableFlags_AllowDoubleClick)) {
                     dlgOpenPath_ = r;
                     if (ImGui::IsMouseDoubleClicked(0)) open_project(r);
@@ -395,14 +397,17 @@ void Editor::draw_project_dialog() {
         }
         ImGui::BeginDisabled(templates.empty() || dlgNewName_.empty());
         if (ImGui::Button("Create project")) {
-            stdfs::path target = stdfs::path(dlgNewParent_) / dlgNewName_;
+            // UTF-8 in and out: a folder with accents or CJK characters never goes through the ANSI code page
+            const stdfs::path target = fs::path_from_utf8(dlgNewParent_) / fs::path_from_utf8(dlgNewName_);
             ScaffoldOptions so;
             so.name = dlgNewName_;
-            auto r = create_project(target.string(), templates[size_t(dlgTemplate_)].name, so);
+            auto r = create_project(fs::path_to_utf8(target), templates[size_t(dlgTemplate_)].name, so);
             if (!r)
                 dlgError_ = r.error().to_string();
             else {
                 dlgError_.clear();
+                trust_created_project(
+                    fs::path_from_utf8(r->dir));  // made here, so it is the user's own (fa/tooling/project_trust.h)
                 open_project(r->dir);
             }
         }
@@ -422,7 +427,7 @@ void Editor::draw_project_dialog() {
 
     if (!dlgDelete_.empty() && !ImGui::IsPopupOpen("Delete project?")) ImGui::OpenPopup("Delete project?");
     if (ImGui::BeginPopupModal("Delete project?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Delete the project '%s'?", stdfs::path(dlgDelete_).filename().string().c_str());
+        ImGui::Text("Delete the project '%s'?", fs::path_to_utf8(fs::path_from_utf8(dlgDelete_).filename()).c_str());
         ImGui::TextDisabled("%s", dlgDelete_.c_str());
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1),
                            "The folder and everything in it are deleted from disk. This cannot be undone.");

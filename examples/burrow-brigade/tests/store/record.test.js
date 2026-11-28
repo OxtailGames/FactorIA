@@ -1,17 +1,18 @@
 // Records the input replays the store screenshots and the trailer are made from: four bots on four gamepads play a floor and
 // every stick and button they press is written out in the format of `factoria run --input` (docs/AI_GUIDE.md 11.2).
-// Not part of `factoria test` (it is outside tests/): `python3 store/make_store.py record` runs it and keeps the output.
+// It records only when `python3 store/make_store.py record` asks for it (that script writes .factoria/tmp/store/record_requested
+// first and keeps the output); in a plain `factoria test` each case ends at once, since it plays every floor for minutes.
 // Each floor is saved with `fa.call("fs.write")` to .factoria/tmp/record_<name>.json as JSON: { name, frames, outcome, replay, marks }. `marks` lists frames worth a screenshot
 // (an enemy next to a miner, ore picked, a torch put down, a mole freed), so the screenshots are chosen from what happened.
 import { test, describe, game } from "factoria:test";
 import { fa } from "factoria";
-import { cleanBeforeEach } from "../tests/helpers/world.js";
-import { botsForAll, MinerBot } from "../tests/helpers/bot.js";
-import * as players from "../scripts/game/players.js";
-import * as events from "../scripts/game/events.js";
-import { run } from "../scripts/game/run_state.js";
-import { live } from "../scripts/game/mine_map.js";
-import { K } from "../scripts/game/tiles.js";
+import { cleanBeforeEach } from "../helpers/world.js";
+import { botsForAll, MinerBot } from "../helpers/bot.js";
+import * as players from "../../scripts/game/players.js";
+import * as events from "../../scripts/game/events.js";
+import { run } from "../../scripts/game/run_state.js";
+import { live } from "../../scripts/game/mine_map.js";
+import { K } from "../../scripts/game/tiles.js";
 
 const FLOORS = [
   { name: "topsoil", frames: 3600 },
@@ -103,10 +104,21 @@ function nearestOre(here, r) {
   return best;
 }
 
+// True when store/make_store.py asked for the recording (fs.read fails on a file that does not exist).
+function recordRequested() {
+  try {
+    fa.call("fs.read", { path: ".factoria/tmp/store/record_requested" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 describe("record the store replays", () => {
   cleanBeforeEach();
   for (const floor of FLOORS) {
     test(`record ${floor.name}`, () => {
+      if (!recordRequested()) return;
       frame = 0;
       claimed.clear();
       log = {};

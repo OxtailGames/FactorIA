@@ -275,7 +275,7 @@ TEST_CASE("trust: kept per project path and file hash, dropped when the file cha
     CHECK_FALSE(project_extensions_trusted(trust, proj.str(), "h1"));
 
     REQUIRE(trust_project_extensions(trust, proj.str(), "h1"));
-    REQUIRE(forget_project_trust(trust, proj.str()));
+    REQUIRE(forget_project_extensions_trust(trust, proj.str()));
     CHECK_FALSE(project_extensions_trusted(trust, proj.str(), "h1"));
     CHECK_FALSE(trust_project_extensions(trust, proj.str(), ""));  // no file, nothing to trust
     write_file(trust, "garbage");

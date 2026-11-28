@@ -48,7 +48,7 @@ python3 store/make_store.py --factoria /path/to/factoria all      # or: scenes |
 | Step | What it does | Output |
 |---|---|---|
 | `scenes` | writes one scene per shot from `scenes/busiest.scene.json` (a floor, a seed, 1 to 4 miners) | `store/scenes/` (committed) |
-| `record` | `store/record.test.js` plays four floors (Topsoil, Crystal Caves, Magma Deep, the Mole King) with four `MinerBot`s and prints their stick and button changes; the script writes them as input replays | `store/replays/*.json` (committed) |
+| `record` | `tests/store/record.test.js` (it records only when this step asks) plays four floors (Topsoil, Crystal Caves, Magma Deep, the Mole King) with four `MinerBot`s and prints their stick and button changes; the script writes them as input replays | `store/replays/*.json` (committed) |
 | `images` | `factoria run --headless --input <replay> --render-scale 1.5 --screenshot-at <frame>` for eight screenshots (1920x1080, English UI), then the key art and `assets.draw_capsules` | `store/screenshots/`, `store/capsules/{steam,itch}/` (git-ignored), `store/keyart.png` (committed) |
 | `trailer` | `store/trailer/trailer.js` plays the replays under captions and records video | `store/trailer.mp4` (git-ignored) |
 
