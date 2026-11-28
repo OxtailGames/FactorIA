@@ -281,7 +281,8 @@ std::int64_t file_time_ns(std::filesystem::file_time_type time);
 std::vector<std::string> list(std::string_view dir, bool recursive = true, std::string_view extension = {});
 // What list() gives for a project folder on disk, for a folder that is not the project root: the regular files under
 // `root`/`dir` ("" = the whole root), named relative to `root` with forward slashes ("tools/a.js"), sorted, filtered by
-// `extension` without regard to case (".js" keeps "a.JS"), linked folders not followed. list() reads the disk through
+// `extension` without regard to case (".js" keeps "a.JS"), linked folders not followed (symbolic links, and on Windows
+// directory junctions and every other reparse point too). list() reads the disk through
 // this same function, so a caller that checks what the engine would load (the project trust) sees exactly its names.
 // At most `maxFiles` names: `over` (when given) is set when there were more.
 std::vector<std::string> list_folder(const std::filesystem::path& root, std::string_view dir, bool recursive = true,

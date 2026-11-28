@@ -498,7 +498,11 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
   `*.js` of the project is listed, imported by `(every script)`. Each by SHA-256. A new or changed one ends the trust; a
   file that is gone can run nothing and is only listed. Not hashed: JSON modules and JSON data imported with a glob
   (`../data/*.json`), which are data; the debug and link-time files of a plugin build that no loader reads (`.pdb`,
-  `.ilk`, `.lib`, `.exp`, `.obj`, `.o`, `.idb`, `.iobj`, `.ipdb`, `.map`, `*.dSYM`); and the data files a script reads.
+  `.ilk`, `.lib`, `.exp`, `.obj`, `.o`, `.idb`, `.iobj`, `.ipdb`, `.map`, `*.dSYM`) inside a build output folder (`build`,
+  `obj`, `CMakeFiles`, `cmake-build-*` and the like; next to the library such a file is hashed like any other, since a
+  payload could hide under its name); and the data files a script reads. A folder that is a link, a Windows junction or
+  another reparse point is not followed by the loaders, so what is behind it is not hashed either (a plugin whose build
+  folder links outside the project is `incomplete`).
 - **folder**: "my own project": trusted whatever changes in it, as long as `factoria.json` keeps the `id` it had when it
   was trusted (another id is another project: it asks again). A project without an `id` cannot be trusted as a folder:
   the grant is refused with a hint to add one.
@@ -506,9 +510,16 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
 A version cannot be accepted at all when what would run cannot be told from the files: the status is `incomplete`, only
 the folder is offered, and `problems` says why. That is the case when a tool, test or module they import names a module
 in a way a scan cannot read (`import(name)`, a template string, an escape such as `\x2e` in the name, `eval`,
-`Function`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
+`Function`, a `.constructor` chain, a computed `globalThis[name]` or `this['a' + 'b']`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
 project folder (an absolute import, a linked folder), when a plugin's build folder links to a folder outside the project,
 and when the project's files cannot all be read (too many, a file that fails to open).
+
+That detection is **best effort**: a first filter for the person reading, not a guarantee. A script can build code in
+more ways than a text scan names (the QuickJS context has `eval`), so the real wall is the one that does not read the
+source: a project that is not trusted runs every tool with `{read, state}` at most, whatever its source says.
+
+On Windows and macOS the record's keys are the project folder lowercased, also on a case-sensitive APFS volume (two
+projects there whose folders differ only in case share an entry); Linux keys keep their case.
 
 A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
 
@@ -567,7 +578,7 @@ and tests that ask for more than `{read, state}` are skipped:
 
 Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
 project creators of the machine (`factoria new`, the editor's New project, an Examples copy, and `project.create` when the
-user calls it, not an AI or an MCP client), which trust the new project as a folder; a project made inside a project
+user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, or a call from script code such as a project's tool, even one a person started), which trust the new project as a folder; a project made inside a project
 that is not trusted is not trusted either. No command, MCP tool or script API grants or forgets. That is a boundary for
 what runs inside the engine; a program with a shell of its own can drive a terminal like a person, so trusting is your
 act, in your own terminal or in the editor. `project.trust_status` (read only) returns the items with their hashes,
@@ -580,9 +591,12 @@ Only the `factoria` command line reads it (`factoria test`, `factoria call`, `fa
 `factoria dap` and the editor never do, since the AI client or code editor that starts them may take its environment from
 the project's own files (an `env` block of `.mcp.json`, a launch configuration); they also remove it from their
 environment, so nothing they start inherits it. A relative entry is ignored. `FACTORIA_PROJECT_TRUST_FILE` moves the
-record to another absolute file (the test runs give each test process its own, so they never touch the user's); every
-program reads it, since the record still needs a person's grant, but a record inside the project folder (once links and
+record to another absolute file (the test runs give each test process its own, so they never touch the user's); only the
+`factoria` command line and the tests read it: `factoria mcp`, `factoria dap` and the editor ignore it (with a line in
+`problems`) and remove it from their environment, since a project's `.mcp.json` can set it. A record inside the project folder (once links and
 junctions are resolved), one whose path cannot be resolved and a relative path are not used. `problems` says which was
-ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. Neither variable is a wall
-against an AI agent that may run shell commands: it can run anything you can, trust or not. In C++ (`fa/tooling/project_trust.h`):
+ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. The command line's environment can also come from a client's own settings (`.claude/settings.json`
+`env`, an `env` block of `.mcp.json`, a launch configuration): another way for a project's files to set it, which is why
+the servers and the editor ignore both variables. An agent that can run a shell is out of scope: it can run anything you
+can, trust or not (it can set the variable for a `factoria` it starts itself). In C++ (`fa/tooling/project_trust.h`):
 `project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.

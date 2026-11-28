@@ -1885,11 +1885,22 @@ TEST_CASE("trust: FACTORIA_TRUSTED_PROJECTS counts for the factoria command line
     // A program that removed it: what it starts does not inherit it.
     {
         EnvVar set{"FACTORIA_TRUSTED_PROJECTS", p.d()};
+        // it also unsets FACTORIA_PROJECT_TRUST_FILE, which the rest of this process (and its tests) still need
+        const char* fileEnv = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+        const std::string savedFileEnv = fileEnv ? fileEnv : "";
         fa::drop_trusted_projects_env();
         const char* now = std::getenv("FACTORIA_TRUSTED_PROJECTS");
         CHECK((now == nullptr || *now == '\0'));
         const std::string child = status_of({});
         CHECK_MESSAGE(child.find("NOT trusted") != std::string::npos, child);
+        fa::set_trust_file_env_honoured(true);
+        if (!savedFileEnv.empty()) {
+#ifdef _WIN32
+            _putenv_s("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv.c_str());
+#else
+            setenv("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv.c_str(), 1);
+#endif
+        }
     }
 }
 

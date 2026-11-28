@@ -236,6 +236,11 @@ public:
     bool input_recording() const;
     std::size_t input_recording_frames() const;  // frames recorded so far
 
+    // True when Engine::init left out a native plugin of this platform because EngineConfig::projectTrusted said no (or was
+    // empty): the plugin loader only, never a tool or a test that asked the same function. A host that finds the project
+    // trusted later starts the engine again so those plugins load.
+    bool plugins_held_back_for_trust() const;
+
     // True while the world is a Play session's copy of the scene (the editor sets it from Play to Stop, also while paused): what a
     // command writes into it is thrown away at Stop. A command that edits the scene's own data (SceneSettings.lightmaps after a bake)
     // refuses or skips its write then, and says so.

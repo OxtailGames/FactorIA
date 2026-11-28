@@ -1717,8 +1717,22 @@ std::int64_t modified_time(std::string_view path) {
 
 namespace {
 
+// A symbolic link, or on Windows any reparse point (a directory junction too: the MSVC library walks a junction as if it were
+// a plain folder, even without follow_directory_symlink). A folder like that is not walked by list().
+bool is_link_or_reparse_point(const stdfs::directory_entry& entry) {
+    std::error_code ec;
+    if (entry.is_symlink(ec)) return true;
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    return false;
+#endif
+}
+
 // The disk part of list() and list_folder(): the regular files under `base`, named `prefix` + "/" + their name relative to
-// `base` (UTF-8, forward slashes), sorted; `wantExt` is lower case ("" = all). Linked folders are not followed.
+// `base` (UTF-8, forward slashes), sorted; `wantExt` is lower case ("" = all). Linked folders (symbolic links and, on
+// Windows, junctions and every other reparse point) are not followed.
 std::vector<std::string> list_disk(const stdfs::path& base, const std::string& prefix, bool recursive,
                                    const std::string& wantExt, std::size_t maxFiles, bool* over) {
     std::vector<std::string> out;
@@ -1742,6 +1756,8 @@ std::vector<std::string> list_disk(const stdfs::path& base, const std::string& p
         for (auto it = stdfs::recursive_directory_iterator(base, stdfs::directory_options::skip_permission_denied, ec);
              !stop && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
+            std::error_code dec;
+            if (it->is_directory(dec) && is_link_or_reparse_point(*it)) it.disable_recursion_pending();
             add(*it);
         }
     } else {

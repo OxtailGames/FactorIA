@@ -1370,6 +1370,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                                               PluginGate{config.projectTrusted, config.pluginLibraryUnchanged});
     for (std::string& problem : installed.problems) I.startupProblems.push_back(std::move(problem));
     I.pluginSteamDeck = installed.steamDeck;
+    I.pluginsHeldBackForTrust = installed.heldBackForTrust;
     run_command_extensions(*this);  // the commands of developer tools (tools/authoring): none in a player
     plugin_take_submitted_text();   // text meant for an earlier engine of this process
     if (!installed.textInputs.empty()) {
@@ -1693,6 +1694,7 @@ void Engine::reload_scene() {
     I.load_scene_impl(I.currentScene, &err, true);
 }
 
+bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBackForTrust; }
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) { impl_->playWorld = on; }
 bool Engine::paused() const { return impl_->paused; }

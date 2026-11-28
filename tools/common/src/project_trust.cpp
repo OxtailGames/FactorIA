@@ -59,15 +59,36 @@ constexpr const char* kEveryScript = "(every script)";
 constexpr double kLockWaitSeconds = 5.0;  // a loaded CI machine with many test processes: generous, still bounded
 constexpr std::int64_t kSettleNs = 2'000'000'000;  // a file's times this old: a write inside their granularity is over
 
-std::mutex g_mutex;                        // guards g_testFile and the facts cache
-std::string g_testFile;                    // set_project_trust_file_for_test
-std::atomic<bool> g_envHonoured{false};    // set_trusted_projects_env_honoured: off unless the CLI's main says so
-std::atomic<std::int64_t> g_settleNs{-1};  // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+std::mutex g_mutex;                         // guards g_testFile and the facts cache
+std::string g_testFile;                     // set_project_trust_file_for_test
+std::atomic<bool> g_envHonoured{false};     // set_trusted_projects_env_honoured: off unless the CLI's main says so
+std::atomic<bool> g_fileEnvHonoured{true};  // FACTORIA_PROJECT_TRUST_FILE: read, until mcp, dap or the editor drop it
+std::atomic<std::int64_t> g_settleNs{-1};   // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
 // What project_trusted hashed in the plugin builds, kept for the same-bytes check (plugin_library_unchanged): per project
 // key, file key -> SHA-256. t_pins is where the call that runs now collects them.
 std::map<std::string, std::map<std::string, std::string>> g_pins;
 thread_local std::map<std::string, std::string>* t_pins = nullptr;
 thread_local bool t_useCache = false;  // project_trusted only: the status and a grant always read every file
+thread_local const std::atomic<bool>* t_cancel = nullptr;  // ProjectTrustOptions::cancel of the call that runs now
+thread_local const EnvReader* t_env = nullptr;             // ProjectTrustOptions::env of the call that runs now
+
+bool cancelled() { return t_cancel != nullptr && t_cancel->load(std::memory_order_relaxed); }
+
+// Puts a call's options in force on this thread for its duration.
+struct OptionsScope {
+    const std::atomic<bool>* cancel;
+    const EnvReader* env;
+    explicit OptionsScope(const ProjectTrustOptions& o) : cancel(t_cancel), env(t_env) {
+        t_cancel = o.cancel;
+        t_env = o.env ? &o.env : nullptr;
+    }
+    ~OptionsScope() {
+        t_cancel = cancel;
+        t_env = env;
+    }
+    OptionsScope(const OptionsScope&) = delete;
+    OptionsScope& operator=(const OptionsScope&) = delete;
+};
 
 struct CacheScope {
     bool was;
@@ -89,6 +110,10 @@ std::string lower_ascii(std::string s) {
 
 // The variable as UTF-8 ("" when unset). Windows reads the wide form: the narrow one is in the ANSI code page.
 std::string env_value(const char* name) {
+    if (t_env) {  // a caller that gave its own reader (a test): the process environment is not touched
+        const std::optional<std::string> v = (*t_env)(name);
+        return v ? *v : std::string();
+    }
 #ifdef _WIN32
     const std::wstring wide(name, name + std::strlen(name));
     const wchar_t* v = _wgetenv(wide.c_str());
@@ -344,7 +369,19 @@ Place record_place(const stdfs::path* dir, std::vector<std::string>* problems) {
         return Place{std::move(file), false, std::move(why)};
     };
     const std::string dirKey = dir ? to_key(*dir) : std::string();
-    if (const std::string e = env_value(kEnvFile); !e.empty()) {
+    std::string e = env_value(kEnvFile);
+    if (!e.empty() && !g_fileEnvHonoured.load()) {
+        // The MCP server, the debug adapter and the editor: an AI client or a project's own settings may have set it.
+        if (problems)
+            problems->push_back(
+                std::string(kEnvFile) +
+                " is set but ignored by this program: only the factoria command line and the tests read "
+                "it, since a project's own settings (an `env` block of .mcp.json) can set the "
+                "environment of the servers a client starts. The record in your user settings folder is "
+                "used.");
+        e.clear();
+    }
+    if (!e.empty()) {
         const stdfs::path p = fs::path_from_utf8(e);
         if (!p.is_absolute())
             return refuse(
@@ -463,6 +500,28 @@ bool skipped_build_file(const std::string& name) {
     return std::any_of(std::begin(kSkip), std::end(kSkip), [&](const char* s) { return ext == s; });
 }
 
+// Whether `folder` (a path relative to the plugin's platform folder, forward slashes, "" for the folder itself) is, or is
+// inside, a folder a compiler or a build tool makes its output in. The debug and link-time files above are left out of the
+// hash only there: next to the library they are hashed like any other file, since a payload could hide under such a name.
+bool inside_build_output_folder(std::string folder) {
+    std::replace(folder.begin(), folder.end(), '\\', '/');
+    static const char* const kBuildFolders[] = {"build", "builds",     "_build",       ".build",       "obj",
+                                                "objs",  "cmakefiles", "intermediate", "intermediates"};
+    for (const std::string& part : split(folder, '/')) {
+        const std::string name = to_lower(part);
+        if (name.empty()) continue;
+        if (name.compare(0, 12, "cmake-build-") == 0) return true;
+        if (std::any_of(std::begin(kBuildFolders), std::end(kBuildFolders), [&](const char* s) { return name == s; }))
+            return true;
+    }
+    return false;
+}
+
+std::string parent_of_relative(const std::string& rel) {
+    const std::size_t slash = rel.find_last_of("/\\");
+    return slash == std::string::npos ? std::string() : rel.substr(0, slash);
+}
+
 // The digest of a folder: every regular file under it the loader may read, by relative name and SHA-256, linked folders
 // inside `boundKey` followed (each real folder once). false (and `problem`) when it cannot be read completely, or when the
 // folder or a folder in it leads out of `boundKey` (a link or a junction): what is out there is not walked.
@@ -481,6 +540,10 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
     const auto opts =
         stdfs::directory_options::skip_permission_denied | stdfs::directory_options::follow_directory_symlink;
     for (stdfs::recursive_directory_iterator it(dir, opts, ec), end; !ec && it != end; it.increment(ec)) {
+        if (cancelled()) {
+            problem = "The check was cancelled.";
+            return false;
+        }
         if (++entries > kMaxPluginEntries) {
             problem = fs::path_to_utf8(dir) + " holds more than " + std::to_string(kMaxPluginEntries) +
                       " files and folders (counting linked ones), too many to check one by one. Keep a plugin's build "
@@ -491,12 +554,16 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
         const std::string rel = fs::path_to_utf8(it->path().lexically_relative(dir));
         if (it->is_directory(e2)) {
             if (!boundKey.empty() && !inside_key(boundKey, it->path())) return leaves(it->path());
-            // A *.dSYM bundle holds debug symbols only; a folder seen before (a link back up) is not walked again.
-            if (ends_with(to_lower(fs::filename(rel)), ".dsym") || !seen.insert(to_key(it->path())).second)
+            // A *.dSYM bundle in a build output folder holds debug symbols only (elsewhere it is hashed); a folder seen
+            // before (a link back up) is not walked again.
+            if ((ends_with(to_lower(fs::filename(rel)), ".dsym") &&
+                 inside_build_output_folder(parent_of_relative(rel))) ||
+                !seen.insert(to_key(it->path())).second)
                 it.disable_recursion_pending();
             continue;
         }
-        if (!it->is_regular_file(e2) || skipped_build_file(rel)) continue;
+        if (!it->is_regular_file(e2)) continue;
+        if (skipped_build_file(rel) && inside_build_output_folder(parent_of_relative(rel))) continue;
         if (files.size() >= kMaxPluginFiles) {
             problem =
                 fs::path_to_utf8(dir) + " holds more than " + std::to_string(kMaxPluginFiles) +
@@ -512,6 +579,10 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
     std::sort(files.begin(), files.end());
     std::string all;
     for (const auto& [rel, path] : files) {
+        if (cancelled()) {
+            problem = "The check was cancelled.";
+            return false;
+        }
         Facts f;
         if (!file_facts(path, false, f, problem)) return false;
         if (t_pins) (*t_pins)[to_key(path)] = f.sha256;
@@ -726,6 +797,10 @@ ModuleGraph import_closure(const stdfs::path& dir, const std::vector<Pending>& r
         std::set<std::string> seen{r.item.path};
         std::deque<std::string> queue{r.item.path};
         while (!queue.empty()) {
+            if (cancelled()) {
+                blocked = true;
+                return g;
+            }
             const std::string cur = queue.front();
             queue.pop_front();
             for (const std::string& next : edges_of(cur)) {
@@ -898,6 +973,12 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     add_modules(dir, pending, problems, blocked);
     std::size_t mismatches = 0;
     for (Pending& p : pending) {
+        if (cancelled()) {
+            blocked = true;
+            st.cancelled = true;
+            problems.push_back("The check was cancelled before it read everything.");
+            break;
+        }
         if (!hash_pending(p, quick, problems)) blocked = true;
         TrustItem& it = p.item;
         // Against what was accepted (a folder trust whose project id changed accepted nothing of this project).
@@ -1090,13 +1171,19 @@ std::string project_trust_file() { return record_place(nullptr, nullptr).file; }
 
 void set_trusted_projects_env_honoured(bool honoured) { g_envHonoured.store(honoured); }
 bool trusted_projects_env_honoured() { return g_envHonoured.load(); }
+void set_trust_file_env_honoured(bool honoured) { g_fileEnvHonoured.store(honoured); }
+bool trust_file_env_honoured() { return g_fileEnvHonoured.load(); }
 
 void drop_trusted_projects_env() {
     g_envHonoured.store(false);
+    g_fileEnvHonoured.store(false);
 #ifdef _WIN32
-    _wputenv_s(L"FACTORIA_TRUSTED_PROJECTS", L"");  // an empty value removes it, for this process and its children
+    // An empty value removes it, for this process and its children.
+    _wputenv_s(L"FACTORIA_TRUSTED_PROJECTS", L"");
+    _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", L"");
 #else
     unsetenv(kEnvTrusted);
+    unsetenv(kEnvFile);
 #endif
 }
 
@@ -1111,6 +1198,18 @@ void set_project_trust_file_for_test(const std::string& path) {
 
 ProjectTrustStatus project_trust_status(const stdfs::path& projectDir, const std::string& platform) {
     return build_status(projectDir, platform, false).status;
+}
+
+ProjectTrustStatus project_trust_status(const stdfs::path& projectDir, const std::string& platform,
+                                        const ProjectTrustOptions& options) {
+    const OptionsScope scope(options);
+    ProjectTrustStatus st = build_status(projectDir, platform, false).status;
+    if (cancelled()) {  // whatever it read is partial: never shown as a verdict
+        st.cancelled = true;
+        st.trusted = false;
+        st.needsDecision = false;
+    }
+    return st;
 }
 
 bool project_trusted(const stdfs::path& projectDir, const std::string& platform) {
@@ -1246,8 +1345,10 @@ void trust_created_project(const stdfs::path& projectDir) {
 }
 
 bool trust_project_created_by_command(const stdfs::path& projectDir) {
-    // A person only: a granted capability (an AI's WriteAnywhere) is not the person who said "trust it".
-    if (command_caller() != CommandCaller::User) return false;
+    // A person only: a granted capability (an AI's WriteAnywhere) is not the person who said "trust it". A project's tool
+    // run by a person is the User too (and may hold writeAnywhere), so the call must also be the outermost command of
+    // this thread: the CLI's `factoria call`, the editor's console, never a command another command or a script calls.
+    if (command_caller() != CommandCaller::User || command_call_depth() > 1) return false;
     std::error_code ec;
     const stdfs::path abs = stdfs::absolute(projectDir, ec);
     const stdfs::path parent = (ec ? projectDir : abs).parent_path();
@@ -1342,6 +1443,92 @@ void each_word(const std::string& s, std::string_view word, F&& f) {
     }
 }
 
+// Whether `s` reaches the function constructors or the global object in a way that can build code from text, which no scan
+// of the source can follow: `.constructor` used as a value or called ("[].constructor.constructor(src)",
+// "(async () => {}).constructor", x["constructor"]), and the global object indexed by a name that is not one plain string
+// ("globalThis['ev' + 'al']", "globalThis[k]"), or handed around as a value (Reflect.get(globalThis, k)). `this[...]` counts
+// when its index is more than a plain name or number (this[k] is a property of an object, never the global one in a module,
+// which is strict). Best effort: a first filter, never a guarantee. `code` is false for the raw source (a comment may then
+// match: a project that mentions these in a comment asks for a folder trust), which leaves `this[...]` out.
+bool may_build_code(const std::string& s, bool code) {
+    auto blanks = [&](std::size_t i) { return skip_blanks_comments(s, i); };
+    for (std::size_t pos = s.find("constructor"); pos != std::string::npos; pos = s.find("constructor", pos + 11)) {
+        const std::size_t after = pos + 11;
+        if (after < s.size() && tooling_detail::js_ident_char(s[after])) continue;
+        if (ident_before(s, pos)) continue;
+        // a name written as a string: x["constructor"], Reflect.get(x, 'constructor')
+        if (pos > 0 && (s[pos - 1] == '"' || s[pos - 1] == '\'') && after < s.size() && s[after] == s[pos - 1])
+            return true;
+        std::size_t b = pos;
+        while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        if (b == 0 || s[b - 1] != '.' || (b > 2 && s[b - 2] == '.' && s[b - 3] == '.'))
+            continue;  // not a member access
+        const std::size_t n = blanks(after);
+        if (n >= s.size()) return true;
+        const char c = s[n];
+        if (std::strchr("(),;]}[`", c) != nullptr) return true;  // called, passed on, kept or indexed
+        if (c == '.') {
+            const std::size_t m = blanks(n + 1);
+            if (s.compare(m, 11, "constructor") == 0) return true;  // x.constructor.constructor
+        }
+    }
+    for (const char* w : {"globalThis", "window", "self", "global"}) {
+        bool flagged = false;
+        each_word(s, w, [&](std::size_t pos, std::size_t after) {
+            if (flagged) return;
+            std::size_t b = pos;
+            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            if (b > 0 && s[b - 1] == '.') return;  // a property of something else (obj.self)
+            std::size_t n = blanks(after);
+            if (n + 1 < s.size() && s[n] == '?' && s[n + 1] == '.') n = blanks(n + 2);
+            if (n >= s.size()) return;
+            if (s[n] == '[') {
+                const std::size_t k = blanks(n + 1);
+                std::size_t end = 0;
+                if (literal_at(s, k, &end)) {
+                    const std::size_t e = blanks(end);
+                    if (e < s.size() && s[e] == ']') return;  // one plain string: its name is read as a word
+                }
+                flagged = true;
+            }
+        });
+        if (flagged) return true;
+    }
+    // the global object handed around as a value: Reflect.get(globalThis, k), const g = globalThis; g[k]
+    {
+        bool flagged = false;
+        each_word(s, "globalThis", [&](std::size_t pos, std::size_t after) {
+            std::size_t b = pos;
+            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            if (b > 0 && s[b - 1] == '.') return;
+            const std::size_t n = blanks(after);
+            if (n >= s.size() || s[n] == '.' || s[n] == '[' || (s[n] == '?' && n + 1 < s.size() && s[n + 1] == '.'))
+                return;
+            flagged = true;
+        });
+        if (flagged) return true;
+    }
+    if (code) {
+        bool flagged = false;
+        each_word(s, "this", [&](std::size_t, std::size_t after) {
+            const std::size_t n = blanks(after);
+            if (n >= s.size() || s[n] != '[') return;
+            const std::size_t close = s.find(']', n + 1);
+            if (close == std::string::npos) {
+                flagged = true;
+                return;
+            }
+            const std::string_view inner = trim(std::string_view(s).substr(n + 1, close - n - 1));
+            const bool plain = !inner.empty() && std::all_of(inner.begin(), inner.end(), [](char c) {
+                return tooling_detail::js_ident_char(c) || c == '$' || c == '.';
+            });
+            if (!plain) flagged = true;
+        });
+        if (flagged) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 ImportScan scan_imports(const std::string& source) {
@@ -1411,6 +1598,8 @@ ImportScan scan_imports(const std::string& source) {
                 if (pass == 0) out.opaque = true;  // in code or in a string (globalThis["eval"])
             });
     }
+    // Function constructors and the global object reached by a name that is built at run time.
+    if (may_build_code(m.code, true) || may_build_code(source, false)) out.opaque = true;
     // A raw-source eval( or Function( the masking hid (a regular expression read as a comment).
     for (const char* w : {"eval", "Function"})
         each_word(source, w, [&](std::size_t, std::size_t after) {

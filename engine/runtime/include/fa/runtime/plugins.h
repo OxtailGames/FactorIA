@@ -68,6 +68,9 @@ struct PluginInstall {
     // What the plugins said with api->set_device_fact("steamDeck", v) (ABI version 4): -1 nobody said, else 0 or 1 (a plugin that
     // says 1 wins).
     int steamDeck = -1;
+    // At least one plugin of this platform was left out because the gate said the project is not trusted (the host can ask
+    // again once the project is trusted, and start the engine over so they load). False when no plugin was due.
+    bool heldBackForTrust = false;
 };
 
 // Who may a project's plugins run for (EngineConfig::projectTrusted and ::pluginLibraryUnchanged). A native plugin is code

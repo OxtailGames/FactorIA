@@ -43,17 +43,21 @@ void Editor::trust_check_start(TrustCheck why) {
     trustChecking_ = true;
     trustWhy_ = why;
     trustDone_ = false;
+    trustCancel_ = false;
     const std::string dir = projectDir_;
     trustThread_ = std::thread([this, dir] {
         ProjectTrustStatus st;
         try {
-            st = project_trust_status(fs::path_from_utf8(dir));
+            ProjectTrustOptions options;
+            options.cancel =
+                &trustCancel_;  // trust_check_join sets it: a big project is not hashed to its end for nothing
+            st = project_trust_status(fs::path_from_utf8(dir), {}, options);
         } catch (const std::exception& e) {  // never out of the thread: an untrusted, incomplete status says why
             st = ProjectTrustStatus{};
             st.incomplete = true;
             st.problems.push_back(std::string("The trust check failed: ") + e.what());
         }
-        {
+        if (!st.cancelled && !trustCancel_.load()) {  // a cancelled check says nothing: no result is kept
             std::lock_guard<std::mutex> lock(trustMu_);
             trustResult_ = std::move(st);
         }
@@ -76,6 +80,7 @@ void Editor::trust_check_poll() {
         if (trust_.trusted) trustVerifiedDir_ = projectDir_;
         // The engine of this project started before its trust was known and held its plugins back: now they may load.
         // Whichever check found it out (a menu or quiet check may have taken the place of the boot one).
+        bool reopening = false;
         if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty()) {
             trustPluginsHeldBack_ = false;
             if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy())
@@ -85,7 +90,15 @@ void Editor::trust_check_poll() {
             else {
                 ++trustAutoReopens_;
                 pendingOpen_ = projectDir_;  // once: the next engine starts verified
+                reopening = true;
             }
+        }
+        // No plugin was held back (or the reopen waits for saved work): the tools and tests of an engine that started
+        // before the project was known trusted ask again now, with no reopen (a plugin is the only thing that needs one).
+        if (trust_.trusted && trustToolsAskedEarly_ && trustAutoReopen_ && !reopening && engine_ &&
+            !trustPluginsHeldBack_) {
+            trustToolsAskedEarly_ = false;
+            engine_->scripts().project_trust_changed();
         }
         if (trustWhy_ == TrustCheck::Boot) {
             trustError_.clear();
@@ -105,7 +118,9 @@ void Editor::trust_check_poll() {
 }
 
 void Editor::trust_check_join() {
+    trustCancel_ = true;  // the running check ends at its next file instead of hashing the whole project
     if (trustThread_.joinable()) trustThread_.join();
+    trustCancel_ = false;
     {
         std::lock_guard<std::mutex> lock(trustMu_);
         trustResult_.reset();

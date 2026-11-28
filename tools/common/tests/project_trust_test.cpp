@@ -4,13 +4,17 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "fa/core/command.h"
@@ -754,7 +758,22 @@ TEST_CASE("project trust: scan_imports reads the imports a static scan can see a
     CHECK(scan_imports("const m = await import(`./${name}.js`);").opaque);
     CHECK(scan_imports("const f = eval;").opaque);
     CHECK(scan_imports("const g = new Function('return 1');").opaque);
-    CHECK(scan_imports("const h = globalThis['ev' + 'al'];").opaque == false);  // a computed name: the documented limit
+    // names built at run time that reach the function constructors or the global object (best effort, a first filter)
+    CHECK(scan_imports("const h = globalThis['ev' + 'al'];").opaque);
+    CHECK(scan_imports("const f = globalThis[name];").opaque);
+    CHECK(scan_imports("const g = Reflect.get(globalThis, k);").opaque);
+    CHECK(scan_imports("const F = [].constructor.constructor; F('return 1')();").opaque);
+    CHECK(scan_imports("const f = ({}).constructor.constructor('return 1')();").opaque);
+    CHECK(scan_imports("const AsyncFunction = (async () => {}).constructor;").opaque);
+    CHECK(scan_imports("const c = x['constructor'];").opaque);
+    CHECK(scan_imports("const v = this['ev' + 'al'];").opaque);
+    CHECK(scan_imports("class A { get(k) { return this[k + 'x']; } }").opaque);
+    // plain uses are not
+    CHECK_FALSE(scan_imports("class A { constructor() { this.x = 1; } get(k) { return this[k]; } }").opaque);
+    CHECK_FALSE(scan_imports("const n = obj.constructor.name; if (a.constructor === B) {}").opaque);
+    CHECK_FALSE(scan_imports("const p = Object.create(a.constructor.prototype);").opaque);
+    CHECK_FALSE(scan_imports("const x = globalThis.fa; const y = globalThis['fa']; const z = this[0];").opaque);
+    CHECK_FALSE(scan_imports("obj.self[k] = 1; const o = { constructor: 1, global: 2 };").opaque);
     CHECK_FALSE(scan_imports("export const evaluate = 1; const functional = 2;").opaque);
 }
 
@@ -836,12 +855,91 @@ TEST_CASE(
     // and what they start does not inherit it
     {
         const HonourEnv cli;
+        const char* fileEnv = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+        const std::string savedFileEnv = fileEnv ? fileEnv : "";
         drop_trusted_projects_env();
         CHECK_FALSE(trusted_projects_env_honoured());
         const char* left = std::getenv("FACTORIA_TRUSTED_PROJECTS");
         CHECK((left == nullptr || *left == '\0'));
         CHECK_FALSE(project_trusted(dir));
+        // the same call stops reading the record's variable and unsets it (the test process needs it back)
+        CHECK_FALSE(trust_file_env_honoured());
+        const char* fileLeft = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+        CHECK((fileLeft == nullptr || *fileLeft == '\0'));
+        set_trust_file_env_honoured(true);
+        put_env("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv);
     }
+}
+
+TEST_CASE(
+    "project trust: mcp, dap and the editor ignore FACTORIA_PROJECT_TRUST_FILE, the command line and tests read it") {
+    Trust t;
+    const char* before = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+    const std::string saved = before ? before : "";
+    set_project_trust_file_for_test("");  // what a real run does: the environment variable decides
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    const stdfs::path elsewhere = t.work.path / "elsewhere" / "trust.json";
+    put_env("FACTORIA_PROJECT_TRUST_FILE", fs::path_to_utf8(elsewhere));
+    // by default (the command line, a test): the variable says where the record is
+    CHECK(trust_file_env_honoured());
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+    CHECK(project_trust_file() == fs::path_to_utf8(elsewhere));
+    // a program an AI client starts (mcp, dap, the editor): its own environment, given by a reader so that this test
+    // process's is not changed again, names the same record. It is not used.
+    set_trust_file_env_honoured(false);
+    ProjectTrustOptions asServer;
+    asServer.env = [&](const char* name) -> std::optional<std::string> {
+        if (std::string_view(name) == "FACTORIA_PROJECT_TRUST_FILE") return fs::path_to_utf8(elsewhere);
+        return std::nullopt;
+    };
+    const ProjectTrustStatus st = project_trust_status(dir, {}, asServer);
+    CHECK_FALSE(st.trusted);
+    CHECK_FALSE(st.recorded);
+    CHECK(has_line(st.problems, "FACTORIA_PROJECT_TRUST_FILE is set but ignored"));
+    set_trust_file_env_honoured(true);
+    CHECK(project_trust_status(dir, {}, asServer).trusted);  // honoured again: the same record counts
+    put_env("FACTORIA_PROJECT_TRUST_FILE", saved);
+}
+
+TEST_CASE("project trust: a check given a reader never reads the process environment, and a cancelled one ends") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    {
+        // FACTORIA_TRUSTED_PROJECTS from a reader, where the command line would read it
+        const HonourEnv cli;
+        ProjectTrustOptions o;
+        o.env = [&](const char* name) -> std::optional<std::string> {
+            if (std::string_view(name) == "FACTORIA_TRUSTED_PROJECTS") return fs::path_to_utf8(dir);
+            return std::nullopt;
+        };
+        const ProjectTrustStatus st = project_trust_status(dir, {}, o);
+        CHECK(st.trusted);
+        CHECK(st.source == "environment");
+        const char* now = std::getenv("FACTORIA_TRUSTED_PROJECTS");
+        CHECK((now == nullptr || *now == '\0'));  // the process environment was not touched
+        CHECK_FALSE(project_trusted(dir));        // and what is not given a reader does not see it
+    }
+    // Many files to hash and a cancel flag that is already set: the check ends with nothing read and nothing recorded.
+    for (int i = 0; i < 50; ++i) write_text(lib(dir / "plugins/demo").parent_path() / ("f" + std::to_string(i)), "x");
+    write_text(dir / "tools/a.js", kWideTool);
+    std::atomic<bool> cancel{true};
+    ProjectTrustOptions o;
+    o.cancel = &cancel;
+    const ProjectTrustStatus st = project_trust_status(dir, {}, o);
+    CHECK(st.cancelled);
+    CHECK_FALSE(st.trusted);
+    CHECK_FALSE(st.needsDecision);
+    std::error_code ec;
+    CHECK_FALSE(stdfs::exists(t.record, ec));  // a check writes nothing
+    // not cancelled: a whole status, and the same project is not trusted until a grant
+    cancel = false;
+    const ProjectTrustStatus whole = project_trust_status(dir, {}, o);
+    CHECK_FALSE(whole.cancelled);
+    CHECK(whole.items.size() >= 3);
+    CHECK(project_trust_status(dir).items.size() == whole.items.size());
 }
 
 TEST_CASE("project trust: FACTORIA_PROJECT_TRUST_FILE is ignored when relative or inside the project, links followed") {
@@ -926,6 +1024,41 @@ TEST_CASE("project trust: only a person's project.create trusts what it made, an
                "export default { name: 'a.c', capabilities: ['read', 'state', 'writeProject'] };\n");
     CHECK_FALSE(trust_project_created_by_command(nested));
     CHECK_FALSE(project_trusted(nested));
+    // the person's call, but from inside another command (a project's JS tool a person runs, with writeAnywhere):
+    // script code reaches project.create through the registry, so a nested call never trusts
+    {
+        CommandRegistry reg;
+        CommandInfo inner;
+        inner.name = "test.inner";
+        inner.summary = "Asks for trust the way project.create does.";
+        inner.description = "Test command.";
+        inner.readOnly = true;
+        bool granted = true;
+        reg.add(inner, [&](const Json&) {
+            granted = trust_project_created_by_command(plain);
+            return Json::object();
+        });
+        CommandInfo outer;
+        outer.name = "test.outer";
+        outer.summary = "Calls another command, as a tool does.";
+        outer.description = "Test command.";
+        outer.readOnly = true;
+        reg.add(outer, [&](const Json&) {
+            reg.call("test.inner", Json::object());
+            return Json::object();
+        });
+        CHECK(command_caller() == CommandCaller::User);
+        CHECK(reg.call("test.outer", Json::object()).ok);
+        CHECK_FALSE(granted);
+        CHECK_FALSE(project_trusted(plain));
+        // the same command called straight by the person: the one call level of project.create itself
+        granted = false;
+        CHECK(reg.call("test.inner", Json::object()).ok);
+        CHECK(granted);
+        CHECK(project_trusted(plain));
+        REQUIRE(forget_project_trust(plain).ok());
+        CHECK_FALSE(project_trusted(plain));
+    }
     // the person at the terminal
     CHECK(trust_project_created_by_command(plain));
     CHECK(project_trusted(plain));
@@ -960,9 +1093,23 @@ TEST_CASE("project trust: a plugin's build folder is hashed through its links in
     write_text(library, "v1");
     const stdfs::path build = library.parent_path();
     REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
-    write_text(build / "demo.pdb", "symbols");
-    write_text(build / "demo.dSYM/Contents/Resources/DWARF/demo", "dwarf");
-    CHECK(project_trusted(dir));  // debug symbols are not code the loader runs
+    // debug symbols and link-time files are not code the loader runs: left out inside a build output folder
+    write_text(build / "build/demo.pdb", "symbols");
+    write_text(build / "build/demo.dSYM/Contents/Resources/DWARF/demo", "dwarf");
+    write_text(build / "CMakeFiles/demo.dir/demo.o", "object");
+    write_text(build / "cmake-build-debug/demo.map", "map");
+    write_text(build / "obj/x64/demo.lib", "lib");
+    CHECK(project_trusted(dir));
+    // beside the library the same names are files like any other: a payload could hide under them
+    for (const char* name :
+         {"demo.pdb", "hidden.o", "hidden.lib", "hidden.map", "demo.dSYM/Contents/Resources/DWARF/demo"}) {
+        INFO(name);
+        CHECK(project_trusted(dir));
+        write_text(build / name, "payload");
+        CHECK_FALSE(project_trusted(dir));
+        REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+        CHECK(project_trusted(dir));
+    }
     write_text(build / "data.bin", "d");
     CHECK_FALSE(project_trusted(dir));  // any other file is
 

@@ -732,18 +732,20 @@ bool Editor::boot(const std::string& dirIn) {
                 !trustVerifiedDir_.empty() &&
                 (trustVerifiedDir_ == dir || std::filesystem::equivalent(trustVerifiedDir_, dir, ecv));
             trustPluginsHeldBack_ = false;
+            trustToolsAskedEarly_ = !verified;
             if (verified) {
                 apply_project_trust(cfg, dir);  // a check or a grant found it trusted: its plugins load from this start
             } else {
                 // Not known yet: the trust check starts after this engine does. No plugin opens meanwhile (plugins ask once,
                 // at start). Once a check or a grant verified this folder, the project's tools and tests ask the record as
-                // any host does, so a grant that cannot reopen yet still loads them (project_trust_changed).
+                // any host does, so a grant that cannot reopen yet still loads them (project_trust_changed). This function
+                // answers the plugin loader and the script system alike: whether a plugin was held back is the
+                // engine's to say once it started (Engine::plugins_held_back_for_trust), never a side effect here.
                 cfg.projectTrusted = [this, dir] {
                     std::error_code ecq;
                     if (!trustVerifiedDir_.empty() &&
                         (trustVerifiedDir_ == dir || std::filesystem::equivalent(trustVerifiedDir_, dir, ecq)))
                         return project_trusted(std::filesystem::path(dir));
-                    trustPluginsHeldBack_ = true;
                     return false;
                 };
             }
@@ -825,6 +827,7 @@ bool Editor::boot(const std::string& dirIn) {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, projectName_));
         FA_INFO("editor", "opened project '{}' ({})", projectName_, projectDir_);
         if (!aiDetected_.load() && !aiDetecting_.load()) ai_refresh_providers();
+        trustPluginsHeldBack_ = engine_->plugins_held_back_for_trust();
         trust_check_after_boot();
     } else {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, ""));  // the Open or create a project dialog
