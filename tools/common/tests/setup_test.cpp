@@ -18,6 +18,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_pins.h"
 #include "fa_test_paths.h"
 #include "test_helpers.h"
 
@@ -224,15 +225,18 @@ struct World {
         for (const Asset& a : assets) served[package_url(a.name)] = a.content;
     }
 
-    void serve_cmake(const std::string& archiveName, const std::string& content, const std::string& sumOf = {}) {
-        served[std::string(kCmakeBase) + "cmake-3.31.6-SHA-256.txt"] =
-            std::string(64, 'e') + "  cmake-3.31.6-files-v1.json\n" + sha256_hex(sumOf.empty() ? content : sumOf) +
-            "  " + archiveName + "\n";
+    void serve_cmake(const std::string& archiveName, const std::string& content, const std::string& sumOf = {},
+                     SetupContext* ctxToUpdate = nullptr) {
+        pinSha256["cmake"] = sha256_hex(sumOf.empty() ? content : sumOf);  // the fake archive stands for the pinned one
         served[std::string(kCmakeBase) + archiveName] = content;
+        if (ctxToUpdate) ctxToUpdate->pinSha256 = pinSha256;
     }
+
+    std::map<std::string, std::string> pinSha256;  // pin id -> the hash of the test's fake download
 
     SetupContext ctx(const std::string& host = "macos", const std::string& arch = "aarch64") {
         SetupContext c;
+        c.pinSha256 = pinSha256;
         c.env = [this](const std::string& n) {
             auto it = env.find(n);
             return it == env.end() ? std::string() : it->second;
@@ -1420,7 +1424,7 @@ TEST_CASE("setup cmake: a CMake that is too old does not count; force installs n
     // A CMake that is there and good, but force is set.
     w.cmakeAt[(bin / "cmake").string()] = "cmake version 3.31.0\n";
     const std::string archive = "cmake-3.31.6-macos-universal.tar.gz";
-    w.serve_cmake(archive, std::string(600, 'C'));
+    w.serve_cmake(archive, std::string(600, 'C'), {}, &c);
     const stdfs::path installed = w.h() / "tools" / "cmake" / "CMake.app" / "Contents" / "bin" / "cmake";
     w.cmakeAt[installed.string()] = "cmake version 3.31.6\n";
     SetupInstallOptions o;
@@ -1450,8 +1454,12 @@ TEST_CASE("setup cmake: installs Kitware's CMake when none is found, and find_cm
     REQUIRE_MESSAGE(r.ok, r.error.message);
     CHECK(steps_of(r.report) == "cmake=installed");
     CHECK(r.report.changed);
-    CHECK(w.requested == std::vector<std::string>{std::string(kCmakeBase) + "cmake-3.31.6-SHA-256.txt",
-                                                  std::string(kCmakeBase) + archive});
+    CHECK(w.requested == std::vector<std::string>{std::string(kCmakeBase) + archive});
+    const SetupComponent after = setup_status(c, "cmake").components[0];
+    REQUIRE(after.origin.size() == 1);
+    CHECK(after.origin[0].pin == "cmake");
+    CHECK(after.origin[0].urlHost == "github.com");
+    CHECK(after.origin[0].hashChecked == "yes");
     CHECK(find_cmake(c) == installed.string());
     CHECK(setup_status(c, "cmake").components[0].state == "installed");
 
@@ -1476,14 +1484,13 @@ TEST_CASE("setup cmake: a download that does not match Kitware's checksum instal
     CHECK_FALSE(is_there(w.h() / "tools"));
     CHECK_FALSE(is_there(w.h() / "staging"));
 
-    World w2;  // the archive is not in the checksum list at all
-    w2.serve_cmake("cmake-3.31.6-other.tar.gz", "zzz");
+    World w2;  // no test hash: the table's own pin rejects bytes that are not Kitware's
     w2.served[std::string(kCmakeBase) + archive] = "body";
     SetupContext c2 = w2.ctx();
     const SetupResult r2 = setup_install(o, c2);
     REQUIRE_FALSE(r2.ok);
-    CHECK(r2.code == "failed");
-    CHECK(r2.error.message.find(archive) != std::string::npos);
+    CHECK(r2.code == "checksum_mismatch");
+    CHECK(r2.error.message.find(find_setup_pin("cmake", "macos", "aarch64")->sha256) != std::string::npos);
 }
 #endif
 
@@ -1502,7 +1509,7 @@ TEST_CASE("setup cmake: other systems have nothing to do unless forced") {
     CHECK(w.requested.empty());
 
     const std::string archive = "cmake-3.31.6-linux-x86_64.tar.gz";
-    w.serve_cmake(archive, std::string(600, 'C'));
+    w.serve_cmake(archive, std::string(600, 'C'), {}, &c);
     const stdfs::path installed = w.h() / "tools" / "cmake" / "bin" / "cmake";
     w.cmakeAt[installed.string()] = "cmake version 3.31.6\n";
     o.force = true;
@@ -1953,8 +1960,10 @@ TEST_CASE("setup webplayer: a player of another commit is built again; an SDK of
 TEST_CASE("setup webplayer: without an SDK it fetches the pinned Emscripten into the checkout's .cache") {
     World w;
     make_checkout(w);
-    const std::string url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz";
+    const std::string url = find_setup_pin("emsdk")->url;
+    CHECK(url.find("/archive/a2b92777574c2feda07994cd4f1079a3dfc151f8.tar.gz") != std::string::npos);
     w.served[url] = std::string(200, 'E');
+    w.pinSha256["emsdk"] = sha256_hex(std::string(200, 'E'));
     SetupContext c = w.ctx();
     CHECK(setup_status(c, "webplayer").components[0].details.find("fetches Emscripten 6.0.10") != std::string::npos);
     const stdfs::path target = stdfs::path(w.sourceRoot) / ".cache" / "emsdk";

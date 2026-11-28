@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -367,6 +368,8 @@ struct SetupContext {
     std::shared_ptr<SetupCache> cache;                      // null = every call fetches what it needs again
     bool verifyVendorSdkFiles =
         true;  // verify_installed_vendor_sdk checks the pinned hashes; tests with fake DLLs set false
+    std::map<std::string, std::string>
+        pinSha256;  // tests: pin id -> the SHA-256 their fake download has (CMake, emsdk)
 
     // The effective values (the defaults above filled in).
     std::string home_dir() const;
@@ -398,6 +401,16 @@ struct SetupLicense {
     std::string text;   // the full text to show to the user before they agree
 };
 
+// Where an installed component's files came from (an entry of the pin table, fa/tooling/setup_pins.h).
+struct SetupOrigin {
+    std::string pin;  // the table id: "cmake", "ffmpeg"...
+    std::string version;
+    std::string urlHost;      // "github.com"
+    std::string source;       // "pinned" | "vendor checksum" | "per-file pins"
+    std::string hashChecked;  // "yes" (the install checked it), "no", or "unknown" (installed before this was recorded)
+    Json to_json() const;
+};
+
 struct SetupComponent {
     std::string
         id;  // "android" | "players" | "webplayer" | "cmake" | "xcode" | "appimage" | "shaders" | "vscode" | "ffmpeg" | "launcher" |
@@ -410,6 +423,8 @@ struct SetupComponent {
     int installSizeMb = 0;               // download size of an install, approximately (0 = nothing to download)
     std::vector<SetupLicense> licenses;  // licenses to show before `acceptLicenses`; only while not yet accepted
     bool canInstall = false;             // `setup.install` can do something here
+    std::vector<SetupOrigin>
+        origin;  // installed: which pinned downloads it came from; empty when nothing was downloaded
     Json to_json() const;
 };
 

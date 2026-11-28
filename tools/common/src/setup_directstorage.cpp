@@ -34,10 +34,7 @@ namespace fa::setup_detail {
 
 namespace {
 
-std::string package_url(const DirectStoragePackage& p) {
-    return std::string("https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.directstorage/") + p.version +
-           "/microsoft.direct3d.directstorage." + p.version + ".nupkg";
-}
+const SetupPin* package_pin(const DirectStoragePackage&) { return find_setup_pin("directstorage"); }
 
 }  // namespace
 
@@ -98,10 +95,11 @@ SetupResult directstorage_install_package(const SetupContext& ctx, const SetupIn
     const stdfs::path file = in.staging() / "directstorage.zip";  // a .nupkg is a zip; extract_archive goes by the name
     std::uint64_t bytes = 0;
     const std::string what = std::string("DirectStorage ") + pkg.version + " (NuGet)";
-    if (auto f = download_file(ctx, url.empty() ? package_url(pkg) : url, file, what, std::uint64_t(pkg.sizeMb) << 20,
-                               &bytes))
+    const SetupPin* pin = package_pin(pkg);
+    if (auto f = download_file(ctx, url.empty() ? pin->url : url, file, what, std::uint64_t(pkg.sizeMb) << 20, &bytes))
         return in.fail(*f);
     if (auto f = verify_checksum(file, "sha256", pkg.sha256, what)) return in.fail(*f);
+    in.record_pin(*pin, true);
     const stdfs::path unpacked = in.make_staging_subdir("unpacked");
     if (auto f = extract_archive(ctx, file, unpacked)) return in.fail(*f);
     const stdfs::path ready = in.make_staging_subdir("ready");

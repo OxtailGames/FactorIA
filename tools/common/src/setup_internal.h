@@ -27,6 +27,7 @@
 #include "fa/tooling/export.h"  // executable_dir()
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_pins.h"
 
 namespace fa::setup_detail {
 
@@ -80,7 +81,12 @@ public:
 
     double elapsed() const;
 
+    // A download of the pin table whose SHA-256 (or the vendor's checksum) matched: finish() writes it to
+    // <home>/tools/sources/<component>.json, which `setup.status` reads back as the component's origin.
+    void record_pin(const SetupPin& pin, bool hashChecked);
+
 private:
+    std::vector<std::pair<SetupPin, bool>> pins_;
     stdfs::path staging_;
     bool staged_ = false;
     std::chrono::steady_clock::time_point start_;
@@ -113,6 +119,15 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
 // "sha1" or "sha256" of `file` against `expected` (hex, case-insensitive). The Error names the file and both values.
 std::optional<Fail> verify_checksum(const stdfs::path& file, const std::string& type, const std::string& expected,
                                     const std::string& what);
+
+// The hash a pin is checked against: the table's, or the one a test put in ctx.pinSha256 under the pin's id.
+std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin);
+
+// Where the install of `component` records its pins, and what `setup.status` shows from it.
+stdfs::path pin_record_path(const SetupContext& ctx, const std::string& component);
+// The origin of an installed component: the pins of the table for this host, with what the install recorded (hashChecked
+// is "unknown" when no record exists: an install by an older factoria, or by hand).
+std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::string& component);
 
 // ---- files ----------------------------------------------------------------------------------------------------------
 

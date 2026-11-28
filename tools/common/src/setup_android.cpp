@@ -340,8 +340,8 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
     } else {
         StepTimer timer;
         const stdfs::path ownJdk = stdfs::path(home) / "android" / "jdk";
-        const std::string url = "https://api.adoptium.net/v3/assets/latest/" + std::to_string(kSetupJdkMajor) +
-                                "/hotspot?os=" + adoptium_os(os) + "&architecture=" + ctx.host_architecture() +
+        const SetupPin* jdkPin = find_setup_pin("jdk");
+        const std::string url = jdkPin->url + "?os=" + adoptium_os(os) + "&architecture=" + ctx.host_architecture() +
                                 "&image_type=jdk&vendor=eclipse";
         ctx.say("Looking up the newest Eclipse Temurin JDK " + std::to_string(kSetupJdkMajor) + "...");
         std::string text;
@@ -358,6 +358,7 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
                 download_file(ctx, jdk->url, archive, "JDK " + jdk->version + " (Eclipse Temurin)", jdk->size, &bytes))
             return in.fail(*f);
         if (auto f = verify_checksum(archive, "sha256", jdk->sha256, "the JDK")) return in.fail(*f);
+        in.record_pin(*jdkPin, true);
         const stdfs::path unpacked = in.make_staging_subdir("jdk");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;
@@ -423,6 +424,7 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
         if (auto f = verify_checksum(archive, repo.cmdlineTools.checksumType, repo.cmdlineTools.checksum,
                                      "the Android command-line tools"))
             return in.fail(*f);
+        in.record_pin(*find_setup_pin("android-cmdline-tools"), true);
         const stdfs::path unpacked = in.make_staging_subdir("cmdline-tools");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;

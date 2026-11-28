@@ -393,6 +393,7 @@ SetupResult vendor_sdk_install(const SetupContext& ctx, const SetupInstallOption
         if (auto f = download_file(ctx, sdk.archiveUrl, file, what, std::uint64_t(sdk.sizeMb) << 20, &bytes))
             return in.fail(with_disk_hint(*f, ctx, sdk));
         if (auto f = verify_checksum(file, "sha256", sdk.archiveSha256, what)) return in.fail(*f);
+        if (const SetupPin* pin = find_setup_pin(sdk.id)) in.record_pin(*pin, true);
         const stdfs::path unpacked = in.make_staging_subdir("unpacked");
         // Only what the table keeps: the release holds hundreds of other files, some nested deeper than Windows' MAX_PATH.
         std::vector<std::string> wanted;
@@ -439,6 +440,7 @@ SetupResult vendor_sdk_install(const SetupContext& ctx, const SetupInstallOption
             bytes += one;
             if (auto f = verify_checksum(to, "sha256", entry.sha256, fileWhat)) return in.fail(*f);
         }
+        if (const SetupPin* pin = find_setup_pin(sdk.id)) in.record_pin(*pin, true);
     }
     if (auto f = replace_dir(ready, dir)) return in.fail(with_disk_hint(*f, ctx, sdk));
     in.report.changed = true;

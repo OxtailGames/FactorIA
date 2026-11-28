@@ -10,13 +10,6 @@ namespace fa::setup_detail {
 
 namespace {
 
-std::string archive_name(const std::string& host, const std::string& arch) {
-    const std::string v = kSetupCmakeVersion;
-    if (host == "macos") return "cmake-" + v + "-macos-universal.tar.gz";
-    if (host == "windows") return "cmake-" + v + (arch == "aarch64" ? "-windows-arm64.zip" : "-windows-x86_64.zip");
-    return "cmake-" + v + (arch == "aarch64" ? "-linux-aarch64.tar.gz" : "-linux-x86_64.tar.gz");
-}
-
 stdfs::path installed_cmake(const SetupContext& ctx) {
     const stdfs::path root = fs::path_from_utf8(ctx.home_dir()) / "tools" / "cmake";
     if (ctx.host_os() == "macos") return root / "CMake.app" / "Contents" / "bin" / "cmake";
@@ -154,25 +147,19 @@ SetupResult cmake_install(const SetupContext& ctx, const SetupInstallOptions& op
     }
     StepTimer timer;
     const std::string version = kSetupCmakeVersion;
-    const std::string base = "https://github.com/Kitware/CMake/releases/download/v" + version + "/";
-    const std::string name = archive_name(host, ctx.host_architecture());
-
-    ctx.say("Looking up the checksum of " + name + "...");
-    std::string sums;
-    if (auto f = fetch_text(ctx, base + "cmake-" + version + "-SHA-256.txt", "the CMake " + version + " checksums",
-                            in.staging(), sums))
-        return in.fail(*f);
-    const auto table = parse_sha256_sums(sums);
-    const auto expected = table.find(name);
-    if (expected == table.end())
-        return in.fail("failed",
-                       make_error("Kitware's checksum list for CMake " + version + " has no entry for " + name + ".",
-                                  "Update FactorIA, or install CMake yourself (https://cmake.org/download)."));
-
+    const SetupPin* pin = find_setup_pin("cmake", host, ctx.host_architecture());
+    if (!pin)
+        return in.fail("unsupported", make_error("Kitware publishes no CMake " + version + " for " + host + "-" +
+                                                     ctx.host_architecture() + ".",
+                                                 "Install CMake yourself (https://cmake.org/download)."));
+    const std::string name = pin_file_name(*pin);
+    const std::string expected = pin_sha256(ctx, *pin);
     const stdfs::path archive = in.staging() / name;
     std::uint64_t bytes = 0;
-    if (auto f = download_file(ctx, base + name, archive, "CMake " + version, 0, &bytes)) return in.fail(*f);
-    if (auto f = verify_checksum(archive, "sha256", expected->second, name)) return in.fail(*f);
+    if (auto f = download_file(ctx, pin->url, archive, "CMake " + version, std::uint64_t(pin->sizeMb) << 20, &bytes))
+        return in.fail(*f);
+    if (auto f = verify_checksum(archive, "sha256", expected, name)) return in.fail(*f);
+    in.record_pin(*pin, true);
     const stdfs::path unpacked = in.make_staging_subdir("cmake");
     if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
     std::error_code ec;
@@ -199,7 +186,7 @@ SetupResult cmake_install(const SetupContext& ctx, const SetupInstallOptions& op
     s.id = "cmake";
     s.title = "CMake " + version;
     s.outcome = "installed";
-    s.detail = "from Kitware (checksum verified)";
+    s.detail = "from Kitware (SHA-256 checked against FactorIA's pin)";
     s.path = exe.string();
     s.downloadedBytes = bytes;
     s.seconds = timer.seconds();

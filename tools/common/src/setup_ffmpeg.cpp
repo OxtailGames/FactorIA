@@ -39,10 +39,7 @@ namespace fa::setup_detail {
 
 namespace {
 
-std::string ffmpeg_url(const FfmpegBinary& b) {
-    return std::string("https://github.com/eugeneware/ffmpeg-static/releases/download/") + kSetupFfmpegRelease +
-           "/ffmpeg-" + b.asset + ".gz";
-}
+const SetupPin* ffmpeg_pin(const FfmpegBinary& b) { return find_setup_pin("ffmpeg", b.host, b.arch); }
 
 const char* const kUnsupportedHint = "Compile on Windows, Linux or macOS (x64 or arm64), or install ffmpeg yourself "
                                      "(https://ffmpeg.org/download.html) and "
@@ -149,8 +146,14 @@ SetupResult ffmpeg_install_binary(const SetupContext& ctx, const SetupInstallOpt
     const stdfs::path file = in.staging() / "ffmpeg.gz";
     std::uint64_t bytes = 0;
     const std::uint64_t expected = std::uint64_t(bin->sizeMb) << 20;
-    if (auto f = download_file(ctx, ffmpeg_url(*bin), file, "ffmpeg", expected, &bytes)) return in.fail(*f);
+    const SetupPin* pin = ffmpeg_pin(*bin);
+    if (!pin)
+        return in.fail("unsupported",
+                       make_error("ffmpeg has no pinned download for " + std::string(bin->host) + "-" + bin->arch + ".",
+                                  "This is a bug in FactorIA's pin table; please report it."));
+    if (auto f = download_file(ctx, pin->url, file, "ffmpeg", expected, &bytes)) return in.fail(*f);
     if (auto f = verify_checksum(file, "sha256", bin->sha256, "ffmpeg")) return in.fail(*f);
+    in.record_pin(*pin, true);
     ctx.say("Unpacking ffmpeg");
     std::string gz;
     {
