@@ -70,10 +70,9 @@ WINDOWS_SECONDS = {
     "example_tidewater-market_perf": 10.4,
     "example_burrow-brigade_perf": 9.1,
     "cli": 8.1,
-    # ESTIMATE (M79 P1d, WARP DXR with the debug layer), still no measurement: no Windows CI run has timed this test yet (the
-    # shard summary of the first green windows-release run names its seconds; copy them here and drop this note). The shards
-    # stay balanced within a few seconds whatever it takes, so a wrong estimate costs nothing but a slightly uneven split.
-    "render_d3d12_raytracing": 8.0,
+    # Measured on the green windows-release run 46142062845 (main at 01c3c4e3, 2026-11-28): 0.19 s on WARP with the debug layer.
+    # Under the 5 s of the rest of the table, listed to keep it from counting the default of 2 s.
+    "render_d3d12_raytracing": 0.2,
     "render": 7.8,
     "example_tidewater-market-title_perf": 7.1,
     "example_kindlewatch_test": 7.0,

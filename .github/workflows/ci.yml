@@ -756,10 +756,14 @@ jobs:
             "cd /d `"$dir`"",
             'cl /nologo /EHsc /O1 d3d12_rt_probe.cpp /link d3d12.lib dxgi.lib') | Set-Content -Encoding ascii $build
           & cmd.exe /d /c $build
-          if ($LASTEXITCODE -ne 0) { throw 'the WARP probe did not compile' }
-          function Run-Probe { & "$dir\d3d12_rt_probe.exe" | ForEach-Object { $_.ToString() } }
+          # The probes are diagnostics: one that does not compile is a warning, and the job fails only on a real test failure.
+          # Without the probe the tier is unknown (-1), so the NuGet WARP below is fetched anyway: the tests that need it
+          # decide (FA_D3D12_REQUIRE_RT=1) whether this WARP is enough.
+          $probeBuilt = ($LASTEXITCODE -eq 0)
+          if (-not $probeBuilt) { Write-Host "::warning title=WARP probe::the WARP probe did not compile (cl exit code $LASTEXITCODE): no DXR tier is reported" }
+          function Run-Probe { if ($probeBuilt) { & "$dir\d3d12_rt_probe.exe" | ForEach-Object { $_.ToString() } } }
           function Tier($lines) { $m = $lines | Select-String -Pattern '^tier=(-?\d+)'; if ($m) { [int]$m.Matches[0].Groups[1].Value } else { -1 } }
-          $os = Run-Probe
+          $os = @(Run-Probe)
           $os | ForEach-Object { "OS WARP: $_" }
           $tier = Tier $os
           $summary = "OS WARP: DXR tier $tier ($(($os | Select-String '^warpVersion=').Line))"
@@ -795,18 +799,22 @@ jobs:
               Move-Item $part $nupkg -Force
             }
             $warp = Join-Path $env:RUNNER_TEMP 'warp'
-            Copy-Item $nupkg "$nupkg.zip" -Force
-            Expand-Archive "$nupkg.zip" "$warp-unpacked" -Force
+            # Expand-Archive wants a .zip name; a copy next to the cached file would double the cache entry, so the .NET
+            # class reads the .nupkg as it is.
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            if (Test-Path "$warp-unpacked") { Remove-Item "$warp-unpacked" -Recurse -Force }
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg, "$warp-unpacked")
             New-Item -ItemType Directory -Force $warp | Out-Null
             Copy-Item "$warp-unpacked\build\native\bin\x64\d3d10warp.dll" $warp -Force
             Copy-Item "$warp-unpacked\LICENSE.TXT" $warp -Force
             Copy-Item "$warp\d3d10warp.dll" $dir -Force
-            $nuget = Run-Probe
+            $nuget = @(Run-Probe)
             $nuget | ForEach-Object { "NuGet WARP: $_" }
             $ntier = Tier $nuget
             $summary = "$summary; NuGet WARP $env:WARP_VERSION beside the program: DXR tier $ntier ($(($nuget | Select-String '^warpVersion=').Line))"
             "FA_WARP_DIR=$warp" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
             if ($ntier -ge 11) { Write-Host "::notice title=WARP DXR::$summary" }
+            elseif (-not $probeBuilt) { Write-Host "::notice title=WARP DXR::${summary}: no probe, so the tier is unknown; the NuGet WARP is on FA_WARP_DIR for the tests" }
             else { Write-Host "::warning title=WARP DXR::${summary}: neither WARP runs inline ray queries, render_d3d12_raytracing will fail (FA_D3D12_REQUIRE_RT=1)" }
           }
           # The same probe on the Agility SDK runtime the ctest render_d3d12_raytracing runs on (the program exports D3D12SDKVersion and
@@ -822,11 +830,15 @@ jobs:
             "cd /d `"$dir`"",
             "cl /nologo /EHsc /O1 /DFA_PROBE_AGILITY_SDK=$env:FA_AGILITY_SDK_VERSION /Fo:d3d12_rt_probe_agility.obj /Fe:d3d12_rt_probe_agility.exe d3d12_rt_probe.cpp /link d3d12.lib dxgi.lib") | Set-Content -Encoding ascii $buildAgility
           & cmd.exe /d /c $buildAgility
-          if ($LASTEXITCODE -ne 0) { throw 'the Agility probe did not compile' }
-          $ag = & "$dir\d3d12_rt_probe_agility.exe" | ForEach-Object { $_.ToString() }
-          $ag | ForEach-Object { "Agility SDK runtime: $_" }
-          $summary = "$summary; on the Agility SDK runtime ($(($ag | Select-String '^d3d12CoreVersion=').Line), $(($ag | Select-String '^warpVersion=').Line)): DXR tier $(Tier $ag), $(($ag | Select-String '^unboundedSrvTable=').Line)"
-          if ((Tier $ag) -lt 0) { Write-Host "::warning title=Agility probe::the probe found no WARP device on the Agility SDK runtime: render_d3d12_raytracing will fail" }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning title=Agility probe::the Agility probe did not compile (cl exit code $LASTEXITCODE): the tier on the Agility SDK runtime is not reported"
+            $summary = "$summary; the Agility probe did not compile"
+          } else {
+            $ag = @(& "$dir\d3d12_rt_probe_agility.exe" | ForEach-Object { $_.ToString() })
+            $ag | ForEach-Object { "Agility SDK runtime: $_" }
+            $summary = "$summary; on the Agility SDK runtime ($(($ag | Select-String '^d3d12CoreVersion=').Line), $(($ag | Select-String '^warpVersion=').Line)): DXR tier $(Tier $ag), $(($ag | Select-String '^unboundedSrvTable=').Line)"
+            if ((Tier $ag) -lt 0) { Write-Host "::warning title=Agility probe::the probe found no WARP device on the Agility SDK runtime: render_d3d12_raytracing will fail" }
+          }
           $summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       # The nupkg is in the cache folder only once its SHA-256 matched (a mismatch deletes it), so saving it is safe even

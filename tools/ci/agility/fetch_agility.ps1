@@ -18,6 +18,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Sha256 = $Sha256.ToLower()
+# The package version is major.minor.patch and the SDK version the program exports is its middle number (1.620.2 is 620):
+# a version of another shape would end as a non-number in the compile of d3d12_agility_exports.cpp, so it stops here.
+if ($Version -notmatch '^\d+\.(\d+)\.\d+$') {
+    throw "-Version '$Version' is not a package version like 1.620.2 (its middle number is the D3D12SDKVersion the program exports)"
+}
+$sdk = $Matches[1]
+# Where the package keeps the runtime DLLs. x64 only: the Windows CI job (and the ctest render_d3d12_raytracing) runs on
+# x64 runners; the package has arm64 and x86 folders beside it that nothing here uses.
+$nativeBin = 'build\native\bin\x64'
 New-Item -ItemType Directory -Force (Split-Path $Cache) | Out-Null
 $url = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/$Version/microsoft.direct3d.d3d12.$Version.nupkg"
 $part = "$Cache.part"
@@ -43,14 +52,16 @@ if (-not (Test-Path $Cache)) {
     Move-Item $part $Cache -Force
 }
 $unpacked = "$Out-unpacked"
-Copy-Item $Cache "$Cache.zip" -Force
-Expand-Archive "$Cache.zip" $unpacked -Force
+# Expand-Archive wants a .zip name, and a copy of the package next to the cached file would double the cache entry: the
+# .NET class reads the .nupkg as it is.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
+[System.IO.Compression.ZipFile]::ExtractToDirectory($Cache, $unpacked)
 New-Item -ItemType Directory -Force $Out | Out-Null
 foreach ($dll in 'D3D12Core.dll', 'd3d12SDKLayers.dll') {
-    Copy-Item "$unpacked\build\native\bin\x64\$dll" $Out -Force
+    Copy-Item "$unpacked\$nativeBin\$dll" $Out -Force
 }
 Copy-Item "$unpacked\LICENSE.txt" $Out -Force
-$sdk = $Version.Split('.')[1]
 Write-Host "sdkVersion=$sdk"
 if ($env:GITHUB_ENV) {
     "FA_AGILITY_DIR=$Out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
