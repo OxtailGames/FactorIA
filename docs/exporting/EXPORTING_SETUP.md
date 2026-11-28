@@ -297,8 +297,9 @@ installed. A release below 0.40.0 has no such list: setup then compares the SHA-
 install says so in its warnings), and when GitHub shows none the install is refused before anything is downloaded; a size is
 never the only check. The list is never optional from 0.40.0 on: a release of 0.40.0 or newer (or a tag that is not a version)
 whose list, signature or `RELEASE_VERSION` is missing is refused with `checksum_mismatch`, so deleting the files cannot lower
-the check. Every address must be `https` on `github.com`, `objects.githubusercontent.com` or
-`release-assets.githubusercontent.com` (GitHub's own download hosts), and the first one a release folder of this repository. `setup.status` says which check an install used (`origin[].check`: `signed manifest` or
+the check. The first address must be `https` on a release folder of this repository on `github.com`, and GitHub's
+redirects may only lead to `https` addresses; the signed list, not the host, is what proves the bytes are the release's.
+`setup.status` says which check an install used (`origin[].check`: `signed manifest` or
 `GitHub digest`) and the release it came from (`origin[].release`).
 
 ### Vendor SDK licences
