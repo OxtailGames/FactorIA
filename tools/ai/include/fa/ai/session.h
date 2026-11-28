@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 
 #include "fa/ai/cli_agent.h"
 #include "fa/ai/config.h"
@@ -216,11 +217,16 @@ private:
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
 
+    // Whether the project is trusted, asked ONCE per run (the first time a prompt needs it) and kept until the next run starts. A check
+    // that throws (a file it cannot read) counts as "not trusted" and the run says so in an Info event: nothing escapes to the thread.
+    bool run_trusted();
+
     CommandRegistry& registry_;
     AiConfig config_;
     SessionOptions opt_;
     EventHandler onEvent_;
     ProviderFactory factory_;
+    std::optional<bool> runTrusted_;
     bool factoryInjected_ = false;  // set_provider_factory was called: the automatic retrospective uses it too (tests)
     const CancelFlag* cancel_ = nullptr;
     std::function<std::string()> cancelCause_;

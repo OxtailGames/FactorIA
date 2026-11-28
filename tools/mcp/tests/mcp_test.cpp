@@ -1588,11 +1588,20 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     const std::string text = proj["result"]["contents"][0]["text"].get<std::string>();
     CHECK(proj["result"]["contents"][0]["mimeType"] == "application/json");
     CHECK(text.rfind(fa::project_content_marker() + "\n" + std::string(5, '`') + "\n", 0) == 0);
-    // AGENTS.md is the project's instructions to its agent: it is not data.
+    // AGENTS.md is the project's instructions to its agent in a trusted project: it is not data.
     std::ofstream(f.tmp.path / "AGENTS.md") << "Use fs_read first.";
     const Json agents = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
     REQUIRE(agents.contains("result"));
     CHECK(agents["result"]["contents"][0]["text"] == "Use fs_read first.");
+    // A project nobody trusted (a tool nobody approved): the same file is data under the marker, in a fence.
+    {
+        std::filesystem::create_directories(f.tmp.path / "tools");
+        std::ofstream(f.tmp.path / "tools" / "new.js") << "export default { name: 'a.b', capabilities: ['read'] };\n";
+    }
+    const Json untrusted = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
+    REQUIRE(untrusted.contains("result"));
+    CHECK(untrusted["result"]["contents"][0]["text"].get<std::string>().rfind(
+              fa::project_content_marker() + "\n```\nUse fs_read first.", 0) == 0);
     const Json doc = f.rpc("resources/read", {{"uri", "factoria://docs/SCRIPTING.md"}});
     REQUIRE(doc.contains("result"));
     CHECK(doc["result"]["contents"][0]["text"].get<std::string>().find(fa::project_content_marker()) ==

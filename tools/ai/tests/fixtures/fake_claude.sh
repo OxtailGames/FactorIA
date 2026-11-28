@@ -15,6 +15,9 @@ if [ -n "$FAKE_ARGV_FILE" ]; then
   for a in "$@"; do printf '%s\n' "$a" >> "$FAKE_ARGV_FILE"; done
   if [ -n "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" ]; then printf 'compact-window:%s\n' "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" >> "$FAKE_ARGV_FILE"; fi
   prev=""
+  # The skill folders of the plugin a run wrote (--plugin-dir <dir>/skills/<name>), one name per line in $FAKE_ARGV_FILE.skills.
+  for a in "$@"; do if [ "$prev" = "--plugin-dir" ] && [ -d "$a/skills" ]; then ls -1 "$a/skills" >> "$FAKE_ARGV_FILE.skills"; fi; prev="$a"; done
+  prev=""
   for a in "$@"; do if [ "$prev" = "--mcp-config" ] && [ -f "$a" ]; then cp "$a" "$FAKE_ARGV_FILE.mcpconfig"; fi; prev="$a"; done
 fi
 # FAKE_ENV_FILE: the environment this CLI was started with (one NAME=value per line), to test what it inherits.

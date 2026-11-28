@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+
 #include "test_common.h"
 
 using namespace fa;
@@ -455,3 +459,78 @@ TEST_CASE("system prompt: the project's own text (manifest, file names, feedback
     CHECK(p.find("factoria.json:\n````\n{") != std::string::npos);         // the manifest's ``` cannot close the fence
     CHECK(p.find("`````\nENGINE_FEEDBACK.json: 1 entries") != std::string::npos);  // the titles hold four backticks
 }
+
+#ifndef _WIN32
+// A Claude Code run: which skill folders reach the CLI (the fake CLI lists the plugin the run wrote) and whether it resumes.
+TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither natively nor in a resumed session") {
+    TempDir home, project, scratch;
+    const auto skill = [](const std::filesystem::path& dir, const std::string& name) {
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "SKILL.md") << "---\nname: " << name << "\ndescription: d\n---\nbody\n";
+    };
+    skill(project.path / "skills" / "enemies", "enemies");
+    skill(home.path / ".factoria" / "skills" / "tone", "tone");
+
+    const std::string argvFile = (scratch.path / "argv.txt").string();
+    bool trusted = false;
+    const auto run = [&](const std::string& cliSession) {
+        std::filesystem::remove(argvFile);
+        std::filesystem::remove(argvFile + ".skills");
+        AiConfig cfg = default_config();
+        cfg.providers["claude-code"].command = std::string(FA_AI_FIXTURES) + "/fake_claude.sh";
+        cfg.providers["claude-code"].env["FAKE_ARGV_FILE"] = argvFile;
+        cfg.roles["orchestrator"].provider = "claude-code";
+        CommandRegistry registry = make_registry();
+        SessionOptions so;
+        so.projectDir = project.str();
+        so.env = fake_env({{"HOME", home.str()}});
+        so.projectTrusted = [&] { return trusted; };
+        so.conversation.key = "claude-code";
+        so.conversation.cliSessionId = cliSession;
+        AgentSession session(registry, cfg, so);
+        REQUIRE(session.run("hello").ok);
+    };
+    const auto skills_of_run = [&] {
+        return std::filesystem::exists(argvFile + ".skills") ? read_file(argvFile + ".skills") : std::string();
+    };
+    const auto has_text = [](const std::string& text, const std::string& part) {
+        return text.find(part) != std::string::npos;
+    };
+
+    run("");
+    CHECK_FALSE(has_text(skills_of_run(),
+                         "enemies"));  // nobody trusted: the project's skill is in the prompt, fenced, not native
+    CHECK(has_text(skills_of_run(), "tone"));  // the user's own stay
+    run("sess-old");
+    CHECK_FALSE(has_text(read_file(argvFile), "--resume"));  // no resume while untrusted: the old prompt would stay
+
+    trusted = true;
+    run("");
+    CHECK(has_text(skills_of_run(), "enemies"));
+    CHECK(has_text(skills_of_run(), "tone"));
+    run("sess-old");
+    CHECK(has_text(read_file(argvFile), "--resume\nsess-old\n"));
+}
+
+TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
+    TempDir project;
+    CommandRegistry registry = make_registry();
+    auto provider = std::make_shared<FakeProvider>();
+    provider->script = {text_response("Done.")};
+    SessionOptions so;
+    so.projectDir = project.str();
+    so.projectTrusted = []() -> bool { throw std::runtime_error("disk gone"); };
+    AgentSession session(registry, default_config(), so);
+    session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        return std::static_pointer_cast<ChatProvider>(provider);
+    });
+    std::vector<AgentEvent> events;
+    session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
+    REQUIRE(session.run("hello").ok);
+    REQUIRE(provider->requests.size() == 1);
+    CHECK(provider->requests[0].system.find("This project is not trusted") != std::string::npos);
+    CHECK(std::any_of(events.begin(), events.end(), [](const AgentEvent& e) {
+        return e.type == AgentEvent::Type::Info && e.text.find("disk gone") != std::string::npos;
+    }));
+}
+#endif

@@ -2,6 +2,7 @@
 // each, the prompt lines and the craft guides that moved out of the prompt, skills.read / skills.list / skills.new, what Claude Code
 // receives, and the built-in loop reading a skill.
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 
 #include "fa/ai/commands.h"
@@ -754,4 +755,30 @@ TEST_CASE("skills: is_project_skill_dir is true only for a folder inside the pro
     CHECK_FALSE(is_project_skill_dir("engine:make-art", w.project.str()));
     CHECK_FALSE(is_project_skill_dir("", w.project.str()));
     CHECK_FALSE(is_project_skill_dir((w.project.path / "skills" / "enemies").string(), ""));
+}
+
+TEST_CASE("skills: is_project_skill_dir follows '..', symlinks and, where the volume ignores case, case") {
+    World w;
+    w.proj("enemies", "x");
+    const std::string project = w.project.str();
+    const fsys::path skill = w.project.path / "skills" / "enemies";
+    // "..": the folder is judged by where it ends up
+    CHECK(is_project_skill_dir((skill / ".." / "enemies").string(), project));
+    CHECK_FALSE(is_project_skill_dir((w.project.path / ".." / "elsewhere").string(), project));
+    CHECK_FALSE(is_project_skill_dir((skill / ".." / ".." / ".." / "elsewhere").string(), project));
+#ifndef _WIN32
+    // a symlink inside the project that points out of it is not the project's folder
+    fsys::create_directories(w.home.path / "outside" / "tone");
+    std::error_code ec;
+    fsys::create_directory_symlink(w.home.path / "outside" / "tone", w.project.path / "skills" / "link", ec);
+    if (!ec) {
+        CHECK_FALSE(is_project_skill_dir((w.project.path / "skills" / "link").string(), project));
+    }
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
+    // these volumes ignore case: the same folder written in another case is still inside
+    std::string upper = skill.string();
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    CHECK(is_project_skill_dir(upper, project));
+#endif
 }
