@@ -12,6 +12,7 @@ Item Item::without_children() const {
     c.shortcut = shortcut;
     c.macShortcut = macShortcut;
     c.enabled = enabled;
+    c.enabledFn = enabledFn;
     c.checked = checked;
     c.yieldsToText = yieldsToText;
     c.tooltip = tooltip;

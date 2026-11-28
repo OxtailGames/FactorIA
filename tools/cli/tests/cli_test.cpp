@@ -535,6 +535,37 @@ TEST_CASE("call crypto.*: with no project a relative path is in the current dire
     CHECK_MESSAGE(ver.code == 0, (ver.out + ver.err));
 }
 
+TEST_CASE("call crypto.verify_file: a bad signature exits non-zero, and so does a signature of another key") {
+    PathsFixture f;  // no project: the way a person checks a download by hand
+    PathsFixture::write(f.elsewhere / "SHA256SUMS", "abc  file\n");
+    auto gen = run({"call", "crypto.keygen", R"({"out":"release.key"})", "--no-graphics"});
+    REQUIRE_MESSAGE(gen.code == 0, (gen.out + gen.err));
+    const fa::Json g = fa::Json::parse(gen.out, nullptr, false);
+    REQUIRE(g.is_object());
+    auto sign = run({"call", "crypto.sign_file", R"({"file":"SHA256SUMS","key":"release.key"})", "--no-graphics"});
+    REQUIRE_MESSAGE(sign.code == 0, (sign.out + sign.err));
+    const std::string args =
+        fa::Json::object({{"file", "SHA256SUMS"}, {"publicKey", g["publicKey"].get<std::string>()}}).dump();
+    REQUIRE_MESSAGE(run({"call", "crypto.verify_file", args, "--no-graphics"}).code == 0,
+                    "the good signature verifies");
+
+    // The list was changed after it was signed.
+    PathsFixture::write(f.elsewhere / "SHA256SUMS", "abd  file\n");
+    auto changed = run({"call", "crypto.verify_file", args, "--no-graphics"});
+    CHECK_MESSAGE(changed.code != 0, (changed.out + changed.err));
+
+    // A key that did not sign it.
+    PathsFixture::write(f.elsewhere / "SHA256SUMS", "abc  file\n");
+    auto other = run({"call", "crypto.keygen", R"({"out":"other.key"})", "--no-graphics"});
+    REQUIRE_MESSAGE(other.code == 0, (other.out + other.err));
+    const fa::Json o = fa::Json::parse(other.out, nullptr, false);
+    REQUIRE(o.is_object());
+    const std::string wrongKey =
+        fa::Json::object({{"file", "SHA256SUMS"}, {"publicKey", o["publicKey"].get<std::string>()}}).dump();
+    auto wrong = run({"call", "crypto.verify_file", wrongKey, "--no-graphics"});
+    CHECK_MESSAGE(wrong.code != 0, (wrong.out + wrong.err));
+}
+
 TEST_CASE("call: @args.json, --batch-file and --input are found in the current directory, then in the project") {
     PathsFixture f;
     PathsFixture::write(f.project / "levels/args.json", R"({})");

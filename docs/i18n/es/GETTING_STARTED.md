@@ -102,6 +102,19 @@ cada versión posterior a la tuya, y el editor espera a que respondas:
   reemplazados quedan como `<nombre>.old` hasta el siguiente arranque, que los borra.
 - **Not now** mantiene tu versión. El editor vuelve a preguntar la próxima vez que se abra.
 
+**Qué comprueba Update antes de tocar un archivo.** Todas las direcciones (el paquete, `SHA256SUMS`, `SHA256SUMS.sig` y `RELEASE_VERSION`) deben
+ser `https` en una carpeta de releases de `github.com/OxtailGames/FactorIA` (tras las redirecciones, `github.com`,
+`objects.githubusercontent.com` o `release-assets.githubusercontent.com`); `SHA256SUMS` debe llevar la firma válida
+de una clave de publicación de FactorIA; `RELEASE_VERSION` (su hash va en esa lista) debe nombrar la versión que se instala y ser
+más nueva que la que corre; el paquete debe tener el tamaño que lista GitHub y el SHA-256 que da la lista firmada
+para su nombre; y en macOS cada programa del paquete (ejecutables, bibliotecas dinámicas y bundles; las bibliotecas estáticas
+del player de iOS no van firmadas y se omiten) debe pasar `codesign --verify --strict` con el mismo Team ID que el
+factoria en marcha. Si algo falla, la actualización se detiene, borra lo descargado y no cambia nada; la ventana dice qué
+comprobación, qué archivo, qué se esperaba y qué llegó, con un enlace a la página de Releases. Una versión sin la lista firmada
+no se instala nunca: las anteriores a 0.40.0 no la tienen, y una más nueva sin ella está incompleta o la alteraron. Las firmas Authenticode de Windows aún no se
+comprueban. El menú Help > **Check for Updates When the Editor Opens** (activado por defecto) apaga la búsqueda al abrir;
+**Check for Updates...** busca cuando lo pides.
+
 Sin conexión, o si GitHub no responde, el editor se abre como siempre y la consola dice por qué. La carpeta FactorIA
 tiene que ser una en la que puedas escribir (no `C:\Program Files`). Para volver a una versión anterior, descárgala de
 la página de Releases. Las builds compiladas desde el código fuente nunca se actualizan: haz pull y vuelve a compilar.

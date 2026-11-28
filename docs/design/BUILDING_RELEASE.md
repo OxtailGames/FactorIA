@@ -232,7 +232,8 @@ Environment with required reviewers is the stricter option).
 
 Every release carries `SHA256SUMS` (the SHA-256 of every other file of the release, the `sha256sum` format, names only)
 and `SHA256SUMS.sig` (its 78-byte Ed25519 signature, the `FASG` file of `fa/core/crypto.h`), and GitHub attests the build
-provenance of every file. The `publish` job of `release.yml` makes all three, in this order: it writes the list over
+provenance of every file. The `publish` job of `release.yml` makes all three, in this order: it writes `RELEASE_VERSION`
+(the tag, `v0.40.0`: a file of the release like any other, so the list names it), writes the list over
 `dist/`, signs it with the `factoria` of the release's own `FactorIA-linux-x64.tar.gz` (`crypto.sign_file` with
 `keyEnv: FA_RELEASE_SIGNING_KEY`), verifies the signature with the public key of the repository (`crypto.verify_file`, the
 same key `docs/GETTING_STARTED.md` prints), runs `actions/attest-build-provenance` (pinned by commit; permissions
@@ -240,14 +241,25 @@ same key `docs/GETTING_STARTED.md` prints), runs `actions/attest-build-provenanc
 the job before anything is published: there is no unsigned release. The workflow runs on a pull request that changes it
 too, but `publish` runs only for a `v*` tag, so no pull request ever sees the key.
 
-The editor's update and `factoria setup players` download `SHA256SUMS` and `SHA256SUMS.sig`, call
-`verify_release_manifest` (`fa/tooling/release_keys.h`) and then `check_release_file` for the package: a package the signed
-list does not name, or whose SHA-256 differs, is not installed.
+The editor's update and `factoria setup players` download `SHA256SUMS`, `SHA256SUMS.sig` and `RELEASE_VERSION`, call
+`verify_release_manifest` (`fa/tooling/release_keys.h`), `check_release_version` and then `check_release_digest`
+(`check_release_file` for bytes in memory) for the package: a package the signed list does not name, or whose SHA-256
+differs, is not installed. `RELEASE_VERSION` must be named by the signed list and equal the tag that was asked for (the
+updater also requires it to be newer than the running version), so old signed files cannot be served under a newer tag
+(a rollback). A release without the list is never installed by the editor. `setup players` takes GitHub's digest only for
+a tag below 0.40.0 (`release_era`): from 0.40.0 on a tag without `SHA256SUMS`, `SHA256SUMS.sig` and `RELEASE_VERSION`, or a
+tag that is not `vMAJOR.MINOR.PATCH`, is refused, so deleting the files never weakens the check. The update also checks the
+hosts (the release folder of its repository on github.com, ending after redirects on github.com,
+objects.githubusercontent.com or release-assets.githubusercontent.com), the size and, on macOS, the code signature of
+every Mach-O program, library and bundle against the Team ID of the running factoria (`tools/editor/src/update.cpp`,
+docs/GETTING_STARTED.md "Updates"). The macOS package carries three signed programs (`factoria`, `factoria_player`,
+`sokol-shdc`, the files `scripts/sign-macos.sh` is given); its `mobile/ios/*/*.a` libraries are static archives that are
+never signed and the check skips them.
 
 | What | Where |
 |---|---|
 | `FA_RELEASE_SIGNING_KEY` | Repository secret: the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
-| Public keys | `fa/tooling/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
+| Public keys | `tools/common/src/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Check your download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
 | The next key | `release-2`'s private key is not a GitHub secret: the maintainers keep it offline (a password manager or a hardware token, with a second copy). It has never signed anything. |
 
 **Rotating the key** (the current one leaked, was lost, or is retired): a build accepts only the keys it carries, and every

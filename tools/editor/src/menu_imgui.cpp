@@ -9,7 +9,7 @@ namespace {
 using Track = std::function<void(const std::string&, bool)>;
 
 void finish_item(const Item& it, const Track& track) {
-    if (!it.atName.empty() && track) track(it.atName, it.enabled);
+    if (!it.atName.empty() && track) track(it.atName, it.is_enabled());
     if ((it.tooltipFn || !it.tooltip.empty()) && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         ImGui::SetTooltip("%s", it.tooltip_text().c_str());
 }
@@ -19,7 +19,7 @@ void draw_items(const std::vector<Item>& items, const Track& track) {
         if (it.is_separator()) {
             ImGui::Separator();
         } else if (it.is_menu()) {
-            const bool open = ImGui::BeginMenu(it.label.c_str(), it.enabled);
+            const bool open = ImGui::BeginMenu(it.label.c_str(), it.is_enabled());
             finish_item(it, track);
             if (open) {
                 draw_items(it.resolved_children(), track);  // a lazy menu builds its items only now, while it is open
@@ -28,7 +28,7 @@ void draw_items(const std::vector<Item>& items, const Track& track) {
         } else {
             const std::string shortcut = shortcut_label(it.shortcut_for(kApple), kApple);
             if (ImGui::MenuItem(it.label.c_str(), shortcut.empty() ? nullptr : shortcut.c_str(), it.checked,
-                                it.enabled) &&
+                                it.is_enabled()) &&
                 it.action)
                 it.action();
             finish_item(it, track);

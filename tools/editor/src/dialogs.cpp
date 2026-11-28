@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 
+#include "fa/core/engine_version.h"
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/core/fs.h"
@@ -518,7 +519,30 @@ void Editor::draw_docs_window() {
     ImGui::End();
 }
 
+void Editor::start_update_check(bool manual) {
+    if (updateChecking_.exchange(true)) return;
+    if (updateThread_.joinable()) updateThread_.join();  // the previous check ended (updateChecking_ was false)
+    updateThread_ = std::thread([this, manual] {
+        auto r = check_for_update();
+        if (!r) {
+            FA_WARN("editor", "update check: {}", r.error().to_string());
+            if (manual) {
+                updateNote_ = "Update check failed: " + r.error().to_string();
+                updateNoteLevel_ = 1;
+            }
+        } else if (r->available()) {
+            update_ = std::move(*r);
+            updateStage_ = UpdateStage::Offer;
+        } else if (manual) {
+            updateNote_ = std::string("FactorIA ") + FA_ENGINE_VERSION + " is the newest version.";
+            updateNoteLevel_ = 0;
+        }
+        updateChecking_ = false;
+    });
+}
+
 void Editor::draw_update_popup() {
+    if (const int level = updateNoteLevel_.exchange(-1); level >= 0) notify(updateNote_, level);
     const UpdateStage stage = updateStage_;
     if (stage == UpdateStage::Idle) return;
     const char* id = "FactorIA update###update";
@@ -535,10 +559,36 @@ void Editor::draw_update_popup() {
     ImGui::BeginChild("##notes", ImVec2(640, 340), ImGuiChildFlags_Borders);
     draw_markdown(update_.notes);
     ImGui::EndChild();
-    if (stage == UpdateStage::Offer) {
+    auto releases_button = [&] {
+        if (ImGui::Button("Open Releases page", ImVec2(180, 0))) {
+            if (std::string why = open_url(update_.releasesUrl.empty() ? update_releases_url() : update_.releasesUrl);
+                !why.empty())
+                notify(why, 1);
+        }
+        at_track("update:releases");
+    };
+    if (stage == UpdateStage::Offer && !update_.verifiable()) {
+        // Without its signed list or its RELEASE_VERSION the editor cannot check what it would download, so it never
+        // installs it.
         ImGui::PushTextWrapPos(640);
-        ImGui::TextDisabled("Update downloads it, replaces this version and reopens the editor (and the open project). "
-                            "Not now keeps this version; the editor asks again the next time it opens.");
+        ImGui::TextColored(
+            ImVec4(1, 0.75f, 0.3f, 1),
+            "This release has no signed SHA256SUMS or no RELEASE_VERSION file, so it cannot be verified. "
+            "Releases before 0.40.0 have neither; if this one is newer, it is incomplete or was "
+            "altered. The editor does not install what it cannot verify.");
+        ImGui::TextDisabled("Download it from the Releases page and check it as docs/GETTING_STARTED.md, \"Check your "
+                            "download\", says.");
+        ImGui::PopTextWrapPos();
+        releases_button();
+        ImGui::SameLine();
+        if (ImGui::Button("Not now", ImVec2(120, 0))) close();
+        at_track("update:notnow");
+    } else if (stage == UpdateStage::Offer) {
+        ImGui::PushTextWrapPos(640);
+        ImGui::TextDisabled(
+            "Update downloads it, checks it against the release's signed list of checksums, replaces this "
+            "version and reopens the editor (and the open project). "
+            "Not now keeps this version; the editor asks again the next time it opens.");
         ImGui::PopTextWrapPos();
         if (ImGui::Button("Update", ImVec2(120, 0))) {
             updateProgress_ = 0;
@@ -560,6 +610,8 @@ void Editor::draw_update_popup() {
         ImGui::PushTextWrapPos(640);
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", updateError_.c_str());
         ImGui::PopTextWrapPos();
+        releases_button();
+        ImGui::SameLine();
         if (ImGui::Button("Close", ImVec2(120, 0))) close();
     } else {  // Installed: quit (the unsaved-changes dialog still asks), on_cleanup starts the new editor
         restartAfterQuit_ = true;

@@ -515,8 +515,16 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     REQUIRE_FALSE(publish.empty());
 
     // The steps of the job, each from its "- name:" or "- uses:" line to the next one.
+    // A comment line that names the needle is not the step: those lines are skipped.
     auto step_with = [&](const std::string& needle) {
-        const std::size_t at = publish.find(needle);
+        std::size_t at = publish.find(needle);
+        while (at != std::string::npos) {
+            const std::size_t lineStart = publish.rfind('\n', at);
+            const std::size_t first =
+                publish.find_first_not_of(" \t", lineStart == std::string::npos ? 0 : lineStart + 1);
+            if (first == std::string::npos || publish[first] != '#') break;
+            at = publish.find(needle, at + needle.size());
+        }
         REQUIRE_MESSAGE(at != std::string::npos, "no step has: " << needle);
         const std::size_t begin = publish.rfind("\n      - ", at);
         const std::size_t end = publish.find("\n      - ", at);
@@ -533,6 +541,11 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     CHECK(has_text(sign, "LC_ALL=C sort"));
     CHECK(has_text(sign, "> SHA256SUMS"));
     CHECK(has_text(sign, "dist/SHA256SUMS"));
+    // RELEASE_VERSION (the tag) is written into dist before the list is made, so the signed list names it.
+    CHECK(has_text(sign, "> dist/RELEASE_VERSION"));
+    CHECK(has_text(sign, "\"$GITHUB_REF_NAME\""));
+    CHECK(sign.find("> dist/RELEASE_VERSION") < sign.find("> SHA256SUMS"));
+    CHECK(has_text(sign, "grep -q '  RELEASE_VERSION$' SHA256SUMS"));
     CHECK(has_text(sign, "\"keyEnv\":\"FA_RELEASE_SIGNING_KEY\""));
     CHECK(has_text(sign, "FactorIA-linux-x64.tar.gz"));       // the factoria that signs is the release's own
     CHECK(has_text(sign, "-z \"$FA_RELEASE_SIGNING_KEY\""));  // no secret: the step fails, it never publishes unsigned

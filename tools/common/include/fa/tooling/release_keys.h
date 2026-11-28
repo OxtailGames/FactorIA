@@ -76,4 +76,36 @@ Result<std::map<std::string, std::string>> parse_sha256sums(std::string_view tex
 // was replaced).
 Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes);
 
+// The same for a file too big to hold in memory: `sha256Hex` is its SHA-256 as 64 lower-case hex characters (fa::sha256_file_hex).
+Result<void> check_release_digest(const ReleaseManifest& manifest, std::string_view name, std::string_view sha256Hex);
+
+// ROLLBACK AND REPLAY. A signed list proves a file belongs to SOME release, not to the one that was asked for: someone
+// who controls the release assets could serve an old, vulnerable release's signed files under a new tag. So every
+// release from
+// 0.40.0 on also carries a tiny file `RELEASE_VERSION` (the tag, e.g. `v0.40.0`), listed and signed in SHA256SUMS like
+// every other file. A program that downloads from a tag fetches it too, checks it against the signed list and requires
+// it to equal the tag it asked for (`check_release_version`).
+inline constexpr std::string_view kReleaseVersionFile = "RELEASE_VERSION";
+inline constexpr std::size_t kMaxReleaseVersionBytes = 64;
+
+// What a release tag says about its files. Releases before 0.40.0 were never signed (no SHA256SUMS, no
+// RELEASE_VERSION); 0.40.0 and newer always are, so a release of that era without them was altered or is incomplete and
+// is refused. A tag that is not `v<major>.<minor>.<patch>` (or without the `v`) cannot be placed in either era and is
+// refused like a signed one.
+enum class ReleaseEra {
+    Unsigned,  // below 0.40.0: no signed list exists
+    Signed,    // 0.40.0 or newer: the signed list and RELEASE_VERSION are required
+    Unknown,   // the tag is not a plain version: treated as Signed (nothing is relaxed for it)
+};
+ReleaseEra release_era(std::string_view tag);
+
+// Reads `bytes` (the contents of RELEASE_VERSION, already checked against the manifest by the caller through
+// `check_release_file`: this function does that too) and requires its text to equal `expectedTag`. Returns the tag it
+// read.
+Result<std::string> check_release_version(const ReleaseManifest& manifest, crypto::ByteView bytes,
+                                          std::string_view expectedTag);
+
+// Parses `v1.2.3` or `1.2.3` (three numbers, no suffix). False for anything else.
+bool parse_release_version(std::string_view text, int out[3]);
+
 }  // namespace fa

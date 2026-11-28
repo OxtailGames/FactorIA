@@ -991,6 +991,8 @@ public:
     void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
+    void start_update_check(
+        bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
 
     // Export window (export_panel.cpp): one button per platform. Each row is checked with fa::plan_export and a button
     // runs fa::export_project on a worker thread (export_job.h); the window shows the report it returns.
@@ -1343,7 +1345,12 @@ public:
     std::string updateError_;  // written before Failed
     std::atomic<float> updateProgress_{0};
     std::thread updateThread_;
-    std::thread launcherThread_;     // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
+    std::atomic<bool> updateChecking_{false};  // updateThread_ is asking GitHub
+    std::atomic<int> updateNoteLevel_{-1};     // the answer of a manual check for the UI thread's toast (-1 = none yet)
+    std::string updateNote_;                   // written before updateNoteLevel_
+    bool updateCheckAtStart_ =
+        true;                     // the setting (fa/editor/update.h, update_check_enabled); the autotest never reads it
+    std::thread launcherThread_;  // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
     bool restartAfterQuit_ = false;  // on_cleanup starts the updated editor
 
     // The program replaced on disk (tooling/self_update.h, docs/EDITOR.md "Updates"): files copied over the installation without

@@ -136,18 +136,67 @@ Result<ReleaseManifest> verify_release_manifest(crypto::ByteView sumsBytes, cryp
     return verify_release_manifest_with(release_public_keys(), sumsBytes, sigBytes);
 }
 
-Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes) {
+Result<void> check_release_digest(const ReleaseManifest& manifest, std::string_view name, std::string_view sha256Hex) {
     const auto it = manifest.sha256.find(std::string(name));
     if (it == manifest.sha256.end())
         return Error{"The release's signed list has no entry for '" + std::string(name) + "'.",
                      "A file the release did not sign is never installed. This release may be damaged or incomplete: "
                      "check the Releases page, or install by hand."};
-    const std::string got = crypto::hex_encode(crypto::sha256(bytes));
-    if (got != it->second)
-        return Error{"'" + std::string(name) + "' does not match the signed list: its SHA-256 is " + got +
-                         " and the list says " + it->second + ".",
+    if (sha256Hex != it->second)
+        return Error{"'" + std::string(name) + "' does not match the signed list: its SHA-256 is " +
+                         std::string(sha256Hex) + " and the list says " + it->second + ".",
                      "The download is damaged or was replaced. Download it again; do not install this copy."};
     return {};
+}
+
+Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes) {
+    return check_release_digest(manifest, name, crypto::hex_encode(crypto::sha256(bytes)));
+}
+
+bool parse_release_version(std::string_view text, int out[3]) {
+    if (!text.empty() && text.front() == 'v') text.remove_prefix(1);
+    std::size_t pos = 0;
+    for (int part = 0; part < 3; ++part) {
+        if (part > 0) {
+            if (pos >= text.size() || text[pos] != '.') return false;
+            ++pos;
+        }
+        const std::size_t start = pos;
+        long value = 0;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9' && pos - start < 6) {
+            value = value * 10 + (text[pos] - '0');
+            ++pos;
+        }
+        if (pos == start) return false;
+        if (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') return false;  // more than 6 digits
+        out[part] = static_cast<int>(value);
+    }
+    return pos == text.size();
+}
+
+ReleaseEra release_era(std::string_view tag) {
+    int v[3] = {0, 0, 0};
+    if (!parse_release_version(tag, v)) return ReleaseEra::Unknown;
+    if (v[0] == 0 && v[1] < 40) return ReleaseEra::Unsigned;
+    return ReleaseEra::Signed;
+}
+
+Result<std::string> check_release_version(const ReleaseManifest& manifest, crypto::ByteView bytes,
+                                          std::string_view expectedTag) {
+    if (bytes.size() > kMaxReleaseVersionBytes)
+        return Error{std::string(kReleaseVersionFile) + " is " + std::to_string(bytes.size()) +
+                         " bytes; it holds one tag.",
+                     "The release was altered. Do not install from it."};
+    if (auto ok = check_release_file(manifest, kReleaseVersionFile, bytes); !ok)
+        return Error{ok.error().message, ok.error().hint};
+    std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
+    if (text != expectedTag)
+        return Error{"The release's signed " + std::string(kReleaseVersionFile) + " says '" + text +
+                         "' but the download was asked for '" + std::string(expectedTag) + "'.",
+                     "Files of another release were served under this tag (a rollback or a replay). Do not install "
+                     "from this download."};
+    return text;
 }
 
 }  // namespace fa

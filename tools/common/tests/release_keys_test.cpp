@@ -176,3 +176,53 @@ TEST_CASE("release manifest: check_release_file compares a download with the sig
     REQUIRE_FALSE(unlisted.ok());
     CHECK(unlisted.error().message.find("no entry") != std::string::npos);
 }
+
+TEST_CASE("release era: 0.40.0 and newer are signed, older are not, and what does not parse is never relaxed") {
+    CHECK(release_era("v0.39.9") == ReleaseEra::Unsigned);
+    CHECK(release_era("v0.1.0") == ReleaseEra::Unsigned);
+    CHECK(release_era("0.39.0") == ReleaseEra::Unsigned);
+    CHECK(release_era("v0.40.0") == ReleaseEra::Signed);
+    CHECK(release_era("v0.40.1") == ReleaseEra::Signed);
+    CHECK(release_era("v0.100.0") == ReleaseEra::Signed);
+    CHECK(release_era("v1.0.0") == ReleaseEra::Signed);
+    CHECK(release_era("v0.40.0-rc1") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.40") == ReleaseEra::Unknown);
+    CHECK(release_era("latest") == ReleaseEra::Unknown);
+    CHECK(release_era("") == ReleaseEra::Unknown);
+    CHECK(release_era("v") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.9.1") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.x") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.9999999") == ReleaseEra::Unknown);
+}
+
+TEST_CASE("release manifest: RELEASE_VERSION must be signed and equal the tag that was asked for") {
+    const std::string file = "v0.40.0\n";
+    ReleaseManifest m;
+    m.sha256["RELEASE_VERSION"] = crypto::hex_encode(crypto::sha256(crypto::as_bytes(file)));
+
+    auto ok = check_release_version(m, crypto::as_bytes(file), "v0.40.0");
+    REQUIRE(ok.ok());
+    CHECK(*ok == "v0.40.0");
+
+    // The files of another release served under this tag.
+    auto replay = check_release_version(m, crypto::as_bytes(file), "v0.41.0");
+    REQUIRE_FALSE(replay.ok());
+    CHECK(replay.error().message.find("v0.41.0") != std::string::npos);
+
+    // A file the signed list does not match.
+    const std::string other = "v0.41.0\n";
+    CHECK_FALSE(check_release_version(m, crypto::as_bytes(other), "v0.41.0").ok());
+
+    // A list that does not name it.
+    ReleaseManifest none;
+    none.sha256["x"] = m.sha256["RELEASE_VERSION"];
+    auto unlisted = check_release_version(none, crypto::as_bytes(file), "v0.40.0");
+    REQUIRE_FALSE(unlisted.ok());
+    CHECK(unlisted.error().message.find("no entry") != std::string::npos);
+
+    // More than one tag's worth of bytes.
+    const std::string big(200, 'v');
+    ReleaseManifest bm;
+    bm.sha256["RELEASE_VERSION"] = crypto::hex_encode(crypto::sha256(crypto::as_bytes(big)));
+    CHECK_FALSE(check_release_version(bm, crypto::as_bytes(big), big).ok());
+}

@@ -11,7 +11,7 @@ namespace fa {
 
 namespace {
 
-constexpr const char* kCmakeSums = "https://github.com/Kitware/CMake/releases/download/v";
+constexpr const char* kCmakeDownloadBase = "https://github.com/Kitware/CMake/releases/download/v";
 
 // The SHA-256 values of Kitware's own `cmake-3.31.6-SHA-256.txt` (https://github.com/Kitware/CMake/releases/tag/v3.31.6),
 // copied by hand once when the pin was made; the install no longer reads that file. Raising kSetupCmakeVersion means
@@ -61,8 +61,8 @@ std::vector<SetupPin> build() {
     // CMake
     for (const CmakeAsset& a : kCmakeAssets)
         add("cmake", "cmake", "CMake (Kitware's official release)", kSetupCmakeVersion, a.host, a.arch,
-            std::string(kCmakeSums) + kSetupCmakeVersion + "/cmake-" + kSetupCmakeVersion + "-" + a.name, a.sha256,
-            a.sizeMb, "BSD-3-Clause");
+            std::string(kCmakeDownloadBase) + kSetupCmakeVersion + "/cmake-" + kSetupCmakeVersion + "-" + a.name,
+            a.sha256, a.sizeMb, "BSD-3-Clause");
 
     // The Emscripten SDK installer
     add("emsdk", "webplayer", "emsdk, the Emscripten SDK installer (GitHub archive of one commit)",
@@ -128,6 +128,13 @@ std::vector<SetupPin> build() {
     add("android-cmdline-tools", "android", "Android command-line tools (Google's repository listing)",
         std::string(kSetupAndroidCmdlineTools).substr(std::string(kSetupAndroidCmdlineTools).find(';') + 1), "", "",
         kSdkRepositoryUrl, "", 150, "Android Software Development Kit License Agreement", kPinSourceVendor);
+
+    // The players are FactorIA's own release: the packages are checked against the release's SHA256SUMS, whose signature
+    // (SHA256SUMS.sig) is checked against the release keys compiled into factoria. A release older than 0.40.0 has no such
+    // list: its packages are checked against the SHA-256 GitHub shows for them, and the pin record says so.
+    add("players", "players", "factoria_player packages of this factoria's release (github.com/OxtailGames/FactorIA)",
+        "this factoria's release", "", "", "https://github.com/OxtailGames/FactorIA/releases", "", 250, "MIT",
+        kPinSourceSigned);
     return v;
 }
 

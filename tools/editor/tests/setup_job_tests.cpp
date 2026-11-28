@@ -17,6 +17,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_testing.h"
 #include "setup_job.h"
 
 using namespace fa;
@@ -88,7 +89,7 @@ struct World {
             return std::string();  // no PATH, no JAVA_HOME, no ANDROID_HOME: only the folders of this world
         };
         c.host = host;
-        c.pinSha256 = pinSha256;
+        setup_test_seams(c).pinSha256 = pinSha256;
         c.hostArch = "aarch64";
         c.engineVersion = "0.1.3";
         c.executableDir = exeDir.string();
@@ -594,7 +595,7 @@ TEST_CASE("setup job: Cancel stops the download and nothing is installed") {
     w.served[kTagsUrl] =
         R"({"tag_name":"v0.1.3","assets":[{"name":")" + name +
         R"(","size":1000,"browser_download_url":"https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/)" +
-        name + R"(","digest":null}]})";
+        name + R"(","digest":"sha256:)" + std::string(64, '0') + R"("}]})";  // a release before 0.40.0: GitHub's digest
     w.blocked.insert("https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/" + name);
     SetupJob job;
     SetupInstallOptions opt;
@@ -639,7 +640,7 @@ TEST_CASE("setup job: a destructor cancels a running install instead of waiting 
     w.served[kTagsUrl] =
         R"({"tag_name":"v0.1.3","assets":[{"name":")" + name +
         R"(","size":1000,"browser_download_url":"https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/)" +
-        name + R"(","digest":null}]})";
+        name + R"(","digest":"sha256:)" + std::string(64, '0') + R"("}]})";  // a release before 0.40.0: GitHub's digest
     w.blocked.insert("https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/" + name);
     const auto started = std::chrono::steady_clock::now();
     {

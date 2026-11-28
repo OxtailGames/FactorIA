@@ -16,10 +16,13 @@
 #include <fstream>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/export.h"
+#include "fa/tooling/release_keys.h"
 #include "setup_internal.h"
+#include "fa/tooling/setup_testing.h"
 #include "util.h"
 
 namespace fa::setup_detail {
@@ -34,6 +37,123 @@ std::string package_name(const std::string& os) {
     if (os == "windows") return "FactorIA-windows-x64.zip";
     if (os == "macos") return "FactorIA-macos-universal.tar.gz";
     return "FactorIA-linux-x64.tar.gz";
+}
+
+constexpr const char* kManifestName = "SHA256SUMS";
+constexpr const char* kSignatureName = "SHA256SUMS.sig";
+constexpr std::uint64_t kMaxManifestBytes = 1024 * 1024;  // 4096 lines of 64 + 2 + a file name: far below this
+
+constexpr const char* kCheckSigned = "signed manifest";
+constexpr const char* kCheckGithub = "GitHub digest";
+
+std::string releases_page(const ReleaseInfo& release) {
+    return std::string("https://github.com/") + kSetupReleaseRepo + "/releases/tag/" + release.tag;
+}
+
+// What every refusal of a package says after what is wrong: nothing was installed, and where the release is.
+std::string refusal_hint(const ReleaseInfo& release, const std::string& what) {
+    return "Nothing was installed. " + what + " The release is at " + releases_page(release) +
+           ": download a package there by hand and pass the player with `factoria export --player <path>`.";
+}
+
+// The text every refusal for a release without its signed list says: only a release made before 0.40.0 may lack it.
+Fail missing_manifest_failure(const ReleaseInfo& release, const std::string& missing) {
+    return Fail{"checksum_mismatch",
+                make_error("The release " + release.tag + " has no signed " + missing +
+                               ": the packages of this release cannot be verified. Releases before 0.40.0 do not have "
+                               "a signed list; a release of 0.40.0 or newer always does, so this one is incomplete or "
+                               "was altered.",
+                           refusal_hint(release, "Do not install from this release."))};
+}
+
+// Downloads SHA256SUMS, SHA256SUMS.sig and RELEASE_VERSION of `release`, verifies the signature with the release keys
+// and requires RELEASE_VERSION to be signed and to equal `expectedTag` (the tag that was asked for: files of another
+// release served under it are a rollback). `out` stays empty only for a release below 0.40.0 that has none of the files
+// (it was never signed: the caller falls back to GitHub's digest). A tag of 0.40.0 or newer (or one that is not a plain
+// version) without them is refused, so deleting the files never downgrades the check; a release that has one file
+// without the other, or whose signature does not verify, is refused too.
+std::optional<Fail> load_signed_manifest(const SetupContext& ctx, Installer& in, const ReleaseInfo& release,
+                                         const std::string& expectedTag, std::optional<ReleaseManifest>& out) {
+    const ReleaseAsset* sums = release.find(kManifestName);
+    const ReleaseAsset* sig = release.find(kSignatureName);
+    const ReleaseAsset* version = release.find(std::string(kReleaseVersionFile));
+    const bool unsignedEra = release_era(expectedTag) == ReleaseEra::Unsigned;
+    if (release.tag != expectedTag)
+        return Fail{"checksum_mismatch", make_error("GitHub answered for the release '" + release.tag + "' when '" +
+                                                        expectedTag + "' was asked for.",
+                                                    refusal_hint(release, "Try again later."))};
+    if (!sums && !sig && unsignedEra) return std::nullopt;
+    if (!sums && !sig) return missing_manifest_failure(release, std::string(kManifestName) + " and " + kSignatureName);
+    if (!sums || !sig)
+        return Fail{"checksum_mismatch",
+                    make_error("The release " + release.tag + " lists " + (sums ? kManifestName : kSignatureName) +
+                                   " but not " + (sums ? kSignatureName : kManifestName) +
+                                   ", so its packages cannot be verified.",
+                               refusal_hint(release, "The release is incomplete or was changed."))};
+    if (!version && !unsignedEra)
+        return Fail{"checksum_mismatch",
+                    make_error("The release " + release.tag + " has no " + std::string(kReleaseVersionFile) +
+                                   " (every release from 0.40.0 on has one, signed in " + kManifestName +
+                                   "), so it cannot be told from another release's files served under this tag.",
+                               refusal_hint(release, "The release is incomplete or was changed."))};
+    std::vector<std::uint8_t> sumsBytes, sigBytes, versionBytes;
+    std::vector<const ReleaseAsset*> wanted = {sums, sig};
+    if (version) wanted.push_back(version);
+    for (const ReleaseAsset* a : wanted) {
+        const std::uint64_t cap = a == version ? kMaxReleaseVersionBytes : kMaxManifestBytes;
+        if (a->size > cap)
+            return Fail{"checksum_mismatch",
+                        make_error(a->name + " of the release " + release.tag + " is " + std::to_string(a->size) +
+                                       " bytes, far more than it should have.",
+                                   refusal_hint(release, "The release was changed."))};
+        const stdfs::path file = in.staging() / a->name;
+        if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size)) return f;
+        auto bytes = fs::read_bytes(fs::path_to_utf8(file));
+        if (!bytes.ok()) return Fail{"failed", bytes.error()};
+        if (bytes->size() > cap)
+            return Fail{"checksum_mismatch",
+                        make_error(a->name + " of the release " + release.tag + " is " + std::to_string(bytes->size()) +
+                                       " bytes, far more than it should have.",
+                                   refusal_hint(release, "The release was changed."))};
+        (a == sums ? sumsBytes : a == sig ? sigBytes : versionBytes) = std::move(*bytes);
+    }
+    const bool testKeys = ctx.testSeams && !ctx.testSeams->releaseKeys.empty();
+    auto manifest = testKeys ? verify_release_manifest_with(ctx.testSeams->releaseKeys, sumsBytes, sigBytes)
+                             : verify_release_manifest(sumsBytes, sigBytes);
+    if (!manifest.ok())
+        return Fail{"checksum_mismatch",
+                    make_error("The signed checksum list of the release " + release.tag +
+                                   " does not verify: " + manifest.error().message,
+                               refusal_hint(release, manifest.error().hint.empty() ? "The list was not trusted."
+                                                                                   : manifest.error().hint))};
+    if (version)
+        if (auto v = check_release_version(*manifest, versionBytes, expectedTag); !v.ok())
+            return Fail{"checksum_mismatch", make_error("The release " + release.tag +
+                                                            " does not pass its version check: " + v.error().message,
+                                                        refusal_hint(release, v.error().hint))};
+    out = std::move(*manifest);
+    return std::nullopt;
+}
+
+// The package `archive` just downloaded against the signed list, or (a release older than 0.40.0, with no list) against the
+// SHA-256 GitHub shows for the asset. No weaker check follows: no digest, no install.
+std::optional<Fail> verify_package(const ReleaseInfo& release, const ReleaseAsset& asset, const stdfs::path& archive,
+                                   std::uint64_t bytes, const std::optional<ReleaseManifest>& manifest) {
+    if (asset.size && bytes != asset.size)
+        return Fail{"checksum_mismatch",
+                    make_error("The download of " + asset.name + " has " + std::to_string(bytes) +
+                                   " bytes but the release lists " + std::to_string(asset.size) + ".",
+                               refusal_hint(release, "Run it again; if it keeps failing, check for a proxy or "
+                                                     "antivirus that rewrites downloads."))};
+    if (!manifest) return verify_checksum(archive, "sha256", asset.sha256, asset.name);
+    auto actual = sha256_file_hex(archive);
+    if (!actual.ok()) return Fail{"failed", actual.error()};
+    if (auto r = check_release_digest(*manifest, asset.name, *actual); !r.ok())
+        return Fail{"checksum_mismatch",
+                    make_error("The download of " + asset.name + " does not match the signed list of the release " +
+                                   release.tag + ": " + r.error().message,
+                               refusal_hint(release, "It was damaged or changed on the way."))};
+    return std::nullopt;
 }
 
 stdfs::path players_root(const SetupContext& ctx) {
@@ -305,29 +425,54 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
     // The web player is in every package: this machine's own is the one to take it from.
     if (needWeb && std::find(packages.begin(), packages.end(), ctx.host_os()) == packages.end())
         packages.push_back(ctx.host_os());
+    // Which packages the release has, and how each will be checked, before anything big is downloaded.
+    for (const std::string& os : packages)
+        if (!release->find(package_name(os)))
+            return in.fail("no_release",
+                           make_error("The release " + release->tag + " has no " + package_name(os) + " package (yet).",
+                                      "Its packages may still be uploading: try again in a few minutes."));
+    std::optional<ReleaseManifest> manifest;
+    if (auto f = load_signed_manifest(ctx, in, *release, fellBack ? release->tag : tag, manifest)) return in.fail(*f);
+    if (manifest) {
+        for (const std::string& os : packages)
+            if (!manifest->sha256.count(package_name(os)))
+                return in.fail(
+                    "checksum_mismatch",
+                    make_error("The signed checksum list of the release " + release->tag + " has no entry for " +
+                                   package_name(os) + ", so that package cannot be verified.",
+                               refusal_hint(*release, "A file the release did not sign is never installed.")));
+        ctx.say("The checksum list of " + release->tag + " is signed by the release key " + manifest->keyName + " (" +
+                manifest->keyId + ").");
+    } else {
+        // A release made before 0.40.0 has no signed list. GitHub's own SHA-256 of the asset is the only check left, and
+        // when it shows none there is nothing to compare with: no size-only install.
+        for (const std::string& os : packages) {
+            const ReleaseAsset* a = release->find(package_name(os));
+            if (a->sha256.empty())
+                return in.fail("checksum_mismatch",
+                               make_error("The release " + release->tag + " has no signed checksum list (" +
+                                              kManifestName + " and " + kSignatureName +
+                                              ", made from 0.40.0) and GitHub shows no SHA-256 for " + a->name +
+                                              ", so this download cannot be verified.",
+                                          refusal_hint(*release, "Use a release from 0.40.0 on (update FactorIA).")));
+        }
+        const std::string note = "The release " + release->tag +
+                                 " has no signed checksum list (releases from 0.40.0 have): its packages are checked "
+                                 "against the SHA-256 GitHub shows for them.";
+        ctx.say(note);
+        in.report.warnings.push_back(note);
+    }
+    const std::string check = manifest ? kCheckSigned : kCheckGithub;
     for (const std::string& os : packages) {
         StepTimer timer;
         const std::string name = package_name(os);
         const ReleaseAsset* asset = release->find(name);
-        if (!asset)
-            return in.fail("no_release",
-                           make_error("The release " + release->tag + " has no " + name + " package (yet).",
-                                      "Its packages may still be uploading: try again in a few minutes."));
         const stdfs::path archive = in.staging() / name;
         std::uint64_t bytes = 0;
         if (auto f =
                 download_file(ctx, asset->url, archive, "FactorIA " + release->tag + " for " + os, asset->size, &bytes))
             return in.fail(*f);
-        if (!asset->sha256.empty()) {
-            if (auto f = verify_checksum(archive, "sha256", asset->sha256, name)) return in.fail(*f);
-        } else {
-            in.report.warnings.push_back("GitHub lists no checksum for " + name + ", so only its size was compared.");
-            if (asset->size && bytes != asset->size)
-                return in.fail("checksum_mismatch",
-                               make_error("The download of " + name + " has " + std::to_string(bytes) +
-                                              " bytes but the release lists " + std::to_string(asset->size) + ".",
-                                          "Run it again."));
-        }
+        if (auto f = verify_package(*release, *asset, archive, bytes, manifest)) return in.fail(*f);
         const stdfs::path unpacked = in.make_staging_subdir("pkg-" + os);
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;
@@ -366,7 +511,7 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
             s.id = "player-" + os;
             s.title = "factoria_player for " + os;
             s.outcome = "installed";
-            s.detail = "from " + name + " of the release " + release->tag;
+            s.detail = "from " + name + " of the release " + release->tag + " (SHA-256 checked: " + check + ")";
             s.path = player_path(ctx, os).string();
             s.downloadedBytes = bytes;
             s.seconds = timer.seconds();
@@ -415,6 +560,11 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
             s.seconds = timer.seconds();
             in.add_step(s);
         }
+    }
+    if (const SetupPin* table = find_setup_pin("players")) {
+        SetupPin pin = *table;
+        pin.version = release->tag;
+        in.record_pin(pin, true, release->tag, check);
     }
     in.report.paths = {{"players", root.string()}};
     if (needMobile) in.report.paths.emplace_back("mobile", (root / "mobile").string());

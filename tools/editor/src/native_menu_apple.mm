@@ -180,7 +180,7 @@ public:
         }
         int n = 0;
         for (const auto& node : run) {
-            if (!node->item.enabled || !node->item.action) continue;  // turned off since the click
+            if (!node->item.is_enabled() || !node->item.action) continue;  // turned off since the click
             node->item.action();
             ++n;
         }
@@ -293,7 +293,7 @@ private:
     void refresh(Node& n) {
         NSMenuItem* mi = n.ns;
         if (mi) {
-            const bool on = n.item.enabled && !(textInput_ && n.item.yieldsToText);
+            const bool on = n.item.is_enabled() && !(textInput_ && n.item.yieldsToText);
             if (mi.enabled != on) mi.enabled = on;
             // A text box has the keyboard: Cmd+Z, Cmd+S... must reach it, and a menu item with that key equivalent would take them.
             // So these items give up their key while it is typing, unless the user is in the menus (then the shortcut is shown).

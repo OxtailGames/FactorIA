@@ -83,10 +83,19 @@ public:
 
     // A download of the pin table whose SHA-256 (or the vendor's checksum) matched: finish() writes it to
     // <home>/tools/sources/<component>.json, which `setup.status` reads back as the component's origin.
-    void record_pin(const SetupPin& pin, bool hashChecked);
+    // `release` is for the `players` pin: the tag of the release the packages came from. `check` says how the download
+    // was checked ("signed manifest", "GitHub digest", "SHA-1 of Google's listing..."); setup.status shows both.
+    // `pin.version` is what the record keeps as the version: pass a copy of the pin with the version that was really
+    // installed.
+    void record_pin(const SetupPin& pin, bool hashChecked, std::string release = {}, std::string check = {});
 
 private:
-    std::vector<std::pair<SetupPin, bool>> pins_;
+    struct RecordedPin {
+        SetupPin pin;
+        bool hashChecked = false;
+        std::string release, check;
+    };
+    std::vector<RecordedPin> pins_;
     stdfs::path staging_;
     bool staged_ = false;
     std::chrono::steady_clock::time_point start_;
@@ -120,7 +129,8 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
 std::optional<Fail> verify_checksum(const stdfs::path& file, const std::string& type, const std::string& expected,
                                     const std::string& what);
 
-// The hash a pin is checked against: the table's, or the one a test put in ctx.pinSha256 under the pin's id.
+// The hash a pin is checked against: the table's, or the one a test put in the SetupTestSeams of the context under the
+// pin's id.
 std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin);
 
 // Where the install of `component` records its pins, and what `setup.status` shows from it.
