@@ -63,9 +63,11 @@ TEST_CASE("mcp and ai: an untrusted project's wide tool is listed as skipped, an
     stdfs::create_directories(scratch.root / "game" / "tools");
     std::ofstream(scratch.root / "game" / "tools" / "builder.js")
         << "globalThis.BUILDER_TOP = 1;\n"
-           "export default { name: 'builder', summary: 'Builds.', capabilities: ['read', 'writeProject'], run() { return 1; } };\n";
+           "export default { name: 'builder', summary: 'Builds.', capabilities: ['read', 'writeProject'], run() { "
+           "return 1; } };\n";
     std::ofstream(scratch.root / "game" / "tools" / "looker.js")
-        << "export default { name: 'looker', summary: 'Looks.', capabilities: ['read', 'state'], run() { return 2; } };\n";
+        << "export default { name: 'looker', summary: 'Looks.', capabilities: ['read', 'state'], run() { return 2; } "
+           "};\n";
     REQUIRE_FALSE(project_trusted(scratch.root / "game"));
 
     cli::SessionOptions so;

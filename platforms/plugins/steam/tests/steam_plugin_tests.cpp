@@ -243,6 +243,9 @@ struct SteamGame {
         c.hotReload = false;
         c.platformBackend = backend;
         c.platformFallback = fallback;
+        c.projectTrusted = [] {
+            return true;
+        };  // the fixture's own plugin: this test is about what it does once loaded
         return c;
     }
 };

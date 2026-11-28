@@ -218,7 +218,8 @@ std::string scan_tool_name(const std::string& source) {
     const std::size_t start = m.bare.find("export default");
     if (start == std::string::npos) return "";
     const std::string key = "name";
-    for (std::size_t pos = m.bare.find(key, start); pos != std::string::npos; pos = m.bare.find(key, pos + key.size())) {
+    for (std::size_t pos = m.bare.find(key, start); pos != std::string::npos;
+         pos = m.bare.find(key, pos + key.size())) {
         if (ident_before(m.bare, pos)) continue;
         const std::size_t after = pos + key.size();
         if (after < m.bare.size() && ident_char(m.bare[after])) continue;

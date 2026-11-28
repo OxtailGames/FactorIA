@@ -119,8 +119,9 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   `{read, state}` skipped, and records nothing; it asks again the next time.
 - After a grant the editor opens the project again (when there is no unsaved work; with unsaved work it says so and waits
   for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask. The editor checks trust in the background: it starts the
-  engine of a project without its plugins, and when the check says the project is trusted (or after a grant) it opens the
-  project once more by itself, when there is no unsaved work, so the plugins load.
+  engine of a project without its plugins and without its wide tools and tests, and when the check says the project is trusted
+  (or after a grant) it opens the project once more by itself, when there is no unsaved work, so they load; with unsaved
+  work it says so and waits for you.
 - **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
   **Stop trusting this project**, which forgets it.
 

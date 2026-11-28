@@ -16,7 +16,8 @@ namespace {
 bool contains(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
 void add_write_command(TestHost& h, int& counter) {
-    h.cmds.add({"fake.write", "builtin", "", Json::object({{"type", "object"}, {"properties", Json::object()}}), false, "fake"},
+    h.cmds.add({"fake.write", "builtin", "", Json::object({{"type", "object"}, {"properties", Json::object()}}), false,
+                "fake"},
                [&counter](const Json&) {
                    ++counter;
                    return Json::object({{"ran", true}});
@@ -118,10 +119,12 @@ TEST_CASE("project trust: an untrusted project's wide tool is not evaluated, a n
            "globalThis.NARROW_TOP = 1;\n"
            "export default { name: 'narrow', summary: 's', capabilities: ['read', 'state'], run() { return 1; } };");
     h.file("tools/ro.js", "export default { name: 'ro', summary: 's', readOnly: true, run() { return 2; } };");
-    h.file("tools/wide.js",
-           "globalThis.WIDE_TOP = 1;\n"
-           "export default { name: 'wide', summary: 's', capabilities: ['read', 'writeProject'], run() { return 3; } };");
-    h.file("tools/plain.js", "globalThis.PLAIN_TOP = 1;\nexport default { name: 'plain', summary: 's', run() { return 4; } };");
+    h.file(
+        "tools/wide.js",
+        "globalThis.WIDE_TOP = 1;\n"
+        "export default { name: 'wide', summary: 's', capabilities: ['read', 'writeProject'], run() { return 3; } };");
+    h.file("tools/plain.js",
+           "globalThis.PLAIN_TOP = 1;\nexport default { name: 'plain', summary: 's', run() { return 4; } };");
     h.file("tools/dynamic.js",
            "globalThis.DYN_TOP = 1;\nconst caps = ['read', 'process'];\n"
            "export default { name: 'dyn', summary: 's', capabilities: caps, run() { return 5; } };");
@@ -131,7 +134,7 @@ TEST_CASE("project trust: an untrusted project's wide tool is not evaluated, a n
         REQUIRE(r.ok());
         return r->get<std::string>();
     };
-    CHECK(type_of("NARROW_TOP") == "number");  // evaluated
+    CHECK(type_of("NARROW_TOP") == "number");   // evaluated
     CHECK(type_of("WIDE_TOP") == "undefined");  // its top level never ran
     CHECK(type_of("PLAIN_TOP") == "undefined");
     CHECK(type_of("DYN_TOP") == "undefined");
