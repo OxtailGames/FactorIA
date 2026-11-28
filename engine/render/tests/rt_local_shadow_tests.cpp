@@ -452,7 +452,7 @@ TEST_CASE(
     REQUIRE(fn != std::string::npos);
     // The depth slope is read from the per-fragment global (no derivative inside a light's branch), and the texels around the fragment's own are
     // searched in a 3 x 3 block, the darkest of those that show the surface answering (a silhouette does not flicker to "lit"). The eight are
-    // eight calls of fa_rt_local_tap, never a loop: a for over the nine texels made the WARP of Windows Server 2022 lose the device.
+    // eight calls of fa_rt_local_tap, never a loop (the reason is on that function in mesh_common.glsl).
     const std::string body = glsl.substr(fn, glsl.find("\n}\n", fn) - fn);
     CHECK(body.find("fwidth(") == std::string::npos);
     CHECK(body.find("fa_rt_slope") != std::string::npos);

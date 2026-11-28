@@ -43,6 +43,11 @@ struct D3d12Options {
     bool debugLayer = false;
     // GPU-based validation (with debugLayer): checks descriptors and resource states on the GPU. Slow.
     bool gpuValidation = false;
+    // DRED (auto-breadcrumbs and page-fault data), switched on together with debugLayer so a device removal says which
+    // command of which list the GPU was at. D3D12 keeps these settings per PROCESS, not per device: once on, every
+    // device the process makes after this one has them too, and false here does not switch them off again. Set false
+    // (make_device: FA_D3D12_NO_DRED=1) to leave them as they are, e.g. under a GPU debugger that owns them.
+    bool dred = true;
     // Frames the CPU may record ahead of the GPU: 1 to 3.
     int framesInFlight = kInflightFrames;
     // A COMPUTE queue (Features::asyncCompute: QueueKind::Compute lists run on it) and a COPY queue
@@ -1226,6 +1231,11 @@ private:
     // finds the device removed it reports one error that names `during` and the last pipeline and list; no
     // error on a live device or after the first one.
     void note_removal(const std::string& during);
+    // True when the device is lost and no note_removal reported it yet: the guard that keeps the strings of
+    // note_removal's argument from being built on a live device (it runs after every list executed and pipeline made).
+    bool removal_unreported() const {
+        return !removalNoted_.load(std::memory_order_relaxed) && device_->GetDeviceRemovedReason() != S_OK;
+    }
     // Logs DRED's breadcrumbs (per command list: its name, its queue, how many of its commands the GPU finished and
     // the ones around the first it did not) and its page fault (the address and the allocations at it) as one error.
     void log_dred() const;
@@ -1300,16 +1310,22 @@ private:
     bool warp_ = false;
     bool debugLayer_ = false;
     bool gpuValidation_ = false;
-    // DRED (Device Removed Extended Data) was switched on with the debug layer: a removal is logged once with the
-    // last commands each list ran and, where the driver tells, the GPU address that faulted (log_dred).
+    // DRED (Device Removed Extended Data) was switched on with the debug layer (and D3d12Options::dred): a removal is
+    // logged once with the last commands each list ran and, where the driver tells, the GPU address that faulted
+    // (log_dred).
     bool dred_ = false;
     mutable std::atomic<bool> dredLogged_{false};
     // What the device was doing when it first saw its removal (removed_reason, note_removal), and the last pipeline and
-    // list it was asked to make or execute (the first suspects). A leaf lock.
+    // list it was asked to make or execute (the first suspects). A leaf lock. removedDuring_ is empty when the first
+    // call that saw the removal named nothing (removalSeen_ tells whether any call saw it). The list is kept as its
+    // label and its queue's static name (lastListQueue_ null: none yet), so executing a list builds no string; the text
+    // is made when a removal is reported.
     mutable std::mutex trailMutex_;
+    mutable bool removalSeen_ = false;
     mutable std::string removedDuring_;
     std::string lastPipeline_;
-    std::string lastList_;
+    std::string lastListLabel_;
+    const char* lastListQueue_ = nullptr;
     std::atomic<bool> removalNoted_{false};
     int framesInFlight_ = kInflightFrames;
 

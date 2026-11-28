@@ -4,6 +4,7 @@
 #include "gpu/vulkan_device.h"
 
 #include <string>
+#include <type_traits>
 
 #if !defined(FA_VULKAN_BACKEND)
 
@@ -624,6 +625,8 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
 #undef FA_VK_LOAD_INSTANCE
     if (!hooks_.empty()) {  // a hook may hand its own instance functions (vkCreateDevice: Streamline's interposer)
 #define FA_VK_HOOK_INSTANCE(name)                                                                                      \
+    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
+                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(resolve_hooked(#name, nullptr, reinterpret_cast<HookProcAddr>(fn_.name)));
         FA_VK_INSTANCE_FUNCTIONS(FA_VK_HOOK_INSTANCE)
         FA_VK_DEBUG_FUNCTIONS(FA_VK_HOOK_INSTANCE)
@@ -864,8 +867,10 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
                               : "";
     const bool wantRt = *rtMissing == '\0';
     rayTracing_ = wantRt;
-    const bool rtMissingFeature =
-        !wantRt;  // later switch-offs (a failed vkCreateDevice, a missing entry point) are not
+    // Ray queries themselves are what the device lacks (not only bufferDeviceAddress or deferred host operations);
+    // later switch-offs (a failed vkCreateDevice, a missing entry point) are not.
+    const bool rtMissingRayQuery =
+        !accelExtension || !rayQueryExtension || !qAccel.accelerationStructure || !qRayQuery.rayQuery;
     if (!wantRt) {
         rtWhy_ =
             "the vulkan device '" + deviceName_ + "' has no ray tracing: it lacks " + rtMissing +
@@ -1290,11 +1295,11 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
             rtWhy_ +=
                 std::string("; this is lavapipe of ") + (driver.driverInfo[0] ? driver.driverInfo : "an unnamed Mesa");
-            // Only when a piece is missing: lavapipe lists VK_KHR_acceleration_structure and VK_KHR_ray_query from
-            // Mesa 24.1 (the "Implement/Advertise" commits in https://docs.mesa3d.org/relnotes/24.1.0.html). The
-            // engine's tests trace on Mesa 25.2.8 only. A failed vkCreateDevice or a missing entry point on lavapipe
-            // is a different problem that this would hide.
-            if (rtMissingFeature)
+            // Only when ray queries are what is missing: lavapipe lists VK_KHR_acceleration_structure and
+            // VK_KHR_ray_query from Mesa 24.1 (the "Implement/Advertise" commits in
+            // https://docs.mesa3d.org/relnotes/24.1.0.html). The engine's tests trace on Mesa 25.2.8 only. A failed
+            // vkCreateDevice or a missing entry point on lavapipe is a different problem that this would hide.
+            if (rtMissingRayQuery)
                 rtWhy_ += ", and lavapipe lists ray queries from Mesa 24.1 (verified here on Mesa 25.2.8)";
         } else if (driver.driverName[0]) {
             rtWhy_ += std::string("; its driver is ") + driver.driverName +
@@ -1315,6 +1320,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     }
     if (!hooks_.empty()) {  // a hook may hand its own device functions (vkQueuePresentKHR: Streamline's interposer)
 #define FA_VK_HOOK_DEVICE(name)                                                                                        \
+    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
+                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(resolve_hooked(#name, device_, reinterpret_cast<HookProcAddr>(fn_.name)));
         FA_VK_DEVICE_FUNCTIONS(FA_VK_HOOK_DEVICE)
         FA_VK_SWAPCHAIN_FUNCTIONS(FA_VK_HOOK_DEVICE)
@@ -1733,6 +1740,8 @@ HookProcAddr VulkanDevice::resolve_hooked(const char* name, const void* device, 
 void VulkanDevice::reload_instance_functions() {
     const PFN_vkGetInstanceProcAddr gipa = library_.getInstanceProcAddr;
 #define FA_VK_RELOAD_INSTANCE(name)                                                                                    \
+    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
+                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(                                                                           \
         resolve_hooked(#name, nullptr, reinterpret_cast<HookProcAddr>(gipa(instance_, #name))));
     FA_VK_INSTANCE_FUNCTIONS(FA_VK_RELOAD_INSTANCE)

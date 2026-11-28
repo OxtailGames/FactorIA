@@ -1,8 +1,9 @@
-// M79-P2a-1: the shared pass of the ray traced effects and the hard shadows (src/rt_effect.h, shaders/rt/rt_shadow.{hlsl,metal};
-// docs/design/ARCHITECTURE_RT_EFFECTS.md). Here, on every host: the camera as rays (the formula the kernels rebuild a pixel's world position
-// with, against the projection), the constants block and the binding contract shared by the HLSL and the MSL, and the renderer's frame on the
-// RecordingDevice (nothing when off, one compute pass when on, one message and the raster frame on a device that cannot trace). The kernel
-// itself runs for real in rt_shadow_metal_tests.cpp.
+// M79-P2a-1: the shared pass of the ray traced effects and the hard shadows (src/rt_effect.h,
+// shaders/rt/rt_shadow.{hlsl,metal}; docs/design/ARCHITECTURE_RT_EFFECTS.md). Here, on every host: the camera as rays
+// (the formula the kernels rebuild a pixel's world position with, against the projection), the constants block and the
+// binding contract shared by the HLSL and the MSL, and the renderer's frame on the RecordingDevice (nothing when off,
+// one compute pass when on, one message and the raster frame on a device that cannot trace). The kernel itself runs for
+// real in rt_shadow_metal_tests.cpp.
 #include "test_util.h"
 
 #include <algorithm>
@@ -62,7 +63,8 @@ std::string read_repo_file(const std::string& relative) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-// ---- the camera as rays ------------------------------------------------------------------------------------------------------------
+// ---- the camera as rays
+// ------------------------------------------------------------------------------------------------------------
 
 CameraGeometry make_camera(bool perspective, bool zeroToOne) {
     World w;
@@ -173,7 +175,8 @@ TEST_CASE("rt effect: the seed of a frame is a pure function of the frame serial
     CHECK(seen.size() == 64);
 }
 
-// ---- the contract shared by the HLSL, the MSL and the renderer -------------------------------------------------------------------------
+// ---- the contract shared by the HLSL, the MSL and the renderer
+// -------------------------------------------------------------------------
 
 namespace {
 
@@ -270,7 +273,8 @@ TEST_CASE("rt effect: the shader of a kernel declares the bindings of the contra
         CHECK(pre.binding.hlslRegister == 1);
         CHECK(pre.binding.mslIndex == 1);
         CHECK(pre.binding.spirvBinding == 3);
-        // The sampler Sokol wants for each texture view: Metal and the recording device that stands for it, not D3D12 or Vulkan.
+        // The sampler Sokol wants for each texture view: Metal and the recording device that stands for it, not D3D12
+        // or Vulkan.
         const bool sampler = backend == gpu::Backend::Metal || backend == gpu::Backend::Recording;
         CHECK(fa::render::rt_effect_needs_sampler(backend) == sampler);
         CHECK((d.samplers[0].stage == gpu::ShaderStage::Compute) == sampler);
@@ -311,8 +315,8 @@ TEST_CASE("rt effect: the shader of a kernel declares the bindings of the contra
 TEST_CASE("rt effect: only the sun's shadow factor of the lit shader reads the mask") {
     const std::string glsl = read_repo_file("engine/render/shaders/mesh_common.glsl");
     REQUIRE_FALSE(glsl.empty());
-    // fa_ct_b.y (the draw takes the sun's shadow from view 28) is read in fa_shadow_factor and nowhere else; the local lights call
-    // fa_shadow_local and never see it.
+    // fa_ct_b.y (the draw takes the sun's shadow from view 28) is read in fa_shadow_factor and nowhere else; the local
+    // lights call fa_shadow_local and never see it.
     int reads = 0;
     std::size_t last = 0;
     std::size_t at = 0;
@@ -333,7 +337,8 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader reads the m
     CHECK(last < glsl.find("\n}\n", fn));
 }
 
-// ---- the renderer's frame on the RecordingDevice ---------------------------------------------------------------------------------------
+// ---- the renderer's frame on the RecordingDevice
+// ---------------------------------------------------------------------------------------
 
 namespace {
 
@@ -481,8 +486,8 @@ TEST_CASE("rt effect: hard shadows declare one compute pass after the TLAS and t
     CHECK(tlas < shadows);
     CHECK(prepass < shadows);
     CHECK(shadows < game);
-    // One pipeline, the output and the prepass as views (and the nearest sampler Metal's Sokol wants beside the texture view), one 400-byte constants block, one dispatch of the camera's rectangle in 8 x 8
-    // groups (160 x 96 pixels).
+    // One pipeline, the output and the prepass as views (and the nearest sampler Metal's Sokol wants beside the texture
+    // view), one 400-byte constants block, one dispatch of the camera's rectangle in 8 x 8 groups (160 x 96 pixels).
     REQUIRE(std::size_t(shadows) + 4 < lines.size());
     CHECK(lines[std::size_t(shadows) + 1].find("set_pipeline") != std::string::npos);
     CHECK(lines[std::size_t(shadows) + 2].find("views=2 samplers=1") != std::string::npos);
@@ -602,8 +607,9 @@ TEST_CASE(
     soft.frame(wb);
     INFO(soft.errors());
     CHECK(soft.errors().empty());
-    // Two compute passes: the trace (raysPerPixel rays at the sun's disc into a noisy image) and the pack (the denoised visibility into the
-    // layout the lit pass reads); the denoiser's fragment passes (guide, temporal, a-trous) are between them.
+    // Two compute passes: the trace (raysPerPixel rays at the sun's disc into a noisy image) and the pack (the denoised
+    // visibility into the layout the lit pass reads); the denoiser's fragment passes (guide, temporal, a-trous) are
+    // between them.
     REQUIRE(soft.compute_passes().size() == 2);
     CHECK(soft.compute_passes()[0].find("camera:0/rt-shadows-trace") != std::string::npos);
     CHECK(soft.compute_passes()[1].find("camera:0/rt-shadows-trace") == std::string::npos);
@@ -634,7 +640,8 @@ TEST_CASE(
     for (std::size_t i = 0; i < lines.size(); ++i)
         if (lines[i].find("begin_pass 'rtd-atrous'") != std::string::npos) lastAtrous = int(i);
     CHECK(lastAtrous < pack);
-    // The pack pass has no ray query: no TLAS bound, the trace image and the denoised image as views (output, trace image, denoised image).
+    // The pack pass has no ray query: no TLAS bound, the trace image and the denoised image as views (output, trace
+    // image, denoised image).
     CHECK(lines[std::size_t(pack) + 2].find("views=3") != std::string::npos);
     CHECK(lines[std::size_t(trace) + 2].find("views=2") != std::string::npos);
     CHECK(soft.effects().image_count() == 2);  // the trace image and the packed one
@@ -661,7 +668,8 @@ TEST_CASE("rt effect: a soft frame is the same every frame, and leaving soft fre
     const std::vector<std::string> b = r.lines();
     REQUIRE(a.size() > 30);
     CHECK(a == b);
-    // Back to hard: the trace image, the soft kernels and the denoiser's history go (the images are swept after two frames).
+    // Back to hard: the trace image, the soft kernels and the denoiser's history go (the images are swept after two
+    // frames).
     r.rays(render::RtShadows::Hard);
     for (int i = 0; i < 6; ++i) r.frame(w);
     CHECK(r.effects().image_count() == 1);
@@ -714,12 +722,14 @@ TEST_CASE("rt effect: a second camera draws no rays of its own, and a render sca
     r.frame(w);
     INFO(r.errors());
     CHECK(r.errors().empty());
-    // The ray tracing scene is the main camera's: one trace and one pack, one pair of images; the other camera keeps the cascades.
+    // The ray tracing scene is the main camera's: one trace and one pack, one pair of images; the other camera keeps
+    // the cascades.
     CHECK(r.compute_passes().size() == 2);
     CHECK(r.effects().image_count() == 2);
     CHECK(RendererTestAccess::rt_effect_failure(r.renderer).empty());
-    // A render scale below 1 draws the camera in fewer pixels: the images are made again at that size (the old ones destroyed, none left
-    // behind), the denoiser's history follows, and the effect never skips a frame on a size mismatch.
+    // A render scale below 1 draws the camera in fewer pixels: the images are made again at that size (the old ones
+    // destroyed, none left behind), the denoiser's history follows, and the effect never skips a frame on a size
+    // mismatch.
     r.renderer.set_render_scale(0.5f, 1.0f);
     r.frame(w);
     r.frame(w);
@@ -806,9 +816,10 @@ TEST_CASE("rt effect: a caster whose BLAS is not built yet keeps the cascades' s
     r.frame(w);
     const auto first = RendererTestAccess::rt_shadow_draws(r.renderer);
     const std::uint32_t firstUntraced = RendererTestAccess::rt_scene(r.renderer)->stats().untracedCasters;
-    // Whatever the first frame had in the TLAS (the renderer's scene builds every BLAS of the first frame: the build budget and the failed BLAS
-    // are forced in rt_scene_tests.cpp, where the scene is driven by hand), the cascades are in the lit pass's mask draws exactly when the scene
-    // counted an untraced caster, and a caster without a BLAS (skippedNoBlas) is one of them.
+    // Whatever the first frame had in the TLAS (the renderer's scene builds every BLAS of the first frame: the build
+    // budget and the failed BLAS are forced in rt_scene_tests.cpp, where the scene is driven by hand), the cascades are
+    // in the lit pass's mask draws exactly when the scene counted an untraced caster, and a caster without a BLAS
+    // (skippedNoBlas) is one of them.
     CHECK(first.withCascades == (firstUntraced > 0 ? first.mask : 0));
     if (RendererTestAccess::rt_scene(r.renderer)->stats().skippedNoBlas > 0) CHECK(firstUntraced > 0);
     warm(r, w, 5);
@@ -825,9 +836,10 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
     const std::string body = glsl.substr(fn, glsl.find("\n}\n", fn) - fn);
     CHECK(body.find("fa_ct_b.z > 0.5") != std::string::npos);
     CHECK(body.find("min(rt.g, fa_shadow_sun(") != std::string::npos);
-    // The depth match between the mask's pixel and the fragment follows the surface's slope (MSAA grazing angles): no pixel flips between
-    // the mask and the cascades.
-    // The slope is taken once per fragment, at the start of main (fa_cluster_begin), never inside a light's branch (a derivative of a lane that left).
+    // The depth match between the mask's pixel and the fragment follows the surface's slope (MSAA grazing angles): no
+    // pixel flips between the mask and the cascades.
+    // The slope is taken once per fragment, at the start of main (fa_cluster_begin), never inside a light's branch (a
+    // derivative of a lane that left).
     CHECK(body.find("fa_rt_slope") != std::string::npos);
     CHECK(body.find("fwidth(") == std::string::npos);
     const std::string loopText = read_repo_file("engine/render/shaders/light_loop.glsl");
@@ -838,8 +850,8 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
     CHECK(beginBody.find("fwidth(") != std::string::npos);
     CHECK(beginBody.find("fa_rt_slope =") != std::string::npos);
     CHECK(glsl.find("fwidth(") == std::string::npos);  // no other derivative of the shadow code in this file
-    // fa_ct_b.z is read in that function and in the local lights' fa_shadow_local_rt (M79-P2a-3) and nowhere else: the maps' factor of a local
-    // light (fa_shadow_local) and the full shaders never see the mask or the min.
+    // fa_ct_b.z is read in that function and in the local lights' fa_shadow_local_rt (M79-P2a-3) and nowhere else: the
+    // maps' factor of a local light (fa_shadow_local) and the full shaders never see the mask or the min.
     const std::size_t local = glsl.find("float fa_shadow_local_rt(");
     REQUIRE(local != std::string::npos);
     const std::size_t localEnd = glsl.find("\n}\n", local);
@@ -854,8 +866,9 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
 }
 
 TEST_CASE("rt effect: a compute pipeline the driver refuses is said once, shown by the status, and the cascades stay") {
-    // A pipeline pool that holds the frame's raster pipelines but not the kernel's: the RecordingDevice refuses the compute pipeline the way a
-    // driver that cannot compile the kernel would. Some size of the pool does that; every size that does must say so once.
+    // A pipeline pool that holds the frame's raster pipelines but not the kernel's: the RecordingDevice refuses the
+    // compute pipeline the way a driver that cannot compile the kernel would. Some size of the pool does that; every
+    // size that does must say so once.
     bool found = false;
     for (int pool = 1; pool <= 40 && !found; ++pool) {
         Logs log;
@@ -936,10 +949,10 @@ TEST_CASE("rt effect: a device that cannot trace says so once and draws the fram
     CHECK(log.count("cannot run on this device") == 0);
 }
 
-// M79-P6b: the cost budget that a runner without ray tracing can check. Every effect asked for at once and the most rays, on a
-// device that cannot trace: the frame is the frame of ray tracing off, command for command (so its cost stays inside
-// the raster budget), and no kernel, image or acceleration structure is made. What the effects cost on a GPU that traces is a number of
-// docs/RAY_TRACING.md, "What it costs", measured by hand.
+// M79-P6b: the cost budget that a runner without ray tracing can check. Every effect asked for at once and the most
+// rays, on a device that cannot trace: the frame is the frame of ray tracing off, command for command (so its cost
+// stays inside the raster budget), and no kernel, image or acceleration structure is made. What the effects cost on a
+// GPU that traces is a number of docs/RAY_TRACING.md, "What it costs", measured by hand.
 TEST_CASE("rt effect: every effect on, on a device that cannot trace, draws exactly the frame of ray tracing off and "
           "makes nothing") {
     Logs log;
@@ -982,7 +995,8 @@ TEST_CASE("rt effect: every effect on, on a device that cannot trace, draws exac
     CHECK(log.count("cannot trace rays") == 1);
 }
 
-// ---- M79-P2b: ray traced ambient occlusion (shaders/rt/rt_ao.{hlsl,metal}, docs/design/ARCHITECTURE_RT_EFFECTS.md "The second effect: ambient occlusion (M79-P2b)") ---------
+// ---- M79-P2b: ray traced ambient occlusion (shaders/rt/rt_ao.{hlsl,metal}, docs/design/ARCHITECTURE_RT_EFFECTS.md
+// "The second effect: ambient occlusion (M79-P2b)") ---------
 
 namespace {
 
@@ -1056,7 +1070,8 @@ TEST_CASE("rt effect: ambient occlusion adds the kernel and the denoiser's passe
     REQUIRE(passes.size() == 1);
     CHECK(passes[0].find("rt-ao") != std::string::npos);
     const std::vector<std::string> lines = r.lines();
-    // The kernel after the TLAS and the prepass; the denoiser's passes after the kernel and before the main pass, which applies the result.
+    // The kernel after the TLAS and the prepass; the denoiser's passes after the kernel and before the main pass, which
+    // applies the result.
     const int tlas = index_of(lines, "build_tlas");
     const int prepass = index_of(lines, "begin_pass 'prepass'");
     const int kernel = index_of(lines, "rt-ao");
@@ -1229,7 +1244,8 @@ TEST_CASE("rt effect: a resize makes the ambient occlusion image again at the ne
     CHECK(r.errors().empty());
 }
 
-// ---- M79-P3a-1: the hit shading include and the sharp reflections ------------------------------------------------------------------------
+// ---- M79-P3a-1: the hit shading include and the sharp reflections
+// ------------------------------------------------------------------------
 
 TEST_CASE("rt reflect: RtHitParams is the same struct in C++, rt_hit.hlsli and rt_hit.msli, and RtEffectParams the "
           "same in rt_reflect") {
@@ -1399,8 +1415,10 @@ TEST_CASE("rt reflect: reflections declare the G-buffer and one compute pass aft
     CHECK(index_of(r.lines(), "ssr-trace") < 0);
 }
 
-// M79 POLISH-last-D: the three programs of a half size chain are made when a half size signal asks. A backend that cannot compile them (only
-// Metal ran them on a real GPU where this was written; the half size cases of rt_denoise_tests.cpp run them on the host's real device, so CI's GL and D3D11 jobs do) runs that signal at full size, says so once, and denoises every other signal as before.
+// M79 POLISH-last-D: the three programs of a half size chain are made when a half size signal asks. A backend that
+// cannot compile them (only Metal ran them on a real GPU where this was written; the half size cases of
+// rt_denoise_tests.cpp run them on the host's real device, so CI's GL and D3D11 jobs do) runs that signal at full size,
+// says so once, and denoises every other signal as before.
 TEST_CASE("rt denoise: half size shaders that do not compile run the half size signal at full size, and the other "
           "signals still denoise") {
     Logs log;
@@ -1543,7 +1561,8 @@ TEST_CASE(
     REQUIRE(trace >= 0);
     CHECK(refl < temporal);
     CHECK(temporal < trace);
-    // Two signals (the radiance and its coverage): two temporal passes, one camera guide pass, and still one traced dispatch.
+    // Two signals (the radiance and its coverage): two temporal passes, one camera guide pass, and still one traced
+    // dispatch.
     CHECK(count_labels(lines, "begin_pass 'rtd-temporal") == 2);
     CHECK(count_labels(lines, "begin_pass 'rtd-guide") == 1);
     CHECK(r.count(gpu::CommandKind::Dispatch) == 1);
@@ -1607,7 +1626,8 @@ TEST_CASE(
     CHECK(r.effects().empty());
 }
 
-// ---- M79-P3b: ray traced translucency (rt_refract) ----------------------------------------------------------------------------------------
+// ---- M79-P3b: ray traced translucency (rt_refract)
+// ----------------------------------------------------------------------------------------
 
 namespace {
 
@@ -1781,7 +1801,8 @@ TEST_CASE(
     CHECK(log.count("ray traced translucency cannot run") == 0);
 }
 
-// ---- M79-P5a: the path traced reference mode (shaders/rt/rt_pathtrace.{hlsl,metal}, docs/design/ARCHITECTURE_RT_PATHTRACER.md) --------------------------------------
+// ---- M79-P5a: the path traced reference mode (shaders/rt/rt_pathtrace.{hlsl,metal},
+// docs/design/ARCHITECTURE_RT_PATHTRACER.md) --------------------------------------
 
 #include "rt_pathtrace.h"
 
@@ -1856,8 +1877,8 @@ TEST_CASE("rt pathtrace: on, one compute pass after the TLAS and the prepass wit
     CHECK(tlas < trace);
     CHECK(prepass < trace);
     CHECK(trace < game);
-    // The kernel reads and writes its image (the running mean), reads the records and the prepass, and takes the params (400 B), the hit block
-    // (96 B) and the lights block (528 B).
+    // The kernel reads and writes its image (the running mean), reads the records and the prepass, and takes the params
+    // (400 B), the hit block (96 B) and the lights block (528 B).
     int params = 0, hit = 0, lightsBlock = 0;
     for (std::size_t i = std::size_t(trace); i < std::size_t(game); ++i) {
         params += lines[i].find("set_uniforms 0 400B") != std::string::npos ? 1 : 0;
@@ -1876,7 +1897,8 @@ TEST_CASE("rt pathtrace: on, one compute pass after the TLAS and the prepass wit
     CHECK(st.height == 96);
     CHECK(st.samples == 4);  // two frames of two samples
     CHECK(st.failure.empty());
-    // Nothing moves, so the accumulation goes on: the frame's commands are the same (the sample counter is in the constants, not the commands).
+    // Nothing moves, so the accumulation goes on: the frame's commands are the same (the sample counter is in the
+    // constants, not the commands).
     r.dev->clear_commands();
     r.frame(w);
     const std::vector<std::string> a = r.lines();
@@ -2012,8 +2034,8 @@ TEST_CASE("rt pathtrace: path_trace_step starts, holds and resets for the reason
 }
 
 TEST_CASE("rt pathtrace: a frame it draws traces and draws no ambient occlusion, screen-space or ray traced") {
-    // The path tracer's image replaces the lit colour of the opaque meshes and has its own occlusion: the passes of both occlusions are
-    // dropped on the frames it draws, and they are back when it is off.
+    // The path tracer's image replaces the lit colour of the opaque meshes and has its own occlusion: the passes of
+    // both occlusions are dropped on the frames it draws, and they are back when it is off.
     for (bool traced : {false, true}) {
         INFO("ray traced occlusion " << traced);
         Rig r;
@@ -2138,7 +2160,8 @@ TEST_CASE("rt pathtrace: a frame whose pass is declared but cannot run (no mesh 
     CHECK(count_labels(lines, "rt-pathtrace") == 0);  // nothing to trace: the kernel did not run
     CHECK(count_labels(lines, "begin_pass 'ssao-") == rasterAo);
     CHECK(r.compute_passes().empty());
-    // The mesh comes: the frame it appears in already traces (the TLAS is built in the same graph, before the kernel) and has no occlusion.
+    // The mesh comes: the frame it appears in already traces (the TLAS is built in the same graph, before the kernel)
+    // and has no occlusion.
     World full;
     make_scene(full, true, false);
     add_ssao_to_camera(full);
@@ -2173,9 +2196,9 @@ TEST_CASE("rt pathtrace: a camera's refusal brings back its own occlusion, whate
     CHECK(count_labels(r.lines(), "begin_pass 'ssao-") == 0);  // the working path tracer replaces it
     // Another camera's refusal (a name that has no state) changes nothing for this one.
     CHECK_FALSE(RendererTestAccess::path_trace_set_failure(r.renderer, "camera:9", "x"));
-    // This camera's refusal (a test's: the device would accept the pass): the frame tries the pass again and it is accepted, so the frame is
-    // the path traced one with no occlusion passes under it (one decision a frame: no SSAO drawn and then covered), the other camera's job
-    // being drawn after it does not change that.
+    // This camera's refusal (a test's: the device would accept the pass): the frame tries the pass again and it is
+    // accepted, so the frame is the path traced one with no occlusion passes under it (one decision a frame: no SSAO
+    // drawn and then covered), the other camera's job being drawn after it does not change that.
     REQUIRE(RendererTestAccess::path_trace_set_failure(r.renderer, "camera:0", "the device refused the kernel"));
     r.dev->clear_commands();
     r.frame(w);

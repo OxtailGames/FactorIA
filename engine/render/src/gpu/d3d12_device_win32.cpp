@@ -199,12 +199,13 @@ Result<void> D3d12Device::init_adapter(const D3d12Options& options) {
                     "without it. Install the Windows optional feature 'Graphics Tools' to get it",
                     hr_text(hr));
         }
-        // DRED, with the debug layer: a removal the debug layer has no message for (a fault on the GPU, a driver or
-        // WARP that gives up mid-list) still says which command of which list the GPU was at. The settings belong to
-        // the process and hold for the devices made after this one too; the runtime has them without the Graphics
-        // Tools, so a debug device on a machine without the debug layer gets them as well.
+        // DRED, with the debug layer (unless options.dred is off): a removal the debug layer has no message for (a
+        // fault on the GPU, a driver or WARP that gives up mid-list) still says which command of which list the GPU
+        // was at. The settings belong to the process and hold for the devices made after this one too; the runtime has
+        // them without the Graphics Tools, so a debug device on a machine without the debug layer gets them as well.
         Com<ID3D12DeviceRemovedExtendedDataSettings> dred;
-        if (SUCCEEDED(D3D12GetDebugInterface(__uuidof(ID3D12DeviceRemovedExtendedDataSettings), dred.put_void())) &&
+        if (options.dred &&
+            SUCCEEDED(D3D12GetDebugInterface(__uuidof(ID3D12DeviceRemovedExtendedDataSettings), dred.put_void())) &&
             dred) {
             dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
             dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
@@ -821,8 +822,13 @@ std::string D3d12Device::removed_reason(const std::string& during) const {
     if (r == S_OK) return {};
     if (dred_ && !dredLogged_.exchange(true)) log_dred();
     std::lock_guard<std::mutex> lock(trailMutex_);
-    if (removedDuring_.empty()) removedDuring_ = during.empty() ? "an unnamed call" : during;
-    return d3d12_removal_text(hr_text(r), during, removedDuring_, lastPipeline_, lastList_);
+    if (!removalSeen_) {
+        removalSeen_ = true;
+        removedDuring_ = during;
+    }
+    const std::string lastList =
+        lastListQueue_ ? "'" + lastListLabel_ + "' (" + lastListQueue_ + " queue)" : std::string();
+    return d3d12_removal_text(hr_text(r), during, removedDuring_, lastPipeline_, lastList);
 }
 
 void D3d12Device::note_removal(const std::string& during) {
@@ -883,12 +889,14 @@ void D3d12Device::log_dred() const {
             const std::uint32_t done = n->pLastBreadcrumbValue ? *n->pLastBreadcrumbValue : 0;
             if (n->BreadcrumbCount == 0 || done >= n->BreadcrumbCount) continue;
             ++lists;
+            // done == 0: the GPU had not finished its first command, so the list had not started or died in it.
             text += "\n  list '" +
                     (n->pCommandListDebugNameW ? narrow(n->pCommandListDebugNameW) : std::string("unnamed")) +
                     "' on queue '" +
                     (n->pCommandQueueDebugNameW ? narrow(n->pCommandQueueDebugNameW) : std::string("unnamed")) +
                     "': " + std::to_string(done) + " of " + std::to_string(n->BreadcrumbCount) +
-                    " commands finished; around the first unfinished one:";
+                    (done == 0 ? " commands finished (not started, or stopped in its first command); around it:"
+                               : " commands finished; around the first unfinished one:");
             const std::uint32_t from = done > 4 ? done - 4 : 0;
             const std::uint32_t to = std::min<std::uint32_t>(n->BreadcrumbCount, done + 4);
             for (std::uint32_t i = from; i < to && n->pCommandHistory; ++i) {
@@ -1426,11 +1434,13 @@ void D3d12Device::execute(D3d12CommandList& list) {
     lists[n++] = list.list_.get();
     {
         std::lock_guard<std::mutex> lock(trailMutex_);
-        lastList_ = "'" + list.label_ + "' (" + queue_name(kind) + " queue)";
+        lastListLabel_ = list.label_;  // reuses its capacity: no allocation per list
+        lastListQueue_ = queue_name(kind);
     }
     queue_of(kind)->ExecuteCommandLists(n, lists);
-    note_removal("executing list '" + list.label_ + "' on the " + queue_name(kind) +
-                 " queue (checked right after ExecuteCommandLists)");
+    if (removal_unreported())
+        note_removal("executing list '" + list.label_ + "' on the " + queue_name(kind) +
+                     " queue (checked right after ExecuteCommandLists)");
     // What the list leaves each resource in. Buffers decay to COMMON once the queue finished ExecuteCommandLists,
     // and so does everything a copy queue touched.
     Deferred held;

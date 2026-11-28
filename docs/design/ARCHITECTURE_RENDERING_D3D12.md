@@ -29,14 +29,15 @@ made.
 removal, `GetDeviceRemovedReason`. With the debug layer, the InfoQueue keeps ERROR, CORRUPTION and WARNING messages;
 the device moves them into `errors()` / `warnings()` (prefixed `gpu d3d12 debug layer:`) and the log after each
 commit and whenever `errors()` or `warnings()` is read. A device asked for the debug layer also switches on DRED
-(auto-breadcrumbs and page faults; process-wide, so later devices of the process have it too): the first time the
+(auto-breadcrumbs and page faults; process-wide, so later devices of the process have it too, and it stays on for
+the process once switched on; `D3d12Options::dred = false` or `FA_D3D12_NO_DRED=1` does not switch it on): the first time the
 device sees its removal it logs one error, `gpu d3d12: DRED, ...`, with each command list the GPU began and did not
 finish (its name, its queue, how many commands finished and the ones around the first that did not) and the faulting
 GPU address with the allocations there, when the driver reports one. That names the command of a removal the debug
 layer has no message for. Every removal message says what the device was doing when it first saw it: it checks
 `GetDeviceRemovedReason` right after each `ExecuteCommandLists` and after each PSO made or loaded from the pipeline
 library, and reports once `gpu d3d12: device lost; the device was removed while executing list '<label>' on the
-<queue> queue ...` or `... while creating pipeline '<label>' (shader '<label>')`, followed by the last pipeline made or
+<queue> queue ...` or `... while creating pipeline '<label>' (shader '<label>')`, followed by the last pipeline being made or
 loaded (not one the in-memory cache already held) and the last list executed (`d3d12_removal_text`); later errors of
 the removal add `first seen while ...` when it was elsewhere. A removal that happens on the GPU after the call
 returned is first seen by the next check, so those two names are the suspects, not a proof: DRED's breadcrumbs name
@@ -311,7 +312,8 @@ the root signature of a shader with one block, two views and two samplers, and e
 `make_pipeline` and the command list. A Windows without WARP says so with a MESSAGE and passes. Elsewhere one case
 checks the factory's error. `D3d12Device::counters()`, `view_heap()`, `shader_root_layout()` and
 `read_image_region` exist for these tests. `make_device(Backend::D3d12)` reads two hooks of the environment:
-`FA_D3D12_WARP=1` makes the device on WARP and `FA_D3D12_DEBUG=1` turns the debug layer on. The renderer case of
+`FA_D3D12_WARP=1` makes the device on WARP, `FA_D3D12_DEBUG=1` turns the debug layer on and `FA_D3D12_NO_DRED=1`
+keeps DRED off with it (`D3d12Options::dred`). The renderer case of
 `renderer_backend_tests.cpp` sets both and draws the 2D and 3D scenes on D3D12 against the sokol backend's pictures
 (the Vulkan case's tolerance); it skips with a MESSAGE without WARP, unless `FA_D3D12_REQUIRE=1` (the Windows CI job).
 
