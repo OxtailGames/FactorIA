@@ -327,6 +327,28 @@ TEST_CASE(
     CHECK(connected);
 }
 
+TEST_CASE(
+    "AgentSession with the built-in agent: what a tool server answers, a failure too, reaches the model as data") {
+    ChatRun h;
+    h.cfg.toolServers.push_back(scenario_config());
+    ToolCall ok, bad;
+    ok.id = "t1";
+    ok.name = "scenario__tool_0";
+    ok.input = Json::object({{"prompt", "a coin"}});
+    bad.id = "t2";
+    bad.name = "scenario__generate_image";  // the server answers with a protocol error that carries its own text
+    h.provider->script = {tool_response({ok, bad}), text_response("Done.")};
+    REQUIRE(h.run().ok);
+    const Message& results = h.provider->requests[1].messages.back();
+    REQUIRE(results.toolResults.size() == 2);
+    const std::string marker = tool_server_content_marker("scenario");
+    CHECK_FALSE(results.toolResults[0].isError);
+    CHECK(results.toolResults[0].content.rfind(marker + "\n```\ncalled tool_0", 0) == 0);
+    CHECK(results.toolResults[1].isError);
+    CHECK(results.toolResults[1].content.rfind(marker + "\n```\n", 0) == 0);
+    CHECK(has(results.toolResults[1].content, "Unknown tool"));
+}
+
 TEST_CASE("AgentSession with the built-in agent: a server that cannot be used only costs a note") {
     {
         ChatRun h;

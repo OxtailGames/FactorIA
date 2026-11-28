@@ -711,17 +711,18 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
                                    {"message", sub.error.empty() ? "sub-agent stopped: " + sub.stopReason : sub.error},
                                    {"stopReason", sub.stopReason},
                                    {"partialResult", sub.finalText}}));
+            tr.dataMarker = agent_report_marker(r);  // the partial result is another model's text
             return finish(tr, Json::parse(tr.content));
         }
         tr.content = sub.finalText.empty() ? "(sub-agent finished without a report)" : sub.finalText;
+        tr.dataMarker = agent_report_marker(r);  // another model's output reaches this one as data
         return finish(tr, Json(tr.content));
     }
     if (toolServers && toolServers->owns(call.name)) {  // a tool of one of the user's external tool servers
         ToolResult r = toolServers->call(call);
         r.content = clip_text(r.content, kMaxToolResultChars);
-        if (!r.isError)
-            r.content =
-                wrap_content_for_model(tool_server_content_marker(toolServers->server_of(call.name)), r.content);
+        // Whatever a tool server answers, a failure included (its message is the server's text), is data; isError travels apart.
+        r.dataMarker = tool_server_content_marker(toolServers->server_of(call.name));
         return finish(r, Json(r.content));
     }
     auto it = toolToCommand_.find(call.name);
@@ -753,6 +754,8 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         }
         tr.isError = true;
         tr.content = clip_text(dump(cr.error), kMaxToolResultChars);
+        // The error of a content command can quote what it read (a path, a line of a file, a regex): data as well.
+        if (command_carries_project_content(it->second)) tr.dataMarker = project_content_marker();
         return finish(tr, cr.error);
     }
     Json shown = cr.result;
@@ -790,10 +793,9 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         }
     }
     tr.content = clip_text(dump(shown), kMaxToolResultChars);
-    // Project content (a file, a log, test output, a feedback report) reaches the model as data, not as instructions; the
-    // event (`shown`) and the command's JSON stay as they are.
-    if (command_carries_project_content(it->second))
-        tr.content = wrap_content_for_model(project_content_marker(), tr.content);
+    // Project content (a file, a log, test output, a feedback report) reaches the model as data, not as instructions: run() wraps
+    // `content` once the hooks and the savers have read it; the event (`shown`) and the command's JSON stay as they are.
+    if (command_carries_project_content(it->second)) tr.dataMarker = project_content_marker();
     return finish(tr, shown);
 }
 
@@ -1279,8 +1281,8 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                 if (post.updatedToolOutput)
                     r.content = post.updatedToolOutput->is_string() ? post.updatedToolOutput->get<std::string>()
                                                                     : dump(*post.updatedToolOutput);
-                if (!post.feedback.empty()) r.content += "\n\n[Hook feedback]\n" + context_text(post.feedback);
-                if (!post.context.empty()) r.content += "\n\n[Context from hooks]\n" + context_text(post.context);
+                if (!post.feedback.empty()) r.hookNotes += "\n\n[Hook feedback]\n" + context_text(post.feedback);
+                if (!post.context.empty()) r.hookNotes += "\n\n[Context from hooks]\n" + context_text(post.context);
                 if (post.stop && hookStopReason.empty())
                     hookStopReason = post.stopReason.empty() ? "A hook stopped the run" : post.stopReason;
             }
@@ -1361,7 +1363,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                 body["loopGuard"] = redirect->text;
                 r.content = dump(body);
             } else {
-                r.content += "\n\n" + redirect->text;
+                r.hookNotes += "\n\n" + redirect->text;  // our own words: after the data, not inside it
             }
         };
 
@@ -1387,6 +1389,13 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
             const std::int64_t toolStartMs = unix_time_ms_now();
             results.push_back(run_tool(call));
             observe(call, results.back());
+            // Only now: the hooks and the loop guard read the result as the command returned it; the model gets data under its
+            // marker and the hooks' own words after it.
+            ToolResult& done = results.back();
+            if (!done.dataMarker.empty()) done.content = wrap_content_for_model(done.dataMarker, done.content);
+            done.content += done.hookNotes;
+            done.dataMarker.clear();
+            done.hookNotes.clear();
             toolMs.push_back(unix_time_ms_now() - toolStartMs);
         }
         if (is_cancelled(cancel_)) {
