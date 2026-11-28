@@ -951,6 +951,11 @@ TEST_CASE("project trust: a specifier with an escape is opaque, in an import or 
     CHECK(scan_imports("const f = a.constructor\xE3\x80\x80"
                        "('code');")
               .opaque);
+    // and the same before the name or inside the brackets, going backwards
+    for (const char* blank : {"\xC2\xA0", "\xE3\x80\x80", "\xE2\x80\xA8"}) {
+        CHECK(scan_imports(std::string("const f = x.") + blank + "constructor('code');").opaque);
+        CHECK(scan_imports(std::string("const f = x[") + blank + "'constructor']('code');").opaque);
+    }
 }
 
 TEST_CASE("project trust: a folder with accents and other scripts in its name is the same project everywhere") {
@@ -1323,7 +1328,9 @@ TEST_CASE("project trust: the hashes a status computes are reused by project_tru
     CHECK(project_trusted(dir));  // the UI thread's check
     CHECK(project_trusted(dir));
     CHECK(project_trust_files_hashed_for_test() == afterStatus);
-    write_text(dir / "tools/lib.js", "export const a = 22;\n");  // a change is still seen
+    // a different LENGTH on purpose: the cache compares size and modification time, and the time steps by about 15 ms on
+    // Windows, so a same-size rewrite could pass for unchanged there
+    write_text(dir / "tools/lib.js", "export const a = 1; export const b = 2222222;\n");  // a change is still seen
     CHECK_FALSE(project_trusted(dir));
     CHECK(project_trust_files_hashed_for_test() > afterStatus);
     set_project_trust_cache_settle_for_test(-1);
