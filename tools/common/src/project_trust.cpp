@@ -1434,6 +1434,21 @@ std::size_t skip_blanks(const std::string& s, std::size_t i) {
     return i;
 }
 
+// The mirror of skip_blanks: the start of the blanks (ASCII or Unicode) that end just before s[b].
+std::size_t skip_blanks_back(const std::string& s, std::size_t b) {
+    while (b > 0) {
+        if (std::isspace(static_cast<unsigned char>(s[b - 1])))
+            --b;
+        else if (b >= 2 && unicode_blank_len(s, b - 2) == 2)
+            b -= 2;
+        else if (b >= 3 && unicode_blank_len(s, b - 3) == 3)
+            b -= 3;
+        else
+            break;
+    }
+    return b;
+}
+
 // Where the line that holds s[i] ends: the first line terminator JavaScript knows (\n, \r, U+2028, U+2029) at or after i,
 // or the end of the text. A `//` comment stops there, and so does a line whose backslash continues a string.
 std::size_t find_line_end(const std::string& s, std::size_t i) {
@@ -1580,7 +1595,7 @@ bool declares_name(const std::string& s, std::string_view name) {
     each_word(s, name, [&](std::size_t pos, std::size_t after) {
         if (declared) return;
         std::size_t b = pos;
-        while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        b = skip_blanks_back(s, b);
         std::size_t w = b;
         while (w > 0 && tooling_detail::js_ident_char(s[w - 1])) --w;
         const std::string_view kw = std::string_view(s).substr(w, b - w);
@@ -1654,7 +1669,7 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
         // (k === 'constructor') or a key ({'constructor': 1}) is not a way to reach it.
         if (pos > 0 && (s[pos - 1] == '"' || s[pos - 1] == '\'') && after < s.size() && s[after] == s[pos - 1]) {
             std::size_t before = pos - 1;
-            while (before > 0 && std::isspace(static_cast<unsigned char>(s[before - 1]))) --before;
+            before = skip_blanks_back(s, before);
             const std::size_t next = blanks(after + 1);
             const bool opens = before > 0 && std::strchr("[,(", s[before - 1]) != nullptr;
             const bool closes = next < s.size() && std::strchr("]),", s[next]) != nullptr;
@@ -1662,13 +1677,13 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
             continue;
         }
         std::size_t b = pos;
-        while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        b = skip_blanks_back(s, b);
         if (b == 0 || s[b - 1] != '.' || (b > 2 && s[b - 2] == '.' && s[b - 3] == '.'))
             continue;  // not a member access
         // what it is a member of: a name or an element (x.constructor, a[0].constructor) is read as a value below; a
         // parenthesised expression ((async () => {}).constructor) hands out a function constructor
         std::size_t r = b - 1;
-        while (r > 0 && std::isspace(static_cast<unsigned char>(s[r - 1]))) --r;
+        r = skip_blanks_back(s, r);
         const char receiver = r > 0 ? s[r - 1] : '\0';
         const bool onValue = tooling_detail::js_ident_char(receiver) || receiver == '$' || receiver == ']';
         const std::size_t n = blanks(after);
@@ -1680,7 +1695,7 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
             while (w > 0 && tooling_detail::js_ident_char(s[w - 1])) --w;
             const bool ownKind = c == '(' && s.compare(w, r - w, "this") == 0 && [&] {
                 std::size_t k = w;
-                while (k > 0 && std::isspace(static_cast<unsigned char>(s[k - 1]))) --k;
+                k = skip_blanks_back(s, k);
                 return k >= 3 && s.compare(k - 3, 3, "new") == 0 && (k == 3 || !ident_before(s, k - 3));
             }();
             if (!ownKind) return true;
@@ -1712,7 +1727,7 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
         each_word(s, w, [&](std::size_t pos, std::size_t after) {
             if (flagged) return;
             std::size_t b = pos;
-            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            b = skip_blanks_back(s, b);
             if (b > 0 && s[b - 1] == '.') return;  // a property of something else (obj.self)
             std::size_t n = blanks(after);
             if (n + 1 < s.size() && s[n] == '?' && s[n + 1] == '.') n = blanks(n + 2);
@@ -1733,10 +1748,8 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
     {
         bool flagged = false;
         each_word(s, "globalThis", [&](std::size_t pos, std::size_t after) {
-            std::size_t b = pos;
-            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            const std::size_t b = skip_blanks_back(s, pos);
             if (b > 0 && s[b - 1] == '.') return;
-            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
             if (b >= 6 && s.compare(b - 6, 6, "typeof") == 0 && (b == 6 || !ident_before(s, b - 6)))
                 return;  // typeof globalThis: a name test, no access
             const std::size_t n = blanks(after);
@@ -1787,7 +1800,7 @@ ImportScan scan_imports(const std::string& source) {
         each_word(s, "import", [&](std::size_t pos, std::size_t after) {
             const bool code = pass == 0 && m.bare.compare(pos, 6, "import") == 0;  // not inside a string or a template
             std::size_t b = pos;
-            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            b = skip_blanks_back(s, b);
             if (b > 0 && s[b - 1] == '.' && !(b > 2 && s[b - 2] == '.' && s[b - 3] == '.')) return;  // obj.import
             const std::size_t j = pass == 0 ? skip_blanks(s, after) : skip_blanks_comments(s, after);
             if (j >= s.size()) return;

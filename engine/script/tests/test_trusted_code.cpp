@@ -59,12 +59,12 @@ TEST_CASE("project trust: the rule that says what asks for more than {read, stat
     CHECK_FALSE(scan_declared_capabilities("export default { readOnly: true }", true).wide);
     CHECK(scan_declared_capabilities("export default { name: 'x' }", true).wide);
     // U+2028 does not end a '...' string (ES2019): the "/*" in it opens no comment, so the capabilities are still read
-    CHECK(scan_declared_capabilities(
-              "export default { note: 'q\xE2\x80\xA8/*', capabilities: ['writeProject'], z: '*/' }", true)
-              .wide);
-    CHECK(scan_declared_capabilities(
-              "export default { note: 'q\xE2\x80\xA9/*', capabilities: ['writeProject'], z: '*/' }", true)
-              .wide);
+    CHECK_FALSE(
+        scan_declared_capabilities("export default { note: 'q\xE2\x80\xA8/*', capabilities: ['read'], z: '*/' }", true)
+            .wide);
+    CHECK_FALSE(
+        scan_declared_capabilities("export default { note: 'q\xE2\x80\xA9/*', capabilities: ['read'], z: '*/' }", true)
+            .wide);
     CHECK(scan_tool_name("export default { summary: 's', name: \"my-tool\", run() {} }") == "my_tool");
     CHECK(scan_tool_name("export default { run() {} }").empty());
 }

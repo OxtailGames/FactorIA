@@ -23,6 +23,8 @@ namespace fa::setup_detail {
 namespace {
 
 constexpr int kMinJdk = 17;
+// The most Google's Android SDK package list (repository2-3.xml) may have: 16 MB, four times the cap of the other listings.
+constexpr std::uint64_t kMaxSdkRepositoryBytes = 16ull << 20;
 
 struct AndroidPlan {
     MachineExportConfig config;
@@ -203,7 +205,10 @@ std::optional<Fail> fetch_sdk_repository(const SetupContext& ctx, const stdfs::p
             xml = ctx.cache->repositoryXml;
     }
     if (xml.empty()) {
-        if (auto f = fetch_text(ctx, kSdkRepositoryUrl, "the Android SDK package list", scratch, xml)) return f;
+        // Google's list is about 0.4 MB today: a cap of 16 MB leaves room to grow, and a reply over it is not a list.
+        if (auto f = fetch_text(ctx, kSdkRepositoryUrl, "the Android SDK package list", scratch, xml, nullptr, {},
+                                kMaxSdkRepositoryBytes))
+            return f;
         if (ctx.cache) {
             std::lock_guard<std::mutex> lock(ctx.cache->mutex);
             ctx.cache->repositoryXml = xml;

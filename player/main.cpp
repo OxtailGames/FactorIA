@@ -214,7 +214,21 @@ stdfs::path executable_dir() {
 }
 
 // Set by the Vulkan player just before it hands the game to the OpenGL one (Linux), after saying the "ignored" lines.
-constexpr const char* kIgnoredSaidEnv = "FA_IGNORED_SAID";
+// The OpenGL player reads it and removes it from its environment, so the game's own child processes do not inherit it.
+constexpr const char* kIgnoredSaidEnv = "FA_INTERNAL_IGNORED_SAID";
+
+// True when the variable is set; it is removed from the environment then (and there is nothing to remove otherwise).
+bool take_ignored_said_env() {
+    const bool said = std::getenv(kIgnoredSaidEnv) != nullptr;
+    if (said) {
+#if defined(_WIN32)
+        _putenv_s(kIgnoredSaidEnv, "");  // an empty value removes the variable
+#else
+        ::unsetenv(kIgnoredSaidEnv);
+#endif
+    }
+    return said;
+}
 
 // Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
 // player installed in some folder does not trust that folder's siblings. A function, so no condition on it is a
@@ -504,9 +518,10 @@ int main(int argc, char** argv) {
     }
     bool releasePack = false;
     std::vector<std::string> ignored;  // what a release build ignored of the command line, said once (flush_ignored)
-    const auto flush_ignored = [&ignored] {
-        // Not when the Vulkan player that exec'd this one has said them already (FA_IGNORED_SAID, set just before the exec).
-        if (!std::getenv(kIgnoredSaidEnv))
+    // Not said again when the Vulkan player that exec'd this one has said them already (set just before the exec).
+    const bool ignoredSaidByParent = take_ignored_said_env();
+    const auto flush_ignored = [&ignored, ignoredSaidByParent] {
+        if (!ignoredSaidByParent)
             for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
         ignored.clear();
     };
