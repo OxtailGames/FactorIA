@@ -78,8 +78,9 @@ the reason in the environment), which never hands back ([Two players on Linux an
 Run `<exe>-gl` yourself to skip Vulkan. `export.linux.vulkanPlayer: false` ships only the OpenGL player as `<exe>`, and
 so does an export whose player has no `factoria_player_vulkan` beside it (a release older than the Vulkan player).
 
-The player starts the game found in `game/` next to the executable (inside the
-`.app`: `Contents/Resources/game`), else the pack `game.pak` next to it. Command line:
+A development export (no `--release`) starts the game found in `game/` next to the executable (inside the
+`.app`: `Contents/Resources/game`). A `--release` export ships `game.pak` instead and runs only that pack
+([Release build](#release-build-gamepak)). Command line:
 
 ```
 my-game [projectDir | game.pak] [--scene scenes/level2.scene.json] [--fullscreen] [--version]
@@ -364,8 +365,19 @@ cannot swap a texture or edit a script by opening a folder. (This is packaging, 
 read the pack, and the bytecode of a script can be decompiled.) The report has `pack` (`game.pak`), `packed` (every path inside
 it) and `packStats` (below); its `files` lists what is on disk.
 
-**How the player uses it.** It looks for `game/` next to the executable first (so a folder always wins, which makes it easy to
-try a changed file), then for `game.pak`; `factoria_player path/to/game.pak` runs a pack from anywhere. It mounts the pack into
+**A release build runs only its pack.** The header of the pack says it was exported with `--release` (every web export
+too). The player looks for `game.pak` next to the executable first, and when it carries that mark it ignores everything
+that could start another game: a loose `game/` folder next to it, the current folder, a project folder or `game.pak` given as
+argument, and `--scene`. It prints one line on stderr for each one it ignores (`ignored: this is a release build, it runs
+only its game.pak`) and starts the pack's own start scene. So dropping a folder or a project next to a shipped game, or
+passing arguments, no longer makes it run something else. The other options (`--fullscreen`, `--frames`, `--input`,
+`--dump-state`, `--screenshot`, `--persist-storage`) work as before. This does NOT stop somebody replacing `game.pak` itself
+with another pack: that needs a signed pack. A development export (a `game/` folder, no pack) and a pack made without the
+mark keep the lookup of the player: the argument, then `game/` next to the executable (a changed file is easy to try), then
+`game.pak`, then the current folder; `factoria_player path/to/game.pak` runs a pack from anywhere, and `--scene` starts
+another scene.
+
+**How the player uses it.** It mounts the pack into
 the virtual file system the whole engine reads through (`fa::fs::mount_pack`, [ARCHITECTURE_FILES.md](../design/ARCHITECTURE_FILES.md), repository only, not in the binary): `factoria.json`, scenes,
 prefabs, textures, sounds, fonts, scripts, `import`s and the window icon all come out of it, and a game that works from the folder
 works from the pack. Only the index (the list of paths with their offsets) is read at start; a file is read when the game asks

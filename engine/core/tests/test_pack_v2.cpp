@@ -716,3 +716,43 @@ TEST_CASE("load trace: reads from a mounted pack say so") {
     CHECK(r["reads"]["bytes"] == 5000);
     CHECK(r["reads"]["packStoredBytes"].get<std::uint64_t>() <= 5000);
 }
+
+TEST_CASE("pack v2: the header flags round trip, an unknown bit is refused, old packs read as development packs") {
+    Scratch s;
+    PackWriter plain;
+    REQUIRE(plain.add_bytes("a.json", text_bytes(100, 1), Codec::Store).ok());
+    REQUIRE(plain.write(s.pak()).ok());
+    {
+        auto r = PackReader::open(s.pak());
+        REQUIRE(r.ok());
+        CHECK(r.value()->flags() == 0);
+        CHECK(!r.value()->is_release());
+    }
+    PackWriter rel;
+    rel.set_flags(kPackFlagRelease);
+    REQUIRE(rel.add_bytes("a.json", text_bytes(100, 1), Codec::Store).ok());
+    REQUIRE(rel.write(s.pak()).ok());
+    const std::string good = read_file(s.pak());
+    std::vector<std::uint8_t> bytes(good.begin(), good.end());
+    {
+        auto r = PackReader::open(s.pak());
+        REQUIRE(r.ok());
+        CHECK(r.value()->flags() == kPackFlagRelease);
+        CHECK(r.value()->is_release());
+        CHECK(r.value()->read("a.json").ok());
+    }
+    // A bit this version does not know: refused with a message that says what to do.
+    auto unknown = bytes;
+    unknown[12] |= 0x80;
+    auto bad = PackReader::open_memory(unknown);
+    REQUIRE(!bad.ok());
+    CHECK(bad.error().message.find("newer FactorIA") == std::string::npos);
+    CHECK(bad.error().hint.find("newer FactorIA") != std::string::npos);
+    CHECK(bad.error().hint.find("update the player") != std::string::npos);
+    // Flags 0 (a pack written before the flags had a meaning) still opens.
+    auto old = bytes;
+    old[12] = 0;
+    auto o = PackReader::open_memory(old);
+    REQUIRE(o.ok());
+    CHECK(!o.value()->is_release());
+}
