@@ -378,7 +378,10 @@ too). The player looks for `game.pak` next to the executable first, and when it 
 that could start another game: a loose `game/` folder next to it, the current folder, a project folder or `game.pak` given as
 argument, and `--scene`. It prints one line on stderr for each one it ignores (`ignored: this is a release build, it runs
 only its game.pak`) and starts the pack's own start scene. So dropping a folder or a project next to a shipped game, or
-passing arguments, no longer makes it run something else. The other options (`--fullscreen`, `--frames`, `--input`,
+passing arguments, no longer makes it run something else. The protection is that of the `game.pak` next to the executable
+only: a release pack given as an argument from somewhere else (`factoria_player path/to/game.pak`) is an ordinary pack, so
+`--scene` and the other options work with it, and its plugins stay shut (the player trusts only the game beside its own
+executable). The other options (`--fullscreen`, `--frames`, `--input`,
 `--dump-state`, `--screenshot`, `--persist-storage`) work as before. This does NOT stop somebody replacing `game.pak` itself
 with another pack: that needs a signed pack. A development export (a `game/` folder, no pack) and a pack made without the
 mark keep the lookup of the player: the argument, then `game/` next to the executable (a changed file is easy to try), then

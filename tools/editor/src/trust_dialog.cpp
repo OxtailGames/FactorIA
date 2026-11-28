@@ -132,9 +132,8 @@ void Editor::trust_grant(TrustMode mode) {
     // unsaved work, a running game or an AI run only says so.
     if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy()) {
         trust_check_start(TrustCheck::Quiet);
-        notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project (File > "
-               "Recent "
-               "Projects) to load what it runs.",
+        notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project "
+               "(File > Recent Projects) to load what it runs.",
                1);
     } else {
         notify(mode == TrustMode::Folder ? "This folder is trusted. Reopening the project..."
