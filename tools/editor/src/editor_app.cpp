@@ -530,15 +530,8 @@ void Editor::on_init() {
             });
         if (!update_repo().empty()) {  // a downloaded package: offer newer releases (draw_update_popup)
             remove_update_leftovers(executable_dir());
-            updateThread_ = std::thread([this] {
-                auto r = check_for_update();
-                if (!r)
-                    FA_WARN("editor", "update check: {}", r.error().to_string());
-                else if (r->available()) {
-                    update_ = std::move(*r);
-                    updateStage_ = UpdateStage::Offer;
-                }
-            });
+            updateCheckAtStart_ = update_check_enabled(update_settings_file());
+            if (updateCheckAtStart_) start_update_check(false);  // off: Help > Check for Updates still asks
         }
     }
     if (!dir.empty() && !fs::exists((std::filesystem::path(dir) / kProjectFileName).string())) {

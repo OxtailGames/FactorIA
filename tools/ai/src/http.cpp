@@ -58,6 +58,19 @@ void add_header_line(HttpResponse& r, std::string_view line) {
     if (!name.empty()) r.headers[name] = value;
 }
 
+// The address a `Location` header points at: absolute as it is, "/path" on the host of `base`, anything else relative to the
+// folder of `base`.
+std::string resolve_location(const std::string& base, const std::string& location) {
+    if (location.find("://") != std::string::npos) return location;
+    const std::size_t schemeEnd = base.find("://");
+    if (schemeEnd == std::string::npos) return location;
+    const std::size_t hostEnd = base.find_first_of("/?#", schemeEnd + 3);
+    const std::string origin = base.substr(0, hostEnd);
+    if (!location.empty() && location[0] == '/') return origin + location;
+    const std::size_t slash = base.find_last_of('/');
+    return (slash == std::string::npos || slash < schemeEnd + 3 ? origin + "/" : base.substr(0, slash + 1)) + location;
+}
+
 #ifdef FA_HAVE_CURL
 
 struct CurlState {
@@ -157,6 +170,11 @@ HttpResponse curl_request(const HttpRequest& req) {
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     resp.status = static_cast<int>(code);
+    {
+        char* effective = nullptr;
+        if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective)
+            resp.finalUrl = effective;
+    }
     if (rc != CURLE_OK) {
         if (is_cancelled(req.cancel)) {
             resp.cancelled = true;
@@ -288,7 +306,11 @@ HttpResponse http_request_curl_exe(const HttpRequest& req) {
                     proxyBlock = false;
                     continue;
                 }  // proxy CONNECT reply: real response follows
-                if (resp.status >= 300 && resp.status < 400 && !resp.header("location").empty()) continue;  // followed
+                if (resp.status >= 300 && resp.status < 400 && !resp.header("location").empty()) {  // followed
+                    resp.finalUrl =
+                        resolve_location(resp.finalUrl.empty() ? req.url : resp.finalUrl, resp.header("location"));
+                    continue;
+                }
                 phase = Phase::Body;
                 std::string rest = std::move(pending);
                 pending.clear();
@@ -303,6 +325,7 @@ HttpResponse http_request_curl_exe(const HttpRequest& req) {
     po.onStderrLine = [&](std::string_view l) { errText += std::string(l) + "\n"; };
     auto run = run_process(po);
     cleanup();
+    if (resp.finalUrl.empty()) resp.finalUrl = req.url;
     if (!run) {
         resp.error = run.error().message;
         return resp;

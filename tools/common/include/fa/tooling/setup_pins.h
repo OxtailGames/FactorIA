@@ -17,6 +17,8 @@ namespace fa {
 inline constexpr const char* kPinSourcePinned = "pinned";  // the file's SHA-256 is in `sha256`
 inline constexpr const char* kPinSourceVendor =
     "vendor checksum";  // the vendor's own listing says it (checked at install)
+// The packages are listed in the release's SHA256SUMS, signed with a FactorIA release key (fa/tooling/release_keys.h): `players`.
+inline constexpr const char* kPinSourceSigned = "signed release manifest";
 inline constexpr const char* kPinSourcePerFile = "per-file pins";  // no archive: every file has its hash in setup.h
 
 struct SetupPin {

@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/json.h"
 #include "fa/core/process.h"
 #include "fa/core/types.h"
@@ -370,6 +371,9 @@ struct SetupContext {
         true;  // verify_installed_vendor_sdk checks the pinned hashes; tests with fake DLLs set false
     std::map<std::string, std::string>
         pinSha256;  // tests: pin id -> the SHA-256 their fake download has (CMake, emsdk)
+    // `setup players` checks the release's signed SHA256SUMS against these public keys; empty = the keys compiled into
+    // factoria (fa::release_public_keys()). Tests sign with their own pair, never the release keys.
+    std::vector<crypto::Ed25519PublicKey> releaseKeys;
 
     // The effective values (the defaults above filled in).
     std::string home_dir() const;
@@ -408,6 +412,10 @@ struct SetupOrigin {
     std::string urlHost;      // "github.com"
     std::string source;       // "pinned" | "vendor checksum" | "per-file pins"
     std::string hashChecked;  // "yes" (the install checked it), "no", or "unknown" (installed before this was recorded)
+    // `players` only (empty for the others): the release the packages came from ("v0.40.0") and how each was checked:
+    // "signed manifest" (SHA256SUMS signed with a release key) or "GitHub digest" (a release older than 0.40.0).
+    std::string release;
+    std::string check;
     Json to_json() const;
 };
 

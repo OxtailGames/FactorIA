@@ -33,6 +33,9 @@ struct HttpResponse {
     std::map<std::string, std::string> headers;  // lowercase names
     std::string body;
     std::string error;  // transport error text ("Could not resolve host...")
+    // The address the body came from after the redirects were followed ("" when the backend could not tell: then the
+    // request's own url is the best known). A download that must come from certain hosts checks this one too.
+    std::string finalUrl;
     bool cancelled = false;
     bool ok() const { return status >= 200 && status < 300; }
     std::string header(std::string_view lowerName) const;

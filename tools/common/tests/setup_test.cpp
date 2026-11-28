@@ -14,8 +14,10 @@
 
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
 #include "fa/tooling/setup_pins.h"
@@ -131,6 +133,19 @@ std::string release_json(const std::string& tag, const std::vector<Asset>& asset
     return R"({"tag_name":")" + tag + R"(","assets":[)" + a + "]}";
 }
 
+// The pair that signs the fake releases (never the release keys): SetupContext::releaseKeys carries its public half.
+crypto::Ed25519Seed test_seed(std::uint8_t fill) {
+    crypto::Ed25519Seed seed{};
+    seed.fill(fill);
+    return seed;
+}
+
+std::string signature_of(const Ed25519KeyPair& pair, const std::string& sums) {
+    const crypto::Ed25519Signature s = ed25519_sign(pair, crypto::as_bytes(sums));
+    const crypto::Bytes file = crypto::encode_signature_file(crypto::key_id_of(pair.publicKey), s);
+    return std::string(file.begin(), file.end());
+}
+
 const char* kTagsUrl = "https://api.github.com/repos/OxtailGames/FactorIA/releases/tags/v0.1.3";
 const char* kLatestUrl = "https://api.github.com/repos/OxtailGames/FactorIA/releases/latest";
 const char* kCmakeBase = "https://github.com/Kitware/CMake/releases/download/v3.31.6/";
@@ -156,6 +171,9 @@ struct World {
     std::map<std::string, int> failing;         // url -> HTTP status
     std::set<std::string> cancelOn;             // urls whose download is cancelled
     std::vector<std::string> requested;
+    std::vector<std::string> manifestRequested;  // SHA256SUMS and SHA256SUMS.sig: kept apart from `requested`
+    Ed25519KeyPair signer = ed25519_keypair_from_seed(test_seed(1));
+    bool signedRelease = true;  // publish() adds SHA256SUMS and SHA256SUMS.sig (false: a release older than 0.40.0)
     std::map<std::string, std::vector<std::string>> headersOf;
     std::vector<ProcessCall> calls;
     std::vector<std::string> said;
@@ -220,7 +238,23 @@ struct World {
         publish(assets);
         return assets;
     }
-    void publish(const std::vector<Asset>& assets) {
+    // The assets plus the signed list of them (when signedRelease).
+    std::vector<Asset> with_manifest(std::vector<Asset> assets) const {
+        if (!signedRelease) return assets;
+        std::string sums;
+        for (const Asset& a : assets) sums += sha256_hex(a.content) + "  " + a.name + "\n";
+        Asset list;
+        list.name = "SHA256SUMS";
+        list.content = sums;
+        Asset sig;
+        sig.name = "SHA256SUMS.sig";
+        sig.content = signature_of(signer, sums);
+        assets.push_back(list);
+        assets.push_back(sig);
+        return assets;
+    }
+    void publish(const std::vector<Asset>& packages) {
+        const std::vector<Asset> assets = with_manifest(packages);
         served[kTagsUrl] = release_json("v0.1.3", assets);
         for (const Asset& a : assets) served[package_url(a.name)] = a.content;
     }
@@ -237,6 +271,7 @@ struct World {
     SetupContext ctx(const std::string& host = "macos", const std::string& arch = "aarch64") {
         SetupContext c;
         c.pinSha256 = pinSha256;
+        c.releaseKeys = {signer.publicKey};
         c.env = [this](const std::string& n) {
             auto it = env.find(n);
             return it == env.end() ? std::string() : it->second;
@@ -260,7 +295,11 @@ struct World {
     }
 
     DownloadResult download(const DownloadRequest& rq) {
-        requested.push_back(rq.url);
+        if (ends_with(rq.url, std::string_view("/SHA256SUMS")) ||
+            ends_with(rq.url, std::string_view("/SHA256SUMS.sig")))
+            manifestRequested.push_back(rq.url);
+        else
+            requested.push_back(rq.url);
         headersOf[rq.url] = rq.headers;
         DownloadResult r;
         auto fail = [&](int status, const std::string& message) {
@@ -1190,48 +1229,206 @@ TEST_CASE("setup players: a Mac can install a Windows player (.exe)") {
     CHECK(ends_with(installed_player(c, "windows"), "factoria_player.exe"));
 }
 
-TEST_CASE("setup players: a release without checksums is compared by size") {
-    World w;
+namespace {
+
+SetupInstallOptions players_options(const std::string& platform) {
+    SetupInstallOptions o;
+    o.component = "players";
+    o.platforms = {platform};
+    return o;
+}
+
+Asset linux_package(const std::string& content = std::string(300, 'L')) {
     Asset pkg;
     pkg.name = "FactorIA-linux-x64.tar.gz";
-    pkg.content = std::string(300, 'L');
+    pkg.content = content;
+    return pkg;
+}
+
+// Nothing was installed and nothing is left behind.
+void check_nothing_installed(World& w) {
+    CHECK_FALSE(is_there(w.h() / "players"));
+    CHECK_FALSE(is_there(w.h() / "staging"));
+    CHECK_FALSE(is_there(w.h() / "tools" / "sources" / "players.json"));
+}
+
+}  // namespace
+
+TEST_CASE("setup players: the packages are checked against the signed SHA256SUMS, and setup.status says so") {
+    World w;
+    w.serve_release();
+    SetupContext c = w.ctx();  // a Mac: the windows and linux players and the mobile libraries
+    SetupInstallOptions all;
+    all.component = "players";
+    const SetupResult r = setup_install(all, c);
+    REQUIRE_MESSAGE(r.ok, r.error.message);
+    CHECK(r.report.warnings.empty());
+    CHECK(w.manifestRequested == std::vector<std::string>{package_url("SHA256SUMS"), package_url("SHA256SUMS.sig")});
+    REQUIRE(r.report.steps.size() == 3);
+    CHECK(r.report.steps[0].detail.find("signed manifest") != std::string::npos);
+
+    const SetupComponent status = setup_status(c, "players").components[0];
+    REQUIRE(status.origin.size() == 1);
+    CHECK(status.origin[0].pin == "players");
+    CHECK(status.origin[0].urlHost == "github.com");
+    CHECK(status.origin[0].hashChecked == "yes");
+    CHECK(status.origin[0].release == "v0.1.3");
+    CHECK(status.origin[0].version == "v0.1.3");
+    CHECK(status.origin[0].check == "signed manifest");
+    CHECK(status.origin[0].source == kPinSourceSigned);
+    const Json j = status.origin[0].to_json();
+    CHECK(j["check"] == "signed manifest");
+    CHECK(j["release"] == "v0.1.3");
+}
+
+TEST_CASE("setup players: a release that carries no signed list is checked against GitHub's digest, and says so") {
+    World w;
+    w.signedRelease = false;  // a release older than 0.40.0
+    w.serve_release();
+    SetupContext c = w.ctx();
+    SetupInstallOptions all;
+    all.component = "players";
+    const SetupResult r = setup_install(all, c);
+    REQUIRE_MESSAGE(r.ok, r.error.message);
+    REQUIRE(r.report.warnings.size() == 1);
+    CHECK(r.report.warnings[0].find("no signed checksum list") != std::string::npos);
+    CHECK(w.manifestRequested.empty());
+    const SetupComponent status = setup_status(c, "players").components[0];
+    REQUIRE(status.origin.size() == 1);
+    CHECK(status.origin[0].check == "GitHub digest");
+    CHECK(status.origin[0].release == "v0.1.3");
+}
+
+TEST_CASE("setup players: with neither a signed list nor a digest nothing is downloaded (no size-only install)") {
+    World w;
+    w.signedRelease = false;
+    Asset pkg = linux_package();
     pkg.digest = false;
     w.publish({pkg});
     SetupContext c = w.ctx();
-    SetupInstallOptions o;
-    o.component = "players";
-    o.platforms = {"linux"};
-    const SetupResult r = setup_install(o, c);
-    REQUIRE_MESSAGE(r.ok, r.error.message);
-    REQUIRE(r.report.warnings.size() == 1);
-    CHECK(r.report.warnings[0].find("no checksum") != std::string::npos);
-
-    World w2;
-    pkg.sizeDelta = 10;
-    w2.publish({pkg});
-    SetupContext c2 = w2.ctx();
-    const SetupResult bad = setup_install(o, c2);
-    REQUIRE_FALSE(bad.ok);
-    CHECK(bad.code == "checksum_mismatch");
-    CHECK_FALSE(is_there(w2.h() / "players"));
-}
-
-TEST_CASE("setup players: a wrong checksum installs nothing") {
-    World w;
-    Asset windows;
-    windows.name = "FactorIA-windows-x64.zip";
-    windows.content = std::string(300, 'W');
-    windows.badDigest = true;
-    w.publish({windows});
-    SetupContext c = w.ctx();
-    SetupInstallOptions o;
-    o.component = "players";
-    o.platforms = {"windows"};
-    const SetupResult r = setup_install(o, c);
+    const SetupResult r = setup_install(players_options("linux"), c);
     REQUIRE_FALSE(r.ok);
     CHECK(r.code == "checksum_mismatch");
-    CHECK_FALSE(is_there(w.h() / "players"));
-    CHECK_FALSE(is_there(w.h() / "staging"));
+    CHECK(r.error.message.find("cannot be verified") != std::string::npos);
+    CHECK(r.error.message.find("FactorIA-linux-x64.tar.gz") != std::string::npos);
+    CHECK(r.error.hint.find("https://github.com/OxtailGames/FactorIA/releases/tag/v0.1.3") != std::string::npos);
+    CHECK(r.error.hint.find("--player") != std::string::npos);
+    CHECK(w.requested == std::vector<std::string>{kTagsUrl});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE("setup players: a package that is not what the release lists installs nothing") {
+    SUBCASE("the size differs (a release without a signed list)") {
+        World w;
+        w.signedRelease = false;
+        Asset pkg = linux_package();
+        pkg.sizeDelta = 10;
+        w.publish({pkg});
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        check_nothing_installed(w);
+    }
+    SUBCASE("GitHub's digest differs (a release without a signed list)") {
+        World w;
+        w.signedRelease = false;
+        Asset windows;
+        windows.name = "FactorIA-windows-x64.zip";
+        windows.content = std::string(300, 'W');
+        windows.badDigest = true;
+        w.publish({windows});
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("windows"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        check_nothing_installed(w);
+    }
+    SUBCASE("the package was replaced after the list was signed: expected and got are named") {
+        World w;
+        const Asset pkg = linux_package();
+        w.publish({pkg});
+        std::string other = pkg.content;
+        other[7] = 'X';  // the same size: only the hash tells
+        w.served[package_url(pkg.name)] = other;
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("FactorIA-linux-x64.tar.gz") != std::string::npos);
+        CHECK(r.error.message.find(sha256_hex(pkg.content)) != std::string::npos);  // what the list says
+        CHECK(r.error.message.find(sha256_hex(other)) != std::string::npos);        // what arrived
+        CHECK(r.error.hint.find("releases/tag/v0.1.3") != std::string::npos);
+        check_nothing_installed(w);
+    }
+    SUBCASE("the package has another size than the release lists") {
+        World w;
+        Asset pkg = linux_package();
+        pkg.sizeDelta = 10;
+        w.publish({pkg});
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        check_nothing_installed(w);
+    }
+}
+
+TEST_CASE("setup players: a signed list that does not verify is refused, never replaced by a weaker check") {
+    World w;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    SUBCASE("a signature of another key") { c.releaseKeys = {ed25519_keypair_from_seed(test_seed(2)).publicKey}; }
+    SUBCASE("the list was changed after it was signed") {
+        std::string& sums = w.served[package_url("SHA256SUMS")];
+        sums[0] = sums[0] == 'a' ? 'b' : 'a';
+    }
+    SUBCASE("the signature has a flipped bit") {
+        std::string& sig = w.served[package_url("SHA256SUMS.sig")];
+        sig[sig.size() - 1] = static_cast<char>(sig[sig.size() - 1] ^ 1);
+    }
+    SUBCASE("the signature is not a signature file") { w.served[package_url("SHA256SUMS.sig")] = "not a signature"; }
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "checksum_mismatch");
+    CHECK(r.error.message.find("signed checksum list of the release v0.1.3 does not verify") != std::string::npos);
+    CHECK(r.error.hint.find("releases/tag/v0.1.3") != std::string::npos);
+    CHECK(w.requested == std::vector<std::string>{kTagsUrl});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE("setup players: a release that is half signed, or does not list the package, is refused") {
+    SUBCASE("SHA256SUMS without its signature") {
+        World w;
+        w.publish({linux_package()});
+        std::vector<Asset> assets = w.with_manifest({linux_package()});
+        assets.pop_back();  // no .sig
+        w.served[kTagsUrl] = release_json("v0.1.3", assets);
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("SHA256SUMS.sig") != std::string::npos);
+        CHECK(w.requested == std::vector<std::string>{kTagsUrl});
+        check_nothing_installed(w);
+    }
+    SUBCASE("the signed list has no entry for the package") {
+        World w;
+        Asset windows;
+        windows.name = "FactorIA-windows-x64.zip";
+        windows.content = std::string(300, 'W');
+        std::vector<Asset> assets = w.with_manifest({windows});  // signed: lists only the windows package
+        assets.insert(assets.begin(), linux_package());          // the release also carries a package it did not sign
+        w.served[kTagsUrl] = release_json("v0.1.3", assets);
+        for (const Asset& a : assets) w.served[package_url(a.name)] = a.content;
+        SetupContext c = w.ctx();
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("no entry for FactorIA-linux-x64.tar.gz") != std::string::npos);
+        CHECK(w.requested == std::vector<std::string>{kTagsUrl});
+        check_nothing_installed(w);
+    }
 }
 
 TEST_CASE("setup players: a development build with no release takes the newest release's players and says they will "
@@ -1245,8 +1442,10 @@ TEST_CASE("setup players: a development build with no release takes the newest r
         a.name = name;
         a.content = std::string("package ") + name + std::string(300, 'x');
         assets.push_back(a);
-        w.served["https://github.com/OxtailGames/FactorIA/releases/download/v0.1.2/" + a.name] = a.content;
     }
+    assets = w.with_manifest(assets);
+    for (const Asset& a : assets)
+        w.served["https://github.com/OxtailGames/FactorIA/releases/download/v0.1.2/" + a.name] = a.content;
     w.served[kLatestUrl] = release_json("v0.1.2", assets);
     SetupContext c = w.ctx();
     SetupInstallOptions o;
@@ -1354,7 +1553,10 @@ TEST_CASE("setup players: a real tar.gz is unpacked with the system tar") {
     Asset macos =
         a;  // the mobile libraries come from the macOS package: the same archive stands in for it on a Linux host
     macos.name = "FactorIA-macos-universal.tar.gz";
-    w.publish({a, macos});
+    if (a.name == macos.name)
+        w.publish({a});
+    else
+        w.publish({a, macos});
 
     SetupContext c;  // this machine: the real tar, the real host
     c.env = [&](const std::string& n) {
@@ -1363,6 +1565,7 @@ TEST_CASE("setup players: a real tar.gz is unpacked with the system tar") {
     };
     c.engineVersion = "0.1.3";
     c.executableDir = w.exeDir;
+    c.releaseKeys = {w.signer.publicKey};
     c.download = [&](const DownloadRequest& rq) { return w.download(rq); };
     SetupInstallOptions o;
     o.component = "players";

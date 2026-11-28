@@ -83,10 +83,17 @@ public:
 
     // A download of the pin table whose SHA-256 (or the vendor's checksum) matched: finish() writes it to
     // <home>/tools/sources/<component>.json, which `setup.status` reads back as the component's origin.
-    void record_pin(const SetupPin& pin, bool hashChecked);
+    // `release` and `check` are for the `players` pin: the tag of the release the packages came from, and "signed manifest" or
+    // "GitHub digest" (setup.status shows both). `pin.version` is what the record keeps as the version.
+    void record_pin(const SetupPin& pin, bool hashChecked, std::string release = {}, std::string check = {});
 
 private:
-    std::vector<std::pair<SetupPin, bool>> pins_;
+    struct RecordedPin {
+        SetupPin pin;
+        bool hashChecked = false;
+        std::string release, check;
+    };
+    std::vector<RecordedPin> pins_;
     stdfs::path staging_;
     bool staged_ = false;
     std::chrono::steady_clock::time_point start_;

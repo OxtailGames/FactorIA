@@ -45,8 +45,11 @@ Json paths_json(const std::vector<std::pair<std::string, std::string>>& paths) {
 // ---- JSON -------------------------------------------------------------------------------------------------------------
 
 Json SetupOrigin::to_json() const {
-    return Json::object(
+    Json j = Json::object(
         {{"pin", pin}, {"version", version}, {"urlHost", urlHost}, {"source", source}, {"hashChecked", hashChecked}});
+    if (!release.empty()) j["release"] = release;
+    if (!check.empty()) j["check"] = check;
+    return j;
 }
 
 Json SetupComponent::to_json() const {
@@ -310,7 +313,12 @@ void register_setup_commands(CommandRegistry& registry) {
             "factoria's version (a development build ahead of the last release takes the newest release's "
             "players and warns that their build fingerprint will not match, so an export needs "
             "allowPlayerMismatch; code `no_release` only when even the newest release cannot be read); "
-            "platforms narrows it (windows, linux, macos, mobile, web). `webplayer`: builds the web player "
+            "platforms narrows it (windows, linux, macos, mobile, web); every package is checked against the SHA-256 "
+            "in "
+            "the release's SHA256SUMS, whose signature (SHA256SUMS.sig) is checked against the release keys built into "
+            "factoria (a release older than 0.40.0 has no such list: GitHub's SHA-256 of the package is compared, and "
+            "without one the install is refused; setup.status components[].origin[].check says which check was used). "
+            "`webplayer`: builds the web player "
             "from the checkout this factoria was built from (CMake preset web-release) into "
             "build/web-release/player, where the web export looks first; uses an Emscripten SDK it finds "
             "($EMSDK, emcc on PATH, .cache/emsdk, ~/emsdk) or fetches the pinned one (6.0.10, about 1 GB) "

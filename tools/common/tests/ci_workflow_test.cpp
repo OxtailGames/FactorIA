@@ -515,8 +515,16 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     REQUIRE_FALSE(publish.empty());
 
     // The steps of the job, each from its "- name:" or "- uses:" line to the next one.
+    // A comment line that names the needle is not the step: those lines are skipped.
     auto step_with = [&](const std::string& needle) {
-        const std::size_t at = publish.find(needle);
+        std::size_t at = publish.find(needle);
+        while (at != std::string::npos) {
+            const std::size_t lineStart = publish.rfind('\n', at);
+            const std::size_t first =
+                publish.find_first_not_of(" \t", lineStart == std::string::npos ? 0 : lineStart + 1);
+            if (first == std::string::npos || publish[first] != '#') break;
+            at = publish.find(needle, at + needle.size());
+        }
         REQUIRE_MESSAGE(at != std::string::npos, "no step has: " << needle);
         const std::size_t begin = publish.rfind("\n      - ", at);
         const std::size_t end = publish.find("\n      - ", at);

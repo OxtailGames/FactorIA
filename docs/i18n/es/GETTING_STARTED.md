@@ -102,6 +102,16 @@ cada versión posterior a la tuya, y el editor espera a que respondas:
   reemplazados quedan como `<nombre>.old` hasta el siguiente arranque, que los borra.
 - **Not now** mantiene tu versión. El editor vuelve a preguntar la próxima vez que se abra.
 
+**Qué comprueba Update antes de tocar un archivo.** Todas las direcciones (el paquete, `SHA256SUMS` y `SHA256SUMS.sig`) deben
+ser `https` en `github.com` (tras las redirecciones, también `githubusercontent.com`); `SHA256SUMS` debe llevar la firma válida
+de una clave de publicación de FactorIA; el paquete debe tener el tamaño que lista GitHub y el SHA-256 que da la lista firmada
+para su nombre; y en macOS cada programa del paquete debe pasar `codesign --verify --strict` y llevar el mismo Team ID que el
+factoria en marcha. Si algo falla, la actualización se detiene, borra lo descargado y no cambia nada; la ventana dice qué
+comprobación, qué archivo, qué se esperaba y qué llegó, con un enlace a la página de Releases. Una versión sin `SHA256SUMS`
+(anterior a 0.40.0) no se puede verificar: se muestra, pero nunca se instala. Las firmas Authenticode de Windows aún no se
+comprueban. El menú Help > **Check for Updates When the Editor Opens** (activado por defecto) apaga la búsqueda al abrir;
+**Check for Updates...** busca cuando lo pides.
+
 Sin conexión, o si GitHub no responde, el editor se abre como siempre y la consola dice por qué. La carpeta FactorIA
 tiene que ser una en la que puedas escribir (no `C:\Program Files`). Para volver a una versión anterior, descárgala de
 la página de Releases. Las builds compiladas desde el código fuente nunca se actualizan: haz pull y vuelve a compilar.

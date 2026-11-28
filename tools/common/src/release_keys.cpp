@@ -44,8 +44,7 @@ std::string lower_ascii(std::string_view s) {
 std::string name_problem(std::string_view name) {
     if (name.empty()) return "the file name is empty";
     if (name.front() == ' ' || name.back() == ' ') return "the file name starts or ends with a space";
-    if (name == "." || name == ".." || name.find("..") != std::string_view::npos)
-        return "the file name contains '..'";
+    if (name == "." || name == ".." || name.find("..") != std::string_view::npos) return "the file name contains '..'";
     for (char c : name) {
         const unsigned char u = static_cast<unsigned char>(c);
         if (c == '/' || c == '\\') return "the file name has a folder in it ('/' or '\\')";
@@ -56,10 +55,11 @@ std::string name_problem(std::string_view name) {
 }
 
 Error line_error(std::size_t line, const std::string& what) {
-    return Error{"SHA256SUMS line " + std::to_string(line) + ": " + what + ".",
-                 "A release's list has one `<64 hex characters>  <file name>` line per file (two spaces, the `sha256sum` "
-                 "format). Download SHA256SUMS and SHA256SUMS.sig again; if it is still wrong, do not install from this "
-                 "release."};
+    return Error{
+        "SHA256SUMS line " + std::to_string(line) + ": " + what + ".",
+        "A release's list has one `<64 hex characters>  <file name>` line per file (two spaces, the `sha256sum` "
+        "format). Download SHA256SUMS and SHA256SUMS.sig again; if it is still wrong, do not install from this "
+        "release."};
 }
 
 }  // namespace
@@ -96,11 +96,11 @@ Result<std::map<std::string, std::string>> parse_sha256sums(std::string_view tex
         if (row.size() < 64 + 2 + 1) return line_error(line, "the line is too short for a SHA-256 and a file name");
         for (std::size_t i = 0; i < 64; ++i)
             if (!is_hex(row[i]))
-                return line_error(line,
-                                  "the first 64 characters are not a SHA-256 in hex (character " +
-                                      std::to_string(i + 1) + " is not 0-9 or a-f)");
+                return line_error(line, "the first 64 characters are not a SHA-256 in hex (character " +
+                                            std::to_string(i + 1) + " is not 0-9 or a-f)");
         if (row[64] != ' ' || row[65] != ' ')
-            return line_error(line, "the SHA-256 is not followed by exactly two spaces (a '*' binary mark is not used)");
+            return line_error(line,
+                              "the SHA-256 is not followed by exactly two spaces (a '*' binary mark is not used)");
         const std::string name(row.substr(66));
         if (const std::string problem = name_problem(name); !problem.empty()) return line_error(line, problem);
         if (!seenLower.insert(lower_ascii(name)).second)
@@ -116,12 +116,12 @@ Result<ReleaseManifest> verify_release_manifest_with(std::span<const crypto::Ed2
     // The signature first: nothing of a list that is not signed is read.
     auto signer = crypto::verify_detached(keys, sumsBytes, sigBytes);
     if (!signer)
-        return Error{"The release's checksum list (SHA256SUMS) is not signed by a FactorIA release key: " +
-                         signer.error().message,
-                     "Do not install from this download. " + signer.error().hint +
-                         (signer.error().hint.empty() ? "" : " ") +
-                         "If the message says that none of the trusted keys has the signature's id, this FactorIA is older than "
-                         "the key that signed the release: install the newest FactorIA from the website by hand."};
+        return Error{
+            "The release's checksum list (SHA256SUMS) is not signed by a FactorIA release key: " +
+                signer.error().message,
+            "Do not install from this download. " + signer.error().hint + (signer.error().hint.empty() ? "" : " ") +
+                "If the message says that none of the trusted keys has the signature's id, this FactorIA is older than "
+                "the key that signed the release: install the newest FactorIA from the website by hand."};
     auto sums = parse_sha256sums(std::string_view(reinterpret_cast<const char*>(sumsBytes.data()), sumsBytes.size()));
     if (!sums) return Error{sums.error().message, sums.error().hint};
     ReleaseManifest m;
@@ -136,18 +136,21 @@ Result<ReleaseManifest> verify_release_manifest(crypto::ByteView sumsBytes, cryp
     return verify_release_manifest_with(release_public_keys(), sumsBytes, sigBytes);
 }
 
-Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes) {
+Result<void> check_release_digest(const ReleaseManifest& manifest, std::string_view name, std::string_view sha256Hex) {
     const auto it = manifest.sha256.find(std::string(name));
     if (it == manifest.sha256.end())
         return Error{"The release's signed list has no entry for '" + std::string(name) + "'.",
                      "A file the release did not sign is never installed. This release may be damaged or incomplete: "
                      "check the Releases page, or install by hand."};
-    const std::string got = crypto::hex_encode(crypto::sha256(bytes));
-    if (got != it->second)
-        return Error{"'" + std::string(name) + "' does not match the signed list: its SHA-256 is " + got +
-                         " and the list says " + it->second + ".",
+    if (sha256Hex != it->second)
+        return Error{"'" + std::string(name) + "' does not match the signed list: its SHA-256 is " +
+                         std::string(sha256Hex) + " and the list says " + it->second + ".",
                      "The download is damaged or was replaced. Download it again; do not install this copy."};
     return {};
+}
+
+Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes) {
+    return check_release_digest(manifest, name, crypto::hex_encode(crypto::sha256(bytes)));
 }
 
 }  // namespace fa

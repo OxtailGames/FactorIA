@@ -122,8 +122,8 @@ Google's tools always run with `ANDROID_USER_HOME` inside the FactorIA folder.
 `api.github.com` and `github.com/OxtailGames/FactorIA/releases` (players), `github.com/Kitware/CMake` (CMake) and
 `github.com/AppImage` (appimagetool and the runtime; two pinned releases) and `raw.githubusercontent.com/floooh/sokol-tools-bin` (sokol-shdc; one pinned commit); a listing
 that points anywhere else is refused. Every file is checked against the checksum its publisher lists (SHA-256 from Adoptium,
-GitHub and Kitware, SHA-1 from Google's package list, a SHA-256 compiled into FactorIA for the two AppImage files and for sokol-shdc) before it is unpacked, and a mismatch (code `checksum_mismatch`)
-installs nothing. Archives are unpacked next to their destination and moved into place only when complete, so an
+Kitware and, for the players, FactorIA's own signed `SHA256SUMS` of the release, SHA-1 from Google's package list, a SHA-256 compiled into FactorIA for the two AppImage files and for sokol-shdc) before it is unpacked, and a mismatch (code `checksum_mismatch`)
+installs nothing (a signature that does not verify too). Archives are unpacked next to their destination and moved into place only when complete, so an
 interrupted install never looks installed. The programs used are `curl` (macOS, Windows 10+ and most Linux have it;
 `HTTPS_PROXY` is honored), `tar` (macOS, Windows) and `tar` or `unzip` (Linux).
 
@@ -259,12 +259,13 @@ endings stay as they are, fields equal to their default are removed, and a save 
 
 Every file `factoria setup` downloads itself is listed in one table of the engine (`tools/common/src/setup_pins.cpp`), with
 its version, its address and the hash the file is checked against before anything is unpacked; the installers hold no
-address of their own, and a test fails when one does. Three downloads are not in the table, and say so here: the toolchain
-`emsdk install` fetches (emsdk's own checks), the Android packages `sdkmanager` fetches (platform-tools, build-tools and
-platforms, from `dl.google.com`, checked by `sdkmanager` against Google's repository listing), and the players (below). Only these hosts are used: `github.com`, `raw.githubusercontent.com`,
+address of their own, and a test fails when one does. Two downloads are not in the table, and say so here: the toolchain
+`emsdk install` fetches (emsdk's own checks) and the Android packages `sdkmanager` fetches (platform-tools, build-tools and
+platforms, from `dl.google.com`, checked by `sdkmanager` against Google's repository listing). Only these hosts are used: `github.com`, `raw.githubusercontent.com`,
 `api.nuget.org`, `api.adoptium.net` and `dl.google.com`. `setup.status` says, for each installed component, which entries it
 came from (`origin`: the entry, its version, the host, and whether the install checked the hash; `unknown` when the
-component was installed by an older factoria or by hand).
+component was installed by an older factoria or by hand). For `players` it also says the release the packages came from
+(`release`, `v0.40.0`) and which check was used (`check`: `signed manifest` or `GitHub digest`, see below).
 
 | Entry | Component | Version | Host | Checked against | Licence |
 |---|---|---|---|---|---|
@@ -278,12 +279,22 @@ component was installed by an older factoria or by hand).
 | `dxc` | `dxc` | 1.9.2609 | github.com | a SHA-256 in the table (one per OS and CPU) | LLVM Apache-2.0 with exceptions / NCSA, and Microsoft's |
 | `streamline` | `streamline` | 2.14.16 | github.com | a SHA-256 of the zip and of each kept file | NVIDIA's |
 | `xess` | `xess` | 3.0.2 | github.com | a SHA-256 of the zip and of each kept file | Intel's |
+| `players` | `players` | this factoria's release | github.com (`OxtailGames/FactorIA` releases) | **the release's signed `SHA256SUMS`**: the signature is checked against FactorIA's release keys, then each package against its entry; a release older than 0.40.0 is checked against GitHub's SHA-256 of the asset | MIT |
 | `fidelityfx` | `fidelityfx` | 2.4.0 | raw.githubusercontent.com | a SHA-256 of each file (no archive) | AMD's |
 | `jdk` | `android` | 21 (newest) | github.com (the link Adoptium's listing gives; `api.adoptium.net` for the listing) | **the vendor's checksum**: Adoptium's listing gives the SHA-256 of the build, over HTTPS. Not pinned, on purpose: a pinned build would stay on one JDK patch release and miss its security fixes | GPL-2.0 with the Classpath Exception |
 | `android-cmdline-tools` | `android` | 22.0 | dl.google.com | **the vendor's checksum**: Google's repository listing gives the SHA-1 (the only hash it publishes) of the pinned revision. A table hash would have to be changed with every re-upload of Google's. When Google no longer lists revision 22.0, setup takes the newest revision the listing has, checked the same way | Android SDK License Agreement |
 
-The `players` component downloads the release assets of FactorIA itself (`github.com/OxtailGames/FactorIA`), each checked
-against the SHA-256 GitHub lists for the asset; when GitHub lists none, only the size is compared (setup says so).
+The `players` component downloads the release assets of FactorIA itself (`github.com/OxtailGames/FactorIA`). Every release
+from 0.40.0 on carries `SHA256SUMS` (the SHA-256 of each package) and `SHA256SUMS.sig` (its signature, made with a FactorIA
+release key; the public keys are compiled into factoria, [GETTING_STARTED.md](../GETTING_STARTED.md#check-your-download)).
+Setup downloads both first, checks the signature, and compares the SHA-256 of each package it downloads with the entry of its own
+name; the size the release lists must match too. A package the list does not name, a list or signature that does not verify
+(a release signed with a key this factoria does not know too), a size or hash that differs: code `checksum_mismatch`, an
+error that names the file, the hash the list has and the hash that arrived, and a link to the release's page; nothing is
+installed. A release made before 0.40.0 has no such list: setup then compares the SHA-256 GitHub shows for the package (the
+install says so in its warnings), and when GitHub shows none the install is refused before anything is downloaded; a size is
+never the only check. `setup.status` says which check an install used (`origin[].check`: `signed manifest` or
+`GitHub digest`) and the release it came from (`origin[].release`).
 
 ### Vendor SDK licences
 

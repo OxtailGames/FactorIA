@@ -286,6 +286,26 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     help.push_back(doc_item("AI providers setup", "ai-providers", "AI_PROVIDERS.md"));
     help.push_back(doc_item("Scripting guide", "scripting", "SCRIPTING.md"));
     help.push_back(doc_item("Engine feedback guide", "engine-feedback", "ENGINE_FEEDBACK.md"));
+    if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
+        Item check = with(menu::action(
+                              "Check for Updates...", [this] { start_update_check(true); },
+                              updateStage_ == UpdateStage::Idle && !updateChecking_),
+                          "menu:check-updates",
+                          "Ask GitHub now whether a newer FactorIA is out (works with the start-up check turned off)");
+        help.push_back(std::move(check));
+        Item atStart = menu::action("Check for Updates When the Editor Opens", [this] {
+            updateCheckAtStart_ = !updateCheckAtStart_;
+            if (autotest_) return;  // the autotest never touches the user's files
+            if (auto r = set_update_check_enabled(update_settings_file(), updateCheckAtStart_); !r)
+                notify("Cannot save this setting: " + r.error().to_string(), 1);
+        });
+        atStart.checked = updateCheckAtStart_;
+        atStart.atName = "menu:update-check-at-start";
+        atStart.tooltip =
+            "Ask GitHub for a newer FactorIA each time the editor opens. Off: the editor never asks by itself; "
+            "Check for Updates... still does";
+        help.push_back(std::move(atStart));
+    }
 
     menu::MainMenu m;
     m.items.push_back(with(menu::submenu("File", std::move(file)), "menu:file"));

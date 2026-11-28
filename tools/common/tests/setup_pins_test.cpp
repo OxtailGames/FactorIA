@@ -49,15 +49,18 @@ TEST_CASE("setup pins: every entry has an https URL on an allowed host, a versio
         } else {
             CHECK(p.sha256.empty());
             // Only the entries whose checksum comes from the vendor's own HTTPS listing may go without a pin, and they say so.
-            CHECK((p.source == kPinSourceVendor || p.source == kPinSourcePerFile));
+            CHECK((p.source == kPinSourceVendor || p.source == kPinSourcePerFile || p.source == kPinSourceSigned));
         }
     }
     for (const SetupPin& p : setup_pins()) {
         if (p.source == kPinSourceVendor) CHECK((p.id == "jdk" || p.id == "android-cmdline-tools"));
         if (p.source == kPinSourcePerFile) CHECK(p.id == "fidelityfx");
+        // FactorIA's own release: the packages are in the release's signed SHA256SUMS (setup_players.cpp).
+        if (p.source == kPinSourceSigned) CHECK(p.id == "players");
     }
-    for (const char* id : {"cmake", "emsdk", "appimagetool", "appimage-runtime", "sokol-shdc", "ffmpeg",
-                           "directstorage", "dxc", "streamline", "xess", "fidelityfx", "jdk", "android-cmdline-tools"})
+    for (const char* id :
+         {"cmake", "emsdk", "appimagetool", "appimage-runtime", "sokol-shdc", "ffmpeg", "directstorage", "dxc",
+          "streamline", "xess", "fidelityfx", "jdk", "android-cmdline-tools", "players"})
         CHECK_MESSAGE(ids.count(id) == 1, "no pin named " << id);
 }
 

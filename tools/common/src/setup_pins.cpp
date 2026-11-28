@@ -128,6 +128,13 @@ std::vector<SetupPin> build() {
     add("android-cmdline-tools", "android", "Android command-line tools (Google's repository listing)",
         std::string(kSetupAndroidCmdlineTools).substr(std::string(kSetupAndroidCmdlineTools).find(';') + 1), "", "",
         kSdkRepositoryUrl, "", 150, "Android Software Development Kit License Agreement", kPinSourceVendor);
+
+    // The players are FactorIA's own release: the packages are checked against the release's SHA256SUMS, whose signature
+    // (SHA256SUMS.sig) is checked against the release keys compiled into factoria. A release older than 0.40.0 has no such
+    // list: its packages are checked against the SHA-256 GitHub shows for them, and the pin record says so.
+    add("players", "players", "factoria_player packages of this factoria's release (github.com/OxtailGames/FactorIA)",
+        "this factoria's release", "", "", "https://github.com/OxtailGames/FactorIA/releases", "", 250, "MIT",
+        kPinSourceSigned);
     return v;
 }
 

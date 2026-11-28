@@ -328,13 +328,14 @@ SetupResult Installer::fail(std::string code, Error error) {
     return r;
 }
 
-void Installer::record_pin(const SetupPin& pin, bool hashChecked) {
+void Installer::record_pin(const SetupPin& pin, bool hashChecked, std::string release, std::string check) {
+    RecordedPin n{pin, hashChecked, std::move(release), std::move(check)};
     for (auto& p : pins_)
-        if (p.first.id == pin.id) {
-            p = {pin, hashChecked};
+        if (p.pin.id == pin.id) {
+            p = std::move(n);
             return;
         }
-    pins_.emplace_back(pin, hashChecked);
+    pins_.push_back(std::move(n));
 }
 
 std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin) {
@@ -348,9 +349,14 @@ stdfs::path pin_record_path(const SetupContext& ctx, const std::string& componen
 
 namespace {
 
-// The pins an earlier install recorded: pin id -> hash checked.
-std::map<std::string, bool> read_pin_record(const SetupContext& ctx, const std::string& component) {
-    std::map<std::string, bool> out;
+struct PinNote {
+    bool hashChecked = false;
+    std::string version, release, check;
+};
+
+// The pins an earlier install recorded: pin id -> what it recorded.
+std::map<std::string, PinNote> read_pin_record(const SetupContext& ctx, const std::string& component) {
+    std::map<std::string, PinNote> out;
     auto text = fs::read_text(fs::path_to_utf8(pin_record_path(ctx, component)));
     if (!text.ok()) return out;
     auto json = parse_json(*text, "pin record");
@@ -359,8 +365,15 @@ std::map<std::string, bool> read_pin_record(const SetupContext& ctx, const std::
     if (pins == json->end() || !pins->is_array()) return out;
     for (const Json& p : *pins) {
         if (!p.is_object() || !p.contains("pin") || !p["pin"].is_string()) continue;
-        out[p["pin"].get<std::string>()] =
-            p.contains("hashChecked") && p["hashChecked"].is_boolean() && p["hashChecked"].get<bool>();
+        PinNote n;
+        n.hashChecked = p.contains("hashChecked") && p["hashChecked"].is_boolean() && p["hashChecked"].get<bool>();
+        const auto text_of = [&p](const char* key) {
+            return p.contains(key) && p[key].is_string() ? p[key].get<std::string>() : std::string();
+        };
+        n.version = text_of("version");
+        n.release = text_of("release");
+        n.check = text_of("check");
+        out[p["pin"].get<std::string>()] = std::move(n);
     }
     return out;
 }
@@ -368,7 +381,7 @@ std::map<std::string, bool> read_pin_record(const SetupContext& ctx, const std::
 }  // namespace
 
 std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::string& component) {
-    const std::map<std::string, bool> recorded = read_pin_record(ctx, component);
+    const std::map<std::string, PinNote> recorded = read_pin_record(ctx, component);
     std::vector<SetupOrigin> out;
     for (const SetupPin& p : setup_pins()) {
         if (p.component != component) continue;
@@ -381,7 +394,12 @@ std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::st
         o.version = p.version;
         o.urlHost = pin_url_host(p.url);
         o.source = p.source;
-        o.hashChecked = it == recorded.end() ? "unknown" : it->second ? "yes" : "no";
+        o.hashChecked = it == recorded.end() ? "unknown" : it->second.hashChecked ? "yes" : "no";
+        if (it != recorded.end()) {
+            o.release = it->second.release;
+            o.check = it->second.check;
+            if (!o.release.empty() && !it->second.version.empty()) o.version = it->second.version;
+        }
         out.push_back(std::move(o));
     }
     return out;
@@ -392,19 +410,21 @@ SetupResult Installer::finish() {
     r.ok = true;
     if (!pins_.empty()) {
         // Merge with what earlier installs of the component recorded (an install may skip one of its downloads).
-        std::map<std::string, bool> all = read_pin_record(ctx, report.component);
-        for (const auto& p : pins_) all[p.first.id] = p.second;
+        std::map<std::string, PinNote> all = read_pin_record(ctx, report.component);
+        for (const auto& p : pins_) all[p.pin.id] = PinNote{p.hashChecked, p.pin.version, p.release, p.check};
         Json arr = Json::array();
-        for (const auto& [id, checked] : all) {
-            std::string version;
-            for (const SetupPin& p : setup_pins())
-                if (p.id == id) {
-                    version = p.version;
-                    break;
-                }
-            for (const auto& p : pins_)
-                if (p.first.id == id) version = p.first.version;
-            arr.push_back(Json::object({{"pin", id}, {"version", version}, {"hashChecked", checked}}));
+        for (const auto& [id, note] : all) {
+            std::string version = note.version;
+            if (version.empty())
+                for (const SetupPin& p : setup_pins())
+                    if (p.id == id) {
+                        version = p.version;
+                        break;
+                    }
+            Json entry = Json::object({{"pin", id}, {"version", version}, {"hashChecked", note.hashChecked}});
+            if (!note.release.empty()) entry["release"] = note.release;
+            if (!note.check.empty()) entry["check"] = note.check;
+            arr.push_back(std::move(entry));
         }
         const Json doc = Json::object({{"component", report.component}, {"pins", arr}});
         // Best effort: a record that cannot be written leaves the status saying "unknown", never fails the install.

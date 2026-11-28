@@ -241,13 +241,16 @@ the job before anything is published: there is no unsigned release. The workflow
 too, but `publish` runs only for a `v*` tag, so no pull request ever sees the key.
 
 The editor's update and `factoria setup players` download `SHA256SUMS` and `SHA256SUMS.sig`, call
-`verify_release_manifest` (`fa/tooling/release_keys.h`) and then `check_release_file` for the package: a package the signed
-list does not name, or whose SHA-256 differs, is not installed.
+`verify_release_manifest` (`fa/tooling/release_keys.h`) and then `check_release_digest` (`check_release_file` for bytes in
+memory) for the package: a package the signed list does not name, or whose SHA-256 differs, is not installed, and a release
+without the list is never installed by the editor (setup players falls back to GitHub's digest for releases older than 0.40.0
+and refuses when there is none). The update also checks the hosts, the size and, on macOS, the code signature
+(`tools/editor/src/update.cpp`, docs/GETTING_STARTED.md "Updates").
 
 | What | Where |
 |---|---|
 | `FA_RELEASE_SIGNING_KEY` | Repository secret: the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
-| Public keys | `fa/tooling/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
+| Public keys | `tools/common/src/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Check your download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
 | The next key | `release-2`'s private key is not a GitHub secret: the maintainers keep it offline (a password manager or a hardware token, with a second copy). It has never signed anything. |
 
 **Rotating the key** (the current one leaked, was lost, or is retired): a build accepts only the keys it carries, and every

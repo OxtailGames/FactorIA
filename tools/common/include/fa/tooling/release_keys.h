@@ -76,4 +76,7 @@ Result<std::map<std::string, std::string>> parse_sha256sums(std::string_view tex
 // was replaced).
 Result<void> check_release_file(const ReleaseManifest& manifest, std::string_view name, crypto::ByteView bytes);
 
+// The same for a file too big to hold in memory: `sha256Hex` is its SHA-256 as 64 lower-case hex characters (fa::sha256_file_hex).
+Result<void> check_release_digest(const ReleaseManifest& manifest, std::string_view name, std::string_view sha256Hex);
+
 }  // namespace fa
