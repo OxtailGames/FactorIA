@@ -33,6 +33,7 @@
 #include "fa/tooling/user_config.h"
 #include "file_stamp.h"
 #include "js_scan.h"
+#include "project_trust_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -59,11 +60,12 @@ constexpr const char* kEveryScript = "(every script)";
 constexpr double kLockWaitSeconds = 5.0;  // a loaded CI machine with many test processes: generous, still bounded
 constexpr std::int64_t kSettleNs = 2'000'000'000;  // a file's times this old: a write inside their granularity is over
 
-std::mutex g_mutex;                         // guards g_testFile and the facts cache
-std::string g_testFile;                     // set_project_trust_file_for_test
-std::atomic<bool> g_envHonoured{false};     // set_trusted_projects_env_honoured: off unless the CLI's main says so
-std::atomic<bool> g_fileEnvHonoured{true};  // FACTORIA_PROJECT_TRUST_FILE: read, until mcp, dap or the editor drop it
-std::atomic<std::int64_t> g_settleNs{-1};   // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+std::mutex g_mutex;                           // guards g_testFile and the facts cache
+std::string g_testFile;                       // set_project_trust_file_for_test
+std::atomic<bool> g_envHonoured{false};       // set_trusted_projects_env_honoured: off unless the CLI's main says so
+std::atomic<bool> g_fileEnvHonoured{true};    // FACTORIA_PROJECT_TRUST_FILE: read, until mcp, dap or the editor drop it
+std::atomic<std::int64_t> g_settleNs{-1};     // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+std::atomic<std::uint64_t> g_filesHashed{0};  // project_trust_files_hashed_for_test
 // What project_trusted hashed in the plugin builds, kept for the same-bytes check (plugin_library_unchanged): per project
 // key, file key -> SHA-256. t_pins is where the call that runs now collects them.
 std::map<std::string, std::map<std::string, std::string>> g_pins;
@@ -216,6 +218,7 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
         }
     }
     Facts f;
+    g_filesHashed.fetch_add(1);
     if (wantImports && size <= kMaxScanBytes) {
         auto text = tooling_detail::read_file(p);
         if (!text) {
@@ -248,7 +251,11 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
         std::lock_guard<std::mutex> lock(g_mutex);
         auto& cache = facts_cache();
         if (cache.size() > 200000) cache.clear();  // bounded: a process that walks many projects starts again
-        cache[key] = CachedFacts{stamp, f};
+        // What the walk of a script's imports learned (the scan) is not given up for a hash alone: a status reads each script
+        // both ways, and project_trusted after it must find the scan, or the editor's UI thread hashes the project again.
+        const auto old = cache.find(key);
+        if (old == cache.end() || old->second.stamp != stamp || f.scanned || !old->second.facts.scanned)
+            cache[key] = CachedFacts{stamp, f};
     }
     out = std::move(f);
     return true;
@@ -544,14 +551,8 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::o
         return false;
     };
     if (!boundKey.empty() && !inside_key(boundKey, dir)) return leaves(dir);
-    // Folder names compare as the file system does: `Build` and `build` are one folder on Windows and macOS.
     auto is_library_folder = [&](const std::string& folder) {
-        if (!libraryFolder) return false;
-#if defined(_WIN32) || defined(__APPLE__)
-        return to_lower(*libraryFolder) == to_lower(folder);
-#else
-        return *libraryFolder == folder;
-#endif
+        return tooling_detail::library_folder_matches(libraryFolder, folder);
     };
     std::vector<std::pair<std::string, stdfs::path>> files;
     std::set<std::string> seen{to_key(dir)};
@@ -1221,6 +1222,8 @@ void set_project_trust_cache_settle_for_test(double seconds) {
     g_settleNs.store(seconds < 0 ? -1 : static_cast<std::int64_t>(std::min(seconds, 3600.0) * 1e9));
 }
 
+std::uint64_t project_trust_files_hashed_for_test() { return g_filesHashed.load(); }
+
 void set_project_trust_file_for_test(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_testFile = path;
@@ -1377,8 +1380,10 @@ void trust_created_project(const stdfs::path& projectDir) {
 bool trust_project_created_by_command(const stdfs::path& projectDir) {
     // A person only: a granted capability (an AI's WriteAnywhere) is not the person who said "trust it". A project's tool
     // run by a person is the User too (and may hold writeAnywhere), so the call must also be the outermost command of
-    // this thread: the CLI's `factoria call`, the editor's console, never a command another command or a script calls.
-    if (command_caller() != CommandCaller::User || command_call_depth() > 1) return false;
+    // this thread: the CLI's `factoria call`, the editor's console, never a command another command or a script calls. A test
+    // that `factoria test` or the debug adapter runs calls at depth 1, so script_code_running() (the script system raises it
+    // around every command its code calls) refuses that one.
+    if (command_caller() != CommandCaller::User || command_call_depth() > 1 || script_code_running()) return false;
     std::error_code ec;
     const stdfs::path abs = stdfs::absolute(projectDir, ec);
     const stdfs::path parent = (ec ? projectDir : abs).parent_path();
@@ -1422,12 +1427,15 @@ std::size_t skip_blanks_comments(const std::string& s, std::size_t i) {
 }
 
 // A string literal at s[i] ('...' or "..."): its text, or nullopt when it is not a plain one (an escape, a line break).
-std::optional<std::string> literal_at(const std::string& s, std::size_t i, std::size_t* end = nullptr) {
-    if (i >= s.size() || (s[i] != '"' && s[i] != '\'')) return std::nullopt;
+// `template`: a template literal without a `${...}` (`eval`) is a plain string too.
+std::optional<std::string> literal_at(const std::string& s, std::size_t i, std::size_t* end = nullptr,
+                                      bool templates = false) {
+    if (i >= s.size() || (s[i] != '"' && s[i] != '\'' && !(templates && s[i] == '`'))) return std::nullopt;
     const std::size_t e = s.find(s[i], i + 1);
     if (e == std::string::npos) return std::nullopt;
     std::string text = s.substr(i + 1, e - i - 1);
     if (text.find('\\') != std::string::npos || text.find('\n') != std::string::npos) return std::nullopt;
+    if (s[i] == '`' && text.find("${") != std::string::npos) return std::nullopt;
     if (end) *end = e + 1;
     return text;
 }
@@ -1471,6 +1479,116 @@ void each_word(const std::string& s, std::string_view word, F&& f) {
         if (after < s.size() && tooling_detail::js_ident_char(s[after])) continue;
         f(pos, after);
     }
+}
+
+// The source with the comments that are certainly comments blanked (same length, newlines kept), for the pass over the raw
+// source: that pass exists because the masking does not know regular expression literals (`/[/*]/` looks like a comment to
+// it), so the masking cannot be trusted to say what is a comment. A comment counts as one only when it starts a line or
+// follows code on that line that holds no quote, backtick or slash (so no string and no regular expression can be open on
+// it), the line before does not end in a backslash, and the backticks before it pair up (not inside a template). Any other
+// comment stays in the text: a project that names `globalThis[k]` there asks for a folder trust, which is the safe side.
+std::string strip_plain_comments(const std::string& s) {
+    std::string out = s;
+    std::size_t backticks = 0;
+    bool plainLine = true;  // nothing on this line so far is a quote, a backtick or a slash
+    const std::size_t n = s.size();
+    auto blank = [&](std::size_t from, std::size_t to) {
+        for (std::size_t k = from; k < to; ++k)
+            if (out[k] != '\n') out[k] = ' ';
+    };
+    for (std::size_t i = 0; i < n;) {
+        const char c = s[i];
+        if (c == '\n') {
+            plainLine = !(i > 0 && s[i - 1] == '\\');
+            ++i;
+            continue;
+        }
+        if (c == '/' && plainLine && backticks % 2 == 0 && i + 1 < n) {
+            if (s[i + 1] == '/') {
+                std::size_t e = s.find('\n', i);
+                if (e == std::string::npos) e = n;
+                blank(i, e);
+                i = e;
+                continue;
+            }
+            if (s[i + 1] == '*') {
+                if (const std::size_t e = s.find("*/", i + 2); e != std::string::npos) {
+                    blank(i, e + 2);
+                    i = e + 2;
+                    continue;
+                }
+            }
+        }
+        if (c == '\'' || c == '"' || c == '/') plainLine = false;
+        if (c == '`') {
+            ++backticks;
+            plainLine = false;
+        }
+        ++i;
+    }
+    return out;
+}
+
+// Whether the file declares `name` itself (const/let/var/function/class name), so that `name[...]` in it is the program's own
+// variable, not the browser's or Node's global: `var self = this; self[key] = v`. A declaration whose initializer names the
+// global object (`const self = window`) is not one.
+bool declares_name(const std::string& s, std::string_view name) {
+    bool declared = false;
+    each_word(s, name, [&](std::size_t pos, std::size_t after) {
+        if (declared) return;
+        std::size_t b = pos;
+        while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        std::size_t w = b;
+        while (w > 0 && tooling_detail::js_ident_char(s[w - 1])) --w;
+        const std::string_view kw = std::string_view(s).substr(w, b - w);
+        if (w == b || (w > 0 && (s[w - 1] == '$' || s[w - 1] == '.'))) return;
+        if (kw != "const" && kw != "let" && kw != "var" && kw != "function" && kw != "class") return;
+        const std::size_t n = skip_blanks_comments(s, after);
+        if (n < s.size() && s[n] == '=' && !(n + 1 < s.size() && s[n + 1] == '=')) {
+            std::size_t e = s.find_first_of(";\n", n);
+            if (e == std::string::npos) e = s.size();
+            const std::string init = s.substr(n + 1, e - n - 1);
+            for (const char* g : {"globalThis", "window", "self", "global"}) {
+                bool names = false;
+                each_word(init, g, [&](std::size_t, std::size_t) { names = true; });
+                if (names) return;
+            }
+        }
+        declared = true;
+    });
+    return declared;
+}
+
+// The names the global object can be asked for that build code or reach the global object: a name built at run time whose
+// fixed beginning can still spell one of them is flagged; a beginning no such name has (`on` + type) is not.
+bool begins_dangerous_name(std::string_view prefix) {
+    if (prefix.empty()) return true;
+    for (std::string_view name :
+         {"eval", "Function", "constructor", "globalThis", "window", "self", "global", "Reflect", "Object", "require",
+          "process", "import", "__proto__", "prototype", "AsyncFunction", "GeneratorFunction"})
+        if (name.substr(0, prefix.size()) == prefix) return true;
+    return false;
+}
+
+// `this[<inner>]` where the name is built from a fixed beginning and a variable part (`on${type}`, 'on' + type): not a way
+// to the global object when that beginning cannot start such a name. `inner` is trimmed; `at` is where it starts in `s`.
+bool built_name_is_harmless(const std::string& s, std::string_view inner, std::size_t at) {
+    if (inner.size() < 2) return false;
+    if (inner.front() == '`') {
+        if (inner.back() != '`') return false;
+        const std::size_t cut = inner.find("${");
+        if (cut == std::string_view::npos || inner.substr(1, cut - 1).find('\\') != std::string_view::npos)
+            return false;
+        return !begins_dangerous_name(inner.substr(1, cut - 1));
+    }
+    if (inner.front() == '"' || inner.front() == '\'') {
+        std::size_t end = 0;
+        const auto lit = literal_at(s, at, &end);
+        if (!lit) return false;
+        const std::size_t plus = skip_blanks(s, end);
+        return plus < s.size() && s[plus] == '+' && !begins_dangerous_name(*lit);
+    }
+    return false;
 }
 
 // Whether `s` reaches the function constructors or the global object in a way that can build code from text, which no scan
@@ -1543,6 +1661,8 @@ bool may_build_code(const std::string& s, bool code) {
     }
     for (const char* w : {"globalThis", "window", "self", "global"}) {
         bool flagged = false;
+        // `self` and `global` are ordinary names when the file declares them (`var self = this`)
+        if ((std::strcmp(w, "self") == 0 || std::strcmp(w, "global") == 0) && declares_name(s, w)) continue;
         each_word(s, w, [&](std::size_t pos, std::size_t after) {
             if (flagged) return;
             std::size_t b = pos;
@@ -1554,7 +1674,7 @@ bool may_build_code(const std::string& s, bool code) {
             if (s[n] == '[') {
                 const std::size_t k = blanks(n + 1);
                 std::size_t end = 0;
-                if (literal_at(s, k, &end)) {
+                if (literal_at(s, k, &end, true)) {
                     const std::size_t e = blanks(end);
                     if (e < s.size() && s[e] == ']') return;  // one plain string: its name is read as a word
                 }
@@ -1573,6 +1693,17 @@ bool may_build_code(const std::string& s, bool code) {
             while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
             if (b >= 6 && s.compare(b - 6, 6, "typeof") == 0 && (b == 6 || !ident_before(s, b - 6)))
                 return;  // typeof globalThis: a name test, no access
+            // typeof globalThis !== 'undefined' ? globalThis : window: the value of a name test, taken in the same statement
+            if (b > 0 && s[b - 1] == '?') {
+                const std::size_t from = s.find_last_of(";\n{}", b - 1);
+                const std::string_view test = std::string_view(s).substr(
+                    from == std::string::npos ? 0 : from + 1, b - 1 - (from == std::string::npos ? 0 : from + 1));
+                for (std::size_t t = test.find("typeof"); t != std::string_view::npos; t = test.find("typeof", t + 6)) {
+                    std::size_t k = t + 6;
+                    while (k < test.size() && std::isspace(static_cast<unsigned char>(test[k]))) ++k;
+                    if (test.compare(k, 10, "globalThis") == 0) return;
+                }
+            }
             const std::size_t n = blanks(after);
             if (n >= s.size() || s[n] == '.' || s[n] == '[' || (s[n] == '?' && n + 1 < s.size() && s[n + 1] == '.'))
                 return;
@@ -1594,10 +1725,10 @@ bool may_build_code(const std::string& s, bool code) {
             // of an object; a name built from text ('ev' + 'al', a template, a call) is what a scan cannot follow.
             const std::string_view inner = trim(std::string_view(s).substr(n + 1, close - n - 1));
             std::size_t end = 0;
-            const bool oneString = literal_at(s, n + 1 + (inner.data() - (s.data() + n + 1)), &end).has_value() &&
-                                   end == static_cast<std::size_t>(inner.data() - s.data()) + inner.size();
+            const std::size_t innerAt = static_cast<std::size_t>(inner.data() - s.data());
+            const bool oneString = literal_at(s, innerAt, &end, true).has_value() && end == innerAt + inner.size();
             const bool builds = inner.find_first_of("'\"`(") != std::string_view::npos;
-            if (inner.empty() || (builds && !oneString)) flagged = true;
+            if (inner.empty() || (builds && !oneString && !built_name_is_harmless(s, inner, innerAt))) flagged = true;
         });
         if (flagged) return true;
     }
@@ -1674,7 +1805,7 @@ ImportScan scan_imports(const std::string& source) {
             });
     }
     // Function constructors and the global object reached by a name that is built at run time.
-    if (may_build_code(m.code, true) || may_build_code(source, false)) out.opaque = true;
+    if (may_build_code(m.code, true) || may_build_code(strip_plain_comments(source), false)) out.opaque = true;
     // A raw-source eval( or Function( the masking hid (a regular expression read as a comment).
     for (const char* w : {"eval", "Function"})
         each_word(source, w, [&](std::size_t, std::size_t after) {
@@ -1683,6 +1814,16 @@ ImportScan scan_imports(const std::string& source) {
                 out.opaque = true;
         });
     return out;
+}
+
+bool tooling_detail::library_folder_matches(const std::optional<std::string>& libraryFolder,
+                                            const std::string& folder) {
+    if (!libraryFolder) return false;
+#if defined(_WIN32) || defined(__APPLE__)
+    return to_lower(*libraryFolder) == to_lower(folder);
+#else
+    return *libraryFolder == folder;
+#endif
 }
 
 }  // namespace fa

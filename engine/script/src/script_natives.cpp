@@ -5428,9 +5428,17 @@ NATIVE(testScreenshot) {
         bool ok = false;
         if (resolved) {
             const std::string spelling = fs::project_spelling(*resolved);
-            ok = spelling.rfind(".factoria/", 0) == 0 && spelling != ".factoria/save" &&
-                 spelling.rfind(".factoria/save/", 0) != 0;
+            // Windows and macOS volumes ignore case by default: `.Factoria/SAVE/x` is the save folder there
+            std::string folded = spelling;
+#if defined(_WIN32) || defined(__APPLE__)
+            for (char& c : folded)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+#endif
+            ok = folded.rfind(".factoria/", 0) == 0 && folded != ".factoria/save" &&
+                 folded.rfind(".factoria/save/", 0) != 0;
             if (ok) path = spelling;
+        } else {
+            why += " " + resolved.error().message;
         }
         if (!ok) return JS_NewString(ctx, (refused->first + " " + why + " " + refused->second).c_str());
     }

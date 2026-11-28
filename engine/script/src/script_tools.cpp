@@ -887,8 +887,7 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
     testCaps = capability_sets::test_script();
     set_scales_quietly(savedUiScale, savedTextScale);
     inTestRun = false;
-    trustCache
-        .reset();  // the next load (reload_tools, refresh_modules) or tool call that needs the answer asks the host again
+    trustCache.reset();  // the next load or tool call that needs the answer asks the host again
     testErrors.reset();
     loggedKeys = std::move(savedLoggedKeys);
     storageMode = savedMode;

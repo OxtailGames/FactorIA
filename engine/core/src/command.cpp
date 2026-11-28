@@ -123,6 +123,14 @@ CapabilitySet capabilities_for_caller(CommandCaller caller) {
 
 std::size_t command_call_depth() { return t_active_calls.size(); }
 
+namespace {
+thread_local int t_script_code_depth = 0;
+}  // namespace
+
+bool script_code_running() { return t_script_code_depth > 0; }
+ScriptCodeScope::ScriptCodeScope() { ++t_script_code_depth; }
+ScriptCodeScope::~ScriptCodeScope() { --t_script_code_depth; }
+
 CommandCapabilityScope::CommandCapabilityScope(CapabilitySet granted,
                                                std::shared_ptr<const CapabilityHintProvider> hint)
     : previous_(t_granted), previousHint_(t_hint) {

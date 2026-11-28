@@ -75,6 +75,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -226,6 +227,9 @@ bool trust_file_env_honoured();
 void set_trust_file_env_honoured(bool honoured);
 // Tests: how old a file's times must be before project_trusted keeps its hash (seconds; < 0 = the default 2 s).
 void set_project_trust_cache_settle_for_test(double seconds);
+// Tests: how many files this process has read to hash them (a cache hit does not count), to show that a check reuses what an
+// earlier one hashed.
+std::uint64_t project_trust_files_hashed_for_test();
 
 // Records the acceptance of the project as it is now (`Version`: the hashes of this moment, read again without a cache, and
 // refused while the status is `incomplete`; `Folder`: whatever changes, with factoria.json's id, refused when it has none).
@@ -248,9 +252,9 @@ void trust_created_project(const std::filesystem::path& projectDir);
 // (command_caller() is User) AND no other command is running on this thread (command_call_depth() is at most 1: the CLI's
 // `factoria call`, the editor's console and menus). What that guards, exactly: a project.create that another command or a
 // project's tool makes through the registry (a tool a person runs from the editor is the User too, and may hold
-// writeAnywhere) grants nothing. What it does not guard: script code that the host runs without a command around it. A
-// test that `factoria test` or the debug adapter runs, in a project that is already trusted, calls project.create at depth 1
-// and the new folder is trusted; closing that needs the script system to say who is calling (not done yet). And never when the
+// writeAnywhere) grants nothing. A command that script code calls (a tool, a test that
+// `factoria test` or the debug adapter runs at depth 1, a game script) is refused too: the script system raises
+// script_code_running() around every command it hands to the registry. And never when the
 // new folder is inside a project that is not trusted (an AI working in a downloaded project must not make itself a trusted
 // folder there). A creation with `force` (into a folder that may hold someone else's files) never calls it. True when it
 // granted.

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -27,6 +28,7 @@
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
+#include "project_trust_internal.h"
 #include "test_helpers.h"
 
 using namespace fa;
@@ -852,6 +854,39 @@ TEST_CASE("project trust: scan_imports reads the imports a static scan can see a
     CHECK_FALSE(scan_imports("export const evaluate = 1; const functional = 2;").opaque);
 }
 
+TEST_CASE("project trust: the build-code scan leaves the usual spellings alone and keeps the dangerous ones") {
+    // a name the file declares is its own variable, not the global object
+    CHECK_FALSE(scan_imports("var self = this; self[key] = v;").opaque);
+    CHECK_FALSE(scan_imports("function f() { const global = {}; global[k] = 1; return global; }").opaque);
+    CHECK_FALSE(scan_imports("let self = { items: [] }; self[name] = 2;").opaque);
+    CHECK(scan_imports("self[key] = v;").opaque);  // not declared: the browser's global
+    CHECK(scan_imports("global[key] = v;").opaque);
+    CHECK(scan_imports("const self = window; self[key] = v;").opaque);  // declared as the global object
+    CHECK(scan_imports("var global = globalThis; global[k] = 1;").opaque);
+    // a template without ${} is a plain string; a name built from a fixed beginning that no global has is a property of `this`
+    CHECK_FALSE(scan_imports("const a = globalThis[`fa`]; const b = this[`x`];").opaque);
+    CHECK_FALSE(scan_imports("class E { emit(type) { this[`on${type}`](); this['on' + type](); } }").opaque);
+    CHECK(scan_imports("const f = this[`ev${x}`];").opaque);
+    CHECK(scan_imports("const f = this['ev' + 'al'];").opaque);
+    CHECK(scan_imports("const f = this[`${x}`];").opaque);
+    CHECK(scan_imports("const f = this[`con${x}`];").opaque);
+    CHECK(scan_imports("const f = globalThis[`ev${'al'}`];").opaque);
+    // the name test and its ternary
+    CHECK_FALSE(scan_imports("const g = typeof globalThis !== 'undefined' ? globalThis : window;").opaque);
+    CHECK(scan_imports("const g = globalThis; g[k]();").opaque);
+    CHECK(scan_imports("const g = cond ? globalThis : null; g[k]();").opaque);
+    // comments that name the dangerous forms are comments; the same text in code is not
+    CHECK_FALSE(scan_imports("// do not use globalThis[name] or a.constructor('x') here\nconst x = 1;").opaque);
+    CHECK_FALSE(scan_imports("/* globalThis[k] and\n   this['ev' + 'al'] */\nconst x = 1;").opaque);
+    CHECK_FALSE(scan_imports("const x = 1; // globalThis[k]\n").opaque);
+    CHECK(scan_imports("const x = globalThis[k]; // a comment\n").opaque);
+    CHECK(scan_imports("const f = a.constructor('x');\n// done\n").opaque);
+    // a comment the scan cannot be sure of stays in the text (a regular expression, a template): the safe side
+    CHECK(scan_imports("const r = /[/*]/; globalThis[k]; /* */").opaque);
+    CHECK(scan_imports("const a = `\n// `; globalThis[k]; //\n`").opaque);
+    CHECK(scan_imports("const s = '// x'; globalThis[k]; // c").opaque);
+}
+
 TEST_CASE("project trust: a specifier with an escape is opaque, in an import or a re-export, in code or not") {
     // The runtime decodes "\x2e/lib.js" to "./lib.js": a scan that cannot decode it must not take it as no import.
     for (const char* src : {
@@ -1188,6 +1223,64 @@ TEST_CASE("project trust: only a person's project.create trusts what it made, an
     CHECK(project_trusted(plain));
     CHECK(trust_project_created_by_command(nested));  // its parent project is trusted now
     CHECK(project_trusted(nested));
+}
+
+TEST_CASE("project trust: a project.create that script code calls never trusts, even at call depth 1") {
+    Trust t;
+    const stdfs::path plain = t.work.path / "scripted";
+    REQUIRE(create_project(fs::path_to_utf8(plain), "2d-empty", {}).ok());
+    write_text(plain / "tools/x.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    CHECK_FALSE(script_code_running());
+    CHECK(command_call_depth() == 0);
+    {
+        ScriptCodeScope script;  // what the script system raises around a command a test, a tool or a game script calls
+        CHECK(script_code_running());
+        {
+            ScriptCodeScope inner;  // nests
+        }
+        CHECK(script_code_running());
+        CHECK_FALSE(trust_project_created_by_command(plain));
+        CHECK_FALSE(project_trusted(plain));
+    }
+    CHECK_FALSE(script_code_running());
+    CHECK(trust_project_created_by_command(plain));  // the person's own call, as before
+    CHECK(project_trusted(plain));
+}
+
+TEST_CASE("project trust: the library's folder is told by the file system's rule for names, not always by bytes") {
+    using tooling_detail::library_folder_matches;
+    CHECK_FALSE(library_folder_matches(std::nullopt, "build"));
+    CHECK(library_folder_matches(std::string("build"), "build"));
+    CHECK_FALSE(library_folder_matches(std::string("build"), "other"));
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK(library_folder_matches(std::string("Build"), "build"));  // one folder there
+    CHECK(library_folder_matches(std::string("build"), "BUILD"));
+#else
+    CHECK_FALSE(library_folder_matches(std::string("Build"), "build"));  // two folders here
+#endif
+}
+
+TEST_CASE("project trust: the hashes a status computes are reused by project_trusted, so the editor's UI thread does "
+          "not hash") {
+    Trust t;
+    set_project_trust_cache_settle_for_test(0);  // keep what was just written: what a long-lived editor sees later
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/x.js", kWideTool);
+    write_text(dir / "tools/lib.js", "export const a = 1;\n");
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the files' times are older than the settle time
+    const ProjectTrustStatus st = project_trust_status(dir);     // the worker's check
+    CHECK(st.trusted);
+    const std::uint64_t afterStatus = project_trust_files_hashed_for_test();
+    CHECK(afterStatus > 0);
+    CHECK(project_trusted(dir));  // the UI thread's check
+    CHECK(project_trusted(dir));
+    CHECK(project_trust_files_hashed_for_test() == afterStatus);
+    write_text(dir / "tools/lib.js", "export const a = 22;\n");  // a change is still seen
+    CHECK_FALSE(project_trusted(dir));
+    CHECK(project_trust_files_hashed_for_test() > afterStatus);
+    set_project_trust_cache_settle_for_test(-1);
 }
 
 TEST_CASE("project trust: a folder trusted under one project id asks again when factoria.json names another") {
