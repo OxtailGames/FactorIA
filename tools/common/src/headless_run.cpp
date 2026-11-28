@@ -4,6 +4,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
 
 namespace fa::tooling_detail {
@@ -32,6 +33,7 @@ EngineConfig headless_engine_config(const std::string& projectDir, const std::st
     cfg.renderMode = renderMode;
     cfg.memoryStorage = true;
     cfg.platformBackend = "fake";
+    cfg.projectTrusted = [dir = projectDir] { return project_trusted(fs::path_from_utf8(dir)); };
     return cfg;
 }
 

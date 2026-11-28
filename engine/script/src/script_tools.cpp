@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/i18n.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/platform/input.h"
@@ -30,6 +31,12 @@ std::string sanitize_tool_name(std::string s) {
     return s;
 }
 
+std::string capability_list_text(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : ", ") + n;
+    return out;
+}
+
 std::string js_to_string(JSContext* ctx, JSValueConst v) {
     const char* s = JS_ToCString(ctx, v);
     std::string out = s ? s : "";
@@ -39,6 +46,14 @@ std::string js_to_string(JSContext* ctx, JSValueConst v) {
 
 }  // namespace
 
+// How a person trusts the project (the tests and tools that were skipped say it).
+const char* trust_how_text() {
+    return "Read what the project's tools and tests do, then trust it: `factoria trust <project folder>` (a person at "
+           "a "
+           "terminal; `--folder` for your own project), or open it in the editor and choose \"Trust this version\". "
+           "Tests and tools that ask for {read, state} only run without it.";
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------------------------------------------------
@@ -46,6 +61,9 @@ void Impl::unregister_tools() {
     if (!host) return;
     for (auto& [name, t] : tools) host->commands().remove(name);
     tools.clear();
+    for (const SkippedTool& t : skippedTools)
+        if (!t.command.empty()) host->commands().remove(t.command);
+    skippedTools.clear();
 }
 
 void Impl::reload_tools() {
@@ -53,9 +71,47 @@ void Impl::reload_tools() {
     std::set<std::string> before;
     for (auto& [name, t] : tools) before.insert(name);
     unregister_tools();
+    trustCache.reset();  // the answer is asked again for every (re)load: a project can be trusted while the editor runs
 
     std::vector<std::string> files = fs::list("tools", true, ".js");
     for (const std::string& file : files) {
+        // A project nobody trusted runs no tool that asks for more than {read, state}: the file is not evaluated at all (its
+        // top level would run with the user's rights), it is read as text and scanned. The same rule as the trust dialog's
+        // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it.
+        if (auto source = fs::read_text(file)) {
+            const DeclaredCapabilities declared = scan_declared_capabilities(*source, true);
+            if (declared.wide && !project_trusted()) {
+                SkippedTool t;
+                t.file = file;
+                t.capabilities = declared.names;
+                std::string name = scan_tool_name(*source);
+                if (name.empty()) {  // the name is not readable without running the file: its file name stands for it
+                    std::string stem =
+                        file.substr(file.find_last_of('/') == std::string::npos ? 0 : file.find_last_of('/') + 1);
+                    if (stem.size() > 3 && stem.compare(stem.size() - 3, 3, ".js") == 0) stem.resize(stem.size() - 3);
+                    name = sanitize_tool_name(stem);
+                }
+                const std::string cname = "project." + name;
+                const std::string asks = declared.source == "unknown"
+                                             ? "capabilities that cannot be read without running it"
+                                             : "the capabilities [" + capability_list_text(declared.names) + "]";
+                t.reason = "tool " + file + " was skipped: it asks for " + asks +
+                           " (more than {read, state}) and this project is not trusted, so none of its code ran.";
+                if (!host->commands().has(cname) && !tools.count(cname)) {
+                    t.command = cname;
+                    CommandInfo info;
+                    info.name = cname;
+                    info.summary = "SKIPPED (project not trusted): tool " + file + " asks for more than {read, state}.";
+                    info.description = t.reason + " " + trust_how_text();
+                    info.category = "project";
+                    host->commands().add(std::move(info), [reason = t.reason](const Json&) -> Json {
+                        throw CommandError("project_not_trusted", reason, trust_how_text());
+                    });
+                }
+                skippedTools.push_back(std::move(t));
+                continue;
+            }
+        }
         // Fresh evaluation every time.
         namespaces.erase(module_name_for(file));
         versions[file] += 1;
@@ -531,6 +587,7 @@ void Impl::reset_for_test_file() {
 TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_view nameFilter) {
     TestReport rep;
     inTestRun = true;
+    trustCache.reset();  // asked again for every run, and only when a test asks for more than {read, state}
     // console.log/warn/error (category "script", info and above) is captured into the report, per test. The global
     // level is lowered to info while tests run so --log-level warn does not hide console.log; stderr keeps showing
     // only what the caller's level allowed, minus script lines (they are in the report instead).
@@ -668,6 +725,17 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
             c.milliseconds = j.value("ms", 0.0);
             c.loggedError = j.value("loggedError", false);
             if (j.value("skipped", false)) continue;
+            if (j.value("trustSkipped",
+                        false)) {  // asked for more than {read, state} in a project nobody trusted: did not run
+                c.skipped = true;
+                ++rep.skipped;
+                rep.cases.push_back(std::move(c));
+                ranges.push_back({0, 0});
+                continue;
+            }
+            if (j.contains("granted") && j["granted"].is_array())
+                for (const Json& g : j["granted"])
+                    if (g.is_string()) c.grantedCapabilities.push_back(g.get<std::string>());
             c.passed ? ++rep.passed : ++rep.failed;
             rep.cases.push_back(std::move(c));
             ranges.push_back(

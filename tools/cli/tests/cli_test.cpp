@@ -569,6 +569,9 @@ TEST_CASE("templates: every template's tests pass on the engine that factoria te
         REQUIRE_MESSAGE(
             made.ok(),
             (made.ok() ? std::string() : made.error().to_string()));  // doctest -s builds the message on success too
+        // `factoria new` trusts what it makes; create_project alone does not, and the platformer's level test asks for
+        // writeProject (an untrusted project would skip it).
+        REQUIRE(fa::grant_project_trust(dir, fa::TrustMode::Folder).ok());
         {
             fa::cli::SessionOptions so;
             so.gfx = fa::cli::Gfx::None;
@@ -1781,4 +1784,50 @@ TEST_CASE("trust: factoria new and project.create start the project trusted as a
     auto viaCall = run({"call", "project.create", "{\"dir\":\"" + fa::fs::path_to_utf8(p.root / "called") + "\"}"});
     REQUIRE_MESSAGE(viaCall.code == 0, viaCall.err);
     CHECK(fa::project_trust_status(p.root / "called").recorded);
+}
+
+// M145.3: `factoria test` of a project nobody trusted skips what asks for more than {read, state}; a trusted one runs it and
+// says what it granted.
+TEST_CASE(
+    "test: an untrusted project's wide test is skipped (not failed), and a trusted one reports what it was granted") {
+    const stdfs::path oldRoot = fa::fs::project_root();
+    const stdfs::path root = fa::fs::make_temp_dir("fa_cli_test_caps").value();
+    fa::set_project_trust_file_for_test(fa::fs::path_to_utf8(root / "config" / "project-trust.json"));
+    EnvVar noEnv("FACTORIA_TRUSTED_PROJECTS", "");
+    const stdfs::path game = root / "game";
+    const std::string dir = fa::fs::path_to_utf8(game);
+    fa::ScaffoldOptions opt;
+    opt.writeTypings = false;
+    REQUIRE(fa::create_project(dir, "2d-empty", opt).ok());
+    stdfs::create_directories(game / "tests");
+    {
+        std::ofstream f(game / "tests" / "caps.test.js");
+        f << "import { test, expect } from \"factoria:test\";\n"
+             "test(\"narrow\", () => { expect(1).toBe(1); });\n"
+             "test(\"wide\", () => { expect(2).toBe(2); }, { capabilities: [\"writeProject\", \"process\"] });\n";
+    }
+    REQUIRE_FALSE(fa::project_trusted(game));
+    auto untrusted = run({"test", dir, "tests/caps.test.js"});
+    CHECK_MESSAGE(untrusted.code == 0, untrusted.out, untrusted.err);
+    CHECK(untrusted.out.find("SKIP  tests/caps.test.js > wide") != std::string::npos);
+    CHECK(untrusted.out.find("writeProject, process") != std::string::npos);
+    CHECK(untrusted.out.find("factoria trust") != std::string::npos);
+    CHECK(untrusted.out.find("1 skipped") != std::string::npos);
+    CHECK(untrusted.out.find("granted beyond") == std::string::npos);
+    auto asJson = run({"test", dir, "tests/caps.test.js", "--json"});
+    CHECK(asJson.code == 0);
+    CHECK(asJson.out.find("\"skipped\"") != std::string::npos);
+
+    REQUIRE(fa::grant_project_trust(game, fa::TrustMode::Folder).ok());
+    auto trusted = run({"test", dir, "tests/caps.test.js"});
+    CHECK_MESSAGE(trusted.code == 0, trusted.out, trusted.err);
+    CHECK(trusted.out.find("SKIP") == std::string::npos);
+    CHECK(trusted.out.find("granted beyond {read, state}: writeProject process") != std::string::npos);
+    auto trustedJson = run({"test", dir, "tests/caps.test.js", "--json"});
+    CHECK(trustedJson.out.find("\"grantedCapabilities\"") != std::string::npos);
+
+    fa::set_project_trust_file_for_test("");
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
+    fa::fs::set_project_root(oldRoot);
 }

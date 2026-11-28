@@ -150,6 +150,7 @@ EngineConfig project_engine_config(const std::string& projectDir, const std::str
     cfg.scene = scene;
     cfg.seed = seed;
     cfg.date = date;
+    cfg.projectTrusted = [dir = projectDir] { return project_trusted(fs::path_from_utf8(dir)); };
     return cfg;
 }
 
@@ -204,6 +205,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
     cfg.projectDir = s->projectDir_;
     cfg.shaderCompiler = make_engine_shader_compiler(s->projectDir_);
     cfg.scene = opt.scene;
+    cfg.projectTrusted = [dir = s->projectDir_] { return project_trusted(fs::path_from_utf8(dir)); };
     cfg.noStartScene = opt.noScene;
     cfg.headless = true;
     cfg.audioDevice = false;

@@ -393,8 +393,18 @@ Command make_test_command() {
         bool hintSeen = false;
         std::map<std::string, std::string> firstOf;  // trace without the hint -> the test that printed it
         for (const auto& t : rep.cases) {
+            if (t.skipped) {  // asked for more than {read, state} in a project nobody trusted: did not run
+                ctx.out << "  SKIP  " << t.file << " > " << t.name << "\n        "
+                        << replace_all(t.message, "\n", "\n        ") << "\n";
+                continue;
+            }
             ctx.out << (t.passed ? "  PASS  " : "  FAIL  ") << t.file << " > " << t.name << " ("
                     << static_cast<int>(t.milliseconds) << " ms)\n";
+            if (!t.grantedCapabilities.empty()) {  // what a trusted project let this test do beyond {read, state}
+                ctx.out << "        granted beyond {read, state}:";
+                for (const std::string& g : t.grantedCapabilities) ctx.out << " " << g;
+                ctx.out << "\n";
+            }
             print_logs(t.logs);
             if (t.passed || t.message.empty()) continue;
             std::string msg = t.message;

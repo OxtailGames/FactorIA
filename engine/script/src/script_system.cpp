@@ -68,17 +68,27 @@ static Json logs_json(const std::vector<TestLogLine>& logs) {
     return a;
 }
 
+static std::string join_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : ", ") + n;
+    return out;
+}
+
 Json TestReport::to_json() const {
     Json j = Json::object();
     j["ok"] = ok();
     j["passed"] = passed;
     j["failed"] = failed;
+    if (skipped > 0)
+        j["skipped"] = skipped;  // tests that asked for more than {read, state} in a project nobody trusted
     Json arr = Json::array();
     for (const auto& c : cases) {
         Json o = Json::object();
         o["file"] = c.file;
         o["name"] = c.name;
         o["passed"] = c.passed;
+        if (c.skipped) o["skipped"] = true;
+        if (!c.grantedCapabilities.empty()) o["grantedCapabilities"] = c.grantedCapabilities;
         if (!c.message.empty()) o["message"] = c.message;
         if (c.loggedError) o["loggedError"] = true;
         o["ms"] = std::round(c.milliseconds * 100.0) / 100.0;
@@ -100,13 +110,15 @@ Json TestReport::to_json() const {
 std::string TestReport::summary() const {
     std::string s;
     for (const auto& c : cases) {
-        s += c.passed ? "  PASS " : "  FAIL ";
+        s += c.skipped ? "  SKIP " : c.passed ? "  PASS " : "  FAIL ";
         s += c.file + " > " + c.name;
+        if (!c.grantedCapabilities.empty()) s += " [granted: " + join_names(c.grantedCapabilities) + "]";
         if (!c.passed && !c.message.empty()) s += "\n       " + replace_all(c.message, "\n", "\n       ");
         s += "\n";
     }
     for (const auto& e : loadErrors) s += "  ERROR " + e.to_string() + "\n";
     s += std::format("{} passed, {} failed", passed, failed);
+    if (skipped > 0) s += std::format(", {} skipped (the project is not trusted)", skipped);
     if (const auto n = std::count_if(cases.begin(), cases.end(),
                                      [](const TestCaseResult& c) { return !c.passed && c.loggedError; });
         n > 0)
@@ -1432,6 +1444,11 @@ double ScriptSystem::memory_limit_mb() const { return impl_->memoryLimitMB; }
 double ScriptSystem::frame_budget_ms() const { return impl_->frameBudgetMs; }
 void ScriptSystem::begin_frame() { impl_->frameOpen = true; }
 void ScriptSystem::end_frame(std::uint64_t frame, double dt) { impl_->end_frame(frame, dt); }
+void ScriptSystem::set_project_trusted(std::function<bool()> trusted) {
+    impl_->projectTrustedFn = std::move(trusted);
+    impl_->trustCache.reset();
+}
+const std::vector<SkippedTool>& ScriptSystem::skipped_tools() const { return impl_->skippedTools; }
 void ScriptSystem::set_plugins(std::vector<ScriptPlugin> plugins) { impl_->plugins = std::move(plugins); }
 bool ScriptSystem::init(ScriptHost& host, std::string* error) { return impl_->init(host, error); }
 void ScriptSystem::shutdown() { impl_->shutdown(); }
@@ -1747,6 +1764,12 @@ std::vector<std::string> ScriptSystem::refresh_modules(bool force) {
             I.moduleMtime[p] = fs::modified_time(p);
             if (p.rfind("tools/", 0) == 0) toolsAffected = true;
         }
+    // Tools that were skipped because the project was not trusted load now when it is trusted by now (the user answered the
+    // dialog or ran `factoria trust` while this process runs): a scene load or script.reload is the moment to ask again.
+    if (!toolsAffected && !I.skippedTools.empty()) {
+        I.trustCache.reset();
+        toolsAffected = I.project_trusted();
+    }
     clear_errors();  // before reload_tools, which may record fresh errors
     if (toolsAffected) I.reload_tools();
     return stale;

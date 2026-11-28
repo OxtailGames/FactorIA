@@ -1202,33 +1202,6 @@ std::size_t from_clause_quote(const std::string& s, std::size_t j) {
     return std::string::npos;
 }
 
-// A list of string literals starting at s[i] == '[' ; false when anything else is in it.
-bool read_string_list(const std::string& s, std::size_t i, std::vector<std::string>& out) {
-    if (i >= s.size() || s[i] != '[') return false;
-    ++i;
-    for (;;) {
-        i = skip_blanks(s, i);
-        if (i >= s.size()) return false;
-        if (s[i] == ']') return true;
-        if (s[i] != '"' && s[i] != '\'') return false;
-        const char q = s[i];
-        const std::size_t end = s.find(q, i + 1);
-        if (end == std::string::npos) return false;
-        const std::string name = s.substr(i + 1, end - i - 1);
-        if (name.find('\\') != std::string::npos || name.find('\n') != std::string::npos) return false;
-        out.push_back(name);
-        i = skip_blanks(s, end + 1);
-        if (i < s.size() && s[i] == ',')
-            ++i;
-        else if (i < s.size() && s[i] == ']')
-            return true;
-        else
-            return false;
-    }
-}
-
-bool narrow_name(const std::string& n) { return n == "read" || n == "state"; }
-
 // Every `word` in `s` that stands alone (no name character before or after it).
 template <typename F>
 void each_word(const std::string& s, std::string_view word, F&& f) {
@@ -1307,85 +1280,6 @@ ImportScan scan_imports(const std::string& source) {
             if (j < source.size() && (source[j] == '(' || source[j] == ')' || source[j] == ',' || source[j] == ']'))
                 out.opaque = true;
         });
-    return out;
-}
-
-DeclaredCapabilities scan_declared_capabilities(const std::string& source, bool isTool) {
-    DeclaredCapabilities out;
-    const tooling_detail::Masked m = tooling_detail::mask_source(source);
-    const std::string key = "capabilities";
-    bool unknown = false, found = false;
-    std::vector<std::string> names;
-    auto add = [&](const std::string& n) {
-        if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(n);
-    };
-    for (std::size_t pos = m.code.find(key); pos != std::string::npos; pos = m.code.find(key, pos + key.size())) {
-        const std::size_t after = pos + key.size();
-        if (ident_before(m.code, pos)) continue;
-        const bool bareKey = m.bare.compare(pos, key.size(), key) == 0;  // code, not inside a string
-        const bool quotedKey = pos > 0 && after < m.code.size() &&
-                               (m.code[pos - 1] == '"' || m.code[pos - 1] == '\'') &&
-                               m.code[after] == m.code[pos - 1] && m.bare[pos - 1] == m.code[pos - 1];
-        if (!bareKey && !quotedKey) continue;
-        if (bareKey && after < m.code.size() && tooling_detail::js_ident_char(m.code[after]))
-            continue;  // capabilitiesX
-        found = true;
-        std::size_t i = skip_blanks(m.code, quotedKey ? after + 1 : after);
-        if (i >= m.code.size() || m.code[i] != ':') {  // {capabilities}, options.capabilities, a spread...
-            unknown = true;
-            continue;
-        }
-        i = skip_blanks(m.code, i + 1);
-        std::vector<std::string> list;
-        if (read_string_list(m.code, i, list)) {
-            for (const std::string& n : list) add(n);
-        } else if (i < m.code.size() && (m.code[i] == '"' || m.code[i] == '\'')) {
-            const std::size_t end = m.code.find(m.code[i], i + 1);
-            if (end == std::string::npos)
-                unknown = true;
-            else
-                add(m.code.substr(i + 1, end - i - 1));
-        } else {
-            unknown = true;
-        }
-    }
-    if (unknown) {
-        out.names = {"unknown"};
-        out.source = "unknown";
-        out.wide = true;
-        return out;
-    }
-    if (found) {
-        out.names = names;
-        out.source = "declared";
-        for (const std::string& n : names)
-            if (!narrow_name(n)) out.wide = true;
-        return out;
-    }
-    // Nothing declared.
-    out.source = "default";
-    if (!isTool) {
-        out.names = {"read", "state"};
-        return out;
-    }
-    // A tool follows readOnly: ["read"] when it is true, else the wide default.
-    bool readOnlyTrue = false;
-    const std::string ro = "readOnly";
-    for (std::size_t pos = m.bare.find(ro); pos != std::string::npos; pos = m.bare.find(ro, pos + ro.size())) {
-        if (ident_before(m.bare, pos)) continue;
-        std::size_t i = skip_blanks(m.bare, pos + ro.size());
-        if (i >= m.bare.size() || m.bare[i] != ':') continue;
-        i = skip_blanks(m.bare, i + 1);
-        if (m.bare.compare(i, 4, "true") == 0 &&
-            (i + 4 >= m.bare.size() || !tooling_detail::js_ident_char(m.bare[i + 4])))
-            readOnlyTrue = true;
-    }
-    if (readOnlyTrue) {
-        out.names = {"read"};
-    } else {
-        out.names = {"read", "state", "writeProject"};
-        out.wide = true;
-    }
     return out;
 }
 

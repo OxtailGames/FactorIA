@@ -184,6 +184,10 @@ struct EngineConfig {
     // the frames do not depend on the machine. A game with a window always uses the timed budget; a replay uses the units
     // its recording kept.
     bool timedLoads = false;
+    // Whether the project's own code may run: its native plugins, and its tests and tools beyond {read, state}. The host
+    // sets it from fa::project_trusted (tools/common/project_trust.h); the exported player sets it to return true (its
+    // plugins come from the export). Empty: the project is not trusted.
+    std::function<bool()> projectTrusted;
 };
 
 class Engine final : public ScriptHost {
