@@ -969,10 +969,10 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
             for (const std::string& by : p.item.importedBy)
                 if (by == kEveryScript ? anyWide : rootWide[by]) p.item.wide = true;
         }
-        std::sort(pending.begin(), pending.end(), [](const Pending& a, const Pending& b) {
-            if (kind_rank(a.item.kind) != kind_rank(b.item.kind))
-                return kind_rank(a.item.kind) < kind_rank(b.item.kind);
-            return a.item.path < b.item.path;
+        std::sort(pending.begin(), pending.end(), [](const Pending& lhs, const Pending& rhs) {
+            if (kind_rank(lhs.item.kind) != kind_rank(rhs.item.kind))
+                return kind_rank(lhs.item.kind) < kind_rank(rhs.item.kind);
+            return lhs.item.path < rhs.item.path;
         });
         if (idMismatch && !pending.empty() && entry->projectId.empty())
             st.changes.insert(st.changes.begin(),

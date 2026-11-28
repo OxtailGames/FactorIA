@@ -23,6 +23,15 @@ TEST_CASE("resolve_location: absolute, scheme-relative, path and relative Locati
     // A "://" inside the query of a relative Location is not a scheme.
     CHECK(resolve_location("https://a.test/dir/file", "go?to=https://b.test/") ==
           "https://a.test/dir/go?to=https://b.test/");
+    // A scheme without "//" is a scheme, not a relative path: it is returned as it is, so the caller refuses it.
+    CHECK(resolve_location(base, "https:evil.com/payload") == "https:evil.com/payload");
+    CHECK(resolve_location(base, "HTTPS:evil.com") == "HTTPS:evil.com");
+    CHECK(resolve_location(base, "http:/evil.com") == "http:/evil.com");
+    CHECK(resolve_location(base, "a+b-c.d:rest") == "a+b-c.d:rest");
+    // A colon after a "/", "?" or "#", or in a name that is not a scheme, is still a relative reference.
+    CHECK(resolve_location("https://a.test/dir/file", "dir/x:y") == "https://a.test/dir/dir/x:y");
+    CHECK(resolve_location("https://a.test/dir/file", "./x:y") == "https://a.test/dir/./x:y");
+    CHECK(resolve_location("https://a.test/dir/file", "1x:y") == "https://a.test/dir/1x:y");
     // A base that is not an address: the Location is all there is.
     CHECK(resolve_location("not an address", "/p") == "/p");
 }

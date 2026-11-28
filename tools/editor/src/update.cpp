@@ -74,25 +74,6 @@ std::string tar_exe() {
 #endif
 }
 
-// The host of an https address, lower case; "" for anything else, for an address with a user name (https://github.com@evil.test/)
-// and for a port other than 443.
-std::string https_host(std::string_view url) {
-    constexpr std::string_view kScheme = "https://";
-    if (url.size() <= kScheme.size()) return {};
-    for (std::size_t i = 0; i < kScheme.size(); ++i)
-        if (std::tolower(static_cast<unsigned char>(url[i])) != kScheme[i]) return {};
-    std::string_view rest = url.substr(kScheme.size());
-    std::string_view authority = rest.substr(0, rest.find_first_of("/?#"));
-    if (authority.find('@') != std::string_view::npos || authority.find('\\') != std::string_view::npos) return {};
-    if (const std::size_t colon = authority.find(':'); colon != std::string_view::npos) {
-        if (authority.substr(colon) != ":443") return {};
-        authority = authority.substr(0, colon);
-    }
-    std::string host(authority);
-    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return host;
-}
-
 // "refused": what a verification failure of install_update says, with the way out.
 Error refusal(const UpdateInfo& info, const std::string& message, const std::string& hint) {
     return make_error("The update to " + info.latest + " was refused and nothing was changed: " + message,
@@ -149,11 +130,10 @@ Result<std::string> fetch_release_file(const UpdateInfo& info, const ai::HttpTra
     if (tooBig)
         return refusal(info, what + " is bigger than the " + std::to_string(maxBytes) + " bytes a release's file has.",
                        "The download was cut off.");
-    if (!resp.ok())
-        return refusal(info,
-                       "Downloading " + what + " from " + url +
-                           " failed: " + (resp.error.empty() ? "HTTP " + std::to_string(resp.status) : resp.error),
-                       "Check the internet connection and try again.");
+    if (!resp.ok())  // a transport error is not a verification refusal: nothing was checked, so just say what failed
+        return make_error("Downloading " + what + " from " + url +
+                              " failed: " + (resp.error.empty() ? "HTTP " + std::to_string(resp.status) : resp.error),
+                          "Check the internet connection and try again.");
     if (!resp.finalUrl.empty() && !update_download_host_allowed(resp.finalUrl))
         return refusal(info, what + " came from " + resp.finalUrl + ", which is not a GitHub release address.",
                        "The download was redirected away from GitHub.");
@@ -178,11 +158,12 @@ bool update_url_allowed(std::string_view url) {
     // this build's repository on github.com. Any other path of github.com (another repository, a branch, a user's
     // upload) is not a FactorIA release, and a ".." or an encoded dot or slash could walk out of the folder once curl
     // normalises the address.
-    if (https_host(url) != "github.com") return false;
+    if (https_host_of(url) != "github.com") return false;
     const std::string repo = update_repo().empty() ? std::string(kSetupReleaseRepo) : update_repo();
-    // The scheme and the host (any case, an explicit :443) were checked above; what follows them is the path.
-    const std::size_t pathAt = url.find('/', std::string_view("https://").size());
-    if (pathAt == std::string_view::npos) return false;
+    // The scheme and the host (any case, an explicit :443) were checked above; the authority ends at the first of
+    // "/", "?" or "#", and only a "/" starts the path ("https://github.com?x/..." has no path).
+    const std::size_t pathAt = url.find_first_of("/?#", std::string_view("https://").size());
+    if (pathAt == std::string_view::npos || url[pathAt] != '/') return false;
     const std::string prefix = "/" + repo + "/releases/download/";
     const std::string_view afterHost = url.substr(pathAt);
     if (afterHost.size() <= prefix.size()) return false;
@@ -198,11 +179,7 @@ bool update_url_allowed(std::string_view url) {
            lower.find("%5c") == std::string::npos;
 }
 
-bool update_download_host_allowed(std::string_view url) {
-    const std::string host = https_host(url);
-    return host == "github.com" || host == "objects.githubusercontent.com" ||
-           host == "release-assets.githubusercontent.com";
-}
+bool update_download_host_allowed(std::string_view url) { return release_download_host_allowed(url); }
 
 namespace {
 

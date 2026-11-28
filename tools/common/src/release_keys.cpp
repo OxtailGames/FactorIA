@@ -4,6 +4,7 @@
 #include <cctype>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace fa {
@@ -179,6 +180,29 @@ ReleaseEra release_era(std::string_view tag) {
     if (!parse_release_version(tag, v)) return ReleaseEra::Unknown;
     if (v[0] == 0 && v[1] < 40) return ReleaseEra::Unsigned;
     return ReleaseEra::Signed;
+}
+
+std::string https_host_of(std::string_view url) {
+    constexpr std::string_view kScheme = "https://";
+    if (url.size() <= kScheme.size()) return {};
+    for (std::size_t i = 0; i < kScheme.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(url[i])) != kScheme[i]) return {};
+    std::string_view rest = url.substr(kScheme.size());
+    std::string_view authority = rest.substr(0, rest.find_first_of("/?#"));
+    if (authority.find('@') != std::string_view::npos || authority.find('\\') != std::string_view::npos) return {};
+    if (const std::size_t colon = authority.find(':'); colon != std::string_view::npos) {
+        if (authority.substr(colon) != ":443") return {};
+        authority = authority.substr(0, colon);
+    }
+    std::string host(authority);
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return host;
+}
+
+bool release_download_host_allowed(std::string_view url) {
+    const std::string host = https_host_of(url);
+    return host == "github.com" || host == "objects.githubusercontent.com" ||
+           host == "release-assets.githubusercontent.com";
 }
 
 Result<std::string> check_release_version(const ReleaseManifest& manifest, crypto::ByteView bytes,

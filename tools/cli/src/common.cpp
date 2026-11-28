@@ -102,6 +102,19 @@ std::string resolve_input_path(const std::string& path, const std::string& proje
     throw UsageError(msg, hint);
 }
 
+// find_project_root takes and returns UTF-8; the command line keeps paths in the narrow encoding std::filesystem uses
+// (the ANSI code page on Windows), so convert both ways (a folder with letters outside ASCII is found again on Windows).
+std::string find_project_root_narrow(const std::string& startDir) {
+    const std::string root = find_project_root(fs::path_to_utf8(fs::path_from_utf8(startDir)));
+    return root.empty() ? root : fs::path_from_utf8(root).string();
+}
+
+std::string current_project_root_narrow() {
+    std::error_code ec;
+    const std::string root = find_project_root(fs::path_to_utf8(fsys::current_path(ec)));
+    return root.empty() ? root : fs::path_from_utf8(root).string();
+}
+
 std::string find_project_dir_or_empty(const Context& ctx, std::size_t posIndex) {
     std::string given = ctx.args.pos(posIndex);
     if (given.empty()) given = ctx.args.str("project");
@@ -110,8 +123,7 @@ std::string find_project_dir_or_empty(const Context& ctx, std::size_t posIndex) 
         while (abs.size() > 1 && (abs.back() == '/' || abs.back() == '\\')) abs.pop_back();
         return abs;
     }
-    std::error_code ec;
-    return find_project_root(fsys::current_path(ec).string());
+    return current_project_root_narrow();
 }
 
 std::string resolve_project_dir(const Context& ctx, std::size_t posIndex, bool required) {

@@ -332,13 +332,22 @@ struct DownloadRequest {
     std::string what;                  // "JDK 21 (Eclipse Temurin)": names the download in errors
     std::function<void(std::uint64_t bytesSoFar)> onBytes;  // about twice a second while it runs; may be empty
     const CancelFlag* cancel = nullptr;
+    // 0 = no limit. A file bigger than this is refused (curl gets --max-filesize, and SetupContext::fetch checks the
+    // size of the file that arrived, since a reply without a Content-Length passes curl's own limit and is only refused
+    // once it is whole on disk).
+    std::uint64_t maxBytes = 0;
+    // True = the download must end (after the redirects) on a GitHub release address: https on github.com,
+    // objects.githubusercontent.com or release-assets.githubusercontent.com (fa::release_download_host_allowed). A
+    // download that ends anywhere else is deleted and fails.
+    bool githubReleaseOnly = false;
 };
 
 struct DownloadResult {
     bool ok = true;
     bool cancelled = false;
-    int httpStatus = 0;  // the server's status when it answered with an error (404, 403...); 0 = none or unknown
-    Error error;         // when !ok: what failed and how to fix it
+    int httpStatus = 0;    // the server's status when it answered with an error (404, 403...); 0 = none or unknown
+    Error error;           // when !ok: what failed and how to fix it
+    std::string finalUrl;  // where the download ended after the redirects ("" = the downloader did not say)
 };
 using Downloader = std::function<DownloadResult(const DownloadRequest&)>;
 

@@ -1,7 +1,8 @@
 // file_stamp on Windows (file_stamp.h): the handle is opened for its attributes only and shares everything, so another
 // program that writes, renames or deletes the file is never blocked by the look.
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0A00  // FILE_ID_INFO and GetSystemTimePreciseAsFileTime (Windows 8); MSVC and MinGW-w64 default to it
+#define _WIN32_WINNT                                                                                                   \
+    0x0A00  // FILE_ID_INFO and GetSystemTimePreciseAsFileTime (Windows 8); MSVC and MinGW-w64 default to it
 #endif
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <system_error>
 
+#include "fa/core/fs.h"
 #include "file_stamp.h"
 
 namespace fa::tooling_detail {
@@ -38,8 +40,9 @@ std::string last_error_text() { return std::system_category().message(static_cas
 
 bool file_stamp(const std::filesystem::path& file, FileStamp& out, std::string& error) {
     Handle f;
-    f.h = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    const std::filesystem::path native = fs::os_path(file);  // the \\?\ form: a path over 260 characters opens too
+    f.h = CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (f.h == INVALID_HANDLE_VALUE) {
         error = last_error_text();
         return false;
