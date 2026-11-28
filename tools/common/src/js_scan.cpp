@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/strings.h"
 #include "util.h"
 
@@ -13,90 +14,8 @@ namespace stdfs = std::filesystem;
 
 bool js_ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; }
 
-// Strings, templates and comments are told apart; the inside of a template's substitution is code again (so a call to
-// fa.call there is found), with nesting. Regex literals are NOT recognised (telling the `/` of a division from a regex needs a
-// parser): a quote inside one can start a string that ends at the line (a backtick: later), which can only hide calls.
-Masked mask_source(const std::string& t) {
-    Masked m{t, t};
-    std::vector<int> subst;  // open substitutions of templates: the brace depth inside each
-    enum class S { Code, Line, Block, Single, Double, Template } st = S::Code;
-    auto blank = [](std::string& s, std::size_t i) {
-        if (s[i] != '\n') s[i] = ' ';
-    };
-    for (std::size_t i = 0; i < t.size(); ++i) {
-        const char c = t[i];
-        const char n = i + 1 < t.size() ? t[i + 1] : '\0';
-        switch (st) {
-            case S::Code:
-                if (!subst.empty() && c == '{')
-                    ++subst.back();
-                else if (!subst.empty() && c == '}') {
-                    if (--subst.back() == 0) {
-                        blank(m.bare,
-                              i);  // the closing brace is not code either: an orphan `}` would unbalance declared_names
-                        subst.pop_back();
-                        st = S::Template;
-                    }
-                } else if (c == '/' && n == '/') {
-                    st = S::Line;
-                    blank(m.code, i);
-                    blank(m.bare, i);
-                } else if (c == '/' && n == '*') {
-                    st = S::Block;
-                    blank(m.code, i);
-                    blank(m.bare, i);
-                } else if (c == '\'')
-                    st = S::Single;
-                else if (c == '"')
-                    st = S::Double;
-                else if (c == '`')
-                    st = S::Template;
-                break;
-            case S::Line:
-                if (c == '\n')
-                    st = S::Code;
-                else {
-                    blank(m.code, i);
-                    blank(m.bare, i);
-                }
-                break;
-            case S::Block:
-                blank(m.code, i);
-                blank(m.bare, i);
-                if (c == '*' && n == '/') {
-                    blank(m.code, i + 1);
-                    blank(m.bare, i + 1);
-                    ++i;
-                    st = S::Code;
-                }
-                break;
-            case S::Single:
-            case S::Double:
-            case S::Template: {
-                const char q = st == S::Single ? '\'' : st == S::Double ? '"' : '`';
-                if (c == '\\') {
-                    blank(m.bare, i);
-                    if (i + 1 < t.size()) blank(m.bare, i + 1);
-                    ++i;
-                } else if (st == S::Template && c == '$' && n == '{') {
-                    blank(m.bare, i);  // the `${` itself is not code; what follows it is
-                    blank(m.bare, i + 1);
-                    ++i;
-                    subst.push_back(1);
-                    st = S::Code;
-                } else if (c == q) {
-                    st = S::Code;
-                } else if (c == '\n' && st != S::Template) {
-                    st = S::Code;  // an unterminated string ends at the line
-                } else {
-                    blank(m.bare, i);
-                }
-                break;
-            }
-        }
-    }
-    return m;
-}
+// The masking lives in fa/core/js_capability_scan.h (the script system needs it too, and it cannot include tools/common).
+Masked mask_source(const std::string& t) { return mask_js_source(t); }
 
 void JsScan::blanks() {
     while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;

@@ -381,3 +381,8 @@ The set is back to `{read, state}` for the next test. A name that is not a capab
 the JSON pointer (`/options/capabilities/0`) and "did you mean". Game scripts a test runs keep `{read, state}` whatever the
 test asks for. A test that calls a command it was not granted fails with `capability_denied` and a hint with the option
 and an example.
+
+A test that asks for more than `{read, state}` runs only in a project the user trusted (`factoria trust`, or the editor's
+"Trust this version"; docs/EXTENDING.md, G.5). In any other project it is reported **skipped**, not failed, with the
+capabilities it asked for and how to trust the project, and the tests that stay within `{read, state}` run. In a trusted one
+the report lists what each test was granted beyond `{read, state}`.

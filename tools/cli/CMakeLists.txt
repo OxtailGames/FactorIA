@@ -183,6 +183,14 @@ if(FA_BUILD_TESTS)
     # takes over twice that, so it raises the limit.
     set(FA_EXAMPLE_TEST_TIMEOUT 300 CACHE STRING "Seconds an example game's test may run before ctest stops it")
     set(fa_example_timeout ${FA_EXAMPLE_TEST_TIMEOUT})
+    # A project nobody trusted runs no test or tool beyond {read, state} (fa/tooling/project_trust.h): its wide tests are SKIPPED. The
+    # example games and fixtures are this repository's own code, so the tests that RUN them name each folder in
+    # FACTORIA_TRUSTED_PROJECTS (the plain CLI honours it; one absolute folder, so no list separator is needed). It is not a
+    # record plus a grant: every test has its own FACTORIA_PROJECT_TRUST_FILE (cmake/FactoriaHelpers.cmake), so a grant made
+    # by one test would not be seen by the next.
+    function(fa_trust_project_in_test test project)
+        set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "FACTORIA_TRUSTED_PROJECTS=${project}")
+    endfunction()
     foreach(ex ${FA_EXAMPLE_PROJECTS})
         if(EXISTS ${ex}/factoria.json)
             get_filename_component(ex_name ${ex} NAME)
@@ -191,6 +199,7 @@ if(FA_BUILD_TESTS)
             set_tests_properties(example_${ex_name}_validate PROPERTIES LABELS "example")
             set_tests_properties(example_${ex_name}_test PROPERTIES LABELS "gpu;example" TIMEOUT ${fa_example_timeout}
                 DISABLED ${fa_examples_disabled})
+            fa_trust_project_in_test(example_${ex_name}_test ${ex})
             # Performance budget (docs/PERFORMANCE.md): a fixed number of frames with the GPU renderer, compared with the
             # baseline of this runner in tests/perf/<example>.perf.json. Counters (draw calls, entities) are exact, memory and time
             # fail only past a wide band, a time only in CI (the CI environment variable). A runner with no baseline
@@ -205,6 +214,7 @@ if(FA_BUILD_TESTS)
                     WORKING_DIRECTORY ${FA_ROOT})
                 set_tests_properties(example_${ex_name}_autoplay PROPERTIES LABELS "example" TIMEOUT ${fa_example_timeout}
                     DISABLED ${fa_examples_disabled})
+                fa_trust_project_in_test(example_${ex_name}_autoplay ${ex})
             endif()
             file(GLOB ex_perf_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/${ex_name}.perf.json
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/${ex_name}-*.perf.json)
@@ -219,6 +229,7 @@ if(FA_BUILD_TESTS)
                 # RUN_SERIAL: under `ctest -j` the other tests would load the CPU and GPU and skew the measured times.
                 set_tests_properties(example_${perf_name}_perf PROPERTIES LABELS "gpu;perf;example" TIMEOUT 600 RUN_SERIAL TRUE
                     DISABLED ${fa_perf_disabled})
+                fa_trust_project_in_test(example_${perf_name}_perf ${ex})
             endforeach()
         endif()
     endforeach()
@@ -251,12 +262,14 @@ if(FA_BUILD_TESTS)
     add_test(NAME fixture_menus_validate COMMAND factoria validate ${fx} WORKING_DIRECTORY ${FA_ROOT})
     add_test(NAME fixture_menus_test COMMAND factoria test ${fx} WORKING_DIRECTORY ${FA_ROOT})
     set_tests_properties(fixture_menus_test PROPERTIES LABELS "gpu" TIMEOUT 300)
+    fa_trust_project_in_test(fixture_menus_test ${fx})
     # 2D bones, skinned sprites and IK (docs/ANIMATION.md, "Bones and IK"): 50 skinned sprites, 10 of them with IK2D, in one
     # draw call. Its budget is the perf case of the package: tests/perf/skinned-sprites.perf.json.
     set(fx ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/skinned-sprites)
     add_test(NAME fixture_skinned_sprites_validate COMMAND factoria validate ${fx} WORKING_DIRECTORY ${FA_ROOT})
     add_test(NAME fixture_skinned_sprites_test COMMAND factoria test ${fx} WORKING_DIRECTORY ${FA_ROOT})
     set_tests_properties(fixture_skinned_sprites_test PROPERTIES LABELS "gpu" TIMEOUT 300)
+    fa_trust_project_in_test(fixture_skinned_sprites_test ${fx})
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/perf/skinned-sprites.args.json
         "{\"file\":\"${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/skinned-sprites.perf.json\",\"requireBaseline\":${fa_perf_require}}")
     add_test(NAME fixture_skinned_sprites_perf
@@ -264,6 +277,7 @@ if(FA_BUILD_TESTS)
         WORKING_DIRECTORY ${FA_ROOT})
     set_tests_properties(fixture_skinned_sprites_perf PROPERTIES LABELS "gpu;perf" TIMEOUT 600 RUN_SERIAL TRUE
         DISABLED ${fa_perf_disabled})
+    fa_trust_project_in_test(fixture_skinned_sprites_perf ${fx})
     set(fx ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/menus)
     # The budget check must fail on a game heavier than its baseline: tests/perf/regression.perf.json holds an impossibly
     # small baseline for the runner id "regression-test" (FACTORIA_PERF_RUNNER), so memory and draw calls are over it.
@@ -280,4 +294,5 @@ if(FA_BUILD_TESTS)
     add_test(NAME fixture_gem_grab_validate COMMAND factoria validate ${fx} WORKING_DIRECTORY ${FA_ROOT})
     add_test(NAME fixture_gem_grab_test COMMAND factoria test ${fx} WORKING_DIRECTORY ${FA_ROOT})
     set_tests_properties(fixture_gem_grab_test PROPERTIES LABELS "gpu" TIMEOUT 300)
+    fa_trust_project_in_test(fixture_gem_grab_test ${fx})
 endif()

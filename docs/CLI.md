@@ -237,6 +237,10 @@ exported function of a pure module without tests, use `factoria call script.eval
 the totals. Exit 1 if a test fails or a test file does not load. Tests simulate every frame but only draw when a
 screenshot is taken (`--render-all` draws every frame; much slower with software rendering), `storage.*` is in memory,
 and the same commands as `factoria call` (including `fs.*`) are available to scripts via `fa.call(name, args)`.
+A test whose `capabilities` option asks for more than `{read, state}` runs only in a trusted project (`factoria trust`,
+[Project trust](EXTENDING.md#g5-project-trust)): otherwise the line is `SKIP` with the capabilities it asked for and how to
+trust the project, the totals say `N skipped`, and the exit code is not affected; in a trusted one the line is followed by
+`granted beyond {read, state}: ...` (`--json`: `skipped` on the case and in the report, `grantedCapabilities` per case).
 `game.today()` returns the fixed date `2026-01-01` in tests (`--date` changes it for the run, `game.setDate(iso)` per test; it is
 reset before each test).
 `console.log/warn/error` output of test files and behaviours is shown by default, indented under the test as

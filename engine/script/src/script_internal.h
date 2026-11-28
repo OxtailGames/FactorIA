@@ -95,6 +95,9 @@ struct Behaviour {
     bool dead = false;
 };
 
+// The sentence that says how a person trusts the project (script_tools.cpp).
+const char* trust_how_text();
+
 struct ToolEntry {
     std::string commandName;
     std::string file;
@@ -137,8 +140,15 @@ struct ScriptSystem::Impl {
     static constexpr std::size_t kMaxWebSockets = 32;  // open at once; a game talks to a few servers
     // Gives the script the events that arrived since the last frame: at most 256 events and 8 MB per frame, the rest next frame.
     void deliver_websockets();
-    std::vector<ScriptPlugin> plugins;  // set_plugins: the `plugins` object of scripts
-    Json plugins_json() const;          // [{name, error?, functions: [{name, doc}]}] (script_api.cpp)
+    std::vector<ScriptPlugin> plugins;       // set_plugins: the `plugins` object of scripts
+    std::function<bool()> projectTrustedFn;  // set_project_trusted; empty = not trusted
+    std::optional<bool> trustCache;          // the answer for the current reload_tools / run_tests (they reset it)
+    std::vector<SkippedTool> skippedTools;   // reload_tools: tools not evaluated because the project is not trusted
+    bool project_trusted() {                 // asked lazily: a project with nothing wide never computes it
+        if (!trustCache) trustCache = projectTrustedFn ? projectTrustedFn() : false;
+        return *trustCache;
+    }
+    Json plugins_json() const;  // [{name, error?, functions: [{name, doc}]}] (script_api.cpp)
 
     // ---- errors
     std::vector<ScriptError> errors;

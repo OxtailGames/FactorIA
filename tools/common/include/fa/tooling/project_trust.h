@@ -66,6 +66,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 
@@ -221,14 +222,8 @@ std::string project_trust_file();
 // this: it sets projectTrusted to return true.
 void apply_project_trust(EngineConfig& cfg, const std::string& projectDir);
 
-// The static scan itself, for tests and for docs: the capabilities a source declares. `isTool`: the source is a tool
-// module (a missing declaration then follows readOnly); else it is a test file. Never evaluates the source.
-struct DeclaredCapabilities {
-    std::vector<std::string> names;
-    std::string source;  // "declared" | "default" | "unknown"
-    bool wide = false;
-};
-DeclaredCapabilities scan_declared_capabilities(const std::string& source, bool isTool);
+// The static scan of the capabilities a source declares (scan_declared_capabilities, DeclaredCapabilities) lives in
+// fa/core/js_capability_scan.h: the script system applies the same rule before it evaluates a tool or runs a test.
 
 // The modules a source names: the specifiers of its static imports and re-exports (`import x from "a"`, `import "a"`,
 // `export * from "a"`) and of import("literal") calls, as written, in source order, each once. `opaque` when it names a

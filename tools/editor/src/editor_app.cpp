@@ -33,6 +33,7 @@
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/setup.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
 
 namespace fa::editor {

@@ -1448,6 +1448,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string serr;
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
     I.scripts.set_exported_player(config.exportedPlayer);
+    // Tests and tools that ask for more than {read, state} run only when the host says the project is trusted (empty: not).
+    I.scripts.set_project_trusted(config.projectTrusted);
     // The game's scripts call commands with {read, state} (capability_sets::game_player; in the editor, where the engine is the
     // Play window's, editor_play). Tests and tools get their own sets from the script system (ScriptSystem::set_game_role).
     I.scripts.set_game_role(config.editorMode ? ScriptSystem::GameRole::EditorPlay : ScriptSystem::GameRole::Player);

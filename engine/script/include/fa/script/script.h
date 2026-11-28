@@ -416,6 +416,13 @@ struct TestCaseResult {
     std::string message;  // failure message with expected/actual
     bool loggedError =
         false;  // failed (also) because the game logged an error while the test ran (script error or engine ERROR)
+    // The test did not run: it asks for capabilities beyond {read, state} and the project is not trusted
+    // (ScriptSystem::set_project_trusted). Not a failure (`passed` is false, `ok()` and the exit code ignore it); `message`
+    // says which capabilities it asked for and how to trust the project.
+    bool skipped = false;
+    // What a test that ran was granted beyond {read, state} (what its `capabilities` option asked for, in the order written);
+    // empty for a test that stayed within {read, state}. Only a trusted project gets any.
+    std::vector<std::string> grantedCapabilities;
     double milliseconds = 0.0;
     std::vector<TestLogLine> logs;  // script output produced while this test ran (also by behaviours)
 };
@@ -435,6 +442,7 @@ struct TestReport {
     std::vector<TestCaseResult> cases;
     int passed = 0;
     int failed = 0;
+    int skipped = 0;  // tests that did not run because the project is not trusted (TestCaseResult::skipped)
     std::vector<ScriptError> loadErrors;  // files that failed to load/compile
     std::vector<TestLogLine> otherLogs;   // script output outside any test (file top level, load)
     bool ok() const { return failed == 0 && loadErrors.empty(); }
@@ -455,6 +463,17 @@ struct ScriptPlugin {
     std::string name;
     std::string error;  // why the plugin is not loaded ("" = loaded): every use of plugins.<name> throws it
     std::vector<Function> functions;
+};
+
+// A project tool (tools/*.js) that was NOT evaluated because it asks for more than {read, state} and the project is not
+// trusted. No top-level code of the file ran. It is registered as a stub command `project.<name>` that only says why, so the
+// tool lists of the CLI, the MCP server and the AI show it as skipped.
+struct SkippedTool {
+    std::string file;     // project-relative path
+    std::string command;  // "project.<name>" ("" when the name could not be read or is taken)
+    std::vector<std::string>
+        capabilities;    // what its declaration asks for ("unknown" when it cannot be read statically)
+    std::string reason;  // the teaching sentence the stub and the skipped list give
 };
 
 class ScriptDebugger;
@@ -490,6 +509,15 @@ public:
     enum class GameRole { Player, EditorPlay };
     void set_game_role(GameRole role);
     CapabilitySet game_capabilities() const;  // what a behaviour's fa.call may do
+
+    // Whether the project's own code may run beyond {read, state} (EngineConfig::projectTrusted; call before init). Empty =
+    // not trusted. Asked when it is needed (a tool or a test that asks for more), at most once per reload_tools and per
+    // run_tests. Not trusted: a test gets {read, state} only and one that asks for more is skipped (TestCaseResult::skipped),
+    // and a tool that asks for more is not evaluated (skipped_tools()). Trusted: tests get what they ask for and the report
+    // lists it (TestCaseResult::grantedCapabilities). What "asks for more" means is fa/core/js_capability_scan.h's rule.
+    void set_project_trusted(std::function<bool()> trusted);
+    // The tools the last reload_tools left unevaluated because the project is not trusted (empty when it is).
+    const std::vector<SkippedTool>& skipped_tools() const;
 
     // The `plugins` object of scripts (call before init; the typings and api_manifest list them too).
     void set_plugins(std::vector<ScriptPlugin> plugins);

@@ -5232,6 +5232,14 @@
     for (const t of tests) {
       if (f && !t.name.toLowerCase().includes(f)) continue;
       if (t.skip) { results.push({ name: t.name, skipped: true, passed: true, ms: 0 }); continue; }
+      // What the test asks for beyond {read, state}. A project nobody trusted does not run it (the test is reported skipped, not
+      // failed); a trusted one runs it and the report lists what it was granted.
+      const wide = N.testWideCapabilities(t.capabilities);
+      if (wide.length && !N.projectTrusted()) {
+        results.push({ name: t.name, trustSkipped: true, passed: false, wide, ms: 0,
+          message: `skipped: the test asks for the capabilities [${wide.join(", ")}] (more than {read, state}) and this project is not trusted, so it did not run. ${N.trustHow()}` });
+        continue;
+      }
       testCurrentName = t.name;
       N.forgetLoggedErrors();  // a script error is logged once per place and text: this test must see again the ones it causes
       const seq0 = N.logSeq();  // before the resets below: an error they log counts for this test
@@ -5305,7 +5313,7 @@
       testExpected = [];
       consoleErrorsOn = false;
       consoleErrorTexts.clear();
-      results.push({ name: t.name, passed, message, loggedError, ms: N.nowMs() - start, seq0, seq1: N.logSeq() });
+      results.push({ name: t.name, passed, message, loggedError, ms: N.nowMs() - start, seq0, seq1: N.logSeq(), granted: wide });
     }
     N.resetInput();
     N.setTimeScale(1); pausedScale = null; tweens.reset();

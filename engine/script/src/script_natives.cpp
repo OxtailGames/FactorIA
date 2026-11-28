@@ -17,6 +17,7 @@
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/number_format.h"
 #include "fa/core/notices.h"
@@ -4682,8 +4683,32 @@ NATIVE(testCapabilities) {
     SETUP;
     Json names = argc > 0 ? I->to_json(argv[0]) : Json::array();
     auto set = CapabilitySet::parse(names);
-    I->testCaps = capability_sets::test_script().unite(set.ok() ? *set : CapabilitySet::none());
+    // A project nobody trusted gives no test more than {read, state}, whatever the runner asked (testRun skips such tests; this
+    // is the second lock).
+    I->testCaps = capability_sets::test_script();
+    if (set.ok() && !names.empty() && I->project_trusted()) I->testCaps = I->testCaps.unite(*set);
     return JS_UNDEFINED;
+}
+
+// The names of a test's `capabilities` option that are beyond {read, state} (fa/core/js_capability_scan.h: the rule the trust scan uses).
+NATIVE(testWideCapabilities) {
+    SETUP;
+    Json names = argc > 0 ? I->to_json(argv[0]) : Json::array();
+    std::vector<std::string> list;
+    if (names.is_array())
+        for (const Json& n : names)
+            if (n.is_string()) list.push_back(n.get<std::string>());
+    return I->from_json(Json(wide_capability_names(list)));
+}
+
+NATIVE(projectTrusted) {  // whether the project's own code may run beyond {read, state} (set_project_trusted)
+    SETUP;
+    return JS_NewBool(ctx, I->project_trusted());
+}
+
+NATIVE(trustHow) {  // the sentence that says how to trust the project
+    SETUP;
+    return JS_NewString(ctx, trust_how_text());
 }
 
 // ---- native plugins (ScriptSystem::set_plugins) -------------------------------------------------------------------
@@ -5665,6 +5690,9 @@ const Reg kRegs[] = {
     R(commands, 0),
     R(capabilitiesCheck, 2),
     R(testCapabilities, 1),
+    R(testWideCapabilities, 1),
+    R(projectTrusted, 0),
+    R(trustHow, 0),
     R(pluginList, 0),
     R(pluginCall, 3),
     R(platformStart, 2),
