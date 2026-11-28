@@ -47,6 +47,8 @@ void Editor::trust_grant(TrustMode mode) {
     // is what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
     // unsaved work only says so.
     if (has_unsaved_work()) {
+        if (engine_)
+            engine_->scripts().project_trust_changed();  // the project's tools load now, not at the next reopening
         trust_ = project_trust_status(dir);
         notify("Trusted. Save your work and reopen the project (File > Recent Projects) to load what it runs.", 1);
     } else {
@@ -165,6 +167,9 @@ void Editor::draw_trust_window() {
                 } else {
                     trustError_.clear();
                     trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
+                    // Its tools become stubs at once (and run with {read, state} only from now on); plugins already loaded stay
+                    // until the project is reopened.
+                    if (engine_) engine_->scripts().project_trust_changed();
                     notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
                 }
             }

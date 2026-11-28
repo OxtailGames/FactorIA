@@ -21,6 +21,7 @@
 #include "fa/audio/audio.h"
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/platform/accessibility.h"
@@ -74,6 +75,14 @@ static std::string join_names(const std::vector<std::string>& names) {
     return out;
 }
 
+std::string TestReport::warning() const {
+    if (passed > 0 || skipped == 0) return {};
+    return "WARNING: no test ran: all " + std::to_string(skipped) +
+           " were skipped because they ask for more than {read, state} and the project is not trusted, so nothing was "
+           "checked. " +
+           trust_how_text();
+}
+
 Json TestReport::to_json() const {
     Json j = Json::object();
     j["ok"] = ok();
@@ -96,6 +105,7 @@ Json TestReport::to_json() const {
         arr.push_back(std::move(o));
     }
     j["cases"] = std::move(arr);
+    if (const std::string w = warning(); !w.empty()) j["warning"] = w;
     if (!otherLogs.empty()) j["logs"] = logs_json(otherLogs);
     Json errs = Json::array();
     for (const auto& e : loadErrors) {
@@ -1449,6 +1459,10 @@ void ScriptSystem::set_project_trusted(std::function<bool()> trusted) {
     impl_->trustCache.reset();
 }
 const std::vector<SkippedTool>& ScriptSystem::skipped_tools() const { return impl_->skippedTools; }
+void ScriptSystem::project_trust_changed() {
+    impl_->trustCache.reset();
+    if (impl_->initialized) impl_->reload_tools();
+}
 void ScriptSystem::set_plugins(std::vector<ScriptPlugin> plugins) { impl_->plugins = std::move(plugins); }
 bool ScriptSystem::init(ScriptHost& host, std::string* error) { return impl_->init(host, error); }
 void ScriptSystem::shutdown() { impl_->shutdown(); }
@@ -1732,6 +1746,14 @@ Result<void> ScriptSystem::check_load(std::string_view modulePath) {
     if (!impl_->initialized) return Error{"script system is not initialized", ""};
     auto norm = fs::normalize_checked(modulePath);
     if (!norm) return Error{norm.error().message, norm.error().hint};
+    // A project tool of a project nobody trusted: the validation must not run what loading the tools did not (its top level).
+    // One the scan sees ask for more than {read, state} is not evaluated here either (skipped_tools() lists it, and project.validate
+    // says it was not checked); any other is evaluated inside a scope of {read, state}, as reload_tools does.
+    std::optional<CommandCapabilityScope> narrow;
+    if (norm->rfind("tools/", 0) == 0 && !impl_->project_trusted()) {
+        if (auto source = fs::read_text(*norm); source && scan_declared_capabilities(*source, true).wide) return {};
+        narrow.emplace(capability_sets::test_script(), untrusted_tool_hint());
+    }
     auto ns = impl_->import_module(*norm, nullptr);
     if (!ns) return ns.error();
     JS_FreeValue(impl_->ctx, *ns);

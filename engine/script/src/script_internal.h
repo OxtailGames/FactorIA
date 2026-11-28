@@ -97,6 +97,8 @@ struct Behaviour {
 
 // The sentence that says how a person trusts the project (script_tools.cpp).
 const char* trust_how_text();
+std::shared_ptr<const CapabilityHintProvider>
+untrusted_tool_hint();  // the words of a refusal inside an untrusted project's tool
 
 struct ToolEntry {
     std::string commandName;
@@ -477,6 +479,8 @@ struct ScriptSystem::Impl {
     // ================= tools & tests (script_tools.cpp)
     void reload_tools();
     void unregister_tools();
+    // Registers the stub command of a tool left out because the project is not trusted, and lists it (skippedTools).
+    void add_skipped_tool(SkippedTool t, const std::string& commandName);
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter);
     void reset_for_test_file();
     void set_scales_quietly(float uiScale, float textScale);

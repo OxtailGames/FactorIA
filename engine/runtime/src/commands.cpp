@@ -1886,7 +1886,10 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "Tests run inside this engine instance and change the world; reload the scene afterwards (scene.reload). "
          "`files` runs only those test files: project-relative paths, folders or globs such as tests/ui*.test.js (a "
          "path that is not a "
-         "*.test.js file is an error that says what to pass). Example: project.test "
+         "*.test.js file is an error that says what to pass). A test gets {read, state} plus the capabilities it asks "
+         "for; in a project nobody trusted a test that asks for more is not run: the report counts it in `skipped` "
+         "(with `warning` when every test was skipped) and a trusted project's report lists what each test was granted "
+         "beyond {read, state} in `grantedCapabilities`. Example: project.test "
          "{\"filter\":\"player\",\"files\":[\"tests/saves.test.js\"]}",
          parse_schema(R"({"type":"object","properties":{
                "filter":{"type":"string","description":"Only run test cases whose name contains this."},

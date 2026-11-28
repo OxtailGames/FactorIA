@@ -79,6 +79,18 @@ ValidateOptions engine_validate_options(Engine& engine) {
         return issues;
     };
     vo.loadCheck = [e](const std::string& scriptPath) { return e->scripts().check_load(scriptPath); };
+    vo.skippedToolNotes = [e] {
+        std::vector<ValidationIssue> notes;
+        for (const SkippedTool& t : e->scripts().skipped_tools())
+            notes.push_back(
+                {t.file, "",
+                 "This tool was not loaded and not checked: it asks for more than {read, state} and the project is "
+                 "not trusted, so none of its code ran (" +
+                     t.reason + ")",
+                 "Read the project's tools and trust it (`factoria trust <folder>`, or the editor's Trust dialog); "
+                 "then run the validation again."});
+        return notes;
+    };
     vo.scriptApi = e->scripts().api_manifest();
     vo.propsCheck = [e](const std::string& modulePath, const Json& props) {
         return e->scripts().check_props(modulePath, props);

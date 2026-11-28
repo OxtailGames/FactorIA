@@ -427,6 +427,7 @@ Command make_test_command() {
         std::string sum = rep.summary();
         if (auto nl = sum.rfind('\n'); nl != std::string::npos) sum = sum.substr(nl + 1);
         ctx.out << sum << "\n";
+        if (const std::string w = rep.warning(); !w.empty()) ctx.out << w << "\n";
         return rep.ok() ? 0 : 1;
     };
     return c;

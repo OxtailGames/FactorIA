@@ -63,9 +63,11 @@ TEST_CASE("mcp and ai: an untrusted project's wide tool is listed as skipped, an
     stdfs::create_directories(scratch.root / "game" / "tools");
     std::ofstream(scratch.root / "game" / "tools" / "builder.js")
         << "globalThis.BUILDER_TOP = 1;\n"
-           "export default { name: 'builder', summary: 'Builds.', capabilities: ['read', 'writeProject'], run() { return 1; } };\n";
+           "export default { name: 'builder', summary: 'Builds.', capabilities: ['read', 'writeProject'], run() { "
+           "return 1; } };\n";
     std::ofstream(scratch.root / "game" / "tools" / "looker.js")
-        << "export default { name: 'looker', summary: 'Looks.', capabilities: ['read', 'state'], run() { return 2; } };\n";
+        << "export default { name: 'looker', summary: 'Looks.', capabilities: ['read', 'state'], run() { return 2; } "
+           "};\n";
     REQUIRE_FALSE(project_trusted(scratch.root / "game"));
 
     cli::SessionOptions so;
@@ -117,6 +119,17 @@ TEST_CASE("mcp and ai: an untrusted project's wide tool is listed as skipped, an
     for (const ai::ToolDef& d : ai::tools_from_registry(session->registry(), false))
         if (has(d.description, "SKIPPED (project not trusted)") && has(d.description, "factoria trust")) aiStub = true;
     CHECK(aiStub);
+
+    // project.validate does not evaluate the skipped tool and says it was not checked.
+    auto validated = session->registry().call("project.validate", Json::object());
+    CAPTURE(validated.error.dump());
+    REQUIRE(validated.ok);
+    const std::string notes = validated.result.dump();
+    CHECK(has(notes, "tools/builder.js"));
+    CHECK(has(notes, "not loaded and not checked"));
+    auto top2 = session->registry().call("script.eval", Json::object({{"code", "typeof globalThis.BUILDER_TOP"}}));
+    REQUIRE(top2.ok);
+    CHECK(top2.result["value"].get<std::string>() == "undefined");
 
     // Trusting the project and reloading the tools evaluates the file.
     REQUIRE(grant_project_trust(scratch.root / "game", TrustMode::Folder).ok());

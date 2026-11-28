@@ -1738,6 +1738,9 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     if (!stdfs::is_directory(stdfs::path(c.dir) / "tests", ec))
         c.warn("tests", "", "No tests/ folder.", "Add tests/*.test.js so `factoria test` can verify behaviour.");
 
+    if (options.skippedToolNotes)
+        for (ValidationIssue& n : options.skippedToolNotes()) c.report.notes.push_back(std::move(n));
+
     c.report.ok = c.report.errors.empty();
     return std::move(c.report);
 }

@@ -502,15 +502,27 @@ and tests that ask for more than `{read, state}` are skipped:
   reported as skipped, not failed (`factoria test` prints `SKIP`, `project.test` has `"skipped": true` on the case and a
   `skipped` count in the report, and the exit code stays 0), with the capabilities it asked for and how to trust the
   project. Tests that stay within `{read, state}` run as always.
-- **A tool** that declares more than `{read, state}` (or declares nothing and is not `readOnly: true`, which is wide by
-  default, or declares `capabilities` in a way a scan cannot read) is **not evaluated**: no top-level code of its file runs.
-  It still appears in `factoria commands`, the MCP tool list and the AI's tools as `project.<name>` with a summary that starts
-  with `SKIPPED (project not trusted)`; calling it fails with `project_not_trusted` and the same reason and hint. Its name
-  is the `name: "..."` the file declares, read without running it (the file name when that cannot be read). Tools that ask
-  for `{read, state}` only load as always.
+- **A tool** has two checks, and only the second is the barrier.
+  1. A first filter reads the tool's file as text (`scan_declared_capabilities`, the same rule as the dialog's list). A tool
+     that looks wide (it declares more than `{read, state}`, or declares nothing and is not `readOnly: true`, or declares
+     `capabilities` in a way the scan cannot read) is **not evaluated at all**: no top-level code of its file runs. It still
+     appears in `factoria commands`, the MCP tool list and the AI's tools as `project.<name>` with a summary that starts with
+     `SKIPPED (project not trusted)`; calling it fails with `project_not_trusted` and the same reason and hint. Its name is the
+     `name: "..."` the file declares, read without running it (the file name when that cannot be read).
+  2. The scan is only a text scan, and a file can fool it (a decoy `capabilities` or `readOnly: true` that is not the export,
+     `export { default } from "./impl.js"`, a computed key, a spread, a regex literal that hides the real declaration). So
+     **every tool of an untrusted project runs with `{read, state}` at most, whatever it says**: its top-level code (and the
+     modules it imports) is evaluated inside a capability scope of `{read, state}`, and each call of it runs inside the same
+     scope, so `fa.call("fs.write", ...)` or `fa.call("process.run", ...)` from it is refused with `capability_denied` (also
+     when a narrow tool imports a wide module and calls it). After a tool is evaluated, its registered capabilities are
+     compared with `{read, state}`: one that turns out wider is unregistered and becomes the same `SKIPPED` stub
+     (`skipped_tools()` marks it `evaluated`; its top-level code ran, with `{read, state}` at most).
+  Tools that ask for `{read, state}` only load and run as always.
 - The rule for "asks for more" is one function (`scan_declared_capabilities`, fa/core/js_capability_scan.h) for the dialog's
-  list and for these skips. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
-  declaration counts as wide.
+  list and for the first filter. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
+  declaration counts as wide. `project.validate` does not evaluate a skipped tool either and says in its `notes` that the tool
+  was not checked until the project is trusted. When trust is granted or taken back while the editor runs (its dialog), the
+  tools are loaded again at once; elsewhere the next scene load or `script.reload` does it.
 - A trusted project runs both as before, and the test report lists what each test was granted beyond `{read, state}`
   (`factoria test` prints `granted beyond {read, state}: writeProject`, `project.test` has `grantedCapabilities` on the
   case). Trust is asked when the tools are loaded and when the tests start: after you trust a project in the editor or at
