@@ -103,14 +103,18 @@ once, in a window titled **This project wants to run code on your computer**: it
 native library), and the tools and tests that ask for wider capabilities than `{read, state}` (the list comes from a scan
 of the source that runs nothing, so a capability it cannot read statically is shown as `unknown`; the decision itself
 is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more asks
-nothing, and plain tests never ask.
+nothing, and plain tests never ask. The editor reads and hashes the project's code on a thread of its own while the
+project opens (the window says "Checking the project's code..." meanwhile) and shows the question when it is done.
 
 - **Trust this version** records the hashes of exactly what is listed, and of the modules those tools and tests import
   (shown as "a module, imported by ..."). A new or changed plugin library, tool, test or module (or a changed `plugins`
   section) ends the trust and the window asks again, naming what changed. A file that is gone cannot run anything and is
-  only listed.
+  only listed. Not hashed: JSON modules and JSON data, the debug and link-time files of a plugin build (`.pdb`, `.lib`,
+  `*.dSYM` and the like) and the data files a script reads. When the scan cannot tell exactly what would run (a script
+  names a module in a way only running it would tell, a script is compiled bytecode, a module or a plugin's build folder
+  is outside the project), the window says why and offers only **Trust this folder**.
 - **Trust this folder (my own project)** trusts whatever changes in the folder from now on, as long as `factoria.json`
-  keeps its `id`. It is for a project you wrote.
+  keeps its `id`. It is for a project you wrote; a project whose `factoria.json` has no `id` needs one first.
 - **Not now** opens the project with its native plugins not loaded and its tools and tests that ask for more than
   `{read, state}` skipped, and records nothing; it asks again the next time.
 - After a grant the editor opens the project again (when there is no unsaved work; with unsaved work it says so and waits
@@ -126,9 +130,11 @@ items with their hashes and declared capabilities, what changed, and how to trus
 inside the engine: a program with a shell of its own can drive a terminal like a person, so trusting is your act. The
 record is `project-trust.json` in the folder of `ai-trust.json` (owner-only permissions), keyed by the project's folder; a
 record that cannot be read is kept as `project-trust.json.bad`. `FACTORIA_PROJECT_TRUST_FILE` points a process at another
-absolute file. A CI machine, whose checkouts are fresh, names its absolute project folders in `FACTORIA_TRUSTED_PROJECTS`
-(separated by `;` on Windows and `:` elsewhere, trusted as the folder): that is the machine owner's setting, never the
-project's, so both are ignored for a project whose own AI client files (`.mcp.json` and the like) name them. See
+absolute file; a record inside the project folder (links resolved) or whose path cannot be resolved is not used. A CI
+machine, whose checkouts are fresh, names its absolute project folders in `FACTORIA_TRUSTED_PROJECTS` (separated by `;`
+on Windows and `:` elsewhere, trusted as the folder) for the `factoria` command line: the editor, `factoria mcp` and
+`factoria dap` never read it (whoever starts them may take that environment from the project's own files) and remove it
+from what they start. See
 [Native plugins, G.5](EXTENDING.md#g5-project-trust). The editor autotest has its own section, T4
 ([Testing the editor](editor/EDITOR_TESTING.md)), and writes its own record file, never yours.
 

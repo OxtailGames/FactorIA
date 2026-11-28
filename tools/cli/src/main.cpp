@@ -8,6 +8,7 @@
 #include "fa/authoring/authoring.h"
 #include "fa/cli/cli.h"
 #include "fa/tooling/api_export.h"
+#include "fa/tooling/project_trust.h"
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -37,6 +38,9 @@ static void put_self_on_path(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
+    // The command line reads FACTORIA_TRUSTED_PROJECTS (CI); cli_main drops it again for mcp, dap and the editor. Tests
+    // that call cli_main in their own process never set this, so they do not read the variable.
+    fa::set_trusted_projects_env_honoured(true);
     fa::authoring::install();    // the commands of the developer tools, in every Engine this process creates
     fa::install_deprecations();  // before any Engine: the script prelude wraps the deprecated API when it starts
     if (argc > 0) put_self_on_path(argv[0]);

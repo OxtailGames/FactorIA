@@ -64,8 +64,11 @@ records the hashes of exactly what it listed (**version** trust: a new or change
 and there is no `--yes`: no command, MCP tool or script API grants. That is a boundary inside the engine; a program with a
 shell of its own can drive a terminal, so run it yourself, in your own terminal. `factoria new`, and `project.create` when
 you call it, start the project trusted as the folder (not inside a project that is not trusted). A CI machine names its
-absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead (ignored for a project whose own `.mcp.json` or other AI
-client file names it). The read-only command is `factoria call project.trust_status`.
+absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `factoria` command line only (never by
+`factoria mcp`, `factoria dap` or the editor, which also remove it from what they start). When the scan cannot tell exactly
+what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
+the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
+`factoria.json`. The read-only command is `factoria call project.trust_status`.
 ```
 factoria trust --status             # only print what the project would run
 factoria trust my-game              # list it, ask, trust this version

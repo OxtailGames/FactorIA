@@ -101,12 +101,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     file.push_back(
         with(menu::action(
                  "Project Trust...",
-                 [this] {
-                     trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
-                     trustError_.clear();
-                     trustAsked_ = false;
-                     trustShown_ = true;
-                 },
+                 [this] { trust_check_start(TrustCheck::Menu); },  // the window opens when the check is done
                  have),
              "menu:project-trust",
              "Whether this project may run code on this computer (its native plugins, tools and tests): what it "

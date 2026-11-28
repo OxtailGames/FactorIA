@@ -27,6 +27,7 @@
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
 #include "fa/script/bytecode.h"
+#include "fa/script/module_path.h"
 #include "fa/script/script_budget.h"
 #include "fa/ui/ui.h"
 #include "debugger_internal.h"
@@ -780,10 +781,7 @@ JSValue ScriptSystem::Impl::from_json(const Json& j) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Modules
 // ---------------------------------------------------------------------------------------------------------------------
-std::string ScriptSystem::Impl::module_file(const std::string& normalized) const {
-    size_t q = normalized.find("?v=");
-    return q == std::string::npos ? normalized : normalized.substr(0, q);
-}
+std::string ScriptSystem::Impl::module_file(const std::string& normalized) const { return module_file_of(normalized); }
 
 std::string ScriptSystem::Impl::module_name_for(const std::string& path) const {
     auto it = versions.find(path);
@@ -799,43 +797,14 @@ std::string ScriptSystem::Impl::normalize_module(const std::string& base, const 
     if (syntaxBase) basePath = basePath.substr(9);
     bool baseIsProject =
         !basePath.empty() && basePath[0] != '<' && basePath != "factoria" && basePath != "factoria:test";
-    std::string joined;
-    if (spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0) {
-        if (!baseIsProject) {
-            joined = spec;  // no importing module (REPL, entry): relative to the project root
-        } else {
-            std::string dir = fs::parent(basePath);
-            joined = dir.empty() ? spec : dir + "/" + spec;
-        }
-    } else {
-        joined = spec;
-        if (!joined.empty() && joined[0] == '/' && !fs::is_absolute(joined)) joined.erase(0, 1);
-    }
-    auto norm = fs::normalize_checked(joined);
-    if (!norm) {
-        if (err)
-            *err = std::format("cannot resolve import \"{}\"{}: {}", spec,
-                               baseIsProject ? " in '" + basePath + "'" : std::string(), norm.error().to_string());
+    // The rule itself is shared with the project trust's import closure (fa/script/module_path.h): what it hashes is what
+    // this loads.
+    auto resolved = resolve_module_path(basePath, spec, [](const std::string& p) { return fs::exists(p); });
+    if (!resolved) {
+        if (err) *err = resolved.error().message;
         return {};
     }
-    std::string path = *norm;
-    if (path.find('*') != std::string::npos) {
-        // A glob import of JSON data: `import tables from "../data/dialogue/*.json"`. Only the file name may hold `*`. The
-        // spec may be a module name this function returned, with its "?v=N" (import_module's pre-pass imports a test's
-        // dependencies by name): the check reads the file part.
-        const std::string file = module_file(path);
-        const std::string dir = fs::parent(file), pattern = fs::filename(file);
-        if (dir.find('*') != std::string::npos || pattern.find("**") != std::string::npos ||
-            fs::extension(pattern) != ".json") {
-            if (err)
-                *err = std::format(
-                    "cannot resolve import \"{}\"{}: a glob import takes `*` in the file name only and names "
-                    "JSON data, like \"../data/dialogue/*.json\" (no `**`, no `*` in a folder, no other extension)",
-                    spec, baseIsProject ? " in '" + basePath + "'" : std::string());
-            return {};
-        }
-    } else if (!fs::exists(path) && fs::extension(path).empty() && fs::exists(path + ".js"))
-        path += ".js";
+    std::string path = std::move(*resolved);
     if (baseIsProject && !syntaxBase) {
         importers[path].insert(basePath);
     }

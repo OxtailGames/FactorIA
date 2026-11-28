@@ -26,6 +26,7 @@
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
+#include "fa/core/process.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/project_trust.h"
@@ -790,6 +791,11 @@ TEST_CASE("test: named files, folders and globs select what runs; a non-test pat
         CHECK(names({"tests/beta.test.js"}) == std::set<std::string>{"beta"});
         CHECK(names({"./tests/alpha.test.js", "tests\\ui\\gamma.test.js"}) == std::set<std::string>{"alpha", "gamma"});
         CHECK(names({"tests/ui"}) == std::set<std::string>{"gamma"});
+#if defined(_WIN32) || defined(__APPLE__)
+        // File names ignore case here: "Tests/UI" is the folder tests/ui (on Linux it is another folder, which does not exist).
+        CHECK(names({"Tests/UI"}) == std::set<std::string>{"gamma"});
+        CHECK(names({"TESTS"}) == std::set<std::string>{"alpha", "beta", "gamma"});
+#endif
         CHECK(names({"tests/*.test.js"}) == std::set<std::string>{"alpha", "beta"});
         CHECK(names({"**/g*.test.js"}) == std::set<std::string>{"gamma"});
         auto fails = [&](const char* file) {
@@ -1764,4 +1770,74 @@ TEST_CASE("trust: factoria new and project.create start the project trusted as a
     auto viaCall = run({"call", "project.create", "{\"dir\":\"" + fa::fs::path_to_utf8(p.root / "called") + "\"}"});
     REQUIRE_MESSAGE(viaCall.code == 0, viaCall.err);
     CHECK(fa::project_trust_status(p.root / "called").recorded);
+}
+
+// FACTORIA_TRUSTED_PROJECTS: the real `factoria` (ctest gives it in FA_FACTORIA_EXE) reads it on its command line, `factoria mcp`
+// does not (it removes it at start, so neither its own status nor what it starts sees it), and a program that removed it
+// (drop_trusted_projects_env: the editor at start, `factoria mcp`) starts children without it.
+TEST_CASE("trust: FACTORIA_TRUSTED_PROJECTS counts for the factoria command line only") {
+    const char* exe = std::getenv("FA_FACTORIA_EXE");
+    if (exe == nullptr || *exe == '\0') {
+        MESSAGE("FA_FACTORIA_EXE is not set (run this through ctest): the child process cases are skipped");
+        return;
+    }
+    TrustProject p;
+    CHECK_FALSE(fa::trusted_projects_env_honoured());  // this test process is not the command line
+    auto status_of = [&](std::map<std::string, std::string> env, const std::string& cwd = std::string()) {
+        fa::ProcessOptions o;
+        o.argv = {exe, "trust", p.d(), "--status"};
+        o.workingDir = cwd;
+        o.env = std::move(env);
+        o.timeoutSeconds = 120;
+        auto r = fa::run_process(o);
+        REQUIRE(r.ok());
+        return r->stdoutText + r->stderrText;
+    };
+    const std::string honoured = status_of({{"FACTORIA_TRUSTED_PROJECTS", p.d()}});
+    CHECK_MESSAGE(honoured.find("Trusted by FACTORIA_TRUSTED_PROJECTS") != std::string::npos, honoured);
+    // A relative name never counts, even on the command line (here it would name the project from its parent folder).
+    const std::string relative = status_of({{"FACTORIA_TRUSTED_PROJECTS", "game"}}, fa::fs::path_to_utf8(p.root));
+    CHECK_MESSAGE(relative.find("NOT trusted") != std::string::npos, relative);
+
+    // `factoria mcp` with the variable set: project.trust_status does not say "environment".
+    {
+        fa::ProcessOptions o;
+        o.argv = {exe, "mcp", "--project", p.d(), "--no-graphics"};
+        o.env = {{"FACTORIA_TRUSTED_PROJECTS", p.d()}};
+        o.timeoutSeconds = 180;
+        o.stdinText =
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},)"
+            R"("clientInfo":{"name":"cli-test","version":"1"}}})"
+            "\n"
+            R"({"jsonrpc":"2.0","method":"notifications/initialized"})"
+            "\n"
+            R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_trust_status","arguments":{}}})"
+            "\n";
+        auto r = fa::run_process(o);
+        REQUIRE(r.ok());
+        bool answered = false;
+        std::istringstream lines(r->stdoutText);
+        for (std::string line; std::getline(lines, line);) {
+            auto msg = fa::parse_json(line);
+            if (!msg.ok() || !msg->is_object() || msg->value("id", 0) != 2) continue;
+            const fa::Json& content = (*msg)["result"]["content"];
+            REQUIRE((content.is_array() && !content.empty()));
+            auto status = fa::parse_json(content[0].value("text", std::string()));
+            REQUIRE(status.ok());
+            CHECK((*status)["trusted"] == false);
+            CHECK((*status)["source"] != "environment");
+            answered = true;
+        }
+        CHECK_MESSAGE(answered, r->stdoutText << r->stderrText);
+    }
+
+    // A program that removed it: what it starts does not inherit it.
+    {
+        EnvVar set{"FACTORIA_TRUSTED_PROJECTS", p.d()};
+        fa::drop_trusted_projects_env();
+        const char* now = std::getenv("FACTORIA_TRUSTED_PROJECTS");
+        CHECK((now == nullptr || *now == '\0'));
+        const std::string child = status_of({});
+        CHECK_MESSAGE(child.find("NOT trusted") != std::string::npos, child);
+    }
 }

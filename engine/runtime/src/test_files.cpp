@@ -19,6 +19,19 @@ std::vector<std::string> all_test_files() {
     return out;
 }
 
+// `path` starts with `prefix` ("tests/..."): on Windows and macOS file names ignore case, so "Tests/ui" is the folder
+// tests/ui there (the listing names it "tests/ui"); on Linux it is another folder.
+bool starts_with_path(std::string_view path, std::string_view prefix) {
+#if defined(_WIN32) || defined(__APPLE__)
+    return path.size() >= prefix.size() &&
+           to_lower(std::string(path.substr(0, prefix.size()))) == to_lower(std::string(prefix));
+#else
+    return starts_with(path, prefix);
+#endif
+}
+
+bool same_path(std::string_view a, std::string_view b) { return a.size() == b.size() && starts_with_path(a, b); }
+
 }  // namespace
 
 bool is_test_file_name(std::string_view path) { return starts_with(path, "tests/") && ends_with(path, ".test.js"); }
@@ -59,11 +72,11 @@ Result<std::vector<std::string>> resolve_test_files(const std::vector<std::strin
         if (!norm) return Error{"The test path " + shown + " is outside the project.", norm.error().to_string()};
         arg = *norm;
         if (fs::is_directory(arg)) {
-            if (arg != "tests" && !starts_with(arg, "tests/")) return outside(shown);
+            if (!same_path(arg, "tests") && !starts_with_path(arg, "tests/")) return outside(shown);
             const std::size_t before = out.size();
-            const std::string prefix = arg == "tests" ? "tests/" : arg + "/";
+            const std::string prefix = same_path(arg, "tests") ? "tests/" : arg + "/";
             for (const std::string& f : known)
-                if (starts_with(f, prefix)) out.insert(f);
+                if (starts_with_path(f, prefix)) out.insert(f);
             if (out.size() == before)
                 return Error{"The folder " + shown + " has no *.test.js file.",
                              "Test files end in .test.js, for example tests/saves.test.js. A folder linked into tests/ "

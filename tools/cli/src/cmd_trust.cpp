@@ -82,6 +82,9 @@ void print_status(std::ostream& out, const std::string& dir, const ProjectTrustS
         out << "  NOT trusted: its native plugins do not load, and its tools and tests that ask for more than\n"
                "  read and state are skipped.\n";
     }
+    if (st.incomplete)
+        out << "  INCOMPLETE: what it would run cannot all be listed and hashed (the lines marked ! say why),\n"
+               "  so it can be trusted by folder only (--folder).\n";
     for (const TrustItem& it : st.items) {
         out << "  - " << trust_kind_name(it.kind) << " " << it.name;
         if (it.kind == TrustItemKind::Plugin)
@@ -124,7 +127,12 @@ Command make_trust_command() {
         "(there is no --yes). A program with a shell of its own can still drive a terminal, so trusting is your\n"
         "act, in your own terminal or in the editor. On a CI machine, whose checkouts are fresh, the owner of the\n"
         "machine names the absolute folders in the environment variable FACTORIA_TRUSTED_PROJECTS (a list\n"
-        "separated by ';' on Windows and ':' elsewhere) in the workflow file.\n"
+        "separated by ';' on Windows and ':' elsewhere) in the workflow file; only this command line reads it,\n"
+        "never `factoria mcp`, `factoria dap` or the editor, which also remove it from what they start.\n"
+        "A project whose code cannot all be listed and hashed (an import by a computed name, compiled\n"
+        "bytecode, a module or a plugin folder link outside the project) is incomplete: only --folder trusts it.\n"
+        "--folder needs an \"id\" in factoria.json. Trust keeps a project's files from running code by\n"
+        "themselves; it does not stop a program that has a shell, which can run anything anyway.\n"
         "--status only prints; --forget removes the record.";
     c.maxPositional = 1;
     c.flags = {{"folder", "", "Trust the folder: whatever changes in it from now on (for your own project)."},
@@ -159,6 +167,12 @@ Command make_trust_command() {
                 "the workflow file. " +
                     st.howToTrust);
         print_status(ctx.out, dir, st);
+        if (st.incomplete && !folder)
+            return report_failure(
+                ctx,
+                "This project cannot be trusted by version: what it would run cannot all be listed and hashed" +
+                    (st.problems.empty() ? std::string(".") : std::string(" (see the lines marked ! above).")),
+                "Trust it by folder if it is your own project: factoria trust --folder \"" + dir + "\".");
         if (st.items.empty() && !folder) {
             ctx.out << "\nNothing in this project needs trust.\n";
             return 0;

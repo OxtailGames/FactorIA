@@ -249,6 +249,7 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 }
 
 Editor::~Editor() {
+    trust_check_join();  // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
     if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;
@@ -330,6 +331,9 @@ int Editor::run() {
 }
 
 void Editor::on_init() {
+    // The editor never reads FACTORIA_TRUSTED_PROJECTS, and what it starts (agents, `factoria mcp`, a game run) does not
+    // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
+    drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
     set_dock_name("FactorIA");  // macOS: not "factoria", the executable's name
     std::string dir = options_.projectDir;
@@ -523,8 +527,9 @@ void Editor::on_init() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         stdfs::path proj = stdfs::temp_directory_path() / ("fa_editor_autotest_project_" + std::to_string(stamp));
         fs::remove_tree(proj, ec);
-        auto r = atWelcome_ ? Result<ScaffoldResult>(Error{"welcome mode"})
-                            : create_project(proj.string(), "2d-platformer", ScaffoldOptions{"Autotest Platformer"});
+        auto r = atWelcome_
+                     ? Result<ScaffoldResult>(Error{"welcome mode"})
+                     : create_project(fs::path_to_utf8(proj), "2d-platformer", ScaffoldOptions{"Autotest Platformer"});
         if (atWelcome_) {
         } else if (!r) {
             atFailures_.push_back("create_project: " + r.error().to_string());
@@ -635,6 +640,7 @@ bool Editor::open_project(const std::string& dir) {
 
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
+    trust_check_join();  // a trust check of the project that closes ends first, and its answer is dropped
     ai_stop("project_closed");
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops

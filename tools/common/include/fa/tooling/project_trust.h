@@ -10,20 +10,28 @@
 //                        ~/.factoria or %APPDATA%\factoria), owner-only permissions. One entry per project, keyed by
 //                        project_trust_key: {"mode": "version" | "folder", "when": <UTC time>, "hashes": {...}} and, for
 //                        a folder, "projectId" (factoria.json's id when it was trusted).
-//   version              accepted for exactly these contents, each by SHA-256: the `plugins` section of factoria.json
-//                        (canonical JSON), every native library the host would load (the files of the library's build
-//                        folder, linked folders followed, without the debug and link-time files no loader reads: .pdb,
-//                        .ilk, .lib, .exp, .obj, .o, .idb, .iobj, .ipdb, .map and *.dSYM), every tools/**/*.js the tool
-//                        loader loads and every tests/**/*.test.js the test runner runs (both listed with the engine's own
-//                        listing, fs::list_folder, so a name in another case counts), and the modules they import: the
-//                        closure of their static imports and of their dynamic import("literal") calls, also an absolute
-//                        path outside the project (marked outsideProject). When a gated file or a module it imports
-//                        names a module in a way a scan cannot read (import(variable), a template string, eval or
-//                        Function), every *.js of the project counts as imported. Trusted only while every one of them
-//                        is as accepted: a new or changed file ends the trust. A file that is gone cannot run anything
-//                        and is only listed. JSON data imported with a glob ("../data/*.json") is not code: not hashed.
+//   version              accepted for these contents, each by SHA-256: the `plugins` section of factoria.json (canonical
+//                        JSON), every native library the host would load (the files of the library's build folder, linked
+//                        folders inside the project followed), every tools/**/*.js the tool loader loads and every
+//                        tests/**/*.test.js the test runner runs (both listed with the engine's own listing,
+//                        fs::list_folder, so a name in another case counts), and the modules they import: the closure of
+//                        their static imports and of their dynamic import("literal") calls, each resolved by the module
+//                        loader's own rule (fa/script/module_path.h: "./" from the importer, ".js" added, "?v=N" dropped),
+//                        whatever the file's extension (a module named "data/p.txt" runs as script too). Trusted only while
+//                        every one of them is as accepted: a new or changed file ends the trust. A file that is gone cannot
+//                        run anything and is only listed. NOT hashed: JSON modules and JSON data imported with a glob
+//                        ("../data/*.json"), which are data; the debug and link-time files of a plugin build that no loader
+//                        reads (.pdb, .ilk, .lib, .exp, .obj, .o, .idb, .iobj, .ipdb, .map and *.dSYM); and the data files
+//                        a script reads (a scan sees that a script calls eval or Function, never what text it gives them).
+//                        A version cannot be accepted at all (the status is `incomplete`, only `folder` is offered, and a
+//                        problem says why) when what runs cannot be told from the files: a gated file or a module it
+//                        imports names a module in a way a scan cannot read (import(variable), a template string, an escape
+//                        in the name, eval or Function); a tool, test or module is compiled bytecode (a `--release`
+//                        export's FAQJSBC file), whose imports a scan cannot read; a module resolves outside the project
+//                        folder; or a plugin build links to a folder outside the project.
 //   folder               "my own project": trusted whatever changes in it, while factoria.json's `id` is the one it had
-//                        when it was trusted (another project put in the same place asks again).
+//                        when it was trusted (another project put in the same place asks again). A project without an `id`
+//                        cannot be trusted by folder: the grant is refused with a hint to add one.
 //
 // A project with no plugins section, no tools and no tests has nothing to gate: project_trusted() is true for it, so a
 // plain project never asks anything.
@@ -32,17 +40,22 @@
 // project creators on this machine). No command, MCP tool or script API grants or forgets: `factoria call` runs commands
 // as the user with every capability, so a command would let any script grant itself the trust. `project.trust_status`
 // only reads. A program that has a shell of its own can still drive a terminal; the trust is the person's act in their own
-// terminal or in the editor. A machine owner can also name projects in the environment variable FACTORIA_TRUSTED_PROJECTS
-// (a list of ABSOLUTE project folders separated by ';' on Windows and ':' elsewhere): those are trusted as `folder`. That
-// is for CI machines, whose checkouts are fresh, and it is a setting of the machine's owner (the workflow file), never of
-// the project:
-//   - a relative entry is ignored (it would name the folder a client starts the server in: the project);
-//   - FACTORIA_TRUSTED_PROJECTS, FACTORIA_PROJECT_TRUST_FILE and FACTORIA_AI_CONFIG are ignored for a project whose own AI
-//     client files name them (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, .claude/settings.json,
-//     .claude/settings.local.json, .codex/config.toml, .gemini/settings.json): an AI client applies a server's `env`
-//     block from those files, so the project would set them itself;
-//   - a record file inside the project folder is never used for that project.
-// Each of these is a line in `problems`.
+// terminal or in the editor.
+//
+// What the trust protects against: a project's files running code by themselves, when a person or an AI only opens, builds
+// or tests it (plugins, tools, tests and the modules they import). It does not stop a program that has a shell: an AI agent
+// that may run commands can run anything the user can, trust or not.
+//
+// CI: the machine's owner names projects in the environment variable FACTORIA_TRUSTED_PROJECTS (a list of ABSOLUTE project
+// folders separated by ';' on Windows and ':' elsewhere; a relative entry is ignored with a problem): those are trusted as
+// `folder`. Only the plain `factoria` command line reads it (its main calls set_trusted_projects_env_honoured(true)).
+// `factoria mcp`, `factoria dap` and the editor never do, since the AI client or code editor that starts them may take that
+// environment from the project's own files (an `env` block of .mcp.json, a launch configuration): they call
+// drop_trusted_projects_env(), which also removes it from their environment, so no process they start (a player, a
+// `factoria` child, an AI agent and its MCP servers) inherits it. Every other program ignores it too (off by default).
+// FACTORIA_PROJECT_TRUST_FILE is read everywhere, since it only says where the record is and the record still needs a
+// person's grant; a record file that is inside the project folder once links and junctions are resolved, or whose path
+// cannot be resolved, is not used for that project. Each of these is a line in `problems`.
 //
 // The decision is by hashes only. `declaredCapabilities` is a static, non-evaluating scan of the script source, for the
 // person reading the dialog; it never decides anything.
@@ -138,18 +151,30 @@ std::string project_trust_key(const std::filesystem::path& projectDir);
 std::string project_canonical_folder(const std::filesystem::path& projectDir);
 
 // The whole picture. `platform` is the platform whose plugin libraries count ("" = this computer, runtime_platform()).
-// Reads the record without writing it. It hashes every gated file (a file whose size and time did not change since this
-// process hashed it, more than two seconds ago, is not read again): call it when a project opens and when a person asks.
+// Reads the record without writing it. It reads and hashes every gated file each time (no cache): call it when a project
+// opens and when a person asks, off the UI thread for a big project.
 ProjectTrustStatus project_trust_status(const std::filesystem::path& projectDir, const std::string& platform = {});
 
-// Only the answer, as cheaply as it can be had: no gated item (true), FACTORIA_TRUSTED_PROJECTS or `folder` mode with the
-// same project id (true, nothing is hashed), else true only while every hash is as accepted (stops at the first one that
-// is not; files are hashed again only when their size or time changed). A damaged record or a folder that cannot be read
-// answer false.
+// Only the answer, as cheaply as it can be had: no gated item (true), FACTORIA_TRUSTED_PROJECTS (where honoured) or
+// `folder` mode with the same project id (true, nothing is hashed), else true only while every hash is as accepted (stops
+// at the first one that is not). A file is not read again while its size, modification time, change time and file id (inode
+// and device; the file index on Windows) are those this process saw when it hashed it, and both times were more than two
+// seconds old then: an overwrite that keeps the size and the modification time (an archive extract, cp -p) still moves the
+// change time. A damaged record or a folder that cannot be read answer false.
 bool project_trusted(const std::filesystem::path& projectDir, const std::string& platform = {});
 
-// Records the acceptance of the project as it is now (`Version`: the hashes of this moment; `Folder`: whatever changes,
-// with factoria.json's id). Under the repo's lock for the read-modify-write; a lock that cannot be taken, or a record that
+// Whether this process reads FACTORIA_TRUSTED_PROJECTS (default false). Only the `factoria` command line's main sets it.
+void set_trusted_projects_env_honoured(bool honoured);
+bool trusted_projects_env_honoured();
+// Turns that off and removes FACTORIA_TRUSTED_PROJECTS from this process's environment, so nothing it starts inherits it.
+// `factoria mcp`, `factoria dap` and the editor call it first, before they start any thread.
+void drop_trusted_projects_env();
+// Tests: how old a file's times must be before project_trusted keeps its hash (seconds; < 0 = the default 2 s).
+void set_project_trust_cache_settle_for_test(double seconds);
+
+// Records the acceptance of the project as it is now (`Version`: the hashes of this moment, read again without a cache, and
+// refused while the status is `incomplete`; `Folder`: whatever changes, with factoria.json's id, refused when it has none).
+// Under the repo's lock for the read-modify-write; a lock that cannot be taken, or a record that
 // cannot be written, is an Error and changes nothing. A damaged record is kept as project-trust.json.bad and replaced.
 // NEVER register these as commands (see above). `reviewed` (Version only): the status the person looked at; when what is
 // on disk now differs from it (a file changed between the dialog and the click) nothing is trusted and the Error says so,
@@ -165,8 +190,9 @@ Result<void> forget_project_trust(const std::filesystem::path& projectDir);
 // asks the first time it is opened).
 void trust_created_project(const std::filesystem::path& projectDir);
 // The project.create command (a template or an example) calls this instead: it grants only when the caller is the user
-// (command_caller() is User) or may write anywhere, and never when the new folder is inside a project that is not trusted
-// (an AI working in a downloaded project must not make itself a trusted folder there). True when it granted.
+// (command_caller() is User), and never when the new folder is inside a project that is not trusted (an AI working in a
+// downloaded project must not make itself a trusted folder there). A creation with `force` (into a folder that may hold
+// someone else's files) never calls it. True when it granted.
 bool trust_project_created_by_command(const std::filesystem::path& projectDir);
 
 // Where the record is: set_project_trust_file_for_test(path) points it at `path` (tests; "" goes back to the default),
@@ -187,8 +213,8 @@ DeclaredCapabilities scan_declared_capabilities(const std::string& source, bool 
 
 // The modules a source names: the specifiers of its static imports and re-exports (`import x from "a"`, `import "a"`,
 // `export * from "a"`) and of import("literal") calls, as written, in source order, each once. `opaque` when it names a
-// module in a way that cannot be read without running it: import() of anything but a plain string, eval(...) or
-// Function(...). Never evaluates the source.
+// module in a way that cannot be read without running it: import() of anything but a plain string, a specifier with an
+// escape or a line break in it ("\x2e/a.js"), eval(...) or Function(...). Never evaluates the source.
 struct ImportScan {
     std::vector<std::string> specifiers;
     bool opaque = false;

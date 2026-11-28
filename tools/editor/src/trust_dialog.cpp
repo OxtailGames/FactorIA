@@ -2,6 +2,7 @@
 // (fa/tooling/project_trust.h, docs/EDITOR.md "Project trust"). Only a person at the editor can grant: the buttons call
 // grant_project_trust, which no command does.
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 
 #include "editor_internal.h"
@@ -26,10 +27,78 @@ std::string imported_by_text(const TrustItem& it) {
 }  // namespace
 
 void Editor::trust_check_after_boot() {
-    trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
+    trust_ = ProjectTrustStatus{};  // nothing is known of the new project until its check is done
     trustError_.clear();
-    trustAsked_ = !trust_.trusted && trust_.needsDecision;
-    trustShown_ = trustAsked_;
+    trustShown_ = trustAsked_ = false;
+    trust_check_start(TrustCheck::Boot);
+}
+
+void Editor::trust_check_start(TrustCheck why) {
+    if (projectDir_.empty()) return;
+    if (trustThread_.joinable()) {
+        // One runs: this one starts when it ends (the menu's wins over the boot's, which wins over a refresh).
+        if (!trustNext_ || int(why) < int(*trustNext_)) trustNext_ = why;
+        return;
+    }
+    trustChecking_ = true;
+    trustWhy_ = why;
+    trustDone_ = false;
+    const std::string dir = projectDir_;
+    trustThread_ = std::thread([this, dir] {
+        ProjectTrustStatus st;
+        try {
+            st = project_trust_status(fs::path_from_utf8(dir));
+        } catch (const std::exception& e) {  // never out of the thread: an untrusted, incomplete status says why
+            st = ProjectTrustStatus{};
+            st.incomplete = true;
+            st.problems.push_back(std::string("The trust check failed: ") + e.what());
+        }
+        {
+            std::lock_guard<std::mutex> lock(trustMu_);
+            trustResult_ = std::move(st);
+        }
+        trustDone_ = true;
+    });
+}
+
+void Editor::trust_check_poll() {
+    if (!trustThread_.joinable() || !trustDone_.load()) return;
+    trustThread_.join();  // done: no wait
+    std::optional<ProjectTrustStatus> r;
+    {
+        std::lock_guard<std::mutex> lock(trustMu_);
+        r = std::move(trustResult_);
+        trustResult_.reset();
+    }
+    trustChecking_ = false;
+    if (r) {
+        trust_ = std::move(*r);
+        if (trustWhy_ == TrustCheck::Boot) {
+            trustError_.clear();
+            trustAsked_ = !trust_.trusted && trust_.needsDecision;
+            trustShown_ = trustAsked_;
+        } else if (trustWhy_ == TrustCheck::Menu) {
+            trustError_.clear();
+            trustAsked_ = false;
+            trustShown_ = true;
+        }
+    }
+    if (trustNext_) {
+        const TrustCheck next = *trustNext_;
+        trustNext_.reset();
+        trust_check_start(next);
+    }
+}
+
+void Editor::trust_check_join() {
+    if (trustThread_.joinable()) trustThread_.join();
+    {
+        std::lock_guard<std::mutex> lock(trustMu_);
+        trustResult_.reset();
+    }
+    trustNext_.reset();
+    trustChecking_ = false;
+    trustDone_ = false;
 }
 
 void Editor::trust_grant(TrustMode mode) {
@@ -47,7 +116,7 @@ void Editor::trust_grant(TrustMode mode) {
     // is what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
     // unsaved work only says so.
     if (has_unsaved_work()) {
-        trust_ = project_trust_status(dir);
+        trust_check_start(TrustCheck::Quiet);
         notify("Trusted. Save your work and reopen the project (File > Recent Projects) to load what it runs.", 1);
     } else {
         notify(mode == TrustMode::Folder ? "This folder is trusted. Reopening the project..."
@@ -57,6 +126,22 @@ void Editor::trust_grant(TrustMode mode) {
 }
 
 void Editor::draw_trust_window() {
+    trust_check_poll();
+    if (trustChecking_ && trustWhy_ != TrustCheck::Quiet) {
+        // A small note at the bottom of the window while the check reads the project's code; the modal comes after.
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 40.0f), ImGuiCond_Always,
+                                ImVec2(0.5f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.9f);
+        if (ImGui::Begin("##trustchecking", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
+            ImGui::TextUnformatted("Checking the project's code...");
+            at_track("trust:checking");
+        }
+        ImGui::End();
+    }
     if (!trustShown_) return;
     const std::string title =
         trustAsked_ ? "This project wants to run code on your computer###projecttrust" : "Project trust###projecttrust";
@@ -96,6 +181,13 @@ void Editor::draw_trust_window() {
     const float listH = std::clamp(vp->Size.y - 330.0f, 90.0f, 280.0f);
     if (ImGui::BeginChild("##trustitems", ImVec2(0, listH), ImGuiChildFlags_Borders)) {
         ImGui::PushTextWrapPos(wrap - 20.0f);
+        if (trust_.incomplete && !trust_.trusted) {
+            ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1),
+                               "Only a folder trust is possible: what this project runs cannot all be listed and "
+                               "hashed.");
+            for (const std::string& p : trust_.problems) ImGui::BulletText("%s", p.c_str());
+            ImGui::Separator();
+        }
         if (!trust_.changes.empty() && trust_.recorded) {
             ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "Changed since you trusted it:");
             for (const std::string& c : trust_.changes) ImGui::BulletText("%s", c.c_str());
@@ -136,18 +228,26 @@ void Editor::draw_trust_window() {
     }
     if (!trust_.trusted) {
         ImGui::PushTextWrapPos(wrap);
-        ImGui::TextDisabled(
-            "Trust this version: only these files; a new or changed one asks again.\n"
-            "Trust this folder: whatever changes in it, for your own project. Not now: opens it with its native "
-            "plugins not loaded and its tools and tests that ask for more than read and state skipped.");
+        if (trust_.incomplete)
+            ImGui::TextDisabled(
+                "Trust this folder: whatever changes in it, for your own project (a version cannot be trusted: "
+                "what it runs cannot all be listed, see above). Not now: opens it with its native plugins not loaded "
+                "and its tools and tests that ask for more than read and state skipped.");
+        else
+            ImGui::TextDisabled(
+                "Trust this version: only these files; a new or changed one asks again.\n"
+                "Trust this folder: whatever changes in it, for your own project. Not now: opens it with its native "
+                "plugins not loaded and its tools and tests that ask for more than read and state skipped.");
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
 
     if (!trust_.trusted && gated) {
-        if (ImGui::Button("Trust this version")) trust_grant(TrustMode::Version);
-        at_track("trust:version");
-        ImGui::SameLine();
+        if (!trust_.incomplete) {  // what cannot all be hashed can be trusted by folder only
+            if (ImGui::Button("Trust this version")) trust_grant(TrustMode::Version);
+            at_track("trust:version");
+            ImGui::SameLine();
+        }
         if (ImGui::Button("Trust this folder (my own project)")) trust_grant(TrustMode::Folder);
         at_track("trust:folder");
         ImGui::SameLine();
@@ -164,7 +264,7 @@ void Editor::draw_trust_window() {
                     trustError_ = r.error().to_string();
                 } else {
                     trustError_.clear();
-                    trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
+                    trust_check_start(TrustCheck::Quiet);  // the window shows the new status when it is read
                     notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
                 }
             }

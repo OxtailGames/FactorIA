@@ -1,6 +1,7 @@
 // Autotest section T4: project trust (trust_dialog.cpp, fa/tooling/project_trust.h).
 // Editor::at_section_T4(AtScript&) adds its steps to the script, called by at_build_tools_script in the order of the full run
 // (autotest_sections.h). The trust record of the autotest is a file of its own (editor_app.cpp sets it at start).
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -40,11 +41,26 @@ void Editor::at_section_T4(AtScript& at) {
             atWaitUntil_ = [this, w] {
                 std::error_code ec;
                 return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0 &&
-                       stdfs::equivalent(projectDir_, w->project, ec);
+                       stdfs::equivalent(projectDir_, w->project, ec) && !trust_check_pending();
             };
-            atWaitWhat_ = "the trust section's project to open";
+            atWaitWhat_ = "the trust section's project to open and its trust check to end";
         });
     };
+    auto wait_check = [this, &step] {
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return !trust_check_pending(); };
+            atWaitWhat_ = "the project's trust check to end";
+        });
+    };
+
+    // The editor reads no FACTORIA_TRUSTED_PROJECTS (an AI client may set it for the servers it starts), and what it starts
+    // does not inherit it.
+    step(1, [this] {
+        const char* env = std::getenv("FACTORIA_TRUSTED_PROJECTS");
+        at_check(env == nullptr || *env == '\0', "the editor removed FACTORIA_TRUSTED_PROJECTS from its environment");
+        at_check(!trusted_projects_env_honoured(), "...and never reads it");
+    });
 
     step(2, [this, w] {
         std::error_code ec;
@@ -119,13 +135,27 @@ void Editor::at_section_T4(AtScript& at) {
         write_file(w->project + "/tools/spawn.js",
                    "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
-        // File > Project Trust...
-        trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
-        trustAsked_ = false;
-        trustError_.clear();
-        trustShown_ = true;
+        // FACTORIA_TRUSTED_PROJECTS set in the editor's own process (as an AI client would for a server): ignored
+#ifdef _WIN32
+        _putenv_s("FACTORIA_TRUSTED_PROJECTS", w->project.c_str());
+#else
+        setenv("FACTORIA_TRUSTED_PROJECTS", w->project.c_str(), 1);
+#endif
+        write_file(w->project + "/tools/spawn.js", "export default { name: 'game.spawn', capabilities: ['read'] };\n");
+        const ProjectTrustStatus viaEnv = project_trust_status(fs::path_from_utf8(w->project));
+        at_check(!viaEnv.trusted && viaEnv.source != "environment",
+                 "...FACTORIA_TRUSTED_PROJECTS set in the editor trusts nothing");
+        drop_trusted_projects_env();
+        write_file(w->project + "/tools/spawn.js",
+                   "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
+                   "  run() { return {}; }\n};\n");
+        // File > Project Trust...: the window opens when its check is done
+        trust_check_start(TrustCheck::Menu);
+        at_check(trust_check_pending(), "...File > Project Trust... starts a check");
     });
+    wait_check();
     step(3, [this] {
+        at_check(trustShown_ && !trustAsked_, "...and opens the window when it is done");
         at_check(at_visible("trust:forget") && at_visible("trust:close"),
                  "File > Project Trust... of a trusted project offers Stop trusting and Close");
     });

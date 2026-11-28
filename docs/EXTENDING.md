@@ -477,15 +477,24 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
 
 - **version**: accepted for exactly these contents: the `plugins` section of `factoria.json` (canonical JSON), every native
   library the host would load for the platform (the library's build folder, so the DLLs beside it count, linked folders
-  followed; debug files such as `.pdb` and `.dSYM` left out), every `tools/**/*.js` and every `tests/**/*.test.js` (the
-  `.js` in any case, as the loaders list them; a test file outside `tests/` never runs), and every module they import, by
-  their own imports in turn (an `import` of an absolute path outside the project is listed as outside it). When a script
-  names a module in a way a scan cannot read (`import(name)`, `eval`, `Function`), every `*.js` of the project counts,
-  imported by `(every script)`. Each by SHA-256. A new or changed one ends the trust; a file that is gone can run nothing
-  and is only listed. A project whose files cannot all be read (too many, a file that fails to open) is `incomplete` and
-  can only be trusted as a folder.
+  inside the project followed), every `tools/**/*.js` and every `tests/**/*.test.js` (the `.js` in any case, as the
+  loaders list them; a test file outside `tests/` never runs), and every module they import, by their own imports in turn,
+  each resolved by the module loader's own rule (`./` from the importer, `.js` added, `?v=N` dropped; a module named
+  `data/p.txt` runs as script, so it is hashed too). When a script names a module in a way a scan cannot read, every
+  `*.js` of the project is listed, imported by `(every script)`. Each by SHA-256. A new or changed one ends the trust; a
+  file that is gone can run nothing and is only listed. Not hashed: JSON modules and JSON data imported with a glob
+  (`../data/*.json`), which are data; the debug and link-time files of a plugin build that no loader reads (`.pdb`,
+  `.ilk`, `.lib`, `.exp`, `.obj`, `.o`, `.idb`, `.iobj`, `.ipdb`, `.map`, `*.dSYM`); and the data files a script reads.
 - **folder**: "my own project": trusted whatever changes in it, as long as `factoria.json` keeps the `id` it had when it
-  was trusted (another id is another project: it asks again).
+  was trusted (another id is another project: it asks again). A project without an `id` cannot be trusted as a folder:
+  the grant is refused with a hint to add one.
+
+A version cannot be accepted at all when what would run cannot be told from the files: the status is `incomplete`, only
+the folder is offered, and `problems` says why. That is the case when a tool, test or module they import names a module
+in a way a scan cannot read (`import(name)`, a template string, an escape such as `\x2e` in the name, `eval`,
+`Function`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
+project folder (an absolute import, a linked folder), when a plugin's build folder links to a folder outside the project,
+and when the project's files cannot all be read (too many, a file that fails to open).
 
 A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
 
@@ -510,10 +519,13 @@ declared capabilities, `importedBy` for modules and status (`unchanged`, `new`, 
 
 A CI machine, whose checkouts are fresh, lists its absolute project folders in the environment variable
 `FACTORIA_TRUSTED_PROJECTS` (`;` on Windows, `:` elsewhere), trusted as folders: the owner's setting, never the project's.
-`FACTORIA_PROJECT_TRUST_FILE` moves the record to another absolute file (the test runs give each test process its own, so
-they never touch the user's). A project cannot set either for itself: a relative value is ignored, both are ignored for a
-project whose AI client files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.claude/settings*.json`,
-`.codex/config.toml`, `.gemini/settings.json`) name them, as is `FACTORIA_AI_CONFIG` for the record's folder, and a record
-inside the project folder is not used; `problems` says which was ignored, and then the project is not trusted and a grant
-is refused until it is fixed. The files a new project gets never name them. In C++ (`fa/tooling/project_trust.h`):
+Only the `factoria` command line reads it (`factoria test`, `factoria call`, `factoria export`...). `factoria mcp`,
+`factoria dap` and the editor never do, since the AI client or code editor that starts them may take its environment from
+the project's own files (an `env` block of `.mcp.json`, a launch configuration); they also remove it from their
+environment, so nothing they start inherits it. A relative entry is ignored. `FACTORIA_PROJECT_TRUST_FILE` moves the
+record to another absolute file (the test runs give each test process its own, so they never touch the user's); every
+program reads it, since the record still needs a person's grant, but a record inside the project folder (once links and
+junctions are resolved), one whose path cannot be resolved and a relative path are not used. `problems` says which was
+ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. Neither variable is a wall
+against an AI agent that may run shell commands: it can run anything you can, trust or not. In C++ (`fa/tooling/project_trust.h`):
 `project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.

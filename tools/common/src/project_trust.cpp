@@ -2,6 +2,7 @@
 #include "fa/tooling/project_trust.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <thread>
 #include <unordered_map>
 
 #include "fa/core/capability.h"
@@ -24,8 +26,11 @@
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
+#include "fa/script/bytecode.h"
+#include "fa/script/module_path.h"
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/user_config.h"
+#include "file_stamp.h"
 #include "js_scan.h"
 #include "util.h"
 
@@ -44,7 +49,6 @@ constexpr std::size_t kMaxPluginEntries =
 constexpr std::size_t kMaxImportEdges = 400000;  // import edges followed from every gated file together
 constexpr std::uintmax_t kMaxScanBytes =
     1u << 20;  // a script over 1 MiB is generated code: its capabilities read as unknown
-constexpr std::uintmax_t kMaxClientFileBytes = 1u << 20;
 constexpr const char* kRecordFile = "project-trust.json";
 constexpr const char* kLockFile = "project-trust.lock";
 constexpr const char* kEnvTrusted = "FACTORIA_TRUSTED_PROJECTS";
@@ -52,18 +56,21 @@ constexpr const char* kEnvFile = "FACTORIA_PROJECT_TRUST_FILE";
 constexpr const char* kEnvAiConfig = "FACTORIA_AI_CONFIG";
 constexpr const char* kEveryScript = "(every script)";
 constexpr double kLockWaitSeconds = 5.0;  // a loaded CI machine with many test processes: generous, still bounded
+constexpr std::int64_t kSettleNs = 2'000'000'000;  // a file's times this old: a write inside their granularity is over
 
-// The per-project files from which an AI client applies a server's `env` block.
-constexpr const char* kClientFiles[] = {".mcp.json",
-                                        ".cursor/mcp.json",
-                                        ".vscode/mcp.json",
-                                        ".claude/settings.json",
-                                        ".claude/settings.local.json",
-                                        ".codex/config.toml",
-                                        ".gemini/settings.json"};
+std::mutex g_mutex;                        // guards g_testFile and the facts cache
+std::string g_testFile;                    // set_project_trust_file_for_test
+std::atomic<bool> g_envHonoured{false};    // set_trusted_projects_env_honoured: off unless the CLI's main says so
+std::atomic<std::int64_t> g_settleNs{-1};  // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+thread_local bool t_useCache = false;      // project_trusted only: the status and a grant always read every file
 
-std::mutex g_mutex;      // guards g_testFile and g_facts
-std::string g_testFile;  // set_project_trust_file_for_test
+struct CacheScope {
+    bool was;
+    explicit CacheScope(bool on) : was(t_useCache) { t_useCache = on; }
+    ~CacheScope() { t_useCache = was; }
+    CacheScope(const CacheScope&) = delete;
+    CacheScope& operator=(const CacheScope&) = delete;
+};
 
 std::string test_file() {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -102,7 +109,9 @@ std::string canonical_folder(const stdfs::path& dir) {
 std::string to_key(const stdfs::path& dir) {
     std::string key = canonical_folder(dir);
 #if defined(_WIN32) || defined(__APPLE__)
-    // These file systems compare names without regard to case: C:/Games/Pong and c:/games/pong are one project.
+    // These file systems compare names without regard to case: C:/Games/Pong and c:/games/pong are one project. A
+    // case-sensitive APFS volume is folded too (two projects there whose folders differ only in case share an entry): rare,
+    // and asking the volume for every key costs more than it saves.
     key = lower_ascii(std::move(key));
 #endif
     return key;
@@ -125,17 +134,17 @@ std::string project_id(const stdfs::path& dir) {
     return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
-// --- the facts of a file, cached per (path, size, time) -----------------------------------------------------------
+// --- the facts of a file, cached per stamp (size, both times, identity) -------------------------------------------
 
 struct Facts {
     std::string sha256;
-    bool scanned = false;  // `imports` was filled
+    bool scanned = false;   // `imports` and `bytecode` were filled
+    bool bytecode = false;  // compiled script (FAQJSBC): what it imports cannot be read
     ImportScan imports;
 };
 
 struct CachedFacts {
-    std::uintmax_t size = 0;
-    stdfs::file_time_type time;
+    tooling_detail::FileStamp stamp;
     Facts facts;
 };
 
@@ -144,24 +153,25 @@ std::unordered_map<std::string, CachedFacts>& facts_cache() {
     return cache;
 }
 
-// The SHA-256 of `p` and, when `wantImports`, the modules it names. A file whose size and time are those this process saw
-// when it hashed it, and that had not been written for two seconds then, is not read again (a write inside the time
-// granularity of the file system cannot hide behind the cache). false and `problem` when it cannot be read.
+// The SHA-256 of `p` and, when `wantImports`, the modules it names. Only project_trusted (t_useCache) uses the cache: a file
+// whose stamp is the one this process saw when it hashed it, when both its times were more than two seconds old, is not
+// read again. The change time is in the stamp because a tool can set the modification time back (an archive extract,
+// cp -p, rsync -t) but not the change time; the identity because a file replaced by another can have both times. false
+// and `problem` when it cannot be read.
 bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string& problem) {
-    std::error_code ec;
-    const std::uintmax_t size = stdfs::file_size(p, ec);
-    stdfs::file_time_type time{};
-    if (!ec) time = stdfs::last_write_time(p, ec);
-    if (ec) {
-        problem = "Cannot read " + fs::path_to_utf8(p) + ": " + ec.message();
+    tooling_detail::FileStamp stamp;
+    std::string why;
+    if (!tooling_detail::file_stamp(p, stamp, why)) {
+        problem = "Cannot read " + fs::path_to_utf8(p) + ": " + why;
         return false;
     }
+    const std::uintmax_t size = stamp.size;
     const std::string key = fs::path_to_utf8(p);
-    {
+    if (t_useCache) {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto& cache = facts_cache();
-        if (auto it = cache.find(key); it != cache.end() && it->second.size == size && it->second.time == time &&
-                                       (!wantImports || it->second.facts.scanned)) {
+        if (auto it = cache.find(key);
+            it != cache.end() && it->second.stamp == stamp && (!wantImports || it->second.facts.scanned)) {
             out = it->second.facts;
             return true;
         }
@@ -174,7 +184,8 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
             return false;
         }
         f.sha256 = sha256_hex(*text);
-        f.imports = scan_imports(*text);
+        f.bytecode = is_script_bytecode(*text);
+        if (!f.bytecode) f.imports = scan_imports(*text);
         f.scanned = true;
     } else {
         auto h = sha256_file_hex(p);
@@ -188,15 +199,17 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
             f.scanned = true;
         }
     }
-    std::error_code e2;
-    const auto sizeAfter = stdfs::file_size(p, e2);
-    const auto timeAfter = e2 ? time : stdfs::last_write_time(p, e2);
-    if (!e2 && sizeAfter == size && timeAfter == time &&
-        stdfs::file_time_type::clock::now() - time > std::chrono::seconds(2)) {
+    // Kept only when nothing wrote the file while it was read and both its times are old enough that a later write cannot
+    // share them (the granularity of a file time is up to 2 s on FAT, 1/64 s on NTFS).
+    tooling_detail::FileStamp after;
+    const std::int64_t settle = g_settleNs.load() < 0 ? kSettleNs : g_settleNs.load();
+    const std::int64_t now = tooling_detail::file_stamp_now_ns();
+    if (tooling_detail::file_stamp(p, after, why) && after == stamp && now - stamp.modifiedNs > settle &&
+        now - stamp.changedNs > settle) {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto& cache = facts_cache();
         if (cache.size() > 200000) cache.clear();  // bounded: a process that walks many projects starts again
-        cache[key] = CachedFacts{size, time, f};
+        cache[key] = CachedFacts{stamp, f};
     }
     out = std::move(f);
     return true;
@@ -222,6 +235,14 @@ Record read_record(const std::string& file) {
     const stdfs::path p = fs::path_from_utf8(file);
     if (file.empty() || !stdfs::exists(p, ec)) return r;
     auto text = tooling_detail::read_file(p);
+#ifdef _WIN32
+    // Another process replacing the record (write_private renames a new file over it) holds it for a moment: a sharing
+    // violation then, not a record that cannot be read. Try again for up to about half a second.
+    for (int attempt = 0; !text && attempt < 25 && stdfs::exists(p, ec); ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        text = tooling_detail::read_file(p);
+    }
+#endif
     if (!text) {
         r.problem = file +
                     " cannot be read, so every project counts as not trusted until it can. Check that your account "
@@ -272,49 +293,35 @@ Result<void> write_record(const std::string& file, const Json& projects) {
     return fs::write_private(file, dump_json(root));
 }
 
-// --- what a project's own files say about the environment ---------------------------------------------------------
+// --- where the record is, and the environment ----------------------------------------------------------------------
 
-// The project's AI client files, read once when an environment variable needs them.
-struct ClientFiles {
-    const stdfs::path& dir;
-    bool loaded = false;
-    std::vector<std::pair<std::string, std::string>> files;  // relative name, text ("" + `huge`: too big to read)
-    std::vector<std::string> huge;
+// The key of `file` with every link and junction of the part that exists resolved; nullopt when that cannot be done.
+std::optional<std::string> resolved_key(const stdfs::path& file) {
+    std::error_code ec;
+    const stdfs::path abs = stdfs::absolute(file, ec);
+    if (ec) return std::nullopt;
+    const stdfs::path canon = stdfs::weakly_canonical(abs, ec);
+    if (ec) return std::nullopt;
+    return to_key(canon);
+}
 
-    explicit ClientFiles(const stdfs::path& d) : dir(d) {}
-
-    // The first client file that names `var` (or is too big to tell), "" when none does.
-    std::string naming(const char* var) {
-        if (!loaded) {
-            loaded = true;
-            for (const char* rel : kClientFiles) {
-                const stdfs::path p = dir / fs::path_from_utf8(rel);
-                std::error_code ec;
-                if (!stdfs::is_regular_file(p, ec)) continue;
-                const auto size = stdfs::file_size(p, ec);
-                if (ec || size > kMaxClientFileBytes) {
-                    huge.emplace_back(rel);
-                    continue;
-                }
-                auto text = tooling_detail::read_file(p);
-                if (!text) {
-                    huge.emplace_back(rel);  // cannot be read: it may name anything
-                    continue;
-                }
-                files.emplace_back(rel, std::move(*text));
-            }
-        }
-        for (const auto& [rel, text] : files)
-            if (text.find(var) != std::string::npos) return rel;
-        return huge.empty() ? std::string() : huge.front();
-    }
-};
-
-std::string ignored_by_client(const char* var, const std::string& file) {
-    return std::string(var) + " is ignored for this project: its own " + file +
-           " names it (or cannot be read), and an AI client applies the `env` of the servers in that file, so "
-           "the project would set it itself. Remove the name from " +
-           file + "; the variable is a setting of the machine's owner, never of a project.";
+// Whether the record `file` may serve the project `dirKey`: never one inside the project (it would hold its own trust),
+// and never one whose place cannot be resolved (a link that cannot be followed may lead inside). "" when it may, else why
+// not.
+std::string record_inside_problem(const std::string& dirKey, const stdfs::path& file, const std::string& shown,
+                                  const char* what) {
+    const std::optional<std::string> k = resolved_key(file);
+    if (!k)
+        return std::string(what) + " " + shown +
+               " cannot be resolved to a real folder (a link that cannot be followed), so it is not used for this "
+               "project: it might lead inside it, and a project cannot hold its own trust record. Point it at a "
+               "plain folder outside every project.";
+    if (*k == dirKey ||
+        (k->size() > dirKey.size() && k->compare(0, dirKey.size(), dirKey) == 0 && (*k)[dirKey.size()] == '/'))
+        return std::string(what) + " " + shown +
+               " is inside this project folder (links and junctions followed), so it is not used for this project: "
+               "a project cannot hold its own trust record. Point it at a folder outside the project.";
+    return {};
 }
 
 // Where the record of `dir` is. `usable` false: the record cannot be used for this project (a problem says why), so it
@@ -325,7 +332,7 @@ struct Place {
     std::string why;  // when not usable
 };
 
-Place record_place(const stdfs::path* dir, ClientFiles* client, std::vector<std::string>* problems) {
+Place record_place(const stdfs::path* dir, std::vector<std::string>* problems) {
     if (std::string t = test_file(); !t.empty()) return {t, true};
     auto refuse = [&](std::string file, std::string why) {
         if (problems) problems->push_back(why);
@@ -340,14 +347,9 @@ Place record_place(const stdfs::path* dir, ClientFiles* client, std::vector<std:
                        "', not an absolute path, so it is ignored and no project is trusted by a record until it "
                        "is fixed: a relative path would name a file in the folder a program starts in. Set it to "
                        "an absolute path, or unset it to use your user settings folder.");
-        if (dir && client) {
-            if (const std::string f = client->naming(kEnvFile); !f.empty())
-                return refuse(e, ignored_by_client(kEnvFile, f));
-            if (inside_key(dirKey, p))
-                return refuse(e,
-                              std::string(kEnvFile) + " points inside this project folder (" + e +
-                                  "), so it is ignored for this project: a project cannot hold its own trust record.");
-        }
+        if (dir)
+            if (std::string why = record_inside_problem(dirKey, p, "(" + e + ")", kEnvFile); !why.empty())
+                return refuse(e, std::move(why));
         return {e, true};
     }
     const stdfs::path configDir = fs::path_from_utf8(user_config_dir());
@@ -359,16 +361,10 @@ Place record_place(const stdfs::path* dir, ClientFiles* client, std::vector<std:
                           " is relative, or HOME is not set), so no project is trusted by a record: it would be a "
                           "file in the folder a program starts in. Set " +
                           kEnvAiConfig + " to an absolute path, or HOME.");
-    if (dir && client) {
-        if (!env_value(kEnvAiConfig).empty())
-            if (const std::string f = client->naming(kEnvAiConfig); !f.empty())
-                return refuse(file, ignored_by_client(kEnvAiConfig, f));
-        if (inside_key(dirKey, fs::path_from_utf8(file)))
-            return refuse(file,
-                          "The trust record " + file +
-                              " is inside this project folder, so it is not used for this project: a project cannot "
-                              "hold its own trust record.");
-    }
+    if (dir)
+        if (std::string why = record_inside_problem(dirKey, fs::path_from_utf8(file), file, "The trust record");
+            !why.empty())
+            return refuse(file, std::move(why));
     return {file, true};
 }
 
@@ -378,11 +374,15 @@ constexpr char kListSep = ';';
 constexpr char kListSep = ':';
 #endif
 
-bool trusted_by_environment(const std::string& key, ClientFiles& client, std::vector<std::string>& problems) {
+bool trusted_by_environment(const std::string& key, std::vector<std::string>& problems) {
     const std::string list = env_value(kEnvTrusted);
     if (list.empty()) return false;
-    if (const std::string f = client.naming(kEnvTrusted); !f.empty()) {
-        problems.push_back(ignored_by_client(kEnvTrusted, f));
+    if (!g_envHonoured.load()) {
+        problems.push_back(std::string(kEnvTrusted) +
+                           " is set but ignored by this program: only the factoria command line reads it (for CI). "
+                           "The MCP server, the debug adapter and the editor never do, since an AI client or a "
+                           "project's own settings can set the environment of the servers it starts. Trust the "
+                           "project in the editor (File > Project Trust...) or with `factoria trust`.");
         return false;
     }
     bool trusted = false;
@@ -407,6 +407,8 @@ bool trusted_by_environment(const std::string& key, ClientFiles& client, std::ve
 struct Pending {
     TrustItem item;
     stdfs::path file;     // what is hashed: a file, or for a plugin the folder of its build
+    std::string bound;    // a plugin's build: the key of the folder its links may not leave (the project, or the
+                          // plugin's own folder when that is outside the project)
     bool tree = false;    // `file` is a folder
     bool script = false;  // a tool or a test: its capabilities are scanned
 };
@@ -457,8 +459,16 @@ bool skipped_build_file(const std::string& name) {
 }
 
 // The digest of a folder: every regular file under it the loader may read, by relative name and SHA-256, linked folders
-// followed (each real folder once). false (and `problem`) when it cannot be read completely.
-bool hash_tree(const stdfs::path& dir, std::string& out, std::string& problem) {
+// inside `boundKey` followed (each real folder once). false (and `problem`) when it cannot be read completely, or when the
+// folder or a folder in it leads out of `boundKey` (a link or a junction): what is out there is not walked.
+bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string& out, std::string& problem) {
+    auto leaves = [&](const stdfs::path& p) {
+        problem = fs::path_to_utf8(p) + " is a link (or a junction) to a folder outside " + boundKey +
+                  ", so it is not walked and this plugin build cannot be listed and hashed: the project can be "
+                  "trusted by folder only. Copy what the plugin needs into its build folder instead of linking it.";
+        return false;
+    };
+    if (!boundKey.empty() && !inside_key(boundKey, dir)) return leaves(dir);
     std::vector<std::pair<std::string, stdfs::path>> files;
     std::set<std::string> seen{to_key(dir)};
     std::size_t entries = 0;
@@ -475,6 +485,7 @@ bool hash_tree(const stdfs::path& dir, std::string& out, std::string& problem) {
         std::error_code e2;
         const std::string rel = fs::path_to_utf8(it->path().lexically_relative(dir));
         if (it->is_directory(e2)) {
+            if (!boundKey.empty() && !inside_key(boundKey, it->path())) return leaves(it->path());
             // A *.dSYM bundle holds debug symbols only; a folder seen before (a link back up) is not walked again.
             if (ends_with(to_lower(fs::filename(rel)), ".dsym") || !seen.insert(to_key(it->path())).second)
                 it.disable_recursion_pending();
@@ -512,7 +523,7 @@ bool hash_pending(Pending& p, bool quick, std::vector<std::string>& problems) {
     if (p.tree) {
         if (!stdfs::is_directory(p.file, ec)) return true;  // not built for this computer: nothing to hash
         std::string problem;
-        if (!hash_tree(p.file, p.item.sha256, problem)) {
+        if (!hash_tree(p.file, p.bound, p.item.sha256, problem)) {
             problems.push_back(problem);
             return false;
         }
@@ -603,6 +614,8 @@ std::vector<Pending> collect(const stdfs::path& dir, const std::string& platform
                 p.item.path = *folder + "/" + library;
                 if (auto build = plugin_build(native, ps, platform); build && desktop)
                     p.file = fs::path_from_utf8(*build);
+                const stdfs::path root = fs::path_from_utf8(*folder);
+                p.bound = p.item.outsideProject ? to_key(root.is_absolute() ? root : dir / root) : to_key(dir);
             }
             out.push_back(std::move(p));
         }
@@ -626,38 +639,27 @@ std::vector<Pending> collect(const stdfs::path& dir, const std::string& platform
 
 // --- the modules the gated scripts import ---------------------------------------------------------------------------
 
-// The module `spec` names when `base` imports it, resolved as the script module does (ScriptSystem::normalize_module):
-// "./" and "../" from the importer's folder, anything else from the project root ("/x" too), an absolute path as it is,
-// ".js" added to a name without an extension when that file exists. "" for what is not code on disk: the built-in modules,
+// The module `spec` names when `base` imports it, resolved by the script module's own rules (resolve_module_path, the
+// function ScriptSystem::normalize_module calls): "./" and "../" from the importer's folder, anything else from the project
+// root ("/x" too), an absolute path as it is, ".js" added to a name without an extension when that file exists, "?v=N"
+// dropped. Any file that is not JSON runs as a script ("data/p.txt" too). "" for what is not code: the built-in modules,
 // a glob of JSON data, a JSON file, and a name the module refuses (it climbs out of the project).
-std::string resolve_import(const stdfs::path& dir, const std::string& base, std::string spec) {
-    if (spec == "factoria" || spec == "factoria:test") return {};
-    if (auto q = spec.find('?'); q != std::string::npos) spec.resize(q);  // module_file drops "?v=N"
-    std::string joined;
-    if (spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0) {
-        const std::string parent = fs::parent(base);
-        joined = parent.empty() ? spec : parent + "/" + spec;
-    } else {
-        joined = spec;
-        if (!joined.empty() && joined[0] == '/' && !fs::is_absolute(joined)) joined.erase(0, 1);
-    }
-    auto norm = fs::normalize_checked(joined);
-    if (!norm || norm->empty()) return {};
-    std::string path = *norm;
-    if (path.find('*') != std::string::npos) return {};  // a glob: JSON data only
-    auto disk = [&](const std::string& p) {
-        return fs::is_absolute(p) ? fs::path_from_utf8(p) : dir / fs::path_from_utf8(p);
-    };
-    std::error_code ec;
-    if (!stdfs::exists(disk(path), ec) && fs::extension(path).empty() && stdfs::exists(disk(path + ".js"), ec))
-        path += ".js";
-    if (fs::extension(path) == ".json") return {};  // data, not code
-    return path;
+std::string resolve_import(const stdfs::path& dir, const std::string& base, const std::string& spec) {
+    auto r = resolve_module_path(base, spec, [&](const std::string& p) {
+        std::error_code ec;
+        return stdfs::exists(fs::is_absolute(p) ? fs::path_from_utf8(p) : dir / fs::path_from_utf8(p), ec);
+    });
+    if (!r || r->empty() || *r == "factoria" || *r == "factoria:test") return {};
+    const std::string file = module_file_of(*r);
+    if (file.find('*') != std::string::npos || fs::extension(file) == ".json") return {};  // JSON data
+    return file;
 }
 
 struct ModuleGraph {
     std::map<std::string, std::set<std::string>> importedBy;  // module path -> roots
     std::map<std::string, bool> outside;                      // module path -> outside the project
+    std::vector<std::string> opaqueFiles;                     // they import a module by a name a scan cannot read
+    std::vector<std::string> bytecode;                        // compiled scripts: nothing to scan
     bool opaque = false;
 };
 
@@ -671,7 +673,11 @@ ModuleGraph import_closure(const stdfs::path& dir, const std::vector<Pending>& r
     std::size_t work = 0;
     auto name_of = [&](const std::string& path, bool& outside) {
         outside = false;
-        if (!fs::is_absolute(path)) return path;
+        if (!fs::is_absolute(path)) {
+            // A project-relative name that a link or a junction takes out of the project is outside too.
+            outside = !inside_key(folderKey, dir / fs::path_from_utf8(path));
+            return path;
+        }
         const std::string key = to_key(fs::path_from_utf8(path));
         if (key.size() > folderKey.size() && key.compare(0, folderKey.size(), folderKey) == 0 &&
             key[folderKey.size()] == '/')
@@ -693,7 +699,11 @@ ModuleGraph import_closure(const stdfs::path& dir, const std::vector<Pending>& r
             blocked = true;
             return out;
         }
-        if (f.imports.opaque) g.opaque = true;
+        if (f.bytecode) g.bytecode.push_back(path);
+        if (f.imports.opaque) {
+            g.opaque = true;
+            g.opaqueFiles.push_back(path);
+        }
         for (const std::string& spec : f.imports.specifiers) {
             const std::string target = resolve_import(dir, path, spec);
             if (target.empty()) continue;
@@ -741,6 +751,37 @@ void add_modules(const stdfs::path& dir, std::vector<Pending>& pending, std::vec
         }
     if (roots.empty()) return;
     ModuleGraph g = import_closure(dir, roots, problems, blocked);
+    // What a hash cannot vouch for makes the status incomplete: such a project can be trusted by folder only.
+    auto names = [](const std::vector<std::string>& v) {
+        std::string s;
+        for (std::size_t i = 0; i < v.size() && i < 3; ++i) s += (i ? ", " : "") + v[i];
+        if (v.size() > 3) s += " and " + std::to_string(v.size() - 3) + " more";
+        return s;
+    };
+    if (g.opaque) {
+        blocked = true;
+        problems.push_back(
+            names(g.opaqueFiles) +
+            " imports a module by a name only running it would tell (an import(...) of a variable or a template, an "
+            "escape in a specifier, eval or Function), so what it runs cannot be listed and hashed: this project can "
+            "be trusted by folder only. Write each import as a plain string to trust it by version.");
+    }
+    if (!g.bytecode.empty()) {
+        blocked = true;
+        problems.push_back(names(g.bytecode) +
+                           " is compiled script bytecode, whose imports cannot be read, so this project can be "
+                           "trusted by folder only. Ship the source to trust it by version.");
+    }
+    std::vector<std::string> outsideModules;
+    for (const auto& [path, out] : g.outside)
+        if (out && g.importedBy.count(path)) outsideModules.push_back(path);
+    if (!outsideModules.empty()) {
+        blocked = true;
+        problems.push_back(names(outsideModules) +
+                           " is a module outside the project folder (an absolute import, or a link that leads out), "
+                           "a file the project does not hold, so this project can be trusted by folder only. Keep "
+                           "the modules inside the project to trust it by version.");
+    }
     if (g.opaque) {
         // A gated file (or a module it imports) names a module in a way a scan cannot read: any script of the project may run.
         bool over = false;
@@ -761,8 +802,7 @@ void add_modules(const stdfs::path& dir, std::vector<Pending>& pending, std::vec
         p.item.path = path;
         p.item.outsideProject = g.outside.count(path) && g.outside[path];
         p.item.importedBy.assign(by.begin(), by.end());
-        p.file =
-            p.item.outsideProject || fs::is_absolute(path) ? fs::path_from_utf8(path) : dir / fs::path_from_utf8(path);
+        p.file = fs::is_absolute(path) ? fs::path_from_utf8(path) : dir / fs::path_from_utf8(path);
         pending.push_back(std::move(p));
     }
 }
@@ -774,7 +814,8 @@ std::string how_to_trust(const stdfs::path& dir, const std::string& key) {
            "\"Trust this version\". On a CI machine, whose checkouts are fresh, the owner of the machine names the "
            "absolute folder in the environment variable " +
            std::string(kEnvTrusted) + " in the workflow file (a list separated by '" + std::string(1, kListSep) +
-           "'), for example " + std::string(kEnvTrusted) + "=" + key + ".";
+           "'), for example " + std::string(kEnvTrusted) + "=" + key +
+           "; only the factoria command line reads it, never the MCP server or the editor.";
 }
 
 std::string item_label(const TrustItem& it) {
@@ -807,6 +848,7 @@ int kind_rank(TrustItemKind k) {
 struct Built {
     ProjectTrustStatus status;
     Place place;
+    std::string whyIncomplete;  // the first problem that made the status incomplete
 };
 
 Built build_status(const stdfs::path& dir, const std::string& platform, bool quick) {
@@ -816,9 +858,10 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     st.howToTrust = how_to_trust(dir, st.projectKey);
 
     std::vector<std::string> problems;
-    ClientFiles client(dir);
-    const bool env = trusted_by_environment(st.projectKey, client, problems);
-    b.place = record_place(&dir, &client, &problems);
+    const CacheScope cache(
+        quick);  // only project_trusted reads hashes from the cache; a status or a grant reads the files
+    const bool env = trusted_by_environment(st.projectKey, problems);
+    b.place = record_place(&dir, &problems);
     Record rec = b.place.usable ? read_record(b.place.file) : Record{};
     if (!rec.problem.empty()) problems.push_back(rec.problem);
     const std::optional<Entry> entry = entry_of(rec, st.projectKey);
@@ -829,8 +872,9 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
         st.mode = entry->mode;
         st.when = entry->when;
         if (entry->mode == TrustMode::Folder && !env) {
+            // A folder entry without a project id never trusts: nothing would tell another project put in its place.
             idNow = project_id(dir);
-            idMismatch = idNow != entry->projectId;
+            idMismatch = entry->projectId.empty() || idNow != entry->projectId;
         }
     }
     const bool folderTrust = env || (entry && entry->mode == TrustMode::Folder && !idMismatch);
@@ -843,6 +887,7 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     }
 
     bool blocked = false;
+    const std::size_t firstBlockProblem = problems.size();  // what follows is pushed only with `blocked`
     std::vector<Pending> pending = collect(dir, platform, problems, blocked);
     add_modules(dir, pending, problems, blocked);
     std::size_t mismatches = 0;
@@ -866,6 +911,7 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
         if (quick && mismatches > 0 && !folderTrust) break;
     }
     st.incomplete = blocked;
+    if (blocked && problems.size() > firstBlockProblem) b.whyIncomplete = problems[firstBlockProblem];
     // A record kept something that is no longer there: listed, never a reason to distrust.
     if (!quick && entry && !folderTrust && !idMismatch) {
         std::set<std::string> now;
@@ -922,7 +968,12 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
                 return kind_rank(a.item.kind) < kind_rank(b.item.kind);
             return a.item.path < b.item.path;
         });
-        if (idMismatch && !pending.empty())
+        if (idMismatch && !pending.empty() && entry->projectId.empty())
+            st.changes.insert(st.changes.begin(),
+                              "This folder was trusted while factoria.json had no \"id\", and a folder trust without "
+                              "one never applies (nothing would tell another project put in the same place), so it "
+                              "asks again. Add an \"id\" to factoria.json and trust the folder again.");
+        else if (idMismatch && !pending.empty())
             st.changes.insert(
                 st.changes.begin(),
                 "factoria.json's id is now '" + idNow + "', not '" + entry->projectId +
@@ -1029,7 +1080,23 @@ Json ProjectTrustStatus::to_json() const {
 std::string project_trust_key(const stdfs::path& projectDir) { return to_key(projectDir); }
 std::string project_canonical_folder(const stdfs::path& projectDir) { return canonical_folder(projectDir); }
 
-std::string project_trust_file() { return record_place(nullptr, nullptr, nullptr).file; }
+std::string project_trust_file() { return record_place(nullptr, nullptr).file; }
+
+void set_trusted_projects_env_honoured(bool honoured) { g_envHonoured.store(honoured); }
+bool trusted_projects_env_honoured() { return g_envHonoured.load(); }
+
+void drop_trusted_projects_env() {
+    g_envHonoured.store(false);
+#ifdef _WIN32
+    _wputenv_s(L"FACTORIA_TRUSTED_PROJECTS", L"");  // an empty value removes it, for this process and its children
+#else
+    unsetenv(kEnvTrusted);
+#endif
+}
+
+void set_project_trust_cache_settle_for_test(double seconds) {
+    g_settleNs.store(seconds < 0 ? -1 : static_cast<std::int64_t>(std::min(seconds, 3600.0) * 1e9));
+}
 
 void set_project_trust_file_for_test(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -1056,12 +1123,18 @@ Result<void> grant_project_trust(const stdfs::path& projectDir, TrustMode mode, 
         return make_error("Cannot keep the trust: " +
                               (built.place.why.empty() ? "no place for the record" : built.place.why),
                           "Fix that, then trust the project again.");
+    if (mode == TrustMode::Folder && project_id(projectDir).empty())
+        return make_error("Cannot trust the folder '" + fs::path_to_utf8(projectDir) +
+                              "': its factoria.json has no \"id\", and a folder trust is kept with the project id so "
+                              "that another project put in the same place is asked about again",
+                          "Add an \"id\" to factoria.json (a reverse domain name such as \"com.studio.game\"), then "
+                          "trust the folder again; or trust this version.");
     if (mode == TrustMode::Version) {
-        if (now.incomplete)  // a file that could not be read completely cannot be accepted by hash
-            return make_error(
-                "This project cannot be trusted by version: " +
-                    (now.problems.empty() ? std::string("it could not be read completely") : now.problems.back()),
-                "Trust it by folder (`factoria trust --folder`) if it is your own project.");
+        if (now.incomplete)  // what a scan cannot follow, or a file it cannot read, cannot be accepted by hash
+            return make_error("This project cannot be trusted by version: " +
+                                  (built.whyIncomplete.empty() ? std::string("it could not be read completely")
+                                                               : built.whyIncomplete),
+                              "Trust it by folder (`factoria trust --folder`) if it is your own project.");
         if (reviewed) {
             std::map<std::string, std::string> a, b;
             for (const TrustItem& it : reviewed->items) a[record_key(it)] = it.sha256;
@@ -1093,8 +1166,7 @@ Result<void> grant_project_trust(const stdfs::path& projectDir, TrustMode mode, 
 }
 
 Result<void> forget_project_trust(const stdfs::path& projectDir) {
-    ClientFiles client(projectDir);
-    const Place place = record_place(&projectDir, &client, nullptr);
+    const Place place = record_place(&projectDir, nullptr);
     const std::string file = place.file;
     std::error_code ec;
     if (!place.usable || file.empty() || !stdfs::exists(fs::path_from_utf8(file), ec)) return {};
@@ -1117,8 +1189,8 @@ void trust_created_project(const stdfs::path& projectDir) {
 }
 
 bool trust_project_created_by_command(const stdfs::path& projectDir) {
-    const bool person = command_caller() == CommandCaller::User || caller_capabilities().has(Capability::WriteAnywhere);
-    if (!person) return false;
+    // A person only: a granted capability (an AI's WriteAnywhere) is not the person who said "trust it".
+    if (command_caller() != CommandCaller::User) return false;
     std::error_code ec;
     const stdfs::path abs = stdfs::absolute(projectDir, ec);
     const stdfs::path parent = (ec ? projectDir : abs).parent_path();
@@ -1275,14 +1347,19 @@ ImportScan scan_imports(const std::string& source) {
                 return;
             }
             if (s[j] == '.' || s[j] == ':') return;  // import.meta; a key named import
-            if (auto lit = literal_at(s, j)) {       // import "./side-effect.js"
-                add(*lit);
+            // A specifier this scan cannot decode ("\x2e/lib.js", a line break) is opaque in either pass, in code or not:
+            // the runtime decodes it, so it may name any module.
+            if (s[j] == '"' || s[j] == '\'') {  // import "./side-effect.js"
+                if (auto lit = literal_at(s, j))
+                    add(*lit);
+                else
+                    out.opaque = true;
                 return;
             }
             if (const std::size_t q = from_clause_quote(s, j); q != std::string::npos) {
                 if (auto lit = literal_at(s, q))
                     add(*lit);
-                else if (code)
+                else
                     out.opaque = true;
                 return;
             }
@@ -1291,8 +1368,12 @@ ImportScan scan_imports(const std::string& source) {
         each_word(s, "export", [&](std::size_t, std::size_t after) {
             const std::size_t j = pass == 0 ? skip_blanks(s, after) : skip_blanks_comments(s, after);
             if (j >= s.size() || (s[j] != '*' && s[j] != '{')) return;
-            if (const std::size_t q = from_clause_quote(s, j); q != std::string::npos)
-                if (auto lit = literal_at(s, q)) add(*lit);
+            if (const std::size_t q = from_clause_quote(s, j); q != std::string::npos) {
+                if (auto lit = literal_at(s, q))
+                    add(*lit);
+                else
+                    out.opaque = true;  // export * from "\x2e/lib.js"
+            }
         });
         // Code that is compiled at run time can import anything.
         for (const char* w : {"eval", "Function"})
