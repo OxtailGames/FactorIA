@@ -68,7 +68,8 @@ TEST_CASE("release manifest: a signed list is read, with the key that signed it"
     REQUIRE(m.ok());
     REQUIRE(m->sha256.size() == 2);
     CHECK(m->sha256.at("FactorIA-linux-x64.tar.gz") == kHashA);
-    CHECK(m->sha256.at("FactorIA-windows-x64.zip") == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    CHECK(m->sha256.at("FactorIA-windows-x64.zip") ==
+          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     CHECK(m->keyId == crypto::hex_encode(crypto::key_id_of(pair.publicKey)));
     CHECK(m->keyName.empty());  // not a compiled-in key
 
@@ -105,9 +106,7 @@ TEST_CASE("release manifest: a changed list or a changed signature fails, and no
             CHECK_FALSE(verify_with(pair, kSums, bad).ok());
         }
     }
-    SUBCASE("an added line") {
-        CHECK_FALSE(verify_with(pair, kSums + kHashA + "  extra.zip\n", sig).ok());
-    }
+    SUBCASE("an added line") { CHECK_FALSE(verify_with(pair, kSums + kHashA + "  extra.zip\n", sig).ok()); }
     SUBCASE("not a signature file, truncated, with bytes after the end") {
         CHECK_FALSE(verify_with(pair, kSums, "nope").ok());
         CHECK_FALSE(verify_with(pair, kSums, sig.substr(0, 40)).ok());
@@ -136,9 +135,9 @@ TEST_CASE("release manifest: a signed list with a bad line is refused with its l
     CHECK(mentions(bad_line(kHashA + "  a.zip\r\n"), "carriage return"));
     CHECK(mentions(bad_line(kHashA.substr(1) + "  a.zip\n"), "line 1"));  // 63 characters
     CHECK(mentions(bad_line(std::string(63, 'a') + "g  a.zip\n"), "not a SHA-256"));
-    CHECK(mentions(bad_line(kHashA + " a.zip\n"), "two spaces"));  // one space
+    CHECK(mentions(bad_line(kHashA + " a.zip\n"), "two spaces"));   // one space
     CHECK(mentions(bad_line(kHashA + " *a.zip\n"), "two spaces"));  // the binary mark
-    CHECK(mentions(bad_line(kHashA + "  \n"), "line 1"));  // no name
+    CHECK(mentions(bad_line(kHashA + "  \n"), "line 1"));           // no name
     CHECK(mentions(bad_line(kHashA + "  dir/a.zip\n"), "folder"));
     CHECK(mentions(bad_line(kHashA + "  dir\\a.zip\n"), "folder"));
     CHECK(mentions(bad_line(kHashA + "  ../a.zip\n"), "'..'"));
@@ -147,8 +146,8 @@ TEST_CASE("release manifest: a signed list with a bad line is refused with its l
     CHECK(mentions(bad_line(kHashA + "  C:a.zip\n"), "':'"));
     CHECK(mentions(bad_line(kHashA + "  a\tb.zip\n"), "control"));
     CHECK(mentions(bad_line(kHashA + "   a.zip\n"), "space"));
-    CHECK(mentions(bad_line(kHashA + "  a.zip\n" + kHashB + "  a.zip\n"), "line 2"));      // duplicate
-    CHECK(mentions(bad_line(kHashA + "  A.zip\n" + kHashB + "  a.ZIP\n"), "twice"));       // duplicate up to case
+    CHECK(mentions(bad_line(kHashA + "  a.zip\n" + kHashB + "  a.zip\n"), "line 2"));  // duplicate
+    CHECK(mentions(bad_line(kHashA + "  A.zip\n" + kHashB + "  a.ZIP\n"), "twice"));   // duplicate up to case
 }
 
 TEST_CASE("release manifest: a list is read as it is, up to its limits") {
