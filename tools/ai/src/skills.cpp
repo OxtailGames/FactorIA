@@ -276,6 +276,8 @@ std::vector<SkillBrief> skills_for_prompt(const std::vector<SkillInfo>& all, std
     return out;
 }
 
+// Not fenced as data: a project's skills are its instructions to its agent, like its AGENTS.md (the same trust as the rest of this
+// prompt's rules); only what the project's files merely contain is fenced (prompt.cpp, "Project context").
 std::string skills_prompt(const std::vector<SkillBrief>& skills, std::string_view toolName) {
     if (skills.empty()) return {};
     std::string out = "# Skills\nTopic guides. Read one with " + std::string(toolName) +

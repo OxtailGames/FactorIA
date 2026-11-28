@@ -196,6 +196,16 @@ Json data_result(const std::string& marker, std::string text, bool isError, std:
         text = std::string(mcp_detail::utf8_prefix(text, text.size() > over + 16 ? text.size() - over - 16 : 0));
         fenced = fence_content(text);
     }
+    if (fenced.size() + marker.size() > cap) {
+        // A run of backticks that the cuts above did not shorten enough (the fence is one longer than the run, twice): a hard cut
+        // that always fits. Keep the first bytes up to a quarter of the cap, then drop every backtick run the fence cannot hold.
+        const std::string_view head = mcp_detail::utf8_prefix(text, cap / 4);
+        std::string safe;
+        for (char c : head)
+            if (c != '`') safe += c;
+        text = safe + "\n[truncated] The rest of this result was cut to fit the size limit.";
+        fenced = fence_content(text);
+    }
     Json content = Json::array({Json::object({{"type", "text"}, {"text", marker}}),
                                 Json::object({{"type", "text"}, {"text", std::move(fenced)}})});
     if (!image.is_null()) content.push_back(std::move(image));
@@ -968,9 +978,10 @@ Json McpServer::handle_request(const std::string& method, const Json& params, co
             return error_response(id, kResourceNotFound, r.error().message,
                                   Json::object({{"uri", uri}, {"hint", r.error().hint}}));
         // A project file (factoria://project/...) is project content: data under the marker, in a fence its text cannot close. The
-        // docs are the engine's own text and stay as they are. mimeType is the file's.
+        // docs are the engine's own text and stay as they are, and so does AGENTS.md: it is the project's instructions to its agent
+        // by design. mimeType is the file's.
         std::string resourceText = r->text;
-        if (r->uri.rfind("factoria://project/", 0) == 0)
+        if (r->uri.rfind("factoria://project/", 0) == 0 && r->uri != "factoria://project/AGENTS.md")
             resourceText = wrap_content_for_model(project_content_marker(), resourceText);
         Json content = Json::object({{"uri", r->uri}, {"mimeType", r->mimeType}, {"text", std::move(resourceText)}});
         return ok_response(id, Json::object({{"contents", Json::array({content})}}));

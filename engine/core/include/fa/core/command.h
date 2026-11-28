@@ -385,13 +385,13 @@ void declare_command_capabilities(CommandRegistry& registry, std::initializer_li
 // sends a command's result to a model (the MCP server's tools/call, the in-engine agent's execute_tool) wraps it. The JSON
 // scripts and `factoria call` see is never changed.
 // True for the commands whose result carries text the model must not obey: `project_content_commands()`.
-// The rule that decides the set: a command is in it when its result holds free text that came from a file, a log, a script, the
-// running game, a remote server or another model (file contents and names, search hits, logs, test and validation output,
-// script values and errors, feedback reports and verdicts, skills, asset provenance, copied entities, another agent's report or
-// review). Prefer marking too much over too little; a command whose result the engine generates alone (docs, settings,
-// versions, numbers, ids) stays out, so does one that only writes, and so does structured scene data (entity ids, names and
-// component fields: scene.get_entity, scene.list_entities, ui.state), which the agent reads every turn and which holds no file text.
-// Add a command with that kind of result here.
+// The rule that decides the set: a command is in it when its result holds free text or names that came from a file, a log, a
+// script, the running game, a project's scenes and documents (entity names, tags, string fields, layer and bone names an
+// import brought in), a remote server or another model (file contents and names, search hits, logs, test and validation output,
+// script values and errors, feedback reports, verdicts and the server's replies, skills, asset provenance, copied entities,
+// recorded transcripts and play sessions, a vision model's verdict, another agent's report or review). Prefer marking too much
+// over too little. A command whose result the engine generates alone (docs, settings values, versions, numbers, ids,
+// measurements) stays out, and so does one that only writes.
 bool command_carries_project_content(std::string_view command);
 // Every command of that set, sorted by name (the instruction texts list them from here).
 const std::vector<std::string>& project_content_commands();

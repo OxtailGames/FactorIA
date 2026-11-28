@@ -1544,6 +1544,10 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     lg.name = "game.logs";
     lg.summary = "Logs.";
     f.registry.add(lg, [](const Json&) { return Json::object({{"text", std::string(60000, 'a')}}); });
+    CommandInfo run;  // 7000 backticks fit the cap as JSON, but a fence longer than the run does not
+    run.name = "game.state";
+    run.summary = "Ticks.";
+    f.registry.add(run, [](const Json&) { return Json::object({{"text", std::string(7000, '`')}}); });
     f.initialize();
 
     const Json err = f.call("fs_read")["result"];
@@ -1565,6 +1569,17 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     CHECK(total <= 8 * 1024);
     CHECK(big["content"][1]["text"].get<std::string>().find("_truncated") != std::string::npos);
 
+    // A huge run of backticks makes the fence longer than the text: the result still fits the cap.
+    const Json ticks = f.call("game_state")["result"];
+    REQUIRE(ticks["content"].size() == 2);
+    CHECK(ticks["content"][0]["text"].get<std::string>().size() +
+              ticks["content"][1]["text"].get<std::string>().size() <=
+          8 * 1024);
+    const std::string fencedTicks = ticks["content"][1]["text"].get<std::string>();
+    CHECK(fencedTicks.rfind("```", 0) ==
+          0);  // still a fenced block, closed by a fence as long as the one that opened it
+    CHECK(fencedTicks.substr(fencedTicks.size() - 3) == "```");
+
     // factoria://project/<file> is project content: marker and fence, mimeType of the file; the docs stay as they are.
     std::ofstream(f.tmp.path / "ENGINE_FEEDBACK.json")
         << "{\"entries\": [], \"note\": \"" << evil.substr(0, 4) << "\"}";
@@ -1573,6 +1588,11 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     const std::string text = proj["result"]["contents"][0]["text"].get<std::string>();
     CHECK(proj["result"]["contents"][0]["mimeType"] == "application/json");
     CHECK(text.rfind(fa::project_content_marker() + "\n" + std::string(5, '`') + "\n", 0) == 0);
+    // AGENTS.md is the project's instructions to its agent: it is not data.
+    std::ofstream(f.tmp.path / "AGENTS.md") << "Use fs_read first.";
+    const Json agents = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
+    REQUIRE(agents.contains("result"));
+    CHECK(agents["result"]["contents"][0]["text"] == "Use fs_read first.");
     const Json doc = f.rpc("resources/read", {{"uri", "factoria://docs/SCRIPTING.md"}});
     REQUIRE(doc.contains("result"));
     CHECK(doc["result"]["contents"][0]["text"].get<std::string>().find(fa::project_content_marker()) ==
