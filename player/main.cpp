@@ -2,13 +2,16 @@
 //
 //   Desktop : factoria_player [projectDir | game.pak] [--scene S] [--fullscreen] [--frames N] [--input F] [--dump-state F]
 //             [--screenshot F] [--persist-storage] [--version] [--help]
-//             Without an argument the game is, in this order: the folder "<exe dir>/game" (or
-//             "<exe dir>/../Resources/game" inside a macOS .app) when it contains factoria.json; else the pack
-//             "<exe dir>/game.pak" (or "<exe dir>/../Resources/game.pak"), the one archive a `factoria export
-//             --release` writes in place of the folder (fa/core/pack.h); else the current directory. A game.pak given
-//             as the argument is mounted the same way. While a pack is mounted fa::fs answers every project-relative
-//             path from it, and the project root is the (absent) game/ folder next to the pack, so a file the game
-//             writes with a relative path lands there as it always did; save games go to the user folder.
+//             A `factoria export --release` writes ONE archive, game.pak (fa/core/pack.h), next to the executable
+//             ("<exe dir>/game.pak", or "<exe dir>/../Resources/game.pak" inside a macOS .app), marked `release` in its
+//             header. The player looks for it first, and when it is marked it runs ONLY that pack: a loose "game"
+//             folder, the current folder, a projectDir or game.pak argument and --scene are ignored, each with one line
+//             on stderr ("ignored: this is a release build, it runs only its game.pak"). Without a release pack (a
+//             development export, a pack without the mark, a player run by hand) the game is, in this order: the argument;
+//             else the folder "<exe dir>/game" (or "<exe dir>/../Resources/game") when it contains factoria.json; else
+//             the pack next to the executable; else the current directory. A game.pak is mounted so fa::fs answers every
+//             project-relative path from it, and the project root is the (absent) game/ folder next to the pack, so a
+//             file the game writes with a relative path lands there as it always did; save games go to the user folder.
 //             The log of every run also goes to <save folder>/log.txt, and a crash leaves a report (stack + last log
 //             lines; a minidump on Windows) in <save folder>/crashes (fa/core/crash.h, docs/EXPORTING.md). On Windows the
 //             player is a GUI program (no console window); started from a terminal it prints to that terminal.
@@ -25,6 +28,7 @@
 #include "fa/core/build_info.h"
 #include "fa/core/crash.h"
 #include "fa/core/fs.h"
+#include "fa/core/pack.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
@@ -312,6 +316,8 @@ void print_usage() {
         "  projectDir  folder containing factoria.json, or a game.pak (default: ./game next to the executable, else\n"
         "              ./game.pak next to it, else the current directory)\n"
         "  --scene     start scene override, project-relative (e.g. scenes/level2.scene.json)\n"
+        "              A release build (game.pak made by `export --release`) runs only its own pack: projectDir and\n"
+        "              --scene are ignored there, with a line on stderr.\n"
         "  --fullscreen  start fullscreen (overrides factoria.json display.fullscreen)\n"
         "  --frames N  draw N frames, then exit: 0, or 1 when a script failed (a crash exits non-zero too); for CI "
         "smoke tests\n"
@@ -449,7 +455,37 @@ int main(int argc, char** argv) {
     // folder passed on the command line uses the plugins' own folders, as `factoria run` does.
     stdfs::path projectDir, pluginDir, packFile;
     std::error_code ec;
-    if (!projectArg.empty()) {
+    // The pack of a `--release` export sits next to the executable (game.pak, or ../Resources/game.pak in a macOS .app).
+    // When its header says `release` the player runs ONLY that pack: no loose game folder, current folder, project
+    // argument or --scene can replace the shipped game (docs/exporting/EXPORTING_DESKTOP.md, "Release build"). A
+    // development pack (flags 0) and a build without a pack keep the lookup below.
+    const stdfs::path exeDir = executable_dir();
+    const stdfs::path resources = exeDir.parent_path() / "Resources";
+    stdfs::path nextToExe, nextToExePlugins;
+    if (stdfs::is_regular_file(exeDir / fa::kPackFileName, ec)) {
+        nextToExe = exeDir / fa::kPackFileName;
+        nextToExePlugins = exeDir;
+    } else if (stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
+        nextToExe = resources / fa::kPackFileName;
+        nextToExePlugins = exeDir.parent_path() / "Frameworks";
+    }
+    bool releasePack = false;
+    if (!nextToExe.empty()) {
+        auto opened = fa::PackReader::open(nextToExe);
+        if (!opened.ok()) return startup_error("error: " + opened.error().to_string() + "\n");
+        releasePack = opened.value()->is_release();
+    }
+    if (releasePack) {
+        const char* why = "ignored: this is a release build, it runs only its game.pak";
+        if (!projectArg.empty()) std::fprintf(stderr, "%s (the argument '%s')\n", why, projectArg.c_str());
+        if (!scene.empty()) std::fprintf(stderr, "%s (--scene %s)\n", why, scene.c_str());
+        if (has_project(exeDir / "game") || has_project(resources / "game"))
+            std::fprintf(stderr, "%s (the loose game folder next to it)\n", why);
+        packFile = nextToExe;
+        projectDir = nextToExe.parent_path() / "game";
+        pluginDir = nextToExePlugins;
+        scene.clear();
+    } else if (!projectArg.empty()) {
         if (stdfs::is_regular_file(projectArg, ec)) {  // factoria_player path/to/game.pak
             packFile = projectArg;
             projectDir = packFile.parent_path() / "game";
@@ -458,23 +494,16 @@ int main(int argc, char** argv) {
             projectDir = projectArg;
         }
     } else {
-        stdfs::path exeDir = executable_dir();
-        const stdfs::path resources = exeDir.parent_path() / "Resources";
         if (has_project(exeDir / "game")) {
             projectDir = exeDir / "game";
             pluginDir = exeDir;
         } else if (has_project(resources / "game")) {
             projectDir = resources / "game";
             pluginDir = exeDir.parent_path() / "Frameworks";
-        } else if (stdfs::is_regular_file(exeDir / fa::kPackFileName,
-                                          ec)) {  // a --release export: the whole game in one file
-            packFile = exeDir / fa::kPackFileName;
-            projectDir = exeDir / "game";
-            pluginDir = exeDir;
-        } else if (stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
-            packFile = resources / fa::kPackFileName;
-            projectDir = resources / "game";
-            pluginDir = exeDir.parent_path() / "Frameworks";
+        } else if (!nextToExe.empty()) {  // a development pack: the whole game in one file
+            packFile = nextToExe;
+            projectDir = nextToExe.parent_path() / "game";
+            pluginDir = nextToExePlugins;
         } else {
             projectDir = stdfs::current_path();
         }

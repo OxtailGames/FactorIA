@@ -168,6 +168,7 @@ TEST_CASE("export web: the folder holds the page, the player's two files and the
     auto pack = PackReader::open((root / "game.pak").string());
     REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
     CHECK((*pack)->contains("factoria.json"));
+    CHECK((*pack)->is_release());  // the pack of every web export carries the release mark
 }
 
 TEST_CASE("export web: the zip has index.html at its root and the same files as the folder") {

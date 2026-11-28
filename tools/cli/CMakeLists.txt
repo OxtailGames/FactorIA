@@ -96,6 +96,14 @@ if(FA_BUILD_TESTS)
             WORKING_DIRECTORY ${FA_ROOT})
         set_tests_properties(cli_player_replay PROPERTIES TIMEOUT 300 LABELS "gpu")
 
+        # A release export (game.pak marked `release`) runs only its pack: a decoy game/ folder, a project argument and --scene
+        # change nothing; a development export still honours them (offscreen GPU: label gpu).
+        add_test(NAME cli_player_release
+            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/player_release_test.py $<TARGET_FILE:factoria>
+                    $<TARGET_FILE:factoria_player>
+            WORKING_DIRECTORY ${FA_ROOT})
+        set_tests_properties(cli_player_release PROPERTIES TIMEOUT 300 LABELS "gpu")
+
         # Larkspur Lodge on the exported player: a replay that presses Play, skips the intro and saves in slot 1 leaves a real
         # save file with --persist-storage (the check of a sandboxed build, LL/FB-0801).
         add_test(NAME cli_larkspur_ship

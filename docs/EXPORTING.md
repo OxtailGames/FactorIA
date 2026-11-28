@@ -12,7 +12,7 @@ factoria export [project] --platform <linux|windows|macos|android|ios|web> [--fo
 
 `--format` is for Android (`apk` by default, `aab` for Google Play, `gradle` for only the project): see [Android](exporting/EXPORTING_MOBILE.md#android);
 for Linux, `appimage` also builds the game as one AppImage file: see [Linux: AppImage](exporting/EXPORTING_DESKTOP.md#linux-appimage).
-`--release` on Linux, Windows and macOS puts the whole game in ONE file, `game.pak`, with the scripts compiled to bytecode: see
+`--release` on Linux, Windows and macOS puts the whole game in ONE file, `game.pak`, with the scripts compiled to bytecode; the player then runs only that pack (no folder, project argument or `--scene` replaces it): see
 [Release build](exporting/EXPORTING_DESKTOP.md#release-build-gamepak). On Android it builds the release APK/AAB. `--platform web` writes a page, the web
 player and `game.pak`, plus a zip itch.io takes as an HTML5 game; with `--single-file` it writes ONE html page instead: see
 [Web](exporting/EXPORTING_WEB.md#web).

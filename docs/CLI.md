@@ -90,7 +90,7 @@ A desktop export checks that the `factoria_player` comes from the same build as 
 Android builds the app itself with the Gradle wrapper it writes into the project: `--format apk` (default), `aab` (the
 Google Play bundle) or `gradle` (only the project; no JDK or SDK needed), `--release` for the signed release build (without a keystore it fails; `--allow-debug-key` signs with the debug key for tests on your own device); Gradle's
 output scrolls on stderr (not with `--json`) and is kept in `build.log` of the export (see [EXPORTING.md](exporting/EXPORTING_MOBILE.md#android)).
-`--release` on linux, windows and macos puts the whole game in one `game.pak` next to the executable instead of a `game/` folder, with the
+`--release` on linux, windows and macos puts the whole game in one `game.pak` next to the executable instead of a `game/` folder (the player then runs only that pack: it ignores a `game/` folder, a project argument and `--scene`), with the
 scripts compiled to bytecode unless `export.scriptBytecode` is `false` in `factoria.json` ([EXPORTING.md](exporting/EXPORTING_DESKTOP.md#release-build-gamepak)),
 each file compressed with its type's codec and the files in the order play sessions first read them (`export.pack`, [EXPORTING.md](exporting/EXPORTING_DESKTOP.md#compression-and-pack-order)).
 Linux: `--format appimage` also builds `<slug>-x86_64.AppImage`, the game as one file (Linux x86_64 or WSL, after

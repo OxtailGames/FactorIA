@@ -128,6 +128,7 @@ TEST_CASE("export --release: a desktop game is one game.pak, with no loose scrip
         auto pack = PackReader::open(where + "/game.pak");
         REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
         const PackReader& p = *pack.value();
+        CHECK(p.is_release());  // `--release`: the player runs only this pack (PackFlags)
         CHECK(p.contains("factoria.json"));
         CHECK(p.contains("scenes/main.scene.json"));
         CHECK(p.contains("data/README.md"));
@@ -234,7 +235,7 @@ TEST_CASE("export: without --release a desktop game is still a game/ folder of l
     auto r = export_project(options_for(tmp, proj, "linux", false));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     const std::string game = tmp.sub("out/pack-test-linux/game");
-    CHECK_FALSE(stdfs::exists(tmp.sub("out/pack-test-linux/game.pak")));
+    CHECK_FALSE(stdfs::exists(tmp.sub("out/pack-test-linux/game.pak")));  // so no pack carries the release mark
     CHECK(stdfs::exists(game + "/scripts/player.js"));
     CHECK(testing::read_all(game + "/scripts/player.js") ==
           testing::read_all(stdfs::path(proj) / "scripts" / "player.js"));

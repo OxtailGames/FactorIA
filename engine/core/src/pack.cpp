@@ -1,6 +1,7 @@
 #include "fa/core/pack.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -90,6 +91,11 @@ bool env_allows_map() {
     return !(s == "0" || s == "false" || s == "off" || s == "no");
 }
 
+std::string hex_flags(std::uint32_t v) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%x", v);
+    return buf;
+}
 const char* const kAgain = "Export the game again with this FactorIA version (`factoria export --release`).";
 
 }  // namespace
@@ -223,7 +229,7 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
 
     std::vector<std::uint8_t> header(kHeaderMagic, kHeaderMagic + 8);
     put_u32(header, kPackFormatVersion);
-    put_u32(header, 0);
+    put_u32(header, flags_);
     put(header.data(), header.size());
 
     struct Written {
@@ -446,6 +452,15 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                               "; this FactorIA reads versions 1 and " + std::to_string(kPackFormatVersion),
                           again);
     pack->version_ = version;
+    if (version == 2) {  // format 1 had a reserved word that was never read: it stays 0 for us
+        const auto flags = std::uint32_t(get_le(header + 12, 4));
+        if (flags & ~kPackKnownFlags)
+            return make_error("The game pack " + name + " uses pack flags this FactorIA does not know (0x" +
+                                  hex_flags(flags & ~kPackKnownFlags) + ")",
+                              "It was made by a newer FactorIA. Export the game again with this version, or update the "
+                              "player.");
+        pack->flags_ = flags;
+    }
     std::uint8_t footer[kFooterSize];
     if (!pack->read_at(fileSize - kFooterSize, footer, kFooterSize) || std::memcmp(footer + 16, kFooterMagic, 8) != 0)
         return make_error("The game pack " + name + " is incomplete (its end marker is missing)",
