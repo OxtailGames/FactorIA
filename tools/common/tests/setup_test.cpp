@@ -1496,9 +1496,32 @@ TEST_CASE("setup players: a file of the signed list bigger than its limit is ref
     w.served[package_url(name)] = std::string(over, 'x');
     const SetupResult r = setup_install(players_options("linux"), c);
     REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "checksum_mismatch");
     CHECK(r.error.message.find(std::to_string(over) + " bytes") != std::string::npos);
     CHECK(r.error.message.find(name) != std::string::npos);
     CHECK(w.requested == std::vector<std::string>{tags_url("v0.1.3")});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE(
+    "setup players: a downloader that stops at its size limit (curl's --max-filesize) is refused like a size found "
+    "on disk") {
+    World w;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    c.download = [&w](const DownloadRequest& rq) {
+        if (rq.url == package_url("SHA256SUMS")) {
+            DownloadResult r;
+            r.ok = false;
+            r.tooBig = true;
+            r.error = make_error("Downloading the list failed: the file is bigger than the limit set for it.", "x");
+            return r;
+        }
+        return w.download(rq);
+    };
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "checksum_mismatch");
     check_nothing_installed(w);
 }
 
@@ -2181,6 +2204,7 @@ TEST_CASE("curl downloader: the final address is read from curl, and a limit is 
     const DownloadResult f = curl_downloader(big.runner())(rq);
     REQUIRE_FALSE(f.ok);
     CHECK(f.error.message.find("bigger than the limit") != std::string::npos);
+    CHECK(f.tooBig);
 }
 
 TEST_CASE("curl downloader: failures say what happened and how to fix it") {

@@ -197,6 +197,7 @@ Downloader curl_downloader(ProcessRunner run) {
         if (r->exitCode != 0) {
             stdfs::remove(part, ec);
             Error e = curl_failure(r->exitCode, r->stderrText, what, rq.url, out.httpStatus);
+            out.tooBig = r->exitCode == 63;  // curl's --max-filesize
             return fail(std::move(e));
         }
         out.finalUrl = std::string(trim(r->stdoutText));
@@ -264,6 +265,7 @@ DownloadResult SetupContext::fetch(const DownloadRequest& request) const {
         std::error_code ec;
         stdfs::remove(fs::os_path(fs::path_from_utf8(rq.destination)), ec);
         r.ok = false;
+        r.tooBig = false;
         r.error = std::move(e);
         return r;
     };
@@ -284,10 +286,14 @@ DownloadResult SetupContext::fetch(const DownloadRequest& request) const {
             return refuse(make_error("Downloading " + what + ": the size of the file that arrived cannot be read (" +
                                          ec.message() + ").",
                                      "Run it again; nothing was kept."));
-        if (size > rq.maxBytes)
-            return refuse(make_error("Downloading " + what + ": the file has " + std::to_string(size) +
-                                         " bytes, more than the " + std::to_string(rq.maxBytes) + " it should have.",
-                                     "The download is not the file it should be; nothing was kept."));
+        if (size > rq.maxBytes) {
+            Error e = make_error("Downloading " + what + ": the file has " + std::to_string(size) +
+                                     " bytes, more than the " + std::to_string(rq.maxBytes) + " it should have.",
+                                 "The download is not the file it should be; nothing was kept.");
+            r = refuse(std::move(e));
+            r.tooBig = true;
+            return r;
+        }
     }
     return r;
 }
@@ -517,7 +523,13 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
                                : std::string()));
     };
     const DownloadResult r = ctx.fetch(rq);
-    if (!r.ok) return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:
+    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it.
+    if (!r.ok)
+        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled"
+                    : r.tooBig                              ? "checksum_mismatch"
+                                                            : "network",
+                    r.error};
     if (bytes) {
         std::error_code ec;
         *bytes = stdfs::file_size(fs::os_path(destination), ec);
@@ -539,7 +551,13 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
     rq.what = what;
     const DownloadResult r = ctx.fetch(rq);
     if (httpStatus) *httpStatus = r.httpStatus;
-    if (!r.ok) return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:
+    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it.
+    if (!r.ok)
+        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled"
+                    : r.tooBig                              ? "checksum_mismatch"
+                                                            : "network",
+                    r.error};
     auto text = tooling_detail::read_file(file);
     std::error_code ec;
     stdfs::remove(file, ec);

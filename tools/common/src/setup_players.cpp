@@ -107,25 +107,13 @@ std::optional<Fail> load_signed_manifest(const SetupContext& ctx, Installer& in,
                                        " bytes, far more than it should have.",
                                    refusal_hint(release, "The release was changed."))};
         const stdfs::path file = in.staging() / a->name;
-        // The cap is enforced by the download (curl's --max-filesize, and the size of the file that arrived), not only by
-        // the size the API announces: that one may be 0 or a lie.
+        // The cap is enforced by the download (curl's --max-filesize, and the size of the file that arrived; either one is
+        // checksum_mismatch), not only by the size the API announces above: that one may be 0 or a lie.
         if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size, nullptr, {}, cap,
                                    true))
             return f;
-        std::error_code sizeEc;
-        const std::uint64_t onDisk = stdfs::file_size(fs::os_path(file), sizeEc);
-        if (!sizeEc && onDisk > cap)
-            return Fail{"checksum_mismatch",
-                        make_error(a->name + " of the release " + release.tag + " is " + std::to_string(onDisk) +
-                                       " bytes, far more than it should have.",
-                                   refusal_hint(release, "The release was changed."))};
         auto bytes = fs::read_bytes(fs::path_to_utf8(file));
         if (!bytes.ok()) return Fail{"failed", bytes.error()};
-        if (bytes->size() > cap)
-            return Fail{"checksum_mismatch",
-                        make_error(a->name + " of the release " + release.tag + " is " + std::to_string(bytes->size()) +
-                                       " bytes, far more than it should have.",
-                                   refusal_hint(release, "The release was changed."))};
         (a == sums ? sumsBytes : a == sig ? sigBytes : versionBytes) = std::move(*bytes);
     }
     const bool testKeys = ctx.testSeams && !ctx.testSeams->releaseKeys.empty();

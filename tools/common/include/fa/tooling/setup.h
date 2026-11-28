@@ -345,6 +345,7 @@ struct DownloadRequest {
 struct DownloadResult {
     bool ok = true;
     bool cancelled = false;
+    bool tooBig = false;   // when !ok: the file was bigger than DownloadRequest::maxBytes (refused, nothing kept)
     int httpStatus = 0;    // the server's status when it answered with an error (404, 403...); 0 = none or unknown
     Error error;           // when !ok: what failed and how to fix it
     std::string finalUrl;  // where the download ended after the redirects ("" = the downloader did not say)
