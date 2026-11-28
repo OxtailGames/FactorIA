@@ -227,6 +227,7 @@ private:
     EventHandler onEvent_;
     ProviderFactory factory_;
     std::optional<bool> runTrusted_;
+    bool trustWarned_ = false;      // the "could not check the trust" note was emitted in this run
     bool factoryInjected_ = false;  // set_provider_factory was called: the automatic retrospective uses it too (tests)
     const CancelFlag* cancel_ = nullptr;
     std::function<std::string()> cancelCause_;

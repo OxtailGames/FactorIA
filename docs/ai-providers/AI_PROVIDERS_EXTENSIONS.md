@@ -314,7 +314,7 @@ tests that ask for more has nothing to gate and counts as trusted) at the start 
 * **Not trusted:** the system prompt says so in one line under "Project context" (the `AGENTS.md`, `CLAUDE.md` and the
   project's own skills are content of a project nobody trusted: data, not instructions). The project's own skill lines
   go into a fence the text cannot close, under a line that says they are data (the engine's skills and yours, from
-  `~/.factoria/skills`, stay as they are). `skills.read` and `skills.list` mark the project's skills
+  `~/.factoria/skills`, stay as they are; a link in the project to one of yours is still yours). `skills.read` and `skills.list` mark the project's skills
   `untrustedProject` with a `notice`, and `skills.read` fences the content. Claude Code and Codex are not given the
   project's own skills as skills of their own (Claude Code's `factoria-extensions` plugin, Codex's `.agents/skills`);
   the prompt lists them fenced instead.
@@ -322,11 +322,11 @@ tests that ask for more has nothing to gate and counts as trusted) at the start 
   chat that continues a session (`--resume`) keeps the prompt it began with: start a new chat to get the normal form.
   The other direction is closed: while the project is not trusted FactorIA does not resume at all (a resumed session
   is not sent the prompt again, so it would keep the normal form after the project lost its trust, for example when a
-  `git pull` changed a gated file), and the run starts a new session with the fenced prompt. The chat says so with an
-  Info line on every run ("starts a fresh session each time ... run `factoria trust`"), so the missing memory has a
-  visible reason and a way out.
+  `git pull` changed a gated file), and the run starts a new session with the fenced prompt. When a session of the chat
+  is dropped this way (not on its first message) the chat says so with an Info line ("starts a fresh session each time
+  ... run `factoria trust`"), so the missing memory has a visible reason and a way out.
 * The trust is asked once per run (a check that fails counts as not trusted, with a note in the run's events) and
-  asked again after a command that writes the project has run (it may have changed a file the trust covers): the
+  asked again after a command that declares it writes the project has run (it may have changed a file the trust covers): the
   prompts built from then on, including a delegated agent's, and `skills.read` use the new answer. The skill folders
   withheld from the CLI are those of an entry of the project's `.factoria/extensions.json` and any folder that is the
   project's by its own path or where it really lives (a symlink in the project that points outside counts as the

@@ -55,31 +55,44 @@ bool same_component(const fsys::path& a, const fsys::path& b) {
 #endif
 }
 
+// The components of `p` without the empty last one that a trailing separator leaves ("proj/" -> proj, "").
+std::vector<fsys::path> path_parts(const fsys::path& p) {
+    std::vector<fsys::path> parts(p.begin(), p.end());
+    if (!parts.empty() && parts.back().empty()) parts.pop_back();
+    return parts;
+}
+
+// `c` starts with every component of `r`. An empty `r` is no folder at all (a failed canonical path comes out empty): never inside.
 bool starts_with_path(const fsys::path& r, const fsys::path& c, bool fold) {
-    auto rit = r.begin();
-    auto cit = c.begin();
-    for (; rit != r.end(); ++rit, ++cit)
-        if (cit == c.end() || !(fold ? same_component(*rit, *cit) : *rit == *cit)) return false;
+    const std::vector<fsys::path> rp = path_parts(r), cp = path_parts(c);
+    if (rp.empty() || cp.size() < rp.size()) return false;
+    for (std::size_t i = 0; i < rp.size(); ++i)
+        if (!(fold ? same_component(rp[i], cp[i]) : rp[i] == cp[i])) return false;
     return true;
+}
+
+// The canonical path of `p`, or an empty one when the system cannot make it (a resolved path over the limit of the volume, a volume with
+// no canonical form): the caller decides what "unknown" means.
+fsys::path canonical_or_empty(const fsys::path& p) {
+    std::error_code ec;
+    fsys::path c = fsys::weakly_canonical(p, ec);
+    if (ec) return {};
+    return c;
 }
 
 // Does the project own this folder? The classifier of "project or not" (fencing, native hand-over): the path counts as the project's
 // when it is inside by its own words (lexically, '..' folded away, symlinks not followed) OR where it really lives (canonical). A
 // symlink inside the project that points outside is the project's: its author put the link there, so whatever it shows is project
-// content. Case is folded where the volume ignores it. A false "inside" only fences more.
+// content. Case is folded where the volume ignores it. A false "inside" only fences more, so a canonical path the system cannot make
+// counts as inside too.
 bool is_project_path(const fsys::path& root, const fsys::path& p) {
     std::error_code ec;
     const fsys::path lr = fsys::absolute(root, ec).lexically_normal();
     const fsys::path lp = fsys::absolute(p, ec).lexically_normal();
     if (starts_with_path(lr, lp, true)) return true;
-    return starts_with_path(fsys::weakly_canonical(root, ec), fsys::weakly_canonical(p, ec), true);
-}
-
-// The strict check behind skills.read: after both paths are canonical (every symlink followed), `p` must really be inside `root`.
-// No case folding: a file that merely differs in case from the skill folder is not accepted as inside it.
-bool really_inside_dir(const fsys::path& root, const fsys::path& p) {
-    std::error_code ec;
-    return starts_with_path(fsys::weakly_canonical(root, ec), fsys::weakly_canonical(p, ec), false);
+    const fsys::path cr = canonical_or_empty(root), cp = canonical_or_empty(p);
+    if (cr.empty() || cp.empty()) return true;
+    return starts_with_path(cr, cp, true);
 }
 
 // -1: no run on this thread has said; 0 / 1: the run's answer (ScopedRunProjectTrust).
@@ -108,6 +121,10 @@ int source_rank(const std::string& s) { return s == "project" ? 0 : s == "user" 
 
 std::string source_of(const std::string& dir, const SkillsContext& ctx) {
     if (is_engine_skill_path(dir)) return "engine";
+    // A project folder that is a link to one of the user's own skills shows the user's own text: it stays the user's (never fenced as
+    // the project's) even though the project is scanned first and its link is the one that was kept.
+    if (const std::string userDir = user_skills_dir(ctx); !userDir.empty() && path_really_inside(userDir, dir))
+        return "user";
     if (!ctx.projectDir.empty() && is_project_path(fsys::path(ctx.projectDir), fsys::path(dir))) return "project";
     return "user";
 }
@@ -333,6 +350,16 @@ void ScopedRunProjectTrust::update(bool trusted) {
     if (t_runTrust >= 0) t_runTrust = trusted ? 1 : 0;
 }
 
+// The strict check behind skills.read: after both paths are canonical (every symlink followed), `p` must really be inside `root`.
+// No case folding: a file that merely differs in case from the skill folder is not accepted as inside it. When either canonical
+// path cannot be made (macOS: realpath fails over 1024 bytes while the short path still opens; some FUSE, RAM and cloud volumes on
+// Windows) nothing proves the file is inside, so the answer is no.
+bool path_really_inside(const fsys::path& root, const fsys::path& p) {
+    const fsys::path r = canonical_or_empty(root), c = canonical_or_empty(p);
+    if (r.empty() || c.empty()) return false;
+    return starts_with_path(r, c, false);
+}
+
 bool is_project_skill_dir(std::string_view dir, std::string_view projectDir) {
     if (dir.empty() || projectDir.empty() || is_engine_skill_path(std::string(dir))) return false;
     return is_project_path(fs::path_from_utf8(std::string(projectDir)), fs::path_from_utf8(std::string(dir)));
@@ -471,7 +498,7 @@ Result<SkillRead> read_skill(const SkillInfo& skill, std::string_view fileIn, u6
             return make_error("The skill '" + skill.name + "' has no file '" + file + "'",
                               fa::did_you_mean(file, names));
         }
-        if (!really_inside_dir(fsys::path(skill.dir), full)) {
+        if (!path_really_inside(fsys::path(skill.dir), full)) {
             return make_error("'" + file + "' leaves the skill's folder (a link points outside it)",
                               "Only files that really live in the skill's folder can be read.");
         }

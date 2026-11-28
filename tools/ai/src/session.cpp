@@ -317,6 +317,7 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     imagePaths_.clear();
     SessionResult r;
     runTrusted_.reset();
+    trustWarned_ = false;
     const ScopedRunProjectTrust runTrust(run_trusted());
     for (const auto& path : imageFiles) {
         auto img = load_image_data(path);
@@ -410,16 +411,22 @@ bool AgentSession::run_trusted() {
                       ? opt_.projectTrusted()
                       : (opt_.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt_.projectDir)));
     } catch (const std::exception& e) {
-        AgentEvent info;
-        info.type = AgentEvent::Type::Info;
-        info.text = std::string("Could not check whether the project is trusted (") + e.what() +
-                    "); treating it as not trusted for this run.";
-        emit(info, 0, opt_.role);
+        if (!trustWarned_) {  // once per run, however often the answer is asked again
+            trustWarned_ = true;
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = std::string("Could not check whether the project is trusted (") + e.what() +
+                        "); treating it as not trusted for this run.";
+            emit(info, 0, opt_.role);
+        }
     } catch (...) {
-        AgentEvent info;
-        info.type = AgentEvent::Type::Info;
-        info.text = "Could not check whether the project is trusted; treating it as not trusted for this run.";
-        emit(info, 0, opt_.role);
+        if (!trustWarned_) {
+            trustWarned_ = true;
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = "Could not check whether the project is trusted; treating it as not trusted for this run.";
+            emit(info, 0, opt_.role);
+        }
     }
     runTrusted_ = trusted;
     return trusted;
@@ -494,8 +501,11 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     // A project nobody trusted never continues a session: a resumed one does not get the prompt again, so it would keep the normal form
     // it began with (the project may have lost its trust since: a pull changed a gated file).
     const bool canResume = depth == 0 && pctx.projectTrusted && cli_supports_resume(pc);
-    if (depth == 0 && !pctx.projectTrusted && cli_supports_resume(pc)) {
-        // The chat would otherwise look forgetful for no visible reason: say why, and what ends it.
+    const Conversation& prev = opt_.conversation;
+    if (depth == 0 && !pctx.projectTrusted && cli_supports_resume(pc) && !prev.cliSessionId.empty() &&
+        prev.key == pc.name) {
+        // A session of this chat is dropped: the chat would look forgetful for no visible reason, so say why and what ends it. (Not on the
+        // first message of a chat: nothing is lost yet.)
         AgentEvent info;
         info.type = AgentEvent::Type::Info;
         info.text = "This project is not trusted, so " + pc.name +
@@ -503,7 +513,6 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
                     "(or File > Project Trust... in the editor) to let it continue one session.";
         emit(info, depth, role);
     }
-    const Conversation& prev = opt_.conversation;
     const bool resuming = canResume && !prev.cliSessionId.empty() && prev.key == pc.name;
     CliRunRequest req;
     req.prompt = resuming ? task : fullPrompt;
@@ -797,8 +806,10 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
     }
     // A command that writes the project may have changed what the trust hash covers (AGENTS.md, a script): the answer asked at the start
     // of the run is asked again, for the prompts built from here on and for skills.read / skills.list on this thread.
+    // Only a command that declared writeProject says so itself: the registry fills {read, state, writeProject} into every command that
+    // declared nothing, which would ask again after almost every call.
     if (const CommandInfo* written = registry_.info(it->second);
-        written && written->capabilities.has(Capability::WriteProject)) {
+        written && written->capabilitiesDeclared && written->capabilities.has(Capability::WriteProject)) {
         runTrusted_.reset();
         ScopedRunProjectTrust::update(run_trusted());
     }

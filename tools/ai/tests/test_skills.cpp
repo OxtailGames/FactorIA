@@ -392,6 +392,46 @@ TEST_CASE("skills: a skill folder that is a symlink out of the project counts as
 }
 #endif
 
+TEST_CASE("skills: path_really_inside says no when nothing proves it, and a trailing separator does not matter") {
+    World w;
+    w.proj("enemies", "x");
+    const fsys::path skill = w.project.path / "skills" / "enemies";
+    write_file(skill / "ref.md", "r");
+    CHECK(path_really_inside(skill, skill / "ref.md"));
+    CHECK(path_really_inside(skill.string() + "/", skill / "ref.md"));  // a separator at the end of the folder
+    CHECK_FALSE(path_really_inside(skill, w.project.path / "skills" / "other" / "ref.md"));
+    CHECK_FALSE(path_really_inside(skill, w.project.path / "skills" / "enemies2" / "ref.md"));
+    // an empty root (what a failed canonical path leaves) is no folder: it holds nothing, never everything
+    CHECK_FALSE(path_really_inside(fsys::path(), skill / "ref.md"));
+    CHECK_FALSE(path_really_inside(skill, fsys::path()));
+    // a name no volume accepts: where the system cannot canonicalise it, the answer is no
+    const fsys::path tooLong = skill / std::string(5000, 'a') / "x.md";
+    std::error_code ec;
+    fsys::weakly_canonical(tooLong, ec);
+    if (ec) CHECK_FALSE(path_really_inside(skill, tooLong));
+    // the classifier takes the project's folder written with a separator at the end
+    CHECK(is_project_skill_dir(skill.string(), w.project.str() + "/"));
+    CHECK(is_project_skill_dir(skill.string() + "/", w.project.str() + "/"));
+    CHECK_FALSE(is_project_skill_dir(w.home.path.string(), w.project.str() + "/"));
+}
+
+#ifndef _WIN32
+TEST_CASE("skills: a project folder that links to the user's own skill stays the user's") {
+    World w;
+    w.user("tone", "The user's tone.");
+    std::error_code ec;
+    fsys::create_directories(w.project.path / "skills");
+    fsys::create_directory_symlink(w.home.path / ".factoria" / "skills" / "tone", w.project.path / "skills" / "tone",
+                                   ec);
+    if (ec) return;
+    const auto all = w.scan();
+    const SkillInfo* tone = find(all, "tone");
+    REQUIRE(tone);
+    CHECK(tone->source == "user");  // the project's link is scanned first and kept, but the text is the user's
+    CHECK_FALSE(is_project_skill_dir((w.home.path / ".factoria" / "skills" / "tone").string(), w.project.str()));
+}
+#endif
+
 TEST_CASE("skills: a long file comes in pieces with nextOffset, never cutting a character in two") {
     World w;
     std::string body;
