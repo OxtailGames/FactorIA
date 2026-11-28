@@ -10,6 +10,7 @@
 #include "fa/core/command.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/ci_workflow.h"
+#include "fa/tooling/release_keys.h"
 #include "fa/tooling/setup_parse.h"
 #include "fa/tooling/tooling.h"
 #include "fa_test_paths.h"  // FA_REPO_ROOT
@@ -505,4 +506,68 @@ TEST_CASE("ci workflow and sign.macos are part of the tooling every game project
     register_tooling_commands(registry, tmp.str());
     for (const char* name : {"project.new_ci_workflow", "sign.macos", "project.export"})
         CHECK_MESSAGE(registry.has(name), name);
+}
+
+// .github/workflows/release.yml, job `publish`: it cannot run here, so its text is checked for what makes a release verifiable.
+TEST_CASE("release workflow: publish signs the checksums, verifies them and attests the files") {
+    const std::string release = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "release.yml");
+    const std::string publish = job_of(release, "publish");
+    REQUIRE_FALSE(publish.empty());
+
+    // The steps of the job, each from its "- name:" or "- uses:" line to the next one.
+    auto step_with = [&](const std::string& needle) {
+        const std::size_t at = publish.find(needle);
+        REQUIRE_MESSAGE(at != std::string::npos, "no step has: " << needle);
+        const std::size_t begin = publish.rfind("\n      - ", at);
+        const std::size_t end = publish.find("\n      - ", at);
+        return publish.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+    };
+
+    const std::string sign = step_with("crypto.sign_file");
+    const std::string verify = step_with("crypto.verify_file");
+    const std::string attest = step_with("actions/attest-build-provenance");
+    const std::string create = step_with("gh release create");
+
+    // The list: every file of dist, sorted, names only, written before it is signed; the signature is a file of the release.
+    CHECK(has_text(sign, "sha256sum"));
+    CHECK(has_text(sign, "LC_ALL=C sort"));
+    CHECK(has_text(sign, "> SHA256SUMS"));
+    CHECK(has_text(sign, "dist/SHA256SUMS"));
+    CHECK(has_text(sign, "\"keyEnv\":\"FA_RELEASE_SIGNING_KEY\""));
+    CHECK(has_text(sign, "FactorIA-linux-x64.tar.gz"));       // the factoria that signs is the release's own
+    CHECK(has_text(sign, "-z \"$FA_RELEASE_SIGNING_KEY\""));  // no secret: the step fails, it never publishes unsigned
+    CHECK(has_text(sign, "exit 1"));
+    CHECK(has_text(verify, "dist/SHA256SUMS"));
+    CHECK(has_text(verify, "sha256sum -c SHA256SUMS"));
+    CHECK(has_text(create, "dist/*"));
+
+    // Order: sums and signature, then the check, then the attestation, then the release.
+    const std::size_t signAt = publish.find(sign), verifyAt = publish.find(verify), attestAt = publish.find(attest),
+                      createAt = publish.find(create);
+    CHECK(signAt < verifyAt);
+    CHECK(verifyAt < attestAt);
+    CHECK(attestAt < createAt);
+
+    // The secret: named once in the whole workflow, in the `env:` of the signing step, and never printed.
+    CHECK(count_of(release, "secrets.FA_RELEASE_SIGNING_KEY") == 1);
+    CHECK(has_text(sign, "FA_RELEASE_SIGNING_KEY: ${{ secrets.FA_RELEASE_SIGNING_KEY }}"));
+    CHECK_FALSE(has_text(publish, "set -x"));
+    CHECK_FALSE(has_text(publish, "echo \"$FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(publish, "echo $FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(publish, "env | "));
+    CHECK_FALSE(has_text(publish, "printenv"));
+    CHECK_FALSE(has_text(verify, "FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(create, "FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(attest, "FA_RELEASE_SIGNING_KEY"));
+
+    // The self-check uses the public key the build has compiled in (and the docs print: release_keys_test.cpp).
+    CHECK(has_text(verify, "\"publicKey\":\"" + std::string(release_key_infos()[0].publicKeyHex) + "\""));
+
+    // Provenance: pinned by the full commit, with the version in a comment, and the permissions the job needs for it.
+    CHECK(std::regex_search(attest,
+                            std::regex(R"(uses: actions/attest-build-provenance@[0-9a-f]{40}  # v\d+\.\d+\.\d+)")));
+    CHECK(has_text(attest, "subject-path: dist/*"));
+    CHECK(has_text(publish, "contents: write"));
+    CHECK(has_text(publish, "id-token: write"));
+    CHECK(has_text(publish, "attestations: write"));
 }

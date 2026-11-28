@@ -228,6 +228,50 @@ Pull requests from forks never receive the secrets. A pull request from a branch
 workflow runs on the ones that change `release.yml`: review those like any change that can read the secrets (a GitHub
 Environment with required reviewers is the stricter option).
 
+### Signing the release checksums
+
+Every release carries `SHA256SUMS` (the SHA-256 of every other file of the release, the `sha256sum` format, names only)
+and `SHA256SUMS.sig` (its 78-byte Ed25519 signature, the `FASG` file of `fa/core/crypto.h`), and GitHub attests the build
+provenance of every file. The `publish` job of `release.yml` makes all three, in this order: it writes the list over
+`dist/`, signs it with the `factoria` of the release's own `FactorIA-linux-x64.tar.gz` (`crypto.sign_file` with
+`keyEnv: FA_RELEASE_SIGNING_KEY`), verifies the signature with the public key of the repository (`crypto.verify_file`, the
+same key `docs/GETTING_STARTED.md` prints), runs `actions/attest-build-provenance` (pinned by commit; permissions
+`id-token: write` and `attestations: write` in that job only) and creates the release. A tag without the secret fails
+the job before anything is published: there is no unsigned release. The workflow runs on a pull request that changes it
+too, but `publish` runs only for a `v*` tag, so no pull request ever sees the key.
+
+The editor's update and `factoria setup players` download `SHA256SUMS` and `SHA256SUMS.sig`, call
+`verify_release_manifest` (`fa/tooling/release_keys.h`) and then `check_release_file` for the package: a package the signed
+list does not name, or whose SHA-256 differs, is not installed.
+
+| What | Where |
+|---|---|
+| `FA_RELEASE_SIGNING_KEY` | Repository secret: the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
+| Public keys | `fa/tooling/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
+| The next key | `release-2`'s private key is not a GitHub secret: the maintainers keep it offline (a password manager or a hardware token, with a second copy). It has never signed anything. |
+
+**Rotating the key** (the current one leaked, was lost, or is retired): a build accepts only the keys it carries, and every
+build since this feature carries both `release-1` and `release-2`.
+
+1. Put the private key of `release-2` in the secret (`gh secret set FA_RELEASE_SIGNING_KEY < release-2.key` from the
+   offline copy) and tag the next release: it is signed by `release-2`, and every build with this feature accepts it.
+   `release.yml`'s verify step (`"publicKey":"..."`) must name the key that signs, so change it in the same pull request,
+   together with the key text in `docs/GETTING_STARTED.md`; `ci_workflow_test.cpp` fails until they match
+   `release_keys.cpp`.
+2. In the same pull request, in `release_keys.cpp`, make `release-2` the current key (first in the list) and add a new next
+   key: make it offline with `factoria call crypto.keygen '{"out":"release-3.key"}'`, keep the key file offline, put its
+   public key and id in the file. Builds that carry only `release-1` and `release-2` still accept releases signed by
+   `release-2`; they cannot accept a release signed by `release-3`.
+3. So do not sign with `release-3` until the builds that carry it as the next key have been out long enough that people
+   run them (the editor's update shows which version is installed). A person on an older build installs the new FactorIA
+   by hand from the Releases page, which they can check by hand (`docs/GETTING_STARTED.md`, "Check your download").
+4. A leaked key cannot be revoked: builds keep trusting it. Rotate to the next key at once, tell people to install the
+   newest FactorIA, and remove the leaked key from `release_keys.cpp` in that release, so builds from then on do not
+   trust it.
+
+To check by hand what a release holds: `shasum -a 256 -c SHA256SUMS --ignore-missing`, and the signature as
+`docs/GETTING_STARTED.md` describes.
+
 ## Player size budgets
 
 Every game ships the same `factoria_player`, so its size is part of every game's size. CI measures it on each platform and

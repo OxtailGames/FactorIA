@@ -29,6 +29,11 @@
 #                                     show, size and SHA-256 (the Linux leg of `package` makes them; docs/design/BUILDING_RELEASE.md,
 #                                     "Example games in the release"). The download carries no examples: project.create
 #                                     {example} fetches them from releases/download/v<version>/ (fa/tooling/examples.h)
+#   SHA256SUMS, SHA256SUMS.sig        the SHA-256 of every file above (the `sha256sum` format) and its Ed25519 signature
+#                                     (fa/core/crypto.h) with the release key (secret FA_RELEASE_SIGNING_KEY); the editor's
+#                                     update and `factoria setup players` check a download against them
+#                                     (fa/tooling/release_keys.h). `publish` also attests the build provenance of every file
+#                                     (`gh attestation verify`). docs/design/BUILDING_RELEASE.md, "Signing the release checksums"
 #
 # Signing: with the repository secrets set, the executables are signed on Windows (signtool; the installer too) and
 # signed + notarized on macOS (codesign, notarytool). Without them these steps only print a notice and the packages
@@ -808,6 +813,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write  # the build provenance attestation is signed with the job's OIDC token
+      attestations: write
     steps:
       # Only the packages: the mobile-* artifacts are folders already inside them, and a folder cannot be an asset.
       - uses: actions/download-artifact@v4
@@ -826,6 +833,46 @@ jobs:
           path: src
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
+
+      # SHA256SUMS lists every file of the release (the `sha256sum` format, names only, sorted) and SHA256SUMS.sig is its
+      # Ed25519 signature (the 78-byte FASG file of fa/core/crypto.h) made with the release key. The editor's update and
+      # `factoria setup players` download both and refuse a package the signed list does not name or does not match
+      # (fa/tooling/release_keys.h). The factoria that signs is the one of the linux-x64 package of this very release; the
+      # key reaches only this step, as the secret FA_RELEASE_SIGNING_KEY (the 64 hex characters `crypto.keygen` writes), and
+      # nothing here prints it. Then the signature is verified in the same job with the public key of docs/GETTING_STARTED.md
+      # (the current key of fa/tooling/release_keys.cpp; a test keeps the three equal). A tag without the secret cannot
+      # publish an unsigned release.
+      - name: Sign the checksums of the release
+        env:
+          FA_RELEASE_SIGNING_KEY: ${{ secrets.FA_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$FA_RELEASE_SIGNING_KEY" ]; then
+            echo "::error::the secret FA_RELEASE_SIGNING_KEY is not set in this repository: a release is never published without a signed SHA256SUMS (docs/design/BUILDING_RELEASE.md, 'Signing the release checksums')"
+            exit 1
+          fi
+          (cd dist && find . -maxdepth 1 -type f -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > SHA256SUMS
+          test -s SHA256SUMS
+          mv SHA256SUMS dist/SHA256SUMS
+          cat dist/SHA256SUMS
+          signer="$RUNNER_TEMP/signer"
+          mkdir -p "$signer"
+          tar -xzf dist/FactorIA-linux-x64.tar.gz -C "$signer"
+          "$signer/FactorIA/factoria" call crypto.sign_file '{"file":"dist/SHA256SUMS","keyEnv":"FA_RELEASE_SIGNING_KEY"}'
+
+      - name: Verify the signature of the checksums
+        run: |
+          signer="$RUNNER_TEMP/signer"
+          "$signer/FactorIA/factoria" call crypto.verify_file '{"file":"dist/SHA256SUMS","publicKey":"d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e"}'
+          rm -rf "$signer"
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      # Build provenance (a signed statement, kept by GitHub, that these files were built by this workflow from this commit):
+      # `gh attestation verify <file> --repo OxtailGames/FactorIA`. Pinned by commit, as every action that gets a write token
+      # should be (v4.2.2).
+      - name: Attest the build provenance of the release files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: dist/*
 
       # The notes are what people who make games read in the editor's update dialog: the version's section of
       # CHANGELOG.md, not the list of pull requests.
