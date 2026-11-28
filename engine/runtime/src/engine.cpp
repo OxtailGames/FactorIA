@@ -1136,7 +1136,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             std::make_unique<WorldStreamer>(I.world, *I.loader);  // the cells of a StreamedWorld (world_streamer.h)
     }
     // Screenshots the engine named itself (game.screenshot without a path) pile up over a long session: drop the old ones.
-    if (!dir.empty()) prune_screenshots(stdfs::path(dir));
+    if (!dir.empty()) prune_screenshots(fs::path_from_utf8(dir));
     I.projectMtime = fs::modified_time(kProjectFileName);
     I.paused = config.editorMode;
     {

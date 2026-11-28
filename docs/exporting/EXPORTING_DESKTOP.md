@@ -89,6 +89,14 @@ my-game [projectDir | game.pak] [--scene scenes/level2.scene.json] [--fullscreen
 `--version` prints the engine version and build the player belongs to (`factoria_player 0.2.0 (build 1a2b3c4d5e6f)`,
 what `factoria version` prints after `factoria`) and exits.
 
+**What the player trusts.** The player runs the plugins, tools and tests of a game with no trust question only when the game
+is the one that sits next to the player binary itself: the `game/` folder or `game.pak` beside the executable (in a macOS
+`.app`, `Contents/Resources` and `Contents/Frameworks` of the bundle the executable is in). A folder or a `game.pak` named on
+the command line, or the current folder, is somebody's project: for it the player opens no native plugin and skips the
+tools and tests that ask for more than `{read, state}`, with a start-up problem that says so, even when the libraries sit
+next to it. It has no flag that skips this. To run such a project, read it and use `factoria trust <dir>` and then
+`factoria run <dir>`.
+
 **Linux requirements.** The Linux player is built in Valve's Steam Runtime "sniper" container (libstdc++ and libgcc
 linked in), so a Linux game needs glibc 2.31 or newer and the usual desktop libraries (`libX11`, `libXi`, `libXcursor`,
 `libGL.so.1`, `libEGL.so.1`, `libasound.so.2`): it runs in Steam's Linux runtime (Steam Deck included), on Ubuntu 20.04

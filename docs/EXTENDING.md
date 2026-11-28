@@ -399,9 +399,11 @@ the two iOS libraries.
   `factoria new`, `project.create`, New project and the Examples copies get) or by `FACTORIA_TRUSTED_PROJECTS` accepts
   whatever changes, so nothing is compared. Only the main library is checked, never the DLLs or dylibs it loads in turn. The hosts ask `fa::project_trusted` through `apply_project_trust`
   (`fa/tooling/project_trust.h`) before `Engine::init` and put the answer in `EngineConfig::projectTrusted`; an empty one
-  means not trusted. The exported player sets it to true only when its plugins come from the export (next to the executable, in
-  its pack or in `Frameworks`); `factoria_player <game folder>` or a player started in a folder with `factoria.json` is
-  somebody's project, so its plugins stay shut (run it with `factoria run` after `factoria trust`).
+  means not trusted. The exported player sets it to true only for the game that sits next to its own executable: the `game/`
+  folder or `game.pak` beside it and the libraries beside those (in a macOS `.app`, `Contents/Resources` and
+  `Contents/Frameworks` of the bundle the executable is in). `factoria_player <game folder or game.pak>` and a player
+  started in a folder with `factoria.json` run somebody's project: its plugins stay shut even when the libraries sit
+  beside the pack, and the player has no flag that skips this (use `factoria trust <dir>` and `factoria run <dir>`).
 - A library is loaded once per process and never unloaded: after rebuilding a plugin, restart `factoria run` (or the
   editor).
 

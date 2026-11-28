@@ -1037,8 +1037,7 @@ public:
     // project trusted and the engine held its plugins back, the project reopens once (trust_check_poll) so they load; with
     // unsaved work it says so instead. A reopen never repeats: the second engine starts verified.
     std::string trustVerifiedDir_;
-    std::atomic<bool> trustPluginsHeldBack_{
-        false};                    // the running engine was asked for the plugins' permission and said no
+    std::atomic<bool> trustPluginsHeldBack_{false};  // the engine asked for the plugins' permission and was told no
     int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)
     bool trustAutoReopen_ = true;  // the autotest turns it off outside its trust section
 

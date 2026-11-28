@@ -142,6 +142,44 @@ def main():
               and "probe add=3" not in ptext,
               "the player on an untrusted game folder does not open the plugin and says why", ptext)
 
+        # A pack with its libraries beside it, handed to the player as an argument (what a downloaded zip would hold):
+        # the player trusts only the game that sits next to its own executable, so the plugin stays shut.
+        pak_test = os.path.join(tmp, "pak_test")
+        os.makedirs(pak_test)
+        pak_exports = os.path.join(tmp, "pak_export")
+        code, out, err = run(["export", game, "--out", pak_exports, "--player", PLAYER, "--release"], env=env)
+        if check(code == 0, "factoria export (for the pack argument test)", out + err):
+            proot = os.path.join(pak_exports, "plugin-game-" + HOST)
+            found = []
+            for dirpath, _, files in os.walk(proot):
+                for f in files:
+                    if f == "game.pak" or f == LIBRARY_FILE:
+                        found.append(os.path.join(dirpath, f))
+            for f in found:
+                shutil.copy(f, pak_test)
+            check(os.path.isfile(os.path.join(pak_test, "game.pak")) and os.path.isfile(os.path.join(pak_test, LIBRARY_FILE)),
+                  "the export has a game.pak and the plugin library to copy beside it", str(found))
+            home1 = os.path.join(tmp, "home1")
+            qenv = dict(os.environ, APPDATA=home1, HOME=home1, XDG_DATA_HOME=home1)
+            qenv.pop("FA_TEST_PLUGINS", None)
+            try:
+                p = subprocess.run([PLAYER, os.path.join(pak_test, "game.pak"), "--frames", "5"], env=qenv,
+                                   capture_output=True, text=True, timeout=120)
+                if p.returncode == 77:
+                    print("skipped: " + (p.stdout + p.stderr).strip()[-300:], flush=True)
+                    sys.exit(1 if failures else 77)
+                qtext = p.stdout + p.stderr
+            except subprocess.TimeoutExpired:
+                qtext = "timeout"
+            for dirpath, _, files in os.walk(home1):
+                for f in files:
+                    if f == "log.txt":
+                        with open(os.path.join(dirpath, f), encoding="utf-8", errors="replace") as fh:
+                            qtext += fh.read()
+            check("is not loaded: this project is not trusted" in qtext and "probe add=3" not in qtext,
+                  "the player on a game.pak given as an argument, with the library beside it, does not open the plugin", qtext)
+            shutil.rmtree(pak_exports, ignore_errors=True)
+
         # factoria export, then the exported game alone (no environment variable: the library ships with it).
         exports = os.path.join(tmp, "export")
         code, out, err = run(["export", game, "--out", exports, "--player", PLAYER], env=env)
