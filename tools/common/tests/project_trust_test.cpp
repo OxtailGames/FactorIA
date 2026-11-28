@@ -871,8 +871,11 @@ TEST_CASE("project trust: the build-code scan leaves the usual spellings alone a
     CHECK(scan_imports("const f = this[`${x}`];").opaque);
     CHECK(scan_imports("const f = this[`con${x}`];").opaque);
     CHECK(scan_imports("const f = globalThis[`ev${'al'}`];").opaque);
-    // the name test and its ternary
-    CHECK_FALSE(scan_imports("const g = typeof globalThis !== 'undefined' ? globalThis : window;").opaque);
+    // the global object handed on as a value is flagged, behind a `typeof` test too (the UMD pattern asks for a folder trust)
+    CHECK(scan_imports("const g = typeof globalThis !== 'undefined' ? globalThis : window;").opaque);
+    CHECK(scan_imports("const g = typeof globalThis !== 'undefined' ? globalThis : {}; g['ev'+'al']('code');").opaque);
+    CHECK(scan_imports("if (typeof globalThis === 'object') g = c ? globalThis : 0;").opaque);
+    CHECK_FALSE(scan_imports("if (typeof globalThis === 'undefined') {} const w = typeof globalThis;").opaque);
     CHECK(scan_imports("const g = globalThis; g[k]();").opaque);
     CHECK(scan_imports("const g = cond ? globalThis : null; g[k]();").opaque);
     // comments that name the dangerous forms are comments; the same text in code is not
@@ -881,6 +884,33 @@ TEST_CASE("project trust: the build-code scan leaves the usual spellings alone a
     CHECK_FALSE(scan_imports("const x = 1; // globalThis[k]\n").opaque);
     CHECK(scan_imports("const x = globalThis[k]; // a comment\n").opaque);
     CHECK(scan_imports("const f = a.constructor('x');\n// done\n").opaque);
+    // JavaScript ends a `//` comment at \r, U+2028 and U+2029 too: what follows is code
+    CHECK(scan_imports("// x\rglobalThis[k]('code');").opaque);
+    CHECK(scan_imports("const k = 'ev' + 'al'; // x\rglobalThis[k]('code');").opaque);
+    CHECK(scan_imports("const k = 'ev' + 'al'; // x\xE2\x80\xA8"
+                       "globalThis[k]('code');")
+              .opaque);
+    CHECK(scan_imports("const k = 'ev' + 'al'; // x\xE2\x80\xA9"
+                       "globalThis[k]('code');")
+              .opaque);
+    CHECK(scan_imports("// x\xE2\x80\xA8"
+                       "globalThis[k]('code');")
+              .opaque);
+    CHECK(scan_imports("// x\rconst f = a.constructor // c\r('x');").opaque);
+    CHECK_FALSE(scan_imports("// do not use globalThis[name]\r\nconst x = 1;\r\n/* globalThis[k] */\r\n").opaque);
+    CHECK_FALSE(scan_imports("// do not use globalThis[name]\rconst x = 1;\r").opaque);
+    // a backtick in a string or a regular expression must not make a template look like a comment
+    CHECK(scan_imports("var r = /[/*]/, q = '`';\nvar t = `\n/* ${globalThis[k]('code')} */\n`;").opaque);
+    // a name that only a string or a template says it declares is not declared
+    CHECK(scan_imports("const s = 'var self = 1'; self[k] = 2;").opaque);
+    CHECK(scan_imports("const s = `var self = 1`; self[k] = 2;").opaque);
+    CHECK(scan_imports("// var self = 1\nself[k] = 2;").opaque);
+    // a name built with a comma, a conditional or a logical operator is the value of another expression
+    CHECK(scan_imports("const f = this['on' + x, 'ev' + 'al'];").opaque);
+    CHECK(scan_imports("const f = this[`on${x}`, `ev${y}`];").opaque);
+    CHECK(scan_imports("const f = this['on' + x || 'eval'];").opaque);
+    CHECK(scan_imports("const f = this['on' + x ? 'eval' : 'a'];").opaque);
+    CHECK(scan_imports("const f = this['on' + x ?? 'eval'];").opaque);
     // a comment the scan cannot be sure of stays in the text (a regular expression, a template): the safe side
     CHECK(scan_imports("const r = /[/*]/; globalThis[k]; /* */").opaque);
     CHECK(scan_imports("const a = `\n// `; globalThis[k]; //\n`").opaque);

@@ -1410,13 +1410,25 @@ std::size_t skip_blanks(const std::string& s, std::size_t i) {
     return i;
 }
 
+// Where the line that holds s[i] ends: the first line terminator JavaScript knows (\n, \r, U+2028, U+2029) at or after i,
+// or the end of the text. A `//` comment stops there, and so does a line whose backslash continues a string.
+std::size_t find_line_end(const std::string& s, std::size_t i) {
+    for (; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '\n' || c == '\r') return i;
+        if (c == 0xE2 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(s[i + 2]) == 0xA8 || static_cast<unsigned char>(s[i + 2]) == 0xA9))
+            return i;
+    }
+    return s.size();
+}
+
 // Blanks and comments (`code` has comments blanked already; the raw source does not).
 std::size_t skip_blanks_comments(const std::string& s, std::size_t i) {
     for (;;) {
         i = skip_blanks(s, i);
         if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/') {
-            const std::size_t nl = s.find('\n', i);
-            i = nl == std::string::npos ? s.size() : nl + 1;
+            i = find_line_end(s, i);
         } else if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
             const std::size_t e = s.find("*/", i + 2);
             i = e == std::string::npos ? s.size() : e + 2;
@@ -1427,7 +1439,7 @@ std::size_t skip_blanks_comments(const std::string& s, std::size_t i) {
 }
 
 // A string literal at s[i] ('...' or "..."): its text, or nullopt when it is not a plain one (an escape, a line break).
-// `template`: a template literal without a `${...}` (`eval`) is a plain string too.
+// `templates`: a template literal without a `${...}` (`eval`) is a plain string too.
 std::optional<std::string> literal_at(const std::string& s, std::size_t i, std::size_t* end = nullptr,
                                       bool templates = false) {
     if (i >= s.size() || (s[i] != '"' && s[i] != '\'' && !(templates && s[i] == '`'))) return std::nullopt;
@@ -1481,32 +1493,42 @@ void each_word(const std::string& s, std::string_view word, F&& f) {
     }
 }
 
-// The source with the comments that are certainly comments blanked (same length, newlines kept), for the pass over the raw
+// The source with the comments that are certainly comments blanked (same length, line breaks kept), for the pass over the raw
 // source: that pass exists because the masking does not know regular expression literals (`/[/*]/` looks like a comment to
 // it), so the masking cannot be trusted to say what is a comment. A comment counts as one only when it starts a line or
-// follows code on that line that holds no quote, backtick or slash (so no string and no regular expression can be open on
-// it), the line before does not end in a backslash, and the backticks before it pair up (not inside a template). Any other
-// comment stays in the text: a project that names `globalThis[k]` there asks for a folder trust, which is the safe side.
+// follows code on that line that holds no quote or slash (so no string and no regular expression can be open on it) and the
+// line before does not end in a backslash. A line ends at any JavaScript line terminator (\n, \r, U+2028, U+2029). A source
+// with a backtick keeps every comment: a quote or a regular expression can hide a template's start from any count of them,
+// and a template's text may look like a comment. Any comment that stays in the text is a safe-side flag: a project that
+// names `globalThis[k]` there asks for a folder trust.
 std::string strip_plain_comments(const std::string& s) {
+    if (s.find('`') != std::string::npos) return s;
     std::string out = s;
-    std::size_t backticks = 0;
-    bool plainLine = true;  // nothing on this line so far is a quote, a backtick or a slash
+    bool plainLine = true;  // nothing on this line so far is a quote or a slash
     const std::size_t n = s.size();
     auto blank = [&](std::size_t from, std::size_t to) {
         for (std::size_t k = from; k < to; ++k)
-            if (out[k] != '\n') out[k] = ' ';
+            if (out[k] != '\n' && out[k] != '\r') out[k] = ' ';
+    };
+    auto break_len = [&](std::size_t i) -> std::size_t {
+        if (find_line_end(s, i) != i) return 0;
+        return s[i] == '\xE2' ? 3 : 1;
     };
     for (std::size_t i = 0; i < n;) {
-        const char c = s[i];
-        if (c == '\n') {
-            plainLine = !(i > 0 && s[i - 1] == '\\');
-            ++i;
+        if (const std::size_t len = break_len(i); len > 0) {
+            // a `\r\n` pair is one break (judged at its `\n`); a backslash before the break continues a string onto the next line
+            if (!(s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) {
+                std::size_t back = i;
+                if (s[i] == '\n' && back > 0 && s[back - 1] == '\r') --back;
+                plainLine = !(back > 0 && s[back - 1] == '\\');
+            }
+            i += len;
             continue;
         }
-        if (c == '/' && plainLine && backticks % 2 == 0 && i + 1 < n) {
+        const char c = s[i];
+        if (c == '/' && plainLine && i + 1 < n) {
             if (s[i + 1] == '/') {
-                std::size_t e = s.find('\n', i);
-                if (e == std::string::npos) e = n;
+                const std::size_t e = find_line_end(s, i);
                 blank(i, e);
                 i = e;
                 continue;
@@ -1520,10 +1542,6 @@ std::string strip_plain_comments(const std::string& s) {
             }
         }
         if (c == '\'' || c == '"' || c == '/') plainLine = false;
-        if (c == '`') {
-            ++backticks;
-            plainLine = false;
-        }
         ++i;
     }
     return out;
@@ -1574,6 +1592,8 @@ bool begins_dangerous_name(std::string_view prefix) {
 // to the global object when that beginning cannot start such a name. `inner` is trimmed; `at` is where it starts in `s`.
 bool built_name_is_harmless(const std::string& s, std::string_view inner, std::size_t at) {
     if (inner.size() < 2) return false;
+    // `,` `?` `||` `&&` `??` make the name the value of another expression (this['on' + x, 'ev' + 'al']): its beginning says nothing
+    if (inner.find_first_of(",?|&") != std::string_view::npos) return false;
     if (inner.front() == '`') {
         if (inner.back() != '`') return false;
         const std::size_t cut = inner.find("${");
@@ -1597,8 +1617,9 @@ bool built_name_is_harmless(const std::string& s, std::string_view inner, std::s
 // ("globalThis['ev' + 'al']", "globalThis[k]"), or handed around as a value (Reflect.get(globalThis, k)). `this[...]` counts
 // when its index is more than a plain name or number (this[k] is a property of an object, never the global one in a module,
 // which is strict). Best effort: a first filter, never a guarantee. `code` is false for the raw source (a comment may then
-// match: a project that mentions these in a comment asks for a folder trust), which leaves `this[...]` out.
-bool may_build_code(const std::string& s, bool code) {
+// match: a project that mentions these in a comment asks for a folder trust), which leaves `this[...]` out. `bare` is the
+// source with comments, strings and templates blanked (same length): where the file declares `self` or `global` is read there.
+bool may_build_code(const std::string& s, bool code, const std::string& bare) {
     auto blanks = [&](std::size_t i) { return skip_blanks_comments(s, i); };
     for (std::size_t pos = s.find("constructor"); pos != std::string::npos; pos = s.find("constructor", pos + 11)) {
         const std::size_t after = pos + 11;
@@ -1662,7 +1683,7 @@ bool may_build_code(const std::string& s, bool code) {
     for (const char* w : {"globalThis", "window", "self", "global"}) {
         bool flagged = false;
         // `self` and `global` are ordinary names when the file declares them (`var self = this`)
-        if ((std::strcmp(w, "self") == 0 || std::strcmp(w, "global") == 0) && declares_name(s, w)) continue;
+        if ((std::strcmp(w, "self") == 0 || std::strcmp(w, "global") == 0) && declares_name(bare, w)) continue;
         each_word(s, w, [&](std::size_t pos, std::size_t after) {
             if (flagged) return;
             std::size_t b = pos;
@@ -1693,17 +1714,6 @@ bool may_build_code(const std::string& s, bool code) {
             while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
             if (b >= 6 && s.compare(b - 6, 6, "typeof") == 0 && (b == 6 || !ident_before(s, b - 6)))
                 return;  // typeof globalThis: a name test, no access
-            // typeof globalThis !== 'undefined' ? globalThis : window: the value of a name test, taken in the same statement
-            if (b > 0 && s[b - 1] == '?') {
-                const std::size_t from = s.find_last_of(";\n{}", b - 1);
-                const std::string_view test = std::string_view(s).substr(
-                    from == std::string::npos ? 0 : from + 1, b - 1 - (from == std::string::npos ? 0 : from + 1));
-                for (std::size_t t = test.find("typeof"); t != std::string_view::npos; t = test.find("typeof", t + 6)) {
-                    std::size_t k = t + 6;
-                    while (k < test.size() && std::isspace(static_cast<unsigned char>(test[k]))) ++k;
-                    if (test.compare(k, 10, "globalThis") == 0) return;
-                }
-            }
             const std::size_t n = blanks(after);
             if (n >= s.size() || s[n] == '.' || s[n] == '[' || (s[n] == '?' && n + 1 < s.size() && s[n + 1] == '.'))
                 return;
@@ -1805,7 +1815,8 @@ ImportScan scan_imports(const std::string& source) {
             });
     }
     // Function constructors and the global object reached by a name that is built at run time.
-    if (may_build_code(m.code, true) || may_build_code(strip_plain_comments(source), false)) out.opaque = true;
+    if (may_build_code(m.code, true, m.bare) || may_build_code(strip_plain_comments(source), false, m.bare))
+        out.opaque = true;
     // A raw-source eval( or Function( the masking hid (a regular expression read as a comment).
     for (const char* w : {"eval", "Function"})
         each_word(source, w, [&](std::size_t, std::size_t after) {
