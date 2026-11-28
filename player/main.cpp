@@ -28,7 +28,6 @@
 #include "fa/core/build_info.h"
 #include "fa/core/crash.h"
 #include "fa/core/fs.h"
-#include "fa/core/pack.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
