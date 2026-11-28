@@ -251,7 +251,7 @@ def main():
                 btext, bcode = "timeout", "timeout"
             check("ignored:" not in btext, "a game.pak that cannot be read says nothing was ignored", btext)
             check(bcode not in (0, "timeout") and "error: cannot read" in btext
-                  and os.path.join("pak_broken", "game.pak") in btext and btext.count("hint:") == 1,
+                  and "pak_broken/game.pak" in btext.replace("\\", "/") and btext.count("hint:") == 1,
                   "a truncated game.pak next to a copy of the player: an error with the file's path and one hint (exit %s)"
                   % bcode, btext)
             shutil.rmtree(pak_exports, ignore_errors=True)
