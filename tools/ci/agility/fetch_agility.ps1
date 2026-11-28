@@ -19,8 +19,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $Sha256 = $Sha256.ToLower()
 # The package version is major.minor.patch and the SDK version the program exports is its middle number (1.620.2 is 620):
-# a version of another shape would end as a non-number in the compile of d3d12_agility_exports.cpp, so it stops here.
-if ($Version -notmatch '^\d+\.(\d+)\.\d+$') {
+# a version of another shape would end as a non-number in the compile of d3d12_agility_exports.cpp, and a middle number
+# with a leading zero as an octal literal there, so it stops here.
+if ($Version -notmatch '^\d+\.([1-9]\d*)\.\d+$') {
     throw "-Version '$Version' is not a package version like 1.620.2 (its middle number is the D3D12SDKVersion the program exports)"
 }
 $sdk = $Matches[1]
@@ -51,7 +52,10 @@ if (-not (Test-Path $Cache)) {
     if ($hash -ne $Sha256) { Remove-Item $part; throw "Microsoft.Direct3D.D3D12 $Version is not the pinned file (SHA-256 $hash, pinned $Sha256)" }
     Move-Item $part $Cache -Force
 }
-$unpacked = "$Out-unpacked"
+# .NET resolves relative paths against the process directory, which Set-Location does not move: resolve them against
+# PowerShell's location first.
+$Cache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Cache)
+$unpacked = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath("$Out-unpacked")
 # Expand-Archive wants a .zip name, and a copy of the package next to the cached file would double the cache entry: the
 # .NET class reads the .nupkg as it is.
 Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -98,8 +98,9 @@ if(TARGET fa_test_render)
                 "D3D12Core.dll and d3d12SDKLayers.dll (x64) of the NuGet package Microsoft.Direct3D.D3D12, and its D3D12SDKVersion "
                 "(the middle number of the package version: 1.620.2 is 620).")
         endif()
-        if(NOT FA_D3D12_AGILITY_SDK_VERSION MATCHES "^[0-9]+$")
-            message(FATAL_ERROR "FA_D3D12_AGILITY_SDK_VERSION is '${FA_D3D12_AGILITY_SDK_VERSION}', not a number: it is the "
+        if(NOT FA_D3D12_AGILITY_SDK_VERSION MATCHES "^[1-9][0-9]*$")
+            message(FATAL_ERROR "FA_D3D12_AGILITY_SDK_VERSION is '${FA_D3D12_AGILITY_SDK_VERSION}', not a number above zero "
+                "without leading zeros (C++ would read 0620 as octal): it is the "
                 "D3D12SDKVersion the program exports, the middle number of the NuGet package version (1.620.2 is 620).")
         endif()
         foreach(dll D3D12Core.dll d3d12SDKLayers.dll)
