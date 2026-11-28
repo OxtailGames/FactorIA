@@ -1166,7 +1166,7 @@ const char* trust_status_name(TrustItemStatus s) {
 }
 
 Json ProjectTrustStatus::to_json() const {
-    Json items = Json::array();
+    Json itemList = Json::array();
     for (const TrustItem& it : this->items) {
         Json caps = Json::array();
         for (const std::string& c : it.declaredCapabilities) caps.push_back(c);
@@ -1180,7 +1180,7 @@ Json ProjectTrustStatus::to_json() const {
                                   {"wide", it.wide},
                                   {"status", trust_status_name(it.status)}});
         if (it.kind == TrustItemKind::Module) item["importedBy"] = Json(it.importedBy);
-        items.push_back(std::move(item));
+        itemList.push_back(std::move(item));
     }
     Json out = Json::object({{"trusted", trusted},
                              {"mode", trust_mode_name(mode)},
@@ -1190,7 +1190,7 @@ Json ProjectTrustStatus::to_json() const {
                              {"projectKey", projectKey},
                              {"needsDecision", needsDecision},
                              {"incomplete", incomplete},
-                             {"items", items},
+                             {"items", itemList},
                              {"changes", Json(changes)},
                              {"howToTrust", howToTrust},
                              {"problems", Json(problems)}});
