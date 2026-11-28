@@ -151,7 +151,8 @@ struct ScriptSystem::Impl {
     std::optional<bool>
         toolsLoadedTrusted;  // the answer reload_tools loaded the tools under (refresh_modules compares it)
     std::vector<SkippedTool> skippedTools;  // reload_tools: tools not evaluated because the project is not trusted
-    bool project_trusted() {                // asked lazily; a test run asks only when something needs it
+    SkippedTool* stub_for(const std::string& commandName);  // the skipped tool whose stub command is `commandName`
+    bool project_trusted() {  // asked lazily; a test run asks only when something needs it
         if (!trustCache) trustCache = projectTrustedFn ? projectTrustedFn() : false;
         return *trustCache;
     }
@@ -508,8 +509,11 @@ struct ScriptSystem::Impl {
     JSValue entity_object(Entity e);  // JS Entity wrapper (owned)
 
     // ================= tools & tests (script_tools.cpp)
-    void reload_tools();
+    // `askAgain` false: the caller (refresh_modules) has just asked the host and the answer in trustCache is the one to load under.
+    void reload_tools(bool askAgain = true);
     void unregister_tools();
+    // The text of a tool file that reload_tools scanned: the module loader evaluates exactly this text, not a second read of the file.
+    std::map<std::string, std::string> pinnedSources;
     // Registers the stub command of a tool left out because the project is not trusted, and lists it (skippedTools).
     void add_skipped_tool(SkippedTool t, const std::string& commandName);
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter);
