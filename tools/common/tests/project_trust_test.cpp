@@ -956,6 +956,19 @@ TEST_CASE("project trust: a specifier with an escape is opaque, in an import or 
         CHECK(scan_imports(std::string("const f = x.") + blank + "constructor('code');").opaque);
         CHECK(scan_imports(std::string("const f = x[") + blank + "'constructor']('code');").opaque);
     }
+    // every other backward scan reads a Unicode blank as it reads a space: the same result as with an ASCII space
+    for (const char* blank : {"\xC2\xA0", "\xE3\x80\x80", "\xE2\x80\xA8"}) {
+        const auto same = [&](const char* before, const char* after) {
+            const std::string withBlank = std::string(before) + blank + after;
+            const std::string withSpace = std::string(before) + " " + after;
+            return scan_imports(withBlank).opaque == scan_imports(withSpace).opaque;
+        };
+        CHECK(same("const", "self = this; self[k]('c')"));
+        CHECK(same("const g = typeof", "globalThis;"));
+        CHECK(same("x", ".import('c')"));
+        CHECK(same("new", "this.constructor('c')"));
+        CHECK(scan_imports(std::string("(async()=>{})") + blank + ".constructor('c')").opaque);
+    }
 }
 
 TEST_CASE("project trust: a folder with accents and other scripts in its name is the same project everywhere") {

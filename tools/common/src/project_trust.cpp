@@ -1748,10 +1748,8 @@ bool may_build_code(const std::string& s, bool code, const std::string& bare) {
     {
         bool flagged = false;
         each_word(s, "globalThis", [&](std::size_t pos, std::size_t after) {
-            std::size_t b = pos;
-            b = skip_blanks_back(s, b);
+            const std::size_t b = skip_blanks_back(s, pos);
             if (b > 0 && s[b - 1] == '.') return;
-            b = skip_blanks_back(s, b);
             if (b >= 6 && s.compare(b - 6, 6, "typeof") == 0 && (b == 6 || !ident_before(s, b - 6)))
                 return;  // typeof globalThis: a name test, no access
             const std::size_t n = blanks(after);
