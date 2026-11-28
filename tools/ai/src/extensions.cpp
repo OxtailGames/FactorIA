@@ -13,6 +13,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_trust.h"
 #include "util.h"
 
 namespace fa::ai {
@@ -522,11 +523,9 @@ Result<void> save_project_extensions(const std::vector<Extension>& entries, std:
 
 // --- trust -----------------------------------------------------------------------------------------------------------
 
+// One function with the project trust's key (fa/tooling/project_trust.h): the canonical folder in UTF-8.
 std::string canonical_project_key(std::string_view projectDir) {
-    std::error_code ec;
-    fsys::path p = fsys::weakly_canonical(absolute_project(projectDir), ec);
-    if (ec) p = absolute_project(projectDir);
-    return p.generic_string();
+    return project_canonical_folder(fs::path_from_utf8(projectDir));
 }
 
 std::string extensions_trust_path(std::string_view aiConfigPath) {
@@ -618,7 +617,7 @@ Result<void> trust_project_extensions(std::string_view trustPath, std::string_vi
     return write_trust(trustPath, std::move(root));
 }
 
-Result<void> forget_project_trust(std::string_view trustPath, std::string_view projectDir) {
+Result<void> forget_project_extensions_trust(std::string_view trustPath, std::string_view projectDir) {
     std::optional<util::AiFileLock> lock;
     if (auto locked = lock_trust(lock, trustPath); !locked) return locked;
     Json root = read_trust(trustPath);
@@ -631,13 +630,9 @@ Result<void> forget_project_trust(std::string_view trustPath, std::string_view p
 // ai-trust.json keeps one more record per project: "aiSettings": {<key>: {"hash": sha256 of .factoria/ai/settings.json}}. Apart
 // from "projects" so the extensions trust and this one never overwrite each other's record.
 
+// The project trust's key: the canonical folder, in lower case where names ignore case (one rule for both records).
 std::string ai_settings_trust_key(std::string_view projectDir) {
-    std::string key = canonical_project_key(projectDir);
-#if defined(_WIN32) || defined(__APPLE__)
-    // These file systems compare names without regard to case: C:/Games/Pong and c:/games/pong are one project.
-    for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-#endif
-    return key;
+    return project_trust_key(fs::path_from_utf8(projectDir));
 }
 
 bool project_ai_settings_trusted(std::string_view trustPath, std::string_view projectDir, std::string_view hash,

@@ -466,3 +466,54 @@ FA_PLUGIN_INIT(example) {
   `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted
   all of them (a game script gets `read` and `state`) gets `capability_denied`; `read_only` follows the declaration (1 only
   for `["read"]`). A plugin built for version 5 checks `api->version >= 5` first.
+
+### G.5 Project trust
+
+A project's `factoria.json` can name native libraries that load into the process with the rights of whoever runs it, and its
+`tools/` and `tests/` hold scripts that may ask for wider capabilities than `{read, state}` (a tool's `capabilities`, the
+`capabilities` option of `test(...)`). A project downloaded from somewhere, or a file an AI wrote after reading hidden
+instructions, must not run those unasked. The user's answer is recorded in `project-trust.json` (in the folder of
+`ai-trust.json`, owner-only permissions), one entry per project folder:
+
+- **version**: accepted for exactly these contents: the `plugins` section of `factoria.json` (canonical JSON), every native
+  library the host would load for the platform (the library's build folder, so the DLLs beside it count, linked folders
+  followed; debug files such as `.pdb` and `.dSYM` left out), every `tools/**/*.js` and every `tests/**/*.test.js` (the
+  `.js` in any case, as the loaders list them; a test file outside `tests/` never runs), and every module they import, by
+  their own imports in turn (an `import` of an absolute path outside the project is listed as outside it). When a script
+  names a module in a way a scan cannot read (`import(name)`, `eval`, `Function`), every `*.js` of the project counts,
+  imported by `(every script)`. Each by SHA-256. A new or changed one ends the trust; a file that is gone can run nothing
+  and is only listed. A project whose files cannot all be read (too many, a file that fails to open) is `incomplete` and
+  can only be trusted as a folder.
+- **folder**: "my own project": trusted whatever changes in it, as long as `factoria.json` keeps the `id` it had when it
+  was trusted (another id is another project: it asks again).
+
+A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
+
+A project with no plugins section, no tools and no tests has nothing to gate and is trusted. The editor asks when a
+project that is not trusted has a plugin or a tool or test that asks for more than `{read, state}` (the capabilities it
+declares are read by a scan of the source that evaluates nothing, for the person reading: `unknown` when they cannot be
+read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
+`factoria trust` in [the CLI](CLI.md).
+
+What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load, and its tools
+and tests that ask for more than `{read, state}` are skipped (a skipped tool's file is not evaluated; a skipped test is
+reported as skipped).
+
+Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
+project creators of the machine (`factoria new`, the editor's New project, an Examples copy, and `project.create` when the
+user calls it, not an AI or an MCP client), which trust the new project as a folder; a project made inside a project
+that is not trusted is not trusted either. No command, MCP tool or script API grants or forgets. That is a boundary for
+what runs inside the engine; a program with a shell of its own can drive a terminal like a person, so trusting is your
+act, in your own terminal or in the editor. `project.trust_status` (read only) returns the items with their hashes,
+declared capabilities, `importedBy` for modules and status (`unchanged`, `new`, `changed`, `missing`), what changed,
+`needsDecision`, `incomplete`, `problems` and how to trust.
+
+A CI machine, whose checkouts are fresh, lists its absolute project folders in the environment variable
+`FACTORIA_TRUSTED_PROJECTS` (`;` on Windows, `:` elsewhere), trusted as folders: the owner's setting, never the project's.
+`FACTORIA_PROJECT_TRUST_FILE` moves the record to another absolute file (the test runs give each test process its own, so
+they never touch the user's). A project cannot set either for itself: a relative value is ignored, both are ignored for a
+project whose AI client files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.claude/settings*.json`,
+`.codex/config.toml`, `.gemini/settings.json`) name them, as is `FACTORIA_AI_CONFIG` for the record's folder, and a record
+inside the project folder is not used; `problems` says which was ignored, and then the project is not trusted and a grant
+is refused until it is fixed. The files a new project gets never name them. In C++ (`fa/tooling/project_trust.h`):
+`project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.

@@ -502,6 +502,8 @@ void Editor::at_build_tools_script() {
     at_section_P4(at);
     section("X2");
     at_section_X2(at);
+    section("T4");
+    at_section_T4(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

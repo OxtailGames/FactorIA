@@ -893,7 +893,7 @@ void Editor::draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable
                                       "(.claude/settings*.json). The trust ends when "
                                       "its extensions file or either settings file changes.");
                 if (ImGui::Button("Stop trusting this project")) {
-                    if (auto r = ai::forget_project_trust(trustPath, projectDir_); r) {
+                    if (auto r = ai::forget_project_extensions_trust(trustPath, projectDir_); r) {
                         x.projectTrusted = false;
                         x.trustMessage = "No longer trusted.";
                     } else {

@@ -367,6 +367,19 @@ void Editor::on_init() {
         std::error_code ec;
         stdfs::create_directories(base, ec);
         atOutDir_ = base.string();
+        // The trust record (fa/tooling/project_trust.h): the sections that make a project (New project, an example) trust it as the
+        // user's own, and the trust section grants: never into the user's real project-trust.json. The processes it starts (a
+        // game run, `factoria`) read the same file through FACTORIA_PROJECT_TRUST_FILE.
+        {
+            const stdfs::path trustFile = base / "project-trust.json";
+            stdfs::remove(trustFile, ec);
+            set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
+#ifdef _WIN32
+            _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
+#else
+            setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
+#endif
+        }
         // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
         {
             const std::string machineConfig = (base / "export_config.json").string();
@@ -518,6 +531,8 @@ void Editor::on_init() {
         } else {
             dir = r->dir;
             atTempProject_ = dir;
+            trust_created_project(
+                proj);  // the fixture is the user's own project (its platformer test asks for writeProject)
         }
     } else {
         std::string h = home_dir();
@@ -786,8 +801,11 @@ bool Editor::boot(const std::string& dirIn) {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, projectName_));
         FA_INFO("editor", "opened project '{}' ({})", projectName_, projectDir_);
         if (!aiDetected_.load() && !aiDetecting_.load()) ai_refresh_providers();
+        trust_check_after_boot();
     } else {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, ""));  // the Open or create a project dialog
+        trust_ = ProjectTrustStatus{};
+        trustShown_ = trustAsked_ = false;
     }
     return engine_ != nullptr;
 }
@@ -2042,6 +2060,7 @@ void Editor::build_ui() {
     feedback_share_tick();
     draw_share_settings_window();
     draw_update_popup();
+    draw_trust_window();
     draw_share_consent();
     draw_send_window();
     draw_disk_update_notice();

@@ -362,7 +362,7 @@ TEST_CASE("project settings: saving on this computer records the acceptance; tru
     CHECK_FALSE(project_ai_settings_trusted(trust, s.proj.str(), ""));
     REQUIRE(trust_project_extensions(trust, s.proj.str(), "h1"));  // the extensions' record does not remove it
     CHECK(project_ai_settings_trusted(trust, s.proj.str(), r->fileHash));
-    REQUIRE(forget_project_trust(trust, s.proj.str()));
+    REQUIRE(forget_project_extensions_trust(trust, s.proj.str()));
     CHECK(project_ai_settings_trusted(trust, s.proj.str(), r->fileHash));
     CHECK_FALSE(trust_project_ai_settings(trust, s.proj.str(), ""));
 #if defined(_WIN32) || defined(__APPLE__)

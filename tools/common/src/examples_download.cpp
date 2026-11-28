@@ -18,6 +18,7 @@
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/setup_parse.h"
 #include "setup_internal.h"
 #include "util.h"
@@ -759,6 +760,10 @@ Result<ScaffoldResult> create_example_project(const SetupContext& ctx, const std
         fs::replace_file(fs::os_path(download.path), fs::os_path(cachedZip), ec);
         if (!ec) download.keep();
     }
+
+    // A person who asked for this copy on this computer (the editor's examples, a command the user runs) owns it: trusted as a
+    // folder. An AI or MCP caller, or a folder inside a project nobody trusted, gets no trust (fa/tooling/project_trust.h).
+    trust_project_created_by_command(dir);
 
     ScaffoldResult result;
     result.dir = fs::path_to_utf8(dir);

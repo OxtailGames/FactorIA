@@ -8216,6 +8216,18 @@ Tests run inside this engine instance and change the world; reload the scene aft
 | `filter` | string | no | Only run test cases whose name contains this. |
 | `files` | array | no | Test files, folders or globs, project-relative (default: every tests/**/*.test.js). |
 
+### `project.trust_status`
+
+Not released yet (on main after 0.39.0).
+
+Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.
+
+Capabilities: read
+
+Returns {trusted, mode ("version" | "folder"), recorded, source ("record" | "environment" | "nothing to gate" | "none"), when, projectKey, needsDecision, incomplete, items[], changes[], howToTrust, problems[]}. `items` lists what a person must accept: the plugins section of factoria.json, each plugin's native library (with its path, `outsideProject` for an absolute path or a ${NAME}), every tools/**/*.js the tool loader loads, every tests/**/*.test.js the test runner runs, and every module they import (kind "module", with `importedBy`; an absolute import outside the project is `outsideProject`; when a script names a module in a way a static scan cannot read, every *.js of the project, importedBy ["(every script)"]). Only a person grants the trust (`factoria trust` in their own terminal, or the editor's dialog): no command, MCP tool or script API does. Example: {}. The fields: below, and docs/EXTENDING.md, "G.5 Project trust".
+
+Each item has its SHA-256 ("" when the file is not there), the `declaredCapabilities` a static scan of a tool or test reads (display only, never the decision; ["unknown"] when the source does not say it plainly), `wide` (asks for more than read and state; a module: a wide tool or test imports it) and a `status` against what was accepted (unchanged, new, changed, missing). `changes` says in words what is new or changed since the person accepted; `incomplete` is true when something could not be read completely (then the project cannot be trusted by version); `howToTrust` is the exact command line; `problems` names an environment variable that was ignored or a damaged record.
+
 ### `project.validate`
 
 Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.
