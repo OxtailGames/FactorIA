@@ -189,6 +189,9 @@ def main():
             try:
                 p = subprocess.run([os.path.join(twin, os.path.basename(PLAYER)), "--frames", "5"], env=tenv,
                                    capture_output=True, text=True, timeout=120)
+                if p.returncode == 77:
+                    print("skipped: " + (p.stdout + p.stderr).strip()[-300:], flush=True)
+                    sys.exit(1 if failures else 77)
                 ttext = p.stdout + p.stderr
             except subprocess.TimeoutExpired:
                 ttext = "timeout"
@@ -199,6 +202,25 @@ def main():
                             ttext += fh.read()
             check("probe add=3" in ttext,
                   "the same game.pak with its library beside a copy of the player opens the plugin", ttext)
+            # A truncated game.pak next to a copy of the player: it stops with an error that names the file.
+            broken = os.path.join(tmp, "pak_broken")
+            os.makedirs(broken)
+            shutil.copy(PLAYER, broken)
+            with open(os.path.join(pak_test, "game.pak"), "rb") as fh:
+                head = fh.read(40)
+            with open(os.path.join(broken, "game.pak"), "wb") as fh:
+                fh.write(head)
+            try:
+                p = subprocess.run([os.path.join(broken, os.path.basename(PLAYER)), "--frames", "5"], env=tenv,
+                                   capture_output=True, text=True, timeout=120)
+                btext = p.stdout + p.stderr
+                bcode = p.returncode
+            except subprocess.TimeoutExpired:
+                btext, bcode = "timeout", "timeout"
+            check(bcode not in (0, "timeout") and "error: cannot read" in btext
+                  and os.path.join("pak_broken", "game.pak") in btext and btext.count("hint:") == 1,
+                  "a truncated game.pak next to a copy of the player: an error with the file's path and one hint (exit %s)"
+                  % bcode, btext)
             shutil.rmtree(pak_exports, ignore_errors=True)
 
         # factoria export, then the exported game alone (no environment variable: the library ships with it).

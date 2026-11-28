@@ -22,6 +22,7 @@
 // Mobile entry points are UNTESTED on the Linux development machine (CI builds them).
 #include "fa/core/engine_version.h"
 #include <cctype>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -188,20 +189,23 @@ int main() {
 namespace {
 
 stdfs::path executable_dir() {
-    std::error_code ec;
 #if defined(_WIN32)
-    // Grow the buffer while the name is truncated (n == size); fail past the longest path Windows has (32767).
-    for (DWORD size = MAX_PATH * 4; size <= 32768; size *= 2) {
+    // Grow the buffer while the name is truncated (n == size): 1040, 2080, ... up to 32768 characters (a path is at most
+    // 32767), and give up when that one is truncated too.
+    for (DWORD size = MAX_PATH * 4;; size = std::min<DWORD>(size * 2, 32768)) {
         std::wstring buf(size, L'\0');
         const DWORD n = GetModuleFileNameW(nullptr, buf.data(), size);
         if (n == 0) break;
         if (n < size) return stdfs::path(buf.substr(0, n)).parent_path();
+        if (size >= 32768) break;
     }
 #elif defined(__APPLE__)
+    std::error_code ec;
     char buf[4096];
     uint32_t size = sizeof(buf);
     if (_NSGetExecutablePath(buf, &size) == 0) return stdfs::weakly_canonical(buf, ec).parent_path();
 #else
+    std::error_code ec;
     stdfs::path p = stdfs::read_symlink("/proc/self/exe", ec);
     if (!ec) return p.parent_path();
 #endif
@@ -475,7 +479,7 @@ int main(int argc, char** argv) {
 #if defined(__APPLE__)
     const bool inBundle = !exeDir.empty() && exeDir.filename() == "MacOS";
 #else
-    const bool inBundle = false;
+    constexpr bool inBundle = false;
 #endif
     const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
     stdfs::path nextToExe, nextToExePlugins;
@@ -489,23 +493,27 @@ int main(int argc, char** argv) {
         nextToExePlugins = exeDir.parent_path() / "Frameworks";
     }
     bool releasePack = false;
+    std::vector<std::string> ignored;  // what a release build ignored of the command line, said once (flush_ignored)
+    const auto flush_ignored = [&ignored] {
+        for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
+        ignored.clear();
+    };
     if (!nextToExe.empty()) {
         auto opened = fa::PackReader::open(nextToExe);
         if (!opened.ok())
-            return startup_error("error: cannot read '" + nextToExe.string() +
-                                 "' (the game.pak next to this player): " + opened.error().to_string() +
+            return startup_error("error: cannot read '" + fa::fs::path_to_utf8(nextToExe) +
+                                 "' (the game.pak next to this player): " + opened.error().message +
                                  "\nhint: remove that file, or export the game again with this version of FactorIA.\n");
         releasePack = opened.value()->is_release();
     }
     if (releasePack) {
         const char* why = "ignored: this is a release build, it runs only its game.pak";
-        // The OpenGL player the Vulkan one started in its place (same arguments) has nothing new to say.
-        const char* fallbackFrom = std::getenv(fa::kGpuFallbackFromEnv);
-        const bool say = !(fallbackFrom && *fallbackFrom);
-        if (say && !projectArg.empty()) std::fprintf(stderr, "%s (the argument '%s')\n", why, projectArg.c_str());
-        if (say && !scene.empty()) std::fprintf(stderr, "%s (--scene %s)\n", why, scene.c_str());
-        if (say && (has_project(exeDir / "game") || (inBundle && has_project(resources / "game"))))
-            std::fprintf(stderr, "%s (the loose game folder next to it)\n", why);
+        // Printed once the run is settled (flush_ignored below): the Vulkan player may still hand the game to the OpenGL
+        // one, which prints them itself.
+        if (!projectArg.empty()) ignored.push_back(std::string(why) + " (the argument '" + projectArg + "')");
+        if (!scene.empty()) ignored.push_back(std::string(why) + " (--scene " + scene + ")");
+        if (has_project(exeDir / "game") || (inBundle && has_project(resources / "game")))
+            ignored.push_back(std::string(why) + " (the loose game folder next to it)");
         packFile = nextToExe;
         projectDir = nextToExe.parent_path() / "game";
         pluginDir = nextToExePlugins;
@@ -540,10 +548,11 @@ int main(int argc, char** argv) {
     if (!packFile.empty()) {
         // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
         if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok())
-            return startup_error("error: " + mounted.error().to_string() + "\n");
+            return (flush_ignored(), startup_error("error: " + mounted.error().to_string() + "\n"));
         fa::fs::set_project_root(projectDir);
     }
     if (packFile.empty() ? !has_project(projectDir) : !fa::fs::exists(fa::kProjectFileName)) {
+        flush_ignored();
         return startup_error(
             std::string("error: no ") + fa::kProjectFileName + " in '" +
             (packFile.empty() ? projectDir : packFile).string() +
@@ -598,8 +607,11 @@ int main(int argc, char** argv) {
             };
         }
 #endif
+        // The Vulkan player that started the OpenGL one in its place has exec'd by now: its lines are the OpenGL player's.
+        flush_ignored();
         report_crashes_to_file(fa::fs::user_dir(), *proj);
     } else {
+        flush_ignored();
         return startup_error("error: " + proj.error().to_string() + "\n");
     }
     if (checkRun) {
@@ -724,7 +736,9 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     fa::EngineConfig cfg;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
-    cfg.projectTrusted = [] { return true; };  // its plugins, tools and tests are the export's own: its maker trusted them
+    cfg.projectTrusted = [] {
+        return true;
+    };                              // its plugins, tools and tests are the export's own: its maker trusted them
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));
