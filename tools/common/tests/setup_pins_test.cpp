@@ -56,8 +56,8 @@ TEST_CASE("setup pins: every entry has an https URL on an allowed host, a versio
         if (p.source == kPinSourceVendor) CHECK((p.id == "jdk" || p.id == "android-cmdline-tools"));
         if (p.source == kPinSourcePerFile) CHECK(p.id == "fidelityfx");
     }
-    for (const char* id : {"cmake", "emsdk", "appimagetool", "appimage-runtime", "sokol-shdc", "ffmpeg", "directstorage",
-                           "dxc", "streamline", "xess", "fidelityfx", "jdk", "android-cmdline-tools"})
+    for (const char* id : {"cmake", "emsdk", "appimagetool", "appimage-runtime", "sokol-shdc", "ffmpeg",
+                           "directstorage", "dxc", "streamline", "xess", "fidelityfx", "jdk", "android-cmdline-tools"})
         CHECK_MESSAGE(ids.count(id) == 1, "no pin named " << id);
 }
 
@@ -130,12 +130,14 @@ TEST_CASE("setup pins: no installer holds a download address of its own") {
         const char* fragment;
     };
     const Allowed allowed[] = {
-        {"setup_parse.cpp", "https://github.com/"},  // is_trusted_download_url and parse_github_release: checks, not downloads
+        {"setup_parse.cpp",
+         "https://github.com/"},  // is_trusted_download_url and parse_github_release: checks, not downloads
         {"setup_players.cpp", "https://api.github.com/"},  // the release listing of `setup players` (not a download)
         {"setup_players.cpp", "https://github.com/"},      // a link in a message
     };
-    const char* const hosts[] = {"https://github.com", "https://raw.githubusercontent.com", "https://api.nuget.org",
-                                 "https://api.adoptium.net", "https://dl.google.com", "https://api.github.com"};
+    const char* const hosts[] = {"https://github.com",    "https://raw.githubusercontent.com",
+                                 "https://api.nuget.org", "https://api.adoptium.net",
+                                 "https://dl.google.com", "https://api.github.com"};
     int files = 0;
     const stdfs::path dir = stdfs::path(FA_REPO_ROOT) / "tools" / "common" / "src";
     for (const auto& entry : stdfs::directory_iterator(dir)) {
@@ -161,8 +163,7 @@ TEST_CASE("setup pins: no installer holds a download address of its own") {
 }
 
 TEST_CASE("setup pins: the docs list every pin") {
-    const std::string doc =
-        testing::read_all(stdfs::path(FA_REPO_ROOT) / "docs" / "exporting" / "EXPORTING_SETUP.md");
+    const std::string doc = testing::read_all(stdfs::path(FA_REPO_ROOT) / "docs" / "exporting" / "EXPORTING_SETUP.md");
     const std::size_t at = doc.find("### What setup downloads");
     REQUIRE(at != std::string::npos);
     const std::string section = doc.substr(at);

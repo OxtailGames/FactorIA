@@ -14,22 +14,23 @@
 namespace fa {
 
 // SetupPin::source
-inline constexpr const char* kPinSourcePinned = "pinned";             // the file's SHA-256 is in `sha256`
-inline constexpr const char* kPinSourceVendor = "vendor checksum";    // the vendor's own listing says it (checked at install)
-inline constexpr const char* kPinSourcePerFile = "per-file pins";     // no archive: every file has its hash in setup.h
+inline constexpr const char* kPinSourcePinned = "pinned";  // the file's SHA-256 is in `sha256`
+inline constexpr const char* kPinSourceVendor =
+    "vendor checksum";  // the vendor's own listing says it (checked at install)
+inline constexpr const char* kPinSourcePerFile = "per-file pins";  // no archive: every file has its hash in setup.h
 
 struct SetupPin {
     std::string id;         // "cmake", "ffmpeg", "dxc"...: the same id can appear once per host and CPU
     std::string component;  // the `factoria setup` component that installs it ("cmake", "webplayer", "ffmpeg"...)
     std::string what;       // "CMake (Kitware's official release)"
     std::string version;
-    std::string host;       // "windows" | "linux" | "macos"; "" = any
-    std::string arch;       // "x64" | "aarch64"; "" = any
-    std::string url;        // https://...; for a vendor-checksum entry the listing the install reads
-    std::string sha256;     // 64 hex digits; "" unless source is "pinned"
-    int sizeMb = 0;         // the download, approximately; 0 = unknown
+    std::string host;    // "windows" | "linux" | "macos"; "" = any
+    std::string arch;    // "x64" | "aarch64"; "" = any
+    std::string url;     // https://...; for a vendor-checksum entry the listing the install reads
+    std::string sha256;  // 64 hex digits; "" unless source is "pinned"
+    int sizeMb = 0;      // the download, approximately; 0 = unknown
     std::string licence;
-    std::string source;     // kPinSource*
+    std::string source;  // kPinSource*
 };
 
 // Every pin, in a stable order.

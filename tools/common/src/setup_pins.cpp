@@ -28,7 +28,8 @@ constexpr CmakeAsset kCmakeAssets[] = {
     {"windows", "x64", "windows-x86_64.zip", "d163cd3ab4959b0a53fa8988f2ddbd2e6c501658201e6a154386bad9dbe4f836", 45},
     {"windows", "aarch64", "windows-arm64.zip", "fa648fd417f44e6cb08928964a480ade0d18df421f9b623639dba22f9b301e4e", 40},
     {"linux", "x64", "linux-x86_64.tar.gz", "5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf", 50},
-    {"linux", "aarch64", "linux-aarch64.tar.gz", "b4cc788d63112b2749b40627e719eb5d3b8ed8f00c36d77189f4019cfe64bc9e", 50},
+    {"linux", "aarch64", "linux-aarch64.tar.gz", "b4cc788d63112b2749b40627e719eb5d3b8ed8f00c36d77189f4019cfe64bc9e",
+     50},
 };
 
 // emsdk (the installer of the Emscripten SDK, https://github.com/emscripten-core/emsdk): the commit the tag
@@ -65,15 +66,17 @@ std::vector<SetupPin> build() {
 
     // The Emscripten SDK installer
     add("emsdk", "webplayer", "emsdk, the Emscripten SDK installer (GitHub archive of one commit)",
-        kSetupEmscriptenVersion, "", "", std::string("https://github.com/emscripten-core/emsdk/archive/") + kEmsdkCommit + ".tar.gz",
-        kEmsdkSha256, 1, "MIT");
+        kSetupEmscriptenVersion, "", "",
+        std::string("https://github.com/emscripten-core/emsdk/archive/") + kEmsdkCommit + ".tar.gz", kEmsdkSha256, 1,
+        "MIT");
 
     // AppImage tools
     add("appimagetool", "appimage", "appimagetool", kSetupAppimagetoolVersion, "linux", "x64",
         std::string("https://github.com/AppImage/appimagetool/releases/download/") + kSetupAppimagetoolVersion +
             "/appimagetool-x86_64.AppImage",
         kSetupAppimagetoolSha256, 15, "MIT");
-    add("appimage-runtime", "appimage", "AppImage runtime (type2-runtime)", kSetupAppImageRuntimeVersion, "linux", "x64",
+    add("appimage-runtime", "appimage", "AppImage runtime (type2-runtime)", kSetupAppImageRuntimeVersion, "linux",
+        "x64",
         std::string("https://github.com/AppImage/type2-runtime/releases/download/") + kSetupAppImageRuntimeVersion +
             "/runtime-x86_64",
         kSetupAppImageRuntimeSha256, 1, "MIT");
@@ -94,18 +97,20 @@ std::vector<SetupPin> build() {
             b.sha256, b.sizeMb, "GPL-2.0-or-later (a GPL build with libx264)");
 
     // DirectStorage
-    add("directstorage", "directstorage", "Microsoft.Direct3D.DirectStorage (NuGet package)", kSetupDirectStorage.version,
-        "", "",
+    add("directstorage", "directstorage", "Microsoft.Direct3D.DirectStorage (NuGet package)",
+        kSetupDirectStorage.version, "", "",
         std::string("https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.directstorage/") +
             kSetupDirectStorage.version + "/microsoft.direct3d.directstorage." + kSetupDirectStorage.version + ".nupkg",
-        kSetupDirectStorage.sha256, kSetupDirectStorage.sizeMb, "Microsoft's licence in the package (kept with the DLLs)");
+        kSetupDirectStorage.sha256, kSetupDirectStorage.sizeMb,
+        "Microsoft's licence in the package (kept with the DLLs)");
 
     // DXC
     for (const DxcBuild& b : kSetupDxcBuilds)
         add("dxc", "dxc", "DXC, Microsoft's DirectX Shader Compiler", kSetupDxcVersion, b.host, b.arch,
-            std::string("https://github.com/microsoft/DirectXShaderCompiler/releases/download/") + kSetupDxcRelease + "/" +
-                b.asset,
-            b.sha256, b.sizeMb, "LLVM Apache-2.0 with LLVM exceptions / NCSA, and Microsoft's own (kept with the compiler)");
+            std::string("https://github.com/microsoft/DirectXShaderCompiler/releases/download/") + kSetupDxcRelease +
+                "/" + b.asset,
+            b.sha256, b.sizeMb,
+            "LLVM Apache-2.0 with LLVM exceptions / NCSA, and Microsoft's own (kept with the compiler)");
 
     // Vendor SDKs
     for (const VendorSdk* sdk : kSetupVendorSdks) {
@@ -121,8 +126,8 @@ std::vector<SetupPin> build() {
         "https://api.adoptium.net/v3/assets/latest/" + std::to_string(kSetupJdkMajor) + "/hotspot", "", 200,
         "GPL-2.0 with the Classpath Exception", kPinSourceVendor);
     add("android-cmdline-tools", "android", "Android command-line tools (Google's repository listing)",
-        std::string(kSetupAndroidCmdlineTools).substr(std::string(kSetupAndroidCmdlineTools).find(';') + 1), "", "", kSdkRepositoryUrl, "", 150, "Android Software Development Kit License Agreement",
-        kPinSourceVendor);
+        std::string(kSetupAndroidCmdlineTools).substr(std::string(kSetupAndroidCmdlineTools).find(';') + 1), "", "",
+        kSdkRepositoryUrl, "", 150, "Android Software Development Kit License Agreement", kPinSourceVendor);
     return v;
 }
 

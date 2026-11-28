@@ -257,9 +257,11 @@ endings stay as they are, fields equal to their default are removed, and a save 
 
 ### What setup downloads
 
-Every file `factoria setup` downloads is listed in one table of the engine (`tools/common/src/setup_pins.cpp`), with its
-version, its address and the SHA-256 the file is checked against before anything is unpacked; the installers hold no
-address of their own, and a test fails when one does. Only these hosts are used: `github.com`, `raw.githubusercontent.com`,
+Every file `factoria setup` downloads itself is listed in one table of the engine (`tools/common/src/setup_pins.cpp`), with
+its version, its address and the hash the file is checked against before anything is unpacked; the installers hold no
+address of their own, and a test fails when one does. Three downloads are not in the table, and say so here: the toolchain
+`emsdk install` fetches (emsdk's own checks), the Android packages `sdkmanager` fetches (platform-tools, build-tools and
+platforms, from `dl.google.com`, checked by `sdkmanager` against Google's repository listing), and the players (below). Only these hosts are used: `github.com`, `raw.githubusercontent.com`,
 `api.nuget.org`, `api.adoptium.net` and `dl.google.com`. `setup.status` says, for each installed component, which entries it
 came from (`origin`: the entry, its version, the host, and whether the install checked the hash; `unknown` when the
 component was installed by an older factoria or by hand).
@@ -278,10 +280,10 @@ component was installed by an older factoria or by hand).
 | `xess` | `xess` | 3.0.2 | github.com | a SHA-256 of the zip and of each kept file | Intel's |
 | `fidelityfx` | `fidelityfx` | 2.4.0 | raw.githubusercontent.com | a SHA-256 of each file (no archive) | AMD's |
 | `jdk` | `android` | 21 (newest) | github.com (the link Adoptium's listing gives; `api.adoptium.net` for the listing) | **the vendor's checksum**: Adoptium's listing gives the SHA-256 of the build, over HTTPS. Not pinned, on purpose: a pinned build would stay on one JDK patch release and miss its security fixes | GPL-2.0 with the Classpath Exception |
-| `android-cmdline-tools` | `android` | 22.0 | dl.google.com | **the vendor's checksum**: Google's repository listing gives the SHA-1 (the only hash it publishes) of the pinned revision. A table hash would have to be changed with every re-upload of Google's | Android SDK License Agreement |
+| `android-cmdline-tools` | `android` | 22.0 | dl.google.com | **the vendor's checksum**: Google's repository listing gives the SHA-1 (the only hash it publishes) of the pinned revision. A table hash would have to be changed with every re-upload of Google's. When Google no longer lists revision 22.0, setup takes the newest revision the listing has, checked the same way | Android SDK License Agreement |
 
 The `players` component downloads the release assets of FactorIA itself (`github.com/OxtailGames/FactorIA`), each checked
-against the SHA-256 GitHub lists for the asset.
+against the SHA-256 GitHub lists for the asset; when GitHub lists none, only the size is compared (setup says so).
 
 ### Vendor SDK licences
 
