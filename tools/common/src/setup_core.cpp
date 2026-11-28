@@ -280,7 +280,11 @@ DownloadResult SetupContext::fetch(const DownloadRequest& request) const {
     if (rq.maxBytes) {
         std::error_code ec;
         const std::uint64_t size = stdfs::file_size(fs::os_path(fs::path_from_utf8(rq.destination)), ec);
-        if (!ec && size > rq.maxBytes)
+        if (ec)  // fail closed: a size that cannot be read is not a size under the cap
+            return refuse(make_error("Downloading " + what + ": the size of the file that arrived cannot be read (" +
+                                         ec.message() + ").",
+                                     "Run it again; nothing was kept."));
+        if (size > rq.maxBytes)
             return refuse(make_error("Downloading " + what + ": the file has " + std::to_string(size) +
                                          " bytes, more than the " + std::to_string(rq.maxBytes) + " it should have.",
                                      "The download is not the file it should be; nothing was kept."));

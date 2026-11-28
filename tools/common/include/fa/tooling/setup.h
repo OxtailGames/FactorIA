@@ -333,7 +333,8 @@ struct DownloadRequest {
     std::function<void(std::uint64_t bytesSoFar)> onBytes;  // about twice a second while it runs; may be empty
     const CancelFlag* cancel = nullptr;
     // 0 = no limit. A file bigger than this is refused (curl gets --max-filesize, and SetupContext::fetch checks the
-    // size of the file that arrived, since a reply without a Content-Length passes curl's own limit).
+    // size of the file that arrived, since a reply without a Content-Length passes curl's own limit and is only refused
+    // once it is whole on disk).
     std::uint64_t maxBytes = 0;
     // True = the download must end (after the redirects) on a GitHub release address: https on github.com,
     // objects.githubusercontent.com or release-assets.githubusercontent.com (fa::release_download_host_allowed). A
