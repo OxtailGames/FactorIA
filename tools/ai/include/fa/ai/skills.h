@@ -12,6 +12,7 @@
 // skill folders, or "engine:<name>". A skill found in a skills folder with no entry is on for kDefaultExtensionRoles.
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -90,14 +91,20 @@ std::string skills_prompt(const std::vector<SkillBrief>& skills, std::string_vie
 // Whether the skill folder `dir` is one of the project's own (inside `projectDir`; an engine skill never is). The CLI agents get the
 // skill folders of a run natively; a project nobody trusted does not get its own that way, see AgentSession.
 bool is_project_skill_dir(std::string_view dir, std::string_view projectDir);
+// Is `p` really inside the folder `root` once every symlink of both is followed (no case folding)? The guard of skills.read for a file of
+// a skill. False when either canonical path cannot be made (an empty root, a path too long for the volume): then nothing proves it.
+bool path_really_inside(const std::filesystem::path& root, const std::filesystem::path& p);
 
 // The answer to "is the project trusted" for the commands that run on this thread while it lives: skills.list and skills.read use it
 // instead of asking the project again (hashing its files) on every call. AgentSession sets it for the length of a run, from the answer it
-// asked once at the start. Nesting restores the outer one.
+// asked once at the start (and asked again after a command that writes the project). Nesting restores the outer one.
+// update() changes the answer of the innermost run on this thread only; an outer run's own answer comes back when the inner one ends.
 class ScopedRunProjectTrust {
 public:
     explicit ScopedRunProjectTrust(bool trusted);
     ~ScopedRunProjectTrust();
+    // Replaces the answer of the innermost run on this thread; nothing when no run is in progress.
+    static void update(bool trusted);
     ScopedRunProjectTrust(const ScopedRunProjectTrust&) = delete;
     ScopedRunProjectTrust& operator=(const ScopedRunProjectTrust&) = delete;
 

@@ -473,7 +473,16 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
 
     const std::string argvFile = (scratch.path / "argv.txt").string();
     bool trusted = false;
+    std::vector<AgentEvent> events;
+    const auto says_fresh_start = [&] {
+        return std::any_of(events.begin(), events.end(), [](const AgentEvent& e) {
+            return e.type == AgentEvent::Type::Info &&
+                   e.text.find("starts a fresh session each time") != std::string::npos &&
+                   e.text.find("factoria trust") != std::string::npos;
+        });
+    };
     const auto run = [&](const std::string& cliSession) {
+        events.clear();
         std::filesystem::remove(argvFile);
         std::filesystem::remove(argvFile + ".skills");
         AiConfig cfg = default_config();
@@ -488,6 +497,7 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
         so.conversation.key = "claude-code";
         so.conversation.cliSessionId = cliSession;
         AgentSession session(registry, cfg, so);
+        session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
         REQUIRE(session.run("hello").ok);
     };
     const auto skills_of_run = [&] {
@@ -498,11 +508,13 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
     };
 
     run("");
+    CHECK_FALSE(says_fresh_start());  // the first message of a chat: no session is dropped yet
     CHECK_FALSE(has_text(skills_of_run(),
                          "enemies"));  // nobody trusted: the project's skill is in the prompt, fenced, not native
     CHECK(has_text(skills_of_run(), "tone"));  // the user's own stay
     run("sess-old");
     CHECK_FALSE(has_text(read_file(argvFile), "--resume"));  // no resume while untrusted: the old prompt would stay
+    CHECK(says_fresh_start());                               // and the chat says why it forgets
 
     trusted = true;
     run("");
@@ -510,6 +522,49 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
     CHECK(has_text(skills_of_run(), "tone"));
     run("sess-old");
     CHECK(has_text(read_file(argvFile), "--resume\nsess-old\n"));
+    CHECK_FALSE(says_fresh_start());  // trusted: it continues the session (the next run below starts a new chat)
+}
+#endif
+
+TEST_CASE("run: the trust answer of a run is asked again after a command that writes the project") {
+    TempDir project;
+    CommandRegistry registry = make_registry();
+    CommandInfo wr;
+    wr.name = "fs.write_note";
+    wr.summary = "Write a note into the project.";
+    wr.capabilities = capability_sets::writes_project();
+    wr.capabilitiesDeclared = true;
+    CommandInfo plain;  // declares nothing: the registry fills in writeProject, which must not make the run ask again
+    plain.name = "fs.plain_note";
+    plain.summary = "A command with no declared capabilities.";
+    registry.add(plain, [](const Json&) { return Json::object({{"ok", true}}); });
+    bool trusted = true;
+    int asked = 0;
+    registry.add(wr, [&](const Json&) {
+        trusted = false;  // what it wrote is covered by the trust: the project is no longer trusted
+        return Json::object({{"ok", true}});
+    });
+    auto provider = std::make_shared<FakeProvider>();
+    provider->script = {
+        tool_response({call("t0", "fs_plain_note")}), tool_response({call("t1", "fs_write_note")}),
+        tool_response({call("t2", "agent_delegate", Json::object({{"role", "worker"}, {"task", "go"}}))}),
+        text_response("report"), text_response("Done.")};
+    SessionOptions so;
+    so.projectDir = project.str();
+    so.projectTrusted = [&] {
+        ++asked;
+        return trusted;
+    };
+    AgentSession session(registry, default_config(), so);
+    session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        return std::static_pointer_cast<ChatProvider>(provider);
+    });
+    REQUIRE(session.run("write it").ok);
+    REQUIRE(provider->requests.size() == 5);
+    CHECK(provider->requests[0].system.find("This project is not trusted") == std::string::npos);
+    // the sub-agent started after the write builds its prompt with the new answer
+    CHECK(provider->requests[3].system.find("This project is not trusted") != std::string::npos);
+    CHECK(asked == 2);  // once at the start, once after the write: not on every prompt
 }
 
 TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
@@ -529,8 +584,7 @@ TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     REQUIRE(session.run("hello").ok);
     REQUIRE(provider->requests.size() == 1);
     CHECK(provider->requests[0].system.find("This project is not trusted") != std::string::npos);
-    CHECK(std::any_of(events.begin(), events.end(), [](const AgentEvent& e) {
-        return e.type == AgentEvent::Type::Info && e.text.find("disk gone") != std::string::npos;
-    }));
+    CHECK(std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
+              return e.type == AgentEvent::Type::Info && e.text.find("disk gone") != std::string::npos;
+          }) == 1);  // once per run
 }
-#endif

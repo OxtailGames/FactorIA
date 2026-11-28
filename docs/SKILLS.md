@@ -74,8 +74,7 @@ whose artist (audio) role is switched on does not get `make-art` (`make-audio`):
 instructions; `claude-code` and `codex` are not given them as skills of their own (the prompt carries the lines instead);
 `skills.list` and `skills.read` answer `untrustedProject: true` with a `notice`, and `skills.read` fences the content. The engine's
 skills and your own are not affected. A project with nothing to gate (no plugins, tools or wide tests) counts as trusted, so
-its skills are never fenced. A `skills.read` result is fenced inside the generic project-content wrapper that every project
-result gets, so the fence is nested on purpose. Trust the project and the next run is in the normal form
+its skills are never fenced. A skill folder that is a link out of the project counts as the project's. Trust the project and the next run is in the normal form
 ([details](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills)).
 
 Codex: [Agent Skills](https://developers.openai.com/codex/skills) lists `$CWD/.agents/skills`, the folders up to the repository
