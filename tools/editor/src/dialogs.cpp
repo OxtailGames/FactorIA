@@ -600,6 +600,7 @@ void Editor::draw_update_popup() {
                 updateStage_ = r ? UpdateStage::Installed : UpdateStage::Failed;
             });
         }
+        at_track("update:install");
         ImGui::SameLine();
         if (ImGui::Button("Not now", ImVec2(120, 0))) close();
         at_track("update:notnow");

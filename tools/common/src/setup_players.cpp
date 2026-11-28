@@ -107,7 +107,18 @@ std::optional<Fail> load_signed_manifest(const SetupContext& ctx, Installer& in,
                                        " bytes, far more than it should have.",
                                    refusal_hint(release, "The release was changed."))};
         const stdfs::path file = in.staging() / a->name;
-        if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size)) return f;
+        // The cap is enforced by the download (curl's --max-filesize, and the size of the file that arrived), not only by
+        // the size the API announces: that one may be 0 or a lie.
+        if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size, nullptr, {}, cap,
+                                   true))
+            return f;
+        std::error_code sizeEc;
+        const std::uint64_t onDisk = stdfs::file_size(fs::os_path(file), sizeEc);
+        if (!sizeEc && onDisk > cap)
+            return Fail{"checksum_mismatch",
+                        make_error(a->name + " of the release " + release.tag + " is " + std::to_string(onDisk) +
+                                       " bytes, far more than it should have.",
+                                   refusal_hint(release, "The release was changed."))};
         auto bytes = fs::read_bytes(fs::path_to_utf8(file));
         if (!bytes.ok()) return Fail{"failed", bytes.error()};
         if (bytes->size() > cap)
@@ -399,6 +410,20 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
                     "Build the player on the other OS (see docs/design/BUILDING.md) and pass it with `factoria export "
                     "--player <path>`, or use a factoria downloaded from https://github.com/" +
                         std::string(kSetupReleaseRepo) + "/releases."));
+        // The era of this answer comes from an API reply nobody signed: a build of the signed era (0.40.0 on) never takes a
+        // release of the unsigned era (it has no signed list, so the package would be checked by a digest the same
+        // unsigned answer announces).
+        if (release_era(version) != ReleaseEra::Unsigned && release_era(release->tag) == ReleaseEra::Unsigned)
+            return in.fail(
+                "checksum_mismatch",
+                make_error("The newest release GitHub names (" + release->tag +
+                               ") is older than 0.40.0, the first release "
+                               "with a signed checksum list, so its players cannot be verified for this factoria (" +
+                               version + ").",
+                           "Nothing was installed. Build the player on the other OS (see docs/design/BUILDING.md) and "
+                           "pass it with `factoria export --player <path>`, or use a factoria downloaded from "
+                           "https://github.com/" +
+                               std::string(kSetupReleaseRepo) + "/releases."));
         fellBack = true;
         const std::string note = "This factoria (" + version + ") is a development build with no release " + tag +
                                  ": the players come from the newest release, " + release->tag +
@@ -469,8 +494,8 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
         const ReleaseAsset* asset = release->find(name);
         const stdfs::path archive = in.staging() / name;
         std::uint64_t bytes = 0;
-        if (auto f =
-                download_file(ctx, asset->url, archive, "FactorIA " + release->tag + " for " + os, asset->size, &bytes))
+        if (auto f = download_file(ctx, asset->url, archive, "FactorIA " + release->tag + " for " + os, asset->size,
+                                   &bytes, {}, 0, true))
             return in.fail(*f);
         if (auto f = verify_package(*release, *asset, archive, bytes, manifest)) return in.fail(*f);
         const stdfs::path unpacked = in.make_staging_subdir("pkg-" + os);
