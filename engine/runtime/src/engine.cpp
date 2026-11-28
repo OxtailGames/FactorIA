@@ -1072,7 +1072,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string dir = config.projectDir;
     if (!dir.empty()) {
         std::error_code ec;
-        stdfs::path abs = stdfs::absolute(fs::path_from_utf8(dir), ec).lexically_normal();  // UTF-8 (ANSI text still works)
+        stdfs::path abs =
+            stdfs::absolute(fs::path_from_utf8(dir), ec).lexically_normal();  // UTF-8 (ANSI text still works)
         if (abs.has_filename() == false && abs.has_parent_path()) abs = abs.parent_path();
         dir = fs::path_to_utf8(abs);  // UTF-8 from here on: the plugin loader and the trust check read it so
         fs::set_project_root(abs);

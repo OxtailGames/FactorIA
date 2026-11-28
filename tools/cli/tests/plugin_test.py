@@ -48,7 +48,7 @@ def main():
         private = os.path.join(tmp, "private")
         # The trust record of this test: never the user's or CI's own.
         env = {"FA_TEST_PLUGINS": private, "FACTORIA_PROJECT_TRUST_FILE": os.path.join(tmp, "trust", "project-trust.json")}
-        code, out, err = run(["new", game, "--template", "2d-empty", "--name", "Plugin Game"])
+        code, out, err = run(["new", game, "--template", "2d-empty", "--name", "Plugin Game"], env=env)
         if not check(code == 0, "factoria new", out + err):
             return
 
