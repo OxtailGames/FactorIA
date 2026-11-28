@@ -511,7 +511,7 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
 A version cannot be accepted at all when what would run cannot be told from the files: the status is `incomplete`, only
 the folder is offered, and `problems` says why. That is the case when a tool, test or module they import names a module
 in a way a scan cannot read (`import(name)`, a template string, an escape such as `\x2e` in the name, `eval`,
-`Function`, a `.constructor` chain, a computed `globalThis[name]` or `this['a' + 'b']`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
+`Function`, a `.constructor` chain, a computed `globalThis[name]`, `globalThis` handed on as a value (also in `typeof globalThis !== 'undefined' ? globalThis : window`) or `this['a' + 'b']`; a comment (in a file without a backtick) that names them, a variable the file declares itself as `self` or `global`, a template without `${}` and a name that starts with a fixed word no global has (`this[`on${type}`]`) do not count), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
 project folder (an absolute import, a linked folder), when a plugin's build folder links to a folder outside the project,
 and when the project's files cannot all be read (too many, a file that fails to open).
 
@@ -607,10 +607,9 @@ and tests that ask for more than `{read, state}` are skipped:
 
 Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
 project creators of the machine (`factoria new`, the editor's New project, an Examples copy, and `project.create` when the
-user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, nor a call that another command or a project's tool makes, even one a person started), which trust the new project as a folder; a project made inside a project
-that is not trusted is not trusted either. Known gap: a test that `factoria test` or the debug adapter runs in a project that is
-already trusted calls `project.create` straight (no other command around it), so a test that holds `writeAnywhere` can make a
-trusted folder; it needs a project you trusted already. No command, MCP tool or script API grants or forgets. That is a boundary for
+user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, nor a call that another command, a project's tool, a test or a game script makes, even one a person started), which trust the new project as a folder; a project made inside a project
+that is not trusted is not trusted either. A `project.create` that script code calls never trusts, wherever the script runs
+(`factoria test` and the debug adapter included): the script system marks every command its code calls. No command, MCP tool or script API grants or forgets. That is a boundary for
 what runs inside the engine; a program with a shell of its own can drive a terminal like a person, so trusting is your
 act, in your own terminal or in the editor. `project.trust_status` (read only) returns the items with their hashes,
 declared capabilities, `importedBy` for modules and status (`unchanged`, `new`, `changed`, `missing`), what changed,

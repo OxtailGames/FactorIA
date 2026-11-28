@@ -177,6 +177,20 @@ CommandCaller command_caller();  // the caller of the command running on this th
 std::size_t command_call_depth();
 const char* command_caller_name(CommandCaller caller);  // "the user", "an AI agent", "an MCP client"
 
+// True while a command that script code called (a project's tool, a test, a game script through fa.call) is running on this
+// thread. The script system raises it around every command it hands to the registry (ScriptCodeScope), whatever the call depth:
+// `factoria test` and the debug adapter run a test's code at depth 1, so the depth alone cannot tell a person's direct call from
+// code running on the person's behalf. A handler that must act only for a person asks this too (project.create's trust).
+bool script_code_running();
+// Raises script_code_running() on this thread for its lifetime (nests: a counter, not a flag).
+class ScriptCodeScope {
+public:
+    ScriptCodeScope();
+    ~ScriptCodeScope();
+    ScriptCodeScope(const ScriptCodeScope&) = delete;
+    ScriptCodeScope& operator=(const ScriptCodeScope&) = delete;
+};
+
 // What the caller of the command running on this thread may do (capability.h). It is the set of the caller's kind
 // (capability_sets::cli_user for the User, mcp for Mcp, agent for Agent; command_caller() includes the process-wide floor)
 // narrowed by every CommandCapabilityScope and CommandCallerScope of this thread. CommandRegistry::call refuses a command

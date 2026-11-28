@@ -33,6 +33,7 @@
 #include "fa/tooling/user_config.h"
 #include "file_stamp.h"
 #include "js_scan.h"
+#include "project_trust_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -59,11 +60,12 @@ constexpr const char* kEveryScript = "(every script)";
 constexpr double kLockWaitSeconds = 5.0;  // a loaded CI machine with many test processes: generous, still bounded
 constexpr std::int64_t kSettleNs = 2'000'000'000;  // a file's times this old: a write inside their granularity is over
 
-std::mutex g_mutex;                         // guards g_testFile and the facts cache
-std::string g_testFile;                     // set_project_trust_file_for_test
-std::atomic<bool> g_envHonoured{false};     // set_trusted_projects_env_honoured: off unless the CLI's main says so
-std::atomic<bool> g_fileEnvHonoured{true};  // FACTORIA_PROJECT_TRUST_FILE: read, until mcp, dap or the editor drop it
-std::atomic<std::int64_t> g_settleNs{-1};   // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+std::mutex g_mutex;                           // guards g_testFile and the facts cache
+std::string g_testFile;                       // set_project_trust_file_for_test
+std::atomic<bool> g_envHonoured{false};       // set_trusted_projects_env_honoured: off unless the CLI's main says so
+std::atomic<bool> g_fileEnvHonoured{true};    // FACTORIA_PROJECT_TRUST_FILE: read, until mcp, dap or the editor drop it
+std::atomic<std::int64_t> g_settleNs{-1};     // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
+std::atomic<std::uint64_t> g_filesHashed{0};  // project_trust_files_hashed_for_test
 // What project_trusted hashed in the plugin builds, kept for the same-bytes check (plugin_library_unchanged): per project
 // key, file key -> SHA-256. t_pins is where the call that runs now collects them.
 std::map<std::string, std::map<std::string, std::string>> g_pins;
@@ -216,6 +218,7 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
         }
     }
     Facts f;
+    g_filesHashed.fetch_add(1);
     if (wantImports && size <= kMaxScanBytes) {
         auto text = tooling_detail::read_file(p);
         if (!text) {
@@ -248,7 +251,11 @@ bool file_facts(const stdfs::path& p, bool wantImports, Facts& out, std::string&
         std::lock_guard<std::mutex> lock(g_mutex);
         auto& cache = facts_cache();
         if (cache.size() > 200000) cache.clear();  // bounded: a process that walks many projects starts again
-        cache[key] = CachedFacts{stamp, f};
+        // What the walk of a script's imports learned (the scan) is not given up for a hash alone: a status reads each script
+        // both ways, and project_trusted after it must find the scan, or the editor's UI thread hashes the project again.
+        const auto old = cache.find(key);
+        if (old == cache.end() || old->second.stamp != stamp || f.scanned || !old->second.facts.scanned)
+            cache[key] = CachedFacts{stamp, f};
     }
     out = std::move(f);
     return true;
@@ -544,14 +551,8 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::o
         return false;
     };
     if (!boundKey.empty() && !inside_key(boundKey, dir)) return leaves(dir);
-    // Folder names compare as the file system does: `Build` and `build` are one folder on Windows and macOS.
     auto is_library_folder = [&](const std::string& folder) {
-        if (!libraryFolder) return false;
-#if defined(_WIN32) || defined(__APPLE__)
-        return to_lower(*libraryFolder) == to_lower(folder);
-#else
-        return *libraryFolder == folder;
-#endif
+        return tooling_detail::library_folder_matches(libraryFolder, folder);
     };
     std::vector<std::pair<std::string, stdfs::path>> files;
     std::set<std::string> seen{to_key(dir)};
@@ -1221,6 +1222,8 @@ void set_project_trust_cache_settle_for_test(double seconds) {
     g_settleNs.store(seconds < 0 ? -1 : static_cast<std::int64_t>(std::min(seconds, 3600.0) * 1e9));
 }
 
+std::uint64_t project_trust_files_hashed_for_test() { return g_filesHashed.load(); }
+
 void set_project_trust_file_for_test(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_testFile = path;
@@ -1377,8 +1380,10 @@ void trust_created_project(const stdfs::path& projectDir) {
 bool trust_project_created_by_command(const stdfs::path& projectDir) {
     // A person only: a granted capability (an AI's WriteAnywhere) is not the person who said "trust it". A project's tool
     // run by a person is the User too (and may hold writeAnywhere), so the call must also be the outermost command of
-    // this thread: the CLI's `factoria call`, the editor's console, never a command another command or a script calls.
-    if (command_caller() != CommandCaller::User || command_call_depth() > 1) return false;
+    // this thread: the CLI's `factoria call`, the editor's console, never a command another command or a script calls. A test
+    // that `factoria test` or the debug adapter runs calls at depth 1, so script_code_running() (the script system raises it
+    // around every command its code calls) refuses that one.
+    if (command_caller() != CommandCaller::User || command_call_depth() > 1 || script_code_running()) return false;
     std::error_code ec;
     const stdfs::path abs = stdfs::absolute(projectDir, ec);
     const stdfs::path parent = (ec ? projectDir : abs).parent_path();
@@ -1400,9 +1405,46 @@ bool ident_before(const std::string& s, std::size_t pos) {
     return pos > 0 && (tooling_detail::js_ident_char(s[pos - 1]) || s[pos - 1] == '$');
 }
 
+// The length of the UTF-8 sequence at s[i] that JavaScript treats as white space or a line terminator beyond ASCII: U+00A0,
+// U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and the byte order mark U+FEFF. 0 when there is none.
+std::size_t unicode_blank_len(const std::string& s, std::size_t i) {
+    const auto b = [&](std::size_t k) { return i + k < s.size() ? static_cast<unsigned char>(s[i + k]) : 0; };
+    switch (b(0)) {
+        case 0xC2: return b(1) == 0xA0 ? 2 : 0;
+        case 0xE1: return b(1) == 0x9A && b(2) == 0x80 ? 3 : 0;
+        case 0xE2:
+            if (b(1) == 0x80)
+                return (b(2) >= 0x80 && b(2) <= 0x8A) || b(2) == 0xA8 || b(2) == 0xA9 || b(2) == 0xAF ? 3 : 0;
+            return b(1) == 0x81 && b(2) == 0x9F ? 3 : 0;
+        case 0xE3: return b(1) == 0x80 && b(2) == 0x80 ? 3 : 0;
+        case 0xEF: return b(1) == 0xBB && b(2) == 0xBF ? 3 : 0;
+        default: return 0;
+    }
+}
+
 std::size_t skip_blanks(const std::string& s, std::size_t i) {
-    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    while (i < s.size()) {
+        if (std::isspace(static_cast<unsigned char>(s[i])))
+            ++i;
+        else if (const std::size_t u = unicode_blank_len(s, i); u > 0)
+            i += u;
+        else
+            break;
+    }
     return i;
+}
+
+// Where the line that holds s[i] ends: the first line terminator JavaScript knows (\n, \r, U+2028, U+2029) at or after i,
+// or the end of the text. A `//` comment stops there, and so does a line whose backslash continues a string.
+std::size_t find_line_end(const std::string& s, std::size_t i) {
+    for (; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '\n' || c == '\r') return i;
+        if (c == 0xE2 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(s[i + 2]) == 0xA8 || static_cast<unsigned char>(s[i + 2]) == 0xA9))
+            return i;
+    }
+    return s.size();
 }
 
 // Blanks and comments (`code` has comments blanked already; the raw source does not).
@@ -1410,8 +1452,7 @@ std::size_t skip_blanks_comments(const std::string& s, std::size_t i) {
     for (;;) {
         i = skip_blanks(s, i);
         if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/') {
-            const std::size_t nl = s.find('\n', i);
-            i = nl == std::string::npos ? s.size() : nl + 1;
+            i = find_line_end(s, i);
         } else if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
             const std::size_t e = s.find("*/", i + 2);
             i = e == std::string::npos ? s.size() : e + 2;
@@ -1422,12 +1463,15 @@ std::size_t skip_blanks_comments(const std::string& s, std::size_t i) {
 }
 
 // A string literal at s[i] ('...' or "..."): its text, or nullopt when it is not a plain one (an escape, a line break).
-std::optional<std::string> literal_at(const std::string& s, std::size_t i, std::size_t* end = nullptr) {
-    if (i >= s.size() || (s[i] != '"' && s[i] != '\'')) return std::nullopt;
+// `templates`: a template literal without a `${...}` (`eval`) is a plain string too.
+std::optional<std::string> literal_at(const std::string& s, std::size_t i, std::size_t* end = nullptr,
+                                      bool templates = false) {
+    if (i >= s.size() || (s[i] != '"' && s[i] != '\'' && !(templates && s[i] == '`'))) return std::nullopt;
     const std::size_t e = s.find(s[i], i + 1);
     if (e == std::string::npos) return std::nullopt;
     std::string text = s.substr(i + 1, e - i - 1);
     if (text.find('\\') != std::string::npos || text.find('\n') != std::string::npos) return std::nullopt;
+    if (s[i] == '`' && text.find("${") != std::string::npos) return std::nullopt;
     if (end) *end = e + 1;
     return text;
 }
@@ -1473,14 +1517,134 @@ void each_word(const std::string& s, std::string_view word, F&& f) {
     }
 }
 
+// The source with the comments that are certainly comments blanked (same length, line breaks kept), for the pass over the raw
+// source: that pass exists because the masking does not know regular expression literals (`/[/*]/` looks like a comment to
+// it), so the masking cannot be trusted to say what is a comment. A comment counts as one only when it starts a line or
+// follows code on that line that holds no quote or slash (so no string and no regular expression can be open on it) and the
+// line before does not end in a backslash. A line ends at any JavaScript line terminator (\n, \r, U+2028, U+2029). A source
+// with a backtick keeps every comment: a quote or a regular expression can hide a template's start from any count of them,
+// and a template's text may look like a comment. Any comment that stays in the text is a safe-side flag: a project that
+// names `globalThis[k]` there asks for a folder trust.
+std::string strip_plain_comments(const std::string& s) {
+    if (s.find('`') != std::string::npos) return s;
+    std::string out = s;
+    bool plainLine = true;  // nothing on this line so far is a quote or a slash
+    const std::size_t n = s.size();
+    auto blank = [&](std::size_t from, std::size_t to) {
+        for (std::size_t k = from; k < to; ++k)
+            if (out[k] != '\n' && out[k] != '\r') out[k] = ' ';
+    };
+    auto break_len = [&](std::size_t i) -> std::size_t {
+        if (find_line_end(s, i) != i) return 0;
+        return s[i] == '\xE2' ? 3 : 1;
+    };
+    for (std::size_t i = 0; i < n;) {
+        if (const std::size_t len = break_len(i); len > 0) {
+            // a `\r\n` pair is one break (judged at its `\n`); a backslash before the break continues a string onto the next line
+            // U+2028 and U+2029 end a `//` comment but not a string, so they do not start a plain line
+            if (s[i] != '\xE2' && !(s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) {
+                std::size_t back = i;
+                if (s[i] == '\n' && back > 0 && s[back - 1] == '\r') --back;
+                plainLine = !(back > 0 && s[back - 1] == '\\');
+            }
+            i += len;
+            continue;
+        }
+        const char c = s[i];
+        if (c == '/' && plainLine && i + 1 < n) {
+            if (s[i + 1] == '/') {
+                const std::size_t e = find_line_end(s, i);
+                blank(i, e);
+                i = e;
+                continue;
+            }
+            if (s[i + 1] == '*') {
+                if (const std::size_t e = s.find("*/", i + 2); e != std::string::npos) {
+                    blank(i, e + 2);
+                    i = e + 2;
+                    continue;
+                }
+            }
+        }
+        if (c == '\'' || c == '"' || c == '/') plainLine = false;
+        ++i;
+    }
+    return out;
+}
+
+// Whether the file declares `name` itself (const/let/var/function/class name), so that `name[...]` in it is the program's own
+// variable, not the browser's or Node's global: `var self = this; self[key] = v`. A declaration whose initializer names the
+// global object (`const self = window`) is not one.
+bool declares_name(const std::string& s, std::string_view name) {
+    bool declared = false;
+    each_word(s, name, [&](std::size_t pos, std::size_t after) {
+        if (declared) return;
+        std::size_t b = pos;
+        while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        std::size_t w = b;
+        while (w > 0 && tooling_detail::js_ident_char(s[w - 1])) --w;
+        const std::string_view kw = std::string_view(s).substr(w, b - w);
+        if (w == b || (w > 0 && (s[w - 1] == '$' || s[w - 1] == '.'))) return;
+        if (kw != "const" && kw != "let" && kw != "var" && kw != "function" && kw != "class") return;
+        const std::size_t n = skip_blanks_comments(s, after);
+        if (n < s.size() && s[n] == '=' && !(n + 1 < s.size() && s[n + 1] == '=')) {
+            std::size_t e = s.find_first_of(";\n", n);
+            if (e == std::string::npos) e = s.size();
+            const std::string init = s.substr(n + 1, e - n - 1);
+            for (const char* g : {"globalThis", "window", "self", "global"}) {
+                bool names = false;
+                each_word(init, g, [&](std::size_t, std::size_t) { names = true; });
+                if (names) return;
+            }
+        }
+        declared = true;
+    });
+    return declared;
+}
+
+// The names the global object can be asked for that build code or reach the global object: a name built at run time whose
+// fixed beginning can still spell one of them is flagged; a beginning no such name has (`on` + type) is not.
+bool begins_dangerous_name(std::string_view prefix) {
+    if (prefix.empty()) return true;
+    for (std::string_view name :
+         {"eval", "Function", "constructor", "globalThis", "window", "self", "global", "Reflect", "Object", "require",
+          "process", "import", "__proto__", "prototype", "AsyncFunction", "GeneratorFunction"})
+        if (name.substr(0, prefix.size()) == prefix) return true;
+    return false;
+}
+
+// `this[<inner>]` where the name is built from a fixed beginning and a variable part (`on${type}`, 'on' + type): not a way
+// to the global object when that beginning cannot start such a name. `inner` is trimmed; `at` is where it starts in `s`.
+bool built_name_is_harmless(const std::string& s, std::string_view inner, std::size_t at) {
+    if (inner.size() < 2) return false;
+    // `,` `?` `||` `&&` `??` make the name the value of another expression (this['on' + x, 'ev' + 'al']): its beginning says nothing
+    if (inner.find_first_of(",?|&") != std::string_view::npos) return false;
+    if (inner.front() == '`') {
+        if (inner.back() != '`') return false;
+        const std::size_t cut = inner.find("${");
+        if (cut == std::string_view::npos || inner.substr(1, cut - 1).find('\\') != std::string_view::npos)
+            return false;
+        return !begins_dangerous_name(inner.substr(1, cut - 1));
+    }
+    if (inner.front() == '"' || inner.front() == '\'') {
+        std::size_t end = 0;
+        const auto lit = literal_at(s, at, &end);
+        if (!lit) return false;
+        const std::size_t plus = skip_blanks(s, end);
+        return plus < s.size() && s[plus] == '+' && !begins_dangerous_name(*lit);
+    }
+    return false;
+}
+
 // Whether `s` reaches the function constructors or the global object in a way that can build code from text, which no scan
 // of the source can follow: `.constructor` used as a value or called ("[].constructor.constructor(src)",
 // "(async () => {}).constructor", x["constructor"]), and the global object indexed by a name that is not one plain string
 // ("globalThis['ev' + 'al']", "globalThis[k]"), or handed around as a value (Reflect.get(globalThis, k)). `this[...]` counts
 // when its index is more than a plain name or number (this[k] is a property of an object, never the global one in a module,
 // which is strict). Best effort: a first filter, never a guarantee. `code` is false for the raw source (a comment may then
-// match: a project that mentions these in a comment asks for a folder trust), which leaves `this[...]` out.
-bool may_build_code(const std::string& s, bool code) {
+// match: a project that mentions these in a comment asks for a folder trust), which leaves `this[...]` out. `bare` is the
+// source with comments, strings and templates blanked (same length): where the file declares `self` or `global` is read there.
+bool may_build_code(const std::string& s, bool code, const std::string& bare) {
     auto blanks = [&](std::size_t i) { return skip_blanks_comments(s, i); };
     for (std::size_t pos = s.find("constructor"); pos != std::string::npos; pos = s.find("constructor", pos + 11)) {
         const std::size_t after = pos + 11;
@@ -1543,6 +1707,8 @@ bool may_build_code(const std::string& s, bool code) {
     }
     for (const char* w : {"globalThis", "window", "self", "global"}) {
         bool flagged = false;
+        // `self` and `global` are ordinary names when the file declares them (`var self = this`)
+        if ((std::strcmp(w, "self") == 0 || std::strcmp(w, "global") == 0) && declares_name(bare, w)) continue;
         each_word(s, w, [&](std::size_t pos, std::size_t after) {
             if (flagged) return;
             std::size_t b = pos;
@@ -1554,7 +1720,7 @@ bool may_build_code(const std::string& s, bool code) {
             if (s[n] == '[') {
                 const std::size_t k = blanks(n + 1);
                 std::size_t end = 0;
-                if (literal_at(s, k, &end)) {
+                if (literal_at(s, k, &end, true)) {
                     const std::size_t e = blanks(end);
                     if (e < s.size() && s[e] == ']') return;  // one plain string: its name is read as a word
                 }
@@ -1594,10 +1760,10 @@ bool may_build_code(const std::string& s, bool code) {
             // of an object; a name built from text ('ev' + 'al', a template, a call) is what a scan cannot follow.
             const std::string_view inner = trim(std::string_view(s).substr(n + 1, close - n - 1));
             std::size_t end = 0;
-            const bool oneString = literal_at(s, n + 1 + (inner.data() - (s.data() + n + 1)), &end).has_value() &&
-                                   end == static_cast<std::size_t>(inner.data() - s.data()) + inner.size();
+            const std::size_t innerAt = static_cast<std::size_t>(inner.data() - s.data());
+            const bool oneString = literal_at(s, innerAt, &end, true).has_value() && end == innerAt + inner.size();
             const bool builds = inner.find_first_of("'\"`(") != std::string_view::npos;
-            if (inner.empty() || (builds && !oneString)) flagged = true;
+            if (inner.empty() || (builds && !oneString && !built_name_is_harmless(s, inner, innerAt))) flagged = true;
         });
         if (flagged) return true;
     }
@@ -1674,7 +1840,8 @@ ImportScan scan_imports(const std::string& source) {
             });
     }
     // Function constructors and the global object reached by a name that is built at run time.
-    if (may_build_code(m.code, true) || may_build_code(source, false)) out.opaque = true;
+    if (may_build_code(m.code, true, m.bare) || may_build_code(strip_plain_comments(source), false, m.bare))
+        out.opaque = true;
     // A raw-source eval( or Function( the masking hid (a regular expression read as a comment).
     for (const char* w : {"eval", "Function"})
         each_word(source, w, [&](std::size_t, std::size_t after) {
@@ -1683,6 +1850,16 @@ ImportScan scan_imports(const std::string& source) {
                 out.opaque = true;
         });
     return out;
+}
+
+bool tooling_detail::library_folder_matches(const std::optional<std::string>& libraryFolder,
+                                            const std::string& folder) {
+    if (!libraryFolder) return false;
+#if defined(_WIN32) || defined(__APPLE__)
+    return to_lower(*libraryFolder) == to_lower(folder);
+#else
+    return *libraryFolder == folder;
+#endif
 }
 
 }  // namespace fa

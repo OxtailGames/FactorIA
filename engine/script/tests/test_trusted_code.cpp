@@ -58,6 +58,13 @@ TEST_CASE("project trust: the rule that says what asks for more than {read, stat
     CHECK(scan_declared_capabilities("export default { capabilities: caps }", true).wide);
     CHECK_FALSE(scan_declared_capabilities("export default { readOnly: true }", true).wide);
     CHECK(scan_declared_capabilities("export default { name: 'x' }", true).wide);
+    // U+2028 does not end a '...' string (ES2019): the "/*" in it opens no comment, so the capabilities are still read
+    CHECK(scan_declared_capabilities(
+              "export default { note: 'q\xE2\x80\xA8/*', capabilities: ['writeProject'], z: '*/' }", true)
+              .wide);
+    CHECK(scan_declared_capabilities(
+              "export default { note: 'q\xE2\x80\xA9/*', capabilities: ['writeProject'], z: '*/' }", true)
+              .wide);
     CHECK(scan_tool_name("export default { summary: 's', name: \"my-tool\", run() {} }") == "my_tool");
     CHECK(scan_tool_name("export default { run() {} }").empty());
 }
@@ -857,6 +864,75 @@ test("a way out of the scratch folder", () => {
     CHECK(h.scripts.run_tests({"tests/shot.test.js"}).passed == 1);
 }
 
+TEST_CASE("project trust: a command that a test's code calls runs with script_code_running, a direct call without") {
+    TestHost h("script_code_flag");
+    int calls = 0;
+    bool seenInScript = false;
+    std::size_t depthInScript = 0;
+    bool seenDirect = true;
+    bool fromScript = false;
+    h.cmds.add(
+        {"fake.probe", "builtin", "", Json::object({{"type", "object"}, {"properties", Json::object()}}), true, "fake"},
+        [&](const Json&) {
+            ++calls;
+            (fromScript ? seenInScript : seenDirect) = script_code_running();
+            if (fromScript) depthInScript = command_call_depth();
+            return Json::object();
+        });
+    h.file("tests/probe.test.js", "import { test } from 'factoria:test';\nimport { fa } from 'factoria';\n"
+                                  "test('probe', () => { fa.call('fake.probe', {}); });\n");
+    REQUIRE(h.start());
+    CHECK_FALSE(script_code_running());
+    fromScript = true;
+    TestReport rep = h.scripts.run_tests({"tests/probe.test.js"});
+    CHECK(rep.passed == 1);
+    CHECK(calls == 1);
+    CHECK(seenInScript);
+    CHECK(depthInScript == 1);           // the depth of `factoria test`: only the flag tells this from a person's call
+    CHECK_FALSE(script_code_running());  // dropped when the call returned
+    fromScript = false;
+    REQUIRE(h.cmds.call("fake.probe").ok);
+    CHECK(calls == 2);
+    CHECK_FALSE(seenDirect);
+}
+
+#if defined(_WIN32) || defined(__APPLE__)
+TEST_CASE("project trust: the save folder is refused whatever the case of its name, where the volume ignores case") {
+    const char* tests = R"JS(
+import { test, expect, game } from "factoria:test";
+const refused = (p) => { let m = ""; try { game.screenshot(p); } catch (e) { m = e.message; } return m.includes("not trusted"); };
+test("upper case", () => { expect(refused(".factoria/SAVE/slot.png")).toBe(true); });
+test("mixed case", () => { expect(refused(".factoria/Save/slot.png")).toBe(true); });
+test("the folder itself", () => { expect(refused(".factoria/SAVE")).toBe(true); });
+)JS";
+    TestHost h("trust_screenshot_case");
+    h.projectIsTrusted = false;
+    h.file("tests/case.test.js", tests);
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/case.test.js"});
+    CHECK(rep.passed == 3);
+    CHECK(rep.failed == 0);
+}
+#endif
+
+TEST_CASE("project trust: a refused screenshot path says why the path could not be used") {
+    const char* tests = R"JS(
+import { test, expect, game } from "factoria:test";
+test("a path out of the project", () => {
+  let m = ""; try { game.screenshot("../../outside/shot.png"); } catch (e) { m = e.message; }
+  expect(m.includes("not trusted")).toBe(true);
+  expect(m.includes("outside")).toBe(true);
+});
+)JS";
+    TestHost h("trust_screenshot_why");
+    h.projectIsTrusted = false;
+    h.file("tests/why.test.js", tests);
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/why.test.js"});
+    CHECK(rep.passed == 1);
+    if (rep.failed > 0) MESSAGE(rep.cases.front().message);
+}
+
 TEST_CASE("project trust: the test harness clears the real clipboard only of a trusted project") {
     const char* tests = "import { test, expect } from 'factoria:test';\ntest('n', () => { expect(1).toBe(1); });\n";
     TestHost h("trust_clipboard_reset");
@@ -1007,9 +1083,9 @@ TEST_CASE("project trust: tooltips, drop targets, audio onEnded, the bot and beh
                           "T_ENDED", "T_AUTOPLAY",  "T_BT",   "T_BT_EXIT"};
     for (const bool trusted : {false, true}) {
         INFO((trusted ? "trusted" : "untrusted"));
+        UiSystem uiSystem;  // declared first: it outlives the host that points at it
         TestHost h(trusted ? "trust_deferred2_t" : "trust_deferred2_u");
         h.projectIsTrusted = trusted;
-        UiSystem uiSystem;
         h.uiOverride = &uiSystem;
         h.file("assets/sfx/coin.wav", silent_wav());
         h.file("tools/deferred2.js", kDeferredTool2);

@@ -48,10 +48,19 @@ bool read_string_list(const std::string& s, std::size_t i, std::vector<std::stri
 // parser): a quote inside one can start a string that ends at the line (a backtick: later), which can only hide calls.
 MaskedJs mask_js_source(const std::string& t) {
     MaskedJs m{t, t};
+    // A `//` comment ends at \n, \r, U+2028 and U+2029; an unterminated '...' or "..." string only at \n and \r (ES2019
+    // lets U+2028 and U+2029 stand inside a string, and QuickJS follows)
+    auto line_end = [&t](std::size_t i) {
+        const unsigned char c = static_cast<unsigned char>(t[i]);
+        return c == '\n' || c == '\r' ||
+               (c == 0xE2 && i + 2 < t.size() && static_cast<unsigned char>(t[i + 1]) == 0x80 &&
+                (static_cast<unsigned char>(t[i + 2]) == 0xA8 || static_cast<unsigned char>(t[i + 2]) == 0xA9));
+    };
+    auto string_end = [&t](std::size_t i) { return t[i] == '\n' || t[i] == '\r'; };
     std::vector<int> subst;  // open substitutions of templates: the brace depth inside each
     enum class S { Code, Line, Block, Single, Double, Template } st = S::Code;
     auto blank = [](std::string& s, std::size_t i) {
-        if (s[i] != '\n') s[i] = ' ';
+        if (s[i] != '\n' && s[i] != '\r') s[i] = ' ';
     };
     for (std::size_t i = 0; i < t.size(); ++i) {
         const char c = t[i];
@@ -83,7 +92,7 @@ MaskedJs mask_js_source(const std::string& t) {
                     st = S::Template;
                 break;
             case S::Line:
-                if (c == '\n')
+                if (line_end(i))
                     st = S::Code;
                 else {
                     blank(m.code, i);
@@ -116,7 +125,7 @@ MaskedJs mask_js_source(const std::string& t) {
                     st = S::Code;
                 } else if (c == q) {
                     st = S::Code;
-                } else if (c == '\n' && st != S::Template) {
+                } else if (st != S::Template && string_end(i)) {
                     st = S::Code;  // an unterminated string ends at the line
                 } else {
                     blank(m.bare, i);
