@@ -244,13 +244,15 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
             {{"type", "object"},
              {"properties",
               Json::object(
-                  {{"out", Json::object(
-                               {{"type", "string"},
-                                {"x-fa-path", "write"},
-                                {"description",
-                                 "Where to write the private key file: inside the project (an absolute path only from "
-                                 "the command line; "
-                                 ".git and .factoria are refused). Must not exist; missing folders are created."}})}})},
+                  {{"out",
+                    Json::object(
+                        {{"type", "string"},
+                         {"x-fa-path", "write"},
+                         {"description",
+                          "Where to write the private key file. A relative path stays inside the project; an absolute "
+                          "one, only from the command line, may name any folder. Under the project, .git and "
+                          ".factoria (except .factoria/tmp) are refused. Must not exist; missing folders are "
+                          "created."}})}})},
              {"required", Json::array({"out"})}});
         registry.add(info, [projectDir](const Json& args) {
             const std::string root = root_of(projectDir);
@@ -325,10 +327,11 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
               Json::object({{"type", "string"},
                             {"x-fa-path", "write"},
                             {"description",
-                             "Where to write the signature file (default <file>.sig): inside the project (an absolute "
-                             "path only from "
-                             "the command line; .git and .factoria are refused). An existing file is replaced, except "
-                             "`file` itself and the `key` file, which are refused; missing folders are created."}})}});
+                             "Where to write the signature file (default <file>.sig). A relative path stays inside the "
+                             "project; an absolute one, only from the command line, may name any folder. Under the "
+                             "project, .git and .factoria (except .factoria/tmp) are refused. An existing file is "
+                             "replaced, except `file` itself and the `key` file, which are refused; missing folders "
+                             "are created."}})}});
         info.inputSchema =
             Json::object({{"type", "object"}, {"properties", props}, {"required", Json::array({"file"})}});
         registry.add(info, [projectDir](const Json& args) {

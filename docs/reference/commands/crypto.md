@@ -16,7 +16,7 @@ Relative paths are inside the project folder (the current folder at the time of 
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `out` | string | yes | Where to write the private key file: inside the project (an absolute path only from the command line; .git and .factoria are refused). Must not exist; missing folders are created. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `out` | string | yes | Where to write the private key file. A relative path stays inside the project; an absolute one, only from the command line, may name any folder. Under the project, .git and .factoria (except .factoria/tmp) are refused. Must not exist; missing folders are created. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
 ## `crypto.sign_file` (modifies state)
 
@@ -35,7 +35,7 @@ The signature covers the bytes of the file and nothing else. Signing is determin
 | `file` | string | yes | The file to sign. Path the command reads. |
 | `key` | string | no | Private key file (from crypto.keygen). Give this or keyEnv. Path the command reads. |
 | `keyEnv` | string | no | Name of an environment variable holding the private key as 64 hex characters (command line only). Give this or key. |
-| `out` | string | no | Where to write the signature file (default <file>.sig): inside the project (an absolute path only from the command line; .git and .factoria are refused). An existing file is replaced, except `file` itself and the `key` file, which are refused; missing folders are created. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `out` | string | no | Where to write the signature file (default <file>.sig). A relative path stays inside the project; an absolute one, only from the command line, may name any folder. Under the project, .git and .factoria (except .factoria/tmp) are refused. An existing file is replaced, except `file` itself and the `key` file, which are refused; missing folders are created. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
 ## `crypto.verify_file`
 
