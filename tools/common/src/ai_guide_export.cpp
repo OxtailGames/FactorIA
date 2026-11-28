@@ -29,6 +29,7 @@ constexpr CategoryPurpose kPurposes[] = {
     {"assets", "Make, import, check and preview art, sounds, music, models, vectors and images (`image_*`, `model_*`, "
                "`sfx_*`, `music_*`...)."},
     {"audio", "Drive and inspect buses, music players and the sounds played."},
+    {"crypto", "Ed25519 signing keys and detached signature files: make a key, sign a file, check a signature."},
     {"docs", "Read the built-in docs, search them, and read the component and command reference."},
     {"engine", "Engine version, platform, graphics backend, and whether FactorIA was updated while it runs."},
     {"feedback", "File, list, check and close engine feedback (the feedback rule, section 3)."},

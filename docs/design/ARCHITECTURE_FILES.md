@@ -88,6 +88,27 @@ back (a rollback), so a counter inside the data is the game's part. The random b
 never `world.rng()` for a nonce, never `rand()`. Tests check every primitive against the RFC vectors (`tests/test_crypto.cpp`).
 The save slots (M98.1b) pick the key and expose this; nothing else in the engine uses it yet.
 
+**Signatures** (`core/crypto.h`, same namespace): SHA-512 (FIPS 180-4, `sha512` and the streaming `Sha512`) and Ed25519 (RFC 8032, pure, our
+own code: 10-limb field arithmetic in 32/64-bit integers, so it builds the same with MSVC). It is for the things that must come from
+us and no one else: a signed release list, a signed pack, a patch or a mod, a validator's answer. **The engine verifies, the tools sign.**
+`ed25519_verify` / `ed25519_check` and `verify_detached` are in `crypto.h`, so a game can carry a public key; key generation and signing
+are in `core/detail/ed25519_internal.h` ("for fa_tooling only", its own object file `ed25519_sign.cpp`, which a game's binary never
+references) and `fa_tooling` wraps them (`tooling/crypto_sign.h`) in the commands `crypto.keygen`, `crypto.sign_file` and
+`crypto.verify_file`. Everything that touches the seed is constant time (a fixed-window multiplication that reads all 16 table entries
+under a mask, no branch or index from a secret) and is wiped with `secure_zero` on every path; verification handles public data only.
+Verification is **strict and cofactorless** (`[S]B = R + [k]A`, compared as encodings): S must be below the group order, A and R must
+be canonical encodings of points of the curve (y below p, no "negative zero"), and A and R must not have small order (1, 2, 4 or 8:
+`[8]P` is the identity), so the same bytes mean the same to every implementation; mixed-order points are accepted, as in RFC 8032.
+A detached signature is the 78-byte file `FASG` (magic, version 1, algorithm 1 = Ed25519, the 8-byte key id, the signature), by
+convention `<file>.sig`. The key id is the first 8 bytes of SHA-256 of the public key: a binary that carries a current and a next key
+picks the right one by id (`verify_detached`), and an error can name the key a file wants. It is a label; only the signature decides.
+Keys have a text form of 64 hex characters (`hex_encode`, `public_key_from_hex`) for source, docs and config. It proves who made the
+bytes, not that they are safe: the private key stays off the machines that ship the game, and a key that leaks cannot be taken back
+except by shipping a build with another public key (so carry the next key early). Parsers have the fuzz target `signature`; the tests
+(`tests/test_ed25519.cpp`, `tools/common/tests/crypto_sign_test.cpp`) check the RFC vectors, every flipped bit and the strictness
+rules. One megabyte verifies in about 3.6 ms in an optimized build (`-O2`, Apple M-class core), of which hashing the message is all but about 0.15 ms
+(a 64-byte message verifies in 0.15 ms).
+
 **Child environment** (`core/process.h`, `core/child_process.h`): by default a child inherits the whole environment. A child that
 runs text from a prompt, a project or a stranger (hooks, AI agents, tool servers) sets `ProcessOptions::inheritEnv` /
 `ChildOptions::inheritEnv`, an allow-list of names (or `PREFIX*`; case-insensitive on Windows): only those variables of the parent

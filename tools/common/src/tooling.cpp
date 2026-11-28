@@ -6,6 +6,7 @@
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/examples.h"
 #include "fa/tooling/ci_workflow.h"
+#include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/ios_sim.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
@@ -37,6 +38,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
+    register_crypto_commands(registry, projectDir);
     register_ci_workflow_commands(registry, projectDir);
     register_menu_kit_commands(registry, projectDir);
     register_graphics_settings_commands(registry, projectDir);
@@ -113,6 +115,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir) {
         register_api_export_commands(registry);
         register_agent_cost_commands(registry);
         register_setup_commands(registry);
+        register_crypto_commands(registry, projectDir);  // a release is signed outside any project
         register_examples_commands(
             registry);  // project.examples works before a project exists (the tooling set has it too)
     }

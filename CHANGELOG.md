@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.38](chang
 
 ## Unreleased
 
+- **Signatures of our own:** `fa/core/crypto.h` has SHA-512 and Ed25519 (RFC 8032) verification, with a 78-byte detached signature file (`FASG`: key id and signature, by convention `<file>.sig`) and `verify_detached`, which picks the key by id so a program can carry a current and a next public key. Verification is strict (a signature scalar at or above the group order, a non-canonical or small-order key or R are refused). Games only verify: key generation and signing live in the developer tools. New commands `crypto.keygen` (writes the private key to an owner-only file, never overwrites, returns the public key), `crypto.sign_file` (key from a file or from an environment variable; writes `<file>.sig`) and `crypto.verify_file` (says which key id the signature names and why a check fails). They work without a project, so a release can be signed from any folder.
 - **For engine developers:** the roadmap and the list of finished milestones are no longer part of this repository (the maintainers keep them outside it; a checkout that has them holds them in `private/`, which git ignores). The `tooling` test that compares the roadmap with the examples' open feedback entries runs when `private/ROADMAP.md` exists (or `FA_PRIVATE_DIR` names the folder that holds `ROADMAP.md`) and says so, without failing, when it does not; with `FA_PRIVATE_DIR` set to a folder with no `ROADMAP.md` it fails.
 
 ## 0.39.0
