@@ -204,7 +204,7 @@ void Editor::at_section_T4(AtScript& at) {
         at_check(made.ok(), "the tools-only project was made");
         if (!made.ok()) return;
         write_file(w->toolsOnly + "/tools/spawn.js",
-                   "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
+                   "export default {\n  name: 'spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
         at_check(grant_project_trust(fs::path_from_utf8(w->toolsOnly), TrustMode::Version).ok(),
                  "...and trusted by version before it opens");
@@ -229,8 +229,9 @@ void Editor::at_section_T4(AtScript& at) {
         at_check(trustAutoReopens_ == w->reopens, "...so the check did not reopen it");
         at_check(!trustToolsAskedEarly_, "...and its tools asked again once the check said trusted");
         if (engine_) {
-            const CommandResult spawned = engine_->commands().call("game.spawn", Json::object());
-            at_check(spawned.ok, "...and its wide tool runs (game.spawn answers ok): " + spawned.error.dump());
+            // A tool's command is "project." + its name.
+            const CommandResult spawned = engine_->commands().call("project.spawn", Json::object());
+            at_check(spawned.ok, "...and its wide tool runs (project.spawn answers ok): " + spawned.error.dump());
         }
     });
 
