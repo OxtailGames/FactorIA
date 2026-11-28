@@ -363,6 +363,35 @@ TEST_CASE("skills: read_skill teaches on a wrong file and refuses what leaves th
     CHECK(has(binary.error().message, "not a text file"));
 }
 
+#ifndef _WIN32
+TEST_CASE("skills: a skill folder that is a symlink out of the project counts as the project's, and skills.read stays "
+          "strict") {
+    World w;
+    write_file(w.home.path / "outside" / "tone" / "SKILL.md", skill_md("tone", "Outside tone."));
+    write_file(w.home.path / "outside" / "tone" / "reference.md", "ref");
+    write_file(w.home.path / "outside" / "secret.txt", "secret");
+    std::error_code ec;
+    fsys::create_directories(w.project.path / "skills");
+    fsys::create_directory_symlink(w.home.path / "outside" / "tone", w.project.path / "skills" / "tone", ec);
+    if (ec) return;  // no symlink right on this machine
+    // a file link inside the skill that points out of the skill's folder
+    fsys::create_symlink(w.home.path / "outside" / "secret.txt", w.home.path / "outside" / "tone" / "leak.md", ec);
+    const auto all = w.scan();
+    const SkillInfo* s = find(all, "tone");
+    REQUIRE(s);
+    CHECK(s->source == "project");
+    // the file inside the linked folder is read (it really lives in the folder), the one that escapes is not
+    auto ok = read_skill(*s, "reference.md", 0, 0);
+    REQUIRE(ok.ok());
+    CHECK(ok->content == "ref");
+    if (!ec) {
+        auto leak = read_skill(*s, "leak.md", 0, 0);
+        REQUIRE_FALSE(leak.ok());
+        CHECK(has(leak.error().message, "leaves the skill's folder"));
+    }
+}
+#endif
+
 TEST_CASE("skills: a long file comes in pieces with nextOffset, never cutting a character in two") {
     World w;
     std::string body;
@@ -767,12 +796,14 @@ TEST_CASE("skills: is_project_skill_dir follows '..', symlinks and, where the vo
     CHECK_FALSE(is_project_skill_dir((w.project.path / ".." / "elsewhere").string(), project));
     CHECK_FALSE(is_project_skill_dir((skill / ".." / ".." / ".." / "elsewhere").string(), project));
 #ifndef _WIN32
-    // a symlink inside the project that points out of it is not the project's folder
+    // a symlink inside the project that points out of it is still the project's folder (its author put the link there): it is
+    // fenced and not handed natively; a folder of the user's own that merely sits outside is not
     fsys::create_directories(w.home.path / "outside" / "tone");
     std::error_code ec;
     fsys::create_directory_symlink(w.home.path / "outside" / "tone", w.project.path / "skills" / "link", ec);
     if (!ec) {
-        CHECK_FALSE(is_project_skill_dir((w.project.path / "skills" / "link").string(), project));
+        CHECK(is_project_skill_dir((w.project.path / "skills" / "link").string(), project));
+        CHECK_FALSE(is_project_skill_dir((w.home.path / "outside" / "tone").string(), project));
     }
 #endif
 #if defined(_WIN32) || defined(__APPLE__)

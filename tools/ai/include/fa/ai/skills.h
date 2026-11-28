@@ -93,11 +93,13 @@ bool is_project_skill_dir(std::string_view dir, std::string_view projectDir);
 
 // The answer to "is the project trusted" for the commands that run on this thread while it lives: skills.list and skills.read use it
 // instead of asking the project again (hashing its files) on every call. AgentSession sets it for the length of a run, from the answer it
-// asked once at the start. Nesting restores the outer one.
+// asked once at the start (and asked again after a command that writes the project). Nesting restores the outer one.
 class ScopedRunProjectTrust {
 public:
     explicit ScopedRunProjectTrust(bool trusted);
     ~ScopedRunProjectTrust();
+    // Replaces the answer of the innermost run on this thread; nothing when no run is in progress.
+    static void update(bool trusted);
     ScopedRunProjectTrust(const ScopedRunProjectTrust&) = delete;
     ScopedRunProjectTrust& operator=(const ScopedRunProjectTrust&) = delete;
 

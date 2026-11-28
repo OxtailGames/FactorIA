@@ -1593,7 +1593,9 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     const Json agents = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
     REQUIRE(agents.contains("result"));
     CHECK(agents["result"]["contents"][0]["text"] == "Use fs_read first.");
-    // A project nobody trusted (a tool nobody approved): the same file is data under the marker, in a fence.
+    // A project nobody trusted (a tool nobody approved): the same file is data under the marker, in a fence. A new file is seen by the
+    // walk of the project, not by a file time, and the facts cache keeps only files whose times are over 2 s old: a file written
+    // just now is never a stale entry, so the coarse file times of Windows cannot make this pass or fail by chance.
     {
         std::filesystem::create_directories(f.tmp.path / "tools");
         std::ofstream(f.tmp.path / "tools" / "new.js") << "export default { name: 'a.b', capabilities: ['read'] };\n";

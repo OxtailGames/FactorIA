@@ -494,6 +494,15 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     // A project nobody trusted never continues a session: a resumed one does not get the prompt again, so it would keep the normal form
     // it began with (the project may have lost its trust since: a pull changed a gated file).
     const bool canResume = depth == 0 && pctx.projectTrusted && cli_supports_resume(pc);
+    if (depth == 0 && !pctx.projectTrusted && cli_supports_resume(pc)) {
+        // The chat would otherwise look forgetful for no visible reason: say why, and what ends it.
+        AgentEvent info;
+        info.type = AgentEvent::Type::Info;
+        info.text = "This project is not trusted, so " + pc.name +
+                    " starts a fresh session each time and does not remember earlier messages. Run `factoria trust` "
+                    "(or File > Project Trust... in the editor) to let it continue one session.";
+        emit(info, depth, role);
+    }
     const Conversation& prev = opt_.conversation;
     const bool resuming = canResume && !prev.cliSessionId.empty() && prev.key == pc.name;
     CliRunRequest req;
@@ -785,6 +794,13 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         // ... and with what its role may do (config.h, role_capabilities); a refusal names the role
         CommandCapabilityScope capabilities(granted, role_denial_hint(role));
         cr = registry_.call(it->second, callInput);
+    }
+    // A command that writes the project may have changed what the trust hash covers (AGENTS.md, a script): the answer asked at the start
+    // of the run is asked again, for the prompts built from here on and for skills.read / skills.list on this thread.
+    if (const CommandInfo* written = registry_.info(it->second);
+        written && written->capabilities.has(Capability::WriteProject)) {
+        runTrusted_.reset();
+        ScopedRunProjectTrust::update(run_trusted());
     }
     if (!cr.ok) {
         // A command the model has not seen the definition of (listed in the catalog, not offered in full): the schema comes

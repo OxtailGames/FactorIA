@@ -38,7 +38,9 @@ std::string canonical_key(const std::string& dir) {
 }
 
 // Path components compare equal when the file system would say so: Windows and macOS volumes ignore case by default, so a skill
-// folder written as "Project/Skills" is still the project's. A false "inside" only fences more (the safe side).
+// folder written as "Project/Skills" is still the project's. A false "inside" only fences more (the safe side). The fold is ASCII
+// only (the UTF-8 bytes of a non-ASCII letter must match exactly); a volume that folds other letters too (Windows: CompareStringOrdinal)
+// may call such a folder "not inside", and that is why this fold only classifies and never guards a read.
 bool same_component(const fsys::path& a, const fsys::path& b) {
 #if defined(_WIN32) || defined(__APPLE__)
     std::string x = fs::path_to_utf8(a), y = fs::path_to_utf8(b);
@@ -53,15 +55,31 @@ bool same_component(const fsys::path& a, const fsys::path& b) {
 #endif
 }
 
-bool inside_dir(const fsys::path& root, const fsys::path& p) {
-    std::error_code ec;
-    const fsys::path r = fsys::weakly_canonical(root, ec);
-    const fsys::path c = fsys::weakly_canonical(p, ec);
+bool starts_with_path(const fsys::path& r, const fsys::path& c, bool fold) {
     auto rit = r.begin();
     auto cit = c.begin();
     for (; rit != r.end(); ++rit, ++cit)
-        if (cit == c.end() || !same_component(*rit, *cit)) return false;
+        if (cit == c.end() || !(fold ? same_component(*rit, *cit) : *rit == *cit)) return false;
     return true;
+}
+
+// Does the project own this folder? The classifier of "project or not" (fencing, native hand-over): the path counts as the project's
+// when it is inside by its own words (lexically, '..' folded away, symlinks not followed) OR where it really lives (canonical). A
+// symlink inside the project that points outside is the project's: its author put the link there, so whatever it shows is project
+// content. Case is folded where the volume ignores it. A false "inside" only fences more.
+bool is_project_path(const fsys::path& root, const fsys::path& p) {
+    std::error_code ec;
+    const fsys::path lr = fsys::absolute(root, ec).lexically_normal();
+    const fsys::path lp = fsys::absolute(p, ec).lexically_normal();
+    if (starts_with_path(lr, lp, true)) return true;
+    return starts_with_path(fsys::weakly_canonical(root, ec), fsys::weakly_canonical(p, ec), true);
+}
+
+// The strict check behind skills.read: after both paths are canonical (every symlink followed), `p` must really be inside `root`.
+// No case folding: a file that merely differs in case from the skill folder is not accepted as inside it.
+bool really_inside_dir(const fsys::path& root, const fsys::path& p) {
+    std::error_code ec;
+    return starts_with_path(fsys::weakly_canonical(root, ec), fsys::weakly_canonical(p, ec), false);
 }
 
 // -1: no run on this thread has said; 0 / 1: the run's answer (ScopedRunProjectTrust).
@@ -90,7 +108,7 @@ int source_rank(const std::string& s) { return s == "project" ? 0 : s == "user" 
 
 std::string source_of(const std::string& dir, const SkillsContext& ctx) {
     if (is_engine_skill_path(dir)) return "engine";
-    if (!ctx.projectDir.empty() && inside_dir(fsys::path(ctx.projectDir), fsys::path(dir))) return "project";
+    if (!ctx.projectDir.empty() && is_project_path(fsys::path(ctx.projectDir), fsys::path(dir))) return "project";
     return "user";
 }
 
@@ -311,10 +329,13 @@ std::vector<SkillBrief> skills_for_prompt(const std::vector<SkillInfo>& all, std
 
 ScopedRunProjectTrust::ScopedRunProjectTrust(bool trusted) : previous_(t_runTrust) { t_runTrust = trusted ? 1 : 0; }
 ScopedRunProjectTrust::~ScopedRunProjectTrust() { t_runTrust = previous_; }
+void ScopedRunProjectTrust::update(bool trusted) {
+    if (t_runTrust >= 0) t_runTrust = trusted ? 1 : 0;
+}
 
 bool is_project_skill_dir(std::string_view dir, std::string_view projectDir) {
     if (dir.empty() || projectDir.empty() || is_engine_skill_path(std::string(dir))) return false;
-    return inside_dir(fs::path_from_utf8(std::string(projectDir)), fs::path_from_utf8(std::string(dir)));
+    return is_project_path(fs::path_from_utf8(std::string(projectDir)), fs::path_from_utf8(std::string(dir)));
 }
 
 // Fenced as data only for a project nobody trusted. In a trusted project a skill is the project's instructions to its agent, like its
@@ -450,7 +471,7 @@ Result<SkillRead> read_skill(const SkillInfo& skill, std::string_view fileIn, u6
             return make_error("The skill '" + skill.name + "' has no file '" + file + "'",
                               fa::did_you_mean(file, names));
         }
-        if (!inside_dir(fsys::path(skill.dir), full)) {
+        if (!really_inside_dir(fsys::path(skill.dir), full)) {
             return make_error("'" + file + "' leaves the skill's folder (a link points outside it)",
                               "Only files that really live in the skill's folder can be read.");
         }

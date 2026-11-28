@@ -217,7 +217,7 @@ private:
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
 
-    // Whether the project is trusted, asked ONCE per run (the first time a prompt needs it) and kept until the next run starts. A check
+    // Whether the project is trusted, asked once per run (the first time a prompt needs it) and kept until the next run starts or a command that writes the project has run (what it wrote may be covered by the trust; execute_tool asks again). A check
     // that throws (a file it cannot read) counts as "not trusted" and the run says so in an Info event: nothing escapes to the thread.
     bool run_trusted();
 
