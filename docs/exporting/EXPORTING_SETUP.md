@@ -121,15 +121,21 @@ Google's tools always run with `ANDROID_USER_HOME` inside the FactorIA folder.
 **What is trusted.** Downloads come only from `api.adoptium.net` and `github.com/adoptium` (JDK), `dl.google.com` (SDK),
 `api.github.com` and `github.com/OxtailGames/FactorIA/releases` (players), `github.com/Kitware/CMake` (CMake) and
 `github.com/AppImage` (appimagetool and the runtime; two pinned releases) and `raw.githubusercontent.com/floooh/sokol-tools-bin` (sokol-shdc; one pinned commit); a listing
-that points anywhere else is refused. Every file is checked against the checksum its publisher lists (SHA-256 from Adoptium,
+that points anywhere else is refused. The players' files are also checked where they end up: a download of `players` that
+GitHub redirects somewhere other than `https` on `github.com`, `objects.githubusercontent.com` or
+`release-assets.githubusercontent.com` is thrown away and fails, and the three small files of the signed list
+(`SHA256SUMS`, `SHA256SUMS.sig`, `RELEASE_VERSION`) are refused when they are bigger than they can be, whatever size the
+release announces. Every file is checked against the checksum its publisher lists (SHA-256 from Adoptium,
 Kitware and, for the players, FactorIA's own signed `SHA256SUMS` of the release, SHA-1 from Google's package list, a SHA-256 compiled into FactorIA for the two AppImage files and for sokol-shdc) before it is unpacked, and a mismatch (code `checksum_mismatch`)
 installs nothing (a signature that does not verify too). Archives are unpacked next to their destination and moved into place only when complete, so an
 interrupted install never looks installed. The programs used are `curl` (macOS, Windows 10+ and most Linux have it;
 `HTTPS_PROXY` is honored), `tar` (macOS, Windows) and `tar` or `unzip` (Linux).
 
 **`players` needs a release.** It downloads the packages of release `v<version>` of `OxtailGames/FactorIA`, the version that
-`factoria version` prints. A development build ahead of the last release fails with code `no_release` and names the newest
-release; build the player on the other OS (docs/design/BUILDING.md, repository only, not in the binary) and pass it with `--player`, or use a downloaded factoria. A
+`factoria version` prints. A development build ahead of the last release (no release `v<version>` exists) takes the players of the
+newest release instead and says in its `warnings` that their build fingerprint does not match (an export needs `--allow-player-mismatch`);
+GitHub's answer for "the newest release" is not signed, so a build of 0.40.0 or newer refuses one older than 0.40.0 (code
+`checksum_mismatch`: it has no signed list), and with no release at all it fails with code `no_release`. In both cases build the player on the other OS (docs/design/BUILDING.md, repository only, not in the binary) and pass it with `--player`, or use a downloaded factoria. A
 player has to match the factoria that copies it into a game, which is why the folder carries the version.
 
 **The export uses what was installed.** `--player` and `--mobile-dir` still win; then the `mobile/` folder next to

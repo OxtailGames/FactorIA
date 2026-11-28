@@ -1,6 +1,7 @@
 #include "fa/ai/http.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -43,12 +44,26 @@ bool http_has_libcurl() {
 #endif
 }
 
+namespace {
+
+// True when `ref` starts with a URI scheme (RFC 3986: a letter, then letters, digits, "+", "-" or ".", then ":") before
+// any "/", "?" or "#". "https:evil.com" and "https://evil.com" both do, so neither is read as a relative path.
+bool has_scheme(const std::string& ref) {
+    if (ref.empty() || !std::isalpha(static_cast<unsigned char>(ref[0]))) return false;
+    for (std::size_t i = 1; i < ref.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(ref[i]);
+        if (c == ':') return true;
+        if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') return false;
+    }
+    return false;
+}
+
+}  // namespace
+
 std::string resolve_location(const std::string& base, const std::string& location) {
     const std::size_t schemeEnd = base.find("://");
-    const std::size_t locDelim = location.find_first_of("/?#");
-    const std::size_t locScheme = location.find("://");
-    // Absolute: a scheme before any "/", "?" or "#" ("/go?to=https://x/" is a path with a query, not an address).
-    if (locScheme != std::string::npos && (locDelim == std::string::npos || locScheme < locDelim)) return location;
+    // Absolute: it has a scheme ("/go?to=https://x/" is a path with a query, not an address, and has none before its "/").
+    if (has_scheme(location)) return location;
     if (schemeEnd == std::string::npos) return location;
     // Scheme-relative: "//host/x" is another host, with the scheme of `base`.
     if (location.rfind("//", 0) == 0) return base.substr(0, schemeEnd + 1) + location;

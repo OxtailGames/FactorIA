@@ -7,14 +7,15 @@
 //      github.com, and after the redirects ends on github.com, objects.githubusercontent.com or
 //      release-assets.githubusercontent.com;
 //   2. SHA256SUMS carries a valid signature of a FactorIA release key (fa/tooling/release_keys.h), and the signed
-// RELEASE_VERSION names the tag that was asked for, which is newer than the running version (no rollback, no replay of
-// another release's signed files);   3. the package has the size GitHub lists and the SHA-256 the signed list gives for
-// its name;   4. macOS: every Mach-O program, library and bundle of the package passes `codesign --verify --strict`
-// against the      requirement "signed by the Team ID of the running factoria" and carries that Team ID. (Windows:
-// Authenticode is      future work, it needs the code-signing certificate of the Windows milestone M8.) A release
-// without the signed list or RELEASE_VERSION is shown but never installed: releases before 0.40.0 have none, and a
-// newer one without them is incomplete or was altered. Any failed check leaves the installation as it was. Builds from
-// source have no update repository (FA_UPDATE_REPO is empty, see CMakeLists.txt) and never update.
+//      RELEASE_VERSION names the tag that was asked for, which is newer than the running version (no rollback, no
+//      replay of another release's signed files);
+//   3. the package has the size GitHub lists and the SHA-256 the signed list gives for its name;
+//   4. macOS: every Mach-O program, library and bundle of the package passes `codesign --verify --strict` against the
+//      requirement "signed by the Team ID of the running factoria" and carries that Team ID. (Windows: Authenticode is
+//      future work, it needs the code-signing certificate of the Windows milestone M8.)
+// A release without the signed list or RELEASE_VERSION is shown but never installed: releases before 0.40.0 have none,
+// and a newer one without them is incomplete or was altered. Any failed check leaves the installation as it was. Builds
+// from source have no update repository (FA_UPDATE_REPO is empty, see CMakeLists.txt) and never update.
 #pragma once
 
 #include <cstdint>

@@ -174,7 +174,9 @@ struct World {
     std::map<std::string, std::string> env;
     std::map<std::string, std::string> served;  // url -> body
     std::map<std::string, int> failing;         // url -> HTTP status
-    std::set<std::string> cancelOn;             // urls whose download is cancelled
+    std::map<std::string, std::string>
+        endedAt;                     // url -> where the download ended after the redirects (default: itself)
+    std::set<std::string> cancelOn;  // urls whose download is cancelled
     std::vector<std::string> requested;
     std::vector<std::string>
         manifestRequested;  // SHA256SUMS, SHA256SUMS.sig and RELEASE_VERSION: kept apart from `requested`
@@ -334,6 +336,7 @@ struct World {
         auto it = served.find(rq.url);
         if (it == served.end()) return fail(404, "not served in the test: " + rq.url);
         put(rq.destination, it->second);
+        if (auto e = endedAt.find(rq.url); e != endedAt.end()) r.finalUrl = e->second;
         if (rq.onBytes)
             for (std::uint64_t i = 1; i <= 100; ++i) rq.onBytes(it->second.size() * i / 100);
         return r;
@@ -1425,6 +1428,113 @@ TEST_CASE("setup players: a signed release must carry a RELEASE_VERSION that is 
     }
 }
 
+TEST_CASE("setup players: a download that ends away from GitHub's release addresses is refused") {
+    World w;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    const std::string pkg = package_url("FactorIA-linux-x64.tar.gz");
+    SUBCASE("the package, redirected to another host") {
+        w.endedAt[pkg] = "https://evil.test/FactorIA-linux-x64.tar.gz";
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error.message.find("evil.test") != std::string::npos);
+        CHECK(r.error.message.find("not a GitHub release address") != std::string::npos);
+        check_nothing_installed(w);
+    }
+    SUBCASE("the signed list, redirected to http or to a look-alike host") {
+        const std::string sums = package_url("SHA256SUMS");
+        for (const char* to : {"http://github.com/x", "https://objects.githubusercontent.com.evil.test/x",
+                               "https://github.com@evil.test/x", "https://api.github.com/x", "https:evil.test/x"}) {
+            CAPTURE(to);
+            w.endedAt[sums] = to;
+            w.requested.clear();
+            const SetupResult r = setup_install(players_options("linux"), c);
+            REQUIRE_FALSE(r.ok);
+            CHECK(r.error.message.find("not a GitHub release address") != std::string::npos);
+            CHECK(w.requested == std::vector<std::string>{tags_url("v0.1.3")});  // the package was never downloaded
+            check_nothing_installed(w);
+        }
+    }
+    SUBCASE("the addresses GitHub's own redirects end at are fine") {
+        w.endedAt[pkg] = "https://objects.githubusercontent.com/github-production-release-asset/1?sig=2";
+        w.endedAt[package_url("SHA256SUMS")] =
+            "https://release-assets.githubusercontent.com/github-production-release-asset/2?sig=3";
+        w.endedAt[package_url("SHA256SUMS.sig")] = "https://github.com/OxtailGames/FactorIA/x";
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_MESSAGE(r.ok, r.error.message);
+    }
+}
+
+TEST_CASE("setup players: a file of the signed list bigger than its limit is refused, whatever the release announces") {
+    World w;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    // The release lists the three files with size 0 ("unknown"): the announced size cannot be what protects the reader.
+    std::string json = w.served[tags_url("v0.1.3")];
+    for (const char* name : {"SHA256SUMS.sig", "SHA256SUMS", "RELEASE_VERSION"}) {
+        const std::string key = std::string("\"name\":\"") + name + "\",\"size\":";
+        const std::size_t at = json.find(key);
+        REQUIRE(at != std::string::npos);
+        const std::size_t from = at + key.size(), to = json.find_first_not_of("0123456789", from);
+        json.replace(from, to - from, "0");
+    }
+    w.served[tags_url("v0.1.3")] = json;
+    std::string name;
+    std::size_t over = 0;
+    SUBCASE("SHA256SUMS") {
+        name = "SHA256SUMS";
+        over = (1u << 20) + 1;
+    }
+    SUBCASE("SHA256SUMS.sig") {
+        name = "SHA256SUMS.sig";
+        over = (1u << 20) + 1;
+    }
+    SUBCASE("RELEASE_VERSION") {
+        name = "RELEASE_VERSION";
+        over = 65;
+    }
+    w.served[package_url(name)] = std::string(over, 'x');
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.message.find(std::to_string(over) + " bytes") != std::string::npos);
+    CHECK(r.error.message.find(name) != std::string::npos);
+    CHECK(w.requested == std::vector<std::string>{tags_url("v0.1.3")});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE("setup players: a development build takes the fallback release only when its era can be verified") {
+    World w;
+    SetupContext c = w.ctx();
+    c.engineVersion = "0.41.0";  // never released
+    w.failing[tags_url("v0.41.0")] = 404;
+    std::vector<Asset> assets;
+    Asset pkg = linux_package();
+    SUBCASE("a signed release is fine") {
+        w.tag = "v0.40.0";
+        assets = w.with_manifest({pkg});
+        w.served[kLatestUrl] = release_json("v0.40.0", assets);
+        for (const Asset& a : assets) w.served[package_url(a.name, "v0.40.0")] = a.content;
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_MESSAGE(r.ok, r.error.message);
+        REQUIRE(r.report.warnings.size() == 1);
+        CHECK(r.report.warnings[0].find("v0.40.0") != std::string::npos);
+    }
+    SUBCASE("a release of the unsigned era is refused: nothing signed vouches for it") {
+        w.tag = "v0.39.4";
+        w.signedRelease = false;
+        assets = w.with_manifest({pkg});
+        w.served[kLatestUrl] = release_json("v0.39.4", assets);
+        for (const Asset& a : assets) w.served[package_url(a.name, "v0.39.4")] = a.content;
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("v0.39.4") != std::string::npos);
+        CHECK(r.error.message.find("older than 0.40.0") != std::string::npos);
+        CHECK(std::find(w.requested.begin(), w.requested.end(), package_url(pkg.name, "v0.39.4")) == w.requested.end());
+        check_nothing_installed(w);
+    }
+}
+
 TEST_CASE("setup players: with neither a signed list nor a digest nothing is downloaded (no size-only install)") {
     World w;
     w.signedRelease = false;
@@ -1996,6 +2106,7 @@ struct FakeCurl {
     bool cancelled = false;
     bool spawnFails = false;
     bool writesFile = true;
+    std::string stdoutText;  // what `-w %{url_effective}` prints
     ProcessOptions seen;
     ProcessRunner runner() {
         return [this](const ProcessOptions& o) -> Result<ProcessResult> {
@@ -2004,6 +2115,7 @@ struct FakeCurl {
             ProcessResult r;
             r.exitCode = exitCode;
             r.stderrText = stderrText;
+            r.stdoutText = stdoutText;
             r.cancelled = cancelled;
             if (writesFile && exitCode == 0 && !cancelled)
                 for (std::size_t i = 0; i + 1 < o.argv.size(); ++i)
@@ -2040,9 +2152,35 @@ TEST_CASE("curl downloader: the command line and the result of a good download")
     CHECK(std::find(argv.begin(), argv.end(), "=https") != argv.end());
     CHECK(std::find(argv.begin(), argv.end(), "Accept: application/json") != argv.end());
     CHECK(argv.back() == rq.url);
+    CHECK(std::find(argv.begin(), argv.end(), "--max-filesize") == argv.end());  // no limit asked for
+    const auto wFlag = std::find(argv.begin(), argv.end(), "-w");
+    REQUIRE(wFlag != argv.end());
+    CHECK(*(wFlag + 1) == "%{url_effective}");
     const auto o = std::find(argv.begin(), argv.end(), "-o");
     REQUIRE(o != argv.end());
     CHECK(stdfs::path(*(o + 1)) == stdfs::path(rq.destination + ".part"));  // written aside, renamed when complete
+}
+
+TEST_CASE("curl downloader: the final address is read from curl, and a limit is passed to it") {
+    if (which("curl").empty()) return;
+    World w;
+    FakeCurl curl;
+    curl.stdoutText = "https://objects.githubusercontent.com/a/b?c=d\n";
+    DownloadRequest rq = request(w, "https://github.com/OxtailGames/FactorIA/releases/download/v1/x");
+    rq.maxBytes = 4096;
+    const DownloadResult r = curl_downloader(curl.runner())(rq);
+    REQUIRE_MESSAGE(r.ok, r.error.message);
+    CHECK(r.finalUrl == "https://objects.githubusercontent.com/a/b?c=d");
+    const auto& argv = curl.seen.argv;
+    const auto m = std::find(argv.begin(), argv.end(), "--max-filesize");
+    REQUIRE(m != argv.end());
+    CHECK(*(m + 1) == "4096");
+    // curl's own "file too big" exit code says so.
+    FakeCurl big;
+    big.exitCode = 63;
+    const DownloadResult f = curl_downloader(big.runner())(rq);
+    REQUIRE_FALSE(f.ok);
+    CHECK(f.error.message.find("bigger than the limit") != std::string::npos);
 }
 
 TEST_CASE("curl downloader: failures say what happened and how to fix it") {

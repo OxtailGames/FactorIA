@@ -105,6 +105,16 @@ ReleaseEra release_era(std::string_view tag);
 Result<std::string> check_release_version(const ReleaseManifest& manifest, crypto::ByteView bytes,
                                           std::string_view expectedTag);
 
+// The host of an https address, lower case; "" for anything else, for an address with a user name
+// (https://github.com@evil.test/), a backslash in the host part and a port other than 443.
+std::string https_host_of(std::string_view url);
+
+// True when `url` is where a release download may end after GitHub's redirects: https on github.com,
+// objects.githubusercontent.com or release-assets.githubusercontent.com (no user name, port 443; any other
+// subdomain is refused). The editor's updater and `factoria setup players` both check the final address of a
+// download with it.
+bool release_download_host_allowed(std::string_view url);
+
 // Parses `v1.2.3` or `1.2.3` (three numbers, no suffix). False for anything else.
 bool parse_release_version(std::string_view text, int out[3]);
 

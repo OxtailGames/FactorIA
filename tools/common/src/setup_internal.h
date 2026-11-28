@@ -114,10 +114,12 @@ private:
 // ---- network ---------------------------------------------------------------------------------------------------------
 
 // Downloads `url` to `destination` through ctx.fetch with progress lines ("Downloading <what> (190 MB): 40%"). `bytes`
-// receives the size of the file when it is not null.
+// receives the size of the file when it is not null. `maxBytes` (0 = none) refuses a bigger file and `githubReleaseOnly`
+// one that did not end on a GitHub release address (DownloadRequest).
 std::optional<Fail> download_file(const SetupContext& ctx, const std::string& url, const stdfs::path& destination,
                                   const std::string& what, std::uint64_t expectedBytes, std::uint64_t* bytes = nullptr,
-                                  const std::vector<std::string>& headers = {});
+                                  const std::vector<std::string>& headers = {}, std::uint64_t maxBytes = 0,
+                                  bool githubReleaseOnly = false);
 
 // Downloads a small text (a JSON or XML listing) into memory. `httpStatus` receives the server's status on an HTTP
 // error (404...). The temporary file lives in the staging folder `scratch`.

@@ -350,6 +350,22 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
         auto back = install_update(rel.info, rel.install, {}, serve(rel.served), rel.trust);
         check_refused(back, rel, before, "not newer");
     }
+    SUBCASE("a network error is not reported as a refusal") {
+        const ai::HttpTransport down = [](const ai::HttpRequest&) {
+            ai::HttpResponse resp;
+            resp.error = "Could not resolve host: github.com";
+            return resp;
+        };
+        auto r = install_update(rel.info, rel.install, {}, down, rel.trust);
+        REQUIRE_FALSE(r);
+        CHECK(r.error().message.find("Could not resolve host") != std::string::npos);
+        CHECK(r.error().message.find("SHA256SUMS") != std::string::npos);
+        CHECK(r.error().message.find("was refused") == std::string::npos);
+        CHECK(r.error().to_string().find("To install this version anyway") == std::string::npos);
+        CHECK(r.error().hint.find("try again") != std::string::npos);
+        CHECK(snapshot(rel.install) == before);
+        CHECK_FALSE(stdfs::exists(rel.install / ".update"));
+    }
     SUBCASE("a small file that GitHub lists as huge is not downloaded") {
         rel.info.manifestSize = 5u << 20;
         std::vector<std::string> asked;
@@ -396,7 +412,11 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
                  "https://github.com/OxtailGames/FactorIA/raw/main/" + pkg,           // not a release asset
                  "https://github.com/OxtailGames/FactorIA/releases/download/",        // nothing after it
                  repo + "../../../../evil/x/releases/download/v1/" + pkg,             // walks out of the folder
-                 repo + "%2e%2e/%2e%2e/x", repo + "a%2Fb", repo + "a\\b"}) {
+                 repo + "%2e%2e/%2e%2e/x", repo + "a%2Fb", repo + "a\\b",
+                 // A "?" or "#" ends the authority: there is no path, whatever follows it looks like.
+                 "https://github.com?x=1/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://github.com#/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://github.com?/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg, "https://github.com"}) {
             CAPTURE(url);
             CHECK_FALSE(update_url_allowed(url));
         }
