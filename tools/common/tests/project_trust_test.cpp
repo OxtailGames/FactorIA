@@ -935,6 +935,22 @@ TEST_CASE("project trust: a specifier with an escape is opaque, in an import or 
     CHECK(scan_imports("const r = /'/;\nexport * from \"\\x2e/re.js\";\nconst s = '/';").opaque);
     CHECK(scan_imports("const r = /\"/;\nimport x from '\\x2e/a.js';\nconst s = \"/\";").opaque);
     CHECK_FALSE(scan_imports("import a from './lib.js';\nexport * from \"./re.js\";").opaque);
+    // U+2028 and U+2029 end a `//` comment but not a string: a quote before one still hides a "//" after it
+    CHECK(scan_imports("var s = 'a\xE2\x80\xA8//'; globalThis[k]('c');").opaque);
+    CHECK(scan_imports("var s = 'a\xE2\x80\xA9//'; globalThis[k]('c');").opaque);
+    // and Unicode white space between `.constructor` and its call, or after a comment that ends at U+2028, does not hide it
+    CHECK(scan_imports("const f = a.constructor // c\xE2\x80\xA8"
+                       "('code');")
+              .opaque);
+    CHECK(scan_imports("const f = a.constructor\xC2\xA0"
+                       "('code');")
+              .opaque);
+    CHECK(scan_imports("const f = a.constructor\xEF\xBB\xBF"
+                       "('code');")
+              .opaque);
+    CHECK(scan_imports("const f = a.constructor\xE3\x80\x80"
+                       "('code');")
+              .opaque);
 }
 
 TEST_CASE("project trust: a folder with accents and other scripts in its name is the same project everywhere") {

@@ -1405,8 +1405,32 @@ bool ident_before(const std::string& s, std::size_t pos) {
     return pos > 0 && (tooling_detail::js_ident_char(s[pos - 1]) || s[pos - 1] == '$');
 }
 
+// The length of the UTF-8 sequence at s[i] that JavaScript treats as white space or a line terminator beyond ASCII: U+00A0,
+// U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and the byte order mark U+FEFF. 0 when there is none.
+std::size_t unicode_blank_len(const std::string& s, std::size_t i) {
+    const auto b = [&](std::size_t k) { return i + k < s.size() ? static_cast<unsigned char>(s[i + k]) : 0; };
+    switch (b(0)) {
+        case 0xC2: return b(1) == 0xA0 ? 2 : 0;
+        case 0xE1: return b(1) == 0x9A && b(2) == 0x80 ? 3 : 0;
+        case 0xE2:
+            if (b(1) == 0x80)
+                return (b(2) >= 0x80 && b(2) <= 0x8A) || b(2) == 0xA8 || b(2) == 0xA9 || b(2) == 0xAF ? 3 : 0;
+            return b(1) == 0x81 && b(2) == 0x9F ? 3 : 0;
+        case 0xE3: return b(1) == 0x80 && b(2) == 0x80 ? 3 : 0;
+        case 0xEF: return b(1) == 0xBB && b(2) == 0xBF ? 3 : 0;
+        default: return 0;
+    }
+}
+
 std::size_t skip_blanks(const std::string& s, std::size_t i) {
-    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    while (i < s.size()) {
+        if (std::isspace(static_cast<unsigned char>(s[i])))
+            ++i;
+        else if (const std::size_t u = unicode_blank_len(s, i); u > 0)
+            i += u;
+        else
+            break;
+    }
     return i;
 }
 
@@ -1517,7 +1541,8 @@ std::string strip_plain_comments(const std::string& s) {
     for (std::size_t i = 0; i < n;) {
         if (const std::size_t len = break_len(i); len > 0) {
             // a `\r\n` pair is one break (judged at its `\n`); a backslash before the break continues a string onto the next line
-            if (!(s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) {
+            // U+2028 and U+2029 end a `//` comment but not a string, so they do not start a plain line
+            if (s[i] != '\xE2' && !(s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) {
                 std::size_t back = i;
                 if (s[i] == '\n' && back > 0 && s[back - 1] == '\r') --back;
                 plainLine = !(back > 0 && s[back - 1] == '\\');
