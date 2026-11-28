@@ -190,7 +190,7 @@ struct EngineConfig {
     // its recording kept.
     bool timedLoads = false;
     // Whether the project's own code may run: its native plugins, and its tests and tools beyond {read, state}. The host
-    // sets it from fa::project_trusted (tools/common/project_trust.h); the exported player sets it to return true (its
+    // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
     // plugins come from the export). Empty: the project is not trusted.
     std::function<bool()> projectTrusted;
 };

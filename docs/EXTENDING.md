@@ -393,11 +393,15 @@ the two iOS libraries.
 - A project that is not trusted loads **no** plugin: nothing is opened or called, not a static plugin's start either. Each
   plugin is one start-up problem that names its file, says when the path is outside the project (absolute or `${NAME}`) and
   how to trust it (`factoria trust <dir>` or the editor's window); a script that uses it gets "the native plugin is not
-  loaded", like a missing build. A trusted project's library is hashed again right before it is loaded and refused when
-  it is not the file the trust check listed (a small window remains between that hash and the loader's own open, so
-  trust is for projects whose folder only you can write). The hosts ask `fa::project_trusted` through `apply_project_trust`
+  loaded", like a missing build. For a project trusted **by version** (the dialog's "Trust this version"), the
+  plugin's main library is hashed again right before it is loaded and refused when it is not the file the trust check
+  listed; a small window remains between that hash and the loader's own open. A project trusted **as a folder** (what
+  `factoria new`, `project.create`, New project and the Examples copies get) or by `FACTORIA_TRUSTED_PROJECTS` accepts
+  whatever changes, so nothing is compared. Only the main library is checked, never the DLLs or dylibs it loads in turn. The hosts ask `fa::project_trusted` through `apply_project_trust`
   (`fa/tooling/project_trust.h`) before `Engine::init` and put the answer in `EngineConfig::projectTrusted`; an empty one
-  means not trusted. The exported player sets it to true: its plugins come from the export.
+  means not trusted. The exported player sets it to true only when its plugins come from the export (next to the executable, in
+  its pack or in `Frameworks`); `factoria_player <game folder>` or a player started in a folder with `factoria.json` is
+  somebody's project, so its plugins stay shut (run it with `factoria run` after `factoria trust`).
 - A library is loaded once per process and never unloaded: after rebuilding a plugin, restart `factoria run` (or the
   editor).
 

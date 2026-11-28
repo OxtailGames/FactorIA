@@ -75,14 +75,13 @@ void Editor::trust_check_poll() {
         trust_ = std::move(*r);
         if (trust_.trusted) trustVerifiedDir_ = projectDir_;
         // The engine of this project started before its trust was known and held its plugins back: now they may load.
-        if (trust_.trusted && trustPluginsHeldBack_ && trustWhy_ == TrustCheck::Boot && trustAutoReopen_ &&
-            pendingOpen_.empty()) {
+        // Whichever check found it out (a menu or quiet check may have taken the place of the boot one).
+        if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty()) {
             trustPluginsHeldBack_ = false;
-            if (has_unsaved_work())
-                notify(
-                    "This project is trusted. Save your work and reopen it (File > Recent Projects) to load its native "
-                    "plugins.",
-                    1);
+            if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy())
+                notify("This project is trusted. When your work is saved, the game stopped and no AI run is going, "
+                       "reopen it (File > Recent Projects) to load its native plugins, tools and tests.",
+                       1);
             else {
                 ++trustAutoReopens_;
                 pendingOpen_ = projectDir_;  // once: the next engine starts verified

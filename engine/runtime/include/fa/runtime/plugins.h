@@ -10,9 +10,9 @@
 //   ios/iphoneos/libexample.a, ios/iphonesimulator/libexample.a           (static: linked into the app)
 //
 // Engine::init loads the plugins of this platform, only when the host says the project is trusted (EngineConfig::projectTrusted,
-// fa/tooling/project_trust.h: a plugin is code that nobody read; docs/EXTENDING.md "Native plugins"), (once per process: a library is never unloaded, so rebuilding a
-// plugin needs a new process) and adds their commands to the engine's registry and their functions to scripts
-// (plugins.<name>.<function>). A plugin that cannot load is a warning, not a failure: the game runs without it and
+// fa/tooling/project_trust.h: a plugin is code that nobody read; docs/EXTENDING.md "Native plugins"). A library is
+// loaded once per process and never unloaded, so rebuilding a plugin needs a new process. Init adds their commands to the
+// engine's registry and their functions to scripts (plugins.<name>.<function>). A plugin that cannot load is a warning, not a failure: the game runs without it and
 // scripts that use it get the reason, so a collaborator without a private SDK can still work on the game.
 #pragma once
 

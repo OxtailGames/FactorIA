@@ -217,7 +217,7 @@ std::string project_trust_file();
 // What every host that starts an Engine of a project calls before Engine::init (the CLI's sessions and runs, the editor,
 // the MCP server, DAP, the helpers that draw with an engine): sets EngineConfig::projectTrusted to project_trusted(projectDir)
 // and EngineConfig::pluginLibraryUnchanged to plugin_library_unchanged, so the project's native plugins are opened only
-// when it is trusted, and only the files that were checked. `projectDir` is UTF-8. The answer is asked when the engine starts
+// when it is trusted, and only the files that were checked. `projectDir` is the text the engine gets as EngineConfig::projectDir, read as UTF-8 (text that is not UTF-8 is read in the system code page, as fs::path_from_utf8 does). The answer is asked when the engine starts
 // its plugins (once, and only when the project has plugins for this platform), not here. The exported player does not call
 // this: it sets projectTrusted to return true.
 void apply_project_trust(EngineConfig& cfg, const std::string& projectDir);

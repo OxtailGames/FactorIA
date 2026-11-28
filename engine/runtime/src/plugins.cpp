@@ -523,8 +523,17 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
     PluginInstall result;
     std::vector<ScriptPlugin> forScripts;
     const std::string platform = runtime_platform();
+    // Asked once, and only when a plugin of this platform is there to load. Before the lock: the answer can hash the
+    // whole project, and g_mutex also guards the plugin text a running engine flushes every frame.
+    bool trust = false;
+    for (const PluginSettings& ps : project.plugins) {
+        const std::vector<std::string> platforms = project.plugin_platforms(ps);
+        if (std::find(platforms.begin(), platforms.end(), platform) != platforms.end()) {
+            trust = gate.trusted && gate.trusted();
+            break;
+        }
+    }
     std::lock_guard<std::mutex> lock(g_mutex);
-    int trust = -1;  // asked once, and only when a plugin of this platform is there to load
     for (const PluginSettings& ps : project.plugins) {
         const std::vector<std::string> platforms = project.plugin_platforms(ps);
         if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end())
@@ -532,8 +541,7 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
 
         // Whether the project may run its own code: before anything of the plugin is looked up, opened or called (a static
         // plugin and one that an earlier engine of this process loaded included: an untrusted project never gets them).
-        if (trust < 0) trust = gate.trusted && gate.trusted() ? 1 : 0;
-        if (trust == 0) {
+        if (!trust) {
             const std::string reason = untrusted_plugin_problem(projectDir, ps, platform);
             const std::string message = "plugin '" + ps.name + "' is not loaded: " + reason;
             FA_WARN("plugin", "{}", message);

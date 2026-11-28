@@ -527,7 +527,11 @@ int main(int argc, char** argv) {
     cfg.scene = scene;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
-    cfg.projectTrusted = [] { return true; };  // its plugins are the export's own, next to this executable (pluginDir)
+    // Only a game that came out of an export trusts its plugins: they sit next to this executable or in its pack (pluginDir).
+    // A game folder given on the command line (or the current folder) is somebody's project: install_plugins would take
+    // the libraries its factoria.json names, absolute paths and ${NAME} included, so they stay shut until `factoria trust`
+    // and `factoria run` (the player cannot link the trust record).
+    if (!pluginDir.empty()) cfg.projectTrusted = [] { return true; };
     cfg.maxFrames = frames;
     cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)

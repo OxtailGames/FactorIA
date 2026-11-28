@@ -46,7 +46,8 @@ def main():
     try:
         game = os.path.join(tmp, "game")
         private = os.path.join(tmp, "private")
-        env = {"FA_TEST_PLUGINS": private}
+        # The trust record of this test: never the user's or CI's own.
+        env = {"FA_TEST_PLUGINS": private, "FACTORIA_PROJECT_TRUST_FILE": os.path.join(tmp, "trust", "project-trust.json")}
         code, out, err = run(["new", game, "--template", "2d-empty", "--name", "Plugin Game"])
         if not check(code == 0, "factoria new", out + err):
             return
@@ -120,6 +121,26 @@ def main():
         code, out, err = run(["run", other, "--headless", "--frames", "10"],
                              env={**env, "FACTORIA_TRUSTED_PROJECTS": os.path.abspath(other)})
         check(code == 0 and "is not loaded" not in out + err, "FACTORIA_TRUSTED_PROJECTS trusts it, and the plugin runs", out + err)
+
+        # The player on that untrusted folder opens no plugin either (it trusts only what an export brought).
+        home0 = os.path.join(tmp, "home0")
+        penv = dict(os.environ, APPDATA=home0, HOME=home0, XDG_DATA_HOME=home0, **env)
+        try:
+            p = subprocess.run([PLAYER, other, "--frames", "5"], env=penv, capture_output=True, text=True, timeout=120)
+            if p.returncode == 77:  # the player's display watchdog (see below)
+                print("skipped: " + (p.stdout + p.stderr).strip()[-300:], flush=True)
+                sys.exit(1 if failures else 77)
+            ptext = p.stdout + p.stderr
+        except subprocess.TimeoutExpired:
+            ptext = "timeout"
+        for dirpath, _, files in os.walk(home0):
+            for f in files:
+                if f == "log.txt":
+                    with open(os.path.join(dirpath, f), encoding="utf-8", errors="replace") as fh:
+                        ptext += fh.read()
+        check("plugin 'example' is not loaded: this project is not trusted to run native code" in ptext
+              and "probe add=3" not in ptext,
+              "the player on an untrusted game folder does not open the plugin and says why", ptext)
 
         # factoria export, then the exported game alone (no environment variable: the library ships with it).
         exports = os.path.join(tmp, "export")
