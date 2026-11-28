@@ -43,6 +43,27 @@ bool http_has_libcurl() {
 #endif
 }
 
+std::string resolve_location(const std::string& base, const std::string& location) {
+    const std::size_t schemeEnd = base.find("://");
+    const std::size_t locDelim = location.find_first_of("/?#");
+    const std::size_t locScheme = location.find("://");
+    // Absolute: a scheme before any "/", "?" or "#" ("/go?to=https://x/" is a path with a query, not an address).
+    if (locScheme != std::string::npos && (locDelim == std::string::npos || locScheme < locDelim)) return location;
+    if (schemeEnd == std::string::npos) return location;
+    // Scheme-relative: "//host/x" is another host, with the scheme of `base`.
+    if (location.rfind("//", 0) == 0) return base.substr(0, schemeEnd + 1) + location;
+    const std::size_t hostEnd = base.find_first_of("/?#", schemeEnd + 3);
+    const std::string origin = base.substr(0, hostEnd);
+    if (!location.empty() && location[0] == '/') return origin + location;
+    // Relative to the document: `base` without its fragment (and, for a path, its query).
+    const std::string noFragment = base.substr(0, base.find('#'));
+    if (!location.empty() && location[0] == '?') return noFragment.substr(0, noFragment.find('?')) + location;
+    if (!location.empty() && location[0] == '#') return noFragment + location;
+    const std::string path = noFragment.substr(0, noFragment.find('?'));
+    const std::size_t slash = path.find_last_of('/');
+    return (slash == std::string::npos || slash < schemeEnd + 3 ? origin + "/" : path.substr(0, slash + 1)) + location;
+}
+
 namespace {
 
 std::string lower_copy(std::string s) {
@@ -56,19 +77,6 @@ void add_header_line(HttpResponse& r, std::string_view line) {
     std::string name = lower_copy(std::string(fa::trim(line.substr(0, colon))));
     std::string value(fa::trim(line.substr(colon + 1)));
     if (!name.empty()) r.headers[name] = value;
-}
-
-// The address a `Location` header points at: absolute as it is, "/path" on the host of `base`, anything else relative to the
-// folder of `base`.
-std::string resolve_location(const std::string& base, const std::string& location) {
-    if (location.find("://") != std::string::npos) return location;
-    const std::size_t schemeEnd = base.find("://");
-    if (schemeEnd == std::string::npos) return location;
-    const std::size_t hostEnd = base.find_first_of("/?#", schemeEnd + 3);
-    const std::string origin = base.substr(0, hostEnd);
-    if (!location.empty() && location[0] == '/') return origin + location;
-    const std::size_t slash = base.find_last_of('/');
-    return (slash == std::string::npos || slash < schemeEnd + 3 ? origin + "/" : base.substr(0, slash + 1)) + location;
 }
 
 #ifdef FA_HAVE_CURL

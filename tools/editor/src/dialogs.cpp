@@ -568,11 +568,14 @@ void Editor::draw_update_popup() {
         at_track("update:releases");
     };
     if (stage == UpdateStage::Offer && !update_.verifiable()) {
-        // A release older than 0.40.0 has no SHA256SUMS: the editor cannot check what it would download, so it never installs it.
+        // Without its signed list or its RELEASE_VERSION the editor cannot check what it would download, so it never
+        // installs it.
         ImGui::PushTextWrapPos(640);
-        ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1),
-                           "This release cannot be verified: it has no signed list of checksums (SHA256SUMS), which "
-                           "releases before 0.40.0 do not have. The editor does not install what it cannot verify.");
+        ImGui::TextColored(
+            ImVec4(1, 0.75f, 0.3f, 1),
+            "This release has no signed SHA256SUMS or no RELEASE_VERSION file, so it cannot be verified. "
+            "Releases before 0.40.0 have neither; if this one is newer, it is incomplete or was "
+            "altered. The editor does not install what it cannot verify.");
         ImGui::TextDisabled("Download it from the Releases page and check it as docs/GETTING_STARTED.md, \"Check your "
                             "download\", says.");
         ImGui::PopTextWrapPos();

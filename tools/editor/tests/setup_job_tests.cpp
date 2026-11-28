@@ -17,6 +17,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_testing.h"
 #include "setup_job.h"
 
 using namespace fa;
@@ -88,7 +89,7 @@ struct World {
             return std::string();  // no PATH, no JAVA_HOME, no ANDROID_HOME: only the folders of this world
         };
         c.host = host;
-        c.pinSha256 = pinSha256;
+        setup_test_seams(c).pinSha256 = pinSha256;
         c.hostArch = "aarch64";
         c.engineVersion = "0.1.3";
         c.executableDir = exeDir.string();

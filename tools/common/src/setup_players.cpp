@@ -22,6 +22,7 @@
 #include "fa/tooling/export.h"
 #include "fa/tooling/release_keys.h"
 #include "setup_internal.h"
+#include "fa/tooling/setup_testing.h"
 #include "util.h"
 
 namespace fa::setup_detail {
@@ -55,46 +56,81 @@ std::string refusal_hint(const ReleaseInfo& release, const std::string& what) {
            ": download a package there by hand and pass the player with `factoria export --player <path>`.";
 }
 
-// Downloads SHA256SUMS and SHA256SUMS.sig of `release` and verifies the signature with the release keys. `out` stays empty
-// for a release that has neither file (made before 0.40.0). A release that has one without the other, or whose signature
-// does not verify, is refused: a signed list that fails is never ignored in favour of weaker checks.
+// The text every refusal for a release without its signed list says: only a release made before 0.40.0 may lack it.
+Fail missing_manifest_failure(const ReleaseInfo& release, const std::string& missing) {
+    return Fail{"checksum_mismatch",
+                make_error("The release " + release.tag + " has no signed " + missing +
+                               ": the packages of this release cannot be verified. Releases before 0.40.0 do not have "
+                               "a signed list; a release of 0.40.0 or newer always does, so this one is incomplete or "
+                               "was altered.",
+                           refusal_hint(release, "Do not install from this release."))};
+}
+
+// Downloads SHA256SUMS, SHA256SUMS.sig and RELEASE_VERSION of `release`, verifies the signature with the release keys
+// and requires RELEASE_VERSION to be signed and to equal `expectedTag` (the tag that was asked for: files of another
+// release served under it are a rollback). `out` stays empty only for a release below 0.40.0 that has none of the files
+// (it was never signed: the caller falls back to GitHub's digest). A tag of 0.40.0 or newer (or one that is not a plain
+// version) without them is refused, so deleting the files never downgrades the check; a release that has one file
+// without the other, or whose signature does not verify, is refused too.
 std::optional<Fail> load_signed_manifest(const SetupContext& ctx, Installer& in, const ReleaseInfo& release,
-                                         std::optional<ReleaseManifest>& out) {
+                                         const std::string& expectedTag, std::optional<ReleaseManifest>& out) {
     const ReleaseAsset* sums = release.find(kManifestName);
     const ReleaseAsset* sig = release.find(kSignatureName);
-    if (!sums && !sig) return std::nullopt;
+    const ReleaseAsset* version = release.find(std::string(kReleaseVersionFile));
+    const bool unsignedEra = release_era(expectedTag) == ReleaseEra::Unsigned;
+    if (release.tag != expectedTag)
+        return Fail{"checksum_mismatch", make_error("GitHub answered for the release '" + release.tag + "' when '" +
+                                                        expectedTag + "' was asked for.",
+                                                    refusal_hint(release, "Try again later."))};
+    if (!sums && !sig && unsignedEra) return std::nullopt;
+    if (!sums && !sig) return missing_manifest_failure(release, std::string(kManifestName) + " and " + kSignatureName);
     if (!sums || !sig)
         return Fail{"checksum_mismatch",
                     make_error("The release " + release.tag + " lists " + (sums ? kManifestName : kSignatureName) +
                                    " but not " + (sums ? kSignatureName : kManifestName) +
                                    ", so its packages cannot be verified.",
                                refusal_hint(release, "The release is incomplete or was changed."))};
-    std::vector<std::uint8_t> sumsBytes, sigBytes;
-    for (const ReleaseAsset* a : {sums, sig}) {
-        if (a->size > kMaxManifestBytes)
+    if (!version && !unsignedEra)
+        return Fail{"checksum_mismatch",
+                    make_error("The release " + release.tag + " has no " + std::string(kReleaseVersionFile) +
+                                   " (every release from 0.40.0 on has one, signed in " + kManifestName +
+                                   "), so it cannot be told from another release's files served under this tag.",
+                               refusal_hint(release, "The release is incomplete or was changed."))};
+    std::vector<std::uint8_t> sumsBytes, sigBytes, versionBytes;
+    std::vector<const ReleaseAsset*> wanted = {sums, sig};
+    if (version) wanted.push_back(version);
+    for (const ReleaseAsset* a : wanted) {
+        const std::uint64_t cap = a == version ? kMaxReleaseVersionBytes : kMaxManifestBytes;
+        if (a->size > cap)
             return Fail{"checksum_mismatch",
                         make_error(a->name + " of the release " + release.tag + " is " + std::to_string(a->size) +
-                                       " bytes, far more than a list of checksums has.",
+                                       " bytes, far more than it should have.",
                                    refusal_hint(release, "The release was changed."))};
         const stdfs::path file = in.staging() / a->name;
         if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size)) return f;
         auto bytes = fs::read_bytes(fs::path_to_utf8(file));
         if (!bytes.ok()) return Fail{"failed", bytes.error()};
-        if (bytes->size() > kMaxManifestBytes)
+        if (bytes->size() > cap)
             return Fail{"checksum_mismatch",
                         make_error(a->name + " of the release " + release.tag + " is " + std::to_string(bytes->size()) +
-                                       " bytes, far more than a list of checksums has.",
+                                       " bytes, far more than it should have.",
                                    refusal_hint(release, "The release was changed."))};
-        (a == sums ? sumsBytes : sigBytes) = std::move(*bytes);
+        (a == sums ? sumsBytes : a == sig ? sigBytes : versionBytes) = std::move(*bytes);
     }
-    auto manifest = ctx.releaseKeys.empty() ? verify_release_manifest(sumsBytes, sigBytes)
-                                            : verify_release_manifest_with(ctx.releaseKeys, sumsBytes, sigBytes);
+    const bool testKeys = ctx.testSeams && !ctx.testSeams->releaseKeys.empty();
+    auto manifest = testKeys ? verify_release_manifest_with(ctx.testSeams->releaseKeys, sumsBytes, sigBytes)
+                             : verify_release_manifest(sumsBytes, sigBytes);
     if (!manifest.ok())
         return Fail{"checksum_mismatch",
                     make_error("The signed checksum list of the release " + release.tag +
                                    " does not verify: " + manifest.error().message,
                                refusal_hint(release, manifest.error().hint.empty() ? "The list was not trusted."
                                                                                    : manifest.error().hint))};
+    if (version)
+        if (auto v = check_release_version(*manifest, versionBytes, expectedTag); !v.ok())
+            return Fail{"checksum_mismatch", make_error("The release " + release.tag +
+                                                            " does not pass its version check: " + v.error().message,
+                                                        refusal_hint(release, v.error().hint))};
     out = std::move(*manifest);
     return std::nullopt;
 }
@@ -396,7 +432,7 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
                            make_error("The release " + release->tag + " has no " + package_name(os) + " package (yet).",
                                       "Its packages may still be uploading: try again in a few minutes."));
     std::optional<ReleaseManifest> manifest;
-    if (auto f = load_signed_manifest(ctx, in, *release, manifest)) return in.fail(*f);
+    if (auto f = load_signed_manifest(ctx, in, *release, fellBack ? release->tag : tag, manifest)) return in.fail(*f);
     if (manifest) {
         for (const std::string& os : packages)
             if (!manifest->sha256.count(package_name(os)))

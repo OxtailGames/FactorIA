@@ -265,12 +265,12 @@ platforms, from `dl.google.com`, checked by `sdkmanager` against Google's reposi
 `api.nuget.org`, `api.adoptium.net` and `dl.google.com`. `setup.status` says, for each installed component, which entries it
 came from (`origin`: the entry, its version, the host, and whether the install checked the hash; `unknown` when the
 component was installed by an older factoria or by hand). For `players` it also says the release the packages came from
-(`release`, `v0.40.0`) and which check was used (`check`: `signed manifest` or `GitHub digest`, see below).
+(`release`, `v0.40.0`) and which check was used (`check`: `signed manifest` or `GitHub digest`, see below). The JDK and the Android command-line tools say in `check` the kind of hash their vendor's listing gave (SHA-256, SHA-1), and `version` is the revision that was installed (the newest one when Google no longer lists the pinned 22.0). A JDK or SDK you already had is not listed: only what setup installed is.
 
 | Entry | Component | Version | Host | Checked against | Licence |
 |---|---|---|---|---|---|
 | `cmake` | `cmake` | 3.31.6 | github.com (Kitware's release) | a SHA-256 in the table, copied once from Kitware's `cmake-3.31.6-SHA-256.txt` (one per OS and CPU) | BSD-3-Clause |
-| `emsdk` | `webplayer` | 6.0.10 | github.com (the archive of the commit that tag 6.0.10 of `emscripten-core/emsdk` points at) | a SHA-256 in the table. `emsdk install` then downloads the toolchain (clang, node, python...) with emsdk's own checks: that part is not pinned by FactorIA | MIT |
+| `emsdk` | `webplayer` | 6.0.10 | github.com (the archive of the commit that tag 6.0.10 of `emscripten-core/emsdk` points at) | a SHA-256 in the table of the tarball GitHub generates for that commit. The commit fixes the files, not the bytes of the tarball: they depend on how GitHub builds archives, so if GitHub changes that, setup stops with `checksum_mismatch` (it never installs an unchecked file) until FactorIA's table takes the new hash. `emsdk install` then downloads the toolchain (clang, node, python...) with emsdk's own checks: that part is not pinned by FactorIA | MIT |
 | `appimagetool` | `appimage` | 1.9.1 | github.com | a SHA-256 in the table | MIT |
 | `appimage-runtime` | `appimage` | 20251108 | github.com | a SHA-256 in the table | MIT |
 | `sokol-shdc` | `shaders` | commit b975d5642093d62e76a1e088bdae945d6d8b8ff2 | raw.githubusercontent.com | a SHA-256 in the table (one per OS and CPU) | that of `floooh/sokol-tools-bin` |
@@ -279,21 +279,26 @@ component was installed by an older factoria or by hand). For `players` it also 
 | `dxc` | `dxc` | 1.9.2609 | github.com | a SHA-256 in the table (one per OS and CPU) | LLVM Apache-2.0 with exceptions / NCSA, and Microsoft's |
 | `streamline` | `streamline` | 2.14.16 | github.com | a SHA-256 of the zip and of each kept file | NVIDIA's |
 | `xess` | `xess` | 3.0.2 | github.com | a SHA-256 of the zip and of each kept file | Intel's |
-| `players` | `players` | this factoria's release | github.com (`OxtailGames/FactorIA` releases) | **the release's signed `SHA256SUMS`**: the signature is checked against FactorIA's release keys, then each package against its entry; a release older than 0.40.0 is checked against GitHub's SHA-256 of the asset | MIT |
+| `players` | `players` | this factoria's release | github.com (`OxtailGames/FactorIA` releases) | **the release's signed `SHA256SUMS`**: the signature is checked against FactorIA's release keys, then each package against its entry; only a release below 0.40.0, which has no signed list, is checked against GitHub's SHA-256 of the asset | MIT |
 | `fidelityfx` | `fidelityfx` | 2.4.0 | raw.githubusercontent.com | a SHA-256 of each file (no archive) | AMD's |
 | `jdk` | `android` | 21 (newest) | github.com (the link Adoptium's listing gives; `api.adoptium.net` for the listing) | **the vendor's checksum**: Adoptium's listing gives the SHA-256 of the build, over HTTPS. Not pinned, on purpose: a pinned build would stay on one JDK patch release and miss its security fixes | GPL-2.0 with the Classpath Exception |
 | `android-cmdline-tools` | `android` | 22.0 | dl.google.com | **the vendor's checksum**: Google's repository listing gives the SHA-1 (the only hash it publishes) of the pinned revision. A table hash would have to be changed with every re-upload of Google's. When Google no longer lists revision 22.0, setup takes the newest revision the listing has, checked the same way | Android SDK License Agreement |
 
 The `players` component downloads the release assets of FactorIA itself (`github.com/OxtailGames/FactorIA`). Every release
-from 0.40.0 on carries `SHA256SUMS` (the SHA-256 of each package) and `SHA256SUMS.sig` (its signature, made with a FactorIA
-release key; the public keys are compiled into factoria, [GETTING_STARTED.md](../GETTING_STARTED.md#check-your-download)).
-Setup downloads both first, checks the signature, and compares the SHA-256 of each package it downloads with the entry of its own
-name; the size the release lists must match too. A package the list does not name, a list or signature that does not verify
+from 0.40.0 on carries `SHA256SUMS` (the SHA-256 of each package and of `RELEASE_VERSION`), `SHA256SUMS.sig` (its signature, made
+with a FactorIA release key) and `RELEASE_VERSION` (the tag, a few bytes; its hash is in the signed list, so the tag is signed
+too); the public keys are compiled into factoria, [GETTING_STARTED.md](../GETTING_STARTED.md#check-your-download)).
+Setup downloads the three first, checks the signature, checks that `RELEASE_VERSION` equals the release it asked for (a signed
+list of another release, replayed under this tag, is refused), and compares the SHA-256 of each package it downloads with the
+entry of its own name; the size the release lists must match too. A package the list does not name, a list or signature that does not verify
 (a release signed with a key this factoria does not know too), a size or hash that differs: code `checksum_mismatch`, an
 error that names the file, the hash the list has and the hash that arrived, and a link to the release's page; nothing is
-installed. A release made before 0.40.0 has no such list: setup then compares the SHA-256 GitHub shows for the package (the
+installed. A release below 0.40.0 has no such list: setup then compares the SHA-256 GitHub shows for the package (the
 install says so in its warnings), and when GitHub shows none the install is refused before anything is downloaded; a size is
-never the only check. `setup.status` says which check an install used (`origin[].check`: `signed manifest` or
+never the only check. The list is never optional from 0.40.0 on: a release of 0.40.0 or newer (or a tag that is not a version)
+whose list, signature or `RELEASE_VERSION` is missing is refused with `checksum_mismatch`, so deleting the files cannot lower
+the check. Every address must be `https` on `github.com`, `objects.githubusercontent.com` or
+`release-assets.githubusercontent.com` (GitHub's own download hosts), and the first one a release folder of this repository. `setup.status` says which check an install used (`origin[].check`: `signed manifest` or
 `GitHub digest`) and the release it came from (`origin[].release`).
 
 ### Vendor SDK licences

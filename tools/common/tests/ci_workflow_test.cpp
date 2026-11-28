@@ -541,6 +541,11 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     CHECK(has_text(sign, "LC_ALL=C sort"));
     CHECK(has_text(sign, "> SHA256SUMS"));
     CHECK(has_text(sign, "dist/SHA256SUMS"));
+    // RELEASE_VERSION (the tag) is written into dist before the list is made, so the signed list names it.
+    CHECK(has_text(sign, "> dist/RELEASE_VERSION"));
+    CHECK(has_text(sign, "\"$GITHUB_REF_NAME\""));
+    CHECK(sign.find("> dist/RELEASE_VERSION") < sign.find("> SHA256SUMS"));
+    CHECK(has_text(sign, "grep -q '  RELEASE_VERSION$' SHA256SUMS"));
     CHECK(has_text(sign, "\"keyEnv\":\"FA_RELEASE_SIGNING_KEY\""));
     CHECK(has_text(sign, "FactorIA-linux-x64.tar.gz"));       // the factoria that signs is the release's own
     CHECK(has_text(sign, "-z \"$FA_RELEASE_SIGNING_KEY\""));  // no secret: the step fails, it never publishes unsigned

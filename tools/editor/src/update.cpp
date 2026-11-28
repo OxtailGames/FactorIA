@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <vector>
 
@@ -55,6 +56,12 @@ std::vector<long> version_parts(std::string_view v) {
 std::string str(const Json& j, const char* key) {
     auto it = j.find(key);
     return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+// The "size" of a release asset in a GitHub reply (0 = missing, not a whole number or not positive).
+std::uint64_t asset_size(const Json& asset) {
+    auto it = asset.find("size");
+    return it != asset.end() && it->is_number_integer() && it->get<std::int64_t>() > 0 ? it->get<std::uint64_t>() : 0;
 }
 
 // Windows' own bsdtar unpacks .zip; a Git for Windows `tar` found first in PATH would not.
@@ -112,29 +119,51 @@ std::string team_id_of(const stdfs::path& file) {
 }
 #endif
 
-// A small text of the release (SHA256SUMS, its signature): from an allowed address, whole, at most `maxBytes`.
+// A small file of the release (SHA256SUMS, its signature, RELEASE_VERSION): from an allowed address, whole, at most
+// `maxBytes`. `listedSize` is the size GitHub lists for the asset (0 = unknown): a file listed bigger than the limit is
+// refused before anything is downloaded, and the download is cut off as soon as it passes the limit, so a server that
+// sends gigabytes is never buffered.
 Result<std::string> fetch_release_file(const UpdateInfo& info, const ai::HttpTransport& http, const std::string& url,
-                                       const std::string& what, std::size_t maxBytes) {
+                                       const std::string& what, std::size_t maxBytes, std::uint64_t listedSize) {
+    if (listedSize > maxBytes)
+        return refusal(info,
+                       what + " is listed with " + std::to_string(listedSize) + " bytes, more than the " +
+                           std::to_string(maxBytes) + " a release's file has.",
+                       "");
+    std::string body;
+    bool tooBig = false;
     ai::HttpRequest rq;
     rq.method = "GET";
     rq.url = url;
     rq.timeoutSeconds = 60;
     rq.connectTimeoutSeconds = 15;
+    rq.onData = [&](std::string_view chunk) {
+        if (body.size() + chunk.size() > maxBytes) {
+            tooBig = true;
+            return false;
+        }
+        body.append(chunk);
+        return true;
+    };
     ai::HttpResponse resp = http(rq);
+    if (tooBig)
+        return refusal(info, what + " is bigger than the " + std::to_string(maxBytes) + " bytes a release's file has.",
+                       "The download was cut off.");
     if (!resp.ok())
         return refusal(info,
                        "Downloading " + what + " from " + url +
                            " failed: " + (resp.error.empty() ? "HTTP " + std::to_string(resp.status) : resp.error),
                        "Check the internet connection and try again.");
-    if (!resp.finalUrl.empty() && !update_url_allowed(resp.finalUrl))
+    if (!resp.finalUrl.empty() && !update_download_host_allowed(resp.finalUrl))
         return refusal(info, what + " came from " + resp.finalUrl + ", which is not a GitHub release address.",
                        "The download was redirected away from GitHub.");
-    if (resp.body.size() > maxBytes)
+    if (body.empty()) body = std::move(resp.body);  // a transport that ignores onData
+    if (body.size() > maxBytes)
         return refusal(info,
-                       what + " is " + std::to_string(resp.body.size()) + " bytes, more than the " +
+                       what + " is " + std::to_string(body.size()) + " bytes, more than the " +
                            std::to_string(maxBytes) + " a release's file has.",
                        "");
-    return std::move(resp.body);
+    return body;
 }
 
 }  // namespace
@@ -145,9 +174,108 @@ std::string update_releases_url() {
 }
 
 bool update_url_allowed(std::string_view url) {
-    const std::string host = https_host(url);
-    return host == "github.com" || (ends_with(host, std::string_view(".githubusercontent.com")) && host.size() > 22);
+    // Exactly the address a release's asset has (the `browser_download_url` of GitHub's reply): the release folder of
+    // this build's repository on github.com. Any other path of github.com (another repository, a branch, a user's
+    // upload) is not a FactorIA release, and a ".." or an encoded dot or slash could walk out of the folder once curl
+    // normalises the address.
+    if (https_host(url) != "github.com") return false;
+    const std::string repo = update_repo().empty() ? std::string(kSetupReleaseRepo) : update_repo();
+    // The scheme and the host (any case, an explicit :443) were checked above; what follows them is the path.
+    const std::size_t pathAt = url.find('/', std::string_view("https://").size());
+    if (pathAt == std::string_view::npos) return false;
+    const std::string prefix = "/" + repo + "/releases/download/";
+    const std::string_view afterHost = url.substr(pathAt);
+    if (afterHost.size() <= prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(afterHost[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i])))
+            return false;
+    const std::string_view rest = afterHost.substr(prefix.size());
+    const std::string path(rest.substr(0, rest.find_first_of("?#")));
+    if (path.find("..") != std::string::npos || path.find('\\') != std::string::npos) return false;
+    const std::string lower = to_lower(path);
+    return lower.find("%2e") == std::string::npos && lower.find("%2f") == std::string::npos &&
+           lower.find("%5c") == std::string::npos;
 }
+
+bool update_download_host_allowed(std::string_view url) {
+    const std::string host = https_host(url);
+    return host == "github.com" || host == "objects.githubusercontent.com" ||
+           host == "release-assets.githubusercontent.com";
+}
+
+namespace {
+
+std::uint32_t be32(const unsigned char* p) {
+    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
+}
+std::uint32_t le32(const unsigned char* p) {
+    return (std::uint32_t(p[3]) << 24) | (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[1]) << 8) | p[0];
+}
+std::uint64_t be64(const unsigned char* p) { return (std::uint64_t(be32(p)) << 32) | be32(p + 4); }
+
+constexpr std::uint32_t kMhExecute = 2, kMhDylib = 6, kMhBundle = 8;
+
+// Reads up to `n` bytes at `offset`; the count actually read (0 when the file is shorter).
+std::size_t read_at(std::ifstream& f, std::uint64_t offset, unsigned char* out, std::size_t n) {
+    f.clear();
+    f.seekg(std::streamoff(offset));
+    if (!f) return 0;
+    f.read(reinterpret_cast<char*>(out), std::streamsize(n));
+    return std::size_t(f.gcount());
+}
+
+// A thin Mach-O (or one slice of a universal file) from its first 16 bytes: true for the kinds that carry a code
+// signature that macOS checks (programs, dynamic libraries, bundles). Static archives (`!<arch>\n`: the .a files of
+// mobile/ios, never signed) and object files are not code that runs. Bytes that are neither an archive nor a Mach-O are
+// "check" too: a slice that cannot be read is not trusted, codesign decides.
+bool slice_needs_check(const unsigned char* b, std::size_t n) {
+    if (n >= 8 && std::memcmp(b, "!<arch>\n", 8) == 0) return false;
+    if (n < 16) return true;
+    const std::uint32_t big = be32(b), little = le32(b);
+    if (big == 0xFEEDFACEu || big == 0xFEEDFACFu) {
+        const std::uint32_t type = be32(b + 12);
+        return type == kMhExecute || type == kMhDylib || type == kMhBundle;
+    }
+    if (little == 0xFEEDFACEu || little == 0xFEEDFACFu) {
+        const std::uint32_t type = le32(b + 12);
+        return type == kMhExecute || type == kMhDylib || type == kMhBundle;
+    }
+    return true;
+}
+
+// Whether the file `path` is a Mach-O that has to be signed, by its first bytes (and, for a universal file, the first
+// bytes of each slice).
+bool macho_needs_signature(const stdfs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    unsigned char b[16] = {};
+    const std::size_t got = read_at(f, 0, b, sizeof b);
+    if (got < 8) return false;
+    const std::uint32_t big = be32(b), little = le32(b);
+    if (big == 0xFEEDFACEu || big == 0xFEEDFACFu || little == 0xFEEDFACEu || little == 0xFEEDFACFu)
+        return slice_needs_check(b, got);
+    if (big != 0xCAFEBABEu && big != 0xCAFEBABFu) return false;
+    // A universal binary; a Java class file has the same magic and a version here (45 and up), which is not a slice
+    // count.
+    const std::uint32_t count = be32(b + 4);
+    if (count < 1 || count >= 30) return false;
+    const bool wide = big == 0xCAFEBABFu;  // FAT_MAGIC_64: 64-bit offsets
+    const std::size_t entry = wide ? 32 : 20;
+    std::error_code ec;
+    const std::uint64_t fileSize = stdfs::file_size(path, ec);
+    if (ec || 8 + std::uint64_t(count) * entry > fileSize) return true;  // no slice table that fits: codesign decides
+    for (std::uint32_t i = 0; i < count; ++i) {
+        unsigned char e[32] = {};
+        if (read_at(f, 8 + std::uint64_t(i) * entry, e, entry) < entry) return true;
+        const std::uint64_t offset = wide ? be64(e + 8) : be32(e + 8);
+        unsigned char head[16] = {};
+        const std::size_t n = offset < fileSize ? read_at(f, offset, head, sizeof head) : 0;
+        if (n == 0 || slice_needs_check(head, n)) return true;
+    }
+    return false;  // every slice is an archive or an object: nothing in it runs
+}
+
+}  // namespace
 
 std::vector<stdfs::path> find_macho_files(const stdfs::path& root) {
     std::vector<stdfs::path> out;
@@ -156,22 +284,7 @@ std::vector<stdfs::path> find_macho_files(const stdfs::path& root) {
          !ec && it != end; it.increment(ec)) {
         std::error_code fec;
         if (!it->is_regular_file(fec) || it->is_symlink(fec)) continue;
-        std::ifstream f(it->path(), std::ios::binary);
-        unsigned char b[8] = {};
-        f.read(reinterpret_cast<char*>(b), sizeof b);
-        if (f.gcount() < 8) continue;
-        const std::uint32_t big =
-            (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
-        const std::uint32_t little =
-            (std::uint32_t(b[3]) << 24) | (std::uint32_t(b[2]) << 16) | (std::uint32_t(b[1]) << 8) | b[0];
-        bool macho = big == 0xFEEDFACEu || big == 0xFEEDFACFu || little == 0xFEEDFACEu || little == 0xFEEDFACFu;
-        if (big ==
-            0xCAFEBABEu) {  // a universal binary; a Java class file has the same magic and a version here (45 and up)
-            const std::uint32_t count =
-                (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
-            macho = count >= 1 && count < 30;
-        }
-        if (macho) out.push_back(stdfs::relative(it->path(), root, fec));
+        if (macho_needs_signature(it->path())) out.push_back(stdfs::relative(it->path(), root, fec));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -194,16 +307,26 @@ Result<void> check_code_signatures(const stdfs::path& root, const std::string& e
                     "compared with it.",
                 "Install the update by hand from the Releases page, or run a factoria downloaded from there.");
     }
+    // The Team ID goes into a code requirement: only the ten letters and digits Apple issues are accepted, so nothing
+    // can add to the requirement.
+    const bool teamLooksRight = team.size() == 10 && std::all_of(team.begin(), team.end(),
+                                                                 [](char c) { return std::isalnum((unsigned char)c); });
+    if (!teamLooksRight)
+        return make_error("The Team ID '" + team + "' is not ten letters and digits.",
+                          "Install the update by hand from the Releases page.");
+    // Signed by Apple's certificate chain (a Developer ID) and by this very team: a package signed by another
+    // developer, or by a certificate that merely names this team, does not satisfy it.
+    const std::string requirement = "=anchor apple generic and certificate leaf[subject.OU] = \"" + team + "\"";
     for (const stdfs::path& rel : files) {
         const stdfs::path file = root / rel;
         const std::string name = editor::utf8_string(rel);
         ai::ProcessOptions po;
-        po.argv = {"codesign", "--verify", "--strict", editor::utf8_string(file)};
+        po.argv = {"codesign", "--verify", "--strict", "-R" + requirement, editor::utf8_string(file)};
         po.timeoutSeconds = 120;
         auto r = ai::run_process(po);
         if (!r) return make_error("Cannot run codesign to check " + name + ": " + r.error().message, "");
         if (r->exitCode != 0)
-            return make_error(name + " does not pass `codesign --verify --strict`: " +
+            return make_error(name + " does not pass `codesign --verify --strict` with the Team ID " + team + ": " +
                                   std::string(fa::trim(r->stderrText.empty() ? r->stdoutText : r->stderrText)),
                               "The file is unsigned or was changed after it was signed.");
         const std::string got = team_id_of(file);
@@ -293,12 +416,16 @@ Result<UpdateInfo> parse_releases(const Json& releases, std::string_view current
             const std::string name = str(a, "name");
             if (name == package) {
                 info.packageUrl = str(a, "browser_download_url");
-                if (a.contains("size") && a["size"].is_number_integer() && a["size"].get<std::int64_t>() > 0)
-                    info.packageSize = a["size"].get<std::uint64_t>();
+                info.packageSize = asset_size(a);
             } else if (name == "SHA256SUMS") {
                 info.manifestUrl = str(a, "browser_download_url");
+                info.manifestSize = asset_size(a);
             } else if (name == "SHA256SUMS.sig") {
                 info.signatureUrl = str(a, "browser_download_url");
+                info.signatureSize = asset_size(a);
+            } else if (name == kReleaseVersionFile) {
+                info.releaseVersionUrl = str(a, "browser_download_url");
+                info.releaseVersionSize = asset_size(a);
             }
         }
     info.releasesUrl = update_releases_url();
@@ -307,6 +434,7 @@ Result<UpdateInfo> parse_releases(const Json& releases, std::string_view current
                           "its packages may still be uploading: try again in a few minutes, or download it from the "
                           "Releases page");
     info.latest = strip_v(tag);
+    info.tag = tag;
     for (const Json* r : newer) {
         std::string name = str(*r, "name"), body = str(*r, "body");
         info.notes += "# " + (name.empty() ? "FactorIA " + str(*r, "tag_name") : name) + "\n\n" +
@@ -343,21 +471,36 @@ Result<void> install_update(const UpdateInfo& info, const stdfs::path& installDi
     const std::string where = editor::utf8_string(installDir);
     const std::string package = update_package_name();
 
-    // 0. What is checked before anything is written: the release has its signed list, and every address is GitHub's.
-    if (!info.verifiable())
+    // 0. What is checked before anything is written: the release has its signed list and its RELEASE_VERSION, every
+    // address is GitHub's, and the release is newer than the running version.
+    if (info.manifestUrl.empty() || info.signatureUrl.empty())
         return refusal(info,
                        "release " + info.latest +
-                           " has no SHA256SUMS and SHA256SUMS.sig, so its download cannot be verified (releases before "
-                           "0.40.0 are not signed).",
+                           " has no signed SHA256SUMS (SHA256SUMS and SHA256SUMS.sig), so its download cannot be "
+                           "verified. Releases before 0.40.0 do not have one; if this release is newer, it is "
+                           "incomplete or was altered.",
                        "");
+    if (info.releaseVersionUrl.empty())
+        return refusal(info,
+                       "release " + info.latest + " has no " + std::string(kReleaseVersionFile) +
+                           ", so it cannot be told from the files of another release served under its tag. Every "
+                           "release from 0.40.0 on has one: this release is incomplete or was altered.",
+                       "");
+    const std::string tag = info.tag.empty() ? "v" + info.latest : info.tag;
+    if (!version_newer(tag, info.current))
+        return refusal(info, "release " + tag + " is not newer than the running version " + info.current + ".",
+                       "An update never goes back to an older version.");
     const std::pair<std::string, const std::string*> addresses[] = {
-        {"the package", &info.packageUrl}, {"SHA256SUMS", &info.manifestUrl}, {"SHA256SUMS.sig", &info.signatureUrl}};
+        {"the package", &info.packageUrl},
+        {"SHA256SUMS", &info.manifestUrl},
+        {"SHA256SUMS.sig", &info.signatureUrl},
+        {std::string(kReleaseVersionFile), &info.releaseVersionUrl}};
     for (const auto& [what, url] : addresses)
         if (!update_url_allowed(*url))
             return refusal(info,
                            what + " would be downloaded from '" + *url +
-                               "', which is not https on github.com or githubusercontent.com.",
-                           "FactorIA only updates from GitHub's release hosts.");
+                               "', which is not a file of this repository's releases on github.com.",
+                           "FactorIA only updates from the releases of its own repository.");
     if (info.packageSize == 0)
         return refusal(info, "GitHub lists no size for " + package + ", so the download cannot be checked against it.",
                        "");
@@ -377,17 +520,23 @@ Result<void> install_update(const UpdateInfo& info, const stdfs::path& installDi
         return Result<void>(refusal(info, message, hint));
     };
 
-    // 1. The signed list of checksums: the signature of a FactorIA release key, and an entry for this package.
-    auto sums = fetch_release_file(info, http, info.manifestUrl, "SHA256SUMS", 1 << 20);
+    // 1. The signed list of checksums: the signature of a FactorIA release key, an entry for this package, and a signed
+    // RELEASE_VERSION that names the tag asked for.
+    auto sums = fetch_release_file(info, http, info.manifestUrl, "SHA256SUMS", 1 << 20, info.manifestSize);
     if (!sums) return fail(sums.error().message, sums.error().hint);
-    auto sig = fetch_release_file(info, http, info.signatureUrl, "SHA256SUMS.sig", 4096);
+    auto sig = fetch_release_file(info, http, info.signatureUrl, "SHA256SUMS.sig", 4096, info.signatureSize);
     if (!sig) return fail(sig.error().message, sig.error().hint);
+    auto versionFile = fetch_release_file(info, http, info.releaseVersionUrl, std::string(kReleaseVersionFile),
+                                          kMaxReleaseVersionBytes, info.releaseVersionSize);
+    if (!versionFile) return fail(versionFile.error().message, versionFile.error().hint);
     auto manifest = trust.releaseKeys.empty() ? verify_release_manifest(crypto::as_bytes(*sums), crypto::as_bytes(*sig))
                                               : verify_release_manifest_with(trust.releaseKeys, crypto::as_bytes(*sums),
                                                                              crypto::as_bytes(*sig));
     if (!manifest)
         return refuse("the signed list of the release (SHA256SUMS) failed its check: " + manifest.error().message,
                       manifest.error().hint);
+    if (auto v = check_release_version(*manifest, crypto::as_bytes(*versionFile), tag); !v)
+        return refuse("the release failed its version check: " + v.error().message, v.error().hint);
     if (!manifest->sha256.count(package))
         return refuse("the signed list of the release has no entry for " + package + ".",
                       "The release is incomplete or damaged.");
@@ -422,7 +571,7 @@ Result<void> install_update(const UpdateInfo& info, const stdfs::path& installDi
             return fail("Downloading " + info.packageUrl +
                             " failed: " + (resp.error.empty() ? "HTTP " + std::to_string(resp.status) : resp.error),
                         "check the internet connection and the free disk space, then try again");
-        if (!resp.finalUrl.empty() && !update_url_allowed(resp.finalUrl))
+        if (!resp.finalUrl.empty() && !update_download_host_allowed(resp.finalUrl))
             return refuse(package + " came from " + resp.finalUrl + ", which is not a GitHub release address.",
                           "The download was redirected away from GitHub.");
         if (got != info.packageSize)

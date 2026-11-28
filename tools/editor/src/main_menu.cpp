@@ -287,11 +287,12 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     help.push_back(doc_item("Scripting guide", "scripting", "SCRIPTING.md"));
     help.push_back(doc_item("Engine feedback guide", "engine-feedback", "ENGINE_FEEDBACK.md"));
     if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
-        Item check = with(menu::action(
-                              "Check for Updates...", [this] { start_update_check(true); },
-                              updateStage_ == UpdateStage::Idle && !updateChecking_),
-                          "menu:check-updates",
-                          "Ask GitHub now whether a newer FactorIA is out (works with the start-up check turned off)");
+        Item check =
+            with(menu::action("Check for Updates...", [this] { start_update_check(true); }), "menu:check-updates",
+                 "Ask GitHub now whether a newer FactorIA is out (works with the start-up check turned off)");
+        // Asked each time the menu is shown (and when the native macOS menu opens), not only when the frame built it:
+        // the check ends on its own thread, and an idle editor draws no frame in between.
+        check.enabledFn = [this] { return updateStage_ == UpdateStage::Idle && !updateChecking_; };
         help.push_back(std::move(check));
         Item atStart = menu::action("Check for Updates When the Editor Opens", [this] {
             updateCheckAtStart_ = !updateCheckAtStart_;

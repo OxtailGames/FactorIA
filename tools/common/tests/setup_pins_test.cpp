@@ -125,22 +125,61 @@ TEST_CASE("setup pins: the table is built from the pins setup.h keeps for script
     }
 }
 
+namespace {
+
+struct AllowedUrl {
+    const char* file;
+    const char* fragment;
+};
+
+// The addresses an installer file may name outside setup_pins.cpp. Every other http(s) address of a line is an unpinned
+// download (or a host nobody reviewed) and fails the scan.
+const AllowedUrl kAllowedUrls[] = {
+    {"setup_parse.cpp",
+     "https://github.com/"},  // is_trusted_download_url and parse_github_release: checks, not downloads
+    {"setup_players.cpp", "https://api.github.com/"},  // the release listing of `setup players` (not a download)
+    {"setup_players.cpp", "https://github.com/"},      // a link in a message
+};
+
+// Hosts that only appear as a link in a message or as an XML name space: nothing is fetched from them.
+const char* const kMessageHosts[] = {"developer.android.com", "adoptium.net", "cmake.org", "ffmpeg.org",
+                                     "apps.apple.com",        "www.apple.com"};
+
+// The hosts of every http(s) address on `line` that neither the table (setup_pins.cpp) nor the two lists above account
+// for.
+std::vector<std::string> unaccounted_hosts(const std::string& file, const std::string& line) {
+    std::vector<std::string> bad;
+    for (std::size_t at = line.find("://"); at != std::string::npos; at = line.find("://", at + 3)) {
+        std::size_t begin = at;
+        while (begin > 0 && std::isalpha(static_cast<unsigned char>(line[begin - 1]))) --begin;
+        const std::string scheme = line.substr(begin, at - begin);
+        if (scheme != "https" && scheme != "http") continue;
+        std::size_t end = at + 3;
+        while (end < line.size() &&
+               (std::isalnum(static_cast<unsigned char>(line[end])) || line[end] == '.' || line[end] == '-'))
+            ++end;
+        const std::string host = line.substr(at + 3, end - at - 3);
+        bool ok = false;
+        for (const char* m : kMessageHosts)
+            if (host == m) ok = true;
+        for (const AllowedUrl& a : kAllowedUrls)
+            if (file == a.file && line.compare(begin, std::string(a.fragment).size(), a.fragment) == 0) ok = true;
+        if (!ok) bad.push_back(scheme + "://" + host);
+    }
+    return bad;
+}
+
+}  // namespace
+
 TEST_CASE("setup pins: no installer holds a download address of its own") {
-    // A line of tools/common/src/setup_*.cpp that names a host the table downloads from must be one of these (what they
-    // are is the second column); every other address in those files is a link in a message.
-    struct Allowed {
-        const char* file;
-        const char* fragment;
-    };
-    const Allowed allowed[] = {
-        {"setup_parse.cpp",
-         "https://github.com/"},  // is_trusted_download_url and parse_github_release: checks, not downloads
-        {"setup_players.cpp", "https://api.github.com/"},  // the release listing of `setup players` (not a download)
-        {"setup_players.cpp", "https://github.com/"},      // a link in a message
-    };
-    const char* const hosts[] = {"https://github.com",    "https://raw.githubusercontent.com",
-                                 "https://api.nuget.org", "https://api.adoptium.net",
-                                 "https://dl.google.com", "https://api.github.com"};
+    // The scan flags what it does not know: an unpinned download URL, a new host, a plain http address.
+    CHECK(unaccounted_hosts("setup_cmake.cpp", "const char* u = \"https://example.com/cmake.tar.gz\";").size() == 1);
+    CHECK(unaccounted_hosts("setup_cmake.cpp", "\"https://github.com/Kitware/CMake/releases/download/v1/x.zip\"")
+              .size() == 1);
+    CHECK(unaccounted_hosts("setup_ffmpeg.cpp", "\"http://ffmpeg.org/download.html\"").empty());  // a link in a message
+    CHECK(unaccounted_hosts("setup_parse.cpp", "\"https://github.com/\" + repo").empty());
+    CHECK(unaccounted_hosts("setup_players.cpp", "\"https://dl.google.com/x\"").size() == 1);
+
     int files = 0;
     const stdfs::path dir = stdfs::path(FA_REPO_ROOT) / "tools" / "common" / "src";
     for (const auto& entry : stdfs::directory_iterator(dir)) {
@@ -152,14 +191,9 @@ TEST_CASE("setup pins: no installer holds a download address of its own") {
         int n = 0;
         while (std::getline(in, line)) {
             ++n;
-            for (const char* host : hosts) {
-                if (line.find(host) == std::string::npos) continue;
-                bool ok = false;
-                for (const Allowed& a : allowed)
-                    if (name == a.file && line.find(a.fragment) != std::string::npos) ok = true;
-                CHECK_MESSAGE(ok, name << ":" << n << " has a download address (" << std::string(host)
-                                       << "); put it in tools/common/src/setup_pins.cpp");
-            }
+            for (const std::string& host : unaccounted_hosts(name, line))
+                CHECK_MESSAGE(false, name << ":" << n << " has an address no pin accounts for (" << host
+                                          << "); put a download in tools/common/src/setup_pins.cpp");
         }
     }
     CHECK(files >= 15);

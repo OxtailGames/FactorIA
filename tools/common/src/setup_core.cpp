@@ -10,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/setup_testing.h"
 #include "setup_internal.h"
 #include "util.h"
 
@@ -339,7 +340,8 @@ void Installer::record_pin(const SetupPin& pin, bool hashChecked, std::string re
 }
 
 std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin) {
-    if (auto it = ctx.pinSha256.find(pin.id); it != ctx.pinSha256.end()) return it->second;
+    if (ctx.testSeams)
+        if (auto it = ctx.testSeams->pinSha256.find(pin.id); it != ctx.testSeams->pinSha256.end()) return it->second;
     return pin.sha256;
 }
 
@@ -389,6 +391,15 @@ std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::st
         if (!p.arch.empty() && p.arch != ctx.host_architecture()) continue;
         const auto it = recorded.find(p.id);
         if (!recorded.empty() && it == recorded.end()) continue;  // this install used other pins of the component
+        // No record (installed by an older factoria or by hand): list a pin only when the files it names are in setup's
+        // own folder. A JDK or SDK the user already had (a system JDK, Android Studio's SDK) was not downloaded by
+        // setup.
+        if (recorded.empty() && p.component == "android") {
+            const stdfs::path own = fs::path_from_utf8(ctx.home_dir()) / "android";
+            std::error_code ec;
+            if (p.id == "jdk" && !stdfs::is_directory(own / "jdk", ec)) continue;
+            if (p.id == "android-cmdline-tools" && !stdfs::is_directory(own / "sdk" / "cmdline-tools", ec)) continue;
+        }
         SetupOrigin o;
         o.pin = p.id;
         o.version = p.version;
@@ -398,7 +409,7 @@ std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::st
         if (it != recorded.end()) {
             o.release = it->second.release;
             o.check = it->second.check;
-            if (!o.release.empty() && !it->second.version.empty()) o.version = it->second.version;
+            if (!it->second.version.empty()) o.version = it->second.version;  // what was installed, not what is pinned
         }
         out.push_back(std::move(o));
     }

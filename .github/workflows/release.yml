@@ -29,6 +29,8 @@
 #                                     show, size and SHA-256 (the Linux leg of `package` makes them; docs/design/BUILDING_RELEASE.md,
 #                                     "Example games in the release"). The download carries no examples: project.create
 #                                     {example} fetches them from releases/download/v<version>/ (fa/tooling/examples.h)
+#   RELEASE_VERSION                   the tag (`v0.40.0`): listed and signed in SHA256SUMS like every file, so a program that
+#                                     asked for a tag can tell that the signed files are this release's (no rollback)
 #   SHA256SUMS, SHA256SUMS.sig        the SHA-256 of every file above (the `sha256sum` format) and its Ed25519 signature
 #                                     (fa/core/crypto.h) with the release key (secret FA_RELEASE_SIGNING_KEY); the editor's
 #                                     update and `factoria setup players` check a download against them
@@ -850,8 +852,17 @@ jobs:
             echo "::error::the secret FA_RELEASE_SIGNING_KEY is not set in this repository: a release is never published without a signed SHA256SUMS (docs/design/BUILDING_RELEASE.md, 'Signing the release checksums')"
             exit 1
           fi
+          # RELEASE_VERSION holds this release's tag. It is made before the list, so the signed list names it like every other
+          # file: whoever serves old signed files under a newer tag (a rollback) is told by it. The updater and
+          # `factoria setup players` require it to equal the tag they asked for.
+          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::the tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH: the updater could not place this release"
+            exit 1
+          fi
+          printf '%s\n' "$GITHUB_REF_NAME" > dist/RELEASE_VERSION
           (cd dist && find . -maxdepth 1 -type f -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > SHA256SUMS
           test -s SHA256SUMS
+          grep -q '  RELEASE_VERSION$' SHA256SUMS
           mv SHA256SUMS dist/SHA256SUMS
           cat dist/SHA256SUMS
           signer="$RUNNER_TEMP/signer"

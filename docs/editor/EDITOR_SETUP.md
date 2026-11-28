@@ -9,8 +9,9 @@ off; Help > **Check for Updates...** checks when you ask). When a newer version 
 window shows the release notes of every version newer than yours and blocks the editor until you choose: **Update**
 downloads it, replaces the files next to `factoria` and reopens the editor on the open project; **Not now** keeps this
 version until the next start. **Update** checks the download first (a signed list of checksums, the size, and on macOS the
-code signature) and installs nothing that does not match; a release made before 0.40.0 has no such list and is only shown, with a
-link to the Releases page. Builds from source never check (they have no `FA_UPDATE_REPO`), and neither does the
+code signature) and installs nothing that does not match. A release without the signed list is not installed, and the window says
+why: releases before 0.40.0 do not have it, and a newer one without it is incomplete or was altered; the window shows its
+notes with a link to the Releases page. Builds from source never check (they have no `FA_UPDATE_REPO`), and neither does the
 Linux AppImage (a read-only mount: download the newer one). Details:
 [GETTING_STARTED.md, Updates](../GETTING_STARTED.md#updates).
 

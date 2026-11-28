@@ -21,6 +21,7 @@
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
 #include "fa/tooling/setup_pins.h"
+#include "fa/tooling/setup_testing.h"
 #include "fa_test_paths.h"
 #include "test_helpers.h"
 
@@ -150,8 +151,12 @@ const char* kTagsUrl = "https://api.github.com/repos/OxtailGames/FactorIA/releas
 const char* kLatestUrl = "https://api.github.com/repos/OxtailGames/FactorIA/releases/latest";
 const char* kCmakeBase = "https://github.com/Kitware/CMake/releases/download/v3.31.6/";
 
-std::string package_url(const std::string& name) {
-    return "https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/" + name;
+std::string package_url(const std::string& name, const std::string& tag = "v0.1.3") {
+    return "https://github.com/OxtailGames/FactorIA/releases/download/" + tag + "/" + name;
+}
+
+std::string tags_url(const std::string& tag) {
+    return "https://api.github.com/repos/OxtailGames/FactorIA/releases/tags/" + tag;
 }
 
 // ---- the fake world -----------------------------------------------------------------------------------------------
@@ -171,9 +176,12 @@ struct World {
     std::map<std::string, int> failing;         // url -> HTTP status
     std::set<std::string> cancelOn;             // urls whose download is cancelled
     std::vector<std::string> requested;
-    std::vector<std::string> manifestRequested;  // SHA256SUMS and SHA256SUMS.sig: kept apart from `requested`
+    std::vector<std::string>
+        manifestRequested;  // SHA256SUMS, SHA256SUMS.sig and RELEASE_VERSION: kept apart from `requested`
     Ed25519KeyPair signer = ed25519_keypair_from_seed(test_seed(1));
     bool signedRelease = true;  // publish() adds SHA256SUMS and SHA256SUMS.sig (false: a release older than 0.40.0)
+    bool releaseVersionFile = true;  // ... and RELEASE_VERSION, listed in the signed list
+    std::string tag = "v0.1.3";      // the tag publish() makes the release under (the context's engineVersion is 0.1.3)
     std::map<std::string, std::vector<std::string>> headersOf;
     std::vector<ProcessCall> calls;
     std::vector<std::string> said;
@@ -241,6 +249,12 @@ struct World {
     // The assets plus the signed list of them (when signedRelease).
     std::vector<Asset> with_manifest(std::vector<Asset> assets) const {
         if (!signedRelease) return assets;
+        if (releaseVersionFile) {
+            Asset v;
+            v.name = "RELEASE_VERSION";
+            v.content = tag + "\n";
+            assets.push_back(v);
+        }
         std::string sums;
         for (const Asset& a : assets) sums += sha256_hex(a.content) + "  " + a.name + "\n";
         Asset list;
@@ -255,23 +269,23 @@ struct World {
     }
     void publish(const std::vector<Asset>& packages) {
         const std::vector<Asset> assets = with_manifest(packages);
-        served[kTagsUrl] = release_json("v0.1.3", assets);
-        for (const Asset& a : assets) served[package_url(a.name)] = a.content;
+        served[tags_url(tag)] = release_json(tag, assets);
+        for (const Asset& a : assets) served[package_url(a.name, tag)] = a.content;
     }
 
     void serve_cmake(const std::string& archiveName, const std::string& content, const std::string& sumOf = {},
                      SetupContext* ctxToUpdate = nullptr) {
         pinSha256["cmake"] = sha256_hex(sumOf.empty() ? content : sumOf);  // the fake archive stands for the pinned one
         served[std::string(kCmakeBase) + archiveName] = content;
-        if (ctxToUpdate) ctxToUpdate->pinSha256 = pinSha256;
+        if (ctxToUpdate) setup_test_seams(*ctxToUpdate).pinSha256 = pinSha256;
     }
 
     std::map<std::string, std::string> pinSha256;  // pin id -> the hash of the test's fake download
 
     SetupContext ctx(const std::string& host = "macos", const std::string& arch = "aarch64") {
         SetupContext c;
-        c.pinSha256 = pinSha256;
-        c.releaseKeys = {signer.publicKey};
+        setup_test_seams(c).pinSha256 = pinSha256;
+        setup_test_seams(c).releaseKeys = {signer.publicKey};
         c.env = [this](const std::string& n) {
             auto it = env.find(n);
             return it == env.end() ? std::string() : it->second;
@@ -296,7 +310,8 @@ struct World {
 
     DownloadResult download(const DownloadRequest& rq) {
         if (ends_with(rq.url, std::string_view("/SHA256SUMS")) ||
-            ends_with(rq.url, std::string_view("/SHA256SUMS.sig")))
+            ends_with(rq.url, std::string_view("/SHA256SUMS.sig")) ||
+            ends_with(rq.url, std::string_view("/RELEASE_VERSION")))
             manifestRequested.push_back(rq.url);
         else
             requested.push_back(rq.url);
@@ -699,6 +714,17 @@ TEST_CASE("setup android: installs the JDK, the pinned tools, the license and th
     for (const auto& [name, path] : status.paths)
         pathOfTools |= name == "sdkmanager" && path == (tools / "bin" / "sdkmanager").string();
     CHECK(pathOfTools);
+    // The origin says what was installed and how it was checked, with the kind of hash the vendor's listing gave.
+    REQUIRE(status.origin.size() == 2);
+    for (const SetupOrigin& o : status.origin) {
+        CAPTURE(o.pin);
+        CHECK(o.hashChecked == "yes");
+        if (o.pin == "jdk") CHECK(o.check == "SHA-256 of Adoptium's listing");
+        if (o.pin == "android-cmdline-tools") {
+            CHECK(o.version == "22.0");
+            CHECK(o.check == "SHA-1 of Google's listing, pinned revision");
+        }
+    }
     const std::size_t requested = w.requested.size(), called = w.calls.size();
     SetupInstallOptions again;
     again.component = "android";  // no acceptLicenses: nothing needs one anymore
@@ -754,7 +780,17 @@ TEST_CASE("setup android: when Google's list no longer has the pinned tools, `la
         CHECK(call.stdinText.rfind("y\ny\n", 0) == 0);
         for (const std::string& a : call.argv) CHECK(a != "--licenses");
     }
-    CHECK(setup_status(c, "android", false).components[0].state == "installed");
+    const SetupComponent status = setup_status(c, "android", false).components[0];
+    CHECK(status.state == "installed");
+    // The record says what was installed (revision 23, `latest`), not the pinned 22.0, and that the hash was a SHA-1.
+    bool tools = false;
+    for (const SetupOrigin& o : status.origin)
+        if (o.pin == "android-cmdline-tools") {
+            tools = true;
+            CHECK(o.version == "23.0");
+            CHECK(o.check == "SHA-1 of Google's listing, newest revision (the pinned one is gone)");
+        }
+    CHECK(tools);
 }
 
 TEST_CASE("setup android: the license is recorded by the install, only for the user's agreement") {
@@ -1263,7 +1299,8 @@ TEST_CASE("setup players: the packages are checked against the signed SHA256SUMS
     const SetupResult r = setup_install(all, c);
     REQUIRE_MESSAGE(r.ok, r.error.message);
     CHECK(r.report.warnings.empty());
-    CHECK(w.manifestRequested == std::vector<std::string>{package_url("SHA256SUMS"), package_url("SHA256SUMS.sig")});
+    CHECK(w.manifestRequested == std::vector<std::string>{package_url("SHA256SUMS"), package_url("SHA256SUMS.sig"),
+                                                          package_url("RELEASE_VERSION")});
     REQUIRE(r.report.steps.size() == 3);
     CHECK(r.report.steps[0].detail.find("signed manifest") != std::string::npos);
 
@@ -1297,6 +1334,95 @@ TEST_CASE("setup players: a release that carries no signed list is checked again
     REQUIRE(status.origin.size() == 1);
     CHECK(status.origin[0].check == "GitHub digest");
     CHECK(status.origin[0].release == "v0.1.3");
+}
+
+TEST_CASE("setup players: a release of 0.40.0 or newer without its signed list is refused, never checked by GitHub's "
+          "digest") {
+    // Someone who controls the release assets could delete SHA256SUMS and its signature and upload a bad package whose
+    // GitHub digest matches: from 0.40.0 on the digest is never a fallback.
+    World w;
+    SetupContext c = w.ctx();
+    c.engineVersion = "0.40.0";
+    std::string tag = "v0.40.0";
+    SUBCASE("v0.40.0") {}
+    SUBCASE("a later one") {
+        tag = "v0.41.2";
+        c.engineVersion = "0.41.2";
+    }
+    SUBCASE("a tag that is not a plain version") {
+        tag = "v0.40.0-rc1";
+        c.engineVersion = "0.40.0-rc1";
+    }
+    w.tag = tag;
+    w.signedRelease = false;  // the package carries a digest that matches: still refused
+    w.publish({linux_package()});
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "checksum_mismatch");
+    CHECK(r.error.message.find("no signed SHA256SUMS and SHA256SUMS.sig") != std::string::npos);
+    CHECK(r.error.message.find("Releases before 0.40.0 do not have") != std::string::npos);
+    CHECK(r.error.message.find("incomplete or was altered") != std::string::npos);
+    CHECK(r.error.hint.find("releases/tag/" + tag) != std::string::npos);
+    CHECK(w.requested == std::vector<std::string>{tags_url(tag)});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE("setup players: a release of 0.39.x without a signed list takes GitHub's digest, with a warning") {
+    World w;
+    w.tag = "v0.39.4";
+    w.signedRelease = false;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    c.engineVersion = "0.39.4";
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_MESSAGE(r.ok, r.error.message);
+    REQUIRE(r.report.warnings.size() == 1);
+    CHECK(r.report.warnings[0].find("no signed checksum list") != std::string::npos);
+    CHECK(w.manifestRequested.empty());
+}
+
+TEST_CASE("setup players: a signed release must carry a RELEASE_VERSION that is signed and names the tag asked for") {
+    World w;
+    w.tag = "v0.40.0";
+    SetupContext c = w.ctx();
+    c.engineVersion = "0.40.0";
+    SUBCASE("it signed v0.40.0: the install goes through") {
+        w.publish({linux_package()});
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_MESSAGE(r.ok, r.error.message);
+        CHECK(w.manifestRequested.size() == 3);
+        CHECK(w.manifestRequested.back() == package_url("RELEASE_VERSION", "v0.40.0"));
+    }
+    SUBCASE("the release has none") {
+        w.releaseVersionFile = false;
+        w.publish({linux_package()});
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("RELEASE_VERSION") != std::string::npos);
+        CHECK(w.requested == std::vector<std::string>{tags_url("v0.40.0")});
+        check_nothing_installed(w);
+    }
+    SUBCASE("it names an older release: its signed files were served under a newer tag") {
+        w.tag = "v0.39.0";
+        const std::vector<Asset> assets = w.with_manifest({linux_package()});
+        w.served[tags_url("v0.40.0")] = release_json("v0.40.0", assets);
+        for (const Asset& a : assets) w.served[package_url(a.name, "v0.40.0")] = a.content;
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        CHECK(r.error.message.find("v0.39.0") != std::string::npos);
+        CHECK(w.requested == std::vector<std::string>{tags_url("v0.40.0")});
+        check_nothing_installed(w);
+    }
+    SUBCASE("it was changed after the list was signed") {
+        w.publish({linux_package()});
+        w.served[package_url("RELEASE_VERSION", "v0.40.0")] = "v0.40.1\n";
+        const SetupResult r = setup_install(players_options("linux"), c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "checksum_mismatch");
+        check_nothing_installed(w);
+    }
 }
 
 TEST_CASE("setup players: with neither a signed list nor a digest nothing is downloaded (no size-only install)") {
@@ -1378,7 +1504,9 @@ TEST_CASE("setup players: a signed list that does not verify is refused, never r
     World w;
     w.publish({linux_package()});
     SetupContext c = w.ctx();
-    SUBCASE("a signature of another key") { c.releaseKeys = {ed25519_keypair_from_seed(test_seed(2)).publicKey}; }
+    SUBCASE("a signature of another key") {
+        setup_test_seams(c).releaseKeys = {ed25519_keypair_from_seed(test_seed(2)).publicKey};
+    }
     SUBCASE("the list was changed after it was signed") {
         std::string& sums = w.served[package_url("SHA256SUMS")];
         sums[0] = sums[0] == 'a' ? 'b' : 'a';
@@ -1443,6 +1571,7 @@ TEST_CASE("setup players: a development build with no release takes the newest r
         a.content = std::string("package ") + name + std::string(300, 'x');
         assets.push_back(a);
     }
+    w.tag = "v0.1.2";
     assets = w.with_manifest(assets);
     for (const Asset& a : assets)
         w.served["https://github.com/OxtailGames/FactorIA/releases/download/v0.1.2/" + a.name] = a.content;
@@ -1565,7 +1694,7 @@ TEST_CASE("setup players: a real tar.gz is unpacked with the system tar") {
     };
     c.engineVersion = "0.1.3";
     c.executableDir = w.exeDir;
-    c.releaseKeys = {w.signer.publicKey};
+    setup_test_seams(c).releaseKeys = {w.signer.publicKey};
     c.download = [&](const DownloadRequest& rq) { return w.download(rq); };
     SetupInstallOptions o;
     o.component = "players";

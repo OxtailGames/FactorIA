@@ -51,6 +51,12 @@ HttpResponse http_request_curl_exe(const HttpRequest& request);
 // True when built with libcurl.
 bool http_has_libcurl();
 
+// The address a redirect's `Location` header points at, seen from `base` (the address that answered): absolute as it
+// is, "//host/x" on another host with the scheme of `base`, "/path" on the host of `base`, "?query" and "#fragment" on
+// its path, anything else relative to the folder of its path. The curl executable backend follows redirects by itself
+// and uses this to tell `HttpResponse::finalUrl`.
+std::string resolve_location(const std::string& base, const std::string& location);
+
 // Parses "Retry-After" (seconds or HTTP-date not supported -> 0) in seconds.
 double parse_retry_after(std::string_view value);
 

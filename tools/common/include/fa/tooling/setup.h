@@ -348,7 +348,8 @@ using Downloader = std::function<DownloadResult(const DownloadRequest&)>;
 // kills curl.
 Downloader curl_downloader(ProcessRunner run = {});
 
-struct SetupCache;  // optional per-process cache of the Android repository listing (below)
+struct SetupTestSeams;  // fa/tooling/setup_testing.h: only tests include it
+struct SetupCache;      // optional per-process cache of the Android repository listing (below)
 
 struct SetupContext {
     ExportEnvLookup env = system_export_env();
@@ -369,11 +370,9 @@ struct SetupContext {
     std::shared_ptr<SetupCache> cache;                      // null = every call fetches what it needs again
     bool verifyVendorSdkFiles =
         true;  // verify_installed_vendor_sdk checks the pinned hashes; tests with fake DLLs set false
-    std::map<std::string, std::string>
-        pinSha256;  // tests: pin id -> the SHA-256 their fake download has (CMake, emsdk)
-    // `setup players` checks the release's signed SHA256SUMS against these public keys; empty = the keys compiled into
-    // factoria (fa::release_public_keys()). Tests sign with their own pair, never the release keys.
-    std::vector<crypto::Ed25519PublicKey> releaseKeys;
+    // Test seams (a pinned download's hash, the release keys): defined in fa/tooling/setup_testing.h, which only tests
+    // include. Null in every real run, so no caller can weaken a check by accident.
+    std::shared_ptr<const SetupTestSeams> testSeams;
 
     // The effective values (the defaults above filled in).
     std::string home_dir() const;
@@ -412,8 +411,11 @@ struct SetupOrigin {
     std::string urlHost;      // "github.com"
     std::string source;       // "pinned" | "vendor checksum" | "per-file pins"
     std::string hashChecked;  // "yes" (the install checked it), "no", or "unknown" (installed before this was recorded)
-    // `players` only (empty for the others): the release the packages came from ("v0.40.0") and how each was checked:
-    // "signed manifest" (SHA256SUMS signed with a release key) or "GitHub digest" (a release older than 0.40.0).
+    // `release`: `players` only, the release the packages came from ("v0.40.0"). `check`: how each download was
+    // checked, for `players` "signed manifest" (SHA256SUMS signed with a release key) or "GitHub digest" (a release
+    // below 0.40.0), for the JDK and the Android command-line tools the hash of the vendor's listing ("SHA-1 of
+    // Google's listing..."). `version` is what was installed, which can differ from the pinned one (the newest
+    // command-line tools revision).
     std::string release;
     std::string check;
     Json to_json() const;

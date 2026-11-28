@@ -68,7 +68,8 @@ TEST_CASE("release manifest: a signed list is read, with the key that signed it"
     REQUIRE(m.ok());
     REQUIRE(m->sha256.size() == 2);
     CHECK(m->sha256.at("FactorIA-linux-x64.tar.gz") == kHashA);
-    CHECK(m->sha256.at("FactorIA-windows-x64.zip") == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    CHECK(m->sha256.at("FactorIA-windows-x64.zip") ==
+          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     CHECK(m->keyId == crypto::hex_encode(crypto::key_id_of(pair.publicKey)));
     CHECK(m->keyName.empty());  // not a compiled-in key
 
@@ -105,9 +106,7 @@ TEST_CASE("release manifest: a changed list or a changed signature fails, and no
             CHECK_FALSE(verify_with(pair, kSums, bad).ok());
         }
     }
-    SUBCASE("an added line") {
-        CHECK_FALSE(verify_with(pair, kSums + kHashA + "  extra.zip\n", sig).ok());
-    }
+    SUBCASE("an added line") { CHECK_FALSE(verify_with(pair, kSums + kHashA + "  extra.zip\n", sig).ok()); }
     SUBCASE("not a signature file, truncated, with bytes after the end") {
         CHECK_FALSE(verify_with(pair, kSums, "nope").ok());
         CHECK_FALSE(verify_with(pair, kSums, sig.substr(0, 40)).ok());
@@ -136,9 +135,9 @@ TEST_CASE("release manifest: a signed list with a bad line is refused with its l
     CHECK(mentions(bad_line(kHashA + "  a.zip\r\n"), "carriage return"));
     CHECK(mentions(bad_line(kHashA.substr(1) + "  a.zip\n"), "line 1"));  // 63 characters
     CHECK(mentions(bad_line(std::string(63, 'a') + "g  a.zip\n"), "not a SHA-256"));
-    CHECK(mentions(bad_line(kHashA + " a.zip\n"), "two spaces"));  // one space
+    CHECK(mentions(bad_line(kHashA + " a.zip\n"), "two spaces"));   // one space
     CHECK(mentions(bad_line(kHashA + " *a.zip\n"), "two spaces"));  // the binary mark
-    CHECK(mentions(bad_line(kHashA + "  \n"), "line 1"));  // no name
+    CHECK(mentions(bad_line(kHashA + "  \n"), "line 1"));           // no name
     CHECK(mentions(bad_line(kHashA + "  dir/a.zip\n"), "folder"));
     CHECK(mentions(bad_line(kHashA + "  dir\\a.zip\n"), "folder"));
     CHECK(mentions(bad_line(kHashA + "  ../a.zip\n"), "'..'"));
@@ -147,8 +146,8 @@ TEST_CASE("release manifest: a signed list with a bad line is refused with its l
     CHECK(mentions(bad_line(kHashA + "  C:a.zip\n"), "':'"));
     CHECK(mentions(bad_line(kHashA + "  a\tb.zip\n"), "control"));
     CHECK(mentions(bad_line(kHashA + "   a.zip\n"), "space"));
-    CHECK(mentions(bad_line(kHashA + "  a.zip\n" + kHashB + "  a.zip\n"), "line 2"));      // duplicate
-    CHECK(mentions(bad_line(kHashA + "  A.zip\n" + kHashB + "  a.ZIP\n"), "twice"));       // duplicate up to case
+    CHECK(mentions(bad_line(kHashA + "  a.zip\n" + kHashB + "  a.zip\n"), "line 2"));  // duplicate
+    CHECK(mentions(bad_line(kHashA + "  A.zip\n" + kHashB + "  a.ZIP\n"), "twice"));   // duplicate up to case
 }
 
 TEST_CASE("release manifest: a list is read as it is, up to its limits") {
@@ -176,4 +175,54 @@ TEST_CASE("release manifest: check_release_file compares a download with the sig
     auto unlisted = check_release_file(m, "FactorIA-windows-x64.zip", crypto::as_bytes(pkg));
     REQUIRE_FALSE(unlisted.ok());
     CHECK(unlisted.error().message.find("no entry") != std::string::npos);
+}
+
+TEST_CASE("release era: 0.40.0 and newer are signed, older are not, and what does not parse is never relaxed") {
+    CHECK(release_era("v0.39.9") == ReleaseEra::Unsigned);
+    CHECK(release_era("v0.1.0") == ReleaseEra::Unsigned);
+    CHECK(release_era("0.39.0") == ReleaseEra::Unsigned);
+    CHECK(release_era("v0.40.0") == ReleaseEra::Signed);
+    CHECK(release_era("v0.40.1") == ReleaseEra::Signed);
+    CHECK(release_era("v0.100.0") == ReleaseEra::Signed);
+    CHECK(release_era("v1.0.0") == ReleaseEra::Signed);
+    CHECK(release_era("v0.40.0-rc1") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.40") == ReleaseEra::Unknown);
+    CHECK(release_era("latest") == ReleaseEra::Unknown);
+    CHECK(release_era("") == ReleaseEra::Unknown);
+    CHECK(release_era("v") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.9.1") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.x") == ReleaseEra::Unknown);
+    CHECK(release_era("v0.39.9999999") == ReleaseEra::Unknown);
+}
+
+TEST_CASE("release manifest: RELEASE_VERSION must be signed and equal the tag that was asked for") {
+    const std::string file = "v0.40.0\n";
+    ReleaseManifest m;
+    m.sha256["RELEASE_VERSION"] = crypto::hex_encode(crypto::sha256(crypto::as_bytes(file)));
+
+    auto ok = check_release_version(m, crypto::as_bytes(file), "v0.40.0");
+    REQUIRE(ok.ok());
+    CHECK(*ok == "v0.40.0");
+
+    // The files of another release served under this tag.
+    auto replay = check_release_version(m, crypto::as_bytes(file), "v0.41.0");
+    REQUIRE_FALSE(replay.ok());
+    CHECK(replay.error().message.find("v0.41.0") != std::string::npos);
+
+    // A file the signed list does not match.
+    const std::string other = "v0.41.0\n";
+    CHECK_FALSE(check_release_version(m, crypto::as_bytes(other), "v0.41.0").ok());
+
+    // A list that does not name it.
+    ReleaseManifest none;
+    none.sha256["x"] = m.sha256["RELEASE_VERSION"];
+    auto unlisted = check_release_version(none, crypto::as_bytes(file), "v0.40.0");
+    REQUIRE_FALSE(unlisted.ok());
+    CHECK(unlisted.error().message.find("no entry") != std::string::npos);
+
+    // More than one tag's worth of bytes.
+    const std::string big(200, 'v');
+    ReleaseManifest bm;
+    bm.sha256["RELEASE_VERSION"] = crypto::hex_encode(crypto::sha256(crypto::as_bytes(big)));
+    CHECK_FALSE(check_release_version(bm, crypto::as_bytes(big), big).ok());
 }

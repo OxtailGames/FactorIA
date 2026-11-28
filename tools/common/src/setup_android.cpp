@@ -358,7 +358,7 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
                 download_file(ctx, jdk->url, archive, "JDK " + jdk->version + " (Eclipse Temurin)", jdk->size, &bytes))
             return in.fail(*f);
         if (auto f = verify_checksum(archive, "sha256", jdk->sha256, "the JDK")) return in.fail(*f);
-        in.record_pin(*jdkPin, true);
+        in.record_pin(*jdkPin, true, {}, "SHA-256 of Adoptium's listing");
         const stdfs::path unpacked = in.make_staging_subdir("jdk");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;
@@ -424,7 +424,14 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
         if (auto f = verify_checksum(archive, repo.cmdlineTools.checksumType, repo.cmdlineTools.checksum,
                                      "the Android command-line tools"))
             return in.fail(*f);
-        in.record_pin(*find_setup_pin("android-cmdline-tools"), true);
+        // Record what was installed: its revision (the newest one when Google no longer lists the pinned 22.0) and the
+        // kind of hash that checked it (Google's listing only gives a SHA-1).
+        SetupPin installedTools = *find_setup_pin("android-cmdline-tools");
+        installedTools.version = repo.cmdlineToolsRevision;
+        in.record_pin(installedTools, true, {},
+                      std::string(repo.cmdlineToolsPinned
+                                      ? "SHA-1 of Google's listing, pinned revision"
+                                      : "SHA-1 of Google's listing, newest revision (the pinned one is gone)"));
         const stdfs::path unpacked = in.make_staging_subdir("cmdline-tools");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;

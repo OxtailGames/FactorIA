@@ -34,10 +34,13 @@ Json release(const std::string& tag, const std::string& body, bool prerelease = 
     Json assets = Json::array({Json::object(
         {{"name", update_package_name()}, {"browser_download_url", "https://example.test/" + tag}, {"size", 1234}})});
     if (signedList) {
-        assets.push_back(
-            Json::object({{"name", "SHA256SUMS"}, {"browser_download_url", "https://example.test/sums/" + tag}}));
-        assets.push_back(
-            Json::object({{"name", "SHA256SUMS.sig"}, {"browser_download_url", "https://example.test/sig/" + tag}}));
+        assets.push_back(Json::object(
+            {{"name", "SHA256SUMS"}, {"browser_download_url", "https://example.test/sums/" + tag}, {"size", 300}}));
+        assets.push_back(Json::object(
+            {{"name", "SHA256SUMS.sig"}, {"browser_download_url", "https://example.test/sig/" + tag}, {"size", 78}}));
+        assets.push_back(Json::object({{"name", "RELEASE_VERSION"},
+                                       {"browser_download_url", "https://example.test/version/" + tag},
+                                       {"size", 8}}));
     }
     return Json::object({{"tag_name", tag},
                          {"name", "FactorIA " + tag},
@@ -71,8 +74,8 @@ std::map<std::string, std::string> snapshot(const stdfs::path& dir) {
 
 // A package and the signed list that goes with it.
 struct Release {
-    std::string bytes;  // the archive
-    std::string sums, sig;
+    std::string bytes;                          // the archive
+    std::string sums, sig, version;             // SHA256SUMS, its signature and RELEASE_VERSION
     std::map<std::string, std::string> served;  // url -> body
     UpdateInfo info;
     UpdateTrust trust;
@@ -95,17 +98,27 @@ std::string make_archive(const stdfs::path& root, const std::map<std::string, st
     po.argv = {std::string(std::getenv("SystemRoot")) + "\\System32\\tar.exe",
                "-a",
                "-cf",
-               archive.string(),
+               fa::fs::path_to_utf8(archive),
                "-C",
-               pkg.string(),
+               fa::fs::path_to_utf8(pkg),
                "FactorIA"};
 #else
-    po.argv = {"tar", "-czf", archive.string(), "-C", pkg.string(), "FactorIA"};
+    po.argv = {"tar", "-czf", fa::fs::path_to_utf8(archive), "-C", fa::fs::path_to_utf8(pkg), "FactorIA"};
 #endif
     auto made = ai::run_process(po);
     REQUIRE(made);
     REQUIRE(made->exitCode == 0);
     return slurp(archive);
+}
+
+// Signs a new list for `rel` after the test changed `rel.version` or the package, and serves it.
+void resign(Release& rel) {
+    rel.sums = fa::sha256_hex(rel.bytes) + "  " + update_package_name() + "\n" + fa::sha256_hex(rel.version) +
+               "  RELEASE_VERSION\n";
+    rel.sig = sig_of(test_pair(7), rel.sums);
+    rel.served[rel.info.manifestUrl] = rel.sums;
+    rel.served[rel.info.signatureUrl] = rel.sig;
+    rel.served[rel.info.releaseVersionUrl] = rel.version;
 }
 
 // A release signed by test key 7 whose package holds `files`, and an install folder with an old factoria and README.
@@ -116,18 +129,26 @@ Release make_release(const stdfs::path& root, const std::map<std::string, std::s
     put(r.install / "README.md", "old readme");
     r.bytes = make_archive(root, files);
     const Ed25519KeyPair pair = test_pair(7);
-    r.sums = fa::sha256_hex(r.bytes) + "  " + update_package_name() + "\n";
+    r.version = "v0.2.0\n";
+    r.sums = fa::sha256_hex(r.bytes) + "  " + update_package_name() + "\n" + fa::sha256_hex(r.version) +
+             "  RELEASE_VERSION\n";
     r.sig = sig_of(pair, r.sums);
     r.info.current = "0.1.0";
     r.info.latest = "0.2.0";
+    r.info.tag = "v0.2.0";
     r.info.packageUrl = kBase + update_package_name();
     r.info.manifestUrl = kBase + "SHA256SUMS";
     r.info.signatureUrl = kBase + "SHA256SUMS.sig";
+    r.info.releaseVersionUrl = kBase + "RELEASE_VERSION";
     r.info.packageSize = r.bytes.size();
+    r.info.manifestSize = r.sums.size();
+    r.info.signatureSize = r.sig.size();
+    r.info.releaseVersionSize = r.version.size();
     r.trust.releaseKeys = {pair.publicKey};
     r.served[r.info.packageUrl] = r.bytes;
     r.served[r.info.manifestUrl] = r.sums;
     r.served[r.info.signatureUrl] = r.sig;
+    r.served[r.info.releaseVersionUrl] = r.version;
     return r;
 }
 
@@ -187,6 +208,11 @@ TEST_CASE("parse_releases offers the newest release with the notes of every newe
     CHECK(r->packageSize == 1234);
     CHECK(r->manifestUrl == "https://example.test/sums/v0.3.0");
     CHECK(r->signatureUrl == "https://example.test/sig/v0.3.0");
+    CHECK(r->releaseVersionUrl == "https://example.test/version/v0.3.0");
+    CHECK(r->manifestSize == 300);
+    CHECK(r->signatureSize == 78);
+    CHECK(r->releaseVersionSize == 8);
+    CHECK(r->tag == "v0.3.0");
     CHECK(r->verifiable());
     CHECK(r->releasesUrl.find("/releases") != std::string::npos);
     CHECK(r->notes.find("three") < r->notes.find("two"));  // newest first
@@ -202,6 +228,15 @@ TEST_CASE("parse_releases offers the newest release with the notes of every newe
     REQUIRE(old);
     CHECK(old->available());
     CHECK_FALSE(old->verifiable());
+    // Neither can one that has the list and its signature but no RELEASE_VERSION.
+    Json half = release("v0.3.0", "half");
+    Json kept = Json::array();
+    for (const Json& a : half["assets"])
+        if (a["name"] != "RELEASE_VERSION") kept.push_back(a);
+    half["assets"] = kept;
+    auto noVersion = parse_releases(Json::array({half}), "0.1.0");
+    REQUIRE(noVersion);
+    CHECK_FALSE(noVersion->verifiable());
 
     Json noPackage = Json::array({Json::object({{"tag_name", "v2.0.0"},
                                                 {"name", nullptr},
@@ -235,10 +270,11 @@ TEST_CASE("install_update replaces the files and keeps the old ones until the ne
     auto r = install_update(rel.info, install, [&](double p) { progress = p; }, serve(rel.served, &asked), rel.trust);
     REQUIRE_MESSAGE(bool(r), (r ? std::string() : r.error().to_string()));
     // The signed list first, then the package.
-    REQUIRE(asked.size() == 3);
+    REQUIRE(asked.size() == 4);
     CHECK(asked[0] == rel.info.manifestUrl);
     CHECK(asked[1] == rel.info.signatureUrl);
-    CHECK(asked[2] == rel.info.packageUrl);
+    CHECK(asked[2] == rel.info.releaseVersionUrl);
+    CHECK(asked[3] == rel.info.packageUrl);
     CHECK(progress == doctest::Approx(1.0));
     CHECK(slurp(install / exe) == "new factoria");
     CHECK(slurp(install / "README.md") == "new readme");
@@ -280,8 +316,64 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
         rel.info.signatureUrl.clear();
         std::vector<std::string> asked;
         auto r = install_update(rel.info, rel.install, {}, serve(rel.served, &asked), rel.trust);
-        check_refused(r, rel, before, "cannot be verified");
+        check_refused(r, rel, before, "has no signed SHA256SUMS");
+        CHECK(r.error().message.find("Releases before 0.40.0 do not have one") != std::string::npos);
+        CHECK(r.error().message.find("incomplete or was altered") != std::string::npos);
         CHECK(asked.empty());  // not even the package is downloaded
+    }
+    SUBCASE("a release with a signed list but no RELEASE_VERSION") {
+        rel.info.releaseVersionUrl.clear();
+        std::vector<std::string> asked;
+        auto r = install_update(rel.info, rel.install, {}, serve(rel.served, &asked), rel.trust);
+        check_refused(r, rel, before, "RELEASE_VERSION");
+        CHECK(asked.empty());
+    }
+    SUBCASE("a RELEASE_VERSION that names another release (its signed files served under a newer tag)") {
+        rel.version = "v0.1.5\n";
+        resign(rel);
+        auto r = install_update(rel.info, rel.install, {}, serve(rel.served), rel.trust);
+        check_refused(r, rel, before, "v0.1.5");
+        CHECK(r.error().message.find("v0.2.0") != std::string::npos);
+    }
+    SUBCASE("a RELEASE_VERSION that was changed after the list was signed") {
+        rel.served[rel.info.releaseVersionUrl] = "v0.9.0\n";
+        auto r = install_update(rel.info, rel.install, {}, serve(rel.served), rel.trust);
+        check_refused(r, rel, before, "does not match the signed list");
+    }
+    SUBCASE("a release that is not newer than the running version") {
+        rel.info.current = "0.2.0";
+        std::vector<std::string> asked;
+        auto r = install_update(rel.info, rel.install, {}, serve(rel.served, &asked), rel.trust);
+        check_refused(r, rel, before, "not newer");
+        CHECK(asked.empty());
+        rel.info.current = "0.3.0";  // a rollback
+        auto back = install_update(rel.info, rel.install, {}, serve(rel.served), rel.trust);
+        check_refused(back, rel, before, "not newer");
+    }
+    SUBCASE("a small file that GitHub lists as huge is not downloaded") {
+        rel.info.manifestSize = 5u << 20;
+        std::vector<std::string> asked;
+        auto r = install_update(rel.info, rel.install, {}, serve(rel.served, &asked), rel.trust);
+        check_refused(r, rel, before, "SHA256SUMS");
+        CHECK(asked.empty());
+    }
+    SUBCASE("a small file that arrives bigger than its limit is cut off, not buffered") {
+        rel.served[rel.info.manifestUrl] = std::string(3u << 20, 'a');  // GitHub's listing said nothing
+        rel.info.manifestSize = 0;
+        std::uint64_t delivered = 0;
+        const ai::HttpTransport inner = serve(rel.served);
+        const ai::HttpTransport counting = [&](const ai::HttpRequest& rq) {
+            ai::HttpRequest c = rq;
+            if (rq.onData)
+                c.onData = [&](std::string_view chunk) {
+                    delivered += chunk.size();
+                    return rq.onData(chunk);
+                };
+            return inner(c);
+        };
+        auto r = install_update(rel.info, rel.install, {}, counting, rel.trust);
+        check_refused(r, rel, before, "bigger than");
+        CHECK(delivered <= (1u << 20) + 2000);  // it stopped at the limit (plus the chunk that crossed it)
     }
     SUBCASE("a package address on another host") {
         rel.info.packageUrl = "https://evil.test/" + pkg;
@@ -291,19 +383,42 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
         check_refused(r, rel, before, "evil.test");
         CHECK(asked.empty());
     }
-    SUBCASE("http, a user name in the address, another port") {
-        for (const std::string& url :
-             std::vector<std::string>{"http://github.com/x/" + pkg, "https://github.com@evil.test/x/" + pkg,
-                                      "https://github.com:8443/x/" + pkg, "https://notgithub.com/x/" + pkg,
-                                      "https://githubusercontent.com/x/" + pkg}) {
+    SUBCASE("addresses that are not a release file of this repository") {
+        const std::string repo = "https://github.com/OxtailGames/FactorIA/releases/download/v0.2.0/";
+        for (const std::string& url : std::vector<std::string>{
+                 "http://github.com/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://github.com@evil.test/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://github.com:8443/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://notgithub.com/OxtailGames/FactorIA/releases/download/v0.2.0/" + pkg,
+                 "https://githubusercontent.com/x/" + pkg, "https://objects.githubusercontent.com/x?y=1",
+                 "https://release-assets.githubusercontent.com/x", "https://evil.githubusercontent.com/x",
+                 "https://github.com/evil/FactorIA/releases/download/v0.2.0/" + pkg,  // another repository
+                 "https://github.com/OxtailGames/FactorIA/raw/main/" + pkg,           // not a release asset
+                 "https://github.com/OxtailGames/FactorIA/releases/download/",        // nothing after it
+                 repo + "../../../../evil/x/releases/download/v1/" + pkg,             // walks out of the folder
+                 repo + "%2e%2e/%2e%2e/x", repo + "a%2Fb", repo + "a\\b"}) {
             CAPTURE(url);
             CHECK_FALSE(update_url_allowed(url));
         }
         for (const std::string& url : std::vector<std::string>{
-                 "https://github.com/x/" + pkg, "https://GitHub.com:443/x/" + pkg,
-                 "https://objects.githubusercontent.com/x?y=1", "https://release-assets.githubusercontent.com/x"}) {
+                 repo + pkg, "https://GitHub.com:443/oxtailgames/factoria/releases/download/v1/x"}) {
             CAPTURE(url);
             CHECK(update_url_allowed(url));
+        }
+        // Where a download may end after GitHub's redirects.
+        for (const std::string& url : std::vector<std::string>{
+                 "https://github.com/x", "https://objects.githubusercontent.com/x?y=1",
+                 "https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=2"}) {
+            CAPTURE(url);
+            CHECK(update_download_host_allowed(url));
+        }
+        for (const std::string& url :
+             std::vector<std::string>{"https://evil.githubusercontent.com/x", "https://githubusercontent.com/x",
+                                      "https://raw.githubusercontent.com/x", "http://objects.githubusercontent.com/x",
+                                      "https://objects.githubusercontent.com.evil.test/x",
+                                      "https://github.com@evil.test/x", "https://api.github.com/x"}) {
+            CAPTURE(url);
+            CHECK_FALSE(update_download_host_allowed(url));
         }
         rel.info.manifestUrl = "http://github.com/OxtailGames/FactorIA/releases/download/v0.2.0/SHA256SUMS";
         auto r = install_update(rel.info, rel.install, {}, serve(rel.served), rel.trust);
@@ -313,6 +428,10 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
         const std::map<std::string, std::string> redirected = {{rel.info.packageUrl, "https://evil.test/file"}};
         auto r = install_update(rel.info, rel.install, {}, serve(rel.served, nullptr, redirected), rel.trust);
         check_refused(r, rel, before, "evil.test");
+        const std::map<std::string, std::string> sibling = {
+            {rel.info.packageUrl, "https://evil.githubusercontent.com/f"}};
+        auto other = install_update(rel.info, rel.install, {}, serve(rel.served, nullptr, sibling), rel.trust);
+        check_refused(other, rel, before, "evil.githubusercontent.com");
         // GitHub's own redirect target is fine.
         const std::map<std::string, std::string> fine = {
             {rel.info.packageUrl, "https://release-assets.githubusercontent.com/github-production-release-asset/1"}};
@@ -339,14 +458,14 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
         CHECK(r.error().message.find(fa::sha256_hex(tampered)) != std::string::npos);   // the one found
     }
     SUBCASE("a signed list without an entry for the package") {
-        rel.sums = std::string(64, 'a') + "  other.zip\n";
+        rel.sums = std::string(64, 'a') + "  other.zip\n" + fa::sha256_hex(rel.version) + "  RELEASE_VERSION\n";
         rel.sig = sig_of(test_pair(7), rel.sums);
         rel.served[rel.info.manifestUrl] = rel.sums;
         rel.served[rel.info.signatureUrl] = rel.sig;
         std::vector<std::string> asked;
         auto r = install_update(rel.info, rel.install, {}, serve(rel.served, &asked), rel.trust);
         check_refused(r, rel, before, "no entry for " + pkg);
-        CHECK(asked.size() == 2);  // the package itself was not downloaded
+        CHECK(asked.size() == 3);  // the list, its signature and RELEASE_VERSION; the package itself was not downloaded
     }
     SUBCASE("a signature that does not match the list") {
         rel.served[rel.info.manifestUrl] =
@@ -378,30 +497,91 @@ TEST_CASE("install_update refuses what it cannot verify and changes nothing") {
     stdfs::remove_all(root);
 }
 
-TEST_CASE("find_macho_files recognises Mach-O files by their first bytes") {
+namespace {
+
+std::string be32s(std::uint32_t v) { return std::string{char(v >> 24), char(v >> 16), char(v >> 8), char(v)}; }
+std::string le32s(std::uint32_t v) { return std::string{char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; }
+
+// A thin 64-bit little-endian Mach-O header (arm64) of the given file type, then padding: 2 = executable, 6 = dynamic
+// library, 8 = bundle, 1 = object file, 10 = debug symbols.
+std::string thin_macho(std::uint32_t fileType) {
+    return le32s(0xFEEDFACFu) + le32s(0x0100000Cu) + le32s(0) + le32s(fileType) + std::string(48, '\0');
+}
+
+// A static library, the way `ar` writes it (the first bytes of a `.a`).
+std::string archive_file() { return "!<arch>\n" + std::string(40, '#') + std::string(60, ' '); }
+
+// A universal file (0xCAFEBABE, big endian) made of `slices`, each the content of one architecture.
+std::string fat_file(const std::vector<std::string>& slices) {
+    std::string head = be32s(0xCAFEBABEu) + be32s(std::uint32_t(slices.size()));
+    std::uint32_t offset = 8 + 20 * std::uint32_t(slices.size());
+    std::string body;
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+        head += be32s(i == 0 ? 0x0100000Cu : 0x01000007u) + be32s(0) + be32s(offset) +
+                be32s(std::uint32_t(slices[i].size())) + be32s(0);
+        body += slices[i];
+        offset += std::uint32_t(slices[i].size());
+    }
+    return head + body;
+}
+
+std::vector<std::string> names_of(const std::vector<stdfs::path>& found) {
+    std::vector<std::string> names;
+    for (const auto& f : found) names.push_back(f.generic_string());
+    return names;
+}
+
+}  // namespace
+
+TEST_CASE("find_macho_files finds the Mach-O programs, libraries and bundles that carry a signature") {
     stdfs::path root = fa::fs::make_temp_dir_until_exit("fa_update_macho").value();
-    put(root / "arm64", std::string("\xcf\xfa\xed\xfe", 4) + std::string(60, 'x'));  // MH_MAGIC_64, little endian
-    put(root / "sub" / "i386", std::string("\xce\xfa\xed\xfe", 4) + std::string(60, 'x'));  // MH_MAGIC
-    put(root / "fat", std::string("\xca\xfe\xba\xbe\0\0\0\2", 8) + std::string(60, 'x'));   // universal, 2 slices
-    put(root / "Thing.class", std::string("\xca\xfe\xba\xbe\0\0\0\x3d", 8));                // a Java class: same magic
+    put(root / "arm64", thin_macho(2));               // MH_EXECUTE, little endian
+    put(root / "sub" / "libx.dylib", thin_macho(6));  // MH_DYLIB
+    put(root / "plugin.bundle", thin_macho(8));       // MH_BUNDLE
+    put(root / "big-endian", be32s(0xFEEDFACEu) + be32s(7) + be32s(3) + be32s(2) + std::string(40, '\0'));  // MH_MAGIC
+    put(root / "universal", fat_file({thin_macho(2), thin_macho(2)}));
+    // Not code that runs: object files, debug symbols, static libraries (also the universal ones of mobile/ios),
+    // scripts.
+    put(root / "thing.o", thin_macho(1));
+    put(root / "thing.dSYM", thin_macho(10));
+    put(root / "libplayer.a", archive_file());
+    put(root / "mobile" / "ios" / "iphonesimulator" / "libfactoria_player_main.a",
+        fat_file({archive_file(), archive_file()}));
+    put(root / "Thing.class",
+        std::string("\xca\xfe\xba\xbe\0\0\0\x3d", 8));  // a Java class: same magic, not a slice count
     put(root / "script.sh", "#!/bin/sh\necho hi\n");
     put(root / "libx.so", std::string("\x7f"
                                       "ELF",
                                       4) +
                               std::string(60, 'x'));
     put(root / "tiny", "ab");
-    const auto found = find_macho_files(root);
-    std::vector<std::string> names;
-    for (const auto& f : found) names.push_back(f.generic_string());
-    CHECK(names == std::vector<std::string>{"arm64", "fat", "sub/i386"});
+    CHECK(names_of(find_macho_files(root)) ==
+          std::vector<std::string>{"arm64", "big-endian", "plugin.bundle", "sub/libx.dylib", "universal"});
+    stdfs::remove_all(root);
+}
+
+TEST_CASE("find_macho_files: a universal file is checked when any slice runs, and when a slice cannot be read") {
+    stdfs::path root = fa::fs::make_temp_dir_until_exit("fa_update_fat").value();
+    put(root / "mixed", fat_file({archive_file(), thin_macho(2)}));   // one slice is a program
+    put(root / "objects", fat_file({thin_macho(1), thin_macho(1)}));  // only object files
+    put(root / "unknown-slice",
+        fat_file({archive_file(), std::string(64, 'x')}));  // not an archive, not a Mach-O: not trusted
+    // A slice table that points past the end of the file: codesign decides, so the file is listed.
+    std::string broken = fat_file({archive_file()});
+    broken.replace(16, 4, be32s(0x7fffffffu));
+    put(root / "broken", broken);
+    put(root / "fat-archives", fat_file({archive_file(), archive_file()}));
+    CHECK(names_of(find_macho_files(root)) == std::vector<std::string>{"broken", "mixed", "unknown-slice"});
     stdfs::remove_all(root);
 }
 
 #ifdef __APPLE__
 TEST_CASE("check_code_signatures refuses an unsigned Mach-O before any file is swapped (macOS)") {
     stdfs::path root = fa::fs::make_temp_dir_until_exit("fa_update_codesign").value();
-    const std::string macho = std::string("\xcf\xfa\xed\xfe", 4) + std::string(200, '\0');
+    const std::string macho = thin_macho(2);
     put(root / "unpacked" / "factoria", macho);
+    // The unsigned static libraries of mobile/ios are not code that runs: they are not what codesign is asked about.
+    put(root / "unpacked" / "mobile" / "ios" / "libfactoria_player_main.a", fat_file({archive_file(), archive_file()}));
     auto direct = check_code_signatures(root / "unpacked", "ABCDE12345");
     REQUIRE_FALSE(direct);
     CHECK(direct.error().message.find("factoria") != std::string::npos);
@@ -418,7 +598,7 @@ TEST_CASE("check_code_signatures refuses an unsigned Mach-O before any file is s
 #else
 TEST_CASE("check_code_signatures has nothing to check off macOS") {
     stdfs::path root = fa::fs::make_temp_dir_until_exit("fa_update_codesign").value();
-    put(root / "factoria", std::string("\xcf\xfa\xed\xfe", 4) + std::string(200, '\0'));
+    put(root / "factoria", thin_macho(2));
     CHECK(bool(check_code_signatures(root, "ABCDE12345")));  // Authenticode is future work (M8's certificate)
     stdfs::remove_all(root);
 }
@@ -426,7 +606,7 @@ TEST_CASE("check_code_signatures has nothing to check off macOS") {
 
 TEST_CASE("the update check can be turned off, and a broken settings file leaves it on") {
     stdfs::path root = fa::fs::make_temp_dir_until_exit("fa_update_settings").value();
-    const std::string file = (root / "cfg" / "update.json").string();
+    const std::string file = fa::fs::path_to_utf8(root / "cfg" / "update.json");
     CHECK(update_check_enabled(file));  // no file: on
     REQUIRE(bool(set_update_check_enabled(file, false)));
     CHECK_FALSE(update_check_enabled(file));
@@ -476,7 +656,7 @@ TEST_CASE("install_update installs the newest published release (FA_UPDATE_LIVE=
     CHECK(stdfs::exists(install / (exe + ".old")));
     CHECK(stdfs::is_directory(install / "mobile"));  // every package carries the prebuilt Android player
     ai::ProcessOptions po;
-    po.argv = {(install / exe).string(), "--version"};
+    po.argv = {fa::fs::path_to_utf8(install / exe), "--version"};
     po.captureStdout = true;
     auto ran = ai::run_process(po);
     REQUIRE(ran);

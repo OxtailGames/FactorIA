@@ -83,7 +83,8 @@ built into `factoria`, and on Windows the C++ runtime is too, so a fresh PC need
 Every release lists the SHA-256 of each of its files in `SHA256SUMS` and carries a signature of that list,
 `SHA256SUMS.sig`, made with the FactorIA release key. Download both next to your package (the same
 [Releases page](https://github.com/OxtailGames/FactorIA/releases); `releases/latest/download/SHA256SUMS` and
-`releases/latest/download/SHA256SUMS.sig` are the newest). From 0.40.0 on, the editor's update and `factoria setup players`
+`releases/latest/download/SHA256SUMS.sig` are the newest). A release from 0.40.0 on also carries `RELEASE_VERSION`, a few bytes holding its tag, and the signed list
+includes its hash: the tag is signed too. From 0.40.0 on, the editor's update and `factoria setup players`
 check every download against the signed list themselves, and install nothing that does not match (see [Updates](#updates)); this is
 how to do it by hand.
 
@@ -139,15 +140,19 @@ every version newer than yours, and the editor waits for your answer:
   stay as `<name>.old` until the next start, which deletes them.
 - **Not now** keeps your version. The editor asks again the next time it opens.
 
-**What Update checks before it touches a file.** Every address (the package, `SHA256SUMS` and `SHA256SUMS.sig`) must be
-`https` on `github.com`, and, after GitHub's redirects, on `github.com` or `githubusercontent.com`. `SHA256SUMS` must carry a
-valid signature of a FactorIA release key ([Check your download](#check-your-download)). The package must have the size GitHub
-lists and the SHA-256 the signed list gives for its name. On macOS every program in the package must also pass
-`codesign --verify --strict` and carry the same Apple Team ID as the factoria that is running. If any check fails, the
+**What Update checks before it touches a file.** Every address (the package, `SHA256SUMS`, `SHA256SUMS.sig` and
+`RELEASE_VERSION`) must be `https` on a release folder of `github.com/OxtailGames/FactorIA`, and, after GitHub's redirects, on
+`github.com`, `objects.githubusercontent.com` or `release-assets.githubusercontent.com`. `SHA256SUMS` must carry a
+valid signature of a FactorIA release key ([Check your download](#check-your-download)), and `RELEASE_VERSION` (its hash is in
+that list) must name the release being installed and a version newer than the running one, so an older signed release
+cannot be offered as an update. The package must have the size GitHub
+lists and the SHA-256 the signed list gives for its name. On macOS every program in the package (executables, dynamic libraries and bundles; the static
+libraries of the iOS player are not signed and are skipped) must also pass `codesign --verify --strict` with the requirement
+"Apple-issued certificate of the same Team ID as the factoria that is running". If any check fails, the
 update stops, deletes what it downloaded and changes nothing; the window says which check, which file, what was expected and
-what arrived, and links to the Releases page to download the package by hand. A release with no `SHA256SUMS` (made before
-0.40.0) cannot be verified: the window shows its notes and says so, with a **Open Releases page** button, and never installs
-it. Windows packages are not checked for an Authenticode signature yet (it needs the code-signing certificate of the Windows
+what arrived, and links to the Releases page to download the package by hand. A release without the signed list is never installed: releases before
+0.40.0 do not have it, and a newer one without it is incomplete or was altered. The window shows its notes and says so, with an
+**Open Releases page** button. Windows packages are not checked for an Authenticode signature yet (it needs the code-signing certificate of the Windows
 work, not done); the signed list is what protects them.
 
 **Turning the check off.** Help > **Check for Updates When the Editor Opens** (on by default) stops the check at start-up;
