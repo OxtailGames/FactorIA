@@ -7,6 +7,7 @@
 
 #include "fa/core/hash.h"
 #include "fa/core/js_capability_scan.h"
+#include "fa/ui/ui.h"
 #include "test_host.h"
 
 using namespace fa;
@@ -741,8 +742,9 @@ TEST_CASE("project trust: a stub's name and a tool's name collide the same way w
     CHECK(h.scripts.errors().size() == 3);
 }
 
-TEST_CASE("project trust: refresh_modules asks the host once when the answer changed, and the tool's hash is the text "
-          "that ran") {
+TEST_CASE(
+    "project trust: refresh_modules asks the host once when the answer changed, and toolVersion.hash is the hash of "
+    "the tool's file text") {
     TestHost h("trust_ask_once");
     h.projectIsTrusted = true;
     const std::string source =
@@ -953,4 +955,162 @@ TEST_CASE("project trust: a project with no tools never asks the host, at load o
         h.scripts.refresh_modules();
         CHECK(asked == 2);  // one question per refresh, not per tool
     }
+}
+
+namespace {
+// A 0.1 s silent 16-bit mono PCM WAV (the audio module only needs it to decode).
+std::string silent_wav() {
+    const std::uint32_t n = 4410;
+    std::string b;
+    auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) b.push_back(char((v >> (8 * i)) & 0xff));
+    };
+    auto u16 = [&](std::uint16_t v) {
+        b.push_back(char(v & 0xff));
+        b.push_back(char(v >> 8));
+    };
+    b += "RIFF";
+    u32(36 + n * 2);
+    b += "WAVEfmt ";
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(44100);
+    u32(88200);
+    u16(2);
+    u16(16);
+    b += "data";
+    u32(n * 2);
+    b.append(std::size_t(n) * 2, '\0');
+    return b;
+}
+
+const char* kDeferredTool2 = R"JS(
+import { world, ui, audio, game, bt, clipboard } from "factoria";
+const attempt = (key) => { try { clipboard.write(key); globalThis[key] = "ran"; } catch (e) { globalThis[key] = String(e.message); } };
+export default { name: "deferred2", summary: "s", capabilities: ["read", "state"], run() {
+  ui.setTooltip(world.find("tip"), () => { attempt("T_TIP"); return "hi"; });
+  ui.setWorldTooltip((x, y) => { attempt("T_WORLD_TIP"); return null; });
+  ui.setDropTarget(world.find("dst"), () => { attempt("T_DROP"); return true; });
+  ui.setWorldDropTarget(() => { attempt("T_WORLD_DROP"); return false; });
+  globalThis.VOICE = audio.play("assets/sfx/coin.wav", { onEnded: () => attempt("T_ENDED") });
+  game.autoplay(() => { attempt("T_AUTOPLAY"); return []; });
+  globalThis.TREE = new bt.Tree(bt.action(() => { attempt("T_BT"); return bt.RUNNING; }, { onExit: () => attempt("T_BT_EXIT") }));
+  return 1;
+} };
+)JS";
+}  // namespace
+
+TEST_CASE("project trust: tooltips, drop targets, audio onEnded, the bot and behaviour trees an untrusted tool sets "
+          "run untrusted") {
+    const char* keys[] = {"T_TIP",   "T_WORLD_TIP", "T_DROP", "T_WORLD_DROP",
+                          "T_ENDED", "T_AUTOPLAY",  "T_BT",   "T_BT_EXIT"};
+    for (const bool trusted : {false, true}) {
+        INFO((trusted ? "trusted" : "untrusted"));
+        TestHost h(trusted ? "trust_deferred2_t" : "trust_deferred2_u");
+        h.projectIsTrusted = trusted;
+        UiSystem uiSystem;
+        h.uiOverride = &uiSystem;
+        h.file("assets/sfx/coin.wav", silent_wav());
+        h.file("tools/deferred2.js", kDeferredTool2);
+        auto widget = [&](const char* id, Vec2 pos) {
+            Entity e = h.w.create(id, id);
+            h.w.get<Transform>(e)->position = {pos.x, pos.y, 0};
+            Button& b = h.w.add<Button>(e);
+            b.size = {80, 20};
+            b.pivot = {0, 1};
+            return e;
+        };
+        widget("tip", {0, 0});
+        Entity src = widget("src", {0, 40});
+        h.w.get<Button>(src)->draggable = Json::object({{"payload", 1}});
+        widget("dst", {100, 40});
+        REQUIRE(h.start());
+        REQUIRE(h.cmds.call("project.deferred2").ok);
+        auto frame = [&](int n = 1) {
+            for (int i = 0; i < n; ++i) {
+                uiSystem.update(h.w, h.in, {320, 180}, 1.0f / 64.0f, {});
+                h.in.begin_frame();
+            }
+        };
+        h.in.on_mouse_move({10, 10});  // on the widget with the tooltip function
+        frame(2);
+        h.in.on_mouse_move({300, 170});  // on nothing: the world's tooltip function
+        frame(2);
+        h.in.on_mouse_move({10, 50});  // press the draggable one, drag it over the target, then over nothing
+        h.in.on_mouse_button(MouseButton::Left, true);
+        frame();
+        h.in.on_mouse_move({120, 50});
+        frame(3);
+        h.in.on_mouse_move({300, 170});
+        frame(3);
+        h.in.on_mouse_button(MouseButton::Left, false);
+        frame(2);
+        REQUIRE(h.scripts.eval("audio.stop(VOICE); 1").ok());
+        h.step_frames(2);  // the voice that ended calls onEnded
+        bool found = false;
+        CHECK(h.scripts.autoplay_begin(true, &found).empty());
+        CHECK(found);
+        h.scripts.autoplay_step(Json::object(
+            {{"seed", 1}, {"actions", Json::array()}, {"uiActions", Json::array()}, {"held", Json::array()}}));
+        h.scripts.autoplay_end();
+        REQUIRE(h.scripts.eval("TREE.tick(0.1); TREE.reset(); 1").ok());  // running, then aborted: onExit
+        for (const char* k : keys) {
+            INFO(k);
+            const std::string m = global_text(h, k);
+            if (trusted)
+                CHECK(m == "ran");
+            else
+                CHECK(contains(m, "not trusted"));
+        }
+        h.uiOverride = nullptr;
+    }
+}
+
+TEST_CASE("project trust: a narrow tool that is dropped by a later check leaves the stub of the same name in place") {
+    TestHost h("trust_stub_kept");
+    h.projectIsTrusted = false;
+    h.file("tools/a_wide.js", "export default { name: 'shared', summary: 's', capabilities: ['read', 'writeProject'], "
+                              "run() { return 1; } };");
+    h.file(
+        "tools/b_typo.js",  // the scan sees nothing wide in it, but an empty set is a bad declaration: not registered
+        "export default { name: 'shared', summary: 's', capabilities: [], run() { return 1; } };");
+    REQUIRE(h.start());
+    auto r = h.cmds.call("project.shared");
+    CHECK_FALSE(r.ok);
+    CHECK(contains(r.error.dump(), "project_not_trusted"));  // the stub still answers
+    CHECK(contains(r.error.dump(), "tools/a_wide.js"));
+    bool typoReported = false;
+    for (const ScriptError& e : h.scripts.errors()) {
+        CHECK(e.file != "tools/a_wide.js");  // the stub's file got no collision error: nothing took its name
+        if (e.file == "tools/b_typo.js") typoReported = true;
+    }
+    CHECK(typoReported);
+}
+
+TEST_CASE(
+    "project trust: a test of an untrusted project cannot keep a screenshot in the save folder or behind a link") {
+    const char* tests = R"JS(
+import { test, expect, game } from "factoria:test";
+const refused = (p) => { let m = ""; try { game.screenshot(p); } catch (e) { m = e.message; } return m.includes("not trusted"); };
+test("save folder", () => { expect(refused(".factoria/save/slot.png")).toBe(true); });
+test("save folder itself", () => { expect(refused(".factoria/save")).toBe(true); });
+test("a folder that is a link out of .factoria", () => { expect(refused(".factoria/out/shot.png")).toBe(true); });
+test("the scratch folder still works", () => {
+  let m = ""; try { game.screenshot(".factoria/screenshots/a/../shot.png"); } catch (e) { m = e.message; }
+  expect(m.includes("no renderer")).toBe(true);
+});
+)JS";
+    TestHost h("trust_screenshot_links");
+    h.projectIsTrusted = false;
+    h.file("tests/links.test.js", tests);
+    h.file("assets/keep.txt", "x");
+    std::error_code ec;
+    std::filesystem::create_directories(h.root / ".factoria", ec);
+    std::filesystem::create_directory_symlink(h.root / "assets", h.root / ".factoria" / "out", ec);
+    if (ec) MESSAGE("this host cannot make a symbolic link here: the link case is checked on CI only");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/links.test.js"});
+    CHECK(rep.failed == (ec ? 1 : 0));  // without the link, only that case cannot hold
+    CHECK(rep.passed == (ec ? 3 : 4));
 }

@@ -108,6 +108,9 @@ struct TestHost : ScriptHost {
     MemoryClipboard clip;                    // clipboard.* in tests: in memory, like a headless run
     Clipboard* clipboardOverride = nullptr;  // a test that wants a clipboard that is not the in-memory stand-in
     Clipboard* clipboard() override { return clipboardOverride ? clipboardOverride : &clip; }
+    UiSystem* uiOverride =
+        nullptr;  // a test that needs the UI's hooks (tooltips, drop targets) sets one before start()
+    UiSystem* ui() override { return uiOverride; }
     Renderer* renderer() override { return nullptr; }
     PlatformServices* platform_services() override { return &platformServices; }
     MemoryWebSocketClient websockets;              // websocket.connect in tests: a scripted server, game.websocket

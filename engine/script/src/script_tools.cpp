@@ -228,21 +228,9 @@ void Impl::reload_tools(bool askAgain) {
             continue;
         }
         std::string cname = "project." + name;
-        // A stub of another file (wide, not trusted) holds the name: this tool runs, so it wins. The stub gives the name up and its
-        // file gets the load error, naming both (the same result whichever file comes first).
-        if (SkippedTool* stub = stub_for(cname)) {
-            ScriptError e;
-            e.file = stub->file;
-            e.message = "tool name '" + name + "' of " + stub->file + " (skipped: " +
-                        (stub->evaluated ? "its declaration is wider than {read, state}"
-                                         : "it asks for more than {read, state}") +
-                        ", and this project is not trusted) is also the name of " + file +
-                        ", a tool that is loaded; the tool that runs keeps the name. Rename one of them";
-            record_error(std::move(e), stub->file);
-            host->commands().remove(cname);
-            stub->command.clear();
-        }
-        if (host->commands().has(cname)) {
+        // A stub of another file (wide, not trusted) may hold the name: it is evicted below, only once this tool is certain to be
+        // registered (a tool dropped by a check that follows leaves the stub where it was).
+        if (host->commands().has(cname) && !stub_for(cname)) {
             ScriptError e;
             e.file = file;
             e.message = "tool name '" + name + "' collides with built-in command " + cname + "; rename the tool";
@@ -310,6 +298,20 @@ void Impl::reload_tools(bool askAgain) {
         else if (auto text = fs::read_text(file))
             entry.hash = sha256_hex(*text).substr(0, 16);
         entry.loadedAt = iso_utc_ms(unix_time_ms_now());
+        // A stub of another file (wide, not trusted) holds the name: this tool runs, so it wins. The stub gives the name up and its
+        // file gets the load error, naming both (the same result whichever file comes first).
+        if (SkippedTool* stub = stub_for(cname)) {
+            ScriptError e;
+            e.file = stub->file;
+            e.message = "tool name '" + name + "' of " + stub->file + " (skipped: " +
+                        (stub->evaluated ? "its declaration is wider than {read, state}"
+                                         : "it asks for more than {read, state}") +
+                        ", and this project is not trusted) is also the name of " + file +
+                        ", a tool that is loaded; the tool that runs keeps the name. Rename one of them";
+            record_error(std::move(e), stub->file);
+            host->commands().remove(cname);
+            stub->command.clear();
+        }
         tools[cname] = std::move(entry);
         host->commands().add(std::move(info), [this, cname](const Json& args) -> Json {
             auto it = tools.find(cname);
@@ -885,7 +887,8 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
     testCaps = capability_sets::test_script();
     set_scales_quietly(savedUiScale, savedTextScale);
     inTestRun = false;
-    trustCache.reset();  // a later reload, a handler or an eval asks the host again
+    trustCache
+        .reset();  // the next load (reload_tools, refresh_modules) or tool call that needs the answer asks the host again
     testErrors.reset();
     loggedKeys = std::move(savedLoggedKeys);
     storageMode = savedMode;

@@ -5418,15 +5418,23 @@ NATIVE(testScreenshot) {
     std::string err;
     // It writes a PNG into the project. A test of an untrusted project may keep its pictures in the scratch folder `.factoria/` (the
     // examples' screenshot tests do) and nowhere else: a picture over an asset of the project is a write the test was not granted.
+    // The path is resolved the way every write is (links of the existing part followed, the result inside the project): a
+    // `.factoria` that is a link to another folder resolves to that folder and is refused, and the host gets the resolved spelling,
+    // not the text the test wrote. The save folder `.factoria/save/` is not a place for pictures either.
+    std::string path = arg_str(ctx, argc, argv, 0);
     if (auto refused = I->untrusted_refusal("game.screenshot()", true)) {
-        auto norm = fs::normalize_checked(arg_str(ctx, argc, argv, 0));
-        if (!norm || norm->rfind(".factoria/", 0) != 0) {
-            const std::string message = refused->first + " Only a path under .factoria/ is allowed. " + refused->second;
-            return JS_NewString(ctx, message.c_str());
+        std::string why = "Only a path under .factoria/ is allowed (not .factoria/save/).";
+        auto resolved = fs::resolve_for_write(path, fs::WriteRoot::Project, false, fs::ManagedFolders::Allow);
+        bool ok = false;
+        if (resolved) {
+            const std::string spelling = fs::project_spelling(*resolved);
+            ok = spelling.rfind(".factoria/", 0) == 0 && spelling != ".factoria/save" &&
+                 spelling.rfind(".factoria/save/", 0) != 0;
+            if (ok) path = spelling;
         }
+        if (!ok) return JS_NewString(ctx, (refused->first + " " + why + " " + refused->second).c_str());
     }
-    if (!I->host->screenshot_simulated(arg_str(ctx, argc, argv, 0), arg_num(ctx, argc, argv, 1, 1.0),
-                                       arg_str(ctx, argc, argv, 2), &err))
+    if (!I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err))
         return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
     return JS_NewString(ctx, "");
 }

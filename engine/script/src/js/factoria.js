@@ -1117,8 +1117,11 @@
   // A callback that the code of an untrusted project's tool registers (a timer, a world.on listener, an input.onBack handler, a
   // WebSocket handler, a tween callback) is called later, by the game's frames, outside that tool. It remembers where it came from:
   // the engine calls it counted as untrusted code, with {read, state} as the most a command can do (ScriptSystem::Impl::callUntrusted).
-  // Not wrapped: promise continuations a tool leaves pending (the job queue is the engine's, a continuation cannot be tagged) and
-  // behaviours (an entity's Script component names a project script, which is game code the engine builds at the next sync).
+  // Every place that keeps a function for later goes through it: timers, listeners (world/game/ui/platform/i18n/animation/video/music
+  // .on), input.onBack, WebSocket handlers, tween callbacks, audio.play onEnded, ui drop targets and tooltips, game.autoplay and the
+  // functions of a behaviour tree. Not wrapped: promise continuations a tool leaves pending (the job queue is the engine's, a
+  // continuation cannot be tagged) and behaviours (an entity's Script component names a project script, which is game code the engine
+  // builds at the next sync).
   function bindUntrusted(fn) {
     if (typeof fn !== "function" || !N.untrustedNow()) return fn;
     const bound = function (...args) { return N.callUntrusted(fn, this, ...args); };
@@ -1749,7 +1752,7 @@
         at ? at[7] : "", at ? at[8][0] : 0, at ? at[8][1] : 0, at ? at[8][2] : 0, at ? at[9][0] : 360, at ? at[9][1] : 360, at ? at[9][2] : 0,
         at ? at[10][0] : 0, at ? at[10][1] : 0, at ? at[10][2] : 0, at ? at[11] : 0,
         at ? at[12][0] : false, at ? at[12][1] : -1, at ? at[12][2] : 0.4, at ? at[12][3] : 1500);
-      if (o.onEnded && id) voiceEnded.set(id, o.onEnded);  // a sound that did not start (id 0) never ends: no callback
+      if (o.onEnded && id) voiceEnded.set(id, bindUntrusted(o.onEnded));  // a sound that did not start (id 0) never ends: no callback
       return id;
     },
     // activeVoices() -> [{ id, path, bus, volume, pitch, pan, loop, music, source }], oldest first: the sounds that play now.
@@ -2415,7 +2418,7 @@
       if (typeof fn !== "function") {
         throw new Error(`game.autoplay(fn) expects a function that gets the bot state and returns the actions to hold, e.g. game.autoplay((bot) => ["move_right"]), but got ${inspect(fn)}`);
       }
-      autoplayFn = fn;
+      autoplayFn = bindUntrusted(fn);
     },
     // A named mark of the run in the play.auto report ("boss", "shop"); { ends: "won" | "lost" } also ends the run. Does nothing outside play.auto.
     phase(name, options) {
@@ -2767,13 +2770,13 @@
       const h = entityHandle(target, "ui.setDropTarget(widget, rule)");
       if (rule !== null && typeof rule !== "boolean" && typeof rule !== "function") throw new Error(`ui.setDropTarget(widget, rule): rule is true, false, a function ({ source, payload }) => boolean, or null to remove it, but got ${inspect(rule)}`);
       dropFns.delete(h);
-      if (typeof rule === "function") dropFns.set(h, rule);
+      if (typeof rule === "function") dropFns.set(h, bindUntrusted(rule));
       N.uiSetDropTarget(h, rule === null ? 0 : typeof rule === "function" ? 3 : rule ? 1 : 2);
     },
     // The same for a drop over no widget (the map): true by default; false refuses; a function ({ source, payload, x, y }) => boolean can look at the map.
     setWorldDropTarget(rule) {
       if (rule !== null && typeof rule !== "boolean" && typeof rule !== "function") throw new Error(`ui.setWorldDropTarget(rule): rule is true, false, a function ({ source, payload, x, y }) => boolean, or null for the default (true), but got ${inspect(rule)}`);
-      worldDropFn = typeof rule === "function" ? rule : null;
+      worldDropFn = typeof rule === "function" ? bindUntrusted(rule) : null;
       N.uiSetDropTarget(null, rule === null ? 0 : typeof rule === "function" ? 3 : rule ? 1 : 2);
     },
     // The widget that follows the pointer during the drag (its centre under the pointer, ignored by hit tests). Call it from the
@@ -2801,7 +2804,7 @@
       tooltipFns.delete(h);
       N.uiSetTooltipFn(h, false);
       if (typeof what === "function") {
-        tooltipFns.set(h, what);
+        tooltipFns.set(h, bindUntrusted(what));
         N.uiSetTooltipFn(h, true);
         return;
       }
@@ -2816,7 +2819,7 @@
     // null removes it. It lasts until the scene unloads.
     setWorldTooltip(fn) {
       if (fn !== null && typeof fn !== "function") throw new Error(`ui.setWorldTooltip(fn) expects a function (x, y) => content | null, or null to remove it, but got ${inspect(fn)}`);
-      worldTooltipFn = fn;
+      worldTooltipFn = bindUntrusted(fn);
       N.uiSetWorldTooltipFn(fn !== null);
     },
   };
@@ -4309,7 +4312,13 @@
   }
   function btFn(label, fn) {
     if (typeof fn !== "function") throw new Error(`bt.${label} expects a function, e.g. bt.${label}((bb) => bb.ready), but got ${inspect(fn)}`);
-    return fn;
+    return bindUntrusted(fn);  // a tree a tool builds is ticked later by game code: its conditions and actions keep the tool's rule
+  }
+  function btHooks(hooks) {  // onEnter / onExit of an action: functions kept for later too
+    if (hooks === null || typeof hooks !== "object" || !N.untrustedNow()) return hooks;
+    const out = {};
+    for (const k of Object.keys(hooks)) out[k] = bindUntrusted(hooks[k]);
+    return out;
   }
   function btSeconds(label, s) {
     if (!(typeof s === "number" && s >= 0)) throw new Error(`bt.${label}(seconds): seconds must be a number >= 0, but got ${inspect(s)}`);
@@ -4446,7 +4455,7 @@
     selector: (...children) => btNode("selector", { type: "selector", children: btChildren("selector", children) }),
     parallel: (...args) => { const [o, children] = btParallelArgs(args); return { type: "parallel", succeed: o.succeed, children }; },
     condition: (fn) => ({ type: "condition", fn: btFn("condition", fn) }),
-    action: (fn, hooks = {}) => ({ type: "action", fn: btFn("action", fn), hooks }),
+    action: (fn, hooks = {}) => ({ type: "action", fn: btFn("action", fn), hooks: btHooks(hooks) }),
     wait: (seconds) => ({ type: "wait", seconds: btSeconds("wait", seconds) }),
     cooldown: (seconds, child) => ({ type: "cooldown", seconds: btSeconds("cooldown", seconds), children: btChildren("cooldown", [child]) }),
     repeat: (child, times) => ({ type: "repeat", times: btTimes(times), children: btChildren("repeat", [child]) }),

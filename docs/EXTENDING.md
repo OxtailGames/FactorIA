@@ -537,7 +537,8 @@ and tests that ask for more than `{read, state}` are skipped:
      **every tool of an untrusted project runs with `{read, state}` at most, whatever it says**: its top-level code (and the
      modules it imports) is evaluated inside a capability scope of `{read, state}`, and each call of it runs inside the same
      scope, so `fa.call("fs.write", ...)` or `fa.call("process.run", ...)` from it is refused with the words "This project is
-     not trusted" (also when a narrow tool imports a wide module and calls it). After a tool is evaluated, its registered
+     not trusted" (also when a narrow tool imports a wide module and calls it; except in what a pending promise continues,
+     which runs later as game code). After a tool is evaluated, its registered
      capabilities are compared with `{read, state}`: one that turns out wider is unregistered and becomes the same `SKIPPED`
      stub (`skipped_tools()` marks it `evaluated`; its top-level code ran, with `{read, state}` at most).
   What that barrier covers, for the code of a tool of an untrusted project (its top level, its modules, its handler and the jobs
@@ -560,7 +561,12 @@ and tests that ask for more than `{read, state}` are skipped:
   (a plugin runs native code of its own: the plugin gate), a promise continuation a tool leaves pending (QuickJS runs it from its
   own job queue, where the engine cannot tell who made it) and a behaviour the tool spawns (a Script component is game code
   that the scene creates, with the game's rules, whoever added the entity): those run later as game code. A callback
-  registered before the project lost trust keeps the rule it had. Game scripts in play mode keep their own rules.
+  registered before the project lost trust keeps the rule it had. A module that an untrusted tool imports first keeps the
+  registrations its top level made (they were made under the counter, so they are wrapped) until the module is reloaded, even
+  when game code imports it later; and a behaviour stepped inside the tool (`game.step`) runs as untrusted code, so what it
+  registers in that step is wrapped too. `audio.play` `onEnded`, the functions of `ui.setTooltip`, `ui.setWorldTooltip`,
+  `ui.setDropTarget`, `ui.setWorldDropTarget`, `game.autoplay` and the functions and hooks of a `bt` tree are wrapped the same
+  way. Game scripts in play mode keep their own rules.
   Tools that ask for `{read, state}` only load and run as always.
 - The rule for "asks for more" is one function (`scan_declared_capabilities`, fa/core/js_capability_scan.h) for the dialog's
   list and for the first filter. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
@@ -570,8 +576,9 @@ and tests that ask for more than `{read, state}` are skipped:
   or `script.reload` (`refresh_modules`), which ask the host again: when the answer is not the one the tools were loaded under,
   they load again, in both directions (a revoked project's wide tools become stubs and its narrow ones get the `{read, state}`
   scope). One question per load, and none for a project with no tools: `refresh_modules` asks and the reload it triggers uses that answer. Until then the tools stay
-  as they were loaded, and calls use the last answer the host gave; that answer is dropped (so the next call asks again) at the
-  end of a run of tests, when `project_trust_changed` runs and when the host's answer function is replaced. A run of tests
+  as they were loaded, and calls use the last answer the host gave; that answer is dropped (so the next call asks again) when the
+  tools load again (`reload_tools`: `script.reload` and `project_trust_changed`; `refresh_modules` drops it itself, both only
+  outside a run of tests), at the end of a run of tests and when the host's answer function is replaced. A run of tests
   asks once, when it starts.
   A stub's name and a loaded tool's name are one name: the tool that runs keeps it, whichever file comes first, and the file
   that lost gets a load error naming both files (two stubs: the first file in load order keeps the name). The text of a tool
