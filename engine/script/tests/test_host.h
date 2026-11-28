@@ -43,9 +43,12 @@ struct TestHost : ScriptHost {
     std::string pendingScene;
     bool quitRequested = false;
     std::string initError;
+    // What the host answers to ScriptSystem::set_project_trusted: a test project is trusted unless a test says otherwise.
+    bool projectIsTrusted = true;
 
     explicit TestHost(const std::string& tag, const Json& settings = Json::object()) {
         ensure_builtin_components();
+        scripts.set_project_trusted([this] { return projectIsTrusted; });
         root = fs::make_temp_dir("fa_script_test_" + tag).value();
         fs::set_project_root(root);
         fs::set_user_dir(root / "save");

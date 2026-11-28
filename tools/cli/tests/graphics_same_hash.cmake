@@ -55,6 +55,8 @@ foreach(project ${projects})
                 set(flags --no-graphics)
                 set(batch "[{\"command\":\"game.step\",\"args\":{\"frames\":40}},${hashes_cmd}]")
             endif()
+            # The copy is this repository's own code: the plain CLI trusts the one folder it names (fa/tooling/project_trust.h).
+            set(ENV{FACTORIA_TRUSTED_PROJECTS} "${project}")
             execute_process(COMMAND ${FACTORIA} call ${flags} --project ${project} --scene ${scene} --batch ${batch}
                             RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
             set(partHash "-")

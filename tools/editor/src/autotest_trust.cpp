@@ -23,6 +23,7 @@ namespace {
 
 struct T4World {
     std::string root, project, fixtureDir;
+    int reopens = 0;
 };
 
 }  // namespace
@@ -160,6 +161,28 @@ void Editor::at_section_T4(AtScript& at) {
                  "File > Project Trust... of a trusted project offers Stop trusting and Close");
     });
     snap("editor_trust_status.png");
+    click("trust:close");
+
+    // The engine of a project whose trust is not known yet holds its plugins back; when the check then says "trusted" the
+    // editor opens the project once more by itself, and that engine starts verified.
+    step(2, [this, w] {
+        trustShown_ = false;
+        at_check(trustVerifiedDir_ == projectDir_, "a grant leaves the project verified for the reopen");
+        trustVerifiedDir_.clear();
+        trustAutoReopen_ = true;
+        w->reopens = trustAutoReopens_;
+        open_project(w->project);
+    });
+    wait_open();
+    step(3, [this, w] {
+        trustAutoReopen_ = false;
+        at_check(trustAutoReopens_ == w->reopens + 1,
+                 "a trusted project whose engine started before the check ended opens once more by itself");
+        at_check(trustVerifiedDir_ == projectDir_ && !trustPluginsHeldBack_,
+                 "...and the second engine starts verified, with its plugins allowed");
+        trust_check_start(TrustCheck::Menu);
+    });
+    wait_check();
     click("trust:forget");
     step(3, [this, w] {
         const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));

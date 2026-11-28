@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/js_capability_scan.h"
+
 namespace fa::tooling_detail {
 
 // A script over 1 MiB is generated code: not scanned.
@@ -29,10 +31,7 @@ struct JsScan {
 
 // `code`: the source with comments blanked. `bare`: also with the inside of strings and templates blanked. Same length as the
 // source (newlines are kept), so an offset means the same in all three.
-struct Masked {
-    std::string code;
-    std::string bare;
-};
+using Masked = fa::MaskedJs;
 
 Masked mask_source(const std::string& t);
 

@@ -162,6 +162,7 @@ EngineConfig project_engine_config(const std::string& projectDir, const std::str
     cfg.scene = scene;
     cfg.seed = seed;
     cfg.date = date;
+    apply_project_trust(cfg, projectDir);  // `factoria run` and `dap`: native plugins open only for a trusted project
     return cfg;
 }
 
@@ -229,6 +230,12 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
     cfg.platformBackend =
         "fake";  // call, session, test and the MCP server never talk to a real store (docs/PLATFORM.md)
     cfg.scriptDebugger = opt.scriptDebugger;
+    if (s->scratch())
+        cfg.projectTrusted = [] {
+            return true;
+        };  // the scratch project is made here, empty: nothing of anybody's to run
+    else
+        apply_project_trust(cfg, s->projectDir_);  // call, session, test, mcp: plugins open only for a trusted project
 
     std::string firstError;
     if (opt.gfx != Gfx::None) {

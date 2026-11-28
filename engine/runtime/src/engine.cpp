@@ -1072,9 +1072,10 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string dir = config.projectDir;
     if (!dir.empty()) {
         std::error_code ec;
-        stdfs::path abs = stdfs::absolute(stdfs::path(dir), ec).lexically_normal();
+        stdfs::path abs =
+            stdfs::absolute(fs::path_from_utf8(dir), ec).lexically_normal();  // UTF-8 (ANSI text still works)
         if (abs.has_filename() == false && abs.has_parent_path()) abs = abs.parent_path();
-        dir = abs.generic_string();
+        dir = fs::path_to_utf8(abs);  // UTF-8 from here on: the plugin loader and the trust check read it so
         fs::set_project_root(abs);
     }
     if (config.traceLoads)
@@ -1135,7 +1136,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             std::make_unique<WorldStreamer>(I.world, *I.loader);  // the cells of a StreamedWorld (world_streamer.h)
     }
     // Screenshots the engine named itself (game.screenshot without a path) pile up over a long session: drop the old ones.
-    if (!dir.empty()) prune_screenshots(stdfs::path(dir));
+    if (!dir.empty()) prune_screenshots(fs::path_from_utf8(dir));
     I.projectMtime = fs::modified_time(kProjectFileName);
     I.paused = config.editorMode;
     {
@@ -1365,7 +1366,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.runtimeCommandNames.clear();        // what an exported player has: before plugins and the tools' extensions
     for (const CommandInfo* info : I.commands.list()) I.runtimeCommandNames.push_back(info->name);
     // Native plugins: their commands, and their functions for the scripts (plugins.<name>), before scripts.init.
-    PluginInstall installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts);
+    PluginInstall installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
+                                              PluginGate{config.projectTrusted, config.pluginLibraryUnchanged});
     for (std::string& problem : installed.problems) I.startupProblems.push_back(std::move(problem));
     I.pluginSteamDeck = installed.steamDeck;
     run_command_extensions(*this);  // the commands of developer tools (tools/authoring): none in a player
@@ -1447,6 +1449,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string serr;
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
     I.scripts.set_exported_player(config.exportedPlayer);
+    // Tests and tools that ask for more than {read, state} run only when the host says the project is trusted (empty: not).
+    I.scripts.set_project_trusted(config.projectTrusted);
     // The game's scripts call commands with {read, state} (capability_sets::game_player; in the editor, where the engine is the
     // Play window's, editor_play). Tests and tools get their own sets from the script system (ScriptSystem::set_game_role).
     I.scripts.set_game_role(config.editorMode ? ScriptSystem::GameRole::EditorPlay : ScriptSystem::GameRole::Player);

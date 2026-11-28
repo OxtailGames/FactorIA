@@ -66,10 +66,13 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 
 namespace fa {
+
+struct EngineConfig;  // fa/runtime/engine.h
 
 enum class TrustMode { Version, Folder };
 enum class TrustItemKind { Plugin, Tool, Test, PluginsSection, Module };
@@ -163,6 +166,15 @@ ProjectTrustStatus project_trust_status(const std::filesystem::path& projectDir,
 // change time. A damaged record or a folder that cannot be read answer false.
 bool project_trusted(const std::filesystem::path& projectDir, const std::string& platform = {});
 
+// The same-bytes check of a plugin library (EngineConfig::pluginLibraryUnchanged). When the last project_trusted() answer
+// for `projectDir` that was true read the hashes of the plugin builds (a `version` trust), it kept the SHA-256 of every file
+// of them in this process; this hashes `file` again, right before the engine opens it, and says false (with `why`) when it
+// is no longer the file those hashes were made of, so a library swapped between the trust check and the load never runs.
+// True for a file that check did not hash (a `folder` or environment trust, which accepts whatever changes; a file the hash
+// skips). The window between this hash and the loader's open is the loader's (a path is opened, not a handle).
+bool plugin_library_unchanged(const std::filesystem::path& projectDir, const std::filesystem::path& file,
+                              std::string& why);
+
 // Whether this process reads FACTORIA_TRUSTED_PROJECTS (default false). Only the `factoria` command line's main sets it.
 void set_trusted_projects_env_honoured(bool honoured);
 bool trusted_projects_env_honoured();
@@ -202,14 +214,16 @@ bool trust_project_created_by_command(const std::filesystem::path& projectDir);
 void set_project_trust_file_for_test(const std::string& path);
 std::string project_trust_file();
 
-// The static scan itself, for tests and for docs: the capabilities a source declares. `isTool`: the source is a tool
-// module (a missing declaration then follows readOnly); else it is a test file. Never evaluates the source.
-struct DeclaredCapabilities {
-    std::vector<std::string> names;
-    std::string source;  // "declared" | "default" | "unknown"
-    bool wide = false;
-};
-DeclaredCapabilities scan_declared_capabilities(const std::string& source, bool isTool);
+// What every host that starts an Engine of a project calls before Engine::init (the CLI's sessions and runs, the editor,
+// the MCP server, DAP, the helpers that draw with an engine): sets EngineConfig::projectTrusted to project_trusted(projectDir)
+// and EngineConfig::pluginLibraryUnchanged to plugin_library_unchanged, so the project's native plugins are opened only
+// when it is trusted, and only the files that were checked. `projectDir` is the text the engine gets as EngineConfig::projectDir, read as UTF-8 (text that is not UTF-8 is read in the system code page, as fs::path_from_utf8 does). The answer is asked when the engine starts
+// its plugins (once, and only when the project has plugins for this platform), not here. The exported player does not call
+// this: it sets projectTrusted to return true only for the game that sits next to its own executable (an export).
+void apply_project_trust(EngineConfig& cfg, const std::string& projectDir);
+
+// The static scan of the capabilities a source declares (scan_declared_capabilities, DeclaredCapabilities) lives in
+// fa/core/js_capability_scan.h: the script system applies the same rule before it evaluates a tool or runs a test.
 
 // The modules a source names: the specifiers of its static imports and re-exports (`import x from "a"`, `import "a"`,
 // `export * from "a"`) and of import("literal") calls, as written, in source order, each once. `opaque` when it names a

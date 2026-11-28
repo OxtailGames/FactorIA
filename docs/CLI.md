@@ -68,7 +68,10 @@ absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `fa
 `factoria mcp`, `factoria dap` or the editor, which also remove it from what they start). When the scan cannot tell exactly
 what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
 the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
-`factoria.json`. The read-only command is `factoria call project.trust_status`.
+`factoria.json`. The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command
+that starts its game (`run`, `test`, `call`, `mcp`, `dap`, the headless reports) loads none of its native
+plugins: each is one start-up problem that names the file, says when its path is outside the project and says to run
+`factoria trust <project>`; the run goes on (a script that uses the plugin is told "the native plugin is not loaded").
 ```
 factoria trust --status             # only print what the project would run
 factoria trust my-game              # list it, ask, trust this version
@@ -234,6 +237,10 @@ exported function of a pure module without tests, use `factoria call script.eval
 the totals. Exit 1 if a test fails or a test file does not load. Tests simulate every frame but only draw when a
 screenshot is taken (`--render-all` draws every frame; much slower with software rendering), `storage.*` is in memory,
 and the same commands as `factoria call` (including `fs.*`) are available to scripts via `fa.call(name, args)`.
+A test whose `capabilities` option asks for more than `{read, state}` runs only in a trusted project (`factoria trust`,
+[Project trust](EXTENDING.md#g5-project-trust)): otherwise the line is `SKIP` with the capabilities it asked for and how to
+trust the project, the totals say `N skipped`, and the exit code is not affected; in a trusted one the line is followed by
+`granted beyond {read, state}: ...` (`--json`: `skipped` on the case and in the report, `grantedCapabilities` per case).
 `game.today()` returns the fixed date `2026-01-01` in tests (`--date` changes it for the run, `game.setDate(iso)` per test; it is
 reset before each test).
 `console.log/warn/error` output of test files and behaviours is shown by default, indented under the test as

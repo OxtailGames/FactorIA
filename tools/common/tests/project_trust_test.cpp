@@ -992,3 +992,54 @@ TEST_CASE("project trust: a plugin's build folder is hashed through its links in
     CHECK_FALSE(grant_project_trust(dir, TrustMode::Version).ok());
     CHECK_FALSE(project_trusted(dir));
 }
+
+TEST_CASE(
+    "project trust: apply_project_trust gates a host's engine by the record, the environment and the library's bytes") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "library v1");
+    const std::string utf8 = fs::path_to_utf8(dir);
+    const std::string library = fs::path_to_utf8(lib(dir / "plugins/demo"));
+
+    EngineConfig cfg;
+    CHECK_FALSE(static_cast<bool>(cfg.projectTrusted));  // the default is not trusted
+    apply_project_trust(cfg, utf8);
+    REQUIRE(static_cast<bool>(cfg.projectTrusted));
+    REQUIRE(static_cast<bool>(cfg.pluginLibraryUnchanged));
+    CHECK_FALSE(cfg.projectTrusted());  // asked when the engine needs it: nothing recorded
+
+    // The record: trusted by version. The library is the file that was hashed, so it may open; one swapped after the check
+    // (the answer is asked, then the file changes, then the engine opens it) may not.
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(cfg.projectTrusted());
+    std::string why;
+    CHECK(cfg.pluginLibraryUnchanged(library, why));
+    write_text(lib(dir / "plugins/demo"), "library v2, swapped");
+    CHECK_FALSE(cfg.pluginLibraryUnchanged(library, why));
+    CHECK(why.find("changed after the project was checked") != std::string::npos);
+    CHECK(why.find(library) != std::string::npos);
+    CHECK_FALSE(cfg.projectTrusted());  // and a new check sees the change too
+    // A "no" keeps no hashes: nothing opens after it anyway, and there is nothing to compare.
+    CHECK(cfg.pluginLibraryUnchanged(library, why));
+
+    // A folder trust accepts whatever changes: no hash was taken, so nothing is held to one.
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(cfg.projectTrusted());
+    write_text(lib(dir / "plugins/demo"), "library v3");
+    CHECK(cfg.pluginLibraryUnchanged(library, why));
+
+    // The environment variable, as the factoria command line reads it: the machine's owner names the folder.
+    REQUIRE(forget_project_trust(dir).ok());
+    CHECK_FALSE(cfg.projectTrusted());
+    {
+        const HonourEnv cli;
+        put_env("FACTORIA_TRUSTED_PROJECTS", utf8);
+        CHECK(cfg.projectTrusted());
+        put_env("FACTORIA_TRUSTED_PROJECTS", "");
+        CHECK_FALSE(cfg.projectTrusted());
+    }
+    // Where the variable is not honoured (the editor, mcp, dap), naming the folder trusts nothing.
+    put_env("FACTORIA_TRUSTED_PROJECTS", utf8);
+    CHECK_FALSE(cfg.projectTrusted());
+    put_env("FACTORIA_TRUSTED_PROJECTS", "");
+}

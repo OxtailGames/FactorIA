@@ -73,6 +73,7 @@ EngineConfig headless_cfg(const TempProject& p) {
     c.projectDir = p.path();
     c.headless = true;
     c.hotReload = false;
+    c.projectTrusted = [] { return true; };  // a test project is its writer's own (the untrusted case sets it back)
     return c;
 }
 
@@ -1940,4 +1941,51 @@ TEST_CASE("engine: tweens stand still while the game is paused and move only wit
     e.commands().call("game.step", Json::object({{"frames", 30}}));
     CHECK(eval("o.x")["value"].get<double>() == doctest::Approx(5.0).epsilon(0.05));
     e.shutdown();
+}
+
+// M145.3: Engine::init hands EngineConfig::projectTrusted to the script system; project.test reports what it skipped and what
+// it granted, and a project tool that asks for more is listed as skipped without running its file.
+TEST_CASE("engine: project.test and project tools follow EngineConfig::projectTrusted") {
+    TempProject p("engine_project_trusted");
+    p.write("tests/t.test.js", R"JS(
+import { test, expect } from 'factoria:test';
+test('narrow', () => { expect(1).toBe(1); });
+test('wide', () => { expect(1).toBe(1); }, { capabilities: ['writeProject'] });
+)JS");
+    p.write("tools/wide.js", "globalThis.WIDE_TOOL_TOP = 1;\nexport default { name: 'widetool', summary: 's', "
+                             "capabilities: ['read', 'writeProject'], run() { return 1; } };\n");
+    auto eval = [](Engine& e, const std::string& code) {
+        auto r = e.commands().call("script.eval", Json::object({{"code", code}}));
+        REQUIRE(r.ok);
+        return r.result["value"];
+    };
+    {
+        Engine e;
+        std::string err;
+        EngineConfig cfg = headless_cfg(p);
+        cfg.projectTrusted = [] { return false; };
+        REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+        CHECK(eval(e, "typeof globalThis.WIDE_TOOL_TOP").get<std::string>() == "undefined");
+        auto call = e.commands().call("project.widetool", Json::object());
+        CHECK_FALSE(call.ok);
+        CHECK(call.error.dump().find("project_not_trusted") != std::string::npos);
+        auto t = e.commands().call("project.test", Json::object());
+        REQUIRE_MESSAGE(t.ok, t.error.dump());
+        CHECK(t.result["ok"].get<bool>());  // skipped is not failed
+        CHECK(t.result["skipped"] == 1);
+        CHECK(t.result["passed"] == 1);
+        e.shutdown();
+    }
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(headless_cfg(p), nullptr, &err), err);
+        CHECK(eval(e, "typeof globalThis.WIDE_TOOL_TOP").get<std::string>() == "number");
+        auto t = e.commands().call("project.test", Json::object());
+        REQUIRE_MESSAGE(t.ok, t.error.dump());
+        CHECK_FALSE(t.result.contains("skipped"));
+        CHECK(t.result["passed"] == 2);
+        CHECK(t.result["cases"][1]["grantedCapabilities"] == Json::array({"writeProject"}));
+        e.shutdown();
+    }
 }

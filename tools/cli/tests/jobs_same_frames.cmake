@@ -23,6 +23,7 @@ foreach(entry ${scenes})
         file(COPY ${ROOT}/examples/${ex} DESTINATION ${workdir} PATTERN ".factoria" EXCLUDE)
     endif()
     string(MAKE_C_IDENTIFIER "${ex}_${scene}" tag)
+    set(ENV{FACTORIA_TRUSTED_PROJECTS} "${workdir}/${ex}")  # the copy is this repository's own code (fa/tooling/project_trust.h)
     foreach(threads inline 8)
         set(ENV{FA_JOB_THREADS} ${threads})
         execute_process(COMMAND ${FACTORIA} screenshot ${workdir}/${ex} --scene ${scene} --frames 90

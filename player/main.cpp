@@ -146,7 +146,8 @@ int main() {
                          ".\nhint: game.pak must be the pack `factoria export --release` writes.");
     g_cfg.projectDir = "/game";
     g_cfg.hotReload = false;
-    g_cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    g_cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    g_cfg.projectTrusted = [] { return true; };  // the export's own plugins (the web build has none that load)
     g_cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     auto proj = fa::load_project(g_cfg.projectDir);
     if (!proj.ok()) return web_error("error: " + proj.error().to_string());
@@ -313,7 +314,9 @@ void print_usage() {
         "                [--input <replay.json>] [--dump-state <file>] [--screenshot <file>] [--persist-storage]\n"
         "                [--version] [--help]\n"
         "  projectDir  folder containing factoria.json, or a game.pak (default: ./game next to the executable, else\n"
-        "              ./game.pak next to it, else the current directory)\n"
+        "              ./game.pak next to it, else the current directory). Only the game next to the executable is\n"
+        "              trusted: for a folder or pack given here, native plugins stay closed and tools and tests that\n"
+        "              ask for more than read and state are skipped; use `factoria trust` and `factoria run` for it.\n"
         "  --scene     start scene override, project-relative (e.g. scenes/level2.scene.json)\n"
         "              A release build (game.pak made by `export --release`) runs only its own pack: projectDir and\n"
         "              --scene are ignored there, with a line on stderr.\n"
@@ -453,18 +456,25 @@ int main(int argc, char** argv) {
     // An exported game keeps its native plugins next to the executable (Contents/Frameworks in a macOS .app); a game
     // folder passed on the command line uses the plugins' own folders, as `factoria run` does.
     stdfs::path projectDir, pluginDir, packFile;
+    // Whether the game and its plugins are the files that sit next to THIS executable (an export): what the player trusts.
+    // A folder or a game.pak named on the command line, or the current folder, is somebody's project, whatever sits
+    // beside it (a downloaded zip can hold a pack, a factoria.json that names plugins and the libraries).
+    bool fromExport = false;
     std::error_code ec;
     // The pack of a `--release` export sits next to the executable (game.pak, or ../Resources/game.pak in a macOS .app).
     // When its header says `release` the player runs ONLY that pack: no loose game folder, current folder, project
     // argument or --scene can replace the shipped game (docs/exporting/EXPORTING_DESKTOP.md, "Release build"). A
     // development pack (flags 0) and a build without a pack keep the lookup below.
     const stdfs::path exeDir = executable_dir();
-    const stdfs::path resources = exeDir.parent_path() / "Resources";
+    // Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
+    // player installed in some folder does not trust that folder's siblings.
+    const bool inBundle = exeDir.filename() == "MacOS";
+    const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
     stdfs::path nextToExe, nextToExePlugins;
     if (stdfs::is_regular_file(exeDir / fa::kPackFileName, ec)) {
         nextToExe = exeDir / fa::kPackFileName;
         nextToExePlugins = exeDir;
-    } else if (stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
+    } else if (inBundle && stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
         nextToExe = resources / fa::kPackFileName;
         nextToExePlugins = exeDir.parent_path() / "Frameworks";
     }
@@ -478,11 +488,12 @@ int main(int argc, char** argv) {
         const char* why = "ignored: this is a release build, it runs only its game.pak";
         if (!projectArg.empty()) std::fprintf(stderr, "%s (the argument '%s')\n", why, projectArg.c_str());
         if (!scene.empty()) std::fprintf(stderr, "%s (--scene %s)\n", why, scene.c_str());
-        if (has_project(exeDir / "game") || has_project(resources / "game"))
+        if (has_project(exeDir / "game") || (inBundle && has_project(resources / "game")))
             std::fprintf(stderr, "%s (the loose game folder next to it)\n", why);
         packFile = nextToExe;
         projectDir = nextToExe.parent_path() / "game";
         pluginDir = nextToExePlugins;
+        fromExport = true;
         scene.clear();
     } else if (!projectArg.empty()) {
         if (stdfs::is_regular_file(projectArg, ec)) {  // factoria_player path/to/game.pak
@@ -496,13 +507,16 @@ int main(int argc, char** argv) {
         if (has_project(exeDir / "game")) {
             projectDir = exeDir / "game";
             pluginDir = exeDir;
-        } else if (has_project(resources / "game")) {
+            fromExport = true;
+        } else if (inBundle && has_project(resources / "game")) {
             projectDir = resources / "game";
             pluginDir = exeDir.parent_path() / "Frameworks";
+            fromExport = true;
         } else if (!nextToExe.empty()) {  // a development pack: the whole game in one file
             packFile = nextToExe;
             projectDir = nextToExe.parent_path() / "game";
             pluginDir = nextToExePlugins;
+            fromExport = true;
         } else {
             projectDir = stdfs::current_path();
         }
@@ -526,8 +540,13 @@ int main(int argc, char** argv) {
     cfg.scene = scene;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    // Only a game that came out of an export trusts its plugins: the files that sit next to this executable (its game.pak or
+    // game folder and the libraries beside them). A game folder or game.pak named on the command line, or the current
+    // folder, is somebody's project: its plugins (pluginDir may still say where their libraries are) stay shut until the
+    // project is trusted and run with `factoria run`; the player cannot read the trust record and has no flag that skips it.
+    if (fromExport) cfg.projectTrusted = [] { return true; };
     cfg.maxFrames = frames;
-    cfg.pluginDir = pluginDir.generic_string();
+    cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     if (auto proj = fa::load_project(cfg.projectDir); proj.ok()) {
         fa::fs::set_user_dir(desktop_user_dir(proj->id));
@@ -688,7 +707,8 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
             std::string("factoria_player " FA_ENGINE_VERSION " (build ") + fa::build_fingerprint() + ")");
     fa::EngineConfig cfg;
     cfg.hotReload = false;
-    cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    cfg.projectTrusted = [] { return true; };  // its plugins are the export's own, linked or packed with the game
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));

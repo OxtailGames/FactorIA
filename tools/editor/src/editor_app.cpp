@@ -33,6 +33,7 @@
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/setup.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
 
 namespace fa::editor {
@@ -378,6 +379,8 @@ void Editor::on_init() {
             const stdfs::path trustFile = base / "project-trust.json";
             stdfs::remove(trustFile, ec);
             set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
+            trustAutoReopen_ =
+                false;  // a reopen the sections did not ask for would break their waits: section T4 turns it on
 #ifdef _WIN32
             _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
 #else
@@ -723,6 +726,22 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.loadOrderSink = [dir](const LoadOrder& order) {
             record_load_order_async(std::filesystem::path(dir), order);
         };
+        {
+            std::error_code ecv;
+            const bool verified =
+                !trustVerifiedDir_.empty() &&
+                (trustVerifiedDir_ == dir || std::filesystem::equivalent(trustVerifiedDir_, dir, ecv));
+            trustPluginsHeldBack_ = false;
+            if (verified) {
+                apply_project_trust(cfg, dir);  // a check or a grant found it trusted: its plugins load from this start
+            } else {
+                // Not known yet: the trust check starts after this engine does. No plugin opens meanwhile.
+                cfg.projectTrusted = [this] {
+                    trustPluginsHeldBack_ = true;
+                    return false;
+                };
+            }
+        }
         cfg.editorMode = true;
         cfg.hotReload = false;       // the editor reloads scenes and scripts itself
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
