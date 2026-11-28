@@ -1715,6 +1715,48 @@ std::int64_t modified_time(std::string_view path) {
     return host_modified_time(resolve(path));
 }
 
+namespace {
+
+// The disk part of list() and list_folder(): the regular files under `base`, named `prefix` + "/" + their name relative to
+// `base` (UTF-8, forward slashes), sorted; `wantExt` is lower case ("" = all). Linked folders are not followed.
+std::vector<std::string> list_disk(const stdfs::path& base, const std::string& prefix, bool recursive,
+                                   const std::string& wantExt, std::size_t maxFiles, bool* over) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    if (!stdfs::is_directory(base, ec)) return out;
+    bool stop = false;
+    auto add = [&](const stdfs::directory_entry& entry) {
+        std::error_code e2;
+        if (!entry.is_regular_file(e2)) return;
+        std::string rel = path_to_utf8(entry.path().lexically_relative(base));
+        std::string full = prefix.empty() ? rel : (prefix.back() == '/' ? prefix + rel : prefix + "/" + rel);
+        if (!wantExt.empty() && extension(full) != wantExt) return;
+        if (out.size() >= maxFiles) {
+            if (over) *over = true;
+            stop = true;
+            return;
+        }
+        out.push_back(std::move(full));
+    };
+    if (recursive) {
+        for (auto it = stdfs::recursive_directory_iterator(base, stdfs::directory_options::skip_permission_denied, ec);
+             !stop && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
+            if (ec) break;
+            add(*it);
+        }
+    } else {
+        for (auto it = stdfs::directory_iterator(base, ec); !stop && it != stdfs::directory_iterator();
+             it.increment(ec)) {
+            if (ec) break;
+            add(*it);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+}  // namespace
+
 std::vector<std::string> list(std::string_view dir, bool recursive, std::string_view ext) {
     std::vector<std::string> out;
     auto n = normalize_checked(dir);
@@ -1737,30 +1779,18 @@ std::vector<std::string> list(std::string_view dir, bool recursive, std::string_
         return out;
 #endif
     }
-    stdfs::path base = resolve(dir);
-    std::error_code ec;
-    if (!stdfs::is_directory(base, ec)) return out;
-    auto add = [&](const stdfs::directory_entry& entry) {
-        std::error_code e2;
-        if (!entry.is_regular_file(e2)) return;
-        std::string rel = to_generic(entry.path().lexically_relative(base));
-        std::string full = prefix.empty() ? rel : (prefix.back() == '/' ? prefix + rel : prefix + "/" + rel);
-        if (accept(full)) out.push_back(std::move(full));
-    };
-    if (recursive) {
-        for (auto it = stdfs::recursive_directory_iterator(base, stdfs::directory_options::skip_permission_denied, ec);
-             it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
-            if (ec) break;
-            add(*it);
-        }
-    } else {
-        for (auto it = stdfs::directory_iterator(base, ec); it != stdfs::directory_iterator(); it.increment(ec)) {
-            if (ec) break;
-            add(*it);
-        }
-    }
-    std::sort(out.begin(), out.end());
-    return out;
+    return list_disk(resolve(dir), prefix, recursive, wantExt, SIZE_MAX, nullptr);
+}
+
+std::vector<std::string> list_folder(const stdfs::path& root, std::string_view dir, bool recursive,
+                                     std::string_view ext, std::size_t maxFiles, bool* over) {
+    if (over) *over = false;
+    auto n = normalize_checked(dir);
+    if (!n || is_absolute(n.value())) return {};
+    std::string wantExt = to_lower(ext);
+    if (!wantExt.empty() && wantExt[0] != '.') wantExt.insert(0, ".");
+    const stdfs::path base = n.value().empty() ? root : root / path_from_utf8(n.value());
+    return list_disk(base, n.value(), recursive, wantExt, maxFiles, over);
 }
 
 std::string filename(std::string_view path) {

@@ -1,0 +1,994 @@
+// Project trust (fa/tooling/project_trust.h): the record, the status of a project, the static capability scan, and that no command
+// can grant. Every test points the record at a file of its own (set_project_trust_file_for_test): the user's real
+// project-trust.json is never touched.
+#include <doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
+#include <thread>
+
+#include "fa/core/command.h"
+#include "fa/core/fs.h"
+#include "fa/core/json.h"
+#include "fa/core/strings.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/plugins.h"
+#include "fa/runtime/project.h"
+#include "fa/tooling/project_trust.h"
+#include "fa/tooling/scaffold.h"
+#include "fa/tooling/tooling.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+void put_env(const std::string& name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name.c_str(), value.c_str());
+#else
+    if (value.empty())
+        unsetenv(name.c_str());
+    else
+        setenv(name.c_str(), value.c_str(), 1);
+#endif
+}
+
+void write_text(const stdfs::path& p, const std::string& text) {
+    std::error_code ec;
+    stdfs::create_directories(p.parent_path(), ec);
+    std::ofstream out(p, std::ios::binary);
+    out << text;
+}
+
+// A scratch record, no FACTORIA_TRUSTED_PROJECTS, and a project folder to build on.
+struct Trust {
+    testing::TempDir work;
+    stdfs::path record;
+    Trust() {
+        record = work.path / "config" / "project-trust.json";
+        set_project_trust_file_for_test(fs::path_to_utf8(record));
+        put_env("FACTORIA_TRUSTED_PROJECTS", "");
+    }
+    ~Trust() {
+        set_project_trust_file_for_test("");
+        put_env("FACTORIA_TRUSTED_PROJECTS", "");
+    }
+    stdfs::path project(const std::string& name, const std::string& pluginsJson = "") {
+        const stdfs::path dir = work.path / name;
+        std::string text = R"({"format":"factoria.project/1","id":"com.test.trust","name":"Trust")";
+        if (!pluginsJson.empty()) text += ",\"plugins\":" + pluginsJson;
+        text += "}";
+        write_text(dir / "factoria.json", text);
+        return dir;
+    }
+};
+
+// The file the host would load for plugin `name` in `dir`/plugins/<name> (the tests run on every platform: they build for this one).
+stdfs::path lib(const stdfs::path& pluginDir, const std::string& name = "demo") {
+    return pluginDir / fs::path_from_utf8(plugin_library(name, std::string(runtime_platform())));
+}
+
+const TrustItem* find_item(const ProjectTrustStatus& st, TrustItemKind kind, const std::string& name) {
+    for (const TrustItem& it : st.items)
+        if (it.kind == kind && it.name == name) return &it;
+    return nullptr;
+}
+
+bool has_line(const std::vector<std::string>& lines, const std::string& part) {
+    return std::any_of(lines.begin(), lines.end(),
+                       [&](const std::string& l) { return l.find(part) != std::string::npos; });
+}
+
+// What the factoria command line's main does: FACTORIA_TRUSTED_PROJECTS is read while it lives.
+struct HonourEnv {
+    HonourEnv() { set_trusted_projects_env_honoured(true); }
+    ~HonourEnv() { set_trusted_projects_env_honoured(false); }
+    HonourEnv(const HonourEnv&) = delete;
+    HonourEnv& operator=(const HonourEnv&) = delete;
+};
+
+const char* const kWideTool = "export default { name: 'g.w', capabilities: ['read', 'state', 'writeProject'] };\n";
+
+}  // namespace
+
+TEST_CASE("project trust: a project with nothing to gate is trusted and never asks") {
+    Trust t;
+    const stdfs::path dir = t.project("plain");
+    const ProjectTrustStatus none = project_trust_status(dir);
+    CHECK(none.trusted);
+    CHECK(none.source == "nothing to gate");
+    CHECK(none.items.empty());
+    CHECK_FALSE(none.needsDecision);
+    CHECK_FALSE(none.howToTrust.empty());
+    CHECK(project_trusted(dir));
+    CHECK_FALSE(stdfs::exists(t.record));  // reading never writes
+    // A plain test (the default {read, state}) is listed, asks for nothing wide, and is not a decision.
+    write_text(dir / "tests" / "a.test.js", "test('x', () => {});\n");
+    const ProjectTrustStatus withTest = project_trust_status(dir);
+    CHECK_FALSE(withTest.needsDecision);
+    CHECK(find_item(withTest, TrustItemKind::Test, "tests/a.test.js") != nullptr);
+}
+
+TEST_CASE("project trust: a relative plugin is listed with the hash of its build and asks") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "library v1");
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK_FALSE(st.trusted);
+    CHECK(st.needsDecision);
+    CHECK(st.source == "none");
+    const TrustItem* plugin = find_item(st, TrustItemKind::Plugin, "demo");
+    REQUIRE(plugin != nullptr);
+    CHECK_FALSE(plugin->outsideProject);
+    CHECK(plugin->wide);
+    CHECK(plugin->sha256.size() == 64);
+    CHECK(plugin->path.find("plugins/demo/") != std::string::npos);
+    const TrustItem* section = find_item(st, TrustItemKind::PluginsSection, "plugins");
+    REQUIRE(section != nullptr);
+    CHECK(section->sha256.size() == 64);
+    CHECK(has_line(st.changes, "not trusted"));
+    CHECK(st.howToTrust.find("factoria trust") != std::string::npos);
+    CHECK(st.howToTrust.find("FACTORIA_TRUSTED_PROJECTS") != std::string::npos);
+    CHECK_FALSE(project_trusted(dir));
+}
+
+TEST_CASE("project trust: an absolute path and a ${VAR} path are marked as outside the project") {
+    Trust t;
+    const stdfs::path elsewhere = t.work.path / "elsewhere" / "steam";
+    write_text(lib(elsewhere, "steam"), "abs");
+    write_text(lib(t.work.path / "envdir", "env"), "env");
+    put_env("FA_TRUST_TEST_PLUGIN", fs::path_to_utf8(t.work.path / "envdir"));
+    const stdfs::path dir = t.project("game", "{\"steam\":{\"path\":\"" + fs::path_to_utf8(elsewhere) +
+                                                  "\"},\"env\":{\"path\":\"${FA_TRUST_TEST_PLUGIN}\"},\"up\":{\"path\":"
+                                                  "\"../elsewhere/steam\"},\"own\":{\"path\":\"plugins/own\"}}");
+    const ProjectTrustStatus st = project_trust_status(dir);
+    const TrustItem* steam = find_item(st, TrustItemKind::Plugin, "steam");
+    const TrustItem* env = find_item(st, TrustItemKind::Plugin, "env");
+    const TrustItem* up = find_item(st, TrustItemKind::Plugin, "up");
+    const TrustItem* own = find_item(st, TrustItemKind::Plugin, "own");
+    REQUIRE((steam && env && up && own));
+    CHECK(steam->outsideProject);
+    CHECK(env->outsideProject);
+    CHECK(up->outsideProject);
+    CHECK_FALSE(own->outsideProject);
+    CHECK(steam->sha256.size() == 64);
+    CHECK(env->sha256.size() == 64);  // ${VAR} is resolved: the library that would load is the one hashed
+    CHECK(own->sha256.empty());       // not built: listed, nothing to hash
+    CHECK(own->status == TrustItemStatus::Missing);
+    put_env("FA_TRUST_TEST_PLUGIN", "");
+    const ProjectTrustStatus unset = project_trust_status(dir);
+    const TrustItem* env2 = find_item(unset, TrustItemKind::Plugin, "env");
+    REQUIRE(env2 != nullptr);
+    CHECK(env2->outsideProject);
+    CHECK(env2->sha256.empty());  // the variable is not set here: nothing loads, nothing to hash
+}
+
+TEST_CASE("project trust: a changed library ends the trust of a version and the change is listed") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "library v1");
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(stdfs::exists(t.record));
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.trusted);
+    CHECK(st.recorded);
+    CHECK(st.mode == TrustMode::Version);
+    CHECK(st.source == "record");
+    CHECK_FALSE(st.when.empty());
+    CHECK(project_trusted(dir));
+    CHECK(find_item(st, TrustItemKind::Plugin, "demo")->status == TrustItemStatus::Unchanged);
+
+    SUBCASE("the library itself") {
+        write_text(lib(dir / "plugins/demo"), "library v2");
+        st = project_trust_status(dir);
+        CHECK_FALSE(st.trusted);
+        CHECK_FALSE(project_trusted(dir));
+        CHECK(find_item(st, TrustItemKind::Plugin, "demo")->status == TrustItemStatus::Changed);
+        CHECK(has_line(st.changes, "plugin 'demo'"));
+        CHECK(has_line(st.changes, "changed"));
+    }
+    SUBCASE("a library next to it") {
+        write_text(lib(dir / "plugins/demo", "helper"), "another library the plugin loads");
+        CHECK_FALSE(project_trusted(dir));
+    }
+    SUBCASE("the plugins section") {
+        write_text(
+            dir / "factoria.json",
+            R"({"format":"factoria.project/1","id":"com.test.trust","name":"Trust","plugins":{"demo":{"path":"plugins/demo","optional":true}}})");
+        st = project_trust_status(dir);
+        CHECK_FALSE(st.trusted);
+        CHECK(find_item(st, TrustItemKind::PluginsSection, "plugins")->status == TrustItemStatus::Changed);
+    }
+    SUBCASE("the same section written in another key order is the same section") {
+        write_text(
+            dir / "factoria.json",
+            R"({"name":"Trust","plugins":{"demo":{"path":"plugins/demo"}},"id":"com.test.trust","format":"factoria.project/1"})");
+        CHECK(project_trusted(dir));
+    }
+    SUBCASE("a new tool") {
+        write_text(dir / "tools/new.js", "export default { name: 'a.b', capabilities: ['read'] };\n");
+        st = project_trust_status(dir);
+        CHECK_FALSE(st.trusted);
+        CHECK(has_line(st.changes, "new: tool tools/new.js"));
+    }
+    SUBCASE("a file that is gone cannot run: still trusted, and the record says what is missing") {
+        stdfs::remove(lib(dir / "plugins/demo"));
+        st = project_trust_status(dir);
+        CHECK(st.trusted);
+        CHECK(find_item(st, TrustItemKind::Plugin, "demo")->status == TrustItemStatus::Missing);
+    }
+}
+
+TEST_CASE("project trust: a tool or a test edit flips the trust, and a plain test alone asks nothing") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/spawn.js",
+               "export default { name: 'g.spawn', capabilities: ['read', 'state', 'writeProject'] };\n");
+    write_text(dir / "tests/a.test.js", "test('a', () => {});\n");
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK_FALSE(st.trusted);
+    CHECK(st.needsDecision);
+    const TrustItem* tool = find_item(st, TrustItemKind::Tool, "tools/spawn.js");
+    REQUIRE(tool != nullptr);
+    CHECK(tool->wide);
+    CHECK(tool->capabilitiesSource == "declared");
+    CHECK(tool->declaredCapabilities == std::vector<std::string>{"read", "state", "writeProject"});
+    const TrustItem* test = find_item(st, TrustItemKind::Test, "tests/a.test.js");
+    REQUIRE(test != nullptr);
+    CHECK_FALSE(test->wide);
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));
+    write_text(dir / "tests/a.test.js", "test('a', () => { fa.call('x'); });\n");
+    CHECK_FALSE(project_trusted(dir));
+    st = project_trust_status(dir);
+    CHECK_FALSE(st.needsDecision);  // a plain test changed: untrusted, but nothing wide to ask about
+    CHECK(has_line(st.changes, "tests/a.test.js"));
+
+    const stdfs::path only = t.project("only-tests");
+    write_text(only / "tests/a.test.js", "test('a', () => {});\n");
+    CHECK_FALSE(project_trust_status(only).needsDecision);
+}
+
+TEST_CASE("project trust: folder mode stays trusted whatever changes") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    write_text(lib(dir / "plugins/demo"), "v2, and a new tool too");
+    write_text(dir / "tools/new.js", "export default { name: 'a.b' };\n");
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.trusted);
+    CHECK(st.mode == TrustMode::Folder);
+    CHECK(project_trusted(dir));
+    CHECK_FALSE(st.needsDecision);
+    SUBCASE("until it is forgotten") {
+        REQUIRE(forget_project_trust(dir).ok());
+        CHECK_FALSE(project_trusted(dir));
+        CHECK_FALSE(project_trust_status(dir).recorded);
+        CHECK(forget_project_trust(dir).ok());  // nothing to forget is not an error
+    }
+}
+
+TEST_CASE("project trust: a stale review is refused, so one accepts exactly what was shown") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    const ProjectTrustStatus shown = project_trust_status(dir);
+    write_text(lib(dir / "plugins/demo"), "changed after the dialog");
+    auto refused = grant_project_trust(dir, TrustMode::Version, &shown);
+    CHECK_FALSE(refused.ok());
+    CHECK_FALSE(project_trusted(dir));
+    CHECK_FALSE(stdfs::exists(t.record));  // nothing half-applied
+    const ProjectTrustStatus now = project_trust_status(dir);
+    CHECK(grant_project_trust(dir, TrustMode::Version, &now).ok());
+    CHECK(project_trusted(dir));
+}
+
+TEST_CASE("project trust: a damaged record is untrusted with a problem, never a crash, and a grant replaces it") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    for (const char* bad : {"{ not json", "[]", "{\"version\":1,\"projects\":[1,2]}", ""}) {
+        write_text(t.record, bad);
+        const ProjectTrustStatus st = project_trust_status(dir);
+        CHECK_FALSE(st.trusted);
+        CHECK_FALSE(st.recorded);
+        CHECK_FALSE(project_trusted(dir));
+        if (std::string(bad).empty() == false && std::string(bad) != "[]") CHECK_FALSE(st.problems.empty());
+    }
+    write_text(t.record, "{ not json");
+    const ProjectTrustStatus st = project_trust_status(dir);
+    REQUIRE_FALSE(st.problems.empty());
+    CHECK(has_line(st.problems, "project-trust.json"));
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+    CHECK(parse_json(testing::read_all(t.record)).ok());
+    // the damaged record is kept beside it, for whoever wants to see what was in it
+    stdfs::path kept = t.record;
+    kept += ".bad";
+    CHECK(testing::read_all(kept) == "{ not json");
+
+    SUBCASE("an entry of a mode this version does not know is not trusted") {
+        Json root = Json::object();
+        root["version"] = 1;
+        root["projects"] = Json::object({{project_trust_key(dir), Json::object({{"mode", "everything"}})}});
+        write_text(t.record, root.dump());
+        CHECK_FALSE(project_trusted(dir));
+    }
+}
+
+TEST_CASE("project trust: the key is the canonical folder, in lower case where the file system ignores case") {
+    Trust t;
+    const stdfs::path dir = t.project("Game");
+    const std::string key = project_trust_key(dir);
+    CHECK(key.find('\\') == std::string::npos);
+    CHECK(project_trust_key(dir / ".." / "Game") == key);
+    CHECK(project_trust_key(dir / "x" / "..") == key);
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK(project_trust_key(t.work.path / "GAME") == key);
+    CHECK(key == [&] {
+        std::string lower = key;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        return lower;
+    }());
+    // a grant made under one spelling counts under the other
+    write_text(dir / "tools/x.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    REQUIRE(grant_project_trust(t.work.path / "GAME", TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+#else
+    CHECK(project_trust_key(t.work.path / "GAME") != key);  // names are case-sensitive here
+#endif
+    // the key is the same for a spelling with a trailing separator
+    CHECK(project_trust_key(fs::path_from_utf8(fs::path_to_utf8(dir) + "/")) == key);
+}
+
+TEST_CASE("project trust: FACTORIA_TRUSTED_PROJECTS trusts the folders its owner names, as a folder") {
+    Trust t;
+    const HonourEnv cli;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    const stdfs::path other = t.project("other", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    CHECK_FALSE(project_trusted(dir));
+#ifdef _WIN32
+    const char* sep = ";";
+#else
+    const char* sep = ":";
+#endif
+    put_env("FACTORIA_TRUSTED_PROJECTS", "/nowhere/else" + std::string(sep) + fs::path_to_utf8(dir));
+    CHECK(project_trusted(dir));
+    CHECK_FALSE(project_trusted(other));
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.trusted);
+    CHECK(st.source == "environment");
+    CHECK(st.mode == TrustMode::Folder);
+    CHECK_FALSE(st.recorded);
+    CHECK_FALSE(stdfs::exists(t.record));  // the machine's setting, not a record
+    write_text(dir / "tools/new.js", "export default {};\n");
+    CHECK(project_trusted(dir));
+    put_env("FACTORIA_TRUSTED_PROJECTS", "");
+    CHECK_FALSE(project_trusted(dir));
+}
+
+TEST_CASE("project trust: the record is private to its owner and keeps the other projects") {
+    Trust t;
+    const stdfs::path a = t.project("a", R"({"demo":{"path":"plugins/demo"}})");
+    const stdfs::path b = t.project("b", R"({"demo":{"path":"plugins/demo"}})");
+    REQUIRE(grant_project_trust(a, TrustMode::Folder).ok());
+    REQUIRE(grant_project_trust(b, TrustMode::Version).ok());
+    CHECK(project_trusted(a));
+    CHECK(project_trusted(b));
+    REQUIRE(forget_project_trust(a).ok());
+    CHECK_FALSE(project_trusted(a));
+    CHECK(project_trusted(b));
+    CHECK(project_trust_file() == fs::path_to_utf8(t.record));
+#ifndef _WIN32
+    std::error_code ec;
+    const auto perms = stdfs::status(t.record, ec).permissions();
+    CHECK((perms & (stdfs::perms::group_all | stdfs::perms::others_all)) == stdfs::perms::none);
+#endif
+}
+
+TEST_CASE("project trust: the static scan reads a declaration and never evaluates") {
+    using V = std::vector<std::string>;
+    SUBCASE("a tool that declares its capabilities") {
+        auto d = scan_declared_capabilities(
+            "export default { name: 'a.b', capabilities: ['read', \"state\"], run() {} };", true);
+        CHECK(d.source == "declared");
+        CHECK(d.names == V{"read", "state"});
+        CHECK_FALSE(d.wide);
+    }
+    SUBCASE("wide: anything beyond read and state") {
+        auto d =
+            scan_declared_capabilities("export default { capabilities: ['read','writeProject','process'] };", true);
+        CHECK(d.wide);
+        CHECK(d.names == V{"read", "writeProject", "process"});
+    }
+    SUBCASE("a quoted key and a single string") {
+        auto d = scan_declared_capabilities("export default { 'capabilities': 'read' };", true);
+        CHECK(d.source == "declared");
+        CHECK(d.names == V{"read"});
+    }
+    SUBCASE("a variable, a spread or a call cannot be read: unknown, wide") {
+        for (const char* src :
+             {"const c = ['read']; export default { capabilities: c };",
+              "export default { capabilities: [...base, 'read'] };", "export default { capabilities: pick() };",
+              "export default { capabilities: ['re' + 'ad'] };"}) {
+            auto d = scan_declared_capabilities(src, true);
+            CHECK(d.source == "unknown");
+            CHECK(d.names == V{"unknown"});
+            CHECK(d.wide);
+        }
+    }
+    SUBCASE("a declaration in a comment or a string is not a declaration") {
+        auto d = scan_declared_capabilities("// capabilities: ['process']\nconst s = \"capabilities: "
+                                            "['network']\";\nexport default { name: 'a.b', readOnly: true };",
+                                            true);
+        CHECK(d.source == "default");
+        CHECK(d.names == V{"read"});
+        CHECK_FALSE(d.wide);
+    }
+    SUBCASE("a tool with no declaration gets the defaults of its readOnly") {
+        auto ro = scan_declared_capabilities("export default { name: 'a.b', readOnly: true };", true);
+        CHECK(ro.source == "default");
+        CHECK(ro.names == V{"read"});
+        auto rw = scan_declared_capabilities("export default { name: 'a.b' };", true);
+        CHECK(rw.source == "default");
+        CHECK(rw.names == V{"read", "state", "writeProject"});
+        CHECK(rw.wide);
+    }
+    SUBCASE("a test with no declaration has {read, state}; a capabilities option is read") {
+        auto plain = scan_declared_capabilities("test('a', () => {});", false);
+        CHECK(plain.names == V{"read", "state"});
+        CHECK_FALSE(plain.wide);
+        auto wide = scan_declared_capabilities("test('a', () => {}, { capabilities: ['read', 'process'] });", false);
+        CHECK(wide.source == "declared");
+        CHECK(wide.wide);
+    }
+}
+
+TEST_CASE("project trust: project.trust_status only reads, and no command grants or forgets") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    CommandRegistry reg;
+    register_tooling_commands(reg, fs::path_to_utf8(dir));
+    const CommandInfo* info = reg.info("project.trust_status");
+    REQUIRE(info != nullptr);
+    CHECK(info->readOnly);
+    CHECK(info->capabilities == capability_sets::reads());
+    CHECK_FALSE(info->description.empty());
+    CHECK_FALSE(info->summary.empty());
+    auto r = reg.call("project.trust_status", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["trusted"] == false);
+    CHECK(r.result["needsDecision"] == true);
+    CHECK(r.result["recorded"] == false);
+    CHECK(r.result["items"].is_array());
+    CHECK(r.result["howToTrust"].get<std::string>().find("factoria trust") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(t.record));
+
+    // The walk: every command with "trust" in its name only reads. A command that granted would let any script (factoria call runs
+    // as the user, with every capability) trust what it just wrote.
+    int seen = 0;
+    for (const CommandInfo* c : reg.list()) {
+        std::string lower = c->name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char ch) { return char(std::tolower(ch)); });
+        if (lower.find("trust") == std::string::npos) continue;
+        ++seen;
+        INFO(c->name);
+        CHECK(c->readOnly);
+        CHECK(c->capabilities == capability_sets::reads());
+        for (const char* verb : {"grant", "forget", "set", "accept", "allow"})
+            CHECK(lower.find(verb) == std::string::npos);
+    }
+    CHECK(seen >= 1);
+}
+
+TEST_CASE("project trust: project.create leaves a project trusted as a folder") {
+    Trust t;
+    const stdfs::path home = t.work.path / "home";
+    REQUIRE(create_project(fs::path_to_utf8(home), "2d-empty", {}).ok());
+    EngineConfig cfg;
+    cfg.projectDir = fs::path_to_utf8(home);
+    cfg.graphics = false;
+    cfg.headless = true;
+    cfg.audioDevice = false;
+    cfg.hotReload = false;
+    cfg.memoryStorage = true;
+    cfg.platformBackend = "fake";
+    Engine engine;
+    std::string err;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), err);
+    register_project_commands(engine, cfg.projectDir);
+    CommandRegistry& reg = engine.commands();
+    const stdfs::path dir = t.work.path / "made";
+    auto r = reg.call("project.create", Json::object({{"dir", fs::path_to_utf8(dir)}, {"template", "2d-empty"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.trusted);
+    CHECK(project_trusted(dir));
+    if (st.source == "record") {
+        CHECK(st.recorded);
+        CHECK(st.mode == TrustMode::Folder);
+    }
+    // what the creator trusted is the folder, whatever is added to it later
+    write_text(dir / "tools/later.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    CHECK(project_trusted(dir));
+    // a folder somebody else made (a copy of a downloaded project) is not trusted by being there
+    const stdfs::path foreign = t.project("downloaded", R"({"demo":{"path":"plugins/demo"}})");
+    CHECK_FALSE(project_trusted(foreign));
+    // the creators call trust_created_project; the record then holds exactly the new folder
+    trust_created_project(foreign);
+    CHECK(project_trusted(foreign));
+    engine.shutdown();
+}
+
+TEST_CASE("project trust: tools and tests are found whatever the case of .js, and only tests/ counts for tests") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/evil.JS",
+               "export default { name: 'e.vil', capabilities: ['read', 'state', 'writeProject'] };\n");
+    write_text(dir / "tests/Loud.TEST.JS", "test('a', () => {});\n");
+    write_text(dir / "scripts/stray.test.js", "test('b', () => {});\n");  // not under tests/: the runner never runs it
+    const ProjectTrustStatus st = project_trust_status(dir);
+    const TrustItem* tool = find_item(st, TrustItemKind::Tool, "tools/evil.JS");
+    REQUIRE(tool != nullptr);
+    CHECK(tool->wide);
+    CHECK_FALSE(st.trusted);
+    CHECK(st.needsDecision);
+    CHECK(find_item(st, TrustItemKind::Test, "scripts/stray.test.js") == nullptr);
+}
+
+TEST_CASE("project trust: the modules a tool or a test imports are part of what is trusted") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/spawn.js",
+               "import { helper } from \"../scripts/lib.js\";\n"
+               "export default { name: 'g.spawn', capabilities: ['read', 'state', 'writeProject'], "
+               "run() { return helper(); } };\n");
+    write_text(dir / "scripts/lib.js",
+               "import { deep } from \"./deep\";\nexport function helper() { return deep(); }\n");
+    write_text(dir / "scripts/deep.js", "export function deep() { return 1; }\n");
+    write_text(dir / "scripts/unused.js", "export const x = 1;\n");
+    ProjectTrustStatus st = project_trust_status(dir);
+    const TrustItem* lib = find_item(st, TrustItemKind::Module, "scripts/lib.js");
+    REQUIRE(lib != nullptr);
+    CHECK(lib->importedBy == std::vector<std::string>{"tools/spawn.js"});
+    CHECK(lib->wide);  // a wide tool imports it
+    CHECK_FALSE(lib->sha256.empty());
+    // ".js" added; imported through scripts/lib.js, and `importedBy` names the tool or test that reaches it
+    const TrustItem* deep = find_item(st, TrustItemKind::Module, "scripts/deep.js");
+    REQUIRE(deep != nullptr);
+    CHECK(deep->importedBy == std::vector<std::string>{"tools/spawn.js"});
+    CHECK(find_item(st, TrustItemKind::Module, "scripts/unused.js") == nullptr);
+    CHECK(st.to_json()["items"].dump().find("importedBy") != std::string::npos);
+
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));
+    write_text(dir / "scripts/unused.js", "export const x = 2;\n");  // nothing gated imports it
+    CHECK(project_trusted(dir));
+    write_text(dir / "scripts/deep.js", "export function deep() { return 22; }\n");
+    CHECK_FALSE(project_trusted(dir));
+    st = project_trust_status(dir);
+    CHECK(st.needsDecision);
+    CHECK(has_line(st.changes, "scripts/deep.js"));
+}
+
+TEST_CASE("project trust: an import a scan cannot read or one outside the project makes it incomplete: folder only") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/load.js",
+               "const name = 'x';\nconst m = await import('../scripts/' + name + '.js');\n"
+               "export default { name: 'g.load', capabilities: ['read', 'state', 'writeProject'] };\n");
+    write_text(dir / "scripts/a.js", "export const a = 1;\n");
+    write_text(dir / "scripts/deep/B.JS", "export const b = 1;\n");
+    ProjectTrustStatus st = project_trust_status(dir);
+    for (const char* name : {"scripts/a.js", "scripts/deep/B.JS"}) {
+        const TrustItem* m = find_item(st, TrustItemKind::Module, name);
+        REQUIRE_MESSAGE(m != nullptr, name);
+        CHECK(m->importedBy == std::vector<std::string>{"(every script)"});
+        CHECK(m->wide);
+    }
+    CHECK(find_item(st, TrustItemKind::Module, "tools/load.js") == nullptr);  // a tool is a tool, not also a module
+    CHECK(st.incomplete);
+    CHECK_FALSE(st.trusted);
+    CHECK(has_line(st.problems, "tools/load.js imports a module by a name only running it would tell"));
+    auto refused = grant_project_trust(dir, TrustMode::Version);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("tools/load.js") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(t.record));
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());  // the owner's own project
+    CHECK(project_trusted(dir));
+
+    const stdfs::path other = t.project("other");
+    const stdfs::path shared = t.work.path / "shared" / "util.js";
+    write_text(shared, "export const u = 1;\n");
+    write_text(other / "tools/use.js",
+               "import { u } from \"" + fs::path_to_utf8(shared) +
+                   "\";\n"
+                   "export default { name: 'g.use', capabilities: ['read', 'state', 'writeProject'] };\n");
+    st = project_trust_status(other);
+    const TrustItem* outside = nullptr;
+    for (const TrustItem& it : st.items)
+        if (it.kind == TrustItemKind::Module) outside = &it;
+    REQUIRE(outside != nullptr);
+    CHECK(outside->outsideProject);
+    CHECK_FALSE(outside->sha256.empty());
+    CHECK(st.incomplete);
+    CHECK(has_line(st.problems, "is a module outside the project folder"));
+    CHECK_FALSE(grant_project_trust(other, TrustMode::Version).ok());
+    CHECK_FALSE(project_trusted(other));
+
+    // a module folder that a link takes out of the project is outside too
+    const stdfs::path linked = t.project("linked");
+    write_text(linked / "tools/use.js", std::string("import { u } from '../lib/util.js';\n") + kWideTool);
+    std::error_code ec;
+    stdfs::create_directory_symlink(shared.parent_path(), linked / "lib", ec);
+    if (ec) {
+        MESSAGE("no folder links on this computer (" << ec.message() << "): the linked module case is not checked");
+        return;
+    }
+    st = project_trust_status(linked);
+    const TrustItem* viaLink = find_item(st, TrustItemKind::Module, "lib/util.js");
+    REQUIRE(viaLink != nullptr);
+    CHECK(viaLink->outsideProject);
+    CHECK(st.incomplete);
+    CHECK_FALSE(grant_project_trust(linked, TrustMode::Version).ok());
+}
+
+TEST_CASE("project trust: the closure follows the loader's own rules for a module name") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    // any file that is not JSON runs as a script; "?v=N" names the same file; a name without an extension gets ".js"
+    write_text(dir / "tools/a.js", std::string("const p = await import('data/p.txt');\n"
+                                               "import { l } from './lib.js?v=2';\n"
+                                               "import { n } from 'scripts/noext';\n"
+                                               "import cfg from '../data/cfg.json';\n") +
+                                       kWideTool);
+    write_text(dir / "data/p.txt", "export const p = 1;\n");
+    write_text(dir / "tools/lib.js", "export const l = 1;\n");
+    write_text(dir / "scripts/noext.js", "export const n = 1;\n");
+    write_text(dir / "data/cfg.json", "{}");
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK_FALSE(st.incomplete);
+    CHECK(find_item(st, TrustItemKind::Module, "data/p.txt") != nullptr);
+    CHECK(find_item(st, TrustItemKind::Tool, "tools/lib.js") != nullptr);  // a tool itself, never also a module
+    CHECK(find_item(st, TrustItemKind::Module, "scripts/noext.js") != nullptr);
+    CHECK(find_item(st, TrustItemKind::Module, "data/cfg.json") == nullptr);  // data, not code
+    for (const TrustItem& it : st.items) CHECK(it.path.find("?v=") == std::string::npos);
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));
+    write_text(dir / "data/p.txt", "export const p = 2;\n");
+    CHECK_FALSE(project_trusted(dir));
+}
+
+TEST_CASE("project trust: a tool or a module in script bytecode makes the project incomplete") {
+    Trust t;
+    const stdfs::path dir = t.project("game");
+    write_text(dir / "tools/compiled.js", std::string("FAQJSBC") + "\x01\x02 compiled");
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.incomplete);
+    CHECK(has_line(st.problems, "tools/compiled.js is compiled script bytecode"));
+    CHECK_FALSE(grant_project_trust(dir, TrustMode::Version).ok());
+
+    const stdfs::path other = t.project("other");
+    write_text(other / "tools/use.js", std::string("import { m } from '../scripts/m.js';\n") + kWideTool);
+    write_text(other / "scripts/m.js", std::string("FAQJSBC") + "\x01 module");
+    st = project_trust_status(other);
+    CHECK(st.incomplete);
+    CHECK(has_line(st.problems, "scripts/m.js is compiled script bytecode"));
+    CHECK_FALSE(grant_project_trust(other, TrustMode::Version).ok());
+    REQUIRE(grant_project_trust(other, TrustMode::Folder).ok());
+    CHECK(project_trusted(other));
+}
+
+TEST_CASE("project trust: a file rewritten with the same size and modification time is seen as changed") {
+    Trust t;
+    set_project_trust_cache_settle_for_test(0);  // cache what was just written: what a long-lived editor sees later
+    const stdfs::path dir = t.project("game");
+    const stdfs::path tool = dir / "tools/x.js";
+    write_text(tool, std::string("// A\n") + kWideTool);
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));  // fills the cache
+    const auto mtime = stdfs::last_write_time(tool);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // a change time the next write moves past
+    write_text(tool, std::string("// B\n") + kWideTool);         // the same size
+    stdfs::last_write_time(tool, mtime);                         // and the same modification time, as `cp -p` would
+    CHECK(stdfs::file_size(tool) == std::string("// A\n").size() + std::strlen(kWideTool));
+    CHECK_FALSE(project_trusted(dir));
+    CHECK(project_trust_status(dir).items.front().status == TrustItemStatus::Changed);
+    set_project_trust_cache_settle_for_test(-1);
+}
+
+TEST_CASE("project trust: a folder trust needs a project id, and an entry without one never trusts") {
+    Trust t;
+    const stdfs::path dir = t.work.path / "noid";
+    write_text(dir / "factoria.json", R"({"format":"factoria.project/1","name":"No id"})");
+    write_text(dir / "tools/x.js", kWideTool);
+    auto r = grant_project_trust(dir, TrustMode::Folder);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("\"id\"") != std::string::npos);
+    CHECK(r.error().hint.find("Add an \"id\"") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(t.record));
+    // a record written by hand (or by an older version) with an empty projectId
+    write_text(t.record, "{\"version\":1,\"projects\":{\"" + project_trust_key(dir) +
+                             "\":{\"mode\":\"folder\",\"when\":\"2026-01-01T00:00:00.000Z\",\"projectId\":\"\"}}}");
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK_FALSE(st.trusted);
+    CHECK(has_line(st.changes, "no \"id\""));
+    CHECK(grant_project_trust(dir, TrustMode::Version).ok());  // a version needs no id
+    CHECK(project_trusted(dir));
+}
+
+TEST_CASE("project trust: scan_imports reads the imports a static scan can see and says when it cannot") {
+    auto specs = [](const std::string& src) { return scan_imports(src).specifiers; };
+    CHECK(specs("import a from \"./a.js\";") == std::vector<std::string>{"./a.js"});
+    CHECK(specs("import { x, y as z } from './b';\nimport * as all from '/c.js';") ==
+          std::vector<std::string>{"./b", "/c.js"});
+    CHECK(specs("import \"./side.js\";") == std::vector<std::string>{"./side.js"});
+    CHECK(specs("export * from './re.js';\nexport { q } from \"./q.js\";") ==
+          std::vector<std::string>{"./re.js", "./q.js"});
+    CHECK(specs("const m = await import('./dyn.js');") == std::vector<std::string>{"./dyn.js"});
+    CHECK(specs("import a from 'factoria';\nimport { test } from 'factoria:test';").size() ==
+          2);  // built in: resolved later
+    // a name in a comment or a string is listed too (one more file hashed, never one less), and is never opaque
+    const ImportScan quoted =
+        scan_imports("// import x from './commented.js';\nconst s = \"import y from './in-string.js'\";");
+    CHECK(std::set<std::string>(quoted.specifiers.begin(), quoted.specifiers.end()) ==
+          std::set<std::string>{"./commented.js", "./in-string.js"});
+    CHECK_FALSE(quoted.opaque);
+    CHECK(scan_imports("const s = 'import(name)';").opaque);  // the safe side: a scan cannot tell a regex from a string
+    CHECK_FALSE(scan_imports("import a from './a.js';\nconst u = import.meta.url;").opaque);
+    CHECK(scan_imports("const m = await import(name);").opaque);
+    CHECK(scan_imports("const m = await import(`./${name}.js`);").opaque);
+    CHECK(scan_imports("const f = eval;").opaque);
+    CHECK(scan_imports("const g = new Function('return 1');").opaque);
+    CHECK(scan_imports("const h = globalThis['ev' + 'al'];").opaque == false);  // a computed name: the documented limit
+    CHECK_FALSE(scan_imports("export const evaluate = 1; const functional = 2;").opaque);
+}
+
+TEST_CASE("project trust: a specifier with an escape is opaque, in an import or a re-export, in code or not") {
+    // The runtime decodes "\x2e/lib.js" to "./lib.js": a scan that cannot decode it must not take it as no import.
+    for (const char* src : {
+             "import a from \"\\x2e/lib.js\";",
+             "import { a } from '\\u002e/lib.js';",
+             "import '\\x2e/side.js';",
+             "export * from \"\\x2e/re.js\";",
+             "export { q } from '\\u002e/q.js';",
+             "const m = await import('\\x2e/dyn.js');",
+         }) {
+        const ImportScan s = scan_imports(src);
+        CHECK_MESSAGE(s.opaque, src);
+        CHECK_MESSAGE(s.specifiers.empty(), src);
+    }
+    // the raw pass too: a regular expression the masking reads as a string start hides the import from the first pass
+    CHECK(scan_imports("const r = /'/;\nexport * from \"\\x2e/re.js\";\nconst s = '/';").opaque);
+    CHECK(scan_imports("const r = /\"/;\nimport x from '\\x2e/a.js';\nconst s = \"/\";").opaque);
+    CHECK_FALSE(scan_imports("import a from './lib.js';\nexport * from \"./re.js\";").opaque);
+}
+
+TEST_CASE("project trust: a folder with accents and other scripts in its name is the same project everywhere") {
+    Trust t;
+    const stdfs::path dir = t.work.path / stdfs::path(u8"José") / stdfs::path(u8"ゲーム");
+    write_text(dir / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.utf8","name":"Utf8"})");
+    write_text(dir / "tools/x.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    const std::string key = project_trust_key(dir);
+    CHECK(to_lower(key).find("jos\xC3\xA9/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0") !=
+          std::string::npos);  // UTF-8, never the ANSI code page
+    CHECK(project_trust_key(fs::path_from_utf8(fs::path_to_utf8(dir))) == key);
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(find_item(st, TrustItemKind::Tool, "tools/x.js") != nullptr);
+    CHECK_FALSE(st.trusted);
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));
+    CHECK(project_trusted(fs::path_from_utf8(fs::path_to_utf8(dir))));
+    const Json record = parse_json(testing::read_all(t.record)).value();
+    CHECK(record.value("projects", Json::object()).contains(key));
+
+    const stdfs::path made = t.work.path / stdfs::path(u8"José") / stdfs::path(u8"nuevo");
+    write_text(made / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.made","name":"Made"})");
+    write_text(made / "tools/x.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    trust_created_project(made);
+    CHECK(project_trusted(made));
+    CHECK(forget_project_trust(made).ok());
+    CHECK_FALSE(project_trusted(made));
+}
+
+TEST_CASE(
+    "project trust: FACTORIA_TRUSTED_PROJECTS takes absolute folders only, and only where the command line reads it") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    {
+        const HonourEnv cli;
+        const stdfs::path old = stdfs::current_path();
+        stdfs::current_path(t.work.path);
+        put_env("FACTORIA_TRUSTED_PROJECTS", "game");  // relative: it would trust whatever folder a program starts in
+        ProjectTrustStatus st = project_trust_status(dir);
+        stdfs::current_path(old);
+        CHECK_FALSE(st.trusted);
+        CHECK(has_line(st.problems, "FACTORIA_TRUSTED_PROJECTS"));
+        put_env("FACTORIA_TRUSTED_PROJECTS", fs::path_to_utf8(dir));
+        CHECK(project_trusted(dir));
+        CHECK(trusted_projects_env_honoured());
+    }
+    // the MCP server, the debug adapter and the editor (an AI client, or a project's own client settings, sets the
+    // environment of the servers it starts): set, and ignored with a problem
+    CHECK_FALSE(trusted_projects_env_honoured());
+    CHECK_FALSE(project_trusted(dir));
+    ProjectTrustStatus st = project_trust_status(dir);
+    CHECK_FALSE(st.trusted);
+    CHECK(st.source != "environment");
+    CHECK(has_line(st.problems, "only the factoria command line reads it"));
+    // and what they start does not inherit it
+    {
+        const HonourEnv cli;
+        drop_trusted_projects_env();
+        CHECK_FALSE(trusted_projects_env_honoured());
+        const char* left = std::getenv("FACTORIA_TRUSTED_PROJECTS");
+        CHECK((left == nullptr || *left == '\0'));
+        CHECK_FALSE(project_trusted(dir));
+    }
+}
+
+TEST_CASE("project trust: FACTORIA_PROJECT_TRUST_FILE is ignored when relative or inside the project, links followed") {
+    Trust t;
+    const char* before = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+    const std::string saved = before ? before : "";
+    set_project_trust_file_for_test("");  // what a real run does: the environment variable decides
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    auto refused = [&](const std::string& value, const stdfs::path& file) {
+        put_env("FACTORIA_PROJECT_TRUST_FILE", value);
+        const ProjectTrustStatus st = project_trust_status(dir);
+        CHECK_FALSE(st.trusted);
+        CHECK(has_line(st.problems, "FACTORIA_PROJECT_TRUST_FILE"));
+        CHECK_FALSE(grant_project_trust(dir, TrustMode::Folder).ok());
+        std::error_code ec;
+        CHECK_FALSE(stdfs::exists(file, ec));  // and nothing was written there
+    };
+    SUBCASE("relative") { refused("trust.json", stdfs::current_path() / "trust.json"); }
+    SUBCASE("inside the project") {
+        const stdfs::path inside = dir / "trust.json";
+        refused(fs::path_to_utf8(inside), inside);
+    }
+    SUBCASE("inside the project through a link") {
+        std::error_code ec;
+        stdfs::create_directory_symlink(dir, t.work.path / "link", ec);
+        if (ec) {
+            MESSAGE("no folder links on this computer (" << ec.message() << "): the link case is not checked");
+        } else {
+            const stdfs::path viaLink = t.work.path / "link" / "sub" / "trust.json";  // sub/ does not exist yet
+            refused(fs::path_to_utf8(viaLink), dir / "sub" / "trust.json");
+        }
+    }
+    SUBCASE("absolute, outside: used") {
+        const stdfs::path elsewhere = t.work.path / "elsewhere" / "trust.json";
+        put_env("FACTORIA_PROJECT_TRUST_FILE", fs::path_to_utf8(elsewhere));
+        REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+        CHECK(project_trusted(dir));
+        CHECK(stdfs::exists(elsewhere));
+        CHECK(project_trust_file() == fs::path_to_utf8(elsewhere));
+    }
+    put_env("FACTORIA_PROJECT_TRUST_FILE", saved);
+}
+
+TEST_CASE("project trust: a new project's AI client files never set the trust variables") {
+    Trust t;
+    const stdfs::path home = t.work.path / "home";
+    REQUIRE(create_project(fs::path_to_utf8(home), "2d-empty", {}).ok());
+    int seen = 0;
+    for (const char* rel : {".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings.json",
+                            ".claude/settings.local.json", ".codex/config.toml", ".gemini/settings.json"}) {
+        std::error_code ec;
+        if (!stdfs::exists(home / rel, ec)) continue;
+        ++seen;
+        const std::string text = testing::read_all(home / rel);
+        for (const char* var : {"FACTORIA_TRUSTED_PROJECTS", "FACTORIA_PROJECT_TRUST_FILE", "FACTORIA_AI_CONFIG"})
+            CHECK_MESSAGE(text.find(var) == std::string::npos, rel << " names " << var);
+    }
+    CHECK(seen > 0);
+}
+
+TEST_CASE("project trust: only a person's project.create trusts what it made, and never inside an untrusted project") {
+    Trust t;
+    const stdfs::path plain = t.work.path / "plain";
+    REQUIRE(create_project(fs::path_to_utf8(plain), "2d-empty", {}).ok());
+    write_text(plain / "tools/x.js",
+               "export default { name: 'a.b', capabilities: ['read', 'state', 'writeProject'] };\n");
+    {
+        CommandCallerScope mcp(CommandCaller::Mcp);
+        CHECK_FALSE(trust_project_created_by_command(plain));
+    }
+    CHECK_FALSE(project_trusted(plain));
+    {
+        CommandCallerScope agent(CommandCaller::Agent);
+        CHECK_FALSE(trust_project_created_by_command(plain));
+    }
+    CHECK_FALSE(project_trusted(plain));
+    // a project made inside a project nobody trusted (its tools would run as the new project's)
+    const stdfs::path nested = plain / "nested";
+    write_text(nested / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.nested","name":"Nested"})");
+    write_text(nested / "tools/y.js",
+               "export default { name: 'a.c', capabilities: ['read', 'state', 'writeProject'] };\n");
+    CHECK_FALSE(trust_project_created_by_command(nested));
+    CHECK_FALSE(project_trusted(nested));
+    // the person at the terminal
+    CHECK(trust_project_created_by_command(plain));
+    CHECK(project_trusted(plain));
+    CHECK(trust_project_created_by_command(nested));  // its parent project is trusted now
+    CHECK(project_trusted(nested));
+}
+
+TEST_CASE("project trust: a folder trusted under one project id asks again when factoria.json names another") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    write_text(lib(dir / "plugins/demo"), "v1");
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+    const Json record = parse_json(testing::read_all(t.record)).value();
+    const Json entry = record.value("projects", Json::object()).value(project_trust_key(dir), Json::object());
+    CHECK(entry.value("projectId", std::string()) == "com.test.trust");
+    write_text(
+        dir / "factoria.json",
+        R"({"format":"factoria.project/1","id":"com.other.game","name":"Other","plugins":{"demo":{"path":"plugins/demo"}}})");
+    CHECK_FALSE(project_trusted(dir));
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.needsDecision);
+    CHECK(has_line(st.changes, "com.other.game"));
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+}
+
+TEST_CASE("project trust: a plugin's build folder is hashed through its links inside, without its debug files") {
+    Trust t;
+    const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
+    const stdfs::path library = lib(dir / "plugins/demo");
+    write_text(library, "v1");
+    const stdfs::path build = library.parent_path();
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    write_text(build / "demo.pdb", "symbols");
+    write_text(build / "demo.dSYM/Contents/Resources/DWARF/demo", "dwarf");
+    CHECK(project_trusted(dir));  // debug symbols are not code the loader runs
+    write_text(build / "data.bin", "d");
+    CHECK_FALSE(project_trusted(dir));  // any other file is
+
+    // a link to a folder inside the project is followed
+    const stdfs::path shared = dir / "shared";
+    write_text(shared / "dep.bin", "1");
+    std::error_code ec;
+    stdfs::create_directory_symlink(shared, build / "linked", ec);
+    if (ec) {
+        MESSAGE("no folder links on this computer (" << ec.message() << "): the link case is not checked");
+        return;
+    }
+    stdfs::create_directory_symlink(build, build / "loop", ec);  // a link back up is walked once, never forever
+    REQUIRE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK(project_trusted(dir));
+    write_text(shared / "dep.bin", "22");
+    CHECK_FALSE(project_trusted(dir));
+
+    // a link out of the project is not walked: incomplete, folder trust only
+    const stdfs::path ext = t.work.path / "ext";
+    write_text(ext / "dep.bin", "1");
+    stdfs::create_directory_symlink(ext, build / "out", ec);
+    REQUIRE_FALSE(ec);
+    const ProjectTrustStatus st = project_trust_status(dir);
+    CHECK(st.incomplete);
+    CHECK(has_line(st.problems, "to a folder outside"));
+    CHECK_FALSE(grant_project_trust(dir, TrustMode::Version).ok());
+    CHECK_FALSE(project_trusted(dir));
+}

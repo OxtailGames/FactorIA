@@ -249,6 +249,7 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 }
 
 Editor::~Editor() {
+    trust_check_join();  // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
     if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;
@@ -330,6 +331,9 @@ int Editor::run() {
 }
 
 void Editor::on_init() {
+    // The editor never reads FACTORIA_TRUSTED_PROJECTS, and what it starts (agents, `factoria mcp`, a game run) does not
+    // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
+    drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
     set_dock_name("FactorIA");  // macOS: not "factoria", the executable's name
     std::string dir = options_.projectDir;
@@ -367,6 +371,19 @@ void Editor::on_init() {
         std::error_code ec;
         stdfs::create_directories(base, ec);
         atOutDir_ = base.string();
+        // The trust record (fa/tooling/project_trust.h): the sections that make a project (New project, an example) trust it as the
+        // user's own, and the trust section grants: never into the user's real project-trust.json. The processes it starts (a
+        // game run, `factoria`) read the same file through FACTORIA_PROJECT_TRUST_FILE.
+        {
+            const stdfs::path trustFile = base / "project-trust.json";
+            stdfs::remove(trustFile, ec);
+            set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
+#ifdef _WIN32
+            _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
+#else
+            setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
+#endif
+        }
         // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
         {
             const std::string machineConfig = (base / "export_config.json").string();
@@ -510,14 +527,17 @@ void Editor::on_init() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         stdfs::path proj = stdfs::temp_directory_path() / ("fa_editor_autotest_project_" + std::to_string(stamp));
         fs::remove_tree(proj, ec);
-        auto r = atWelcome_ ? Result<ScaffoldResult>(Error{"welcome mode"})
-                            : create_project(proj.string(), "2d-platformer", ScaffoldOptions{"Autotest Platformer"});
+        auto r = atWelcome_
+                     ? Result<ScaffoldResult>(Error{"welcome mode"})
+                     : create_project(fs::path_to_utf8(proj), "2d-platformer", ScaffoldOptions{"Autotest Platformer"});
         if (atWelcome_) {
         } else if (!r) {
             atFailures_.push_back("create_project: " + r.error().to_string());
         } else {
             dir = r->dir;
             atTempProject_ = dir;
+            trust_created_project(
+                proj);  // the fixture is the user's own project (its platformer test asks for writeProject)
         }
     } else {
         std::string h = home_dir();
@@ -613,6 +633,7 @@ bool Editor::open_project(const std::string& dir) {
 
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
+    trust_check_join();  // a trust check of the project that closes ends first, and its answer is dropped
     ai_stop("project_closed");
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
@@ -779,8 +800,11 @@ bool Editor::boot(const std::string& dirIn) {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, projectName_));
         FA_INFO("editor", "opened project '{}' ({})", projectName_, projectDir_);
         if (!aiDetected_.load() && !aiDetecting_.load()) ai_refresh_providers();
+        trust_check_after_boot();
     } else {
         set_window_title(editor_window_title(FA_ENGINE_VERSION, ""));  // the Open or create a project dialog
+        trust_ = ProjectTrustStatus{};
+        trustShown_ = trustAsked_ = false;
     }
     return engine_ != nullptr;
 }
@@ -2035,6 +2059,7 @@ void Editor::build_ui() {
     feedback_share_tick();
     draw_share_settings_window();
     draw_update_popup();
+    draw_trust_window();
     draw_share_consent();
     draw_send_window();
     draw_disk_update_notice();

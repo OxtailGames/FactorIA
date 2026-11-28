@@ -13,6 +13,7 @@
 #include "fa/core/command.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_trust.h"
 
 namespace fa::cli {
 
@@ -59,6 +60,7 @@ std::vector<Command> build_commands() {
     v.push_back(make_ai_command());
     v.push_back(make_feedback_command());
     v.push_back(make_hooks_command());
+    v.push_back(make_trust_command());
     v.push_back(make_docs_command());
     v.push_back(make_editor_command());
     v.push_back(make_export_command());
@@ -153,6 +155,12 @@ int cli_main(const std::vector<std::string>& args, std::ostream& out, std::ostre
         path += " " + sub->name;
         rest.erase(rest.begin());
     }
+
+    // The MCP server, the debug adapter and the editor never read FACTORIA_TRUSTED_PROJECTS, and nothing they start
+    // inherits it: an AI client (or a project's own client settings) sets the environment of the servers it starts
+    // (fa/tooling/project_trust.h).
+    if (const std::string top = path.substr(0, path.find(' ')); top == "mcp" || top == "dap" || top == "editor")
+        drop_trusted_projects_env();
 
     // With --json a failure is a JSON object on stdout too (report_failure), bad arguments included.
     const bool json = std::find(rest.begin(), rest.end(), "--json") != rest.end();

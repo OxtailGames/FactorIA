@@ -279,6 +279,14 @@ std::int64_t file_time_ns(std::filesystem::file_time_type time);
 
 // Lists files (project-relative paths, sorted). `extension` like ".png" filters.
 std::vector<std::string> list(std::string_view dir, bool recursive = true, std::string_view extension = {});
+// What list() gives for a project folder on disk, for a folder that is not the project root: the regular files under
+// `root`/`dir` ("" = the whole root), named relative to `root` with forward slashes ("tools/a.js"), sorted, filtered by
+// `extension` without regard to case (".js" keeps "a.JS"), linked folders not followed. list() reads the disk through
+// this same function, so a caller that checks what the engine would load (the project trust) sees exactly its names.
+// At most `maxFiles` names: `over` (when given) is set when there were more.
+std::vector<std::string> list_folder(const std::filesystem::path& root, std::string_view dir, bool recursive = true,
+                                     std::string_view extension = {}, std::size_t maxFiles = SIZE_MAX,
+                                     bool* over = nullptr);
 
 std::string extension(std::string_view path);  // ".png" (lowercase)
 std::string filename(std::string_view path);   // "player.png"

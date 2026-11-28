@@ -138,7 +138,7 @@ bool project_extensions_trusted(std::string_view trustPath, std::string_view pro
                                 bool* dropped = nullptr, bool dropStale = true, std::string_view claudeHash = {});
 Result<void> trust_project_extensions(std::string_view trustPath, std::string_view projectDir, std::string_view hash,
                                       std::string_view claudeHash = {});
-Result<void> forget_project_trust(std::string_view trustPath, std::string_view projectDir);
+Result<void> forget_project_extensions_trust(std::string_view trustPath, std::string_view projectDir);
 
 // The trust of a project's .factoria/ai/settings.json (project_settings.h) is kept in the same file, per project path and per
 // hash of that file, and does not count when the file changes. Only the editor (and C++ callers) grant it, the engine's own writer

@@ -39,6 +39,7 @@
 #include "fa/ai/session.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/graphics_settings.h"
+#include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -993,6 +994,40 @@ public:
     void draw_update_popup();  // dialogs.cpp
     void start_update_check(
         bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
+
+    // Project trust (trust_dialog.cpp, docs/EDITOR.md "Project trust"): the modal "This project wants to run code on your computer".
+    // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
+    // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
+    // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
+    // count); Not now leaves the project open as it is. File > Project Trust... shows the same window for any project.
+    // The check hashes what the project would run, so it runs on a worker thread (trust_check_start): "Checking the project's
+    // code..." shows meanwhile and the modal opens when it is done. trust_check_join (boot, before the old project goes;
+    // ~Editor) waits for it and drops its result. trust_check_pending(): a check runs or waits to run; what acts on trust_
+    // (the autotest, a plugin's or a test's gate) waits until it is false.
+    enum class TrustCheck {
+        Menu,
+        Boot,
+        Quiet
+    };  // open the window / open the modal if it must ask / only refresh trust_
+    void trust_check_after_boot();
+    void trust_check_start(TrustCheck why);
+    void trust_check_poll();  // every frame (draw_trust_window): takes a finished check's status
+    void trust_check_join();
+    bool trust_check_pending() const { return trustChecking_; }
+    void draw_trust_window();  // trust_dialog.cpp
+    void trust_grant(TrustMode mode);
+    std::thread trustThread_;
+    std::mutex trustMu_;
+    std::optional<ProjectTrustStatus> trustResult_;  // under trustMu_: what the worker read
+    std::atomic<bool> trustDone_{false};             // the worker is done (joining it does not wait)
+    bool trustChecking_ = false;                     // UI thread: a check runs
+    TrustCheck trustWhy_ = TrustCheck::Quiet;        // UI thread: why the running check was started
+    std::optional<TrustCheck> trustNext_;            // UI thread: asked while one ran, started when it ends
+    ProjectTrustStatus trust_;  // the status read when the project opened (or after a grant / forget)
+    bool trustShown_ = false;   // the window is open (asked by boot, or by the menu)
+    bool trustAsked_ =
+        false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
+    std::string trustError_;  // a grant or forget that failed, shown in the window
 
     // Export window (export_panel.cpp): one button per platform. Each row is checked with fa::plan_export and a button
     // runs fa::export_project on a worker thread (export_job.h); the window shows the report it returns.
@@ -2017,6 +2052,7 @@ public:
     void at_section_R4(AtScript& at);
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
+    void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);
