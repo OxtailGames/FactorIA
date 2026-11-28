@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "fa/core/build_info.h"
 #include "fa/core/crash.h"
@@ -210,6 +211,21 @@ stdfs::path executable_dir() {
     if (!ec) return p.parent_path();
 #endif
     return stdfs::path();  // unknown: nothing counts as "next to the executable"
+}
+
+// Set by the Vulkan player just before it hands the game to the OpenGL one (Linux), after saying the "ignored" lines.
+constexpr const char* kIgnoredSaidEnv = "FA_IGNORED_SAID";
+
+// Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
+// player installed in some folder does not trust that folder's siblings. A function, so no condition on it is a
+// constant (MSVC C4127) on the platforms that have no bundle.
+bool in_macos_bundle(const stdfs::path& exeDir) {
+#if defined(__APPLE__)
+    return !exeDir.empty() && exeDir.filename() == "MacOS";
+#else
+    (void)exeDir;
+    return false;
+#endif
 }
 
 bool has_project(const stdfs::path& dir) {
@@ -474,13 +490,7 @@ int main(int argc, char** argv) {
     // argument or --scene can replace the shipped game (docs/exporting/EXPORTING_DESKTOP.md, "Release build"). A
     // development pack (flags 0) and a build without a pack keep the lookup below.
     const stdfs::path exeDir = executable_dir();
-    // Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
-    // player installed in some folder does not trust that folder's siblings.
-#if defined(__APPLE__)
-    const bool inBundle = !exeDir.empty() && exeDir.filename() == "MacOS";
-#else
-    constexpr bool inBundle = false;
-#endif
+    const bool inBundle = in_macos_bundle(exeDir);
     const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
     stdfs::path nextToExe, nextToExePlugins;
     if (exeDir.empty()) {
@@ -495,7 +505,9 @@ int main(int argc, char** argv) {
     bool releasePack = false;
     std::vector<std::string> ignored;  // what a release build ignored of the command line, said once (flush_ignored)
     const auto flush_ignored = [&ignored] {
-        for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
+        // Not when the Vulkan player that exec'd this one has said them already (FA_IGNORED_SAID, set just before the exec).
+        if (!std::getenv(kIgnoredSaidEnv))
+            for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
         ignored.clear();
     };
     if (!nextToExe.empty()) {
@@ -547,8 +559,10 @@ int main(int argc, char** argv) {
     }
     if (!packFile.empty()) {
         // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
-        if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok())
-            return (flush_ignored(), startup_error("error: " + mounted.error().to_string() + "\n"));
+        if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok()) {
+            flush_ignored();
+            return startup_error("error: " + mounted.error().to_string() + "\n");
+        }
         fa::fs::set_project_root(projectDir);
     }
     if (packFile.empty() ? !has_project(projectDir) : !fa::fs::exists(fa::kProjectFileName)) {
@@ -602,7 +616,10 @@ int main(int argc, char** argv) {
         if (!execFailed && !glPlayer.empty() && !std::getenv(fa::kGpuFallbackFromEnv)) {
             cfg.gpuBackendFailed = [glPlayer, args](const std::string& backend, const std::string& why) {
                 if (backend != "vulkan") return;
+                // This player has said the "ignored" lines (flush_ignored); the OpenGL one must not say them again.
+                ::setenv(kIgnoredSaidEnv, "1", 1);
                 auto r = fa::exec_gl_player(glPlayer, args, backend, why);
+                ::unsetenv(kIgnoredSaidEnv);  // only back here when the exec failed
                 FA_WARN("player", "{}; this player draws with its own sokol backend", r.error().message);
             };
         }
@@ -738,7 +755,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
     cfg.projectTrusted = [] {
         return true;
-    };                              // its plugins, tools and tests are the export's own: its maker trusted them
+    };  // its plugins, tools and tests are the export's own: its maker trusted them
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));

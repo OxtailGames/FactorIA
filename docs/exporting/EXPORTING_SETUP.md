@@ -297,7 +297,7 @@ too); the public keys are compiled into factoria, [GETTING_STARTED.md](../GETTIN
 Setup downloads the three first, checks the signature, checks that `RELEASE_VERSION` equals the release it asked for (a signed
 list of another release, replayed under this tag, is refused), and compares the SHA-256 of each package it downloads with the
 entry of its own name; the size the release lists must match too. A package the list does not name, a list or signature that does not verify
-(a release signed with a key this factoria does not know too), a size or hash that differs (a file bigger than its limit too): code `checksum_mismatch`, an
+(a release signed with a key this factoria does not know too), a size or hash that differs (a file bigger than its limit too, and so is any JSON or XML listing setup reads that is over 4 MB): code `checksum_mismatch`, an
 error that names the file, the hash the list has and the hash that arrived, and a link to the release's page; nothing is
 installed. A release below 0.40.0 has no such list: setup then compares the SHA-256 GitHub shows for the package (the
 install says so in its warnings), and when GitHub shows none the install is refused before anything is downloaded; a size is

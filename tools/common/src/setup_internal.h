@@ -115,14 +115,16 @@ private:
 
 // Downloads `url` to `destination` through ctx.fetch with progress lines ("Downloading <what> (190 MB): 40%"). `bytes`
 // receives the size of the file when it is not null. `maxBytes` (0 = none) refuses a bigger file and `githubReleaseOnly`
-// one that did not end on a GitHub release address (DownloadRequest).
+// one that did not end on a GitHub release address (DownloadRequest). A file over `maxBytes` (curl's limit, or the size
+// of the file that arrived) fails with code `checksum_mismatch`, and nothing is kept.
 std::optional<Fail> download_file(const SetupContext& ctx, const std::string& url, const stdfs::path& destination,
                                   const std::string& what, std::uint64_t expectedBytes, std::uint64_t* bytes = nullptr,
                                   const std::vector<std::string>& headers = {}, std::uint64_t maxBytes = 0,
                                   bool githubReleaseOnly = false);
 
 // Downloads a small text (a JSON or XML listing) into memory. `httpStatus` receives the server's status on an HTTP
-// error (404...). The temporary file lives in the staging folder `scratch`.
+// error (404...). The temporary file lives in the staging folder `scratch`. A reply over 4 MB fails with code
+// `checksum_mismatch` (as download_file does over its `maxBytes`).
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus = nullptr,
                                const std::vector<std::string>& headers = {});
