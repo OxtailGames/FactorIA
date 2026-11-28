@@ -1041,6 +1041,8 @@ public:
     std::string trustVerifiedDir_;
     std::atomic<bool> trustPluginsHeldBack_{
         false};  // the engine left a plugin out for trust (Engine::plugins_held_back_for_trust)
+    std::string
+        trustReopenedDir_;  // the folder the last automatic reopen for plugins was of: not reopened again at once
     bool trustToolsAskedEarly_ =
         false;                     // the engine started before the project was known trusted: its tools may be stubs
     int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)

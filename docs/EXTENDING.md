@@ -500,9 +500,10 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
   (`../data/*.json`), which are data; the debug and link-time files of a plugin build that no loader reads (`.pdb`,
   `.ilk`, `.lib`, `.exp`, `.obj`, `.o`, `.idb`, `.iobj`, `.ipdb`, `.map`, `*.dSYM`) inside a build output folder (`build`,
   `obj`, `CMakeFiles`, `cmake-build-*` and the like; next to the library such a file is hashed like any other, since a
-  payload could hide under its name); and the data files a script reads. A folder that is a link, a Windows junction or
-  another reparse point is not followed by the loaders, so what is behind it is not hashed either (a plugin whose build
-  folder links outside the project is `incomplete`).
+  payload could hide under its name); and the data files a script reads. A folder that is a symbolic link or a Windows junction (a
+  name-surrogate reparse point) is not followed by the loaders' folder walk, so the scripts behind it are neither listed nor
+  hashed; the hash of a plugin's build folder does follow such links (what the library loader can reach is what it must
+  cover; one that leads outside the project makes the plugin `incomplete`), and a cloud placeholder (OneDrive and the like) is an ordinary file or folder for both.
 - **folder**: "my own project": trusted whatever changes in it, as long as `factoria.json` keeps the `id` it had when it
   was trusted (another id is another project: it asks again). A project without an `id` cannot be trusted as a folder:
   the grant is refused with a hint to add one.
@@ -578,8 +579,10 @@ and tests that ask for more than `{read, state}` are skipped:
 
 Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
 project creators of the machine (`factoria new`, the editor's New project, an Examples copy, and `project.create` when the
-user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, or a call from script code such as a project's tool, even one a person started), which trust the new project as a folder; a project made inside a project
-that is not trusted is not trusted either. No command, MCP tool or script API grants or forgets. That is a boundary for
+user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, nor a call that another command or a project's tool makes, even one a person started), which trust the new project as a folder; a project made inside a project
+that is not trusted is not trusted either. Known gap: a test that `factoria test` or the debug adapter runs in a project that is
+already trusted calls `project.create` straight (no other command around it), so a test that holds `writeAnywhere` can make a
+trusted folder; it needs a project you trusted already. No command, MCP tool or script API grants or forgets. That is a boundary for
 what runs inside the engine; a program with a shell of its own can drive a terminal like a person, so trusting is your
 act, in your own terminal or in the editor. `project.trust_status` (read only) returns the items with their hashes,
 declared capabilities, `importedBy` for modules and status (`unchanged`, `new`, `changed`, `missing`), what changed,
@@ -592,8 +595,8 @@ Only the `factoria` command line reads it (`factoria test`, `factoria call`, `fa
 the project's own files (an `env` block of `.mcp.json`, a launch configuration); they also remove it from their
 environment, so nothing they start inherits it. A relative entry is ignored. `FACTORIA_PROJECT_TRUST_FILE` moves the
 record to another absolute file (the test runs give each test process its own, so they never touch the user's); only the
-`factoria` command line and the tests read it: `factoria mcp`, `factoria dap` and the editor ignore it (with a line in
-`problems`) and remove it from their environment, since a project's `.mcp.json` can set it. A record inside the project folder (once links and
+`factoria` command line and the tests read it: `factoria mcp`, `factoria dap` and the editor ignore it and remove it from
+their environment (a check given an environment reader, as the editor's autotest does, also says so in `problems`), since a project's `.mcp.json` can set it. A record inside the project folder (once links and
 junctions are resolved), one whose path cannot be resolved and a relative path are not used. `problems` says which was
 ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. The command line's environment can also come from a client's own settings (`.claude/settings.json`
 `env`, an `env` block of `.mcp.json`, a launch configuration): another way for a project's files to set it, which is why

@@ -228,6 +228,10 @@ void Editor::at_section_T4(AtScript& at) {
                  "...its engine held no plugin back (it has none)");
         at_check(trustAutoReopens_ == w->reopens, "...so the check did not reopen it");
         at_check(!trustToolsAskedEarly_, "...and its tools asked again once the check said trusted");
+        if (engine_) {
+            const CommandResult spawned = engine_->commands().call("game.spawn", Json::object());
+            at_check(spawned.ok, "...and its wide tool runs (game.spawn answers ok): " + spawned.error.dump());
+        }
     });
 
     // Back on the fixture.

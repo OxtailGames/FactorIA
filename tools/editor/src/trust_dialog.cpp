@@ -81,7 +81,10 @@ void Editor::trust_check_poll() {
         // The engine of this project started before its trust was known and held its plugins back: now they may load.
         // Whichever check found it out (a menu or quiet check may have taken the place of the boot one).
         bool reopening = false;
-        if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty()) {
+        // The same folder is never reopened twice in a row for this: if the engine of the second start holds its plugins
+        // back again (the answer it got at boot was no although this check says yes), another reopen would loop.
+        if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty() &&
+            trustReopenedDir_ != projectDir_) {
             trustPluginsHeldBack_ = false;
             if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy())
                 notify("This project is trusted. When your work is saved, the game stopped and no AI run is going, "
@@ -89,6 +92,7 @@ void Editor::trust_check_poll() {
                        1);
             else {
                 ++trustAutoReopens_;
+                trustReopenedDir_ = projectDir_;
                 pendingOpen_ = projectDir_;  // once: the next engine starts verified
                 reopening = true;
             }
@@ -142,16 +146,17 @@ void Editor::trust_grant(TrustMode mode) {
     trustShown_ = false;
     trustAsked_ = false;
     trustVerifiedDir_ = projectDir_;  // the reopen below starts its engine with the plugins allowed
-    // The engine held this project's plugins (or left them out) when it started, before anybody could answer: starting it again
-    // is what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
-    // unsaved work, a running game or an AI run only says so.
-    if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy()) {
+    // The engine left this project's plugins out when it started, before anybody could answer: starting it again is what
+    // makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
+    // unsaved work, a running game or an AI run only says so (the check below says it once, when it finds the project
+    // trusted). With no plugin held back there is nothing to reopen for: the tools and tests ask again now.
+    const bool busy = has_unsaved_work() || play_ != PlayState::Edit || ai_busy();
+    if (busy || !trustPluginsHeldBack_) {
         if (engine_)
             engine_->scripts().project_trust_changed();  // the project's tools load now, not at the next reopening
+        trustToolsAskedEarly_ = false;
         trust_check_start(TrustCheck::Quiet);
-        notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project "
-               "(File > Recent Projects) to load what it runs.",
-               1);
+        if (!busy) notify(mode == TrustMode::Folder ? "This folder is trusted." : "This version is trusted.");
     } else {
         notify(mode == TrustMode::Folder ? "This folder is trusted. Reopening the project..."
                                          : "This version is trusted. Reopening the project...");

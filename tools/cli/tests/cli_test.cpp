@@ -1838,6 +1838,8 @@ TEST_CASE("trust: FACTORIA_TRUSTED_PROJECTS counts for the factoria command line
         fa::ProcessOptions o;
         o.argv = {exe, "trust", p.d(), "--status"};
         o.workingDir = cwd;
+        // a child that does not use the record of the test (mcp ignores the variable) must not fall back to the user's:
+        env.emplace("FACTORIA_AI_CONFIG", fa::fs::path_to_utf8(p.root / "user" / "ai.json"));
         o.env = std::move(env);
         o.timeoutSeconds = 120;
         auto r = fa::run_process(o);
@@ -1854,7 +1856,8 @@ TEST_CASE("trust: FACTORIA_TRUSTED_PROJECTS counts for the factoria command line
     {
         fa::ProcessOptions o;
         o.argv = {exe, "mcp", "--project", p.d(), "--no-graphics"};
-        o.env = {{"FACTORIA_TRUSTED_PROJECTS", p.d()}};
+        o.env = {{"FACTORIA_TRUSTED_PROJECTS", p.d()},
+                 {"FACTORIA_AI_CONFIG", fa::fs::path_to_utf8(p.root / "user" / "ai.json")}};
         o.timeoutSeconds = 180;
         o.stdinText =
             R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},)"
@@ -1884,23 +1887,20 @@ TEST_CASE("trust: FACTORIA_TRUSTED_PROJECTS counts for the factoria command line
 
     // A program that removed it: what it starts does not inherit it.
     {
-        EnvVar set{"FACTORIA_TRUSTED_PROJECTS", p.d()};
-        // it also unsets FACTORIA_PROJECT_TRUST_FILE, which the rest of this process (and its tests) still need
+        // drop_trusted_projects_env also unsets FACTORIA_PROJECT_TRUST_FILE and stops reading it: both come back at the end
+        // of the scope (this process runs more tests), and the child is given the record explicitly, never the user's.
         const char* fileEnv = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
-        const std::string savedFileEnv = fileEnv ? fileEnv : "";
+        const std::string recordForChild = fileEnv && *fileEnv ? fileEnv : fa::fs::path_to_utf8(p.record);
+        EnvVar keepFile{"FACTORIA_PROJECT_TRUST_FILE", fileEnv ? fileEnv : ""};
+        struct FlagBack {
+            ~FlagBack() { fa::set_trust_file_env_honoured(true); }
+        } flagBack;
+        EnvVar set{"FACTORIA_TRUSTED_PROJECTS", p.d()};
         fa::drop_trusted_projects_env();
         const char* now = std::getenv("FACTORIA_TRUSTED_PROJECTS");
         CHECK((now == nullptr || *now == '\0'));
-        const std::string child = status_of({});
+        const std::string child = status_of({{"FACTORIA_PROJECT_TRUST_FILE", recordForChild}});
         CHECK_MESSAGE(child.find("NOT trusted") != std::string::npos, child);
-        fa::set_trust_file_env_honoured(true);
-        if (!savedFileEnv.empty()) {
-#ifdef _WIN32
-            _putenv_s("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv.c_str());
-#else
-            setenv("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv.c_str(), 1);
-#endif
-        }
     }
 }
 

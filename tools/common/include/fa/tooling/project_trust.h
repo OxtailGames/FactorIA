@@ -58,7 +58,8 @@
 // FACTORIA_PROJECT_TRUST_FILE (where the record is) is read by the plain `factoria` command line and by the tests only: a
 // project's own settings (an `env` block of .mcp.json) could point an MCP server, a debug adapter or the editor at a record
 // that says the project is trusted, so those three ignore it (and remove it from their environment) just as they do
-// FACTORIA_TRUSTED_PROJECTS, with a line in `problems`. Where it is read, a record file that is inside the project folder
+// FACTORIA_TRUSTED_PROJECTS (a check given an EnvReader, ProjectTrustOptions::env, says so in `problems`; without one the
+// ignored variable is simply never looked at). Where it is read, a record file that is inside the project folder
 // once links and junctions are resolved, or whose path cannot be resolved, is not used for that project. Each of these is a
 // line in `problems`.
 //
@@ -191,10 +192,13 @@ bool project_trusted(const std::filesystem::path& projectDir, const std::string&
 //   env      reads the environment variables the trust looks at (FACTORIA_TRUSTED_PROJECTS, FACTORIA_PROJECT_TRUST_FILE)
 //            from this function instead of the process (nullopt = not set), so a test can try values without changing the
 //            environment that the engine's other threads read. The rules about who honours a variable still apply.
+//   afterFile  called on the checking thread after each file a plugin build's hash or the import scan read (not the other
+//            files of the project); a test sets `cancel` from it to end a check in the middle.
 using EnvReader = std::function<std::optional<std::string>(const char* name)>;
 struct ProjectTrustOptions {
     const std::atomic<bool>* cancel = nullptr;
     EnvReader env;
+    std::function<void()> afterFile;
 };
 ProjectTrustStatus project_trust_status(const std::filesystem::path& projectDir, const std::string& platform,
                                         const ProjectTrustOptions& options);
@@ -241,11 +245,15 @@ Result<void> forget_project_trust(const std::filesystem::path& projectDir);
 // asks the first time it is opened).
 void trust_created_project(const std::filesystem::path& projectDir);
 // The project.create command (a template or an example) calls this instead: it grants only when the caller is the user
-// (command_caller() is User) AND the command was called straight, not by other code (command_call_depth() is at most 1: the
-// CLI's `factoria call`, the editor's console; a project's tool run by a person is the User too, and may hold writeAnywhere,
-// so a project.create that a tool or another command makes grants nothing), and never when the new folder is inside a
-// project that is not trusted (an AI working in a downloaded project must not make itself a trusted folder there). A creation with `force` (into a folder that may hold
-// someone else's files) never calls it. True when it granted.
+// (command_caller() is User) AND no other command is running on this thread (command_call_depth() is at most 1: the CLI's
+// `factoria call`, the editor's console and menus). What that guards, exactly: a project.create that another command or a
+// project's tool makes through the registry (a tool a person runs from the editor is the User too, and may hold
+// writeAnywhere) grants nothing. What it does not guard: script code that the host runs without a command around it. A
+// test that `factoria test` or the debug adapter runs, in a project that is already trusted, calls project.create at depth 1
+// and the new folder is trusted; closing that needs the script system to say who is calling (not done yet). And never when the
+// new folder is inside a project that is not trusted (an AI working in a downloaded project must not make itself a trusted
+// folder there). A creation with `force` (into a folder that may hold someone else's files) never calls it. True when it
+// granted.
 bool trust_project_created_by_command(const std::filesystem::path& projectDir);
 
 // Where the record is: set_project_trust_file_for_test(path) points it at `path` (tests; "" goes back to the default),

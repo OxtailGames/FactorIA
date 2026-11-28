@@ -10,6 +10,7 @@
 // Writes are for tools and save games; game data on mobile and in a pack is read-only.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -282,12 +283,14 @@ std::vector<std::string> list(std::string_view dir, bool recursive = true, std::
 // What list() gives for a project folder on disk, for a folder that is not the project root: the regular files under
 // `root`/`dir` ("" = the whole root), named relative to `root` with forward slashes ("tools/a.js"), sorted, filtered by
 // `extension` without regard to case (".js" keeps "a.JS"), linked folders not followed (symbolic links, and on Windows
-// directory junctions and every other reparse point too). list() reads the disk through
+// directory junctions and the other reparse points that are links: the mount point and symbolic link tags; a OneDrive or
+// other cloud placeholder folder is a real folder and is walked). list() reads the disk through
 // this same function, so a caller that checks what the engine would load (the project trust) sees exactly its names.
-// At most `maxFiles` names: `over` (when given) is set when there were more.
+// At most `maxFiles` names: `over` (when given) is set when there were more. `cancel` (when given) is checked for every
+// entry: once it is true the walk ends and what was found so far is returned (a caller that cancels discards it).
 std::vector<std::string> list_folder(const std::filesystem::path& root, std::string_view dir, bool recursive = true,
                                      std::string_view extension = {}, std::size_t maxFiles = SIZE_MAX,
-                                     bool* over = nullptr);
+                                     bool* over = nullptr, const std::atomic<bool>* cancel = nullptr);
 
 std::string extension(std::string_view path);  // ".png" (lowercase)
 std::string filename(std::string_view path);   // "player.png"

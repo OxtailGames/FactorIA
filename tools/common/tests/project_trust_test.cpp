@@ -45,6 +45,36 @@ void put_env(const std::string& name, const std::string& value) {
 #endif
 }
 
+// An environment variable set for one scope, put back (or removed) at its end, whatever the test does in between.
+struct ScopedEnv {
+    std::string name, old;
+    bool had = false;
+    ScopedEnv(const std::string& n, const std::string& value) : name(n) {
+        if (const char* o = std::getenv(n.c_str())) {
+            had = true;
+            old = o;
+        }
+        put_env(name, value);
+    }
+    ~ScopedEnv() { put_env(name, had ? old : std::string()); }
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+};
+
+// What a program that called drop_trusted_projects_env() leaves behind, undone at the end of the scope: both flags and the
+// variables it removes (the test process needs them for what runs after).
+struct DropGuard {
+    ScopedEnv trusted{"FACTORIA_TRUSTED_PROJECTS", ""};
+    ScopedEnv file{"FACTORIA_PROJECT_TRUST_FILE", [] {
+                       const char* v = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
+                       return std::string(v ? v : "");
+                   }()};
+    ~DropGuard() {
+        set_trusted_projects_env_honoured(false);
+        set_trust_file_env_honoured(true);
+    }
+};
+
 void write_text(const stdfs::path& p, const std::string& text) {
     std::error_code ec;
     stdfs::create_directories(p.parent_path(), ec);
@@ -774,6 +804,28 @@ TEST_CASE("project trust: scan_imports reads the imports a static scan can see a
     CHECK_FALSE(scan_imports("const p = Object.create(a.constructor.prototype);").opaque);
     CHECK_FALSE(scan_imports("const x = globalThis.fa; const y = globalThis['fa']; const z = this[0];").opaque);
     CHECK_FALSE(scan_imports("obj.self[k] = 1; const o = { constructor: 1, global: 2 };").opaque);
+    // value uses of a property, an own-kind construction, plain indexes and name tests are not
+    CHECK_FALSE(scan_imports("class A { copy() { return new this.constructor(this.x); } }").opaque);
+    CHECK_FALSE(scan_imports("const same = a.constructor === b.constructor; log(a.constructor);").opaque);
+    CHECK_FALSE(
+        scan_imports("const t = [a.constructor, b.constructor]; f(x.constructor); const o = { c: x.constructor };")
+            .opaque);
+    CHECK_FALSE(scan_imports("const k = list[0].constructor; use(k)").opaque);
+    CHECK_FALSE(scan_imports("class A { get(i) { return this['x'] + this[i + 1] + this[this.n - 1]; } }").opaque);
+    CHECK_FALSE(scan_imports("if (typeof globalThis === 'undefined') {} const w = typeof window;").opaque);
+    CHECK_FALSE(scan_imports("if (name === 'constructor' || 'constructor' !== name) return;").opaque);
+    CHECK_FALSE(scan_imports("const o = { 'constructor': 1 };").opaque);
+    // calls and chains still are, in every spelling
+    CHECK(scan_imports("const f = a.constructor('return 1');").opaque);
+    CHECK(scan_imports("const f = a.constructor?.('return 1');").opaque);
+    CHECK(scan_imports("const f = a.constructor.call(null, 'return 1');").opaque);
+    CHECK(scan_imports("const f = a.constructor.apply(null, ['return 1']);").opaque);
+    CHECK(scan_imports("const f = a.constructor\n  ('return 1');").opaque);
+    CHECK(scan_imports("const f = a.constructor /* c */ ('return 1');").opaque);
+    CHECK(scan_imports("const F = (function () {}).constructor; const g = new F('return 1');").opaque);
+    CHECK(scan_imports("const k = x[ 'constructor' ];").opaque);
+    CHECK(scan_imports("const f = new this.constructor.constructor('return 1');").opaque);
+    CHECK(scan_imports("const f = this[`ev${'al'}`];").opaque);
     CHECK_FALSE(scan_imports("export const evaluate = 1; const functional = 2;").opaque);
 }
 
@@ -855,8 +907,7 @@ TEST_CASE(
     // and what they start does not inherit it
     {
         const HonourEnv cli;
-        const char* fileEnv = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
-        const std::string savedFileEnv = fileEnv ? fileEnv : "";
+        const DropGuard restore;  // puts both variables and the flag back, even when a CHECK below throws
         drop_trusted_projects_env();
         CHECK_FALSE(trusted_projects_env_honoured());
         const char* left = std::getenv("FACTORIA_TRUSTED_PROJECTS");
@@ -866,21 +917,23 @@ TEST_CASE(
         CHECK_FALSE(trust_file_env_honoured());
         const char* fileLeft = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
         CHECK((fileLeft == nullptr || *fileLeft == '\0'));
-        set_trust_file_env_honoured(true);
-        put_env("FACTORIA_PROJECT_TRUST_FILE", savedFileEnv);
     }
 }
 
 TEST_CASE(
     "project trust: mcp, dap and the editor ignore FACTORIA_PROJECT_TRUST_FILE, the command line and tests read it") {
     Trust t;
-    const char* before = std::getenv("FACTORIA_PROJECT_TRUST_FILE");
-    const std::string saved = before ? before : "";
     set_project_trust_file_for_test("");  // what a real run does: the environment variable decides
     const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");
     write_text(lib(dir / "plugins/demo"), "v1");
     const stdfs::path elsewhere = t.work.path / "elsewhere" / "trust.json";
-    put_env("FACTORIA_PROJECT_TRUST_FILE", fs::path_to_utf8(elsewhere));
+    const ScopedEnv fileEnv("FACTORIA_PROJECT_TRUST_FILE", fs::path_to_utf8(elsewhere));
+    // a record that is not used falls back to the user's settings folder: point that at a scratch one, so this test never
+    // reads (or writes) the real one
+    const ScopedEnv userConfig("FACTORIA_AI_CONFIG", fs::path_to_utf8(t.work.path / "user" / "ai.json"));
+    struct FlagBack {
+        ~FlagBack() { set_trust_file_env_honoured(true); }
+    } flagBack;
     // by default (the command line, a test): the variable says where the record is
     CHECK(trust_file_env_honoured());
     REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
@@ -900,7 +953,6 @@ TEST_CASE(
     CHECK(has_line(st.problems, "FACTORIA_PROJECT_TRUST_FILE is set but ignored"));
     set_trust_file_env_honoured(true);
     CHECK(project_trust_status(dir, {}, asServer).trusted);  // honoured again: the same record counts
-    put_env("FACTORIA_PROJECT_TRUST_FILE", saved);
 }
 
 TEST_CASE("project trust: a check given a reader never reads the process environment, and a cancelled one ends") {
@@ -940,6 +992,55 @@ TEST_CASE("project trust: a check given a reader never reads the process environ
     CHECK_FALSE(whole.cancelled);
     CHECK(whole.items.size() >= 3);
     CHECK(project_trust_status(dir).items.size() == whole.items.size());
+
+    // Cancelled in the middle of hashing a plugin's build: it ends within a file or two, not after the 51.
+    {
+        std::atomic<bool> stop{false};
+        int files = 0;
+        ProjectTrustOptions mid;
+        mid.cancel = &stop;
+        mid.afterFile = [&] {
+            if (++files == 3) stop = true;
+        };
+        const ProjectTrustStatus st = project_trust_status(dir, {}, mid);
+        CHECK(st.cancelled);
+        CHECK_FALSE(st.trusted);
+        CHECK(files == 3);  // the loop looked at the flag before the next file
+        CHECK_FALSE(stdfs::exists(t.record, ec));
+    }
+    // And in the middle of the import closure of a chain of 40 modules.
+    {
+        const stdfs::path chain = t.project("chain");
+        write_text(chain / "tools/a.js", std::string("import { m0 } from '../lib/m0.js';\n") + kWideTool);
+        for (int i = 0; i < 40; ++i)
+            write_text(chain / ("lib/m" + std::to_string(i) + ".js"),
+                       i + 1 < 40 ? "import { m" + std::to_string(i + 1) + " } from './m" + std::to_string(i + 1) +
+                                        ".js';\nexport const m" + std::to_string(i) + " = 1;\n"
+                                  : std::string("export const m39 = 1;\n"));
+        std::atomic<bool> stop{false};
+        int files = 0;
+        ProjectTrustOptions mid;
+        mid.cancel = &stop;
+        mid.afterFile = [&] {
+            if (++files == 5) stop = true;
+        };
+        const ProjectTrustStatus st = project_trust_status(chain, {}, mid);
+        CHECK(st.cancelled);
+        CHECK(files == 5);
+        // not cancelled it reads every module of the chain, so the stop above was a stop
+        int all = 0;
+        ProjectTrustOptions full;
+        full.afterFile = [&] { ++all; };
+        CHECK_FALSE(project_trust_status(chain, {}, full).cancelled);
+        CHECK(all >= 40);
+    }
+    // The listing of the project's scripts ends at once too
+    {
+        std::atomic<bool> stop{true};
+        CHECK(fs::list_folder(dir, "", true, "", SIZE_MAX, nullptr, &stop).empty());
+        stop = false;
+        CHECK(fs::list_folder(dir, "", true, "", SIZE_MAX, nullptr, &stop).size() >= 50);
+    }
 }
 
 TEST_CASE("project trust: FACTORIA_PROJECT_TRUST_FILE is ignored when relative or inside the project, links followed") {

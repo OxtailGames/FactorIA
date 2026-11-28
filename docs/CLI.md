@@ -65,8 +65,8 @@ and there is no `--yes`: no command, MCP tool or script API grants. That is a bo
 shell of its own can drive a terminal, so run it yourself, in your own terminal. `factoria new`, and `project.create` when
 you call it, start the project trusted as the folder (not inside a project that is not trusted). A CI machine names its
 absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `factoria` command line only (never by
-`factoria mcp`, `factoria dap` or the editor, which also remove it, and `FACTORIA_PROJECT_TRUST_FILE`, from what they
-start; the client's own settings, such as `.claude/settings.json` `env`, can set the environment of the command line too). When the scan cannot tell exactly
+`factoria mcp`, `factoria dap` or the editor: they ignore it and `FACTORIA_PROJECT_TRUST_FILE` (the record's location,
+which the command line and the tests do read) and remove both from what they start; the client's own settings, such as `.claude/settings.json` `env`, can set the environment of the command line too). When the scan cannot tell exactly
 what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
 the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
 `factoria.json`. The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command

@@ -71,6 +71,12 @@ thread_local std::map<std::string, std::string>* t_pins = nullptr;
 thread_local bool t_useCache = false;  // project_trusted only: the status and a grant always read every file
 thread_local const std::atomic<bool>* t_cancel = nullptr;  // ProjectTrustOptions::cancel of the call that runs now
 thread_local const EnvReader* t_env = nullptr;             // ProjectTrustOptions::env of the call that runs now
+thread_local const std::function<void()>* t_afterFile =
+    nullptr;  // ProjectTrustOptions::afterFile of the call that runs now
+
+void after_file() {
+    if (t_afterFile != nullptr) (*t_afterFile)();
+}
 
 bool cancelled() { return t_cancel != nullptr && t_cancel->load(std::memory_order_relaxed); }
 
@@ -78,13 +84,16 @@ bool cancelled() { return t_cancel != nullptr && t_cancel->load(std::memory_orde
 struct OptionsScope {
     const std::atomic<bool>* cancel;
     const EnvReader* env;
-    explicit OptionsScope(const ProjectTrustOptions& o) : cancel(t_cancel), env(t_env) {
+    const std::function<void()>* afterFile;
+    explicit OptionsScope(const ProjectTrustOptions& o) : cancel(t_cancel), env(t_env), afterFile(t_afterFile) {
         t_cancel = o.cancel;
         t_env = o.env ? &o.env : nullptr;
+        t_afterFile = o.afterFile ? &o.afterFile : nullptr;
     }
     ~OptionsScope() {
         t_cancel = cancel;
         t_env = env;
+        t_afterFile = afterFile;
     }
     OptionsScope(const OptionsScope&) = delete;
     OptionsScope& operator=(const OptionsScope&) = delete;
@@ -448,11 +457,12 @@ bool trusted_by_environment(const std::string& key, std::vector<std::string>& pr
 
 struct Pending {
     TrustItem item;
-    stdfs::path file;     // what is hashed: a file, or for a plugin the folder of its build
-    std::string bound;    // a plugin's build: the key of the folder its links may not leave (the project, or the
-                          // plugin's own folder when that is outside the project)
-    bool tree = false;    // `file` is a folder
-    bool script = false;  // a tool or a test: its capabilities are scanned
+    stdfs::path file;   // what is hashed: a file, or for a plugin the folder of its build
+    std::string bound;  // a plugin's build: the key of the folder its links may not leave (the project, or the
+                        // plugin's own folder when that is outside the project)
+    std::optional<std::string> libraryFolder;  // a plugin build: the folder of its main library inside `file`
+    bool tree = false;                         // `file` is a folder
+    bool script = false;                       // a tool or a test: its capabilities are scanned
 };
 
 std::string record_key(const TrustItem& it) {
@@ -525,7 +535,8 @@ std::string parent_of_relative(const std::string& rel) {
 // The digest of a folder: every regular file under it the loader may read, by relative name and SHA-256, linked folders
 // inside `boundKey` followed (each real folder once). false (and `problem`) when it cannot be read completely, or when the
 // folder or a folder in it leads out of `boundKey` (a link or a junction): what is out there is not walked.
-bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string& out, std::string& problem) {
+bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::optional<std::string>& libraryFolder,
+               std::string& out, std::string& problem) {
     auto leaves = [&](const stdfs::path& p) {
         problem = fs::path_to_utf8(p) + " is a link (or a junction) to a folder outside " + boundKey +
                   ", so it is not walked and this plugin build cannot be listed and hashed: the project can be "
@@ -557,13 +568,18 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
             // A *.dSYM bundle in a build output folder holds debug symbols only (elsewhere it is hashed); a folder seen
             // before (a link back up) is not walked again.
             if ((ends_with(to_lower(fs::filename(rel)), ".dsym") &&
-                 inside_build_output_folder(parent_of_relative(rel))) ||
+                 inside_build_output_folder(parent_of_relative(rel)) &&
+                 !(libraryFolder && *libraryFolder == parent_of_relative(rel))) ||
                 !seen.insert(to_key(it->path())).second)
                 it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file(e2)) continue;
-        if (skipped_build_file(rel) && inside_build_output_folder(parent_of_relative(rel))) continue;
+        // Never in the folder that holds the plugin's main library, whatever that folder is called.
+        const std::string folder = parent_of_relative(rel);
+        if (skipped_build_file(rel) && inside_build_output_folder(folder) &&
+            !(libraryFolder && *libraryFolder == folder))
+            continue;
         if (files.size() >= kMaxPluginFiles) {
             problem =
                 fs::path_to_utf8(dir) + " holds more than " + std::to_string(kMaxPluginFiles) +
@@ -586,6 +602,7 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
         Facts f;
         if (!file_facts(path, false, f, problem)) return false;
         if (t_pins) (*t_pins)[to_key(path)] = f.sha256;
+        after_file();
         all += rel + "\n" + f.sha256 + "\n";
     }
     out = sha256_hex(all);
@@ -600,7 +617,7 @@ bool hash_pending(Pending& p, bool quick, std::vector<std::string>& problems) {
     if (p.tree) {
         if (!stdfs::is_directory(p.file, ec)) return true;  // not built for this computer: nothing to hash
         std::string problem;
-        if (!hash_tree(p.file, p.bound, p.item.sha256, problem)) {
+        if (!hash_tree(p.file, p.bound, p.libraryFolder, p.item.sha256, problem)) {
             problems.push_back(problem);
             return false;
         }
@@ -689,8 +706,14 @@ std::vector<Pending> collect(const stdfs::path& dir, const std::string& platform
                     ps.path + "/" + library;  // ${VAR} not set on this computer: nothing loads, nothing to hash
             } else {
                 p.item.path = *folder + "/" + library;
-                if (auto build = plugin_build(native, ps, platform); build && desktop)
+                if (auto build = plugin_build(native, ps, platform); build && desktop) {
                     p.file = fs::path_from_utf8(*build);
+                    const stdfs::path rel = (fs::path_from_utf8(*folder) / fs::path_from_utf8(library))
+                                                .lexically_normal()
+                                                .lexically_relative(p.file.lexically_normal());
+                    if (!rel.empty() && *rel.begin() != "..")
+                        p.libraryFolder = parent_of_relative(fs::path_to_utf8(rel));
+                }
                 const stdfs::path root = fs::path_from_utf8(*folder);
                 p.bound = p.item.outsideProject ? to_key(root.is_absolute() ? root : dir / root) : to_key(dir);
             }
@@ -700,9 +723,9 @@ std::vector<Pending> collect(const stdfs::path& dir, const std::string& platform
     // The engine's own listings: what the tool loader loads (tools/**/*.js, the extension in any case) and what the test
     // runner runs (tests/**/*.test.js).
     bool over = false, overTests = false;
-    for (const std::string& rel : fs::list_folder(dir, "tools", true, ".js", kMaxScriptFiles, &over))
+    for (const std::string& rel : fs::list_folder(dir, "tools", true, ".js", kMaxScriptFiles, &over, t_cancel))
         out.push_back(script_item(dir, TrustItemKind::Tool, rel));
-    for (const std::string& rel : fs::list_folder(dir, "tests", true, ".js", kMaxScriptFiles, &overTests))
+    for (const std::string& rel : fs::list_folder(dir, "tests", true, ".js", kMaxScriptFiles, &overTests, t_cancel))
         if (is_test_file_name(rel)) out.push_back(script_item(dir, TrustItemKind::Test, rel));
     if (over || overTests) {
         blocked = true;
@@ -776,6 +799,7 @@ ModuleGraph import_closure(const stdfs::path& dir, const std::vector<Pending>& r
             blocked = true;
             return out;
         }
+        after_file();
         if (f.bytecode) g.bytecode.push_back(path);
         if (f.imports.opaque) {
             g.opaque = true;
@@ -866,7 +890,7 @@ void add_modules(const stdfs::path& dir, std::vector<Pending>& pending, std::vec
     if (g.opaque) {
         // A gated file (or a module it imports) names a module in a way a scan cannot read: any script of the project may run.
         bool over = false;
-        for (const std::string& rel : fs::list_folder(dir, "", true, ".js", kMaxScriptFiles, &over))
+        for (const std::string& rel : fs::list_folder(dir, "", true, ".js", kMaxScriptFiles, &over, t_cancel))
             if (!rootPaths.count(rel)) g.importedBy[rel].insert(kEveryScript);
         if (over) {
             blocked = true;
@@ -1456,21 +1480,60 @@ bool may_build_code(const std::string& s, bool code) {
         const std::size_t after = pos + 11;
         if (after < s.size() && tooling_detail::js_ident_char(s[after])) continue;
         if (ident_before(s, pos)) continue;
-        // a name written as a string: x["constructor"], Reflect.get(x, 'constructor')
-        if (pos > 0 && (s[pos - 1] == '"' || s[pos - 1] == '\'') && after < s.size() && s[after] == s[pos - 1])
-            return true;
+        // a name written as a string: x["constructor"], Reflect.get(x, 'constructor'). A name that is only compared
+        // (k === 'constructor') or a key ({'constructor': 1}) is not a way to reach it.
+        if (pos > 0 && (s[pos - 1] == '"' || s[pos - 1] == '\'') && after < s.size() && s[after] == s[pos - 1]) {
+            std::size_t before = pos - 1;
+            while (before > 0 && std::isspace(static_cast<unsigned char>(s[before - 1]))) --before;
+            const std::size_t next = blanks(after + 1);
+            const bool opens = before > 0 && std::strchr("[,(", s[before - 1]) != nullptr;
+            const bool closes = next < s.size() && std::strchr("]),", s[next]) != nullptr;
+            if (opens && closes) return true;
+            continue;
+        }
         std::size_t b = pos;
         while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
         if (b == 0 || s[b - 1] != '.' || (b > 2 && s[b - 2] == '.' && s[b - 3] == '.'))
             continue;  // not a member access
+        // what it is a member of: a name or an element (x.constructor, a[0].constructor) is read as a value below; a
+        // parenthesised expression ((async () => {}).constructor) hands out a function constructor
+        std::size_t r = b - 1;
+        while (r > 0 && std::isspace(static_cast<unsigned char>(s[r - 1]))) --r;
+        const char receiver = r > 0 ? s[r - 1] : '\0';
+        const bool onValue = tooling_detail::js_ident_char(receiver) || receiver == '$' || receiver == ']';
         const std::size_t n = blanks(after);
-        if (n >= s.size()) return true;
+        if (n >= s.size()) return !onValue;
         const char c = s[n];
-        if (std::strchr("(),;]}[`", c) != nullptr) return true;  // called, passed on, kept or indexed
+        if (c == '(' || c == '`' || c == '[') {
+            // called, or indexed: but `new this.constructor(...)` makes another of an object's own kind
+            std::size_t w = r;
+            while (w > 0 && tooling_detail::js_ident_char(s[w - 1])) --w;
+            const bool ownKind = c == '(' && s.compare(w, r - w, "this") == 0 && [&] {
+                std::size_t k = w;
+                while (k > 0 && std::isspace(static_cast<unsigned char>(s[k - 1]))) --k;
+                return k >= 3 && s.compare(k - 3, 3, "new") == 0 && (k == 3 || !ident_before(s, k - 3));
+            }();
+            if (!ownKind) return true;
+            continue;
+        }
+        if (c == '?' && blanks(n + 1) < s.size() && s[blanks(n + 1)] == '.') {
+            const std::size_t m = blanks(n + 1);
+            if (blanks(m + 1) < s.size() && s[blanks(m + 1)] == '(') return true;  // x.constructor?.(src)
+            continue;
+        }
         if (c == '.') {
             const std::size_t m = blanks(n + 1);
             if (s.compare(m, 11, "constructor") == 0) return true;  // x.constructor.constructor
+            for (const char* call : {"call", "apply", "bind"}) {
+                const std::size_t len = std::strlen(call);
+                if (s.compare(m, len, call) == 0 && blanks(m + len) < s.size() && s[blanks(m + len)] == '(')
+                    return true;  // x.constructor.call(null, src)
+            }
+            continue;
         }
+        // kept as a value: `;`, `)`, `,`, `]`, `}`. Of a name that is a read of a property (a.constructor === B); of a
+        // parenthesised expression it is a function constructor taken in hand (const F = (async () => {}).constructor)
+        if (std::strchr(");,]}", c) != nullptr && !onValue) return true;
     }
     for (const char* w : {"globalThis", "window", "self", "global"}) {
         bool flagged = false;
@@ -1501,6 +1564,9 @@ bool may_build_code(const std::string& s, bool code) {
             std::size_t b = pos;
             while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
             if (b > 0 && s[b - 1] == '.') return;
+            while (b > 0 && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            if (b >= 6 && s.compare(b - 6, 6, "typeof") == 0 && (b == 6 || !ident_before(s, b - 6)))
+                return;  // typeof globalThis: a name test, no access
             const std::size_t n = blanks(after);
             if (n >= s.size() || s[n] == '.' || s[n] == '[' || (s[n] == '?' && n + 1 < s.size() && s[n + 1] == '.'))
                 return;
@@ -1518,11 +1584,14 @@ bool may_build_code(const std::string& s, bool code) {
                 flagged = true;
                 return;
             }
+            // A name or an index (this[i + 1], this.items[this.n - 1]) or one plain string (this['x']) is a property
+            // of an object; a name built from text ('ev' + 'al', a template, a call) is what a scan cannot follow.
             const std::string_view inner = trim(std::string_view(s).substr(n + 1, close - n - 1));
-            const bool plain = !inner.empty() && std::all_of(inner.begin(), inner.end(), [](char c) {
-                return tooling_detail::js_ident_char(c) || c == '$' || c == '.';
-            });
-            if (!plain) flagged = true;
+            std::size_t end = 0;
+            const bool oneString = literal_at(s, n + 1 + (inner.data() - (s.data() + n + 1)), &end).has_value() &&
+                                   end == static_cast<std::size_t>(inner.data() - s.data()) + inner.size();
+            const bool builds = inner.find_first_of("'\"`(") != std::string_view::npos;
+            if (inner.empty() || (builds && !oneString)) flagged = true;
         });
         if (flagged) return true;
     }
