@@ -1717,15 +1717,53 @@ std::int64_t modified_time(std::string_view path) {
 
 namespace {
 
+#ifdef _WIN32
+// `p` as an extended-length path (\\?\ prefix), so a name over MAX_PATH (260) can be asked about too.
+std::wstring extended_length_path(const stdfs::path& p) {
+    std::error_code ec;
+    stdfs::path full = stdfs::absolute(p, ec).lexically_normal();
+    full.make_preferred();
+    std::wstring w = full.wstring();
+    if (w.compare(0, 4, L"\\\\?\\") == 0 || w.compare(0, 4, L"\\\\.\\") == 0) return w;
+    if (w.compare(0, 2, L"\\\\") == 0) return L"\\\\?\\UNC\\" + w.substr(2);
+    return L"\\\\?\\" + w;
+}
+#endif
+
+// A folder that is a link to somewhere else: a symbolic link or, on Windows, a junction or any other reparse point that is a
+// name surrogate (IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT). The entries are filtered by that tag, not by what the
+// standard library reports. The reparse points that are not links (OneDrive and other cloud placeholders, ProjFS, WCI layers)
+// are real folders of this project and are walked. A folder like that is not walked by list().
+bool is_link_or_reparse_point(const stdfs::directory_entry& entry) {
+    std::error_code ec;
+    if (entry.is_symlink(ec)) return true;
+#ifdef _WIN32
+    constexpr DWORD kNameSurrogate = 0x20000000;  // IsReparseTagNameSurrogate: bit 29 of the tag
+    WIN32_FIND_DATAW data{};
+    HANDLE h = FindFirstFileW(extended_length_path(entry.path()).c_str(), &data);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    return (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (data.dwReserved0 & kNameSurrogate) != 0;
+#else
+    return false;
+#endif
+}
+
 // The disk part of list() and list_folder(): the regular files under `base`, named `prefix` + "/" + their name relative to
-// `base` (UTF-8, forward slashes), sorted; `wantExt` is lower case ("" = all). Linked folders are not followed.
+// `base` (UTF-8, forward slashes), sorted; `wantExt` is lower case ("" = all). Linked folders (symbolic links and, on
+// Windows, junctions and the other reparse points that are links) are not followed. `cancel` true ends the walk.
 std::vector<std::string> list_disk(const stdfs::path& base, const std::string& prefix, bool recursive,
-                                   const std::string& wantExt, std::size_t maxFiles, bool* over) {
+                                   const std::string& wantExt, std::size_t maxFiles, bool* over,
+                                   const std::atomic<bool>* cancel = nullptr) {
     std::vector<std::string> out;
     std::error_code ec;
     if (!stdfs::is_directory(base, ec)) return out;
     bool stop = false;
     auto add = [&](const stdfs::directory_entry& entry) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            stop = true;
+            return;
+        }
         std::error_code e2;
         if (!entry.is_regular_file(e2)) return;
         std::string rel = path_to_utf8(entry.path().lexically_relative(base));
@@ -1742,6 +1780,9 @@ std::vector<std::string> list_disk(const stdfs::path& base, const std::string& p
         for (auto it = stdfs::recursive_directory_iterator(base, stdfs::directory_options::skip_permission_denied, ec);
              !stop && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
+            if (cancel && cancel->load(std::memory_order_relaxed)) break;
+            std::error_code dec;
+            if (it->is_directory(dec) && is_link_or_reparse_point(*it)) it.disable_recursion_pending();
             add(*it);
         }
     } else {
@@ -1783,14 +1824,15 @@ std::vector<std::string> list(std::string_view dir, bool recursive, std::string_
 }
 
 std::vector<std::string> list_folder(const stdfs::path& root, std::string_view dir, bool recursive,
-                                     std::string_view ext, std::size_t maxFiles, bool* over) {
+                                     std::string_view ext, std::size_t maxFiles, bool* over,
+                                     const std::atomic<bool>* cancel) {
     if (over) *over = false;
     auto n = normalize_checked(dir);
     if (!n || is_absolute(n.value())) return {};
     std::string wantExt = to_lower(ext);
     if (!wantExt.empty() && wantExt[0] != '.') wantExt.insert(0, ".");
     const stdfs::path base = n.value().empty() ? root : root / path_from_utf8(n.value());
-    return list_disk(base, n.value(), recursive, wantExt, maxFiles, over);
+    return list_disk(base, n.value(), recursive, wantExt, maxFiles, over, cancel);
 }
 
 std::string filename(std::string_view path) {

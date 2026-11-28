@@ -121,6 +121,8 @@ CapabilitySet capabilities_for_caller(CommandCaller caller) {
     return capability_sets::cli_user();
 }
 
+std::size_t command_call_depth() { return t_active_calls.size(); }
+
 CommandCapabilityScope::CommandCapabilityScope(CapabilitySet granted,
                                                std::shared_ptr<const CapabilityHintProvider> hint)
     : previous_(t_granted), previousHint_(t_hint) {

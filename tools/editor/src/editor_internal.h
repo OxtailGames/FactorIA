@@ -1020,6 +1020,7 @@ public:
     std::mutex trustMu_;
     std::optional<ProjectTrustStatus> trustResult_;  // under trustMu_: what the worker read
     std::atomic<bool> trustDone_{false};             // the worker is done (joining it does not wait)
+    std::atomic<bool> trustCancel_{false};           // trust_check_join: the worker stops reading the project
     bool trustChecking_ = false;                     // UI thread: a check runs
     TrustCheck trustWhy_ = TrustCheck::Quiet;        // UI thread: why the running check was started
     std::optional<TrustCheck> trustNext_;            // UI thread: asked while one ran, started when it ends
@@ -1031,13 +1032,19 @@ public:
     // Native plugins and the trust check (EngineConfig::projectTrusted, docs/EDITOR.md "Project trust"): the engine starts
     // inside boot(), before the check that hashes the project can answer (it runs on a worker thread, and a UI thread never
     // hashes a project), and project code must not run while that is pending. So boot() gives the engine a projectTrusted
-    // that answers false (no plugin opens) and notes that it was asked (trustPluginsHeldBack_), unless this editor already
+    // that answers false (no plugin opens, no wide tool or test runs; trustToolsAskedEarly_), unless this editor already
     // knows the project is trusted: trustVerifiedDir_ is the project a finished check or a grant of this session found
-    // trusted, and its engine asks fa::project_trusted itself (the hashes are cached by then). When a check finds the
-    // project trusted and the engine held its plugins back, the project reopens once (trust_check_poll) so they load; with
-    // unsaved work it says so instead. A reopen never repeats: the second engine starts verified.
+    // trusted, and its engine asks fa::project_trusted itself (the hashes are cached by then). Whether a plugin was held back is asked of
+    // the engine afterwards (trustPluginsHeldBack_), never noted by that answer, which scripts ask too. When a check finds
+    // the project trusted and the engine held its plugins back, the project reopens once (trust_check_poll) so they load;
+    // with unsaved work it says so instead. A project with tools only does not reopen: its script system is told. A reopen never repeats: the second engine starts verified.
     std::string trustVerifiedDir_;
-    std::atomic<bool> trustPluginsHeldBack_{false};  // the engine asked for the plugins' permission and was told no
+    std::atomic<bool> trustPluginsHeldBack_{
+        false};  // the engine left a plugin out for trust (Engine::plugins_held_back_for_trust)
+    std::string
+        trustReopenedDir_;  // the folder the last automatic reopen for plugins was of: not reopened again at once
+    bool trustToolsAskedEarly_ =
+        false;                     // the engine started before the project was known trusted: its tools may be stubs
     int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)
     bool trustAutoReopen_ = true;  // the autotest turns it off outside its trust section
 

@@ -542,6 +542,7 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
         // Whether the project may run its own code: before anything of the plugin is looked up, opened or called (a static
         // plugin and one that an earlier engine of this process loaded included: an untrusted project never gets them).
         if (!trust) {
+            result.heldBackForTrust = true;
             const std::string reason = untrusted_plugin_problem(projectDir, ps, platform);
             const std::string message = "plugin '" + ps.name + "' is not loaded: " + reason;
             FA_WARN("plugin", "{}", message);

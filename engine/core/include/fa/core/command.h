@@ -16,6 +16,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
@@ -169,6 +170,11 @@ std::optional<CommandCaller> command_caller_from_env_value(const char* value);
 std::optional<CommandCaller> command_caller_from_env();  // reads kCallerEnvVar
 
 CommandCaller command_caller();  // the caller of the command running on this thread (User outside any scope)
+// How many CommandRegistry::call()s this thread is inside of, of any registry (0 outside any command). Inside the handler of a
+// command that was called straight (the CLI's `factoria call`, the editor's console, a menu) it is 1; a command a project's tool
+// or another command calls from its handler sees 2 or more. A handler that must act only for a person's direct call, not for
+// code running on the person's behalf (a tool's script is the user's caller too), asks command_caller() == User and this <= 1.
+std::size_t command_call_depth();
 const char* command_caller_name(CommandCaller caller);  // "the user", "an AI agent", "an MCP client"
 
 // What the caller of the command running on this thread may do (capability.h). It is the set of the caller's kind

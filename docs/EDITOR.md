@@ -137,12 +137,12 @@ trusted. No command, MCP tool or script API grants or forgets; `project.trust_st
 items with their hashes and declared capabilities, what changed, and how to trust). That boundary holds for what runs
 inside the engine: a program with a shell of its own can drive a terminal like a person, so trusting is your act. The
 record is `project-trust.json` in the folder of `ai-trust.json` (owner-only permissions), keyed by the project's folder; a
-record that cannot be read is kept as `project-trust.json.bad`. `FACTORIA_PROJECT_TRUST_FILE` points a process at another
-absolute file; a record inside the project folder (links resolved) or whose path cannot be resolved is not used. A CI
+record that cannot be read is kept as `project-trust.json.bad`. `FACTORIA_PROJECT_TRUST_FILE` points the `factoria` command line (and the tests) at another
+absolute file; the editor, `factoria mcp` and `factoria dap` ignore it; a record inside the project folder (links resolved) or whose path cannot be resolved is not used. A CI
 machine, whose checkouts are fresh, names its absolute project folders in `FACTORIA_TRUSTED_PROJECTS` (separated by `;`
 on Windows and `:` elsewhere, trusted as the folder) for the `factoria` command line: the editor, `factoria mcp` and
 `factoria dap` never read it (whoever starts them may take that environment from the project's own files) and remove it
-from what they start. See
+from what they start. Closing the editor or switching project cancels a check that is still hashing (it records nothing). See
 [Native plugins, G.5](EXTENDING.md#g5-project-trust). The editor autotest has its own section, T4
 ([Testing the editor](editor/EDITOR_TESTING.md)), and writes its own record file, never yours.
 

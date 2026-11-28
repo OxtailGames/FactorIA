@@ -50,7 +50,8 @@ void Editor::at_section_X(AtScript& at) {
             std::string before;
         };
         auto x = std::make_shared<XState>();
-        auto set_env = [](const char* name, const std::string& value) {
+        auto set_env = [this](const char* name, const std::string& value) {
+            trust_check_join();  // a Quiet trust check's worker may be inside getenv: it ends before the environment changes
 #ifdef _WIN32
             _putenv_s(name, value.c_str());
 #else
@@ -231,7 +232,8 @@ void Editor::at_section_Q2(AtScript& at) {
             std::unique_ptr<AiRun> run;  // the run whose proxy registry the ai.settings.set checks call
         };
         auto st = std::make_shared<Q2State>();
-        auto set_env = [](const char* name, const std::string& value) {
+        auto set_env = [this](const char* name, const std::string& value) {
+            trust_check_join();  // a Quiet trust check's worker may be inside getenv: it ends before the environment changes
 #ifdef _WIN32
             _putenv_s(name, value.c_str());
 #else
@@ -706,7 +708,8 @@ void Editor::at_section_D2(AtScript& at) {
             std::shared_ptr<std::string> auth = std::make_shared<std::string>();
         };
         auto x = std::make_shared<DState>();
-        auto set_env = [](const char* name, const std::string& value) {
+        auto set_env = [this](const char* name, const std::string& value) {
+            trust_check_join();  // a Quiet trust check's worker may be inside getenv: it ends before the environment changes
 #ifdef _WIN32
             _putenv_s(name, value.c_str());
 #else

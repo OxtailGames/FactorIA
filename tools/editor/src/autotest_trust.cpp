@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "autotest_common.h"
 #include "autotest_sections.h"
@@ -22,7 +24,7 @@ using at_support::write_file;
 namespace {
 
 struct T4World {
-    std::string root, project, fixtureDir;
+    std::string root, project, toolsOnly, nothing, fixtureDir;
     int reopens = 0;
 };
 
@@ -136,17 +138,19 @@ void Editor::at_section_T4(AtScript& at) {
         write_file(w->project + "/tools/spawn.js",
                    "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
-        // FACTORIA_TRUSTED_PROJECTS set in the editor's own process (as an AI client would for a server): ignored
-#ifdef _WIN32
-        _putenv_s("FACTORIA_TRUSTED_PROJECTS", w->project.c_str());
-#else
-        setenv("FACTORIA_TRUSTED_PROJECTS", w->project.c_str(), 1);
-#endif
+        // FACTORIA_TRUSTED_PROJECTS set in the editor's own process (as an AI client would for a server): ignored. The
+        // value comes from a reader given to the check, so the process environment (which the engine's threads read) is
+        // never changed by the autotest.
         write_file(w->project + "/tools/spawn.js", "export default { name: 'game.spawn', capabilities: ['read'] };\n");
-        const ProjectTrustStatus viaEnv = project_trust_status(fs::path_from_utf8(w->project));
+        ProjectTrustOptions asClient;
+        const std::string projectDir = w->project;
+        asClient.env = [projectDir](const char* name) -> std::optional<std::string> {
+            if (std::string_view(name) == "FACTORIA_TRUSTED_PROJECTS") return projectDir;
+            return std::nullopt;
+        };
+        const ProjectTrustStatus viaEnv = project_trust_status(fs::path_from_utf8(w->project), {}, asClient);
         at_check(!viaEnv.trusted && viaEnv.source != "environment",
                  "...FACTORIA_TRUSTED_PROJECTS set in the editor trusts nothing");
-        drop_trusted_projects_env();
         write_file(w->project + "/tools/spawn.js",
                    "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
@@ -188,6 +192,82 @@ void Editor::at_section_T4(AtScript& at) {
         const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));
         at_check(!st.recorded && !st.trusted, "Stop trusting forgets the project");
         trustShown_ = false;
+    });
+
+    // A trusted project whose only code is a wide tool (no plugin): its engine starts before the check ends, the tools ask
+    // again when the check says "trusted", and nothing is reopened for it (only a held back plugin needs that).
+    step(2, [this, w] {
+        w->toolsOnly = w->root + "/tools_only";
+        ScaffoldOptions so;
+        so.name = "Tools Only";
+        auto made = create_project(w->toolsOnly, "2d-empty", so);
+        at_check(made.ok(), "the tools-only project was made");
+        if (!made.ok()) return;
+        write_file(w->toolsOnly + "/tools/spawn.js",
+                   "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
+                   "  run() { return {}; }\n};\n");
+        at_check(grant_project_trust(fs::path_from_utf8(w->toolsOnly), TrustMode::Version).ok(),
+                 "...and trusted by version before it opens");
+        trustAutoReopen_ = true;
+        w->reopens = trustAutoReopens_;
+        open_project(w->toolsOnly);
+    });
+    step(1, [this, w] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this, w] {
+            std::error_code ec;
+            return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0 &&
+                   stdfs::equivalent(projectDir_, w->toolsOnly, ec) && !trust_check_pending();
+        };
+        atWaitWhat_ = "the tools-only project to open and its trust check to end";
+    });
+    step(3, [this, w] {
+        trustAutoReopen_ = false;
+        at_check(trust_.trusted && !trustShown_, "a trusted project with a wide tool opens without a question");
+        at_check(engine_ && !engine_->plugins_held_back_for_trust() && !trustPluginsHeldBack_,
+                 "...its engine held no plugin back (it has none)");
+        at_check(trustAutoReopens_ == w->reopens, "...so the check did not reopen it");
+        at_check(!trustToolsAskedEarly_, "...and its tools asked again once the check said trusted");
+        if (engine_) {
+            const CommandResult spawned = engine_->commands().call("game.spawn", Json::object());
+            at_check(spawned.ok, "...and its wide tool runs (game.spawn answers ok): " + spawned.error.dump());
+        }
+    });
+
+    // A project with nothing to gate is accepted by the check; a wide tool that appears afterwards (the AI of the editor, a
+    // git pull, an unzip) is not covered by that answer: the script system asks the record again at every reload and the
+    // tool loads as a stub.
+    step(2, [this, w] {
+        w->nothing = w->root + "/nothing_to_gate";
+        ScaffoldOptions so;
+        so.name = "Nothing To Gate";
+        auto made = create_project(w->nothing, "2d-empty", so);
+        at_check(made.ok(), "the nothing-to-gate project was made");
+        if (!made.ok()) return;
+        trustAutoReopen_ = true;
+        open_project(w->nothing);
+    });
+    step(1, [this, w] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this, w] {
+            std::error_code ec;
+            return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0 &&
+                   stdfs::equivalent(projectDir_, w->nothing, ec) && !trust_check_pending();
+        };
+        atWaitWhat_ = "the nothing-to-gate project to open and its trust check to end";
+    });
+    step(3, [this, w] {
+        trustAutoReopen_ = false;
+        at_check(trust_.trusted && trust_.source == "nothing to gate", "a project with no code to gate is accepted");
+        if (!engine_) return;
+        write_file(w->nothing + "/tools/late.js",
+                   "export default {\n  name: 'late.wide',\n  capabilities: ['read', 'state', 'writeAnywhere'],\n"
+                   "  run() { return {}; }\n};\n");
+        engine_->scripts().reload_tools();
+        bool skipped = false;
+        for (const SkippedTool& t : engine_->scripts().skipped_tools())
+            if (t.file == "tools/late.js") skipped = true;
+        at_check(skipped, "...a wide tool added after that check is left out as a stub, not run with full rights");
     });
 
     // Back on the fixture.

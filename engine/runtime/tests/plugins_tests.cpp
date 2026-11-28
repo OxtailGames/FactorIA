@@ -307,6 +307,22 @@ TEST_CASE("plugins: a project that is not trusted opens none of its plugins and 
     });
     const std::string abs = (stdfs::temp_directory_path() / "fa_gated_sdk" / "gated").generic_string();
     Game game(R"({"gated": {"path": "native/gated"}, "sdk": {"path": ")" + abs + R"("}})");
+    // The script system asks the same answer when it loads the project's tools (and again on each reload): what a project
+    // with no plugin at all is asked is not the plugins' doing.
+    int scriptAsks = 0;
+    {
+        Game bare("{}");
+        EngineConfig cfg = bare.untrusted();
+        cfg.projectTrusted = [&scriptAsks] {
+            ++scriptAsks;
+            return false;
+        };
+        Engine engine;
+        std::string err;
+        REQUIRE(engine.init(cfg, nullptr, &err));
+        CHECK_FALSE(engine.plugins_held_back_for_trust());
+        engine.shutdown();
+    }
     for (const bool answered : {false, true}) {  // no gate at all, then a gate that says no
         EngineConfig cfg = game.untrusted();
         int asked = 0;
@@ -317,9 +333,10 @@ TEST_CASE("plugins: a project that is not trusted opens none of its plugins and 
             };
         Engine engine;
         std::string err;
-        REQUIRE(engine.init(cfg, nullptr, &err));  // the game runs without them
-        CHECK(s_inits == 0);                       // the entry point of a static plugin is not called either
-        CHECK(asked == (answered ? 1 : 0));        // asked once, not once per plugin
+        REQUIRE(engine.init(cfg, nullptr, &err));         // the game runs without them
+        CHECK(s_inits == 0);                              // the entry point of a static plugin is not called either
+        CHECK(asked == (answered ? scriptAsks + 1 : 0));  // by the plugins once, not once per plugin
+        CHECK(engine.plugins_held_back_for_trust());
         std::string all;
         for (const std::string& p : engine.runtime_impl().startupProblems) all += p + "\n";
         INFO(all);
@@ -350,14 +367,15 @@ TEST_CASE("plugins: a project that is not trusted opens none of its plugins and 
     const std::string other = std::string(runtime_platform()) == "android" ? "ios" : "android";
     Game none(R"({"gated": {"path": "x", "platforms": [")" + other + R"("]}})");
     EngineConfig cfg = none.untrusted();
-    bool asked = false;
+    int asked = 0;
     cfg.projectTrusted = [&asked] {
-        asked = true;
+        ++asked;
         return false;
     };
     Engine quiet;
     REQUIRE(quiet.init(cfg, nullptr, &err));
-    CHECK_FALSE(asked);
+    CHECK(asked == scriptAsks);  // only the script system asks: no plugin of this platform to gate
+    CHECK_FALSE(quiet.plugins_held_back_for_trust());
     CHECK(quiet.runtime_impl().startupProblems.empty());
     quiet.shutdown();
 }
