@@ -11,6 +11,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/perf.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/agent_cost.h"
 #include "fa/tooling/self_update.h"
@@ -36,6 +37,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
+    register_project_trust_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
     register_ci_workflow_commands(registry, projectDir);
     register_menu_kit_commands(registry, projectDir);
@@ -176,6 +178,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir) {
             if (a.contains("example")) return create_example_for_command(a, dir);
             auto r = create_project(dir, a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
+            trust_created_project(fs::path_from_utf8(r->dir));  // a project made on this computer is its owner's own
             return r->to_json();
         });
     }

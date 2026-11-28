@@ -163,6 +163,8 @@ endfunction()
 # FA_FS_WINDOWS_RULES in the environment of the ctest run wins, so `FA_FS_WINDOWS_RULES=0 ctest` turns it off for one run.
 # Every test also gets FA_CACHE_DIR=<build dir>/test-cache (fs::cache_dir(), the shader cache), so a test run never writes the
 # user's real cache folder; delete the folder to start a run with a cold cache.
+# And FACTORIA_PROJECT_TRUST_FILE=<build dir>/test-cache/project-trust.json (fa/tooling/project_trust.h), so a test that makes a
+# project never writes the user's real trust record.
 # It is the "NAME <name> COMMAND ..." form only (all this repo uses). A test that sets its own ENVIRONMENT must APPEND to
 # the property (set_property(TEST <name> APPEND PROPERTY ENVIRONMENT ...)): set_tests_properties(... ENVIRONMENT ...)
 # replaces this one.
@@ -170,6 +172,7 @@ function(add_test)
     _add_test(${ARGV})
     if("${ARGV0}" STREQUAL "NAME")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT "FA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
+        set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT "FACTORIA_PROJECT_TRUST_FILE=${CMAKE_BINARY_DIR}/test-cache/project-trust.json")
     endif()
     if(FA_COVERAGE AND "${ARGV0}" STREQUAL "NAME")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/raw/%4m.profraw")

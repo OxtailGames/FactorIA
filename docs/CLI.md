@@ -54,6 +54,22 @@ factoria new my-game
 factoria new platformer --template 2d-platformer --name "Pixel Hop" --id com.acme.pixelhop
 ```
 
+### `factoria trust [project] [--folder] [--forget] [--status] [--json]`
+Says whether this computer trusts a project to run its code (native plugins, tools and tests; see [Project trust](EXTENDING.md#g5-project-trust)),
+and records or forgets the answer. It prints the plugins, tools and tests that ask for a decision, the capabilities each
+declares and what changed since the project was trusted, then asks `Trust this version? [y/N]` and records the hashes of exactly what it
+listed (**version** trust: a new or changed file asks again); `--status` only prints (with `--json`: what `project.trust_status` returns); `--folder` trusts whatever changes in the folder (your own
+project); `--forget` removes the record. It refuses when stdin is not a terminal, and there is no `--yes`: a script or an AI
+cannot answer for you. `factoria new` and `project.create` on this computer start the project trusted as the folder. A CI
+machine uses `FACTORIA_TRUSTED_PROJECTS` instead. The read-only command is `factoria call project.trust_status`; there is
+no command that grants.
+```
+factoria trust --status             # only print what the project would run
+factoria trust my-game              # list it, ask, trust this version
+factoria trust my-game --folder     # my own project: trust whatever changes
+factoria trust my-game --forget
+```
+
 ### `factoria templates [--json]`
 Lists templates with dimension and description.
 

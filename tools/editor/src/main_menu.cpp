@@ -99,6 +99,19 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "the GitHub sign-in "
                         "and what waits to be sent"));
     file.push_back(
+        with(menu::action(
+                 "Project Trust...",
+                 [this] {
+                     trust_ = project_trust_status(std::filesystem::path(projectDir_));
+                     trustError_.clear();
+                     trustAsked_ = false;
+                     trustShown_ = true;
+                 },
+                 have),
+             "menu:project-trust",
+             "Whether this project may run code on this computer (its native plugins, tools and tests): what it "
+             "contains, what changed since you trusted it, and a button to stop trusting it"));
+    file.push_back(
         with(menu::action("Set Up This Computer...", [this] { open_setup_window(); }), "menu:setup",
              "Install what an export needs: the Android build tools, the players of other platforms, CMake, Xcode"));
     if (!native) {  // on macOS Quit is in the app menu

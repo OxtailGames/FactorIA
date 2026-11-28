@@ -466,3 +466,33 @@ FA_PLUGIN_INIT(example) {
   `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted
   all of them (a game script gets `read` and `state`) gets `capability_denied`; `read_only` follows the declaration (1 only
   for `["read"]`). A plugin built for version 5 checks `api->version >= 5` first.
+
+### G.5 Project trust
+
+A project's `factoria.json` can name native libraries that load into the process with the rights of whoever runs it, and its
+`tools/` and `tests/` hold scripts that may ask for wider capabilities than `{read, state}` (a tool's `capabilities`, the
+`capabilities` option of `test(...)`). A project downloaded from somewhere, or a file an AI wrote after reading hidden
+instructions, must not run those unasked. The user's answer is recorded in `project-trust.json` (in the folder of
+`ai-trust.json`, owner-only permissions), one entry per project folder:
+
+- **version**: accepted for exactly these contents: the `plugins` section of `factoria.json` (canonical JSON), every native
+  library the host would load for the platform (the library's build folder, so the DLLs beside it count), every
+  `tools/**/*.js` and every `tests/**/*.test.js`, each by SHA-256. A new or changed one ends the trust; a file that is gone
+  can run nothing and is only listed.
+- **folder**: "my own project": trusted whatever changes in it.
+
+A project with no plugins section, no tools and no tests has nothing to gate and is trusted. The editor asks when a
+project that is not trusted has a plugin or a tool or test that asks for more than `{read, state}` (the capabilities it
+declares are read by a scan of the source that evaluates nothing, for the person reading: `unknown` when they cannot be
+read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
+`factoria trust` in [the CLI](CLI.md).
+
+Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
+project creators of the machine (`factoria new`, `project.create`, the editor's New project, an Examples copy), which
+trust the new project as a folder. There is no command that grants or forgets, since `factoria call` runs commands with every
+capability. `project.trust_status` (read only) returns the items with their hashes, declared capabilities and status
+(`unchanged`, `new`, `changed`, `missing`), what changed, `needsDecision` and how to trust. A CI machine, whose checkouts are
+fresh, lists its project folders in the environment variable `FACTORIA_TRUSTED_PROJECTS` (`;` on Windows, `:` elsewhere),
+trusted as folders: the owner's setting, never the project's. `FACTORIA_PROJECT_TRUST_FILE` moves the record (the test
+runs use it so they never touch the user's). In C++ (`fa/tooling/project_trust.h`): `project_trusted(dir)` is the cheap
+answer and `project_trust_status(dir)` the whole picture.

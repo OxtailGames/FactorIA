@@ -381,6 +381,16 @@ Tests run inside this engine instance and change the world; reload the scene aft
 | `filter` | string | no | Only run test cases whose name contains this. |
 | `files` | array | no | Test files, folders or globs, project-relative (default: every tests/**/*.test.js). |
 
+## `project.trust_status`
+
+Not released yet (on main after 0.39.0).
+
+Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.
+
+Capabilities: read
+
+Returns {trusted, mode ("version" | "folder"), recorded, source ("record" | "environment" | "nothing to gate" | "none"), when, projectKey, needsDecision, items[], changes[], howToTrust, problems[]}. `items` lists what a person must accept: the plugins section of factoria.json, each plugin's native library (with its path, `outsideProject` for an absolute path or a ${NAME}), every tools/**/*.js and every tests/**/*.test.js, each with its SHA-256 ("" when the file is not there), the `declaredCapabilities` a static scan of the source reads (display only, never the decision; ["unknown"] when the source does not say it plainly), `wide` (asks for more than read and state) and a `status` against what was accepted (unchanged, new, changed, missing). `changes` says in words what is new or changed since the person accepted; `howToTrust` is the exact command line. Only a person grants the trust (`factoria trust` at a terminal, or the editor's dialog): no command does, so an AI cannot trust what it just wrote. Example: {}.
+
 ## `project.validate`
 
 Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.

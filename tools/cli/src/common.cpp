@@ -20,6 +20,7 @@
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "fa/tooling/agent_cost.h"
 
@@ -323,6 +324,7 @@ void register_cli_commands(CommandRegistry& registry, const std::string& project
             auto r = create_project(absolute_path(a.at("dir").get<std::string>()),
                                     a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
+            trust_created_project(fs::path_from_utf8(r->dir));  // a project made on this computer is its owner's own
             return r->to_json();
         });
         // The same capabilities as the project.create of register_project_commands: it writes the folder it creates; the network one

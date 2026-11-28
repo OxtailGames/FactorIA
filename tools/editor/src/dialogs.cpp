@@ -8,6 +8,7 @@
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/project_trust.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -402,6 +403,8 @@ void Editor::draw_project_dialog() {
                 dlgError_ = r.error().to_string();
             else {
                 dlgError_.clear();
+                trust_created_project(
+                    stdfs::path(r->dir));  // made here, so it is the user's own (fa/tooling/project_trust.h)
                 open_project(r->dir);
             }
         }

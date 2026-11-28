@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -35,6 +36,9 @@ Command make_ai_command();
 Command make_feedback_command();
 Command make_docs_command();
 Command make_hooks_command();
+Command make_trust_command();
+// Tests only: what `factoria trust` takes for "stdin is a terminal" (an empty function = ask the operating system).
+void set_trust_terminal_probe_for_test(std::function<bool()> probe);
 
 // ---- output ----
 void print_json(std::ostream& out, const Json& j);  // pretty, newline-terminated

@@ -93,6 +93,39 @@ its own:
 `FA_EDITOR_NATIVE_MENU=0` makes the macOS editor draw the in-window bar instead, as on the other systems (the editor
 autotest does this by itself: it clicks the bar with injected mouse events).
 
+## Project trust
+
+A project can run code on your computer without anybody reading it: the native plugins its `factoria.json` names (a
+library loaded into the editor with your rights), the scripts in `tools/` and the tests in `tests/` (a tool or a test may
+ask for more than reading the project and the game's state). A project you downloaded, or a file an AI wrote after
+reading hidden instructions, must not do that unasked. So when a project that has such things opens, the editor asks
+once, in a window titled **This project wants to run code on your computer**: it lists the plugins (and says each is a
+native library), and the tools and tests that ask for wider capabilities than `{read, state}` (the list comes from a scan
+of the source that runs nothing, so a capability it cannot read statically is shown as `unknown`; the decision itself
+is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more asks
+nothing, and plain tests never ask.
+
+- **Trust this version** records the hashes of exactly what is listed. A new or changed plugin library, tool or test (or a
+  changed `plugins` section) ends the trust and the window asks again, naming what changed. A file that is gone cannot
+  run anything and is only listed.
+- **Trust this folder (my own project)** trusts whatever changes in the folder from now on. It is for a project you wrote.
+- **Not now** opens the project as it is and records nothing; it asks again the next time.
+- After a grant the editor opens the project again (when there is no unsaved work; with unsaved work it says so and waits
+  for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask.
+- **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
+  **Stop trusting this project**, which forgets it.
+
+Only a person at the editor, `factoria trust` in a terminal and the project creators of this computer grant trust: **New
+project**, `factoria new`, the `project.create` command and a project copied from the Examples tab are yours and start
+trusted as the folder. There is no command that grants or forgets, because `factoria call` runs every command with every
+capability; `project.trust_status` only reads (the status as JSON: the items with their hashes and declared capabilities,
+what changed, and how to trust). The record is `project-trust.json` in the folder of `ai-trust.json` (owner-only
+permissions), keyed by the project's folder; `FACTORIA_PROJECT_TRUST_FILE` points a test process at another file. A CI
+machine, whose checkouts are fresh, names its projects in `FACTORIA_TRUSTED_PROJECTS` (folders separated by `;` on Windows
+and `:` elsewhere, trusted as the folder): that is the machine owner's setting, never the project's. See
+[Native plugins, G.5](EXTENDING.md#g5-project-trust). The editor autotest has its own section, T4
+([Testing the editor](editor/EDITOR_TESTING.md)), and writes its own record file, never yours.
+
 ## Layout
 
 The AI builds the game, so the window (maximized on Windows) is the game view and the AI chat: **Hierarchy** over **Inspector** on the left,

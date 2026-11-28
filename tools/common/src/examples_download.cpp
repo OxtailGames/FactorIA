@@ -18,6 +18,7 @@
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/setup_parse.h"
 #include "setup_internal.h"
 #include "util.h"
@@ -759,6 +760,9 @@ Result<ScaffoldResult> create_example_project(const SetupContext& ctx, const std
         fs::replace_file(fs::os_path(download.path), fs::os_path(cachedZip), ec);
         if (!ec) download.keep();
     }
+
+    // The person asked for this copy on this computer: it is their own project, trusted as a folder (fa/tooling/project_trust.h).
+    trust_created_project(dir);
 
     ScaffoldResult result;
     result.dir = fs::path_to_utf8(dir);
