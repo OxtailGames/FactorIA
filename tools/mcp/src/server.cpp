@@ -185,6 +185,36 @@ Json text_result(const std::string& text, bool isError) {
         {{"content", Json::array({Json::object({{"type", "text"}, {"text", text}})})}, {"isError", isError}});
 }
 
+// The result of a command that carries project content (command_carries_project_content): the marker as the first block, then the
+// text in a fence its content cannot close. The fence and the marker take bytes of their own, so the text is cut until the whole
+// block fits `cap` (the room for the marker and a usual fence is already taken off the cap the text was shaped to; this only
+// matters when the text holds a very long run of backticks, which makes the fence longer).
+Json data_result(const std::string& marker, std::string text, bool isError, std::size_t cap, Json image = Json()) {
+    std::string fenced = fence_content(text);
+    for (int round = 0; fenced.size() + marker.size() > cap && round < 8 && !text.empty(); ++round) {
+        const std::size_t over = fenced.size() + marker.size() - cap;
+        text = std::string(mcp_detail::utf8_prefix(text, text.size() > over + 16 ? text.size() - over - 16 : 0));
+        fenced = fence_content(text);
+    }
+    if (fenced.size() + marker.size() > cap) {
+        // A run of backticks that the cuts above did not shorten enough (the fence is one longer than the run, twice): a hard cut
+        // that always fits. Keep the first bytes up to a quarter of the cap, then drop every backtick run the fence cannot hold.
+        const std::string_view head = mcp_detail::utf8_prefix(text, cap / 4);
+        std::string safe;
+        for (char c : head)
+            if (c != '`') safe += c;
+        text = safe + "\n[truncated] The rest of this result was cut to fit the size limit.";
+        fenced = fence_content(text);
+    }
+    Json content = Json::array({Json::object({{"type", "text"}, {"text", marker}}),
+                                Json::object({{"type", "text"}, {"text", std::move(fenced)}})});
+    if (!image.is_null()) content.push_back(std::move(image));
+    return Json::object({{"content", std::move(content)}, {"isError", isError}});
+}
+
+// Bytes a command's result keeps free for its marker and fence.
+std::size_t data_reserve(const std::string& marker) { return marker.size() + 64; }
+
 }  // namespace
 
 const std::vector<std::string>& mcp_supported_protocols() {
@@ -799,12 +829,17 @@ Json McpServer::run_tool(const Json& params, const std::atomic<bool>* cancel) {
         if (!hint.empty()) text += "\nhint: " + hint;
         if (r.error.is_object() && r.error.contains("data") && !r.error["data"].is_null())
             text += "\ndata: " + dump_line(r.error["data"]);  // e.g. the problems a check tool found (ToolError data)
-        if (text.size() > resultCap_) {
+        // The error of a content command can quote what it read (a path, a line of a file): marked and fenced like a result.
+        const bool carriesContent = command_carries_project_content(command);
+        const std::string marker = project_content_marker();
+        const std::size_t errCap = carriesContent ? resultCap_ - data_reserve(marker) : resultCap_;
+        if (text.size() > errCap) {
             const std::size_t full = text.size();
-            text = std::string(mcp_detail::utf8_prefix(text, resultCap_ - mcp_detail::kNoteReserve));
+            text = std::string(mcp_detail::utf8_prefix(text, errCap - mcp_detail::kNoteReserve));
             text += "\n[truncated] This error is " + std::to_string(full) + " bytes; the first " +
                     std::to_string(text.size()) + " are shown.";
         }
+        if (carriesContent) return data_result(marker, std::move(text), true, resultCap_);
         return text_result(text, true);
     }
 
@@ -848,11 +883,16 @@ Json McpServer::run_tool(const Json& params, const std::atomic<bool>* cancel) {
         }
     }
 
+    // A content command's result also carries a marker and a fence (below): the text is shaped to a cap that leaves room for them.
+    const bool carriesContent = command_carries_project_content(command);
+    const std::string marker = project_content_marker();
+    const std::size_t cap = carriesContent ? resultCap_ - data_reserve(marker) : resultCap_;
+
     // Over the cap: cut down, with a `_truncated` note that says how to get the rest (the cut result stays valid JSON).
-    const bool over = mcp_detail::json_size(result) > resultCap_;
+    const bool over = mcp_detail::json_size(result) > cap;
     auto shape = [&](Json value) {
-        mcp_detail::ShapedResult shaped = mcp_detail::shape_result(std::move(value), resultCap_);
-        const std::string truncation = mcp_detail::truncation_note(shaped, resultCap_, pagingArgs, narrowingArgs);
+        mcp_detail::ShapedResult shaped = mcp_detail::shape_result(std::move(value), cap);
+        const std::string truncation = mcp_detail::truncation_note(shaped, cap, pagingArgs, narrowingArgs);
         const Json mark = Json::object({{"note", truncation}});
         Json out;
         if (shaped.value.is_object()) {
@@ -863,7 +903,7 @@ Json McpServer::run_tool(const Json& params, const std::atomic<bool>* cancel) {
         } else {
             out = Json::object({{"result", std::move(shaped.value)}, {"_truncated", mark}});
         }
-        if (mcp_detail::json_size(out) > resultCap_) out = Json::object({{"_truncated", mark}});  // a very long note
+        if (mcp_detail::json_size(out) > cap) out = Json::object({{"_truncated", mark}});  // a very long note
         return out;
     };
 
@@ -874,8 +914,11 @@ Json McpServer::run_tool(const Json& params, const std::atomic<bool>* cancel) {
         text = dump_line(shape(std::move(result)));
     } else {
         text = dump_pretty(result);
-        if (text.size() > resultCap_) text = dump_line(result);  // the indentation alone would pass the cap
+        if (text.size() > cap) text = dump_line(result);  // the indentation alone would pass the cap
     }
+    // Project content (a file, a log, test output, a feedback report) reaches the model as data: a marker block, then the
+    // text in a fence its content cannot close (command_carries_project_content). The JSON itself is unchanged.
+    if (carriesContent) return data_result(marker, std::move(text), false, resultCap_, std::move(image));
     Json content = Json::array({Json::object({{"type", "text"}, {"text", std::move(text)}})});
     if (!image.is_null()) content.push_back(std::move(image));
     return Json::object({{"content", std::move(content)}, {"isError", false}});
@@ -934,7 +977,13 @@ Json McpServer::handle_request(const std::string& method, const Json& params, co
         if (!r.ok())
             return error_response(id, kResourceNotFound, r.error().message,
                                   Json::object({{"uri", uri}, {"hint", r.error().hint}}));
-        Json content = Json::object({{"uri", r->uri}, {"mimeType", r->mimeType}, {"text", r->text}});
+        // A project file (factoria://project/...) is project content: data under the marker, in a fence its text cannot close. The
+        // docs are the engine's own text and stay as they are, and so does AGENTS.md: it is the project's instructions to its agent
+        // by design. mimeType is the file's.
+        std::string resourceText = r->text;
+        if (r->uri.rfind("factoria://project/", 0) == 0 && r->uri != "factoria://project/AGENTS.md")
+            resourceText = wrap_content_for_model(project_content_marker(), resourceText);
+        Json content = Json::object({{"uri", r->uri}, {"mimeType", r->mimeType}, {"text", std::move(resourceText)}});
         return ok_response(id, Json::object({{"contents", Json::array({content})}}));
     }
     if (method == "prompts/list") {

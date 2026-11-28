@@ -76,6 +76,18 @@ rest is what a reader needs only once working with it. `details` is printed afte
 the description MCP and the built-in agent send ends with a sentence that names that section (`command_details_pointer`).
 So nothing is lost: the arguments table of the reference has always carried each argument's own description.
 
+### Project content is data
+Text a project carries (a file, a log line, test output, a feedback report) can hold hidden instructions. `command_carries_project_content(name)` (`core/command.h`; the set is `project_content_commands()`, and its doc comment holds the rule:
+a command is in it when its result holds free text from a file, a log, a script, the running game, a remote server or another
+model; one whose result the engine generates alone stays out) names the commands whose result has some; add a command with that
+kind of result to the set. The exits to a model wrap it, with `project_content_marker()` and `fence_content()` (a fence longer than
+any run of backticks in the text): the MCP server's tools/call (`McpServer::run_tool`, the error of such a command too, and
+`resources/read` of `factoria://project/...` except `AGENTS.md`, the project's instructions to its agent; `skills_prompt` likewise) and a test (`command_paths_test.cpp`) checks every name of the set is a real command and `AgentSession::execute_tool`, which sets `ToolResult::dataMarker` so the hooks and
+the loop guard read the result as the command returned it and the session wraps it afterwards; an external MCP server's result
+(an error too) gets `tool_server_content_marker(server)` and a sub-agent's report `agent_report_marker(role)`. The agents' system
+prompt fences the manifest, file names, feedback titles and REVIEW.md. The JSON a command returns, and so what `factoria call` and scripts see, is never changed. The
+instruction texts (MCP instructions, agent prompts, AI_GUIDE.md, the AGENTS.md template) carry the rule; a test checks them.
+
 ### Capabilities
 A command says what it can do outside the engine's memory with `CommandInfo::capabilities` (`core/capability.h`), a set of
 these (JSON names are camelCase):

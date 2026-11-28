@@ -1054,3 +1054,24 @@ TEST_CASE("capabilities: names, JSON and parsing, with did-you-mean on an unknow
     CHECK_FALSE(CapabilitySet::parse(Json::parse("{}")).ok());
     CHECK_FALSE(CapabilitySet::parse_list("read, writ").ok());
 }
+
+TEST_CASE("project content as data: the set is sorted and unique, the fence beats any run of backticks") {
+    const auto& names = fa::project_content_commands();
+    REQUIRE_FALSE(names.empty());
+    for (std::size_t i = 1; i < names.size(); ++i)
+        CHECK(names[i - 1] < names[i]);  // sorted: the lookup is a binary search
+    for (const std::string& n : names) CHECK(fa::command_carries_project_content(n));
+    CHECK_FALSE(fa::command_carries_project_content("fs.write"));
+    CHECK_FALSE(fa::command_carries_project_content("docs.read"));
+    CHECK_FALSE(fa::command_carries_project_content(""));
+    for (const char* n : {"fs.read", "fs.list", "script.eval", "game.state", "feedback.verdicts",
+                          "feedback.share_preview", "project.validate", "ai.run", "ai.review"})
+        CHECK_MESSAGE(fa::command_carries_project_content(n), n);
+
+    const std::string text = "a ````` b `` c";
+    const std::string fenced = fa::fence_content(text);
+    CHECK(fenced == std::string(6, '`') + "\n" + text + "\n" + std::string(6, '`'));
+    CHECK(fa::fence_content("plain").rfind("```\n", 0) == 0);
+    CHECK(fa::wrap_content_for_model("marker", "x") == "marker\n```\nx\n```");
+    CHECK(fa::agent_report_marker("worker").find("worker") != std::string::npos);
+}

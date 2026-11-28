@@ -431,6 +431,30 @@ TEST_CASE("session: PostToolUse adds context and feedback to the result, PostToo
     CHECK(has(f["error"].get<std::string>(), "scene main is broken"));
 }
 
+TEST_CASE("session: a PostToolUse hook gets a content command's result as the command returned it; the model gets it "
+          "as data, "
+          "the hook's words after it") {
+    HookHarness h;
+    CommandInfo rd;
+    rd.name = "fs.read";
+    rd.summary = "Read a file.";
+    h.registry.add(rd, [](const Json&) { return Json::object({{"content", "hello ``` there"}}); });
+    h.add("post", merged(command_hook("PostToolUse", "fs_read", R"(cat > "$FACTORIA_PROJECT_DIR/post.json")"),
+                         command_hook("PostToolUse", "fs_read",
+                                      R"(echo '{"hookSpecificOutput":{"additionalContext":"remember the limit"}}')")));
+    h.provider->script = {tool_response({call("a", "fs_read")}), text_response("ok")};
+    REQUIRE(h.run("go").ok);
+    REQUIRE(fsys::exists(h.proj.path / "post.json"));
+    const Json f = Json::parse(read_file((h.proj.path / "post.json").string()));
+    REQUIRE(f["tool_response"].is_object());  // parsed JSON, not the fenced string
+    CHECK(f["tool_response"]["content"] == "hello ``` there");
+    const std::string seen = h.tool_result_text(1);
+    CHECK(seen.rfind(project_content_marker() + "\n````\n", 0) == 0);
+    const auto closing = seen.find("\n````\n\n[Context from hooks]\n");
+    REQUIRE(closing != std::string::npos);  // the hook's own words sit after the fence, not inside it
+    CHECK(has(seen.substr(closing), "remember the limit"));
+}
+
 TEST_CASE("session: a Stop hook that blocks makes the model continue (capped); continue:false ends the run") {
     {
         HookHarness h;

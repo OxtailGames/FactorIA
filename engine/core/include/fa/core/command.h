@@ -380,4 +380,31 @@ struct CommandCapabilityRow {
 // bug of the module (a renamed command): it is logged as an error, not ignored.
 void declare_command_capabilities(CommandRegistry& registry, std::initializer_list<CommandCapabilityRow> rows);
 
+// Project content as data for a model (the "AI sees project text as data" rule, ARCHITECTURE_COMMANDS.md, "Project content is
+// data"). Text a project carries (files, logs, test output, feedback reports) can hold hidden instructions; the code that
+// sends a command's result to a model (the MCP server's tools/call, the in-engine agent's execute_tool) wraps it. The JSON
+// scripts and `factoria call` see is never changed.
+// True for the commands whose result carries text the model must not obey: `project_content_commands()`.
+// The rule that decides the set: a command is in it when its result holds free text or names that came from a file, a log, a
+// script, the running game, a project's scenes and documents (entity names, tags, string fields, layer and bone names an
+// import brought in), a remote server or another model (file contents and names, search hits, logs, test and validation output,
+// script values and errors, feedback reports, verdicts and the server's replies, skills, asset provenance, copied entities,
+// recorded transcripts and play sessions, a vision model's verdict, another agent's report or review). Prefer marking too much
+// over too little. A command whose result the engine generates alone (docs, settings values, versions, numbers, ids,
+// measurements) stays out, and so does one that only writes.
+bool command_carries_project_content(std::string_view command);
+// Every command of that set, sorted by name (the instruction texts list them from here).
+const std::vector<std::string>& project_content_commands();
+// The one-line marker that precedes project content.
+std::string project_content_marker();
+// The marker of what an external MCP server (or another tool) returned.
+std::string tool_server_content_marker(std::string_view serverName);
+// The marker of what a sub-agent (another model) reported back.
+std::string agent_report_marker(std::string_view role);
+// `text` in a fenced block (backticks, always longer than the longest run of backticks in `text`, so the content cannot close
+// it), without the marker.
+std::string fence_content(std::string_view text);
+// marker + "\n" + fence_content(text).
+std::string wrap_content_for_model(std::string_view marker, std::string_view text);
+
 }  // namespace fa
