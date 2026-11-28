@@ -446,6 +446,9 @@ struct TestReport {
     std::vector<ScriptError> loadErrors;  // files that failed to load/compile
     std::vector<TestLogLine> otherLogs;   // script output outside any test (file top level, load)
     bool ok() const { return failed == 0 && loadErrors.empty(); }
+    // Non-empty when no test ran at all because every one was skipped (passed == 0 and skipped > 0): a green run that checked
+    // nothing. The exit code stays 0 (a skipped test is not a failure); the CLI prints it and `warning` is in the JSON.
+    std::string warning() const;
     Json to_json() const;
     std::string summary() const;
 };
@@ -465,15 +468,19 @@ struct ScriptPlugin {
     std::vector<Function> functions;
 };
 
-// A project tool (tools/*.js) that was NOT evaluated because it asks for more than {read, state} and the project is not
-// trusted. No top-level code of the file ran. It is registered as a stub command `project.<name>` that only says why, so the
-// tool lists of the CLI, the MCP server and the AI show it as skipped.
+// A project tool (tools/*.js) that is not registered because it asks for more than {read, state} and the project is not
+// trusted. Two cases: the static scan of its text saw it ask for more, and the file was never evaluated (`evaluated` false: no
+// top-level code ran); or the scan was fooled, the file was evaluated with {read, state} at most (its top level could not use more)
+// and its registered declaration turned out wider, so it was unregistered (`evaluated` true). Either way a stub command
+// `project.<name>` only says why, so the tool lists of the CLI, the MCP server and the AI show it as skipped.
 struct SkippedTool {
     std::string file;     // project-relative path
     std::string command;  // "project.<name>" ("" when the name could not be read or is taken)
     std::vector<std::string>
         capabilities;    // what its declaration asks for ("unknown" when it cannot be read statically)
     std::string reason;  // the teaching sentence the stub and the skipped list give
+    bool evaluated =
+        false;  // the file was evaluated (with {read, state} at most) before its declaration was found wider
 };
 
 class ScriptDebugger;
@@ -516,8 +523,11 @@ public:
     // and a tool that asks for more is not evaluated (skipped_tools()). Trusted: tests get what they ask for and the report
     // lists it (TestCaseResult::grantedCapabilities). What "asks for more" means is fa/core/js_capability_scan.h's rule.
     void set_project_trusted(std::function<bool()> trusted);
-    // The tools the last reload_tools left unevaluated because the project is not trusted (empty when it is).
+    // The tools the last reload_tools left out because the project is not trusted (empty when it is).
     const std::vector<SkippedTool>& skipped_tools() const;
+    // The trust record changed while this process runs (the editor's "Trust this version" / "Stop trusting", a grant in this
+    // process): asks the host again and loads the tools again, so skipped tools become tools and tools become stubs at once.
+    void project_trust_changed();
 
     // The `plugins` object of scripts (call before init; the typings and api_manifest list them too).
     void set_plugins(std::vector<ScriptPlugin> plugins);

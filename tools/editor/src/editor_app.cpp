@@ -735,8 +735,14 @@ bool Editor::boot(const std::string& dirIn) {
             if (verified) {
                 apply_project_trust(cfg, dir);  // a check or a grant found it trusted: its plugins load from this start
             } else {
-                // Not known yet: the trust check starts after this engine does. No plugin opens meanwhile.
-                cfg.projectTrusted = [this] {
+                // Not known yet: the trust check starts after this engine does. No plugin opens meanwhile (plugins ask once,
+                // at start). Once a check or a grant verified this folder, the project's tools and tests ask the record as
+                // any host does, so a grant that cannot reopen yet still loads them (project_trust_changed).
+                cfg.projectTrusted = [this, dir] {
+                    std::error_code ecq;
+                    if (!trustVerifiedDir_.empty() &&
+                        (trustVerifiedDir_ == dir || std::filesystem::equivalent(trustVerifiedDir_, dir, ecq)))
+                        return project_trusted(std::filesystem::path(dir));
                     trustPluginsHeldBack_ = true;
                     return false;
                 };

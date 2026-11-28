@@ -92,8 +92,9 @@ struct TestHost : ScriptHost {
     Input& input() override { return in; }
     Audio& audio() override { return au; }
     Physics& physics() override { return ph; }
-    MemoryClipboard clip;  // clipboard.* in tests: in memory, like a headless run
-    Clipboard* clipboard() override { return &clip; }
+    MemoryClipboard clip;                    // clipboard.* in tests: in memory, like a headless run
+    Clipboard* clipboardOverride = nullptr;  // a test that wants a clipboard that is not the in-memory stand-in
+    Clipboard* clipboard() override { return clipboardOverride ? clipboardOverride : &clip; }
     Renderer* renderer() override { return nullptr; }
     PlatformServices* platform_services() override { return &platformServices; }
     MemoryWebSocketClient websockets;              // websocket.connect in tests: a scripted server, game.websocket

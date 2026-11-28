@@ -120,6 +120,17 @@ TEST_CASE("mcp and ai: an untrusted project's wide tool is listed as skipped, an
         if (has(d.description, "SKIPPED (project not trusted)") && has(d.description, "factoria trust")) aiStub = true;
     CHECK(aiStub);
 
+    // project.validate does not evaluate the skipped tool and says it was not checked.
+    auto validated = session->registry().call("project.validate", Json::object());
+    CAPTURE(validated.error.dump());
+    REQUIRE(validated.ok);
+    const std::string notes = validated.result.dump();
+    CHECK(has(notes, "tools/builder.js"));
+    CHECK(has(notes, "not loaded and not checked"));
+    auto top2 = session->registry().call("script.eval", Json::object({{"code", "typeof globalThis.BUILDER_TOP"}}));
+    REQUIRE(top2.ok);
+    CHECK(top2.result["value"].get<std::string>() == "undefined");
+
     // Trusting the project and reloading the tools evaluates the file.
     REQUIRE(grant_project_trust(scratch.root / "game", TrustMode::Folder).ok());
     REQUIRE(session->registry().call("script.reload").ok);

@@ -5250,7 +5250,7 @@
       N.captionClear();
       N.testAccessibility();
       N.testQuit(true);
-      N.clipboardSet("");
+      N.clipboardReset();
       N.testSystemLanguages();
       N.testDevice();
       if (N.renderScaleGet() !== 1) N.renderScaleSet(1);

@@ -97,6 +97,8 @@ struct Behaviour {
 
 // The sentence that says how a person trusts the project (script_tools.cpp).
 const char* trust_how_text();
+std::shared_ptr<const CapabilityHintProvider>
+untrusted_tool_hint();  // the words of a refusal inside an untrusted project's tool
 
 struct ToolEntry {
     std::string commandName;
@@ -142,12 +144,43 @@ struct ScriptSystem::Impl {
     void deliver_websockets();
     std::vector<ScriptPlugin> plugins;       // set_plugins: the `plugins` object of scripts
     std::function<bool()> projectTrustedFn;  // set_project_trusted; empty = not trusted
-    std::optional<bool> trustCache;          // the answer for the current reload_tools / run_tests (they reset it)
-    std::vector<SkippedTool> skippedTools;   // reload_tools: tools not evaluated because the project is not trusted
-    bool project_trusted() {                 // asked lazily: a project with nothing wide never computes it
+    // The host's answer, kept until the next reload_tools / run_tests / refresh_modules / project_trust_changed (they reset it and
+    // ask again; the host's answer reads the trust record and the project's files by (path, size, time), so asking again is a
+    // directory walk and a stat per code file, not a new hash of the project).
+    std::optional<bool> trustCache;
+    std::optional<bool>
+        toolsLoadedTrusted;  // the answer reload_tools loaded the tools under (refresh_modules compares it)
+    std::vector<SkippedTool> skippedTools;  // reload_tools: tools not evaluated because the project is not trusted
+    bool project_trusted() {                // asked lazily; a test run asks only when something needs it
         if (!trustCache) trustCache = projectTrustedFn ? projectTrustedFn() : false;
         return *trustCache;
     }
+    // >0 while the code of an untrusted project's tool (its top level, its modules, its handler and the jobs it pumps) runs: the
+    // natives that reach the network, the platform's services or the clipboard refuse then, like a command that needs more than
+    // {read, state}. The tests of an untrusted project are refused only what is real: a test that reaches the in-memory clipboard,
+    // the scripted WebSocket server and the fake store (headless runs, `factoria test`, `factoria call`, the MCP server) touches
+    // nothing outside the process. script.eval is bound for commands only (its CommandCapabilityScope), not for these natives.
+    int untrustedRunning = 0;
+    struct UntrustedCodeScope {
+        int& counter;
+        bool active;
+        UntrustedCodeScope(int& c, bool on) : counter(c), active(on) {
+            if (active) ++counter;
+        }
+        ~UntrustedCodeScope() {
+            if (active) --counter;
+        }
+        UntrustedCodeScope(const UntrustedCodeScope&) = delete;
+        UntrustedCodeScope& operator=(const UntrustedCodeScope&) = delete;
+    };
+    bool untrusted_code_running(bool real) {
+        if (untrustedRunning > 0) return true;
+        if (!real) return false;
+        return inTestRun && !project_trusted();
+    }
+    // {message, hint} of the refusal of `what` (e.g. "http.fetch") when untrusted code runs, else nothing.
+    // `real`: what the call would reach is outside the process (the system clipboard, a real store, the network).
+    std::optional<std::pair<std::string, std::string>> untrusted_refusal(const std::string& what, bool real);
     Json plugins_json() const;  // [{name, error?, functions: [{name, doc}]}] (script_api.cpp)
 
     // ---- errors
@@ -477,6 +510,8 @@ struct ScriptSystem::Impl {
     // ================= tools & tests (script_tools.cpp)
     void reload_tools();
     void unregister_tools();
+    // Registers the stub command of a tool left out because the project is not trusted, and lists it (skippedTools).
+    void add_skipped_tool(SkippedTool t, const std::string& commandName);
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter);
     void reset_for_test_file();
     void set_scales_quietly(float uiScale, float textScale);

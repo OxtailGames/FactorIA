@@ -131,6 +131,8 @@ void Editor::trust_grant(TrustMode mode) {
     // is what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
     // unsaved work, a running game or an AI run only says so.
     if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy()) {
+        if (engine_)
+            engine_->scripts().project_trust_changed();  // the project's tools load now, not at the next reopening
         trust_check_start(TrustCheck::Quiet);
         notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project (File > "
                "Recent "
@@ -283,6 +285,9 @@ void Editor::draw_trust_window() {
                 } else {
                     trustError_.clear();
                     trust_check_start(TrustCheck::Quiet);  // the window shows the new status when it is read
+                    // Its tools become stubs at once (and run with {read, state} only from now on); plugins already loaded stay
+                    // until the project is reopened.
+                    if (engine_) engine_->scripts().project_trust_changed();
                     notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
                 }
             }

@@ -708,7 +708,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     fa::EngineConfig cfg;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
-    cfg.projectTrusted = [] { return true; };  // its plugins are the export's own, linked or packed with the game
+    cfg.projectTrusted = [] { return true; };  // its plugins, tools and tests are the export's own: its maker trusted them
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));

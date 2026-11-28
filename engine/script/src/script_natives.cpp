@@ -74,6 +74,13 @@ struct CStr {
 
 JSValue throw_err(JSContext* ctx, const std::string& msg) { return JS_ThrowPlainError(ctx, "%s", msg.c_str()); }
 
+// A thrown Error with a message of any length (JS_ThrowPlainError cuts at 255 bytes).
+JSValue throw_long(JSContext* ctx, const std::string& msg) {
+    JSValue exc = JS_NewError(ctx);
+    JS_SetPropertyStr(ctx, exc, "message", JS_NewStringLen(ctx, msg.data(), msg.size()));
+    return JS_Throw(ctx, exc);
+}
+
 // What the watchdog throws: JS cannot catch it, so the script stops at once (check_interrupt() has set timedOut).
 JSValue throw_interrupted(JSContext* ctx) {
     JSValue exc = JS_NewInternalError(ctx, "interrupted");
@@ -3289,8 +3296,16 @@ NATIVE(clipboardSupported) {
     return JS_NewBool(ctx, c && c->supported());
 }
 
+// What a script reaches through `I->host`: the system's, or a stand-in that touches nothing outside the process.
+static bool clipboard_is_real(Impl* I) {
+    Clipboard* c = I->host->clipboard();
+    return c && c->supported() && dynamic_cast<MemoryClipboard*>(c) == nullptr;
+}
+
 NATIVE(clipboardGet) {
     SETUP;
+    if (auto refused = I->untrusted_refusal("clipboard.read()", clipboard_is_real(I)))
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     Clipboard* c = I->host->clipboard();
     const std::string text = c && c->supported() ? c->get() : std::string();
     return JS_NewStringLen(ctx, text.data(), text.size());
@@ -3298,7 +3313,15 @@ NATIVE(clipboardGet) {
 
 NATIVE(clipboardSet) {  // (text)
     SETUP;
+    if (auto refused = I->untrusted_refusal("clipboard.write()", clipboard_is_real(I)))
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     if (Clipboard* c = I->host->clipboard(); c && c->supported()) c->set(arg_str(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+NATIVE(clipboardReset) {  // the test harness's own reset between tests: not a script's write, so no trust refusal
+    SETUP;
+    if (Clipboard* c = I->host->clipboard(); c && c->supported()) c->set("");
     return JS_UNDEFINED;
 }
 
@@ -4749,6 +4772,21 @@ NATIVE(platformStart) {  // (method, args) -> {id, answer?} | {mistake: {message
     if (args.is_null()) args = Json::object();
     PlatformServices* services = I->host->platform_services();
     JSValue o = JS_NewObject(ctx);
+    // What this call would reach: the engine's HTTP client or a real store plugin, not the fake backend (headless runs, tests,
+    // `factoria call`, the MCP server), which answers what game.platform.respond scripted.
+    bool realService = false;
+    if (services) {
+        const PlatformBackend* http = services->http_backend();
+        const std::string backend =
+            (method == "http.fetch" && http) ? http->name() : services->info().value("backend", "none");
+        realService = backend != "fake" && backend != "none";
+    }
+    if (auto refused = I->untrusted_refusal(
+            method, realService)) {  // http.fetch, the stores, ads...: nothing of an untrusted project's tools
+        JS_SetPropertyStr(ctx, o, "mistake",
+                          I->from_json(Json::object({{"message", refused->first}, {"hint", refused->second}})));
+        return o;
+    }
     if (!services) {
         JS_SetPropertyStr(ctx, o, "mistake",
                           I->from_json(Json::object({{"message", "this run has no platform services"}, {"hint", ""}})));
@@ -4838,6 +4876,9 @@ NATIVE(
     };
     WebSocketClient* client = I->host->websocket_client();
     if (!client) return mistake("this run has no WebSocket client", "");
+    if (auto refused =
+            I->untrusted_refusal("websocket.connect()", dynamic_cast<MemoryWebSocketClient*>(client) == nullptr))
+        return mistake(refused->first, refused->second);
     const NetworkPolicy none;
     PlatformServices* services = I->host->platform_services();
     auto checked = check_ws_url(arg_str(ctx, argc, argv, 0), services ? services->network() : none);
@@ -5529,6 +5570,7 @@ const Reg kRegs[] = {
     R(clipboardSupported, 0),
     R(clipboardGet, 0),
     R(clipboardSet, 1),
+    R(clipboardReset, 0),
     R(testSystemLanguages, 1),
     R(testVibrations, 0),
     R(testRumbles, 0),
