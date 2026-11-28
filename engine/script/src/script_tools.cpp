@@ -80,8 +80,33 @@ std::optional<std::pair<std::string, std::string>> Impl::untrusted_refusal(const
         std::string("This project is not trusted. ") + trust_how_text());
 }
 
+SkippedTool* Impl::stub_for(const std::string& commandName) {
+    for (SkippedTool& t : skippedTools)
+        if (!t.command.empty() && t.command == commandName) return &t;
+    return nullptr;
+}
+
 void Impl::add_skipped_tool(SkippedTool t, const std::string& cname) {
-    if (!host->commands().has(cname) && !tools.count(cname)) {
+    // The name is taken: a tool that runs wins over a stub, whatever the order of the files; between two stubs the first file wins.
+    // The loser is listed as skipped (without a command) and gets a load error that names both files.
+    std::string owner;
+    if (auto it = tools.find(cname); it != tools.end())
+        owner = it->second.file + " (a tool that is loaded)";
+    else if (SkippedTool* other = stub_for(cname))
+        owner = other->file + " (also skipped, and loaded first)";
+    else if (host->commands().has(cname))
+        owner = "the built-in command " + cname;
+    if (!owner.empty()) {
+        ScriptError e;
+        e.file = t.file;
+        e.message =
+            "tool name '" + cname.substr(std::string("project.").size()) + "' of " + t.file + " (skipped: " +
+            (t.evaluated ? "its declaration is wider than {read, state}" : "it asks for more than {read, state}") +
+            ", and this project is not trusted) is also the name of " + owner + "; " +
+            (tools.count(cname) ? "the tool that runs keeps the name" : "the first keeps the name") +
+            ". Rename one of them";
+        record_error(std::move(e), t.file);
+    } else {
         t.command = cname;
         CommandInfo info;
         info.name = cname;
@@ -107,24 +132,29 @@ void Impl::unregister_tools() {
     skippedTools.clear();
 }
 
-void Impl::reload_tools() {
+void Impl::reload_tools(bool askAgain) {
     if (!host || !ctx) return;
     std::set<std::string> before;
     for (auto& [name, t] : tools) before.insert(name);
     unregister_tools();
     // The answer is asked again for every (re)load: a project can be trusted while the editor runs. Not inside a test run, which
     // loads the tools again for every test file (reset_modules) and asked once when it started: hashing the project each time
-    // would be the cost of the run.
-    if (!inTestRun) trustCache.reset();
-    toolsLoadedTrusted =
-        project_trusted();  // what refresh_modules compares: the tools below are loaded under this answer
+    // would be the cost of the run. refresh_modules has just asked and says so (askAgain false): the host is asked once.
+    if (!inTestRun && askAgain) trustCache.reset();
+    // The host is asked only when something below needs the answer (a tool file to scan or to scope): a project with no tools
+    // never asks (the editor's answer also decides what is held back from plugins). What was asked is what refresh_modules compares.
+    toolsLoadedTrusted.reset();
 
     std::vector<std::string> files = fs::list("tools", true, ".js");
     for (const std::string& file : files) {
         // A project nobody trusted runs no tool that asks for more than {read, state}: the file is not evaluated at all (its
         // top level would run with the user's rights), it is read as text and scanned. The same rule as the trust dialog's
-        // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it.
+        // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it. The text that was scanned is
+        // the text that is evaluated (pinnedSources, used by the module loader), so a file that changes in between cannot be scanned
+        // as one thing and run as another; its hash is the one of that text too.
+        std::optional<std::string> scanned;
         if (auto source = fs::read_text(file)) {
+            scanned = *source;
             const DeclaredCapabilities declared = scan_declared_capabilities(*source, true);
             if (declared.wide && !project_trusted()) {
                 SkippedTool t;
@@ -156,7 +186,9 @@ void Impl::reload_tools() {
         std::optional<CommandCapabilityScope> narrowTopLevel;
         if (!trusted) narrowTopLevel.emplace(capability_sets::test_script(), untrusted_tool_hint());
         UntrustedCodeScope untrustedTop(untrustedRunning, !trusted);
+        if (scanned) pinnedSources[file] = *scanned;
         auto ns = import_module(file, &detail);
+        pinnedSources.erase(file);
         narrowTopLevel.reset();
         if (!ns) {
             if (detail.message.empty()) {
@@ -196,6 +228,20 @@ void Impl::reload_tools() {
             continue;
         }
         std::string cname = "project." + name;
+        // A stub of another file (wide, not trusted) holds the name: this tool runs, so it wins. The stub gives the name up and its
+        // file gets the load error, naming both (the same result whichever file comes first).
+        if (SkippedTool* stub = stub_for(cname)) {
+            ScriptError e;
+            e.file = stub->file;
+            e.message = "tool name '" + name + "' of " + stub->file + " (skipped: " +
+                        (stub->evaluated ? "its declaration is wider than {read, state}"
+                                         : "it asks for more than {read, state}") +
+                        ", and this project is not trusted) is also the name of " + file +
+                        ", a tool that is loaded; the tool that runs keeps the name. Rename one of them";
+            record_error(std::move(e), stub->file);
+            host->commands().remove(cname);
+            stub->command.clear();
+        }
         if (host->commands().has(cname)) {
             ScriptError e;
             e.file = file;
@@ -259,7 +305,10 @@ void Impl::reload_tools() {
         entry.commandName = cname;
         entry.file = file;
         entry.fn = std::move(def);
-        if (auto text = fs::read_text(file)) entry.hash = sha256_hex(*text).substr(0, 16);
+        if (scanned)
+            entry.hash = sha256_hex(*scanned).substr(0, 16);  // the text that ran
+        else if (auto text = fs::read_text(file))
+            entry.hash = sha256_hex(*text).substr(0, 16);
         entry.loadedAt = iso_utc_ms(unix_time_ms_now());
         tools[cname] = std::move(entry);
         host->commands().add(std::move(info), [this, cname](const Json& args) -> Json {
@@ -373,6 +422,7 @@ void Impl::reload_tools() {
             }
         }
     }
+    toolsLoadedTrusted = trustCache;  // empty when nothing asked: refresh_modules then has nothing to compare
     std::set<std::string> after;
     for (auto& [name, t] : tools) after.insert(name);
     if (toolsChanged && before != after)

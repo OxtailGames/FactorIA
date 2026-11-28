@@ -989,7 +989,7 @@
       for (const n of this.nexts) n.cancel();
       return this;
     }
-    onComplete(fn) { this.o.onComplete = ((prev) => () => { if (prev) prev(this); fn(this); })(this.o.onComplete); return this; }
+    onComplete(fn) { fn = bindUntrusted(fn); this.o.onComplete = ((prev) => () => { if (prev) prev(this); fn(this); })(this.o.onComplete); return this; }
     next(target, props, options) {
       const t = makeTween(target, props, options);
       if (this.cancelled) { t.cancelled = true; if (this.dropped) t.dropped = true; else t.$resolve(false); return t; }
@@ -1059,6 +1059,7 @@
 
   function makeTween(target, props, options) {
     const o = Object.assign({ duration: 1, delay: 0, ease: "linear", repeat: 0, yoyo: false }, options || {});
+    for (const k of ["onStart", "onUpdate", "onComplete", "ease"]) o[k] = bindUntrusted(o[k]);
     if (typeof target === "number") {
       if (typeof props !== "number") throw new Error("tween(from, to, { onUpdate }): both values must be numbers, e.g. tween(0, 100, { duration: 2, onUpdate: (v) => label.text = String(v) })");
       if (typeof o.onUpdate !== "function") throw new Error("tween(from, to, options) needs options.onUpdate(value) to receive the value");
@@ -1112,13 +1113,26 @@
     for (const t of tweens.list.slice()) if (target === undefined || t.target === target) t.cancel();
   }
 
+  // ======================================================================================================== untrusted callbacks
+  // A callback that the code of an untrusted project's tool registers (a timer, a world.on listener, an input.onBack handler, a
+  // WebSocket handler, a tween callback) is called later, by the game's frames, outside that tool. It remembers where it came from:
+  // the engine calls it counted as untrusted code, with {read, state} as the most a command can do (ScriptSystem::Impl::callUntrusted).
+  // Not wrapped: promise continuations a tool leaves pending (the job queue is the engine's, a continuation cannot be tagged) and
+  // behaviours (an entity's Script component names a project script, which is game code the engine builds at the next sync).
+  function bindUntrusted(fn) {
+    if (typeof fn !== "function" || !N.untrustedNow()) return fn;
+    const bound = function (...args) { return N.callUntrusted(fn, this, ...args); };
+    bound.$orig = fn;
+    return bound;
+  }
+
   // ======================================================================================================== timers
   const timers = {
     list: [], nextId: 1, now: 0,
     add(owner, seconds, fn, repeat) {
       if (typeof fn !== "function") throw new Error("after/every expect a function as second argument");
       if (!(seconds >= 0)) throw new Error("after/every expect a duration in seconds >= 0");
-      const t = { id: this.nextId++, owner, due: this.now + seconds, interval: seconds, repeat, fn, cancelled: false };
+      const t = { id: this.nextId++, owner, due: this.now + seconds, interval: seconds, repeat, fn: bindUntrusted(fn), cancelled: false };
       this.list.push(t);
       return { cancel() { t.cancelled = true; }, get active() { return !t.cancelled; } };
     },
@@ -1171,7 +1185,7 @@
     if (typeof name !== "string" || typeof fn !== "function") throw new Error("world.on(name, fn) expects an event name and a function");
     let arr = listeners.get(name);
     if (!arr) { arr = []; listeners.set(name, arr); }
-    const l = { fn, owner: owner ?? null, dead: false };
+    const l = { fn: bindUntrusted(fn), owner: owner ?? null, dead: false };
     arr.push(l);
     return () => { l.dead = true; const a = listeners.get(name); if (a) { const i = a.indexOf(l); if (i >= 0) a.splice(i, 1); } };
   }
@@ -1427,7 +1441,7 @@
     onBack(fn) {
       if (typeof fn !== "function")
         throw new Error(`input.onBack(fn) expects a function, e.g. input.onBack(() => { if (menu.open) { menu.close(); return true; } return false; }), but got ${inspect(fn)}`);
-      const handler = { fn };
+      const handler = { fn: bindUntrusted(fn) };
       backHandlers.push(handler);
       return () => { const i = backHandlers.indexOf(handler); if (i >= 0) backHandlers.splice(i, 1); };
     },
@@ -3359,12 +3373,12 @@
         throw new Error(`websocket.on(${platformArg(event)}, fn): unknown event${sug ? ` (did you mean '${sug}'?)` : ""}; use ${quotedList(WS_EVENTS)}`);
       }
       if (typeof fn !== "function") throw new Error(`websocket.on(${platformArg(event)}, fn): fn must be a function, but got ${platformArg(fn)}`);
-      st.handlers[event].push(fn);
+      st.handlers[event].push(bindUntrusted(fn));
       return () => this.off(event, fn);
     }
     off(event, fn) {
       const list = wsStates.get(this).handlers[event];
-      const i = list ? list.indexOf(fn) : -1;
+      const i = list ? list.findIndex((h) => h === fn || h.$orig === fn) : -1;
       if (i >= 0) list.splice(i, 1);
     }
     // send(data) -> true when the message was queued, false when the connection is not open (still connecting, waiting to

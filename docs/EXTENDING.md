@@ -547,9 +547,20 @@ and tests that ask for more than `{read, state}` are skipped:
   trust it"). A test of an untrusted project is refused those natives only where they would reach outside the
   process: a window's clipboard, a real store, the system's HTTP and WebSocket clients (the editor). Headless runs, `factoria
   test`, `factoria call` and the MCP server use in-memory stand-ins and a fake store (docs/PLATFORM.md) that touch nothing, and a
-  test that uses them runs as always. `script.eval` is bound for command calls only (`{read, state}`), not for these natives. Not covered: storage (it is the `state` capability, which every tool has), `plugins.call`
-  (a plugin runs native code of its own: the plugin gate) and a promise continuation a tool leaves pending, which runs later as
-  game code with the game's rules. Game scripts in play mode keep their own rules.
+  test that uses them runs as always (a non-in-memory WebSocket client or a store that is not the fake one is refused). `script.eval` is bound for command calls only (`{read, state}`), not for these natives.
+  The same rule covers `mesh.save` (it writes a `.glb` into the project: refused) and `ui.speak` (the line is recorded for
+  `game.spoken()` but the system's speech is never started); `game.screenshot` of a test is refused outside `.factoria/`
+  (the examples' own tests keep their screenshots under `.factoria/screenshots/`), and the harness's per-test clipboard reset
+  clears a real clipboard only in a trusted project. Work a tool leaves behind keeps the rule it was registered under: a timer
+  or behaviour callback, an event listener, an `input.onBack` handler, a WebSocket handler and a tween's `onStart`,
+  `onUpdate`, `onComplete` and `ease` that untrusted code registers run later under the same `{read, state}` scope and the same
+  refusals. Game code that an untrusted tool runs by calling `game.step` (a behaviour's `onUpdate`, a listener the game
+  registered) runs while the tool is on the stack, so it sees the refusals too (`http.fetch` fails, hints say "not trusted").
+  Not covered: storage (it is the `state` capability, which every tool has), `plugins.call`
+  (a plugin runs native code of its own: the plugin gate), a promise continuation a tool leaves pending (QuickJS runs it from its
+  own job queue, where the engine cannot tell who made it) and a behaviour the tool spawns (a Script component is game code
+  that the scene creates, with the game's rules, whoever added the entity): those run later as game code. A callback
+  registered before the project lost trust keeps the rule it had. Game scripts in play mode keep their own rules.
   Tools that ask for `{read, state}` only load and run as always.
 - The rule for "asks for more" is one function (`scan_declared_capabilities`, fa/core/js_capability_scan.h) for the dialog's
   list and for the first filter. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
@@ -558,8 +569,14 @@ and tests that ask for more than `{read, state}` are skipped:
   (`factoria trust` or `factoria trust --forget` in another terminal, another editor window) takes effect at the next scene load
   or `script.reload` (`refresh_modules`), which ask the host again: when the answer is not the one the tools were loaded under,
   they load again, in both directions (a revoked project's wide tools become stubs and its narrow ones get the `{read, state}`
-  scope). Until then the tools stay as they were loaded and calls keep the answer given at the last load. A run of tests asks
-  once, when it starts.
+  scope). One question per load, and none for a project with no tools: `refresh_modules` asks and the reload it triggers uses that answer. Until then the tools stay
+  as they were loaded, and calls use the last answer the host gave; that answer is dropped (so the next call asks again) at the
+  end of a run of tests, when `project_trust_changed` runs and when the host's answer function is replaced. A run of tests
+  asks once, when it starts.
+  A stub's name and a loaded tool's name are one name: the tool that runs keeps it, whichever file comes first, and the file
+  that lost gets a load error naming both files (two stubs: the first file in load order keeps the name). The text of a tool
+  that is evaluated is the text the scan read, and `toolVersion.hash` is that text's hash, so a file edited between the scan
+  and the evaluation cannot run as something the scan did not see.
 - A trusted project runs both as before, and the test report lists what each test was granted beyond `{read, state}`
   (`factoria test` prints `granted beyond {read, state}: writeProject`, `project.test` has `grantedCapabilities` on the
   case). Trust is asked when the tools are loaded and when the tests start: after you trust a project in the editor or at

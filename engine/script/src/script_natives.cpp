@@ -1483,8 +1483,11 @@ NATIVE(speak) {  // (text, interrupt) -> true when the system was asked to say i
     SETUP;
     const I18n* L = I->host->i18n();
     const std::string language = L && L->enabled() ? L->language() : std::string();
+    // The code of an untrusted project's tool, or a test of one, does not make the system speak: the line is recorded (game.spoken())
+    // and the call answers as a headless run does. It does not throw, so a game that speaks from a test it is stepped in still runs.
+    const bool say = !I->untrusted_refusal("ui.speak()", I->host->speech().has_system_backend());
     return JS_NewBool(
-        ctx, I->host->speech().speak(arg_str(ctx, argc, argv, 0), language, arg_bool(ctx, argc, argv, 1, true)));
+        ctx, I->host->speech().speak(arg_str(ctx, argc, argv, 0), language, arg_bool(ctx, argc, argv, 1, true), say));
 }
 
 NATIVE(stopSpeaking) {
@@ -2018,6 +2021,8 @@ NATIVE(meshList) {  // () -> [info]; mesh.list
 
 NATIVE(meshSave) {  // (id, path) -> the path written; mesh.save
     SETUP;
+    if (auto refused = I->untrusted_refusal("mesh.save()", true))  // it writes a .glb into the project
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     auto got = W.meshes().get(arg_str(ctx, argc, argv, 0));
     if (!got.ok()) return throw_err(ctx, "mesh.save: " + got.error().to_string());
     auto path = save_mesh_glb((*got)->data, arg_str(ctx, argc, argv, 1));
@@ -3276,6 +3281,25 @@ NATIVE(inTestRun) {  // whether `factoria test` (or a test run of the editor) is
     return JS_NewBool(ctx, I->inTestRun);
 }
 
+NATIVE(
+    untrustedNow) {  // whether the code of an untrusted project's tool is running now: what a callback registered now must remember
+    SETUP;
+    return JS_NewBool(ctx, I->untrustedRunning > 0);
+}
+
+// (fn, thisValue, ...args): calls fn the way the tool that registered it would have: counted as untrusted code (the natives that
+// reach the network, the platform's services or the clipboard refuse) and with {read, state} as the most a command can do. The
+// timers, listeners, back handlers, WebSocket handlers and tween callbacks that a tool of an untrusted project registers run later
+// in the game's frames; the prelude calls them through here.
+NATIVE(callUntrusted) {
+    SETUP;
+    if (argc < 2 || !JS_IsFunction(ctx, argv[0]))
+        return JS_ThrowTypeError(ctx, "callUntrusted(fn, thisValue, ...args)");
+    Impl::UntrustedCodeScope untrusted(I->untrustedRunning, true);
+    CommandCapabilityScope narrow(capability_sets::test_script(), untrusted_tool_hint());
+    return JS_Call(ctx, argv[0], argv[1], argc - 2, argv + 2);
+}
+
 NATIVE(quitCancel) {  // event.cancel() of game.on("quit"): the window stays open
     SETUP;
     I->quitCancelled = true;
@@ -3321,7 +3345,10 @@ NATIVE(clipboardSet) {  // (text)
 
 NATIVE(clipboardReset) {  // the test harness's own reset between tests: not a script's write, so no trust refusal
     SETUP;
-    if (Clipboard* c = I->host->clipboard(); c && c->supported()) c->set("");
+    // The user's real clipboard is cleared only for a project the user trusted: a test run of an untrusted project (the editor's) has
+    // no right to it, not even to empty it. The in-memory stand-in is always cleared.
+    if (Clipboard* c = I->host->clipboard(); c && c->supported() && (!clipboard_is_real(I) || I->project_trusted()))
+        c->set("");
     return JS_UNDEFINED;
 }
 
@@ -5389,6 +5416,15 @@ NATIVE(testStep) {
 NATIVE(testScreenshot) {
     SETUP;
     std::string err;
+    // It writes a PNG into the project. A test of an untrusted project may keep its pictures in the scratch folder `.factoria/` (the
+    // examples' screenshot tests do) and nowhere else: a picture over an asset of the project is a write the test was not granted.
+    if (auto refused = I->untrusted_refusal("game.screenshot()", true)) {
+        auto norm = fs::normalize_checked(arg_str(ctx, argc, argv, 0));
+        if (!norm || norm->rfind(".factoria/", 0) != 0) {
+            const std::string message = refused->first + " Only a path under .factoria/ is allowed. " + refused->second;
+            return JS_NewString(ctx, message.c_str());
+        }
+    }
     if (!I->host->screenshot_simulated(arg_str(ctx, argc, argv, 0), arg_num(ctx, argc, argv, 1, 1.0),
                                        arg_str(ctx, argc, argv, 2), &err))
         return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
@@ -5566,6 +5602,8 @@ const Reg kRegs[] = {
     R(testQuit, 1),
     R(quitCancel, 0),
     R(inTestRun, 0),
+    R(untrustedNow, 0),
+    R(callUntrusted, 2),
     R(testCloseWindow, 0),
     R(clipboardSupported, 0),
     R(clipboardGet, 0),

@@ -21,6 +21,19 @@
 
 namespace fa::test {
 
+// A platform backend whose name is not "fake": for the trust rule it is a real store (a plugin). Answers at once and counts the requests
+// it was given, so a test sees whether a refused call reached it.
+class StoreLikeBackend final : public PlatformBackend {
+public:
+    int requests = 0;
+    std::string name() const override { return "teststore"; }
+    std::vector<std::string> services() const override { return platform_services_all(); }
+    void request(std::uint64_t id, const std::string&, const Json&, const PlatformSink& sink) override {
+        ++requests;
+        sink.complete(id, Json::object());
+    }
+};
+
 inline void write_file(const std::filesystem::path& root, const std::string& rel, const std::string& text) {
     auto p = root / rel;
     std::filesystem::create_directories(p.parent_path());
@@ -100,6 +113,19 @@ struct TestHost : ScriptHost {
     MemoryWebSocketClient websockets;              // websocket.connect in tests: a scripted server, game.websocket
     WebSocketClient* websocketOverride = nullptr;  // a test that wants another client (an unavailable one)
     WebSocketClient* websocket_client() override { return websocketOverride ? websocketOverride : &websockets; }
+    // What a window's host has: a client that is not the in-memory one (named like a system client, never available here).
+    std::unique_ptr<WebSocketClient> systemLikeWebSocket;
+    void use_system_like_websocket() {
+        systemLikeWebSocket = make_unavailable_websocket_client("curl", "the test host pretends to be a system client");
+        websocketOverride = systemLikeWebSocket.get();
+    }
+    // The platform backend of a store plugin instead of the fake one (the host starts with the fake).
+    StoreLikeBackend* storeLikeBackend = nullptr;
+    void use_store_like_platform_backend() {
+        auto backend = std::make_unique<StoreLikeBackend>();
+        storeLikeBackend = backend.get();
+        platformServices.set_backend(std::move(backend), "the test host pretends to be a store plugin");
+    }
     const I18n* i18n() override { return &loc; }
     std::string set_language(std::string_view language) override {  // what Engine::switch_language does
         const std::string previous = loc.language();

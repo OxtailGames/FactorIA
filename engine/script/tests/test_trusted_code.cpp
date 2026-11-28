@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "fa/core/hash.h"
 #include "fa/core/js_capability_scan.h"
 #include "test_host.h"
 
@@ -544,4 +545,412 @@ TEST_CASE(
     auto w = h.scripts.eval("typeof globalThis.LATE_WIDE");
     REQUIRE(w.ok());
     CHECK(w->get<std::string>() == "undefined");  // never evaluated
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// POLISH-SCRIPT: deferred work, natives that write or reach outside, the counter, stub names, one trust question
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+
+void add_step_command(TestHost& h) {
+    h.cmds.add(
+        {"fake.step", "builtin", "", Json::object({{"type", "object"}, {"properties", Json::object()}}), false, "fake"},
+        [&h](const Json&) {
+            h.step_frames(1);
+            return Json::object();
+        });
+    REQUIRE(h.cmds.declare_capabilities("fake.step", CapabilitySet{Capability::Read, Capability::State}));
+}
+
+// What a script global holds ("" when it was never set).
+std::string global_text(TestHost& h, const std::string& name) {
+    auto r = h.scripts.eval("String(globalThis." + name + " ?? '')");
+    REQUIRE(r.ok());
+    return r->get<std::string>();
+}
+
+const char* kDeferredBehaviour = R"JS(
+import { Behaviour, clipboard } from "factoria";
+export default class Bhv extends Behaviour {
+  key = "T_TIMER";
+  onStart() {
+    this.after(0.001, () => {
+      try { clipboard.write(this.key); globalThis[this.key] = "ran"; } catch (e) { globalThis[this.key] = String(e.message); }
+    });
+  }
+}
+)JS";
+
+// A tool of {read, state} that leaves work behind: a listener, a back handler, a tween, a WebSocket handler, a timer (through the
+// behaviour it spawns and steps) and a promise continuation. Each one tries the clipboard when it runs.
+const char* kDeferredTool = R"JS(
+import { fa, world, tween, input, clipboard } from "factoria";
+const attempt = (key) => { try { clipboard.write(key); globalThis[key] = "ran"; } catch (e) { globalThis[key] = String(e.message); } };
+export default { name: "deferred", summary: "s", capabilities: ["read", "state"], run() {
+  world.on("deferred.ping", () => attempt("T_LISTENER"));
+  input.onBack(() => { attempt("T_BACK"); return true; });
+  tween(0, 1, { duration: 0.001, onUpdate: () => attempt("T_TWEEN_UPDATE"), onComplete: () => attempt("T_TWEEN_DONE") });
+  globalThis.CONN.on("message", () => attempt("T_WS"));
+  new Promise((resolve) => { globalThis.RESOLVE = resolve; }).then(() => attempt("T_PROMISE"));
+  world.spawn({ id: "b1", components: { Script: { path: "scripts/bhv.js" } } });
+  fa.call("fake.step", {});
+  return 1;
+} };
+)JS";
+
+// Runs the deferred tool in a project (trusted or not) and steps the game until the deferred work has run.
+void run_deferred_tool(TestHost& h) {
+    add_step_command(h);
+    h.file("scripts/bhv.js", kDeferredBehaviour);
+    h.file("tools/deferred.js", kDeferredTool);
+    REQUIRE(h.start());
+    REQUIRE(h.scripts.eval("globalThis.CONN = websocket.connect('wss://game.example.com/room'); 1").ok());
+    auto call = h.cmds.call("project.deferred");
+    REQUIRE(call.ok);
+    h.step_frames(3);  // the connection opens
+    REQUIRE(h.websockets.peer(0) != nullptr);
+    h.websockets.peer(0)->send_text("hi");
+    REQUIRE(h.scripts.eval("world.emit('deferred.ping')").ok());
+    h.in.on_back();
+    h.step_frames(4);
+    REQUIRE(h.scripts.eval("RESOLVE()").ok());  // the continuation runs here, in the eval's jobs
+}
+
+const Json kNetSettings = Json::parse(R"({"network": {"hosts": ["game.example.com"], "purpose": "Test."}})");
+
+}  // namespace
+
+TEST_CASE("project trust: what an untrusted tool registers runs later as untrusted code, a trusted tool's does not") {
+    const char* keys[] = {"T_LISTENER", "T_BACK", "T_TWEEN_UPDATE", "T_TWEEN_DONE", "T_WS", "T_TIMER"};
+    {
+        TestHost h("trust_deferred_untrusted", kNetSettings);
+        h.projectIsTrusted = false;
+        run_deferred_tool(h);
+        for (const char* k : keys) {
+            INFO(k);
+            const std::string m = global_text(h, k);
+            CHECK(contains(
+                m, "not trusted"));  // the clipboard was refused when the callback ran, long after the tool returned
+        }
+        CHECK(h.clip.get() == "T_PROMISE");  // the only write that got through is the promise continuation (below)
+        // Not wrapped, and said so in the docs: a promise continuation the tool left pending runs as game code.
+        CHECK(global_text(h, "T_PROMISE") == "ran");
+        // Game code that did not come from a tool is not touched: a behaviour spawned by the game keeps working with the clipboard.
+        REQUIRE(h.scripts
+                    .eval("world.spawn({ id: 'b2', components: { Script: { path: 'scripts/bhv.js', props: { key: "
+                          "'T_GAME_TIMER' } } } }); 1")
+                    .ok());
+        h.step_frames(4);
+        CHECK(global_text(h, "T_GAME_TIMER") == "ran");
+        CHECK(h.clip.get() == "T_GAME_TIMER");
+        h.clip.set("");
+    }
+    {
+        TestHost h("trust_deferred_trusted", kNetSettings);
+        h.projectIsTrusted = true;
+        run_deferred_tool(h);
+        for (const char* k : keys) {
+            INFO(k);
+            CHECK(global_text(h, k) == "ran");
+        }
+        CHECK(global_text(h, "T_PROMISE") == "ran");
+    }
+}
+
+TEST_CASE("project trust: the untrusted counter stays balanced after a tool that throws and with nested tools") {
+    TestHost h("trust_counter");
+    h.projectIsTrusted = false;
+    h.file("tools/thrower.js",
+           "export default { name: 'thrower', summary: 's', capabilities: ['read', 'state'], run() { throw new "
+           "Error('boom'); } };");
+    h.file("tools/tool_error.js", "import { ToolError } from 'factoria';\n"
+                                  "export default { name: 'tool_error', summary: 's', capabilities: ['read', 'state'], "
+                                  "run() { throw new ToolError('no', 'try this'); } };");
+    h.file("tools/late_throw.js", "export default { name: 'late_throw', summary: 's', capabilities: ['read', 'state'], "
+                                  "async run() { await null; throw new Error('late'); } };");
+    h.file("tools/inner.js", "import { clipboard } from 'factoria';\n"
+                             "export default { name: 'inner', summary: 's', capabilities: ['read', 'state'], run() {\n"
+                             "  try { clipboard.write('i'); return 'ran'; } catch (e) { return 'refused'; } } };");
+    h.file("tools/outer.js",
+           "import { fa, clipboard } from 'factoria';\n"
+           "export default { name: 'outer', summary: 's', capabilities: ['read', 'state'], run() {\n"
+           "  const inner = fa.call('project.inner', {});\n"
+           "  let after; try { clipboard.write('o'); after = 'ran'; } catch (e) { after = 'refused'; }\n"
+           "  return { inner, after }; } };");
+    REQUIRE(h.start());
+    auto reaches_clipboard = [&] { return h.scripts.eval("clipboard.write('free'); 1").ok(); };
+    CHECK(reaches_clipboard());  // outside any tool: not counted
+    for (const char* tool : {"project.thrower", "project.tool_error", "project.late_throw"}) {
+        INFO(tool);
+        CHECK_FALSE(h.cmds.call(tool).ok);
+        CHECK(reaches_clipboard());
+    }
+    auto nested = h.cmds.call("project.outer");
+    REQUIRE(nested.ok);
+    CHECK(nested.result["inner"] == "refused");
+    CHECK(nested.result["after"] == "refused");  // still counted after the inner tool returned
+    CHECK(reaches_clipboard());
+    CHECK(h.clip.get() == "free");
+}
+
+TEST_CASE("project trust: a stub's name and a tool's name collide the same way whichever file comes first") {
+    TestHost h("trust_stub_names");
+    h.projectIsTrusted = false;
+    const std::string wide =
+        "export default { name: '%s', summary: 's', capabilities: ['read', 'writeProject'], run() { "
+        "return 1; } };";
+    const std::string narrow = "export default { name: '%s', summary: 's', capabilities: ['read', 'state'], run() { "
+                               "return 'narrow'; } };";
+    auto make = [&](const char* tpl, const char* name) {
+        std::string t = tpl;
+        t.replace(t.find("%s"), 2, name);
+        return t;
+    };
+    h.file("tools/a_wide_first.js", make(wide.c_str(), "first"));        // the stub comes first ...
+    h.file("tools/b_narrow_first.js", make(narrow.c_str(), "first"));    // ... the narrow tool second
+    h.file("tools/c_narrow_second.js", make(narrow.c_str(), "second"));  // the narrow tool comes first ...
+    h.file("tools/d_wide_second.js", make(wide.c_str(), "second"));      // ... the stub second
+    h.file("tools/e_wide_third.js", make(wide.c_str(), "third"));        // two stubs: the first file keeps the name
+    h.file("tools/f_wide_third.js", make(wide.c_str(), "third"));
+    REQUIRE(h.start());
+    // The tool that runs keeps the name in both orders.
+    for (const char* name : {"project.first", "project.second"}) {
+        INFO(name);
+        auto r = h.cmds.call(name);
+        REQUIRE(r.ok);
+        CHECK(r.result == "narrow");
+    }
+    auto third = h.cmds.call("project.third");
+    CHECK_FALSE(third.ok);
+    CHECK(contains(third.error.dump(), "project_not_trusted"));
+    CHECK(contains(third.error.dump(), "tools/e_wide_third.js"));  // the stub of the first file
+    // Every loser has a load error that names both files; nobody else has one.
+    auto error_for = [&](const std::string& file, const std::string& other) {
+        for (const ScriptError& e : h.scripts.errors())
+            if (e.file == file) return contains(e.message, file) && contains(e.message, other);
+        return false;
+    };
+    CHECK(error_for("tools/a_wide_first.js", "tools/b_narrow_first.js"));
+    CHECK(error_for("tools/d_wide_second.js", "tools/c_narrow_second.js"));
+    CHECK(error_for("tools/f_wide_third.js", "tools/e_wide_third.js"));
+    CHECK(h.scripts.errors().size() == 3);
+    // Reloading gives the same result.
+    h.scripts.reload_tools();
+    CHECK(h.cmds.call("project.first").result == "narrow");
+    CHECK(h.cmds.call("project.second").result == "narrow");
+    CHECK(h.scripts.errors().size() == 3);
+}
+
+TEST_CASE("project trust: refresh_modules asks the host once when the answer changed, and the tool's hash is the text "
+          "that ran") {
+    TestHost h("trust_ask_once");
+    h.projectIsTrusted = true;
+    const std::string source =
+        "export default { name: 'hashed', summary: 's', capabilities: ['read', 'state'], run() { return {}; } };";
+    h.file("tools/hashed.js", source);
+    REQUIRE(h.start());
+    CHECK(h.cmds.call("project.hashed").result["toolVersion"]["hash"] == sha256_hex(source).substr(0, 16));
+    int asked = 0;
+    bool answer = true;
+    h.scripts.set_project_trusted([&] {
+        ++asked;
+        return answer;
+    });
+    h.scripts.refresh_modules();
+    CHECK(asked == 1);  // nothing changed: one question
+    answer = false;
+    asked = 0;
+    h.scripts.refresh_modules();  // the answer changed: the tools load again, under the same answer
+    CHECK(asked == 1);
+    CHECK(h.cmds.call("project.hashed").ok);
+    CHECK(asked == 1);
+    // A module that changed and a trust answer that changed: still one question.
+    h.file("tools/hashed.js", source + "\n// edited");
+    answer = true;
+    asked = 0;
+    h.scripts.refresh_modules(true);
+    CHECK(asked == 1);
+}
+
+TEST_CASE("project trust: mesh.save and ui.speak are refused to the code of an untrusted tool, written and said for a "
+          "trusted one") {
+    const char* tool = R"JS(
+import { mesh, ui } from "factoria";
+export default { name: "natives", summary: "s", capabilities: ["read", "state"], run() {
+  const out = {};
+  const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0,1,2] });
+  try { out.save = mesh.save(m, "assets/models/made.glb"); } catch (e) { out.save = "refused: " + String(e.message); }
+  out.speak = ui.speak("hello");
+  return out;
+} };
+)JS";
+    class Voice final : public SpeechBackend {
+    public:
+        bool available() override { return true; }
+        void speak(std::string_view, std::string_view, bool) override { ++said; }
+        void stop() override {}
+        int said = 0;
+    };
+    for (const bool trusted : {false, true}) {
+        INFO((trusted ? "trusted" : "untrusted"));
+        TestHost h(trusted ? "trust_natives_write_t" : "trust_natives_write_u");
+        h.projectIsTrusted = trusted;
+        h.file("tools/natives.js", tool);
+        Voice* voice = nullptr;
+        h.speech().set_backend_factory([&voice] {
+            auto v = std::make_unique<Voice>();
+            voice = v.get();
+            return v;
+        });
+        REQUIRE(h.start());
+        auto r = h.cmds.call("project.natives");
+        REQUIRE(r.ok);
+        CHECK(h.speech().spoken().size() == 1);  // recorded either way (game.spoken())
+        const bool written = std::filesystem::exists(h.root / "assets/models/made.glb");
+        if (trusted) {
+            CHECK(written);
+            REQUIRE(voice != nullptr);
+            CHECK(voice->said == 1);
+        } else {
+            CHECK_FALSE(written);
+            CHECK(contains(r.result["save"].get<std::string>(), "not trusted"));
+            CHECK(voice == nullptr);  // the system's speech was never even started
+        }
+    }
+}
+
+TEST_CASE("project trust: a test of an untrusted project may keep screenshots under .factoria/ and nowhere else") {
+    const char* tests = R"JS(
+import { test, expect, game } from "factoria:test";
+test("outside", () => {
+  let m = ""; try { game.screenshot("assets/shot.png"); } catch (e) { m = e.message; }
+  expect(m.includes("not trusted")).toBe(true);
+  expect(m.includes(".factoria/")).toBe(true);
+});
+test("scratch folder", () => {
+  let m = ""; try { game.screenshot(".factoria/screenshots/shot.png"); } catch (e) { m = e.message; }
+  expect(m.includes("no renderer")).toBe(true);   // the host was reached: this one has no renderer
+});
+test("a way out of the scratch folder", () => {
+  let m = ""; try { game.screenshot(".factoria/../assets/shot.png"); } catch (e) { m = e.message; }
+  expect(m.includes("not trusted")).toBe(true);
+});
+)JS";
+    {
+        TestHost h("trust_screenshot_u");
+        h.projectIsTrusted = false;
+        h.file("tests/shot.test.js", tests);
+        REQUIRE(h.start());
+        TestReport rep = h.scripts.run_tests({"tests/shot.test.js"});
+        CHECK(rep.passed == 3);
+        CHECK(rep.failed == 0);
+    }
+    TestHost h("trust_screenshot_t");  // trusted: every path reaches the host
+    h.file(
+        "tests/shot.test.js",
+        "import { test, expect, game } from 'factoria:test';\n"
+        "test('outside', () => { let m = ''; try { game.screenshot('assets/shot.png'); } catch (e) { m = e.message; } "
+        "expect(m.includes('no renderer')).toBe(true); });\n");
+    REQUIRE(h.start());
+    CHECK(h.scripts.run_tests({"tests/shot.test.js"}).passed == 1);
+}
+
+TEST_CASE("project trust: the test harness clears the real clipboard only of a trusted project") {
+    const char* tests = "import { test, expect } from 'factoria:test';\ntest('n', () => { expect(1).toBe(1); });\n";
+    TestHost h("trust_clipboard_reset");
+    h.projectIsTrusted = false;
+    h.file("tests/n.test.js", tests);
+    REQUIRE(h.start());
+    SystemLikeClipboard real;
+    real.text = "the user's own text";
+    h.clipboardOverride = &real;
+    CHECK(h.scripts.run_tests({"tests/n.test.js"}).passed == 1);
+    CHECK(real.text == "the user's own text");  // not even emptied
+    h.projectIsTrusted = true;
+    CHECK(h.scripts.run_tests({"tests/n.test.js"}).passed == 1);
+    CHECK(real.text.empty());
+    // The in-memory stand-in is the harness's own: always reset.
+    h.clipboardOverride = nullptr;
+    h.projectIsTrusted = false;
+    h.clip.set("left over");
+    CHECK(h.scripts.run_tests({"tests/n.test.js"}).passed == 1);
+    CHECK(h.clip.get().empty());
+}
+
+TEST_CASE("project trust: a test of an untrusted project is refused a WebSocket client and a platform backend that are "
+          "real") {
+    const Json settings = Json::parse(R"({
+      "network": {"hosts": ["game.example.com"], "purpose": "Test."},
+      "platform": {"stats": [{"id": "wins"}]}
+    })");
+    const char* tests = R"JS(
+import { test, expect } from "factoria:test";
+import { websocket, platform } from "factoria";
+test("websocket", () => {
+  let m = "ok"; try { websocket.connect("wss://game.example.com/room"); } catch (e) { m = e.message; }
+  globalThis.WS_RESULT = m;
+});
+test("platform", async () => {
+  let m = "ok"; try { await platform.stats.get("wins"); } catch (e) { m = e.message; }
+  globalThis.PLATFORM_RESULT = m;
+});
+)JS";
+    // The in-memory client and the fake backend (what tests, `factoria call` and the MCP server have): nothing leaves the process.
+    {
+        TestHost h("trust_real_backends_fake", settings);
+        h.projectIsTrusted = false;
+        h.file("tests/b.test.js", tests);
+        REQUIRE(h.start());
+        CHECK(h.scripts.run_tests({"tests/b.test.js"}).passed == 2);
+        CHECK(global_text(h, "WS_RESULT") == "ok");
+        CHECK(global_text(h, "PLATFORM_RESULT") == "ok");
+    }
+    for (const bool trusted : {false, true}) {
+        INFO((trusted ? "trusted" : "untrusted"));
+        TestHost h(trusted ? "trust_real_backends_t" : "trust_real_backends_u", settings);
+        h.projectIsTrusted = trusted;
+        h.use_system_like_websocket();
+        h.use_store_like_platform_backend();
+        h.file("tests/b.test.js", tests);
+        REQUIRE(h.start());
+        TestReport rep = h.scripts.run_tests({"tests/b.test.js"});
+        CHECK(rep.passed == 2);
+        const std::string ws = global_text(h, "WS_RESULT");
+        const std::string store = global_text(h, "PLATFORM_RESULT");
+        if (trusted) {
+            CHECK(ws == "ok");
+            CHECK(h.storeLikeBackend->requests >= 1);
+        } else {
+            CHECK(contains(ws, "not trusted"));
+            CHECK(contains(store, "not trusted"));
+            CHECK(h.storeLikeBackend->requests == 0);
+        }
+    }
+}
+
+TEST_CASE("project trust: a project with no tools never asks the host, at load or at a refresh") {
+    for (const bool trusted : {false, true}) {
+        INFO((trusted ? "trusted" : "untrusted"));
+        TestHost h(trusted ? "trust_lazy_t" : "trust_lazy_u");
+        int asked = 0;
+        h.scripts.set_project_trusted([&] {
+            ++asked;
+            return trusted;
+        });
+        h.file("scripts/a.js", "export const a = 1;");  // game code, no tools/ folder
+        REQUIRE(h.start());
+        CHECK(asked == 0);
+        h.scripts.refresh_modules();
+        h.scripts.refresh_modules(true);
+        h.scripts.reload_tools();
+        CHECK(asked == 0);
+        // A tool appears: the first load that needs the answer asks, once per load.
+        h.file(
+            "tools/narrow.js",
+            "export default { name: 'narrow', summary: 's', capabilities: ['read', 'state'], run() { return 1; } };");
+        h.scripts.reload_tools();
+        CHECK(asked == 1);
+        h.scripts.refresh_modules();
+        CHECK(asked == 2);  // one question per refresh, not per tool
+    }
 }

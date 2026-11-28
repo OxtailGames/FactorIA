@@ -844,7 +844,14 @@ JSModuleDef* ScriptSystem::Impl::load_module(const char* cname) {
     if (name == "factoria" || name == "factoria:test") return make_builtin_module(name);
     std::string file = module_file(name);
     if (file.find('*') != std::string::npos) return load_glob_module(name, file);
-    auto text = fs::read_text(file);
+    // A tool file reload_tools has just scanned is evaluated from the text it scanned, not from a second read (pinnedSources).
+    Result<std::string> text = Error{"", ""};
+    if (auto pin = pinnedSources.find(file); pin != pinnedSources.end()) {
+        text = std::move(pin->second);
+        pinnedSources.erase(pin);
+    } else {
+        text = fs::read_text(file);
+    }
     if (!text) {
         std::string from = firstImporter.count(name) && !firstImporter[name].empty()
                                ? " (imported from '" + firstImporter[name] + "')"
@@ -1763,9 +1770,11 @@ std::vector<std::string> ScriptSystem::refresh_modules(bool force) {
     // forgotten: the wide ones become stubs and the narrow ones get the {read, state} scope). The host's answer reads the trust
     // record and compares the project's files by (path, size, time), so asking again does not hash the project again.
     if (!I.inTestRun) I.trustCache.reset();  // a test run asked once when it started
-    if (!toolsAffected && I.toolsLoadedTrusted != I.project_trusted()) toolsAffected = true;
-    clear_errors();  // before reload_tools, which may record fresh errors
-    if (toolsAffected) I.reload_tools();
+    // Only when the tools were loaded under an answer: a project with no tools asks nothing here (the editor's answer also decides
+    // what is held back from plugins, and a project with nothing to gate never asks).
+    if (!toolsAffected && I.toolsLoadedTrusted && *I.toolsLoadedTrusted != I.project_trusted()) toolsAffected = true;
+    clear_errors();                            // before reload_tools, which may record fresh errors
+    if (toolsAffected) I.reload_tools(false);  // the answer above is the one to load under: the host is asked once
     return stale;
 }
 std::vector<std::string> ScriptSystem::reload_changed_modules() {
