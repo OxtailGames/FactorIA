@@ -538,6 +538,10 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
     return std::nullopt;
 }
 
+// The most a JSON or XML listing may have (Google's SDK list is about 0.4 MB, a release or a JDK listing a few KB): the
+// reply is read into memory, so a server that sends more is refused.
+constexpr std::uint64_t kMaxTextBytes = 4ull << 20;
+
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus,
                                const std::vector<std::string>& headers) {
@@ -549,6 +553,7 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
     rq.destination = fs::path_to_utf8(file);
     rq.headers = headers;
     rq.what = what;
+    rq.maxBytes = kMaxTextBytes;
     const DownloadResult r = ctx.fetch(rq);
     if (httpStatus) *httpStatus = r.httpStatus;
     // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:

@@ -110,8 +110,12 @@ std::optional<Fail> load_signed_manifest(const SetupContext& ctx, Installer& in,
         // The cap is enforced by the download (curl's --max-filesize, and the size of the file that arrived; either one is
         // checksum_mismatch), not only by the size the API announces above: that one may be 0 or a lie.
         if (auto f = download_file(ctx, a->url, file, "the signed checksum list " + a->name, a->size, nullptr, {}, cap,
-                                   true))
+                                   true)) {
+            // A file over its cap is the only checksum_mismatch of the download: it says where the release is, like the
+            // other refusals about this list.
+            if (f->code == "checksum_mismatch") f->error.hint = refusal_hint(release, "The release was changed.");
             return f;
+        }
         auto bytes = fs::read_bytes(fs::path_to_utf8(file));
         if (!bytes.ok()) return Fail{"failed", bytes.error()};
         (a == sums ? sumsBytes : a == sig ? sigBytes : versionBytes) = std::move(*bytes);

@@ -1499,7 +1499,22 @@ TEST_CASE("setup players: a file of the signed list bigger than its limit is ref
     CHECK(r.code == "checksum_mismatch");
     CHECK(r.error.message.find(std::to_string(over) + " bytes") != std::string::npos);
     CHECK(r.error.message.find(name) != std::string::npos);
+    // The hint keeps the link to the release's page, like every other refusal about the signed list.
+    CHECK(r.error.hint.find("Nothing was installed.") != std::string::npos);
+    CHECK(r.error.hint.find("releases/tag/v0.1.3") != std::string::npos);
     CHECK(w.requested == std::vector<std::string>{tags_url("v0.1.3")});  // the package was never downloaded
+    check_nothing_installed(w);
+}
+
+TEST_CASE("setup players: a release listing bigger than the limit for a JSON reply is refused") {
+    World w;
+    w.publish({linux_package()});
+    SetupContext c = w.ctx();
+    w.served[tags_url("v0.1.3")] = std::string((4u << 20) + 1, ' ');
+    const SetupResult r = setup_install(players_options("linux"), c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "checksum_mismatch");
+    CHECK(r.error.message.find("more than the") != std::string::npos);
     check_nothing_installed(w);
 }
 
