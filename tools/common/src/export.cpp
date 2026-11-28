@@ -351,7 +351,8 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
     auto project = j.contains("plugins") ? load_project(generic(p.dir)) : Result<ProjectSettings>(ProjectSettings{});
     if (!project.ok()) return project.error();
     for (const PluginSettings& plugin : project->plugins) {
-        if (auto folder = plugin_folder(generic(p.dir), plugin); folder.ok()) p.pluginFolders.push_back(folder.value());
+        if (auto folder = plugin_folder(generic(p.dir), plugin); folder.ok())
+            p.pluginFolders.push_back(fs::path_from_utf8(folder.value()));
         const std::vector<std::string> platforms = project->plugin_platforms(plugin);
         if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end()) continue;
         auto build = plugin_build(generic(p.dir), plugin, platform);
@@ -374,7 +375,7 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
                                " (allowMissingPlugins / --allow-missing-plugins is on)");
             continue;
         }
-        p.plugins.push_back({plugin.name, build.value()});
+        p.plugins.push_back({plugin.name, fs::path_from_utf8(build.value())});
     }
     if (platform != "web" && p.settings.icon_for(platform).empty())  // a web export has no icon to set
         warnings.push_back("No icon is set for " + platform +
@@ -1034,7 +1035,7 @@ std::vector<std::string> list_game_files(const stdfs::path& dir, const std::stri
     if (auto project = load_project(generic(dir)); project.ok())
         for (const PluginSettings& plugin : project->plugins)
             if (auto folder = plugin_folder(generic(dir), plugin); folder.ok())
-                p.pluginFolders.push_back(folder.value());
+                p.pluginFolders.push_back(fs::path_from_utf8(folder.value()));
     return collect_game_files(p, {});
 }
 

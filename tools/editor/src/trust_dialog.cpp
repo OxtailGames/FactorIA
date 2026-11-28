@@ -73,6 +73,21 @@ void Editor::trust_check_poll() {
     trustChecking_ = false;
     if (r) {
         trust_ = std::move(*r);
+        if (trust_.trusted) trustVerifiedDir_ = projectDir_;
+        // The engine of this project started before its trust was known and held its plugins back: now they may load.
+        if (trust_.trusted && trustPluginsHeldBack_ && trustWhy_ == TrustCheck::Boot && trustAutoReopen_ &&
+            pendingOpen_.empty()) {
+            trustPluginsHeldBack_ = false;
+            if (has_unsaved_work())
+                notify(
+                    "This project is trusted. Save your work and reopen it (File > Recent Projects) to load its native "
+                    "plugins.",
+                    1);
+            else {
+                ++trustAutoReopens_;
+                pendingOpen_ = projectDir_;  // once: the next engine starts verified
+            }
+        }
         if (trustWhy_ == TrustCheck::Boot) {
             trustError_.clear();
             trustAsked_ = !trust_.trusted && trust_.needsDecision;
@@ -112,7 +127,8 @@ void Editor::trust_grant(TrustMode mode) {
     trustError_.clear();
     trustShown_ = false;
     trustAsked_ = false;
-    // The engine loaded this project's plugins (or left them out) when it started, before anybody could answer: starting it again
+    trustVerifiedDir_ = projectDir_;  // the reopen below starts its engine with the plugins allowed
+    // The engine held this project's plugins (or left them out) when it started, before anybody could answer: starting it again
     // is what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
     // unsaved work only says so.
     if (has_unsaved_work()) {

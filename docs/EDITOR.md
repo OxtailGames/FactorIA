@@ -115,10 +115,12 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   is outside the project), the window says why and offers only **Trust this folder**.
 - **Trust this folder (my own project)** trusts whatever changes in the folder from now on, as long as `factoria.json`
   keeps its `id`. It is for a project you wrote; a project whose `factoria.json` has no `id` needs one first.
-- **Not now** opens the project with its native plugins not loaded and its tools and tests that ask for more than
+- **Not now** opens the project with its native plugins not loaded (each is a start-up problem naming its file) and its tools and tests that ask for more than
   `{read, state}` skipped, and records nothing; it asks again the next time.
 - After a grant the editor opens the project again (when there is no unsaved work; with unsaved work it says so and waits
-  for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask.
+  for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask. The editor checks trust in the background: it starts the
+  engine of a project without its plugins, and when the check says the project is trusted (or after a grant) it opens the
+  project once more by itself, when there is no unsaved work, so the plugins load.
 - **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
   **Stop trusting this project**, which forgets it.
 

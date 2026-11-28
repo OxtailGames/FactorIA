@@ -146,7 +146,8 @@ int main() {
                          ".\nhint: game.pak must be the pack `factoria export --release` writes.");
     g_cfg.projectDir = "/game";
     g_cfg.hotReload = false;
-    g_cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    g_cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    g_cfg.projectTrusted = [] { return true; };  // the export's own plugins (the web build has none that load)
     g_cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     auto proj = fa::load_project(g_cfg.projectDir);
     if (!proj.ok()) return web_error("error: " + proj.error().to_string());
@@ -526,8 +527,9 @@ int main(int argc, char** argv) {
     cfg.scene = scene;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    cfg.projectTrusted = [] { return true; };  // its plugins are the export's own, next to this executable (pluginDir)
     cfg.maxFrames = frames;
-    cfg.pluginDir = pluginDir.generic_string();
+    cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     if (auto proj = fa::load_project(cfg.projectDir); proj.ok()) {
         fa::fs::set_user_dir(desktop_user_dir(proj->id));
@@ -688,7 +690,8 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
             std::string("factoria_player " FA_ENGINE_VERSION " (build ") + fa::build_fingerprint() + ")");
     fa::EngineConfig cfg;
     cfg.hotReload = false;
-    cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    cfg.projectTrusted = [] { return true; };  // its plugins are the export's own, linked or packed with the game
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));

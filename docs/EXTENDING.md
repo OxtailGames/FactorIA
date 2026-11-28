@@ -390,6 +390,14 @@ the two iOS libraries.
 - A plugin that does not load (a missing build, an entry point that fails, a missing dependency) does not stop the
   game: it is a warning in the log, and a script that uses it gets an error with the reason. A collaborator without a
   private SDK can still run the game.
+- A project that is not trusted loads **no** plugin: nothing is opened or called, not a static plugin's start either. Each
+  plugin is one start-up problem that names its file, says when the path is outside the project (absolute or `${NAME}`) and
+  how to trust it (`factoria trust <dir>` or the editor's window); a script that uses it gets "the native plugin is not
+  loaded", like a missing build. A trusted project's library is hashed again right before it is loaded and refused when
+  it is not the file the trust check listed (a small window remains between that hash and the loader's own open, so
+  trust is for projects whose folder only you can write). The hosts ask `fa::project_trusted` through `apply_project_trust`
+  (`fa/tooling/project_trust.h`) before `Engine::init` and put the answer in `EngineConfig::projectTrusted`; an empty one
+  means not trusted. The exported player sets it to true: its plugins come from the export.
 - A library is loaded once per process and never unloaded: after rebuilding a plugin, restart `factoria run` (or the
   editor).
 
@@ -504,7 +512,7 @@ declares are read by a scan of the source that evaluates nothing, for the person
 read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
 `factoria trust` in [the CLI](CLI.md).
 
-What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load, and its tools
+What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load (none is opened or called; each is a start-up problem naming the file), and its tools
 and tests that ask for more than `{read, state}` are skipped (a skipped tool's file is not evaluated; a skipped test is
 reported as skipped).
 

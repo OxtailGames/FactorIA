@@ -23,6 +23,7 @@ PLAYER = os.path.abspath(sys.argv[3])  # multi-config builds keep it in player/<
 HOST = {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
 failures = []
 
+LIBRARY_FILE = {"windows": "example.dll", "macos": "libexample.dylib"}.get(HOST, "libexample.so")
 PROBE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin_probe.js")
 
 
@@ -83,7 +84,7 @@ def main():
         # The build, where the plugin's CMakeLists.txt would copy it.
         dest = os.path.join(folder, HOST)
         os.makedirs(dest, exist_ok=True)
-        shutil.copy(LIBRARY, os.path.join(dest, {"windows": "example.dll", "macos": "libexample.dylib"}.get(HOST, "libexample.so")))
+        shutil.copy(LIBRARY, os.path.join(dest, LIBRARY_FILE))
         code, out, err = run(["validate", game], env=env)
         check(code == 0, "validate passes with the build in place", out + err)
 
@@ -100,6 +101,25 @@ def main():
         check(code == 0, "factoria run: the probe script gets add(1, 2) = 3 and example.info", out + err)
         code, out, err = run(["call", "example.info", "--project", game], env=env)
         check(code == 0 and '"example"' in out, "factoria call example.info", out + err)
+
+        # A copy of the game that this computer never trusted (`factoria new` trusted the first one as the user's own): its
+        # plugin is not opened, the problem names the library and how to trust, and the game still runs.
+        other = os.path.join(tmp, "downloaded")
+        shutil.copytree(game, other)
+        code, out, err = run(["run", other, "--headless", "--frames", "10"], env=env)
+        text = out + err
+        check("plugin 'example' is not loaded: this project is not trusted to run native code" in text,
+              "an untrusted project's plugin is not loaded, and the problem says why", text)
+        check("factoria trust" in text and "is outside the project" in text and LIBRARY_FILE in text,
+              "...it names the library, that its path is outside the project, and how to trust", text)
+        check("plugins.example.add: the native plugin 'example' is not loaded" in text and "OK: ran" not in text,
+              "...the game started, and the script that uses the plugin is told it is not loaded", text)
+        code, out, err = run(["call", "example.info", "--project", other], env=env)
+        check(code != 0 and "example.info" in out + err, "...and its command is not there", out + err)
+        # The machine's owner names the folder (the factoria command line reads FACTORIA_TRUSTED_PROJECTS): it loads.
+        code, out, err = run(["run", other, "--headless", "--frames", "10"],
+                             env={**env, "FACTORIA_TRUSTED_PROJECTS": os.path.abspath(other)})
+        check(code == 0 and "is not loaded" not in out + err, "FACTORIA_TRUSTED_PROJECTS trusts it, and the plugin runs", out + err)
 
         # factoria export, then the exported game alone (no environment variable: the library ships with it).
         exports = os.path.join(tmp, "export")

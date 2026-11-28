@@ -11,6 +11,7 @@
 #include <optional>
 #include <system_error>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/services/platform.h"
@@ -339,7 +340,8 @@ bool load(Loaded& p, FaPluginInitFn init, std::string& error) {
     if (!init) {
 #if defined(_WIN32)
         // LOAD_WITH_ALTERED_SEARCH_PATH: the libraries the plugin needs are found next to it (its SDK's DLLs).
-        HMODULE h = LoadLibraryExW(stdfs::path(p.library).wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        HMODULE h =
+            LoadLibraryExW(fs::path_from_utf8(p.library).wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         if (!h) {
             error = "cannot load " + p.library + ": " + std::system_category().message(int(GetLastError())) +
                     ". It must be a 64-bit DLL, and the DLLs it needs must be next to it";
@@ -429,9 +431,9 @@ Result<std::string> plugin_folder(const std::string& projectDir, const PluginSet
         out += value;
         i = end + 1;
     }
-    stdfs::path p(out);
-    if (p.is_relative() && !projectDir.empty()) p = stdfs::path(projectDir) / p;
-    return p.lexically_normal().generic_string();
+    stdfs::path p = fs::path_from_utf8(out);
+    if (p.is_relative() && !projectDir.empty()) p = fs::path_from_utf8(projectDir) / p;
+    return fs::path_to_utf8(p.lexically_normal());
 }
 
 std::string plugin_library(const std::string& name, const std::string& platform) {
@@ -446,7 +448,7 @@ Result<std::string> plugin_build(const std::string& projectDir, const PluginSett
                                  const std::string& platform) {
     auto folder = plugin_folder(projectDir, plugin);
     if (!folder.ok()) return folder.error();
-    const stdfs::path dir = stdfs::path(folder.value()) / platform;
+    const stdfs::path dir = fs::path_from_utf8(folder.value()) / platform;
     const std::string where = std::string(kProjectFileName) + "#/plugins/" + plugin.name + ": ";
     const std::string notFor =
         "or, when it is not made for " + platform + ", list the platforms it is made for in \"platforms\"";
@@ -459,7 +461,7 @@ Result<std::string> plugin_build(const std::string& projectDir, const PluginSett
             found = it->path().extension() == ".aar" || it->path().extension() == ".jar";
         if (!found)
             return make_error(
-                where + dir.generic_string() + " has no Android build: no build.gradle(.kts), .aar or .jar",
+                where + fs::path_to_utf8(dir) + " has no Android build: no build.gradle(.kts), .aar or .jar",
                 "Put a Gradle library module there (the one `factoria call project.new_plugin` writes builds "
                 "lib" +
                     plugin.name + ".so into src/main/jniLibs/<abi>/), or the plugin's .aar files; " + notFor + ".");
@@ -467,7 +469,8 @@ Result<std::string> plugin_build(const std::string& projectDir, const PluginSett
         for (const char* sdk : {"iphoneos", "iphonesimulator"})
             if (!stdfs::is_regular_file(dir / sdk / ("lib" + plugin.name + ".a"), ec))
                 missing.push_back(std::string("ios/") + sdk + "/lib" + plugin.name + ".a");
-    } else if (!stdfs::is_regular_file(stdfs::path(folder.value()) / plugin_library(plugin.name, platform), ec)) {
+    } else if (!stdfs::is_regular_file(fs::path_from_utf8(folder.value()) / plugin_library(plugin.name, platform),
+                                       ec)) {
         missing.push_back(plugin_library(plugin.name, platform));
     }
     if (!missing.empty()) {
@@ -478,19 +481,67 @@ Result<std::string> plugin_build(const std::string& projectDir, const PluginSett
                               "docs/EXTENDING.md \"Native plugins\"), " +
                               notFor + ".");
     }
-    return dir.generic_string();
+    return fs::path_to_utf8(dir);
+}
+
+// A path written in factoria.json that is not part of what was downloaded with the project: absolute, with a ${NAME} part,
+// or climbing out of the project folder (the same rule as the trust record's "outsideProject").
+static bool plugin_path_outside(const std::string& written) {
+    if (written.find("${") != std::string::npos) return true;
+    const stdfs::path p = fs::path_from_utf8(written);
+    if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) return true;
+    const stdfs::path norm = p.lexically_normal();
+    return !norm.empty() && *norm.begin() == "..";
+}
+
+// The problem of a plugin that is not opened because its project is not trusted: names its library file, says when the
+// library is outside the project, and how to trust. Nothing of the plugin has been opened or called.
+static std::string untrusted_plugin_problem(const std::string& projectDir, const PluginSettings& ps,
+                                            const std::string& platform) {
+    std::string file;
+    if (auto folder = plugin_folder(projectDir, ps); folder.ok())
+        file = folder.value() + "/" + plugin_library(ps.name, platform);
+    else
+        file = ps.path + "/" + plugin_library(ps.name, platform);  // a ${NAME} that is not set here: as written
+    std::string out = "this project is not trusted to run native code, and the plugin's library " + file +
+                      " would run with your rights, so it was not opened and none of its code ran";
+    if (plugin_path_outside(ps.path))
+        out += ". Its path in factoria.json (\"" + ps.path +
+               "\") is outside the project (absolute, a ${NAME} variable or going up with ..): it is not part of what "
+               "came with the project, so look at who put it there";
+    out +=
+        ". Once you have read what the project runs, trust it: run `factoria trust \"" + projectDir +
+        "\"` in a terminal, or open the project in the editor and answer its trust dialog (File > Project Trust...). "
+        "Without the plugin the game runs, and a script that calls plugins." +
+        ps.name + " is told this";
+    return out;
 }
 
 PluginInstall install_plugins(const ProjectSettings& project, const std::string& projectDir,
-                              const std::string& libraryDir, CommandRegistry& commands, ScriptSystem& scripts) {
+                              const std::string& libraryDir, CommandRegistry& commands, ScriptSystem& scripts,
+                              const PluginGate& gate) {
     PluginInstall result;
     std::vector<ScriptPlugin> forScripts;
     const std::string platform = runtime_platform();
     std::lock_guard<std::mutex> lock(g_mutex);
+    int trust = -1;  // asked once, and only when a plugin of this platform is there to load
     for (const PluginSettings& ps : project.plugins) {
         const std::vector<std::string> platforms = project.plugin_platforms(ps);
         if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end())
             continue;  // plugins.<name> undefined
+
+        // Whether the project may run its own code: before anything of the plugin is looked up, opened or called (a static
+        // plugin and one that an earlier engine of this process loaded included: an untrusted project never gets them).
+        if (trust < 0) trust = gate.trusted && gate.trusted() ? 1 : 0;
+        if (trust == 0) {
+            const std::string reason = untrusted_plugin_problem(projectDir, ps, platform);
+            const std::string message = "plugin '" + ps.name + "' is not loaded: " + reason;
+            FA_WARN("plugin", "{}", message);
+            result.problems.push_back(message);
+            result.failed.push_back(ps.name);
+            forScripts.push_back({ps.name, reason, {}});
+            continue;
+        }
 
         // Where its library is.
         std::string library, error;
@@ -505,7 +556,7 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
                     "ios` "
                     "links into the Xcode project: export the game again)";
         } else {
-            const std::string file = stdfs::path(plugin_library(ps.name, platform)).filename().string();
+            const std::string file = fs::path_to_utf8(fs::path_from_utf8(plugin_library(ps.name, platform)).filename());
             std::error_code ec;
             if (libraryDir.empty()) {
                 auto dir = plugin_build(projectDir, ps, platform);
@@ -513,7 +564,7 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
                     library = dir.value() + "/" + file;
                 else
                     error = dir.error().message + " " + dir.error().hint;
-            } else if (library = libraryDir + "/" + file; !stdfs::is_regular_file(library, ec)) {
+            } else if (library = libraryDir + "/" + file; !stdfs::is_regular_file(fs::path_from_utf8(library), ec)) {
                 error = library +
                         " not found next to the game: export it again (`factoria export` copies the plugin's " +
                         platform + " build there)";
@@ -530,7 +581,13 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
                 auto fresh = std::make_unique<Loaded>();
                 fresh->name = ps.name;
                 fresh->library = library;
-                if (load(*fresh, staticInit, error)) p = loaded().emplace(key, std::move(fresh)).first->second.get();
+                // The file the trust check hashed must be the file that is opened: asked right before the dlopen.
+                std::string changed;
+                if (!staticInit && platform != "android" && gate.libraryUnchanged &&
+                    !gate.libraryUnchanged(library, changed))
+                    error = changed.empty() ? library + " is not the file the trust check read" : changed;
+                else if (load(*fresh, staticInit, error))
+                    p = loaded().emplace(key, std::move(fresh)).first->second.get();
             }
             if (p) error = p->error;
         }

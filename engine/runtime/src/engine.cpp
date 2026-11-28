@@ -1365,7 +1365,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.runtimeCommandNames.clear();        // what an exported player has: before plugins and the tools' extensions
     for (const CommandInfo* info : I.commands.list()) I.runtimeCommandNames.push_back(info->name);
     // Native plugins: their commands, and their functions for the scripts (plugins.<name>), before scripts.init.
-    PluginInstall installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts);
+    PluginInstall installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
+                                              PluginGate{config.projectTrusted, config.pluginLibraryUnchanged});
     for (std::string& problem : installed.problems) I.startupProblems.push_back(std::move(problem));
     I.pluginSteamDeck = installed.steamDeck;
     run_command_extensions(*this);  // the commands of developer tools (tools/authoring): none in a player

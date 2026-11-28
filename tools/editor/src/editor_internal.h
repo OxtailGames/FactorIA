@@ -1028,6 +1028,18 @@ public:
     bool trustAsked_ =
         false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
     std::string trustError_;  // a grant or forget that failed, shown in the window
+    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/EDITOR.md "Project trust"): the engine starts
+    // inside boot(), before the check that hashes the project can answer (it runs on a worker thread, and a UI thread never
+    // hashes a project), and project code must not run while that is pending. So boot() gives the engine a projectTrusted
+    // that answers false (no plugin opens) and notes that it was asked (trustPluginsHeldBack_), unless this editor already
+    // knows the project is trusted: trustVerifiedDir_ is the project a finished check or a grant of this session found
+    // trusted, and its engine asks fa::project_trusted itself (the hashes are cached by then). When a check finds the
+    // project trusted and the engine held its plugins back, the project reopens once (trust_check_poll) so they load; with
+    // unsaved work it says so instead. A reopen never repeats: the second engine starts verified.
+    std::string trustVerifiedDir_;
+    bool trustPluginsHeldBack_ = false;  // the running engine was asked for the plugins' permission and said no
+    int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)
+    bool trustAutoReopen_ = true;  // the autotest turns it off outside its trust section
 
     // Export window (export_panel.cpp): one button per platform. Each row is checked with fa::plan_export and a button
     // runs fa::export_project on a worker thread (export_job.h); the window shows the report it returns.

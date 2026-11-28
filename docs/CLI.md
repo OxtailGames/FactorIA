@@ -68,7 +68,10 @@ absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `fa
 `factoria mcp`, `factoria dap` or the editor, which also remove it from what they start). When the scan cannot tell exactly
 what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
 the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
-`factoria.json`. The read-only command is `factoria call project.trust_status`.
+`factoria.json`. The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command
+that starts its game (`run`, `test`, `call`, `mcp`, `dap`, the headless reports) loads none of its native
+plugins: each is one start-up problem that names the file, says when its path is outside the project and says to run
+`factoria trust <project>`; the run goes on (a script that uses the plugin is told "the native plugin is not loaded").
 ```
 factoria trust --status             # only print what the project would run
 factoria trust my-game              # list it, ask, trust this version

@@ -60,7 +60,8 @@ struct AppleGame {
         c.headless = true;
         c.graphics = false;
         c.hotReload = false;
-        c.platformBackend = "apple";  // headless runs force the fake otherwise
+        c.platformBackend = "apple";             // headless runs force the fake otherwise
+        c.projectTrusted = [] { return true; };  // the plugin is the build tree's own
         return c;
     }
 };

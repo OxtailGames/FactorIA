@@ -23,6 +23,7 @@
 #include "fa/core/log.h"
 #include "fa/core/private_file.h"
 #include "fa/core/strings.h"
+#include "fa/runtime/engine.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
@@ -62,7 +63,11 @@ std::mutex g_mutex;                        // guards g_testFile and the facts ca
 std::string g_testFile;                    // set_project_trust_file_for_test
 std::atomic<bool> g_envHonoured{false};    // set_trusted_projects_env_honoured: off unless the CLI's main says so
 std::atomic<std::int64_t> g_settleNs{-1};  // set_project_trust_cache_settle_for_test (< 0: kSettleNs)
-thread_local bool t_useCache = false;      // project_trusted only: the status and a grant always read every file
+// What project_trusted hashed in the plugin builds, kept for the same-bytes check (plugin_library_unchanged): per project
+// key, file key -> SHA-256. t_pins is where the call that runs now collects them.
+std::map<std::string, std::map<std::string, std::string>> g_pins;
+thread_local std::map<std::string, std::string>* t_pins = nullptr;
+thread_local bool t_useCache = false;  // project_trusted only: the status and a grant always read every file
 
 struct CacheScope {
     bool was;
@@ -509,6 +514,7 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, std::string&
     for (const auto& [rel, path] : files) {
         Facts f;
         if (!file_facts(path, false, f, problem)) return false;
+        if (t_pins) (*t_pins)[to_key(path)] = f.sha256;
         all += rel + "\n" + f.sha256 + "\n";
     }
     out = sha256_hex(all);
@@ -1108,7 +1114,58 @@ ProjectTrustStatus project_trust_status(const stdfs::path& projectDir, const std
 }
 
 bool project_trusted(const stdfs::path& projectDir, const std::string& platform) {
-    return build_status(projectDir, platform, true).status.trusted;
+    std::map<std::string, std::string> pins;
+    std::map<std::string, std::string>* const before = t_pins;
+    t_pins = &pins;
+    bool trusted = false;
+    try {
+        trusted = build_status(projectDir, platform, true).status.trusted;
+    } catch (...) {
+        t_pins = before;
+        throw;
+    }
+    t_pins = before;
+    const std::string key = to_key(projectDir);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (trusted && !pins.empty()) {
+        if (g_pins.size() > 64) g_pins.clear();  // bounded: a process that walks many projects starts again
+        g_pins[key] = std::move(pins);
+    } else {
+        g_pins.erase(key);
+    }
+    return trusted;
+}
+
+bool plugin_library_unchanged(const stdfs::path& projectDir, const stdfs::path& file, std::string& why) {
+    std::string expected;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto project = g_pins.find(to_key(projectDir));
+        if (project == g_pins.end()) return true;
+        const auto it = project->second.find(to_key(file));
+        if (it == project->second.end()) return true;
+        expected = it->second;
+    }
+    auto now = sha256_file_hex(file);
+    if (!now) {
+        why = "the plugin library " + fs::path_to_utf8(file) + " cannot be read to check it against the trust check (" +
+              now.error().message + "), so it was not opened";
+        return false;
+    }
+    if (*now != expected) {
+        why = "the plugin library " + fs::path_to_utf8(file) +
+              " changed after the project was checked for trust (it is not the file whose SHA-256 was accepted), so it "
+              "was not opened. Start again: if you did not change it, look at what did; then trust the project again";
+        return false;
+    }
+    return true;
+}
+
+void apply_project_trust(EngineConfig& cfg, const std::string& projectDir) {
+    cfg.projectTrusted = [projectDir] { return project_trusted(fs::path_from_utf8(projectDir)); };
+    cfg.pluginLibraryUnchanged = [projectDir](const std::string& file, std::string& why) {
+        return plugin_library_unchanged(fs::path_from_utf8(projectDir), fs::path_from_utf8(file), why);
+    };
 }
 
 Result<void> grant_project_trust(const stdfs::path& projectDir, TrustMode mode, const ProjectTrustStatus* reviewed) {

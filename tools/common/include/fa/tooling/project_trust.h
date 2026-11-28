@@ -71,6 +71,8 @@
 
 namespace fa {
 
+struct EngineConfig;  // fa/runtime/engine.h
+
 enum class TrustMode { Version, Folder };
 enum class TrustItemKind { Plugin, Tool, Test, PluginsSection, Module };
 // Against what the user accepted: Unchanged = as accepted; New = not there when the project was trusted; Changed = its
@@ -163,6 +165,15 @@ ProjectTrustStatus project_trust_status(const std::filesystem::path& projectDir,
 // change time. A damaged record or a folder that cannot be read answer false.
 bool project_trusted(const std::filesystem::path& projectDir, const std::string& platform = {});
 
+// The same-bytes check of a plugin library (EngineConfig::pluginLibraryUnchanged). When the last project_trusted() answer
+// for `projectDir` that was true read the hashes of the plugin builds (a `version` trust), it kept the SHA-256 of every file
+// of them in this process; this hashes `file` again, right before the engine opens it, and says false (with `why`) when it
+// is no longer the file those hashes were made of, so a library swapped between the trust check and the load never runs.
+// True for a file that check did not hash (a `folder` or environment trust, which accepts whatever changes; a file the hash
+// skips). The window between this hash and the loader's open is the loader's (a path is opened, not a handle).
+bool plugin_library_unchanged(const std::filesystem::path& projectDir, const std::filesystem::path& file,
+                              std::string& why);
+
 // Whether this process reads FACTORIA_TRUSTED_PROJECTS (default false). Only the `factoria` command line's main sets it.
 void set_trusted_projects_env_honoured(bool honoured);
 bool trusted_projects_env_honoured();
@@ -201,6 +212,14 @@ bool trust_project_created_by_command(const std::filesystem::path& projectDir);
 // record), else <user_config_dir>/project-trust.json. For one project the rules above may ignore the variable.
 void set_project_trust_file_for_test(const std::string& path);
 std::string project_trust_file();
+
+// What every host that starts an Engine of a project calls before Engine::init (the CLI's sessions and runs, the editor,
+// the MCP server, DAP, the helpers that draw with an engine): sets EngineConfig::projectTrusted to project_trusted(projectDir)
+// and EngineConfig::pluginLibraryUnchanged to plugin_library_unchanged, so the project's native plugins are opened only
+// when it is trusted, and only the files that were checked. `projectDir` is UTF-8. The answer is asked when the engine starts
+// its plugins (once, and only when the project has plugins for this platform), not here. The exported player does not call
+// this: it sets projectTrusted to return true.
+void apply_project_trust(EngineConfig& cfg, const std::string& projectDir);
 
 // The static scan itself, for tests and for docs: the capabilities a source declares. `isTool`: the source is a tool
 // module (a missing declaration then follows readOnly); else it is a test file. Never evaluates the source.
