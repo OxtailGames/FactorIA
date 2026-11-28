@@ -538,13 +538,13 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
     return std::nullopt;
 }
 
-// The most a JSON or XML listing may have (Google's SDK list is about 0.4 MB, a release or a JDK listing a few KB): the
-// reply is read into memory, so a server that sends more is refused.
+// The most a JSON or XML listing may have unless the caller says another cap (a release, a JDK listing or a licence text
+// are a few KB): the reply is read into memory, so a server that sends more is refused.
 constexpr std::uint64_t kMaxTextBytes = 4ull << 20;
 
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus,
-                               const std::vector<std::string>& headers) {
+                               const std::vector<std::string>& headers, std::uint64_t maxBytes) {
     static std::atomic<int> counter{0};
     const stdfs::path file =
         scratch / ("fetch-" + std::to_string(process_id()) + "-" + std::to_string(++counter) + ".txt");
@@ -553,16 +553,23 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
     rq.destination = fs::path_to_utf8(file);
     rq.headers = headers;
     rq.what = what;
-    rq.maxBytes = kMaxTextBytes;
+    rq.maxBytes = maxBytes ? maxBytes : kMaxTextBytes;
     const DownloadResult r = ctx.fetch(rq);
     if (httpStatus) *httpStatus = r.httpStatus;
     // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:
-    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it.
-    if (!r.ok)
-        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled"
-                    : r.tooBig                              ? "checksum_mismatch"
-                                                            : "network",
-                    r.error};
+    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it. The server may be
+    // sending an error page or a list that changed, so the hint names the address and says to try again later.
+    if (!r.ok) {
+        if (r.tooBig && !r.cancelled && !is_cancelled(ctx.cancel)) {
+            Error e = r.error;
+            e.hint = "Nothing was installed. The reply from " + url + " is bigger than the " +
+                     format_bytes(rq.maxBytes) + " that " + what +
+                     " can have: the server may be sending an error page or a list that changed. Try again later; "
+                     "if it keeps happening, open that address in a browser to see what it sends.";
+            return Fail{"checksum_mismatch", std::move(e)};
+        }
+        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    }
     auto text = tooling_detail::read_file(file);
     std::error_code ec;
     stdfs::remove(file, ec);
