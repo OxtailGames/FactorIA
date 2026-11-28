@@ -407,8 +407,8 @@ TEST_CASE("skills: path_really_inside says no when nothing proves it, and a trai
     // a name no volume accepts: where the system cannot canonicalise it, the answer is no
     const fsys::path tooLong = skill / std::string(5000, 'a') / "x.md";
     std::error_code ec;
-    fsys::weakly_canonical(tooLong, ec);
-    if (ec) CHECK_FALSE(path_really_inside(skill, tooLong));
+    const fsys::path resolved = fsys::weakly_canonical(tooLong, ec);
+    if (ec || resolved.empty()) CHECK_FALSE(path_really_inside(skill, tooLong));
     // the classifier takes the project's folder written with a separator at the end
     CHECK(is_project_skill_dir(skill.string(), w.project.str() + "/"));
     CHECK(is_project_skill_dir(skill.string() + "/", w.project.str() + "/"));
