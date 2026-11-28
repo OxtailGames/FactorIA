@@ -186,6 +186,7 @@ std::optional<std::string> fetch_license_text(const SetupContext& ctx, const Ven
     std::optional<std::string> problem;
     if (auto f = fetch_text(ctx, sdk.licenseUrl, std::string(sdk.licenseTitle), *scratch, body))
         problem = "Could not fetch the license text from " + std::string(sdk.licenseUrl) + ": " + f->error.message +
+                  (f->error.hint.empty() ? std::string() : " " + f->error.hint) +
                   " The license is also shown by the vendor's repository at that address.";
     else if (sha256_hex(body) != sdk.licenseSha256)
         problem = std::string("The text at ") + sdk.licenseUrl +

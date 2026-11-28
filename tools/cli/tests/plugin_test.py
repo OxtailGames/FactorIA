@@ -202,8 +202,10 @@ def main():
                             ttext += fh.read()
             check("probe add=3" in ttext,
                   "the same game.pak with its library beside a copy of the player opens the plugin", ttext)
-            # A release pack ignores the project given as an argument, and says so once: the Vulkan player that hands the
-            # game to the OpenGL one prints the lines itself and the OpenGL one stays quiet (FA_IGNORED_SAID).
+            # A release pack ignores the project given as an argument, and says so once. Covered here: the OpenGL player
+            # alone, and (when the Vulkan player is built beside it) the Vulkan player that hands the game to the OpenGL
+            # one at start (FA_GPU_BACKEND=gl): it prints nothing and the OpenGL one prints the lines. Not covered: the
+            # hand-over after a window that cannot draw with Vulkan (FA_INTERNAL_IGNORED_SAID), which needs a GPU that fails.
             try:
                 p = subprocess.run([os.path.join(twin, os.path.basename(PLAYER)), other, "--frames", "5"], env=tenv,
                                    capture_output=True, text=True, timeout=120)
@@ -215,6 +217,23 @@ def main():
                 itext = "timeout"
             check(itext.count("ignored: this is a release build") == 1,
                   "a release pack run with a project argument says what it ignored once", itext)
+            vk_name = os.path.basename(PLAYER).replace("factoria_player", "factoria_player_vulkan", 1)
+            vk_player = os.path.join(os.path.dirname(PLAYER), vk_name)
+            if HOST == "linux" and not os.path.isfile(vk_player):
+                print("skipped: no vulkan player next to " + PLAYER, flush=True)
+            if HOST == "linux" and os.path.isfile(vk_player):
+                shutil.copy(vk_player, twin)
+                try:
+                    p = subprocess.run([os.path.join(twin, vk_name), other, "--frames", "5"],
+                                       env=dict(tenv, FA_GPU_BACKEND="gl"), capture_output=True, text=True, timeout=120)
+                    if p.returncode == 77:
+                        print("skipped: " + (p.stdout + p.stderr).strip()[-300:], flush=True)
+                        sys.exit(1 if failures else 77)
+                    vtext = p.stdout + p.stderr
+                except subprocess.TimeoutExpired:
+                    vtext = "timeout"
+                check(vtext.count("ignored: this is a release build") == 1,
+                      "the Vulkan player handing a release pack to the OpenGL player says what it ignored once", vtext)
             # A truncated game.pak next to a copy of the player: it stops with an error that names the file.
             broken = os.path.join(tmp, "pak_broken")
             os.makedirs(broken)

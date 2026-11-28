@@ -570,6 +570,25 @@ TEST_CASE("setup: status of an empty computer writes nothing and downloads only 
     CHECK(j.at("components")[0].at("state").get<std::string>() == "missing");
 }
 
+TEST_CASE("setup: the Android SDK package list may be bigger than the other listings, up to 16 MB") {
+    World w;
+    w.serve_android();
+    SetupContext c = w.ctx();
+    SUBCASE("5 MB is read") {
+        w.served[kSdkRepositoryUrl] += "<!--" + std::string(5u << 20, ' ') + "-->";
+        const SetupStatus android = setup_status(c, "android", true);
+        REQUIRE(android.components.size() == 1);
+        REQUIRE(android.components[0].licenses.size() == 1);
+        CHECK(android.components[0].licenses[0].id == "android-sdk-license");
+    }
+    SUBCASE("over 16 MB is refused: no license is shown") {
+        w.served[kSdkRepositoryUrl] += "<!--" + std::string((16u << 20) + 1, ' ') + "-->";
+        const SetupStatus android = setup_status(c, "android", true);
+        REQUIRE(android.components.size() == 1);
+        CHECK(android.components[0].licenses.empty());
+    }
+}
+
 TEST_CASE("setup: the repository listing is fetched once while a cache is shared") {
     World w;
     w.serve_android();
@@ -1515,6 +1534,8 @@ TEST_CASE("setup players: a release listing bigger than the limit for a JSON rep
     REQUIRE_FALSE(r.ok);
     CHECK(r.code == "checksum_mismatch");
     CHECK(r.error.message.find("more than the") != std::string::npos);
+    CHECK(r.error.hint.find(tags_url("v0.1.3")) != std::string::npos);  // the hint names the address
+    CHECK(r.error.hint.find("Try again later") != std::string::npos);
     check_nothing_installed(w);
 }
 

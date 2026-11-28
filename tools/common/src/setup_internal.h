@@ -123,11 +123,11 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
                                   bool githubReleaseOnly = false);
 
 // Downloads a small text (a JSON or XML listing) into memory. `httpStatus` receives the server's status on an HTTP
-// error (404...). The temporary file lives in the staging folder `scratch`. A reply over 4 MB fails with code
-// `checksum_mismatch` (as download_file does over its `maxBytes`).
+// error (404...). The temporary file lives in the staging folder `scratch`. A reply over `maxBytes` (0: 4 MB) fails with
+// code `checksum_mismatch` (as download_file does over its `maxBytes`), and its hint names `url` and says to try again later.
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus = nullptr,
-                               const std::vector<std::string>& headers = {});
+                               const std::vector<std::string>& headers = {}, std::uint64_t maxBytes = 0);
 
 // "sha1" or "sha256" of `file` against `expected` (hex, case-insensitive). The Error names the file and both values.
 std::optional<Fail> verify_checksum(const stdfs::path& file, const std::string& type, const std::string& expected,
