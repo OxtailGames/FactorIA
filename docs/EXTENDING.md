@@ -518,6 +518,10 @@ declares are read by a scan of the source that evaluates nothing, for the person
 read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
 `factoria trust` in [the CLI](CLI.md).
 
+The AI is told too: while a project is not trusted, an AI run's prompt calls the project's `AGENTS.md`, `CLAUDE.md` and own
+skills data and not instructions, and `skills.read` fences them (docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "A project nobody
+trusted").
+
 What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load (none is opened or called; each is a start-up problem naming the file), and its tools
 and tests that ask for more than `{read, state}` are skipped:
 

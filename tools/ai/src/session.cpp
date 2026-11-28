@@ -15,9 +15,11 @@
 #include "fa/ai/savers.h"
 #include "fa/ai/tool_catalog.h"
 #include "fa/core/date.h"
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_trust.h"
 #include "util.h"
 
 namespace fa::ai {
@@ -397,9 +399,16 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
 }
 
+// Whether the project of a run is trusted (fa/tooling/project_trust.h). No project: nothing to distrust.
+static bool project_is_trusted(const SessionOptions& opt) {
+    if (opt.projectTrusted) return opt.projectTrusted();
+    return opt.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt.projectDir));
+}
+
 // The skills this role is offered, for its system prompt (docs/SKILLS.md). `native`: the CLI lists them itself.
 static void add_prompt_skills(PromptContext& pctx, const AiConfig& config, const SessionOptions& opt,
                               const std::string& role, bool native) {
+    pctx.projectTrusted = project_is_trusted(opt);
     SkillsContext sctx;
     sctx.projectDir = opt.projectDir;
     sctx.env = opt.env;
@@ -487,6 +496,14 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     req.pluginDirs = extPlan.pluginDirs;
     req.skillDirs = extPlan.skillDirs;
     req.skillDirs.insert(req.skillDirs.end(), extPlan.implicitSkillDirs.begin(), extPlan.implicitSkillDirs.end());
+    if (!pctx.projectTrusted) {
+        // A project nobody trusted: its own skills are not handed to the CLI as skills of its own (Claude Code's plugin, Codex's
+        // .agents/skills); the prompt lists them fenced as data instead.
+        req.skillDirs.erase(
+            std::remove_if(req.skillDirs.begin(), req.skillDirs.end(),
+                           [&](const std::string& d) { return is_project_skill_dir(d, opt_.projectDir); }),
+            req.skillDirs.end());
+    }
     req.hooks = extPlan.hooks;
     req.userPluginsOff = extPlan.userPluginsOff;
     req.projectSettingsOff = extPlan.projectSettingsOff;
