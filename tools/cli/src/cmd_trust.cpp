@@ -42,7 +42,7 @@ std::string project_of(const Context& ctx) {
     std::string given = ctx.args.pos(0);
     if (given.empty()) {
         std::error_code ec;
-        const std::string root = find_project_root(fsys::current_path(ec).string());
+        const std::string root = find_project_root(fs::path_to_utf8(fsys::current_path(ec)));
         if (root.empty())
             throw CliError("There is no FactorIA project here: no " + std::string(kProjectFileName) +
                                " in the current folder or any folder above it.",
@@ -51,7 +51,7 @@ std::string project_of(const Context& ctx) {
     }
     const std::string abs = absolute_path(given);
     std::error_code ec;
-    if (!fsys::is_directory(abs, ec))
+    if (!fsys::is_directory(fs::path_from_utf8(abs), ec))
         throw CliError("'" + given + "' is not a folder (looked for " + abs + ").",
                        "Pass the project folder: the one that contains " + std::string(kProjectFileName) + ".");
     const std::string root = find_project_root(abs);
@@ -79,13 +79,22 @@ void print_status(std::ostream& out, const std::string& dir, const ProjectTrustS
         else
             out << "  Trusted (" << trust_mode_name(st.mode) << ") since " << st.when << "\n";
     } else {
-        out << "  NOT trusted: its native plugins do not load and its tools and tests run with read and state only.\n";
+        out << "  NOT trusted: its native plugins do not load, and its tools and tests that ask for more than\n"
+               "  read and state are skipped.\n";
     }
     for (const TrustItem& it : st.items) {
         out << "  - " << trust_kind_name(it.kind) << " " << it.name;
-        if (it.kind == TrustItemKind::Plugin) out << "  " << it.path << (it.outsideProject ? "  [OUTSIDE THE PROJECT]" : "");
+        if (it.kind == TrustItemKind::Plugin)
+            out << "  " << it.path << (it.outsideProject ? "  [OUTSIDE THE PROJECT]" : "");
         if (it.kind == TrustItemKind::Tool || it.kind == TrustItemKind::Test)
             out << "  capabilities: " << caps_text(it) << (it.wide ? "  [WIDE]" : "");
+        if (it.kind == TrustItemKind::Module) {
+            std::string by;
+            for (std::size_t i = 0; i < it.importedBy.size() && i < 3; ++i) by += (i ? ", " : "") + it.importedBy[i];
+            if (it.importedBy.size() > 3) by += " and " + std::to_string(it.importedBy.size() - 3) + " more";
+            out << "  imported by " << by << (it.outsideProject ? "  [OUTSIDE THE PROJECT]" : "")
+                << (it.wide ? "  [WIDE]" : "");
+        }
         out << "  (" << trust_status_name(it.status) << ")\n";
     }
     for (const std::string& c : st.changes) out << "  * " << c << "\n";
@@ -102,28 +111,31 @@ Command make_trust_command() {
     c.summary = "Decide whether a project may run its native plugins, tools and tests.";
     c.usage = "[<project>] [--folder] [--forget] [--status]";
     c.details =
-        "A project that was downloaded, or a file an AI wrote after reading hidden instructions, would run native plugin\n"
-        "code and wide-permission scripts with your rights. Until you trust a project its plugins do not load, and its\n"
-        "tools and tests run with read and state only. This command prints what the project would run (each plugin's\n"
-        "library and whether its path is outside the project, every tool and test with the capabilities it declares,\n"
-        "what changed since you last accepted) and asks \"Trust this version? [y/N]\". The answer is remembered for this\n"
-        "project folder and these exact files; a new or changed plugin, tool or test asks again. --folder trusts your own\n"
-        "project whatever changes in it. Projects made with `factoria new` or the editor on this computer start trusted\n"
-        "as a folder.\n"
-        "Only a person at a terminal can answer: it refuses when stdin is not a terminal, and there is no --yes. On a CI\n"
-        "machine, whose checkouts are fresh, the owner of the machine names the folders in the environment variable\n"
-        "FACTORIA_TRUSTED_PROJECTS (a list separated by ';' on Windows and ':' elsewhere) in the workflow file.\n"
+        "A project that was downloaded, or a file an AI wrote after reading hidden instructions, would run\n"
+        "native plugin code and wide-permission scripts with your rights. Until you trust a project its plugins\n"
+        "do not load, and its tools and tests that ask for more than read and state are skipped. This command\n"
+        "prints what the project would run (each plugin's library and whether its path is outside the project,\n"
+        "every tool and test with the capabilities it declares, the modules they import, what changed since you\n"
+        "last accepted) and asks \"Trust this version? [y/N]\". The answer is remembered for this project folder\n"
+        "and these exact files; a new or changed plugin, tool, test or imported module asks again. --folder\n"
+        "trusts your own project whatever changes in it (while factoria.json keeps its id). Projects made with\n"
+        "`factoria new` or the editor on this computer start trusted as a folder.\n"
+        "No command, MCP tool or script API grants trust, and this one refuses when stdin is not a terminal\n"
+        "(there is no --yes). A program with a shell of its own can still drive a terminal, so trusting is your\n"
+        "act, in your own terminal or in the editor. On a CI machine, whose checkouts are fresh, the owner of the\n"
+        "machine names the absolute folders in the environment variable FACTORIA_TRUSTED_PROJECTS (a list\n"
+        "separated by ';' on Windows and ':' elsewhere) in the workflow file.\n"
         "--status only prints; --forget removes the record.";
     c.maxPositional = 1;
     c.flags = {{"folder", "", "Trust the folder: whatever changes in it from now on (for your own project)."},
                {"forget", "", "Stop trusting this project (removes its record)."},
                {"status", "", "Only print the status; ask nothing."},
                {"json", "", "With --status: print the status as JSON (what `project.trust_status` returns)."}};
-    c.examples = {"factoria trust", "factoria trust ../downloaded-game", "factoria trust --folder", "factoria trust --status --json",
-                  "factoria trust --forget"};
+    c.examples = {"factoria trust", "factoria trust ../downloaded-game", "factoria trust --folder",
+                  "factoria trust --status --json", "factoria trust --forget"};
     c.run = [](Context& ctx) {
         const std::string dir = project_of(ctx);
-        const fsys::path path(dir);
+        const fsys::path path = fs::path_from_utf8(dir);
         if (ctx.args.has("forget")) {
             auto r = forget_project_trust(path);
             if (!r) return report_failure(ctx, r.error().message, r.error().hint);
@@ -140,9 +152,12 @@ Command make_trust_command() {
         }
         const bool folder = ctx.args.has("folder");
         if (!stdin_is_terminal(ctx))
-            return report_failure(ctx, "Trusting a project needs a person at a terminal: stdin is not one, so nothing was changed.",
-                                  "Run `factoria trust` yourself in a terminal (a script or an AI cannot answer for you). On a CI machine, "
-                                  "the owner sets FACTORIA_TRUSTED_PROJECTS in the workflow file. " + st.howToTrust);
+            return report_failure(
+                ctx, "Trusting a project needs a person at a terminal: stdin is not one, so nothing was changed.",
+                "Run `factoria trust` yourself in your own terminal, or use the editor's dialog: no command, MCP "
+                "tool or script API grants trust. On a CI machine, the owner sets FACTORIA_TRUSTED_PROJECTS in "
+                "the workflow file. " +
+                    st.howToTrust);
         print_status(ctx.out, dir, st);
         if (st.items.empty() && !folder) {
             ctx.out << "\nNothing in this project needs trust.\n";
@@ -152,7 +167,8 @@ Command make_trust_command() {
             ctx.out << "\nAlready trusted. `factoria trust --forget` takes it back.\n";
             return 0;
         }
-        ctx.out << "\n" << (folder ? "Trust this folder, whatever changes in it? [y/N] " : "Trust this version? [y/N] ")
+        ctx.out << "\n"
+                << (folder ? "Trust this folder, whatever changes in it? [y/N] " : "Trust this version? [y/N] ")
                 << std::flush;
         std::string answer;
         std::getline(ctx.in, answer);

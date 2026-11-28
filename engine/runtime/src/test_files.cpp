@@ -14,18 +14,29 @@ namespace {
 std::vector<std::string> all_test_files() {
     std::vector<std::string> out;
     for (const std::string& f : fs::list("tests", true, ".js"))
-        if (ends_with(f, ".test.js")) out.push_back(f);
+        if (is_test_file_name(f)) out.push_back(f);
     std::sort(out.begin(), out.end());
     return out;
 }
 
 }  // namespace
 
+bool is_test_file_name(std::string_view path) { return starts_with(path, "tests/") && ends_with(path, ".test.js"); }
+
 Result<std::vector<std::string>> resolve_test_files(const std::vector<std::string>& args) {
     const std::vector<std::string> known = all_test_files();
     if (args.empty()) return known;
+    const std::set<std::string> knownSet(known.begin(), known.end());
     const std::string list =
         known.empty() ? "This project has no tests/**/*.test.js yet." : "Test files: " + join(known, ", ") + ".";
+    // Only the files of tests/ run: the project trust hashes exactly those (fa/tooling/project_trust.h).
+    auto outside = [&](const std::string& shown) {
+        return Error{shown +
+                         " is not in the project's tests/ folder (or is in a folder linked into it), and only the test "
+                         "files under tests/ run.",
+                     "Move it into tests/ (for example tests/" + fs::filename(shown.substr(1, shown.size() - 2)) +
+                         "): the project's trust covers exactly the tests there. " + list};
+    };
     std::set<std::string> out;
     for (const std::string& raw : args) {
         std::string arg = raw;
@@ -48,12 +59,15 @@ Result<std::vector<std::string>> resolve_test_files(const std::vector<std::strin
         if (!norm) return Error{"The test path " + shown + " is outside the project.", norm.error().to_string()};
         arg = *norm;
         if (fs::is_directory(arg)) {
+            if (arg != "tests" && !starts_with(arg, "tests/")) return outside(shown);
             const std::size_t before = out.size();
-            for (const std::string& f : fs::list(arg, true, ".js"))
-                if (ends_with(f, ".test.js")) out.insert(f);
+            const std::string prefix = arg == "tests" ? "tests/" : arg + "/";
+            for (const std::string& f : known)
+                if (starts_with(f, prefix)) out.insert(f);
             if (out.size() == before)
                 return Error{"The folder " + shown + " has no *.test.js file.",
-                             "Test files end in .test.js, for example tests/saves.test.js."};
+                             "Test files end in .test.js, for example tests/saves.test.js. A folder linked into tests/ "
+                             "is not looked into: put the files themselves there."};
             continue;
         }
         if (!ends_with(arg, ".test.js"))
@@ -63,6 +77,13 @@ Result<std::vector<std::string>> resolve_test_files(const std::vector<std::strin
         if (!fs::exists(arg)) {
             const std::string near = did_you_mean(arg, known);
             return Error{"Test file " + shown + " does not exist.", (near.empty() ? std::string() : near + " ") + list};
+        }
+        if (!knownSet.count(arg)) {
+            // The same file in another case (Windows and macOS names ignore it): the name the listing gives.
+            auto same = std::find_if(known.begin(), known.end(),
+                                     [&](const std::string& f) { return to_lower(f) == to_lower(arg); });
+            if (same == known.end()) return outside(shown);
+            arg = *same;
         }
         out.insert(arg);
     }

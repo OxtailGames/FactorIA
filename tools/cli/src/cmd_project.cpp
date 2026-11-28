@@ -65,7 +65,7 @@ Command make_new_command() {
         auto r = create_project(absolute_path(ctx.args.pos(0)), tmpl, o);
         if (!r.ok()) return report_failure(ctx, r.error().message, r.error().hint);
         // A project made here is its owner's own, trusted as a folder; with --force the folder may hold someone else's files.
-        if (!o.force) trust_created_project(fsys::path(r->dir));
+        if (!o.force) trust_created_project(fs::path_from_utf8(r->dir));
         if (ctx.args.has("json")) {
             print_json(ctx.out, r->to_json());
             return 0;

@@ -102,7 +102,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         with(menu::action(
                  "Project Trust...",
                  [this] {
-                     trust_ = project_trust_status(std::filesystem::path(projectDir_));
+                     trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
                      trustError_.clear();
                      trustAsked_ = false;
                      trustShown_ = true;

@@ -761,8 +761,9 @@ Result<ScaffoldResult> create_example_project(const SetupContext& ctx, const std
         if (!ec) download.keep();
     }
 
-    // The person asked for this copy on this computer: it is their own project, trusted as a folder (fa/tooling/project_trust.h).
-    trust_created_project(dir);
+    // A person who asked for this copy on this computer (the editor's examples, a command the user runs) owns it: trusted as a
+    // folder. An AI or MCP caller, or a folder inside a project nobody trusted, gets no trust (fa/tooling/project_trust.h).
+    trust_project_created_by_command(dir);
 
     ScaffoldResult result;
     result.dir = fs::path_to_utf8(dir);

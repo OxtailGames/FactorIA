@@ -1,7 +1,9 @@
 // project.trust_status (fa/tooling/project_trust.h). Read-only on purpose: there is no command that grants the trust.
+#include <filesystem>
+
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
-#include <filesystem>
+#include "fa/core/fs.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 
@@ -12,21 +14,29 @@ void register_project_trust_commands(CommandRegistry& registry, const std::strin
     info.name = "project.trust_status";
     info.category = "project";
     info.readOnly = true;
-    info.summary = "Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.";
+    info.summary =
+        "Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.";
     info.description =
-        "Returns {trusted, mode (\"version\" | \"folder\"), recorded, source (\"record\" | \"environment\" | \"nothing to gate\" | "
-        "\"none\"), when, projectKey, needsDecision, items[], changes[], howToTrust, problems[]}. `items` lists what a person "
-        "must accept: the plugins section of factoria.json, each plugin's native library (with its path, `outsideProject` for an "
-        "absolute path or a ${NAME}), every tools/**/*.js and every tests/**/*.test.js, each with its SHA-256 (\"\" when the "
-        "file is not there), the `declaredCapabilities` a static scan of the source reads (display only, never the decision; "
-        "[\"unknown\"] when the source does not say it plainly), `wide` (asks for more than read and state) and a `status` "
-        "against what was accepted (unchanged, new, changed, missing). `changes` says in words what is new or changed since the "
-        "person accepted; `howToTrust` is the exact command line. Only a person grants the trust (`factoria trust` at a "
-        "terminal, or the editor's dialog): no command does, so an AI cannot trust what it just wrote. Example: {}.";
+        "Returns {trusted, mode (\"version\" | \"folder\"), recorded, source (\"record\" | \"environment\" | "
+        "\"nothing to gate\" | \"none\"), when, projectKey, needsDecision, incomplete, items[], changes[], howToTrust, "
+        "problems[]}. `items` lists what a person must accept: the plugins section of factoria.json, each plugin's "
+        "native library (with its path, `outsideProject` for an absolute path or a ${NAME}), every tools/**/*.js the "
+        "tool loader loads, every tests/**/*.test.js the test runner runs, and every module they import (kind "
+        "\"module\", with `importedBy`; an absolute import outside the project is `outsideProject`; when a script "
+        "names a module in a way a static scan cannot read, every *.js of the project, importedBy "
+        "[\"(every script)\"]). Only a person grants the trust (`factoria trust` in their own terminal, or the "
+        "editor's dialog): no command, MCP tool or script API does. Example: {}. The fields: below, and "
+        "docs/EXTENDING.md, \"G.5 Project trust\"." FA_COMMAND_DETAILS
+        "Each item has its SHA-256 (\"\" when the file is not there), the `declaredCapabilities` a static scan of a "
+        "tool or test reads (display only, never the decision; [\"unknown\"] when the source does not say it "
+        "plainly), `wide` (asks for more than read and state; a module: a wide tool or test imports it) and a "
+        "`status` against what was accepted (unchanged, new, changed, missing). `changes` says in words what is new "
+        "or changed since the person accepted; `incomplete` is true when something could not be read completely "
+        "(then the project cannot be trusted by version); `howToTrust` is the exact command line; `problems` names an "
+        "environment variable that was ignored or a damaged record.";
     info.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{}})");
-    registry.add(info, [projectDir](const Json&) {
-        return project_trust_status(std::filesystem::path(projectDir)).to_json();
-    });
+    registry.add(info,
+                 [projectDir](const Json&) { return project_trust_status(fs::path_from_utf8(projectDir)).to_json(); });
     declare_command_capabilities(registry, {{"project.trust_status", capability_sets::reads()}});
 }
 

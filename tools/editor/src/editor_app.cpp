@@ -368,11 +368,17 @@ void Editor::on_init() {
         stdfs::create_directories(base, ec);
         atOutDir_ = base.string();
         // The trust record (fa/tooling/project_trust.h): the sections that make a project (New project, an example) trust it as the
-        // user's own, and the trust section grants: never into the user's real project-trust.json.
+        // user's own, and the trust section grants: never into the user's real project-trust.json. The processes it starts (a
+        // game run, `factoria`) read the same file through FACTORIA_PROJECT_TRUST_FILE.
         {
             const stdfs::path trustFile = base / "project-trust.json";
             stdfs::remove(trustFile, ec);
-            set_project_trust_file_for_test(trustFile.string());
+            set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
+#ifdef _WIN32
+            _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
+#else
+            setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
+#endif
         }
         // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
         {

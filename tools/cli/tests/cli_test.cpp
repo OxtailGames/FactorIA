@@ -774,6 +774,8 @@ TEST_CASE("test: named files, folders and globs select what runs; a non-test pat
     write("tests/beta.test.js", "beta");
     write("tests/ui/gamma.test.js", "gamma");
     write("scripts/helper.js", "helper");
+    write("scripts/stray.test.js",
+          "stray");  // a test file outside tests/: the trust does not cover it, so it never runs
     {
         fa::cli::SessionOptions so;
         so.gfx = fa::cli::Gfx::None;
@@ -803,6 +805,11 @@ TEST_CASE("test: named files, folders and globs select what runs; a non-test pat
         CHECK(notTest.find("tests/alpha.test.js") != std::string::npos);                       // says what to pass
         CHECK(fails("tests/alpah.test.js").find("tests/alpha.test.js") != std::string::npos);  // did you mean
         CHECK(fails("tests/zzz*.test.js").find("matches no test file") != std::string::npos);
+        const std::string stray = fails("scripts/stray.test.js");
+        CHECK(stray.find("is not in the project's tests/ folder") != std::string::npos);
+        CHECK(stray.find("tests/stray.test.js") != std::string::npos);  // says where to move it
+        CHECK(fails("scripts").find("is not in the project's tests/ folder") != std::string::npos);
+        CHECK(fails("**/stray*.test.js").find("matches no test file") != std::string::npos);
     }
     // The command: the same selection through the real argument parser, project first then the files.
     auto r = run({"test", dir, "tests/beta.test.js", "--json"});

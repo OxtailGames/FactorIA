@@ -324,7 +324,8 @@ void register_cli_commands(CommandRegistry& registry, const std::string& project
             auto r = create_project(absolute_path(a.at("dir").get<std::string>()),
                                     a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
-            trust_created_project(fs::path_from_utf8(r->dir));  // a project made on this computer is its owner's own
+            // A project the user made is their own; an AI's or an MCP client's is not (fa/tooling/project_trust.h).
+            trust_project_created_by_command(fs::path_from_utf8(r->dir));
             return r->to_json();
         });
         // The same capabilities as the project.create of register_project_commands: it writes the folder it creates; the network one

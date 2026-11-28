@@ -84,7 +84,8 @@ void Editor::at_section_T4(AtScript& at) {
         }
         at_check(plugin && tool, "...the status lists the plugin and the tool that asks for more than {read, state}");
         ImGuiWindow* win = ImGui::FindWindowByName("This project wants to run code on your computer###projecttrust");
-        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 && win->Pos.x + win->Size.x <= float(sapp_width()) &&
+        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
+                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
                      win->Pos.y + win->Size.y <= float(sapp_height()),
                  "...and the window fits the editor window");
     });
@@ -94,9 +95,9 @@ void Editor::at_section_T4(AtScript& at) {
     click("trust:later");
     step(3, [this, w] {
         at_check(!trustShown_ && engine_ != nullptr, "Not now closes the question and leaves the project open");
-        const ProjectTrustStatus st = project_trust_status(stdfs::path(w->project));
+        const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));
         at_check(!st.recorded && !st.trusted, "...and records nothing");
-        at_check(!project_trusted(stdfs::path(w->project)), "...project_trusted still says no");
+        at_check(!project_trusted(fs::path_from_utf8(w->project)), "...project_trusted still says no");
     });
 
     // Trust this version: recorded, the project reopens, no question the second time.
@@ -106,20 +107,20 @@ void Editor::at_section_T4(AtScript& at) {
     click("trust:version");
     wait_open();
     step(3, [this, w] {
-        const ProjectTrustStatus st = project_trust_status(stdfs::path(w->project));
+        const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));
         at_check(st.recorded && st.trusted && st.mode == TrustMode::Version, "Trust this version records the version");
         at_check(!trustShown_ && trust_.trusted, "...the project reopened trusted and does not ask again");
         const std::string record = read_file(atOutDir_ + "/project-trust.json");
         at_check(record.find("\"version\"") != std::string::npos && record.find("hashes") != std::string::npos,
                  "...in the autotest's own project-trust.json");
         write_file(w->project + "/tools/spawn.js", "export default { name: 'game.spawn', capabilities: ['read'] };\n");
-        const ProjectTrustStatus changed = project_trust_status(stdfs::path(w->project));
+        const ProjectTrustStatus changed = project_trust_status(fs::path_from_utf8(w->project));
         at_check(!changed.trusted && !changed.changes.empty(), "...and a changed tool ends it, with the change listed");
         write_file(w->project + "/tools/spawn.js",
                    "export default {\n  name: 'game.spawn',\n  capabilities: ['read', 'state', 'writeProject'],\n"
                    "  run() { return {}; }\n};\n");
         // File > Project Trust...
-        trust_ = project_trust_status(stdfs::path(projectDir_));
+        trust_ = project_trust_status(fs::path_from_utf8(projectDir_));
         trustAsked_ = false;
         trustError_.clear();
         trustShown_ = true;
@@ -131,7 +132,7 @@ void Editor::at_section_T4(AtScript& at) {
     snap("editor_trust_status.png");
     click("trust:forget");
     step(3, [this, w] {
-        const ProjectTrustStatus st = project_trust_status(stdfs::path(w->project));
+        const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->project));
         at_check(!st.recorded && !st.trusted, "Stop trusting forgets the project");
         trustShown_ = false;
     });

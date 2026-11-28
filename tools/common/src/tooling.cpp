@@ -178,7 +178,8 @@ void register_project_commands(Engine& engine, const std::string& projectDir) {
             if (a.contains("example")) return create_example_for_command(a, dir);
             auto r = create_project(dir, a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
-            trust_created_project(fs::path_from_utf8(r->dir));  // a project made on this computer is its owner's own
+            // A project the user made is their own; an AI's or an MCP client's is not (fa/tooling/project_trust.h).
+            trust_project_created_by_command(fs::path_from_utf8(r->dir));
             return r->to_json();
         });
     }
