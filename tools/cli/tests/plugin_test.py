@@ -178,6 +178,27 @@ def main():
                             qtext += fh.read()
             check("is not loaded: this project is not trusted" in qtext and "probe add=3" not in qtext,
                   "the player on a game.pak given as an argument, with the library beside it, does not open the plugin", qtext)
+            # The twin: the same game.pak and library beside a copy of the player binary is an export, so its plugin loads.
+            twin = os.path.join(tmp, "pak_twin")
+            os.makedirs(twin)
+            for f in (os.path.join(pak_test, "game.pak"), os.path.join(pak_test, LIBRARY_FILE), PLAYER):
+                shutil.copy(f, twin)
+            home2 = os.path.join(tmp, "home2")
+            tenv = dict(os.environ, APPDATA=home2, HOME=home2, XDG_DATA_HOME=home2)
+            tenv.pop("FA_TEST_PLUGINS", None)
+            try:
+                p = subprocess.run([os.path.join(twin, os.path.basename(PLAYER)), "--frames", "5"], env=tenv,
+                                   capture_output=True, text=True, timeout=120)
+                ttext = p.stdout + p.stderr
+            except subprocess.TimeoutExpired:
+                ttext = "timeout"
+            for dirpath, _, files in os.walk(home2):
+                for f in files:
+                    if f == "log.txt":
+                        with open(os.path.join(dirpath, f), encoding="utf-8", errors="replace") as fh:
+                            ttext += fh.read()
+            check("probe add=3" in ttext,
+                  "the same game.pak with its library beside a copy of the player opens the plugin", ttext)
             shutil.rmtree(pak_exports, ignore_errors=True)
 
         # factoria export, then the exported game alone (no environment variable: the library ships with it).

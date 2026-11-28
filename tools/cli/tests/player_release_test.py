@@ -96,11 +96,11 @@ def main():
             shutil.copytree(decoy, os.path.join(res, "game"))  # a loose game/ folder next to the shipped one
             code, out, state = play(exe, "rel", cwd=cwd_decoy)
             if check(code == 0, "the release player starts with decoys around it (exit %s)" % code, out):
-                check("PackedMain" in state and "Decoy" not in state, "it runs the packed game, not the folder or the current folder", state[:300])
+                check("PackedMain" in state and "DecoyArg" not in state and "DecoyCwd" not in state, "it runs the packed game, not the folder or the current folder", state[:300])
                 check("loose game folder" in out and IGNORED in out, "it says it ignored the loose game folder", out)
             code, out, state = play(exe, "rel2", decoy, "--scene", "scenes/other.scene.json", cwd=cwd_decoy)
             if check(code == 0, "the release player given a project and --scene starts (exit %s)" % code, out):
-                check("PackedMain" in state and "PackedOther" not in state and "Decoy" not in state,
+                check("PackedMain" in state and "PackedOther" not in state and "DecoyArg" not in state,
                       "it runs the packed start scene, ignoring the argument and --scene", state[:300])
                 check("--scene" in out and "the argument" in out and out.count(IGNORED) >= 2, "it names each ignored thing on stderr", out)
             code, out, state = play(exe, "rel3", "--scene=scenes/other.scene.json")

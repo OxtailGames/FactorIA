@@ -134,9 +134,8 @@ void Editor::trust_grant(TrustMode mode) {
         if (engine_)
             engine_->scripts().project_trust_changed();  // the project's tools load now, not at the next reopening
         trust_check_start(TrustCheck::Quiet);
-        notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project (File > "
-               "Recent "
-               "Projects) to load what it runs.",
+        notify("Trusted. When your work is saved, the game stopped and no AI run is going, reopen the project "
+               "(File > Recent Projects) to load what it runs.",
                1);
     } else {
         notify(mode == TrustMode::Folder ? "This folder is trusted. Reopening the project..."

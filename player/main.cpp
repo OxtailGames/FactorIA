@@ -190,9 +190,13 @@ namespace {
 stdfs::path executable_dir() {
     std::error_code ec;
 #if defined(_WIN32)
-    wchar_t buf[MAX_PATH * 4];
-    DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(sizeof(buf) / sizeof(buf[0])));
-    if (n > 0) return stdfs::path(std::wstring(buf, n)).parent_path();
+    // Grow the buffer while the name is truncated (n == size); fail past the longest path Windows has (32767).
+    for (DWORD size = MAX_PATH * 4; size <= 32768; size *= 2) {
+        std::wstring buf(size, L'\0');
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), size);
+        if (n == 0) break;
+        if (n < size) return stdfs::path(buf.substr(0, n)).parent_path();
+    }
 #elif defined(__APPLE__)
     char buf[4096];
     uint32_t size = sizeof(buf);
@@ -201,7 +205,7 @@ stdfs::path executable_dir() {
     stdfs::path p = stdfs::read_symlink("/proc/self/exe", ec);
     if (!ec) return p.parent_path();
 #endif
-    return stdfs::current_path(ec);
+    return stdfs::path();  // unknown: nothing counts as "next to the executable"
 }
 
 bool has_project(const stdfs::path& dir) {
@@ -468,10 +472,16 @@ int main(int argc, char** argv) {
     const stdfs::path exeDir = executable_dir();
     // Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
     // player installed in some folder does not trust that folder's siblings.
-    const bool inBundle = exeDir.filename() == "MacOS";
+#if defined(__APPLE__)
+    const bool inBundle = !exeDir.empty() && exeDir.filename() == "MacOS";
+#else
+    const bool inBundle = false;
+#endif
     const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
     stdfs::path nextToExe, nextToExePlugins;
-    if (stdfs::is_regular_file(exeDir / fa::kPackFileName, ec)) {
+    if (exeDir.empty()) {
+        // The executable's folder is unknown: no pack, game folder or plugin beside it can be told from the current folder's.
+    } else if (stdfs::is_regular_file(exeDir / fa::kPackFileName, ec)) {
         nextToExe = exeDir / fa::kPackFileName;
         nextToExePlugins = exeDir;
     } else if (inBundle && stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
@@ -481,14 +491,20 @@ int main(int argc, char** argv) {
     bool releasePack = false;
     if (!nextToExe.empty()) {
         auto opened = fa::PackReader::open(nextToExe);
-        if (!opened.ok()) return startup_error("error: " + opened.error().to_string() + "\n");
+        if (!opened.ok())
+            return startup_error("error: cannot read '" + nextToExe.string() +
+                                 "' (the game.pak next to this player): " + opened.error().to_string() +
+                                 "\nhint: remove that file, or export the game again with this version of FactorIA.\n");
         releasePack = opened.value()->is_release();
     }
     if (releasePack) {
         const char* why = "ignored: this is a release build, it runs only its game.pak";
-        if (!projectArg.empty()) std::fprintf(stderr, "%s (the argument '%s')\n", why, projectArg.c_str());
-        if (!scene.empty()) std::fprintf(stderr, "%s (--scene %s)\n", why, scene.c_str());
-        if (has_project(exeDir / "game") || (inBundle && has_project(resources / "game")))
+        // The OpenGL player the Vulkan one started in its place (same arguments) has nothing new to say.
+        const char* fallbackFrom = std::getenv(fa::kGpuFallbackFromEnv);
+        const bool say = !(fallbackFrom && *fallbackFrom);
+        if (say && !projectArg.empty()) std::fprintf(stderr, "%s (the argument '%s')\n", why, projectArg.c_str());
+        if (say && !scene.empty()) std::fprintf(stderr, "%s (--scene %s)\n", why, scene.c_str());
+        if (say && (has_project(exeDir / "game") || (inBundle && has_project(resources / "game"))))
             std::fprintf(stderr, "%s (the loose game folder next to it)\n", why);
         packFile = nextToExe;
         projectDir = nextToExe.parent_path() / "game";
@@ -504,7 +520,7 @@ int main(int argc, char** argv) {
             projectDir = projectArg;
         }
     } else {
-        if (has_project(exeDir / "game")) {
+        if (!exeDir.empty() && has_project(exeDir / "game")) {
             projectDir = exeDir / "game";
             pluginDir = exeDir;
             fromExport = true;
