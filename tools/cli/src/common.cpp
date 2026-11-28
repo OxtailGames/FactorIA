@@ -225,7 +225,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
         if (e->init(cfg, nullptr, &err)) {
             s->engine_ = std::move(e);
             s->graphics_ = true;
-            register_project_commands(*s->engine_, s->projectDir_);
+            register_project_commands(*s->engine_, s->projectDir_, s->scratch());
             return s;
         }
         firstError = err;
@@ -246,7 +246,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
     if (!firstError.empty())
         FA_WARN("cli", "No GPU available ({}); running without graphics (screenshots are disabled).", firstError);
     s->engine_ = std::move(e);
-    register_project_commands(*s->engine_, s->projectDir_);
+    register_project_commands(*s->engine_, s->projectDir_, s->scratch());
     return s;
 }
 

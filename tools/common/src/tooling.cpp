@@ -6,6 +6,7 @@
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/examples.h"
 #include "fa/tooling/ci_workflow.h"
+#include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/ios_sim.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
@@ -19,7 +20,7 @@
 
 namespace fa {
 
-void register_tooling_commands(CommandRegistry& registry, const std::string& projectDir) {
+void register_tooling_commands(CommandRegistry& registry, const std::string& projectDir, bool scratchProject) {
     register_feedback_commands(registry, projectDir);
     register_docs_commands(registry);
     register_api_export_commands(registry);
@@ -37,6 +38,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
+    register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
     register_ci_workflow_commands(registry, projectDir);
     register_menu_kit_commands(registry, projectDir);
     register_graphics_settings_commands(registry, projectDir);
@@ -83,11 +85,11 @@ ValidateOptions engine_validate_options(Engine& engine) {
     return vo;
 }
 
-void register_project_commands(Engine& engine, const std::string& projectDir) {
+void register_project_commands(Engine& engine, const std::string& projectDir, bool scratchProject) {
     install_deprecations();  // the runtime warnings of the deprecated commands and fields (a CLI start-up did it already)
     CommandRegistry& registry = engine.commands();
     if (!projectDir.empty()) {
-        register_tooling_commands(registry, projectDir);
+        register_tooling_commands(registry, projectDir, scratchProject);
         // project.validate bound to this engine: script syntax and Script.props go through its script system.
         if (const CommandInfo* ci = registry.info("project.validate")) {
             CommandInfo info = *ci;
@@ -113,6 +115,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir) {
         register_api_export_commands(registry);
         register_agent_cost_commands(registry);
         register_setup_commands(registry);
+        register_crypto_commands(registry, projectDir);  // a release is signed outside any project
         register_examples_commands(
             registry);  // project.examples works before a project exists (the tooling set has it too)
     }

@@ -362,6 +362,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.music_state`](commands/audio.md#audiomusic_state): What the MusicPlayer components are doing: song, section, bar, beat, layers and pending changes. _Since 0.16.0._
 - [`audio.snapshot`](commands/audio.md#audiosnapshot-modifies-state): Apply a named mixer snapshot from factoria.json, or list the snapshots. _Since 0.3.0._
 
+### [crypto](commands/crypto.md)
+
+- [`crypto.keygen`](commands/crypto.md#cryptokeygen-modifies-state): Make an Ed25519 signing key pair: the private key goes to an owner-only file, the public key is returned. _Not released yet._
+- [`crypto.sign_file`](commands/crypto.md#cryptosign_file-modifies-state): Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig. _Not released yet._
+- [`crypto.verify_file`](commands/crypto.md#cryptoverify_file): Check a file against its detached signature file and a public key. _Not released yet._
+
 ### [docs](commands/docs.md)
 
 - [`docs.commands`](commands/docs.md#docscommands): Reference of the available commands (tools) with arguments: a list of names, or one command in full.

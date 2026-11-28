@@ -518,6 +518,23 @@ TEST_CASE("run output options are relative to the current directory and the repo
     CHECK(stdfs::equivalent(stdfs::path(report["stateOut"].get<std::string>()), f.elsewhere / "out/state.json", ec));
 }
 
+TEST_CASE("call crypto.*: with no project a relative path is in the current directory and the key survives the scratch "
+          "project") {
+    PathsFixture f;  // the current directory is `elsewhere`: no project there
+    PathsFixture::write(f.elsewhere / "SHA256SUMS", "abc  file\n");
+    auto gen = run({"call", "crypto.keygen", R"({"out":"release.key"})", "--no-graphics"});
+    REQUIRE_MESSAGE(gen.code == 0, (gen.out + gen.err));
+    CHECK(stdfs::exists(f.elsewhere / "release.key"));
+    const fa::Json g = fa::Json::parse(gen.out, nullptr, false);
+    REQUIRE(g.is_object());
+    auto sign = run({"call", "crypto.sign_file", R"({"file":"SHA256SUMS","key":"release.key"})", "--no-graphics"});
+    REQUIRE_MESSAGE(sign.code == 0, (sign.out + sign.err));
+    CHECK(stdfs::exists(f.elsewhere / "SHA256SUMS.sig"));
+    fa::Json vargs = fa::Json::object({{"file", "SHA256SUMS"}, {"publicKey", g["publicKey"].get<std::string>()}});
+    auto ver = run({"call", "crypto.verify_file", vargs.dump(), "--no-graphics"});
+    CHECK_MESSAGE(ver.code == 0, (ver.out + ver.err));
+}
+
 TEST_CASE("call: @args.json, --batch-file and --input are found in the current directory, then in the project") {
     PathsFixture f;
     PathsFixture::write(f.project / "levels/args.json", R"({})");
