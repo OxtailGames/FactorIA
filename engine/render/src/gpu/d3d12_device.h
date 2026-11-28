@@ -114,7 +114,7 @@ struct PipelineCacheIdentity {
 
 // The text a device removal adds to an error (pure logic: every platform): "; the device was removed while <during>:
 // <reason>", then what the device had been doing: "; first seen while <firstSeen>" (when it differs from `during`:
-// an earlier call saw the removal first), "; last pipeline made or loaded: <lastPipeline>" and "; last list executed:
+// an earlier call saw the removal first), "; last pipeline being made or loaded: <lastPipeline>" and "; last list executed:
 // <lastList>" (each only when not empty). `reason` is the HRESULT's text. A removal is reported when the device
 // first sees it, so a pipeline made or a list executed just before is the first suspect; DRED (log_dred) names the
 // command that was running.

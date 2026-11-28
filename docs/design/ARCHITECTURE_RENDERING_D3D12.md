@@ -29,12 +29,13 @@ made.
 removal, `GetDeviceRemovedReason`. With the debug layer, the InfoQueue keeps ERROR, CORRUPTION and WARNING messages;
 the device moves them into `errors()` / `warnings()` (prefixed `gpu d3d12 debug layer:`) and the log after each
 commit and whenever `errors()` or `warnings()` is read. A device asked for the debug layer also switches on DRED
-(auto-breadcrumbs and page faults; process-wide, so later devices of the process have it too, and it stays on for
-the process once switched on; `D3d12Options::dred = false` or `FA_D3D12_NO_DRED=1` does not switch it on): the first time the
-device sees its removal it logs one error, `gpu d3d12: DRED, ...`, with each command list the GPU began and did not
-finish (its name, its queue, how many commands finished and the ones around the first that did not) and the faulting
-GPU address with the allocations there, when the driver reports one. That names the command of a removal the debug
-layer has no message for. Every removal message says what the device was doing when it first saw it: it checks
+(auto-breadcrumbs and page faults), unless `D3d12Options::dred` is false or `FA_D3D12_NO_DRED=1` is set. DRED is
+process-wide: once on, it stays on for every later device of the process, and a device that opted out does not log
+it even then. With DRED on, the first time the device sees its removal it logs one error, `gpu d3d12: DRED, ...`,
+with each command list the GPU began and did not finish (its name, its queue, how many commands finished and the
+ones around the first that did not) and the faulting GPU address with the allocations there, when the driver reports
+one. That names the command of a removal the debug layer has no message for. Every removal message says what the
+device was doing when it first saw it: it checks
 `GetDeviceRemovedReason` right after each `ExecuteCommandLists` and after each PSO made or loaded from the pipeline
 library, and reports once `gpu d3d12: device lost; the device was removed while executing list '<label>' on the
 <queue> queue ...` or `... while creating pipeline '<label>' (shader '<label>')`, followed by the last pipeline being made or

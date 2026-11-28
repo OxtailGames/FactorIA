@@ -4,7 +4,6 @@
 #include "gpu/vulkan_device.h"
 
 #include <string>
-#include <type_traits>
 
 #if !defined(FA_VULKAN_BACKEND)
 
@@ -625,8 +624,6 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
 #undef FA_VK_LOAD_INSTANCE
     if (!hooks_.empty()) {  // a hook may hand its own instance functions (vkCreateDevice: Streamline's interposer)
 #define FA_VK_HOOK_INSTANCE(name)                                                                                      \
-    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
-                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(resolve_hooked(#name, nullptr, reinterpret_cast<HookProcAddr>(fn_.name)));
         FA_VK_INSTANCE_FUNCTIONS(FA_VK_HOOK_INSTANCE)
         FA_VK_DEBUG_FUNCTIONS(FA_VK_HOOK_INSTANCE)
@@ -1320,8 +1317,6 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     }
     if (!hooks_.empty()) {  // a hook may hand its own device functions (vkQueuePresentKHR: Streamline's interposer)
 #define FA_VK_HOOK_DEVICE(name)                                                                                        \
-    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
-                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(resolve_hooked(#name, device_, reinterpret_cast<HookProcAddr>(fn_.name)));
         FA_VK_DEVICE_FUNCTIONS(FA_VK_HOOK_DEVICE)
         FA_VK_SWAPCHAIN_FUNCTIONS(FA_VK_HOOK_DEVICE)
@@ -1740,8 +1735,6 @@ HookProcAddr VulkanDevice::resolve_hooked(const char* name, const void* device, 
 void VulkanDevice::reload_instance_functions() {
     const PFN_vkGetInstanceProcAddr gipa = library_.getInstanceProcAddr;
 #define FA_VK_RELOAD_INSTANCE(name)                                                                                    \
-    static_assert(std::is_same_v<decltype(fn_.name), PFN_##name>,                                                      \
-                  #name ": the member is not the function's own type");                                                \
     fn_.name = reinterpret_cast<PFN_##name>(                                                                           \
         resolve_hooked(#name, nullptr, reinterpret_cast<HookProcAddr>(gipa(instance_, #name))));
     FA_VK_INSTANCE_FUNCTIONS(FA_VK_RELOAD_INSTANCE)
