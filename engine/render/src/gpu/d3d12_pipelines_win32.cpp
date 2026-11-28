@@ -1028,7 +1028,7 @@ Com<ID3D12PipelineState> D3d12Device::pso(const std::string& key, const std::str
                 add.libraryHits = 1;
                 d3d12_pipeline_cache_count(add);
                 made->SetName(L"fa-d3d12-pso");
-                note_removal("loading " + what + " from the pipeline library");
+                if (removal_unreported()) note_removal("loading " + what + " from the pipeline library");
                 return keep(made);
             }
         }
@@ -1046,7 +1046,8 @@ Com<ID3D12PipelineState> D3d12Device::pso(const std::string& key, const std::str
         return {};
     }
     made->SetName(L"fa-d3d12-pso");
-    note_removal("creating " + what);  // made, and the device is gone already: the shader compiled for it killed it
+    // Made, and the device is gone already: the shader compiled for it killed it.
+    if (removal_unreported()) note_removal("creating " + what);
     std::lock_guard<std::mutex> lock(libraryMutex_);
     // Another thread may have stored the same name meanwhile (E_INVALIDARG): the library has it either way.
     if (library_ && SUCCEEDED(library_->StorePipeline(name.c_str(), made.get()))) {

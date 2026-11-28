@@ -1,9 +1,10 @@
-// M79-P5b: the GPU lightmap bake (fa/render/lightmap_gpu_bake.h). On a Mac whose GPU traces rays the kernel rt_bake.metal runs for real through the
-// SokolDevice: a Cornell box room (one point light, the same scene as the CPU baker's own tests) is baked by the CPU baker and by the GPU tracer,
-// and the two images are compared texel by texel (the GPU draws the same random numbers, so what differs is float rounding and the few paths it
-// flips); the GPU image is the same bytes twice; a cancel ends it. A machine without a tracing GPU says so and skips. The RecordingDevice tests
-// run everywhere: a device without ray tracing is refused with a teaching message, one with it takes the whole call sequence. The D3D12 and Vulkan
-// kernels are the same HLSL compiled by DXC; no test of this suite runs them.
+// M79-P5b: the GPU lightmap bake (fa/render/lightmap_gpu_bake.h). On a Mac whose GPU traces rays the kernel
+// rt_bake.metal runs for real through the SokolDevice: a Cornell box room (one point light, the same scene as the CPU
+// baker's own tests) is baked by the CPU baker and by the GPU tracer, and the two images are compared texel by texel
+// (the GPU draws the same random numbers, so what differs is float rounding and the few paths it flips); the GPU image
+// is the same bytes twice; a cancel ends it. A machine without a tracing GPU says so and skips. The RecordingDevice
+// tests run everywhere: a device without ray tracing is refused with a teaching message, one with it takes the whole
+// call sequence. The D3D12 and Vulkan kernels are the same HLSL compiled by DXC; no test of this suite runs them.
 #include <doctest.h>
 
 #include <algorithm>
@@ -42,7 +43,8 @@ BakeMesh quad(const char* name, Vec3 o, Vec3 eu, Vec3 ev, Vec3 n, int atlas, flo
     return m;
 }
 
-// A closed 1 m room, red wall at x = 0, green at x = 1, white elsewhere, a point light near the ceiling; the atlas is 64 x 32, eight tiles of 16 x 16.
+// A closed 1 m room, red wall at x = 0, green at x = 1, white elsewhere, a point light near the ceiling; the atlas is
+// 64 x 32, eight tiles of 16 x 16.
 BakeScene cornell(int scale = 1) {
     BakeScene sc;
     sc.materials = {{{0.8f, 0.8f, 0.8f}, {}}, {{0.8f, 0.05f, 0.05f}, {}}, {{0.05f, 0.8f, 0.05f}, {}}};
@@ -125,7 +127,8 @@ TEST_CASE("lightmap gpu bake: a RecordingDevice with ray tracing takes the whole
     BakeScene sc = cornell();
     BakeSettings st = room_settings();
     st.samples = 4;
-    // The recording device runs nothing: the atlas comes back from the tracer as zeros, and every call it made was valid (the device checks).
+    // The recording device runs nothing: the atlas comes back from the tracer as zeros, and every call it made was
+    // valid (the device checks).
     auto baked = bake_lightmap(sc, st, {}, tracer->get());
     REQUIRE_MESSAGE(baked, (baked ? "" : baked.error().message));
     CHECK(baked->stats.texels > 0);
@@ -134,7 +137,8 @@ TEST_CASE("lightmap gpu bake: a RecordingDevice with ray tracing takes the whole
 
 TEST_CASE("lightmap gpu bake: every dispatch stays within the ray budget, whatever the lights and the shadow samples") {
     using render::kBakeDispatchWork;
-    // The work of the first dispatch of a plan: every texel of the batch traces the direct light and the first chunk of samples.
+    // The work of the first dispatch of a plan: every texel of the batch traces the direct light and the first chunk of
+    // samples.
     auto work = [](const render::BakeDispatchPlan& p, std::uint64_t lights, std::uint32_t shadow,
                    std::uint32_t bounces) {
         return p.batch * (lights * shadow + p.sampleChunk * std::uint64_t(bounces + 1) * (lights + 1));
@@ -161,7 +165,8 @@ TEST_CASE("lightmap gpu bake: every dispatch stays within the ray budget, whatev
     auto small = render::plan_bake_dispatches(1 << 20, 1, 4, 2, 64);
     REQUIRE(small);
     CHECK(small->batch == 16384);
-    // Many lights times many shadow samples: the old floor of 1024 texels would have been 100 times the budget; now the batch is partial.
+    // Many lights times many shadow samples: the old floor of 1024 texels would have been 100 times the budget; now the
+    // batch is partial.
     auto heavy = render::plan_bake_dispatches(1 << 20, 100, 1024, 2, 64);
     REQUIRE(heavy);
     CHECK(heavy->batch < 1024);

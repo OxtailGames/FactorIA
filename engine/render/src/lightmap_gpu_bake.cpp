@@ -24,8 +24,9 @@ namespace {
 
 using namespace fa::gpu;
 
-// The work of one dispatch is kBakeDispatchWork "ray units" at most (lightmap_gpu_bake.h): far below the 2 seconds after which Windows resets
-// a GPU, whatever the scene. The cuts depend on the counts of the request only, never on the speed of the machine.
+// The work of one dispatch is kBakeDispatchWork "ray units" at most (lightmap_gpu_bake.h): far below the 2 seconds
+// after which Windows resets a GPU, whatever the scene. The cuts depend on the counts of the request only, never on the
+// speed of the machine.
 constexpr std::uint32_t kImageWidth = 2048;  // 1024 texels per row, two pixels each (direct, gather)
 constexpr std::uint64_t kMaxBufferBytes = std::uint64_t(256)
                                           << 20;  // a storage buffer bigger than this is refused (limits of the APIs)
@@ -51,7 +52,8 @@ std::uint32_t bits_of(float f) {
     return u;
 }
 
-// One process runs one GPU bake at a time: the sokol context is a singleton, and two bakes would only slow each other down.
+// One process runs one GPU bake at a time: the sokol context is a singleton, and two bakes would only slow each other
+// down.
 std::mutex& bake_mutex() {
     static std::mutex m;
     return m;
@@ -146,8 +148,8 @@ gpu::ShaderDesc lightmap_bake_shader_desc(gpu::Backend backend) {
     out.binding.mslIndex = 0;
     out.binding.spirvSet = 0;
     out.binding.spirvBinding = 1;
-    // The read-only storage buffers: t2 / binding 4 / buffer(8), t3 / 5 / buffer(9), t4 / 6 / buffer(10) (Sokol's Metal numbers the storage
-    // buffers from 8).
+    // The read-only storage buffers: t2 / binding 4 / buffer(8), t3 / 5 / buffer(9), t4 / 6 / buffer(10) (Sokol's Metal
+    // numbers the storage buffers from 8).
     auto storage = [&](int slot, int reg, int msl, int vk) {
         ShaderStorageBufferView& s = d.views[slot].storageBuffer;
         s.stage = ShaderStage::Compute;
@@ -380,8 +382,8 @@ Result<void> LightmapGpuTracer::begin(const BakeTraceScene& scene) {
     Impl& s = *impl_;
     Device& dev = *s.dev;
     s.release_scene();
-    // The counts the kernel takes are the CPU baker's own ranges (check_settings in the scene module refuses the same values): a value outside
-    // them is an error here, never clamped into a bake that differs from the CPU's.
+    // The counts the kernel takes are the CPU baker's own ranges (check_settings in the scene module refuses the same
+    // values): a value outside them is an error here, never clamped into a bake that differs from the CPU's.
     if (scene.samples < 1 || scene.samples > 65536)
         return make_error("the GPU lightmap bake was given samples = " + std::to_string(scene.samples) +
                               ", the range is 1..65536",
@@ -394,7 +396,8 @@ Result<void> LightmapGpuTracer::begin(const BakeTraceScene& scene) {
         return make_error("the GPU lightmap bake was given shadowSamples = " + std::to_string(scene.shadowSamples) +
                               ", the range is 1..1024",
                           "1 gives hard shadows, 4 to 16 soft ones");
-    // One texel of the direct light and the gather must fit one dispatch (see plan_bake_dispatches): said before anything is allocated.
+    // One texel of the direct light and the gather must fit one dispatch (see plan_bake_dispatches): said before
+    // anything is allocated.
     if (auto one = plan_bake_dispatches(1, scene.lights.size(), std::uint32_t(scene.shadowSamples),
                                         std::uint32_t(scene.bounces), std::uint32_t(scene.samples));
         !one)
@@ -425,8 +428,8 @@ Result<void> LightmapGpuTracer::begin(const BakeTraceScene& scene) {
                               std::to_string(lim.maxAccelPrimitives) + " this GPU's acceleration structure holds",
                           "bake on the CPU (device \"cpu\")");
 
-    // The triangles: every caster in order, so a hit's primitive index is the caster's index (a scene without a caster gets one degenerate
-    // triangle, which no ray hits).
+    // The triangles: every caster in order, so a hit's primitive index is the caster's index (a scene without a caster
+    // gets one degenerate triangle, which no ray hits).
     std::vector<Vec3> corners = scene.casterCorners;
     if (corners.empty()) corners.assign(3, Vec3{0, 0, 0});
     BufferDesc vb;
@@ -609,7 +612,8 @@ Result<void> LightmapGpuTracer::trace_atlas(std::uint64_t atlasKey, const std::v
     rgb.assign(std::size_t(total) * 3, 0.0f);
     if (total == 0) return {};
 
-    // The cuts: texels per dispatch from the work one texel needs, samples per dispatch from what is left of the budget. Counts only.
+    // The cuts: texels per dispatch from the work one texel needs, samples per dispatch from what is left of the
+    // budget. Counts only.
     const std::uint64_t lights = s.lightCount;
     auto cut = plan_bake_dispatches(total, lights, s.base.b[3], s.base.b[2], std::uint32_t(s.samples));
     if (!cut) return cut.error();

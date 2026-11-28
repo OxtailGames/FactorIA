@@ -864,8 +864,10 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
                               : "";
     const bool wantRt = *rtMissing == '\0';
     rayTracing_ = wantRt;
-    const bool rtMissingFeature =
-        !wantRt;  // later switch-offs (a failed vkCreateDevice, a missing entry point) are not
+    // Ray queries themselves are what the device lacks (not only bufferDeviceAddress or deferred host operations);
+    // later switch-offs (a failed vkCreateDevice, a missing entry point) are not.
+    const bool rtMissingRayQuery =
+        !accelExtension || !rayQueryExtension || !qAccel.accelerationStructure || !qRayQuery.rayQuery;
     if (!wantRt) {
         rtWhy_ =
             "the vulkan device '" + deviceName_ + "' has no ray tracing: it lacks " + rtMissing +
@@ -1290,11 +1292,11 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
             rtWhy_ +=
                 std::string("; this is lavapipe of ") + (driver.driverInfo[0] ? driver.driverInfo : "an unnamed Mesa");
-            // Only when a piece is missing: lavapipe lists VK_KHR_acceleration_structure and VK_KHR_ray_query from
-            // Mesa 24.1 (the "Implement/Advertise" commits in https://docs.mesa3d.org/relnotes/24.1.0.html). The
-            // engine's tests trace on Mesa 25.2.8 only. A failed vkCreateDevice or a missing entry point on lavapipe
-            // is a different problem that this would hide.
-            if (rtMissingFeature)
+            // Only when ray queries are what is missing: lavapipe lists VK_KHR_acceleration_structure and
+            // VK_KHR_ray_query from Mesa 24.1 (the "Implement/Advertise" commits in
+            // https://docs.mesa3d.org/relnotes/24.1.0.html). The engine's tests trace on Mesa 25.2.8 only. A failed
+            // vkCreateDevice or a missing entry point on lavapipe is a different problem that this would hide.
+            if (rtMissingRayQuery)
                 rtWhy_ += ", and lavapipe lists ray queries from Mesa 24.1 (verified here on Mesa 25.2.8)";
         } else if (driver.driverName[0]) {
             rtWhy_ += std::string("; its driver is ") + driver.driverName +
