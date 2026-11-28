@@ -76,7 +76,7 @@ static std::string join_names(const std::vector<std::string>& names) {
 }
 
 std::string TestReport::warning() const {
-    if (passed > 0 || skipped == 0) return {};
+    if (passed > 0 || failed > 0 || !loadErrors.empty() || skipped == 0) return {};
     return "WARNING: no test ran: all " + std::to_string(skipped) +
            " were skipped because they ask for more than {read, state} and the project is not trusted, so nothing was "
            "checked. " +
@@ -1750,7 +1750,9 @@ Result<void> ScriptSystem::check_load(std::string_view modulePath) {
     // One the scan sees ask for more than {read, state} is not evaluated here either (skipped_tools() lists it, and project.validate
     // says it was not checked); any other is evaluated inside a scope of {read, state}, as reload_tools does.
     std::optional<CommandCapabilityScope> narrow;
+    std::optional<Impl::UntrustedCodeScope> untrustedCode;
     if (norm->rfind("tools/", 0) == 0 && !impl_->project_trusted()) {
+        untrustedCode.emplace(impl_->untrustedRunning, true);
         if (auto source = fs::read_text(*norm); source && scan_declared_capabilities(*source, true).wide) return {};
         narrow.emplace(capability_sets::test_script(), untrusted_tool_hint());
     }
@@ -1786,12 +1788,13 @@ std::vector<std::string> ScriptSystem::refresh_modules(bool force) {
             I.moduleMtime[p] = fs::modified_time(p);
             if (p.rfind("tools/", 0) == 0) toolsAffected = true;
         }
-    // Tools that were skipped because the project was not trusted load now when it is trusted by now (the user answered the
-    // dialog or ran `factoria trust` while this process runs): a scene load or script.reload is the moment to ask again.
-    if (!toolsAffected && !I.skippedTools.empty()) {
-        I.trustCache.reset();
-        toolsAffected = I.project_trusted();
-    }
+    // The trust answer is asked again at every scene load and script.reload (this function), so a change made elsewhere (the
+    // dialog of another window, `factoria trust` or `factoria trust --forget` in another process) takes effect here: the tools are
+    // loaded again when the answer is not the one they were loaded under, in either direction (trusted: the skipped tools load;
+    // forgotten: the wide ones become stubs and the narrow ones get the {read, state} scope). The host's answer reads the trust
+    // record and compares the project's files by (path, size, time), so asking again does not hash the project again.
+    if (!I.inTestRun) I.trustCache.reset();  // a test run asked once when it started
+    if (!toolsAffected && I.toolsLoadedTrusted != I.project_trusted()) toolsAffected = true;
     clear_errors();  // before reload_tools, which may record fresh errors
     if (toolsAffected) I.reload_tools();
     return stale;

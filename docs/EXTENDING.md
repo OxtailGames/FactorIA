@@ -513,16 +513,30 @@ and tests that ask for more than `{read, state}` are skipped:
      `export { default } from "./impl.js"`, a computed key, a spread, a regex literal that hides the real declaration). So
      **every tool of an untrusted project runs with `{read, state}` at most, whatever it says**: its top-level code (and the
      modules it imports) is evaluated inside a capability scope of `{read, state}`, and each call of it runs inside the same
-     scope, so `fa.call("fs.write", ...)` or `fa.call("process.run", ...)` from it is refused with `capability_denied` (also
-     when a narrow tool imports a wide module and calls it). After a tool is evaluated, its registered capabilities are
-     compared with `{read, state}`: one that turns out wider is unregistered and becomes the same `SKIPPED` stub
-     (`skipped_tools()` marks it `evaluated`; its top-level code ran, with `{read, state}` at most).
+     scope, so `fa.call("fs.write", ...)` or `fa.call("process.run", ...)` from it is refused with the words "This project is
+     not trusted" (also when a narrow tool imports a wide module and calls it). After a tool is evaluated, its registered
+     capabilities are compared with `{read, state}`: one that turns out wider is unregistered and becomes the same `SKIPPED`
+     stub (`skipped_tools()` marks it `evaluated`; its top-level code ran, with `{read, state}` at most).
+  What that barrier covers, for the code of a tool of an untrusted project (its top level, its modules, its handler and the jobs
+  it pumps): **command calls** (`fa.call`), **the network** (`http.fetch`, `websocket.connect`, and every
+  other platform service: stores, ads, cloud save...) and **the clipboard** (`clipboard.read`, `clipboard.write`). The last two
+  are refused with the same teaching text as a refused command ("this project is not trusted ... ask the user to read it and
+  trust it"). A test of an untrusted project is refused those natives only where they would reach outside the
+  process: a window's clipboard, a real store, the system's HTTP and WebSocket clients (the editor). Headless runs, `factoria
+  test`, `factoria call` and the MCP server use in-memory stand-ins and a fake store (docs/PLATFORM.md) that touch nothing, and a
+  test that uses them runs as always. `script.eval` is bound for command calls only (`{read, state}`), not for these natives. Not covered: storage (it is the `state` capability, which every tool has), `plugins.call`
+  (a plugin runs native code of its own: the plugin gate) and a promise continuation a tool leaves pending, which runs later as
+  game code with the game's rules. Game scripts in play mode keep their own rules.
   Tools that ask for `{read, state}` only load and run as always.
 - The rule for "asks for more" is one function (`scan_declared_capabilities`, fa/core/js_capability_scan.h) for the dialog's
   list and for the first filter. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
   declaration counts as wide. `project.validate` does not evaluate a skipped tool either and says in its `notes` that the tool
-  was not checked until the project is trusted. When trust is granted or taken back while the editor runs (its dialog), the
-  tools are loaded again at once; elsewhere the next scene load or `script.reload` does it.
+  was not checked until the project is trusted. When trust is granted or taken back in the editor's own dialog, the tools are loaded again at once. A change made elsewhere
+  (`factoria trust` or `factoria trust --forget` in another terminal, another editor window) takes effect at the next scene load
+  or `script.reload` (`refresh_modules`), which ask the host again: when the answer is not the one the tools were loaded under,
+  they load again, in both directions (a revoked project's wide tools become stubs and its narrow ones get the `{read, state}`
+  scope). Until then the tools stay as they were loaded and calls keep the answer given at the last load. A run of tests asks
+  once, when it starts.
 - A trusted project runs both as before, and the test report lists what each test was granted beyond `{read, state}`
   (`factoria test` prints `granted beyond {read, state}: writeProject`, `project.test` has `grantedCapabilities` on the
   case). Trust is asked when the tools are loaded and when the tests start: after you trust a project in the editor or at

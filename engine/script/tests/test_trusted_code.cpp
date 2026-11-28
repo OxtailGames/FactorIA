@@ -26,6 +26,15 @@ void add_write_command(TestHost& h, int& counter) {
                                         CapabilitySet{Capability::Read, Capability::State, Capability::WriteProject}));
 }
 
+// A clipboard that is not the in-memory stand-in: what a test or an eval reaches here is "outside the process" for the trust rule.
+class SystemLikeClipboard final : public Clipboard {
+public:
+    bool supported() const override { return true; }
+    std::string get() override { return text; }
+    void set(const std::string& t) override { text = t; }
+    std::string text;
+};
+
 const char* kTests = R"JS(
 import { test, expect } from "factoria:test";
 import { fa } from "factoria";
@@ -291,7 +300,7 @@ TEST_CASE("project trust: a tool whose evaluated declaration is wider than {read
     CHECK(contains(call.error.dump(), "project_not_trusted"));
     CHECK(ran == 0);
 
-    // refresh_modules after trusting evaluates the skipped tool again.
+    // Trusting the project (the dialog's answer) loads the skipped tool again at once.
     h.projectIsTrusted = true;
     h.scripts.project_trust_changed();
     CHECK_FALSE(tool_is_stub(h, "project.concat"));
@@ -356,4 +365,183 @@ TEST_CASE("project trust: a narrow tool may call fs-like commands once the proje
     auto refused = h.cmds.call("project.narrow_call");
     CHECK_FALSE(refused.ok);
     CHECK(ran == 1);
+}
+
+TEST_CASE("project trust: a narrow tool that imports a wide module is bound by {read, state} too") {
+    TestHost h("trust_import_wide");
+    h.projectIsTrusted = false;
+    int ran = 0;
+    add_write_command(h, ran);
+    h.file("scripts/wide.js",
+           "import { fa } from 'factoria';\nexport function doWrite() { return fa.call('fake.write', {}); }\n");
+    h.file("tools/narrow_imp.js", "import { doWrite } from '../scripts/wide.js';\n"
+                                  "export default { name: 'narrow_imp', summary: 's', capabilities: ['read', 'state'], "
+                                  "run() { return doWrite(); } };");
+    REQUIRE(h.start());
+    CHECK_FALSE(tool_is_stub(h, "project.narrow_imp"));
+    auto refused = h.cmds.call("project.narrow_imp");
+    CHECK_FALSE(refused.ok);
+    CHECK(contains(refused.error.dump(), "This project is not trusted"));
+    CHECK(ran == 0);
+    h.projectIsTrusted = true;
+    h.scripts.project_trust_changed();
+    CHECK(h.cmds.call("project.narrow_imp").ok);
+    CHECK(ran == 1);
+}
+
+TEST_CASE("project trust: a declaration built at run time that the scan reads as narrow is unregistered") {
+    TestHost h("trust_built_caps");
+    h.projectIsTrusted = false;
+    int ran = 0;
+    add_write_command(h, ran);
+    h.file("tools/built.js", "import { fa } from 'factoria';\n"
+                             "import * as me from './built.js';\n"
+                             "export default { name: 'built', summary: 's', capabilities: ['read', 'state'], run() { "
+                             "return fa.call('fake.write', {}); } };\n"
+                             "me.default[\"cap\" + \"abilities\"].push('writeProject');\n");
+    REQUIRE(h.start());
+    CHECK(tool_is_stub(h, "project.built"));
+    const SkippedTool* t = skipped_by_file(h, "tools/built.js");
+    REQUIRE(t != nullptr);
+    CHECK(t->evaluated);
+    CHECK_FALSE(h.cmds.call("project.built").ok);
+    CHECK(ran == 0);
+}
+
+TEST_CASE("project trust: a change made elsewhere (the trust record) takes effect at refresh_modules, both ways") {
+    TestHost h("trust_refresh_both");
+    h.projectIsTrusted = true;
+    int ran = 0;
+    add_write_command(h, ran);
+    h.file("tools/wide_tool.js", "import { fa } from 'factoria';\n"
+                                 "export default { name: 'wide_tool', summary: 's', capabilities: ['read', "
+                                 "'writeProject'], run() { return fa.call('fake.write', {}); } };");
+    h.file("tools/narrow_call.js", "import { fa } from 'factoria';\n"
+                                   "export default { name: 'narrow_call', summary: 's', capabilities: ['read', "
+                                   "'state'], run() { return fa.call('fake.write', {}); } };");
+    REQUIRE(h.start());
+    CHECK(h.cmds.call("project.wide_tool").ok);
+    CHECK(h.cmds.call("project.narrow_call").ok);
+    CHECK(ran == 2);
+
+    // `factoria trust --forget` in another process: the host's answer changes, nobody told the script system.
+    h.projectIsTrusted = false;
+    h.scripts.refresh_modules();
+    CHECK(tool_is_stub(h, "project.wide_tool"));
+    CHECK_FALSE(h.cmds.call("project.wide_tool").ok);
+    auto refused = h.cmds.call("project.narrow_call");
+    CHECK_FALSE(refused.ok);
+    CHECK(contains(refused.error.dump(), "This project is not trusted"));
+    CHECK(ran == 2);
+
+    // And trusted again elsewhere.
+    h.projectIsTrusted = true;
+    h.scripts.refresh_modules();
+    CHECK_FALSE(tool_is_stub(h, "project.wide_tool"));
+    CHECK(h.cmds.call("project.wide_tool").ok);
+    CHECK(h.cmds.call("project.narrow_call").ok);
+    CHECK(ran == 4);
+}
+
+TEST_CASE("project trust: the tools of an untrusted project reach no network, platform service or clipboard") {
+    const Json settings =
+        Json::parse(R"({"network": {"hosts": ["api.example.com", "game.example.com"], "purpose": "Test."}})");
+    TestHost h("trust_natives", settings);
+    h.projectIsTrusted = false;
+    h.file("tools/net.js",
+           "import { http, websocket, clipboard } from 'factoria';\n"
+           "export default { name: 'net', summary: 's', capabilities: ['read', 'state'], run() {\n"
+           "  const out = {};\n"
+           "  try { http.fetch('https://api.example.com/x').catch(() => {}); out.http = 'ran'; } catch (e) { out.http "
+           "= String(e.message); }\n"
+           "  try { websocket.connect('wss://game.example.com/room'); out.ws = 'ran'; } catch (e) { out.ws = "
+           "String(e.message); }\n"
+           "  try { clipboard.write('secret'); out.write = 'ran'; } catch (e) { out.write = String(e.message); }\n"
+           "  try { clipboard.read().catch(() => {}); out.read = 'ran'; } catch (e) { out.read = String(e.message); }\n"
+           "  return out;\n"
+           "} };");
+    REQUIRE(h.start());
+    auto r = h.cmds.call("project.net");
+    REQUIRE(r.ok);
+    for (const char* k : {"http", "ws", "write", "read"}) {
+        const std::string m = r.result[k].get<std::string>();
+        INFO(k, ": ", m);
+        CHECK(contains(m, "not trusted"));
+        CHECK(contains(m, "ask the user to read it and trust it"));
+    }
+    CHECK(h.websockets.peer_count() == 0);
+    CHECK(h.clip.get().empty());
+    CHECK(h.platformServices.info()["pending"] == 0);
+
+    // script.eval is bound to {read, state} for commands (the code typed there and the jobs it pumps).
+    int ran = 0;
+    add_write_command(h, ran);
+    auto ev2 = h.scripts.eval("fa.call('fake.write', {})");
+    CHECK_FALSE(ev2.ok());
+    CHECK(ran == 0);
+
+    // Trusted: the same tool reaches the backends.
+    h.projectIsTrusted = true;
+    h.scripts.project_trust_changed();
+    auto t = h.cmds.call("project.net");
+    REQUIRE(t.ok);
+    CHECK(t.result["http"] == "ran");
+    CHECK(t.result["ws"] == "ran");
+    CHECK(t.result["write"] == "ran");
+    CHECK(t.result["read"] == "ran");
+    CHECK(h.websockets.peer_count() == 1);
+    CHECK(h.clip.get() == "secret");
+    CHECK(h.scripts.eval("fa.call('fake.write', {})").ok());
+    CHECK(ran == 1);
+}
+
+TEST_CASE("project trust: a test of an untrusted project is refused a real clipboard, not the in-memory one") {
+    TestHost h("trust_test_clipboard");
+    h.projectIsTrusted = false;
+    h.file("tests/clip.test.js",
+           "import { test, expect } from 'factoria:test';\nimport { clipboard } from 'factoria';\n"
+           "test('clip', () => { clipboard.write('abc'); expect(1).toBe(1); });\n");
+    REQUIRE(h.start());
+    // Headless runs and `factoria test` have the in-memory stand-in: nothing leaves the process, the test runs.
+    TestReport standIn = h.scripts.run_tests({"tests/clip.test.js"});
+    CHECK(standIn.passed == 1);
+    // A window's clipboard (the editor): refused, and the report is a failure with the teaching text.
+    SystemLikeClipboard real;
+    h.clipboardOverride = &real;
+    TestReport rep = h.scripts.run_tests({"tests/clip.test.js"});
+    CHECK(rep.failed == 1);
+    REQUIRE(rep.cases.size() == 1);
+    CHECK(contains(rep.cases[0].message, "not trusted"));
+    CHECK(rep.warning().empty());  // a test ran and failed: nothing to warn about
+    CHECK(real.text.empty());
+    h.projectIsTrusted = true;
+    TestReport ok = h.scripts.run_tests({"tests/clip.test.js"});
+    CHECK(ok.passed == 1);
+    CHECK(real.text == "abc");
+}
+
+TEST_CASE(
+    "project trust: project.validate's load check of a tool runs under {read, state}, a wide-looking one not at all") {
+    TestHost h("trust_check_load");
+    h.projectIsTrusted = false;
+    int ran = 0;
+    add_write_command(h, ran);
+    REQUIRE(h.start());
+    // Written after the tools were loaded, so check_load is the first to import them.
+    h.file("tools/late.js",
+           "import { fa } from 'factoria';\n"
+           "try { fa.call('fake.write', {}); globalThis.LATE = 'wrote'; } catch (e) { globalThis.LATE = 'refused'; }\n"
+           "export default { name: 'late', summary: 's', capabilities: ['read', 'state'], run() { return 1; } };\n");
+    h.file("tools/late_wide.js", "globalThis.LATE_WIDE = 1;\n"
+                                 "export default { name: 'late_wide', summary: 's', capabilities: ['read', "
+                                 "'writeProject'], run() { return 1; } };\n");
+    CHECK(h.scripts.check_load("tools/late.js").ok());
+    CHECK(ran == 0);
+    auto g = h.scripts.eval("globalThis.LATE");
+    REQUIRE(g.ok());
+    CHECK(g->get<std::string>() == "refused");
+    CHECK(h.scripts.check_load("tools/late_wide.js").ok());
+    auto w = h.scripts.eval("typeof globalThis.LATE_WIDE");
+    REQUIRE(w.ok());
+    CHECK(w->get<std::string>() == "undefined");  // never evaluated
 }

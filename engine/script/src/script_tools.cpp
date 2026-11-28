@@ -72,6 +72,14 @@ const char* trust_how_text() {
            "it and trust it.";
 }
 
+std::optional<std::pair<std::string, std::string>> Impl::untrusted_refusal(const std::string& what, bool real) {
+    if (!untrusted_code_running(real)) return std::nullopt;
+    return std::make_pair(
+        what + " was not run: this project is not trusted, so the code of its tools and tests gets {read, state} "
+               "only and may not use the network, the platform's services or the clipboard.",
+        std::string("This project is not trusted. ") + trust_how_text());
+}
+
 void Impl::add_skipped_tool(SkippedTool t, const std::string& cname) {
     if (!host->commands().has(cname) && !tools.count(cname)) {
         t.command = cname;
@@ -108,6 +116,8 @@ void Impl::reload_tools() {
     // loads the tools again for every test file (reset_modules) and asked once when it started: hashing the project each time
     // would be the cost of the run.
     if (!inTestRun) trustCache.reset();
+    toolsLoadedTrusted =
+        project_trusted();  // what refresh_modules compares: the tools below are loaded under this answer
 
     std::vector<std::string> files = fs::list("tools", true, ".js");
     for (const std::string& file : files) {
@@ -145,6 +155,7 @@ void Impl::reload_tools() {
         const bool trusted = project_trusted();
         std::optional<CommandCapabilityScope> narrowTopLevel;
         if (!trusted) narrowTopLevel.emplace(capability_sets::test_script(), untrusted_tool_hint());
+        UntrustedCodeScope untrustedTop(untrustedRunning, !trusted);
         auto ns = import_module(file, &detail);
         narrowTopLevel.reset();
         if (!ns) {
@@ -267,7 +278,9 @@ void Impl::reload_tools() {
             // (it only narrows: the caller's set intersected with it). Whatever the tool declared and the scan saw, it cannot
             // write a file, run a program or use the network through fa.call; the first "project_not_trusted" refusal says so.
             std::optional<CommandCapabilityScope> untrustedScope;
-            if (!project_trusted()) untrustedScope.emplace(capability_sets::test_script(), untrusted_tool_hint());
+            const bool untrusted = !project_trusted();
+            if (untrusted) untrustedScope.emplace(capability_sets::test_script(), untrusted_tool_hint());
+            UntrustedCodeScope untrustedCode(untrustedRunning, untrusted);
             CapModeScope callerSet(*this, CapMode::Caller);
             const std::string toolFile = it->second.file;
             // Which version of the tool file ran, so a stale tool is visible: added to an object result.
@@ -377,6 +390,11 @@ Result<Json> Impl::eval(std::string_view code) {
     JsVal codeV(ctx, JS_NewStringLen(ctx, code.data(), code.size()));
     CapModeScope callerSet(*this,
                            CapMode::Caller);  // the code typed into script.eval acts for whoever called it, like a tool
+    // In a project nobody trusted, what script.eval runs (the code, and the pending jobs it pumps: a project promise continuation
+    // or listener) gets {read, state} at most through fa.call, like a tool of that project.
+    std::optional<CommandCapabilityScope> untrustedScope;
+    const bool untrusted = !project_trusted();
+    if (untrusted) untrustedScope.emplace(capability_sets::test_script(), untrusted_tool_hint());
     auto debugEntry = debug_entry(*this);
     const size_t depth = push_guard("eval", 5.0);
     timedOut = false;
@@ -817,6 +835,7 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
     testCaps = capability_sets::test_script();
     set_scales_quietly(savedUiScale, savedTextScale);
     inTestRun = false;
+    trustCache.reset();  // a later reload, a handler or an eval asks the host again
     testErrors.reset();
     loggedKeys = std::move(savedLoggedKeys);
     storageMode = savedMode;
