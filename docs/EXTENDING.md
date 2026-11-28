@@ -511,9 +511,12 @@ instructions, must not run those unasked. The user's answer is recorded in `proj
 A version cannot be accepted at all when what would run cannot be told from the files: the status is `incomplete`, only
 the folder is offered, and `problems` says why. That is the case when a tool, test or module they import names a module
 in a way a scan cannot read (`import(name)`, a template string, an escape such as `\x2e` in the name, `eval`,
-`Function`, a `.constructor` chain, a computed `globalThis[name]`, `globalThis` handed on as a value (also in `typeof globalThis !== 'undefined' ? globalThis : window`) or `this['a' + 'b']`; a comment (in a file without a backtick) that names them, a variable the file declares itself as `self` or `global`, a template without `${}` and a name that starts with a fixed word no global has (`this[`on${type}`]`) do not count), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
+`Function`, a `.constructor` chain, a computed `globalThis[name]`, `globalThis` handed on as a value (also in `typeof globalThis !== 'undefined' ? globalThis : window`) or `this['a' + 'b']`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
 project folder (an absolute import, a linked folder), when a plugin's build folder links to a folder outside the project,
 and when the project's files cannot all be read (too many, a file that fails to open).
+
+These do not count: a comment (in a file without a backtick) that names them, a variable the file declares itself as
+`self` or `global`, a template without `${}` and a name that starts with a fixed word no global has (`this[`on${type}`]`).
 
 That detection is **best effort**: a first filter for the person reading, not a guarantee. A script can build code in
 more ways than a text scan names (the QuickJS context has `eval`), so the real wall is the one that does not read the
