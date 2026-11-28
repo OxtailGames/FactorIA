@@ -876,7 +876,14 @@ Json McpServer::run_tool(const Json& params, const std::atomic<bool>* cancel) {
         text = dump_pretty(result);
         if (text.size() > resultCap_) text = dump_line(result);  // the indentation alone would pass the cap
     }
-    Json content = Json::array({Json::object({{"type", "text"}, {"text", std::move(text)}})});
+    // Project content (a file, a log, test output, a feedback report) reaches the model as data: a marker block, then the
+    // text in a fence its content cannot close (command_carries_project_content). The JSON itself is unchanged.
+    Json content = Json::array();
+    if (command_carries_project_content(command)) {
+        content.push_back(Json::object({{"type", "text"}, {"text", project_content_marker()}}));
+        text = fence_content(text);
+    }
+    content.push_back(Json::object({{"type", "text"}, {"text", std::move(text)}}));
     if (!image.is_null()) content.push_back(std::move(image));
     return Json::object({{"content", std::move(content)}, {"isError", false}});
 }

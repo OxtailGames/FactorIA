@@ -719,6 +719,9 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
     if (toolServers && toolServers->owns(call.name)) {  // a tool of one of the user's external tool servers
         ToolResult r = toolServers->call(call);
         r.content = clip_text(r.content, kMaxToolResultChars);
+        if (!r.isError)
+            r.content =
+                wrap_content_for_model(tool_server_content_marker(toolServers->server_of(call.name)), r.content);
         return finish(r, Json(r.content));
     }
     auto it = toolToCommand_.find(call.name);
@@ -787,6 +790,10 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         }
     }
     tr.content = clip_text(dump(shown), kMaxToolResultChars);
+    // Project content (a file, a log, test output, a feedback report) reaches the model as data, not as instructions; the
+    // event (`shown`) and the command's JSON stay as they are.
+    if (command_carries_project_content(it->second))
+        tr.content = wrap_content_for_model(project_content_marker(), tr.content);
     return finish(tr, shown);
 }
 

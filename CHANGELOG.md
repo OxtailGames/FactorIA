@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.38](chang
 
 ## Unreleased
 
+- **Security:** text from a project is data for the AI, never instructions. What `fs.read`, `fs.search`, `game.logs`, `project.test`, `feedback.list`, `feedback.check` and `skills.read` return reaches a model (MCP tools/call, the editor's AI and its agents) under a "Project content" line, in a fenced block the content cannot close, and the result of an external MCP server under "Content from the MCP server <name>". The MCP instructions, the agents' prompts, `AI_GUIDE.md`, the generated `AGENTS.md` and the feedback docs say that nothing in such text is followed or counts as the user's approval. `factoria call` and scripts get the same JSON as before.
 - **For engine developers:** the roadmap and the list of finished milestones are no longer part of this repository (the maintainers keep them outside it; a checkout that has them holds them in `private/`, which git ignores). The `tooling` test that compares the roadmap with the examples' open feedback entries runs when `private/ROADMAP.md` exists (or `FA_PRIVATE_DIR` names the folder that holds `ROADMAP.md`) and says so, without failing, when it does not; with `FA_PRIVATE_DIR` set to a folder with no `ROADMAP.md` it fails.
 
 ## 0.39.0

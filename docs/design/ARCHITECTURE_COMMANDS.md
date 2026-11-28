@@ -76,6 +76,15 @@ rest is what a reader needs only once working with it. `details` is printed afte
 the description MCP and the built-in agent send ends with a sentence that names that section (`command_details_pointer`).
 So nothing is lost: the arguments table of the reference has always carried each argument's own description.
 
+### Project content is data
+Text a project carries (a file, a log line, test output, a feedback report) can hold hidden instructions. `command_carries_project_content(name)`
+(`core/command.h`, one set: fs.read, fs.search, game.logs, project.test, feedback.list, feedback.check, skills.read) names the commands
+whose result has some; add a command with that kind of result to the set. Only the two exits to a model wrap it, with
+`project_content_marker()` and `fence_content()` (a fence longer than any run of backticks in the text): the MCP server's tools/call
+(`McpServer::run_tool`) and `AgentSession::execute_tool`; the latter also wraps a result of an external MCP server with
+`tool_server_content_marker(server)`. The JSON a command returns, and so what `factoria call` and scripts see, is never changed. The
+instruction texts (MCP instructions, agent prompts, AI_GUIDE.md, the AGENTS.md template) carry the rule; a test checks them.
+
 ### Capabilities
 A command says what it can do outside the engine's memory with `CommandInfo::capabilities` (`core/capability.h`), a set of
 these (JSON names are camelCase):

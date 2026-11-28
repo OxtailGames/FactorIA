@@ -380,4 +380,21 @@ struct CommandCapabilityRow {
 // bug of the module (a renamed command): it is logged as an error, not ignored.
 void declare_command_capabilities(CommandRegistry& registry, std::initializer_list<CommandCapabilityRow> rows);
 
+// Project content as data for a model (the "AI sees project text as data" rule, ARCHITECTURE_COMMANDS.md, "Project content is
+// data"). Text a project carries (files, logs, test output, feedback reports) can hold hidden instructions; the code that
+// sends a command's result to a model (the MCP server's tools/call, the in-engine agent's execute_tool) wraps it. The JSON
+// scripts and `factoria call` see is never changed.
+// True for the commands whose result carries project content: fs.read, fs.search, game.logs, project.test, feedback.list,
+// feedback.check, skills.read.
+bool command_carries_project_content(std::string_view command);
+// The one-line marker that precedes project content.
+std::string project_content_marker();
+// The marker of what an external MCP server (or another tool) returned.
+std::string tool_server_content_marker(std::string_view serverName);
+// `text` in a fenced block (backticks, always longer than the longest run of backticks in `text`, so the content cannot close
+// it), without the marker.
+std::string fence_content(std::string_view text);
+// marker + "\n" + fence_content(text).
+std::string wrap_content_for_model(std::string_view marker, std::string_view text);
+
 }  // namespace fa
