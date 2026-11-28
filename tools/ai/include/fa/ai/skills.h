@@ -91,6 +91,20 @@ std::string skills_prompt(const std::vector<SkillBrief>& skills, std::string_vie
 // skill folders of a run natively; a project nobody trusted does not get its own that way, see AgentSession.
 bool is_project_skill_dir(std::string_view dir, std::string_view projectDir);
 
+// The answer to "is the project trusted" for the commands that run on this thread while it lives: skills.list and skills.read use it
+// instead of asking the project again (hashing its files) on every call. AgentSession sets it for the length of a run, from the answer it
+// asked once at the start. Nesting restores the outer one.
+class ScopedRunProjectTrust {
+public:
+    explicit ScopedRunProjectTrust(bool trusted);
+    ~ScopedRunProjectTrust();
+    ScopedRunProjectTrust(const ScopedRunProjectTrust&) = delete;
+    ScopedRunProjectTrust& operator=(const ScopedRunProjectTrust&) = delete;
+
+private:
+    int previous_;
+};
+
 // The files of a skill (relative, forward slashes, SKILL.md first), at most `max`; `total` gets the real count.
 struct SkillFile {
     std::string path;

@@ -454,8 +454,10 @@ ExtensionPlan plan_extensions(const AiConfig& cfg, const ProviderConfig& provide
                     if (seenPlugin.insert(d).second) plan.pluginDirs.push_back(d);
                 break;
             case ExtensionKind::Skill:
-                for (const std::string& d : item.dirs)
+                for (const std::string& d : item.dirs) {
                     if (seenSkill.insert(d).second) plan.skillDirs.push_back(d);
+                    if (e->from_project()) plan.projectSkillDirs.push_back(d);
+                }
                 break;
             case ExtensionKind::Hooks:
                 hookSets.push_back(e->hooks);

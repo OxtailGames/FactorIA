@@ -317,10 +317,20 @@ no plugins, no tools and no tests that ask for more has nothing to gate and coun
   Claude Code and Codex are not given the project's own skills as skills of their own (Claude Code's `factoria-extensions` plugin,
   Codex's `.agents/skills`); the prompt lists them fenced instead.
 * The prompt is built for each run, so the next run after you trust the project is in the normal form. A Claude Code chat that
-  continues a session (`--resume`) keeps the prompt it began with: start a new chat to get the normal form.
+  continues a session (`--resume`) keeps the prompt it began with: start a new chat to get the normal form. The other direction
+  is closed: while the project is not trusted FactorIA does not resume at all (a resumed session is not sent the prompt again, so
+  it would keep the normal form after the project lost its trust, for example when a `git pull` changed a gated file), and the
+  run starts a new session with the fenced prompt.
+* The trust is asked once per run (a check that fails counts as not trusted, with a note in the run's events). The skill folders
+  withheld from the CLI are those of an entry of the project's `.factoria/extensions.json` and any folder inside the project; an
+  entry there that names a folder outside the project is refused anyway.
+* A `skills.read` result is also project content, so it arrives inside the generic project-content wrapper: its fence sits
+  inside that one, on purpose.
+* The MCP resource `factoria://project/AGENTS.md` follows the same rule: as it is in a trusted project, under the project-content
+  marker and in a fence in one nobody trusted.
 
-What FactorIA cannot change: Claude Code reads the project's `CLAUDE.md` and `AGENTS.md` itself, and Codex its `AGENTS.md`, from the
-folder they start in. FactorIA has no way to switch that off without `--bare`, which also drops the subscription sign-in. What the
+What FactorIA cannot change: Claude Code reads the project's `CLAUDE.md` and `AGENTS.md` itself (and `.claude/skills` and
+`.claude/commands`), and Codex its `AGENTS.md` (and `.agents/skills`), from the folder they start in. FactorIA has no way to switch that off without `--bare`, which also drops the subscription sign-in. What the
 prompt says about those files is the defence; it is an instruction to a model, not a lock. What *is* locked is what those CLIs can
 run from the project's own config: its Claude Code settings (hooks, env, allowed tools, approved MCP servers) are not loaded while
 the project is not trusted (previous section). The project's `.mcp.json` is Claude Code's own mechanism (see above); in `-p` mode

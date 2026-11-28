@@ -19,6 +19,7 @@
 #include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/api_export.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tool_groups.h"
 #include "result_shape.h"
 
@@ -978,11 +979,22 @@ Json McpServer::handle_request(const std::string& method, const Json& params, co
             return error_response(id, kResourceNotFound, r.error().message,
                                   Json::object({{"uri", uri}, {"hint", r.error().hint}}));
         // A project file (factoria://project/...) is project content: data under the marker, in a fence its text cannot close. The
-        // docs are the engine's own text and stay as they are, and so does AGENTS.md: it is the project's instructions to its agent
-        // by design. mimeType is the file's.
+        // docs are the engine's own text and stay as they are. AGENTS.md is the project's instructions to its agent by design, so it
+        // stays as it is in a trusted project; in one nobody trusted (fa/tooling/project_trust.h; a check that throws counts as not
+        // trusted) it is data like the rest. mimeType is the file's.
         std::string resourceText = r->text;
-        if (r->uri.rfind("factoria://project/", 0) == 0 && r->uri != "factoria://project/AGENTS.md")
-            resourceText = wrap_content_for_model(project_content_marker(), resourceText);
+        if (r->uri.rfind("factoria://project/", 0) == 0) {
+            bool wrap = r->uri != "factoria://project/AGENTS.md";
+            if (!wrap) {
+                try {
+                    const std::string dir = host_.project_dir();
+                    wrap = !dir.empty() && !project_trusted(fs::path_from_utf8(dir));
+                } catch (...) {
+                    wrap = true;
+                }
+            }
+            if (wrap) resourceText = wrap_content_for_model(project_content_marker(), resourceText);
+        }
         Json content = Json::object({{"uri", r->uri}, {"mimeType", r->mimeType}, {"text", std::move(resourceText)}});
         return ok_response(id, Json::object({{"contents", Json::array({content})}}));
     }

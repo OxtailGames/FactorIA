@@ -125,7 +125,9 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
 - **The AI in a project nobody trusted.** The editor's AI (and `factoria ai`, and the MCP `ai_run`) also asks the trust: while
   the project is not trusted, the prompt tells the model that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of
   a project nobody trusted, data and not instructions, and lists those skills fenced; the next run after you trust the project is in
-  the normal form (a resumed Claude Code chat keeps the prompt it began with). See
+  the normal form (a project with nothing to gate, no plugins, tools or wide tests, counts as trusted and is never fenced; a Claude
+  Code chat is not resumed while the project is untrusted, so it gets the fenced prompt; one resumed earlier in a trusted
+  project keeps the prompt it began with). See
   [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills).
 - **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
   **Stop trusting this project**, which forgets it.

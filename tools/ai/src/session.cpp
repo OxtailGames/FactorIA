@@ -316,6 +316,8 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     images_.clear();
     imagePaths_.clear();
     SessionResult r;
+    runTrusted_.reset();
+    const ScopedRunProjectTrust runTrust(run_trusted());
     for (const auto& path : imageFiles) {
         auto img = load_image_data(path);
         if (!img) {
@@ -399,16 +401,34 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
 }
 
-// Whether the project of a run is trusted (fa/tooling/project_trust.h). No project: nothing to distrust.
-static bool project_is_trusted(const SessionOptions& opt) {
-    if (opt.projectTrusted) return opt.projectTrusted();
-    return opt.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt.projectDir));
+bool AgentSession::run_trusted() {
+    if (runTrusted_) return *runTrusted_;
+    // No project: nothing to distrust.
+    bool trusted = false;
+    try {
+        trusted = opt_.projectTrusted
+                      ? opt_.projectTrusted()
+                      : (opt_.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt_.projectDir)));
+    } catch (const std::exception& e) {
+        AgentEvent info;
+        info.type = AgentEvent::Type::Info;
+        info.text = std::string("Could not check whether the project is trusted (") + e.what() +
+                    "); treating it as not trusted for this run.";
+        emit(info, 0, opt_.role);
+    } catch (...) {
+        AgentEvent info;
+        info.type = AgentEvent::Type::Info;
+        info.text = "Could not check whether the project is trusted; treating it as not trusted for this run.";
+        emit(info, 0, opt_.role);
+    }
+    runTrusted_ = trusted;
+    return trusted;
 }
 
 // The skills this role is offered, for its system prompt (docs/SKILLS.md). `native`: the CLI lists them itself.
 static void add_prompt_skills(PromptContext& pctx, const AiConfig& config, const SessionOptions& opt,
-                              const std::string& role, bool native) {
-    pctx.projectTrusted = project_is_trusted(opt);
+                              const std::string& role, bool native, bool projectTrusted) {
+    pctx.projectTrusted = projectTrusted;
     SkillsContext sctx;
     sctx.projectDir = opt.projectDir;
     sctx.env = opt.env;
@@ -467,10 +487,13 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     for (const std::string& note : extPlan.notes) serverNotes.push_back(note);
     // Claude Code lists the skills itself. Codex also finds them (.agents/skills of the project), but the prompt keeps its lines: a
     // Codex that does not scan that folder (an older one) still knows the names and reads them with skills_read.
-    add_prompt_skills(pctx, config_, opt_, role, extPlan.support.skills && pc.kind == ProviderKind::ClaudeCode);
+    add_prompt_skills(pctx, config_, opt_, role, extPlan.support.skills && pc.kind == ProviderKind::ClaudeCode,
+                      run_trusted());
     const std::string fullPrompt = build_system_prompt(pctx) + "\n\n# Task\n" + task;
     // A follow-up message continues the CLI's session: the system prompt is already part of it, so only the task is sent.
-    const bool canResume = depth == 0 && cli_supports_resume(pc);
+    // A project nobody trusted never continues a session: a resumed one does not get the prompt again, so it would keep the normal form
+    // it began with (the project may have lost its trust since: a pull changed a gated file).
+    const bool canResume = depth == 0 && pctx.projectTrusted && cli_supports_resume(pc);
     const Conversation& prev = opt_.conversation;
     const bool resuming = canResume && !prev.cliSessionId.empty() && prev.key == pc.name;
     CliRunRequest req;
@@ -499,10 +522,14 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     if (!pctx.projectTrusted) {
         // A project nobody trusted: its own skills are not handed to the CLI as skills of its own (Claude Code's plugin, Codex's
         // .agents/skills); the prompt lists them fenced as data instead.
-        req.skillDirs.erase(
-            std::remove_if(req.skillDirs.begin(), req.skillDirs.end(),
-                           [&](const std::string& d) { return is_project_skill_dir(d, opt_.projectDir); }),
-            req.skillDirs.end());
+        req.skillDirs.erase(std::remove_if(req.skillDirs.begin(), req.skillDirs.end(),
+                                           [&](const std::string& d) {
+                                               return is_project_skill_dir(d, opt_.projectDir) ||
+                                                      std::find(extPlan.projectSkillDirs.begin(),
+                                                                extPlan.projectSkillDirs.end(),
+                                                                d) != extPlan.projectSkillDirs.end();
+                                           }),
+                            req.skillDirs.end());
     }
     req.hooks = extPlan.hooks;
     req.userPluginsOff = extPlan.userPluginsOff;
@@ -939,7 +966,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     planOptions.catalog = opt_.toolCatalog;
     const ToolPlan plan = plan_tools(registry_, planOptions);
     pctx.toolCatalog = plan.catalogText;
-    add_prompt_skills(pctx, config_, opt_, role, false);
+    add_prompt_skills(pctx, config_, opt_, role, false, run_trusted());
     req.system = build_system_prompt(pctx);
     req.tools = plan.tools;
     if (!toolServers.empty()) {

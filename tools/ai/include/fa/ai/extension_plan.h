@@ -62,6 +62,10 @@ struct ExtensionPlan {
     // The skills no entry names (the engine's, ~/.factoria/skills, <project>/skills) that the role is offered, for a provider that
     // takes skill folders. They are not an extension the user configured, so they do not make the plan non-empty or get a note.
     std::vector<std::string> implicitSkillDirs;
+    // The skillDirs that belong to the project: an entry of the project's .factoria/extensions.json (whatever folder it names, inside
+    // the project or not). A project nobody trusted does not get these handed to a CLI as native skills (AgentSession::run_cli), the
+    // same rule as the prompt's (a skill whose entry is of the project's scope is fenced there).
+    std::vector<std::string> projectSkillDirs;
     Json hooks;  // merged events object; null when there are none
     std::vector<HookSource>
         hookSources;  // the same hooks entry by entry, for FactorIA's own loop (make_hook_set); filled for every provider that takes hooks
