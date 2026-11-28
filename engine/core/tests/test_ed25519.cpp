@@ -114,7 +114,7 @@ TEST_CASE("ed25519: sign and verify round trip over message sizes, other keys an
     const Ed25519Seed seed = test_seed();
     const Ed25519PublicKey pk = crypto::detail::ed25519_public_from_seed(seed);
     const Ed25519PublicKey otherPk = crypto::detail::ed25519_public_from_seed(test_seed(2));
-    Bytes data(700);
+    Bytes data(701);  // one byte past the longest message, for the n + 1 case
     for (std::size_t i = 0; i < data.size(); ++i) data[i] = std::uint8_t(i * 13 + 5);
     for (const std::size_t n : {0u, 1u, 2u, 63u, 64u, 65u, 127u, 128u, 129u, 300u, 700u}) {
         const ByteView message(data.data(), n);
