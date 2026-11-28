@@ -69,6 +69,13 @@ whose artist (audio) role is switched on does not get `make-art` (`make-audio`):
 | `codex` | Codex reads Agent Skills from `.agents/skills` of the folder it starts in. FactorIA copies the skills of the run to `<project>/.agents/skills/factoria-r<tag>-<name>/` before it starts Codex and deletes them when the run ends; it writes a `.agents/skills/.gitignore` (`factoria-*/`) when there is none, so a run that dies leaves nothing to commit. Your own folders in `.agents/skills` are not touched. The prompt keeps the `# Skills` lines and `skills_read` works too, so an older Codex that does not scan that folder still knows the skills. |
 | `generic-cli` | The prompt lines and `skills_read` through FactorIA's MCP server (a generic CLI has no skill folder to give). |
 
+**A project nobody trusted.** The project's own skills may have come from anywhere. While the project is not trusted
+([Project trust](EDITOR.md#project-trust)), the prompt lists them apart, in a fence, as data from the project's files and not
+instructions; `claude-code` and `codex` are not given them as skills of their own (the prompt carries the lines instead);
+`skills.list` and `skills.read` answer `untrustedProject: true` with a `notice`, and `skills.read` fences the content. The engine's
+skills and your own are not affected. Trust the project and the next run is in the normal form
+([details](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills)).
+
 Codex: [Agent Skills](https://developers.openai.com/codex/skills) lists `$CWD/.agents/skills`, the folders up to the repository
 root, `$HOME/.agents/skills` and `/etc/codex/skills`. FactorIA uses the first one because it is the only one that exists for just
 this run and this project.
