@@ -54,6 +54,24 @@ Result<void> write_private(std::string_view path, std::string_view bytes) {
     return {};
 }
 
+Result<void> write_private_new(std::string_view path, std::string_view bytes) {
+    const stdfs::path target = path_from_utf8(path);
+    if (target.empty()) return make_error("Cannot write a private file: the path is empty", "Give the file's path.");
+    std::error_code ec;
+    if (target.has_parent_path()) stdfs::create_directories(os_path(target.parent_path()), ec);
+    if (ec) {
+        return make_error("Cannot create the folder of '" + std::string(path) + "': " + ec.message(),
+                          "Check the folder can be written to.");
+    }
+    const stdfs::path osTarget = os_path(target);
+    if (std::string problem = detail::create_private_file(osTarget, bytes); !problem.empty()) {
+        return make_error(
+            "Cannot write '" + std::string(path) + "': " + problem,
+            "Check the folder exists and is writable, that the disk is not full, and that no file is there already.");
+    }
+    return {};
+}
+
 Result<void> make_private(std::string_view path) {
     const stdfs::path file = os_path(path_from_utf8(path));
     std::error_code ec;

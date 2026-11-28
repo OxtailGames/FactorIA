@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -35,7 +36,7 @@ A array_of(std::string_view hexText) {
 std::string hex(ByteView b) { return hex_encode(b); }
 Bytes text(std::string_view s) { return Bytes(s.begin(), s.end()); }
 
-// The seed of the first RFC vector: a key for the tests that need any key.
+// A key for the tests that need any key: byte i is first + 7 * i (not an RFC vector; `first` makes other keys).
 Ed25519Seed test_seed(std::uint8_t first = 1) {
     Ed25519Seed s;
     for (std::size_t i = 0; i < s.size(); ++i) s[i] = std::uint8_t(first + 7 * i);
@@ -56,21 +57,23 @@ const char* const kSmallOrder[8] = {
 }  // namespace
 
 TEST_CASE("sha512: NIST vectors") {
-    CHECK(hex(sha512({})) ==
-          "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a5"
-          "38327af927da3e");
-    CHECK(hex(sha512(text("abc"))) ==
-          "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a"
-          "9ac94fa54ca49f");
+    CHECK(hex(sha512({})) == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d28"
+                             "77eec2f63b931bd47417a81a5"
+                             "38327af927da3e");
+    CHECK(hex(sha512(text("abc"))) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a8"
+                                      "36ba3c23a3feebbd454d4423643ce80e2a"
+                                      "9ac94fa54ca49f");
     CHECK(hex(sha512(text("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))) ==
-          "204a8fc6dda82f0a0ced7beb8e08a41657c16ef468b228a8279be331a703c33596fd15c13b1b07f9aa1d3bea57789ca031ad85c7a71dd70354"
+          "204a8fc6dda82f0a0ced7beb8e08a41657c16ef468b228a8279be331a703c33596fd15c13b1b07f9aa1d3bea57789ca031ad85c7a71d"
+          "d70354"
           "ec631238ca3445");
-    CHECK(hex(sha512(text("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"))) ==
-          "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e"
-          "96e55b874be909");
-    CHECK(hex(sha512(Bytes(1000000, 'a'))) ==
-          "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4e"
-          "adb217ad8cc09b");
+    CHECK(hex(sha512(text("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmno"
+                          "pqrsmnopqrstnopqrstu"))) == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb688901"
+                                                       "8501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e"
+                                                       "96e55b874be909");
+    CHECK(hex(sha512(Bytes(1000000, 'a'))) == "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244"
+                                              "877ea60a4cb0432ce577c31beb009c5c2c49aa2e4e"
+                                              "adb217ad8cc09b");
 }
 
 TEST_CASE("sha512: streaming gives the same digest for every way of cutting the input") {
@@ -296,7 +299,8 @@ TEST_CASE("signature file: encode, parse and the errors") {
     Bytes wrongAlgorithm = file;
     wrongAlgorithm[5] = 7;
     CHECK(errorOf(wrongAlgorithm).find("algorithm 7") != std::string::npos);
-    for (const std::size_t n : {4u, 5u, 6u, 14u, 77u}) CHECK(errorOf(Bytes(file.begin(), file.begin() + long(n))).find("truncated") != std::string::npos);
+    for (const std::size_t n : {4u, 5u, 6u, 14u, 77u})
+        CHECK(errorOf(Bytes(file.begin(), file.begin() + long(n))).find("truncated") != std::string::npos);
     Bytes trailing = file;
     trailing.push_back(0);
     CHECK(errorOf(trailing).find("1 bytes after its end") != std::string::npos);
@@ -304,7 +308,8 @@ TEST_CASE("signature file: encode, parse and the errors") {
 
 TEST_CASE("signature file: verify_detached picks the key by id and says what is wrong") {
     const Ed25519Seed seedA = test_seed(1), seedB = test_seed(2), seedC = test_seed(3);
-    const Ed25519PublicKey a = crypto::detail::ed25519_public_from_seed(seedA), b = crypto::detail::ed25519_public_from_seed(seedB),
+    const Ed25519PublicKey a = crypto::detail::ed25519_public_from_seed(seedA),
+                           b = crypto::detail::ed25519_public_from_seed(seedB),
                            c = crypto::detail::ed25519_public_from_seed(seedC);
     const std::vector<Ed25519PublicKey> keys = {a, b};
     const Bytes message = text("the signed release list");

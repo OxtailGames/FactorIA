@@ -41,8 +41,8 @@ void ge_scalarmult(Ge& r, const std::uint8_t scalar[32], const Ge& p);
 bool sc_is_canonical(const std::uint8_t s[32]);
 // out = in mod L, for a 512-bit little-endian `in`. Constant time.
 void sc_reduce(std::uint8_t out[32], const std::uint8_t in[64]);
-// out = (a * b + c) mod L, all 256-bit little-endian; a * b + c must stay below 2^512 (a clamped secret scalar, below 2^255, times
-// a value below L, plus a value below L, does). Constant time.
+// out = (a * b + c) mod L, all 256-bit little-endian; a * b + c must stay below 2^512 (a value below L times a clamped secret scalar,
+// below 2^255, plus a value below L, does; ed25519_sign calls it as (k, a, r)). Constant time.
 void sc_muladd(std::uint8_t out[32], const std::uint8_t a[32], const std::uint8_t b[32], const std::uint8_t c[32]);
 
 }  // namespace fa::crypto::detail::ed

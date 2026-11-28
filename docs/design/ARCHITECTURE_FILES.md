@@ -95,7 +95,7 @@ us and no one else: a signed release list, a signed pack, a patch or a mod, a va
 are in `core/detail/ed25519_internal.h` ("for fa_tooling only", its own object file `ed25519_sign.cpp`, which a game's binary never
 references) and `fa_tooling` wraps them (`tooling/crypto_sign.h`) in the commands `crypto.keygen`, `crypto.sign_file` and
 `crypto.verify_file`. Everything that touches the seed is constant time (a fixed-window multiplication that reads all 16 table entries
-under a mask, no branch or index from a secret) and is wiped with `secure_zero` on every path; verification handles public data only.
+under a mask, no branch or index from a secret) and the seed copies the commands and the core API make are wiped with `secure_zero` on every path (the field temporaries inside the ref10 arithmetic are not wiped); verification handles public data only.
 Verification is **strict and cofactorless** (`[S]B = R + [k]A`, compared as encodings): S must be below the group order, A and R must
 be canonical encodings of points of the curve (y below p, no "negative zero"), and A and R must not have small order (1, 2, 4 or 8:
 `[8]P` is the identity), so the same bytes mean the same to every implementation; mixed-order points are accepted, as in RFC 8032.

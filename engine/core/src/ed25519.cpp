@@ -29,9 +29,10 @@ Result<void> hex_decode_exact(std::string_view text, std::span<std::uint8_t> out
     while (!text.empty() && is_space(text.front())) text.remove_prefix(1);
     while (!text.empty() && is_space(text.back())) text.remove_suffix(1);
     if (text.size() != out.size() * 2)
-        return make_error(std::string(what) + " must be " + std::to_string(out.size() * 2) + " hexadecimal characters (" +
-                              std::to_string(out.size()) + " bytes), got " + std::to_string(text.size()) + ".",
-                          "Copy the whole text printed by `crypto.keygen` (digits 0-9 and letters a-f, no spaces or prefix).");
+        return make_error(
+            std::string(what) + " must be " + std::to_string(out.size() * 2) + " hexadecimal characters (" +
+                std::to_string(out.size()) + " bytes), got " + std::to_string(text.size()) + ".",
+            "Copy the whole text printed by `crypto.keygen` (digits 0-9 and letters a-f, no spaces or prefix).");
     for (std::size_t i = 0; i < out.size(); ++i) {
         const int hi = hex_value(text[2 * i]), lo = hex_value(text[2 * i + 1]);
         if (hi < 0 || lo < 0)
@@ -49,7 +50,8 @@ const char* verify_status_text(VerifyStatus status) {
     switch (status) {
         case VerifyStatus::Ok: return "the signature is valid";
         case VerifyStatus::SignatureScalarTooBig:
-            return "the signature is not canonical (its second half S is not below the group order): it is damaged or was "
+            return "the signature is not canonical (its second half S is not below the group order): it is damaged or "
+                   "was "
                    "made by something that is not a normal Ed25519 signer";
         case VerifyStatus::PublicKeyInvalid:
             return "the public key is not a valid Ed25519 key (not a canonical encoding of a point): check that all 64 "
@@ -153,14 +155,15 @@ Result<SignatureFile> parse_signature_file(ByteView bytes) {
                           "A signature file is what `crypto.sign_file` writes next to the signed file (<file>.sig). "
                           "Check that the path is the .sig file and not the signed file itself.");
     if (bytes.size() < kSignatureFileSize)
-        return make_error("The signature file is truncated: " + std::to_string(bytes.size()) + " bytes, a signature file has " +
-                              std::to_string(kSignatureFileSize) + ".",
+        return make_error("The signature file is truncated: " + std::to_string(bytes.size()) +
+                              " bytes, a signature file has " + std::to_string(kSignatureFileSize) + ".",
                           "It was cut off while it was copied or downloaded. Fetch it again, or sign the file again.");
     if (bytes.size() > kSignatureFileSize)
-        return make_error("The signature file has " + std::to_string(bytes.size() - kSignatureFileSize) +
-                              " bytes after its end (a signature file has " + std::to_string(kSignatureFileSize) + ").",
-                          "It was changed or something was appended (a text editor, a download that added a page). Fetch "
-                          "it again, or sign the file again.");
+        return make_error(
+            "The signature file has " + std::to_string(bytes.size() - kSignatureFileSize) +
+                " bytes after its end (a signature file has " + std::to_string(kSignatureFileSize) + ").",
+            "It was changed or something was appended (a text editor, a download that added a page). Fetch "
+            "it again, or sign the file again.");
     SignatureFile f;
     f.version = bytes[4];
     f.algorithm = bytes[5];
@@ -177,7 +180,8 @@ Result<SignatureFile> parse_signature_file(ByteView bytes) {
     return f;
 }
 
-Result<std::size_t> verify_detached(std::span<const Ed25519PublicKey> publicKeys, ByteView message, ByteView fileBytes) {
+Result<std::size_t> verify_detached(std::span<const Ed25519PublicKey> publicKeys, ByteView message,
+                                    ByteView fileBytes) {
     auto parsed = parse_signature_file(fileBytes);
     if (!parsed.ok()) return parsed.error();
     const SignatureFile& file = *parsed;
@@ -193,14 +197,15 @@ Result<std::size_t> verify_detached(std::span<const Ed25519PublicKey> publicKeys
     if (!anyMatch) {
         std::string have;
         for (const Ed25519PublicKey& k : publicKeys) have += (have.empty() ? "" : ", ") + key_id_text(key_id_of(k));
-        return make_error("The signature was made by key " + key_id_text(file.keyId) + ", and none of the " +
-                              std::to_string(publicKeys.size()) + " trusted keys has that id" +
-                              (have.empty() ? "." : " (they are " + have + ")."),
-                          "The file was signed by a key this program does not trust: it may be a newer release signed with a "
-                          "key this version does not know (update FactorIA), or not an official file.");
+        return make_error(
+            "The signature was made by key " + key_id_text(file.keyId) + ", and none of the " +
+                std::to_string(publicKeys.size()) + " trusted keys has that id" +
+                (have.empty() ? "." : " (they are " + have + ")."),
+            "The file was signed by a key this program does not trust: it may be a newer release signed with a "
+            "key this version does not know (update FactorIA), or not an official file.");
     }
-    return make_error(std::string("The signature of key ") + key_id_text(file.keyId) + " does not verify: " +
-                          verify_status_text(lastStatus) + ".",
+    return make_error(std::string("The signature of key ") + key_id_text(file.keyId) +
+                          " does not verify: " + verify_status_text(lastStatus) + ".",
                       "Do not use the file. Download it and its signature again; if it fails again, it was changed.");
 }
 

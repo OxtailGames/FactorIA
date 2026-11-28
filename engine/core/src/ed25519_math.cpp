@@ -75,106 +75,42 @@ void fe_mul(Fe& h, const Fe& f, const Fe& g) {
     const int32_t f1_2 = 2 * f1, f3_2 = 2 * f3, f5_2 = 2 * f5, f7_2 = 2 * f7, f9_2 = 2 * f9;
     const int32_t g1_19 = 19 * g1, g2_19 = 19 * g2, g3_19 = 19 * g3, g4_19 = 19 * g4, g5_19 = 19 * g5;
     const int32_t g6_19 = 19 * g6, g7_19 = 19 * g7, g8_19 = 19 * g8, g9_19 = 19 * g9;
-    std::int64_t h0 = (std::int64_t)f0 * g0
-        + (std::int64_t)f1_2 * g9_19
-        + (std::int64_t)f2 * g8_19
-        + (std::int64_t)f3_2 * g7_19
-        + (std::int64_t)f4 * g6_19
-        + (std::int64_t)f5_2 * g5_19
-        + (std::int64_t)f6 * g4_19
-        + (std::int64_t)f7_2 * g3_19
-        + (std::int64_t)f8 * g2_19
-        + (std::int64_t)f9_2 * g1_19;
-    std::int64_t h1 = (std::int64_t)f0 * g1
-        + (std::int64_t)f1 * g0
-        + (std::int64_t)f2 * g9_19
-        + (std::int64_t)f3 * g8_19
-        + (std::int64_t)f4 * g7_19
-        + (std::int64_t)f5 * g6_19
-        + (std::int64_t)f6 * g5_19
-        + (std::int64_t)f7 * g4_19
-        + (std::int64_t)f8 * g3_19
-        + (std::int64_t)f9 * g2_19;
-    std::int64_t h2 = (std::int64_t)f0 * g2
-        + (std::int64_t)f1_2 * g1
-        + (std::int64_t)f2 * g0
-        + (std::int64_t)f3_2 * g9_19
-        + (std::int64_t)f4 * g8_19
-        + (std::int64_t)f5_2 * g7_19
-        + (std::int64_t)f6 * g6_19
-        + (std::int64_t)f7_2 * g5_19
-        + (std::int64_t)f8 * g4_19
-        + (std::int64_t)f9_2 * g3_19;
-    std::int64_t h3 = (std::int64_t)f0 * g3
-        + (std::int64_t)f1 * g2
-        + (std::int64_t)f2 * g1
-        + (std::int64_t)f3 * g0
-        + (std::int64_t)f4 * g9_19
-        + (std::int64_t)f5 * g8_19
-        + (std::int64_t)f6 * g7_19
-        + (std::int64_t)f7 * g6_19
-        + (std::int64_t)f8 * g5_19
-        + (std::int64_t)f9 * g4_19;
-    std::int64_t h4 = (std::int64_t)f0 * g4
-        + (std::int64_t)f1_2 * g3
-        + (std::int64_t)f2 * g2
-        + (std::int64_t)f3_2 * g1
-        + (std::int64_t)f4 * g0
-        + (std::int64_t)f5_2 * g9_19
-        + (std::int64_t)f6 * g8_19
-        + (std::int64_t)f7_2 * g7_19
-        + (std::int64_t)f8 * g6_19
-        + (std::int64_t)f9_2 * g5_19;
-    std::int64_t h5 = (std::int64_t)f0 * g5
-        + (std::int64_t)f1 * g4
-        + (std::int64_t)f2 * g3
-        + (std::int64_t)f3 * g2
-        + (std::int64_t)f4 * g1
-        + (std::int64_t)f5 * g0
-        + (std::int64_t)f6 * g9_19
-        + (std::int64_t)f7 * g8_19
-        + (std::int64_t)f8 * g7_19
-        + (std::int64_t)f9 * g6_19;
-    std::int64_t h6 = (std::int64_t)f0 * g6
-        + (std::int64_t)f1_2 * g5
-        + (std::int64_t)f2 * g4
-        + (std::int64_t)f3_2 * g3
-        + (std::int64_t)f4 * g2
-        + (std::int64_t)f5_2 * g1
-        + (std::int64_t)f6 * g0
-        + (std::int64_t)f7_2 * g9_19
-        + (std::int64_t)f8 * g8_19
-        + (std::int64_t)f9_2 * g7_19;
-    std::int64_t h7 = (std::int64_t)f0 * g7
-        + (std::int64_t)f1 * g6
-        + (std::int64_t)f2 * g5
-        + (std::int64_t)f3 * g4
-        + (std::int64_t)f4 * g3
-        + (std::int64_t)f5 * g2
-        + (std::int64_t)f6 * g1
-        + (std::int64_t)f7 * g0
-        + (std::int64_t)f8 * g9_19
-        + (std::int64_t)f9 * g8_19;
-    std::int64_t h8 = (std::int64_t)f0 * g8
-        + (std::int64_t)f1_2 * g7
-        + (std::int64_t)f2 * g6
-        + (std::int64_t)f3_2 * g5
-        + (std::int64_t)f4 * g4
-        + (std::int64_t)f5_2 * g3
-        + (std::int64_t)f6 * g2
-        + (std::int64_t)f7_2 * g1
-        + (std::int64_t)f8 * g0
-        + (std::int64_t)f9_2 * g9_19;
-    std::int64_t h9 = (std::int64_t)f0 * g9
-        + (std::int64_t)f1 * g8
-        + (std::int64_t)f2 * g7
-        + (std::int64_t)f3 * g6
-        + (std::int64_t)f4 * g5
-        + (std::int64_t)f5 * g4
-        + (std::int64_t)f6 * g3
-        + (std::int64_t)f7 * g2
-        + (std::int64_t)f8 * g1
-        + (std::int64_t)f9 * g0;
+    std::int64_t h0 = (std::int64_t)f0 * g0 + (std::int64_t)f1_2 * g9_19 + (std::int64_t)f2 * g8_19 +
+                      (std::int64_t)f3_2 * g7_19 + (std::int64_t)f4 * g6_19 + (std::int64_t)f5_2 * g5_19 +
+                      (std::int64_t)f6 * g4_19 + (std::int64_t)f7_2 * g3_19 + (std::int64_t)f8 * g2_19 +
+                      (std::int64_t)f9_2 * g1_19;
+    std::int64_t h1 = (std::int64_t)f0 * g1 + (std::int64_t)f1 * g0 + (std::int64_t)f2 * g9_19 +
+                      (std::int64_t)f3 * g8_19 + (std::int64_t)f4 * g7_19 + (std::int64_t)f5 * g6_19 +
+                      (std::int64_t)f6 * g5_19 + (std::int64_t)f7 * g4_19 + (std::int64_t)f8 * g3_19 +
+                      (std::int64_t)f9 * g2_19;
+    std::int64_t h2 = (std::int64_t)f0 * g2 + (std::int64_t)f1_2 * g1 + (std::int64_t)f2 * g0 +
+                      (std::int64_t)f3_2 * g9_19 + (std::int64_t)f4 * g8_19 + (std::int64_t)f5_2 * g7_19 +
+                      (std::int64_t)f6 * g6_19 + (std::int64_t)f7_2 * g5_19 + (std::int64_t)f8 * g4_19 +
+                      (std::int64_t)f9_2 * g3_19;
+    std::int64_t h3 = (std::int64_t)f0 * g3 + (std::int64_t)f1 * g2 + (std::int64_t)f2 * g1 + (std::int64_t)f3 * g0 +
+                      (std::int64_t)f4 * g9_19 + (std::int64_t)f5 * g8_19 + (std::int64_t)f6 * g7_19 +
+                      (std::int64_t)f7 * g6_19 + (std::int64_t)f8 * g5_19 + (std::int64_t)f9 * g4_19;
+    std::int64_t h4 = (std::int64_t)f0 * g4 + (std::int64_t)f1_2 * g3 + (std::int64_t)f2 * g2 +
+                      (std::int64_t)f3_2 * g1 + (std::int64_t)f4 * g0 + (std::int64_t)f5_2 * g9_19 +
+                      (std::int64_t)f6 * g8_19 + (std::int64_t)f7_2 * g7_19 + (std::int64_t)f8 * g6_19 +
+                      (std::int64_t)f9_2 * g5_19;
+    std::int64_t h5 = (std::int64_t)f0 * g5 + (std::int64_t)f1 * g4 + (std::int64_t)f2 * g3 + (std::int64_t)f3 * g2 +
+                      (std::int64_t)f4 * g1 + (std::int64_t)f5 * g0 + (std::int64_t)f6 * g9_19 +
+                      (std::int64_t)f7 * g8_19 + (std::int64_t)f8 * g7_19 + (std::int64_t)f9 * g6_19;
+    std::int64_t h6 = (std::int64_t)f0 * g6 + (std::int64_t)f1_2 * g5 + (std::int64_t)f2 * g4 +
+                      (std::int64_t)f3_2 * g3 + (std::int64_t)f4 * g2 + (std::int64_t)f5_2 * g1 +
+                      (std::int64_t)f6 * g0 + (std::int64_t)f7_2 * g9_19 + (std::int64_t)f8 * g8_19 +
+                      (std::int64_t)f9_2 * g7_19;
+    std::int64_t h7 = (std::int64_t)f0 * g7 + (std::int64_t)f1 * g6 + (std::int64_t)f2 * g5 + (std::int64_t)f3 * g4 +
+                      (std::int64_t)f4 * g3 + (std::int64_t)f5 * g2 + (std::int64_t)f6 * g1 + (std::int64_t)f7 * g0 +
+                      (std::int64_t)f8 * g9_19 + (std::int64_t)f9 * g8_19;
+    std::int64_t h8 = (std::int64_t)f0 * g8 + (std::int64_t)f1_2 * g7 + (std::int64_t)f2 * g6 +
+                      (std::int64_t)f3_2 * g5 + (std::int64_t)f4 * g4 + (std::int64_t)f5_2 * g3 +
+                      (std::int64_t)f6 * g2 + (std::int64_t)f7_2 * g1 + (std::int64_t)f8 * g0 +
+                      (std::int64_t)f9_2 * g9_19;
+    std::int64_t h9 = (std::int64_t)f0 * g9 + (std::int64_t)f1 * g8 + (std::int64_t)f2 * g7 + (std::int64_t)f3 * g6 +
+                      (std::int64_t)f4 * g5 + (std::int64_t)f5 * g4 + (std::int64_t)f6 * g3 + (std::int64_t)f7 * g2 +
+                      (std::int64_t)f8 * g1 + (std::int64_t)f9 * g0;
     int64_t t[10] = {h0, h1, h2, h3, h4, h5, h6, h7, h8, h9};
     fe_reduce(h, t);
 }
@@ -312,10 +248,12 @@ void fe_invert(Fe& out, const Fe& z) {
 // ---- Constants ---------------------------------------------------------------------------------------------------------
 
 // d = -121665 / 121666 and sqrt(-1) = 2^((p-1)/4), little-endian; B is the encoding of y = 4/5 with x even.
-constexpr uint8_t kD[32] = {0xa3, 0x78, 0x59, 0x13, 0xca, 0x4d, 0xeb, 0x75, 0xab, 0xd8, 0x41, 0x41, 0x4d, 0x0a, 0x70, 0x00,
-                            0x98, 0xe8, 0x79, 0x77, 0x79, 0x40, 0xc7, 0x8c, 0x73, 0xfe, 0x6f, 0x2b, 0xee, 0x6c, 0x03, 0x52};
-constexpr uint8_t kSqrtM1[32] = {0xb0, 0xa0, 0x0e, 0x4a, 0x27, 0x1b, 0xee, 0xc4, 0x78, 0xe4, 0x2f, 0xad, 0x06, 0x18, 0x43, 0x2f,
-                                 0xa7, 0xd7, 0xfb, 0x3d, 0x99, 0x00, 0x4d, 0x2b, 0x0b, 0xdf, 0xc1, 0x4f, 0x80, 0x24, 0x83, 0x2b};
+constexpr uint8_t kD[32] = {0xa3, 0x78, 0x59, 0x13, 0xca, 0x4d, 0xeb, 0x75, 0xab, 0xd8, 0x41,
+                            0x41, 0x4d, 0x0a, 0x70, 0x00, 0x98, 0xe8, 0x79, 0x77, 0x79, 0x40,
+                            0xc7, 0x8c, 0x73, 0xfe, 0x6f, 0x2b, 0xee, 0x6c, 0x03, 0x52};
+constexpr uint8_t kSqrtM1[32] = {0xb0, 0xa0, 0x0e, 0x4a, 0x27, 0x1b, 0xee, 0xc4, 0x78, 0xe4, 0x2f,
+                                 0xad, 0x06, 0x18, 0x43, 0x2f, 0xa7, 0xd7, 0xfb, 0x3d, 0x99, 0x00,
+                                 0x4d, 0x2b, 0x0b, 0xdf, 0xc1, 0x4f, 0x80, 0x24, 0x83, 0x2b};
 constexpr uint8_t kBaseEncoding[32] = {0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
                                        0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
                                        0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66};
@@ -442,7 +380,7 @@ void ge_neg(Ge& r, const Ge& p) {
 bool ge_is_small_order(const Ge& p) {
     Ge q = p;
     for (int i = 0; i < 3; ++i) ge_add(q, q, q);  // [8]p
-    return fe_iszero(q.X) != 0;                    // the identity (0, 1) and (0, -1) are the only points with x = 0
+    return fe_iszero(q.X) != 0;                   // the identity (0, 1) and (0, -1) are the only points with x = 0
 }
 
 const Ge& ge_base() {
@@ -466,7 +404,7 @@ void ge_scalarmult(Ge& r, const uint8_t scalar[32], const Ge& p) {
         const uint32_t digit = (scalar[w >> 1] >> ((w & 1) * 4)) & 15u;
         ge_identity(pick);
         for (uint32_t e = 0; e < 16; ++e) {
-            const uint32_t diff = digit ^ e;                 // 0 only for the wanted entry
+            const uint32_t diff = digit ^ e;                  // 0 only for the wanted entry
             const uint32_t isEqual = ((diff - 1) >> 31) & 1;  // 1 when diff == 0 (diff < 16 here)
             ge_cmov(pick, table[e], isEqual);
         }

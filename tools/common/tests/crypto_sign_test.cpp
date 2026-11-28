@@ -28,7 +28,9 @@ struct Project {
     Project() { register_tooling_commands(registry, tmp.str()); }
     void write(const std::string& rel, const std::string& data) { testing::write_all(tmp.path / rel, data); }
     std::string read(const std::string& rel) { return testing::read_all(tmp.path / rel); }
-    CommandResult keygen(const std::string& out) { return registry.call("crypto.keygen", Json::object({{"out", out}})); }
+    CommandResult keygen(const std::string& out) {
+        return registry.call("crypto.keygen", Json::object({{"out", out}}));
+    }
 };
 
 std::string code_of(const CommandResult& r) {
@@ -57,9 +59,9 @@ TEST_CASE("crypto_sign: the key pair and the signature agree with RFC 8032 and w
     const Ed25519KeyPair pair = ed25519_keypair_from_seed(seed);
     CHECK(crypto::hex_encode(pair.publicKey) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
     const crypto::Ed25519Signature sig = ed25519_sign(pair, {});
-    CHECK(crypto::hex_encode(sig) ==
-          "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655"
-          "141438e7a100b");
+    CHECK(crypto::hex_encode(sig) == "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc"
+                                     "61e39701cf9b46bd25bf5f0595bbe24655"
+                                     "141438e7a100b");
     CHECK(crypto::ed25519_verify(pair.publicKey, {}, sig));
 
     auto fresh = ed25519_generate();
@@ -74,7 +76,8 @@ TEST_CASE("crypto_sign: the key pair and the signature agree with RFC 8032 and w
 }
 
 TEST_CASE("crypto_sign: a moved key pair leaves no seed behind") {
-    Ed25519KeyPair a = ed25519_keypair_from_seed(seed_of("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
+    Ed25519KeyPair a =
+        ed25519_keypair_from_seed(seed_of("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
     Ed25519KeyPair b = std::move(a);
     CHECK(crypto::hex_encode(b.publicKey) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
     for (std::uint8_t byte : a.seed) CHECK(byte == 0);  // NOLINT(bugprone-use-after-move): the point of the test
@@ -105,7 +108,7 @@ TEST_CASE("crypto.keygen: writes an owner-only key file, returns only the public
     CHECK(r.result.contains("warnings"));  // the key is inside the project
 
     const std::string file = p.read("keys/release.key");
-    REQUIRE(file.size() == 65);  // 64 hex characters and a newline
+    REQUIRE(file.size() == 65);                                            // 64 hex characters and a newline
     CHECK(r.result.dump().find(file.substr(0, 64)) == std::string::npos);  // the private key is not in the answer
     auto seed = seed_from_hex(file);
     REQUIRE(seed.ok());
@@ -135,8 +138,8 @@ TEST_CASE("crypto.sign_file and crypto.verify_file: a round trip, and every way 
     REQUIRE(gen.ok);
     const std::string pub = gen.result["publicKey"].get<std::string>();
 
-    CommandResult signed1 = p.registry.call(
-        "crypto.sign_file", Json::object({{"file", "dist/SHA256SUMS"}, {"key", "secret/release.key"}}));
+    CommandResult signed1 =
+        p.registry.call("crypto.sign_file", Json::object({{"file", "dist/SHA256SUMS"}, {"key", "secret/release.key"}}));
     REQUIRE_MESSAGE(signed1.ok, signed1.error.dump());
     CHECK(signed1.result["out"] == "dist/SHA256SUMS.sig");
     CHECK(signed1.result["keyId"] == gen.result["keyId"]);
@@ -147,7 +150,10 @@ TEST_CASE("crypto.sign_file and crypto.verify_file: a round trip, and every way 
     CHECK(crypto::is_signature_file(crypto::as_bytes(sigFile)));
 
     // Signing is deterministic: the same file and key give the same 78 bytes.
-    REQUIRE(p.registry.call("crypto.sign_file", Json::object({{"file", "dist/SHA256SUMS"}, {"key", "secret/release.key"}, {"out", "again.sig"}})).ok);
+    REQUIRE(p.registry
+                .call("crypto.sign_file",
+                      Json::object({{"file", "dist/SHA256SUMS"}, {"key", "secret/release.key"}, {"out", "again.sig"}}))
+                .ok);
     CHECK(p.read("again.sig") == sigFile);
 
     const Json verifyArgs = Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", pub}});
@@ -155,8 +161,13 @@ TEST_CASE("crypto.sign_file and crypto.verify_file: a round trip, and every way 
     REQUIRE_MESSAGE(ok.ok, ok.error.dump());
     CHECK(ok.result["ok"] == true);
     CHECK(ok.result["keyId"] == gen.result["keyId"]);
-    CHECK(p.registry.call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"sig", "again.sig"}, {"publicKey", pub}})).ok);
-    CHECK(p.registry.call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", " " + pub + "\n"}})).ok);
+    CHECK(p.registry
+              .call("crypto.verify_file",
+                    Json::object({{"file", "dist/SHA256SUMS"}, {"sig", "again.sig"}, {"publicKey", pub}}))
+              .ok);
+    CHECK(p.registry
+              .call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", " " + pub + "\n"}}))
+              .ok);
 
     SUBCASE("the file was changed") {
         p.write("dist/SHA256SUMS", content + "!");
@@ -177,7 +188,9 @@ TEST_CASE("crypto.sign_file and crypto.verify_file: a round trip, and every way 
     SUBCASE("another key signed it") {
         CommandResult other = p.keygen("secret/other.key");
         REQUIRE(other.ok);
-        CommandResult r = p.registry.call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", other.result["publicKey"]}}));
+        CommandResult r =
+            p.registry.call("crypto.verify_file",
+                            Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", other.result["publicKey"]}}));
         CHECK_FALSE(r.ok);
         CHECK(code_of(r) == "signature_invalid");
         CHECK(r.error["data"]["keyId"] == gen.result["keyId"]);
@@ -201,7 +214,8 @@ TEST_CASE("crypto.sign_file and crypto.verify_file: a round trip, and every way 
         CHECK(code_of(r) == "not_found");
     }
     SUBCASE("the public key is not a key") {
-        CommandResult r = p.registry.call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", "zz"}}));
+        CommandResult r =
+            p.registry.call("crypto.verify_file", Json::object({{"file", "dist/SHA256SUMS"}, {"publicKey", "zz"}}));
         CHECK_FALSE(r.ok);
         CHECK(code_of(r) == "invalid_argument");
         CHECK(r.error["message"].get<std::string>().find("/publicKey") != std::string::npos);
@@ -217,11 +231,14 @@ TEST_CASE("crypto.sign_file: the key from an environment variable, and what it r
     while (!hex.empty() && hex.back() == '\n') hex.pop_back();
     set_env("FA_TEST_SIGNING_KEY", hex.c_str());
 
-    CommandResult viaEnv = p.registry.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"keyEnv", "FA_TEST_SIGNING_KEY"}}));
+    CommandResult viaEnv =
+        p.registry.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"keyEnv", "FA_TEST_SIGNING_KEY"}}));
     REQUIRE_MESSAGE(viaEnv.ok, viaEnv.error.dump());
     CHECK(viaEnv.result["publicKey"] == gen.result["publicKey"]);
     CHECK(viaEnv.result.dump().find(hex) == std::string::npos);  // the key is not echoed
-    CHECK(p.registry.call("crypto.verify_file", Json::object({{"file", "data.bin"}, {"publicKey", gen.result["publicKey"]}})).ok);
+    CHECK(p.registry
+              .call("crypto.verify_file", Json::object({{"file", "data.bin"}, {"publicKey", gen.result["publicKey"]}}))
+              .ok);
 
     auto refused = [&](const Json& args, const char* code, const char* needle) {
         CommandResult r = p.registry.call("crypto.sign_file", args);
@@ -230,7 +247,8 @@ TEST_CASE("crypto.sign_file: the key from an environment variable, and what it r
         CHECK_MESSAGE(r.error["message"].get<std::string>().find(needle) != std::string::npos, r.error.dump());
     };
     refused(Json::object({{"file", "data.bin"}}), "invalid_argument", "No private key");
-    refused(Json::object({{"file", "data.bin"}, {"key", "k.key"}, {"keyEnv", "FA_TEST_SIGNING_KEY"}}), "invalid_argument", "Both");
+    refused(Json::object({{"file", "data.bin"}, {"key", "k.key"}, {"keyEnv", "FA_TEST_SIGNING_KEY"}}),
+            "invalid_argument", "Both");
     refused(Json::object({{"file", "data.bin"}, {"keyEnv", "FA_TEST_NOT_SET_ANYWHERE"}}), "not_found", "not set");
     refused(Json::object({{"file", "data.bin"}, {"keyEnv", "not a name"}}), "invalid_argument", "not the name");
     refused(Json::object({{"file", "missing.bin"}, {"key", "k.key"}}), "not_found", "missing.bin");
@@ -259,14 +277,15 @@ TEST_CASE("crypto commands: an AI client cannot reach outside the project or rea
     CommandResult env = p.registry.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"keyEnv", "PATH"}}));
     CHECK_FALSE(env.ok);
     CHECK(code_of(env) == "capability_denied");
-    CommandResult abs = p.registry.call("crypto.sign_file", Json::object({{"file", fs::path_to_utf8(p.tmp.path / "data.bin")}, {"key", "k.key"}}));
+    CommandResult abs = p.registry.call(
+        "crypto.sign_file", Json::object({{"file", fs::path_to_utf8(p.tmp.path / "data.bin")}, {"key", "k.key"}}));
     CHECK_FALSE(abs.ok);
     CHECK(code_of(abs) == "capability_denied");
     // Inside the project it works the same as for the user.
     CHECK(p.registry.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"key", "k.key"}})).ok);
 }
 
-TEST_CASE("crypto commands: with no project the current folder is the root, and paths with accents work") {
+TEST_CASE("crypto commands: absolute paths with accents work when no project is given") {
     Project p;  // only for its temporary folder
     CommandRegistry bare;
     register_crypto_commands(bare, "");
@@ -279,7 +298,49 @@ TEST_CASE("crypto commands: with no project the current folder is the root, and 
     CommandResult sign = bare.call("crypto.sign_file", Json::object({{"file", fs::path_to_utf8(file)}, {"key", key}}));
     REQUIRE_MESSAGE(sign.ok, sign.error.dump());
     CHECK(stdfs::exists(p.tmp.path / stdfs::path(u8"firma áñ.bin.sig")));
-    CHECK(bare.call("crypto.verify_file", Json::object({{"file", fs::path_to_utf8(file)}, {"publicKey", gen.result["publicKey"]}})).ok);
+    CHECK(bare.call("crypto.verify_file",
+                    Json::object({{"file", fs::path_to_utf8(file)}, {"publicKey", gen.result["publicKey"]}}))
+              .ok);
+}
+
+TEST_CASE("crypto commands: in the scratch project of the command line a relative path is in the current folder") {
+    testing::TempDir scratch, cwd;
+    struct Cwd {
+        stdfs::path saved = stdfs::current_path();
+        ~Cwd() {
+            std::error_code ec;
+            stdfs::current_path(saved, ec);
+        }
+    } restore;
+    stdfs::current_path(cwd.path);
+    CommandRegistry reg;
+    register_tooling_commands(reg, scratch.str(), true);  // what Session::open registers when there is no project
+    testing::write_all(cwd.path / "data.bin", "bytes");
+    CommandResult gen = reg.call("crypto.keygen", Json::object({{"out", "release.key"}}));
+    REQUIRE_MESSAGE(gen.ok, gen.error.dump());
+    CHECK(stdfs::exists(cwd.path / "release.key"));
+    CHECK_FALSE(stdfs::exists(scratch.path / "release.key"));
+    CHECK(reg.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"key", "release.key"}})).ok);
+    CHECK(stdfs::exists(cwd.path / "data.bin.sig"));
+    CHECK(reg.call("crypto.verify_file", Json::object({{"file", "data.bin"}, {"publicKey", gen.result["publicKey"]}}))
+              .ok);
+}
+
+TEST_CASE("crypto commands: keygen never overwrites, and sign_file never writes over its file or its key") {
+    Project p;
+    p.write("data.bin", "bytes");
+    REQUIRE(p.keygen("k.key").ok);
+    const std::string before = p.read("k.key");
+    CHECK(code_of(p.keygen("k.key")) == "already_exists");
+    CHECK(p.read("k.key") == before);
+    CommandResult a = p.registry.call("crypto.sign_file",
+                                      Json::object({{"file", "data.bin"}, {"key", "k.key"}, {"out", "data.bin"}}));
+    CHECK_FALSE(a.ok);
+    CHECK(p.read("data.bin") == "bytes");
+    CommandResult b =
+        p.registry.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"key", "k.key"}, {"out", "./k.key"}}));
+    CHECK_FALSE(b.ok);
+    CHECK(p.read("k.key") == before);
 }
 
 TEST_CASE("crypto commands: declared capabilities") {

@@ -27,7 +27,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const Bytes again = encode_signature_file(parsed->keyId, parsed->signature);
         if (again.size() != size || (size > 0 && std::memcmp(again.data(), data, size) != 0))
             fa::fuzz::fail("a signature file that parses does not encode back to the same bytes");
-        if (!is_signature_file(all)) fa::fuzz::fail("a signature file that parses is not recognised by is_signature_file");
+        if (!is_signature_file(all))
+            fa::fuzz::fail("a signature file that parses is not recognised by is_signature_file");
     }
 
     // 2. public key | signature | message.
