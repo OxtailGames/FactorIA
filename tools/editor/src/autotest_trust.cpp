@@ -24,7 +24,7 @@ using at_support::write_file;
 namespace {
 
 struct T4World {
-    std::string root, project, toolsOnly, fixtureDir;
+    std::string root, project, toolsOnly, nothing, fixtureDir;
     int reopens = 0;
 };
 
@@ -232,6 +232,42 @@ void Editor::at_section_T4(AtScript& at) {
             const CommandResult spawned = engine_->commands().call("game.spawn", Json::object());
             at_check(spawned.ok, "...and its wide tool runs (game.spawn answers ok): " + spawned.error.dump());
         }
+    });
+
+    // A project with nothing to gate is accepted by the check; a wide tool that appears afterwards (the AI of the editor, a
+    // git pull, an unzip) is not covered by that answer: the script system asks the record again at every reload and the
+    // tool loads as a stub.
+    step(2, [this, w] {
+        w->nothing = w->root + "/nothing_to_gate";
+        ScaffoldOptions so;
+        so.name = "Nothing To Gate";
+        auto made = create_project(w->nothing, "2d-empty", so);
+        at_check(made.ok(), "the nothing-to-gate project was made");
+        if (!made.ok()) return;
+        trustAutoReopen_ = true;
+        open_project(w->nothing);
+    });
+    step(1, [this, w] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this, w] {
+            std::error_code ec;
+            return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0 &&
+                   stdfs::equivalent(projectDir_, w->nothing, ec) && !trust_check_pending();
+        };
+        atWaitWhat_ = "the nothing-to-gate project to open and its trust check to end";
+    });
+    step(3, [this, w] {
+        trustAutoReopen_ = false;
+        at_check(trust_.trusted && trust_.source == "nothing to gate", "a project with no code to gate is accepted");
+        if (!engine_) return;
+        write_file(w->nothing + "/tools/late.js",
+                   "export default {\n  name: 'late.wide',\n  capabilities: ['read', 'state', 'writeAnywhere'],\n"
+                   "  run() { return {}; }\n};\n");
+        engine_->scripts().reload_tools();
+        bool skipped = false;
+        for (const SkippedTool& t : engine_->scripts().skipped_tools())
+            if (t.file == "tools/late.js") skipped = true;
+        at_check(skipped, "...a wide tool added after that check is left out as a stub, not run with full rights");
     });
 
     // Back on the fixture.

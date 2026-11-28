@@ -544,6 +544,15 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::o
         return false;
     };
     if (!boundKey.empty() && !inside_key(boundKey, dir)) return leaves(dir);
+    // Folder names compare as the file system does: `Build` and `build` are one folder on Windows and macOS.
+    auto is_library_folder = [&](const std::string& folder) {
+        if (!libraryFolder) return false;
+#if defined(_WIN32) || defined(__APPLE__)
+        return to_lower(*libraryFolder) == to_lower(folder);
+#else
+        return *libraryFolder == folder;
+#endif
+    };
     std::vector<std::pair<std::string, stdfs::path>> files;
     std::set<std::string> seen{to_key(dir)};
     std::size_t entries = 0;
@@ -568,8 +577,7 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::o
             // A *.dSYM bundle in a build output folder holds debug symbols only (elsewhere it is hashed); a folder seen
             // before (a link back up) is not walked again.
             if ((ends_with(to_lower(fs::filename(rel)), ".dsym") &&
-                 inside_build_output_folder(parent_of_relative(rel)) &&
-                 !(libraryFolder && *libraryFolder == parent_of_relative(rel))) ||
+                 inside_build_output_folder(parent_of_relative(rel)) && !is_library_folder(parent_of_relative(rel))) ||
                 !seen.insert(to_key(it->path())).second)
                 it.disable_recursion_pending();
             continue;
@@ -577,9 +585,7 @@ bool hash_tree(const stdfs::path& dir, const std::string& boundKey, const std::o
         if (!it->is_regular_file(e2)) continue;
         // Never in the folder that holds the plugin's main library, whatever that folder is called.
         const std::string folder = parent_of_relative(rel);
-        if (skipped_build_file(rel) && inside_build_output_folder(folder) &&
-            !(libraryFolder && *libraryFolder == folder))
-            continue;
+        if (skipped_build_file(rel) && inside_build_output_folder(folder) && !is_library_folder(folder)) continue;
         if (files.size() >= kMaxPluginFiles) {
             problem =
                 fs::path_to_utf8(dir) + " holds more than " + std::to_string(kMaxPluginFiles) +

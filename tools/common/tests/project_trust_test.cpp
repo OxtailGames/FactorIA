@@ -291,6 +291,29 @@ TEST_CASE("project trust: a tool or a test edit flips the trust, and a plain tes
     CHECK_FALSE(project_trust_status(only).needsDecision);
 }
 
+TEST_CASE("project trust: the answer is read again every time, never kept from a check") {
+    Trust t;
+    // nothing to gate, then a wide tool appears (an unzip, a git pull, the editor's AI): no longer trusted
+    const stdfs::path plain = t.project("plain");
+    CHECK(project_trusted(plain));
+    write_text(plain / "tools/late.js",
+               "export default { name: 'g.late', capabilities: ['read', 'state', 'writeAnywhere'] };\n");
+    CHECK_FALSE(project_trusted(plain));
+
+    // folder trust: forgotten from another process, or another id, ends it at the next question
+    const stdfs::path dir = t.project("mine");
+    write_text(dir / "tools/spawn.js",
+               "export default { name: 'g.spawn', capabilities: ['read', 'state', 'writeProject'] };\n");
+    REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
+    CHECK(project_trusted(dir));
+    write_text(dir / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.other","name":"Trust"})");
+    CHECK_FALSE(project_trusted(dir));
+    write_text(dir / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.trust","name":"Trust"})");
+    CHECK(project_trusted(dir));
+    REQUIRE(forget_project_trust(dir).ok());
+    CHECK_FALSE(project_trusted(dir));
+}
+
 TEST_CASE("project trust: folder mode stays trusted whatever changes") {
     Trust t;
     const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");

@@ -746,15 +746,10 @@ bool Editor::boot(const std::string& dirIn) {
                     if (trustVerifiedDir_.empty() ||
                         !(trustVerifiedDir_ == dir || std::filesystem::equivalent(trustVerifiedDir_, dir, ecq)))
                         return false;
-                    // This runs on the UI thread, and project_trusted may hash the files touched a moment ago. A folder
-                    // that the check just found trusted as a folder (or that has nothing to gate) is answered from that
-                    // verdict. A project trusted by version asks the record again: a tool edited since the check must
-                    // not run on the strength of it.
+                    // Asked again on every reload of the tools and modules and on project_trust_changed: the record, the
+                    // project id and the files are read each time, never answered from the last check (a tool added or
+                    // edited since, `factoria trust --forget` from another terminal, a changed id all count).
                     const std::filesystem::path projectPath(dir);
-                    if (trust_.trusted &&
-                        (trust_.source == "nothing to gate" || (trust_.recorded && trust_.mode == TrustMode::Folder)) &&
-                        trust_.projectKey == project_trust_key(projectPath))
-                        return true;
                     return project_trusted(projectPath);
                 };
             }

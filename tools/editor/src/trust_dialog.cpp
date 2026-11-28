@@ -96,6 +96,13 @@ void Editor::trust_check_poll() {
                 pendingOpen_ = projectDir_;  // once: the next engine starts verified
                 reopening = true;
             }
+        } else if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty() &&
+                   trustReopenedDir_ == projectDir_) {
+            // The second start of this folder holds its plugins back again: no third start by itself, a person decides.
+            trustPluginsHeldBack_ = false;
+            notify("This project is trusted, but its native plugins are still held back after the project was reopened "
+                   "once for them. Reopen it by hand (File > Recent Projects) to load them.",
+                   1);
         }
         // No plugin was held back (or the reopen waits for saved work): the tools and tests of an engine that started
         // before the project was known trusted ask again now, with no reopen (a plugin is the only thing that needs one).

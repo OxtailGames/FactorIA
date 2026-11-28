@@ -1731,9 +1731,9 @@ std::wstring extended_length_path(const stdfs::path& p) {
 #endif
 
 // A folder that is a link to somewhere else: a symbolic link or, on Windows, a junction or any other reparse point that is a
-// name surrogate (IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT: the MSVC library walks a junction as if it were a plain
-// folder, even without follow_directory_symlink). The reparse points that are not links (OneDrive and other cloud placeholders,
-// ProjFS, WCI layers) are real folders of this project and are walked. A folder like that is not walked by list().
+// name surrogate (IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT). The entries are filtered by that tag, not by what the
+// standard library reports. The reparse points that are not links (OneDrive and other cloud placeholders, ProjFS, WCI layers)
+// are real folders of this project and are walked. A folder like that is not walked by list().
 bool is_link_or_reparse_point(const stdfs::directory_entry& entry) {
     std::error_code ec;
     if (entry.is_symlink(ec)) return true;

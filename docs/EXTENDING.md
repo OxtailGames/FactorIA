@@ -601,5 +601,5 @@ junctions are resolved), one whose path cannot be resolved and a relative path a
 ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. The command line's environment can also come from a client's own settings (`.claude/settings.json`
 `env`, an `env` block of `.mcp.json`, a launch configuration): another way for a project's files to set it, which is why
 the servers and the editor ignore both variables. An agent that can run a shell is out of scope: it can run anything you
-can, trust or not (it can set the variable for a `factoria` it starts itself). In C++ (`fa/tooling/project_trust.h`):
+can, trust or not (it can set the variable for a `factoria` it starts itself). `FACTORIA_AI_CONFIG` and `HOME` also move the record (it lives in the user's config folder); an MCP server of a project that you approve could set them for what it starts, a low risk, since approving it already lets it run its own command. In C++ (`fa/tooling/project_trust.h`):
 `project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.
