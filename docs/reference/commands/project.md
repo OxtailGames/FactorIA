@@ -383,7 +383,7 @@ Tests run inside this engine instance and change the world; reload the scene aft
 
 ## `project.trust_status`
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.
 

@@ -4,7 +4,7 @@
 
 ## `crypto.keygen` (modifies state)
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Make an Ed25519 signing key pair: the private key goes to an owner-only file, the public key is returned.
 
@@ -20,7 +20,7 @@ Relative paths are inside the project folder (the current folder at the time of 
 
 ## `crypto.sign_file` (modifies state)
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig.
 
@@ -39,7 +39,7 @@ The signature covers the bytes of the file and nothing else. Signing is determin
 
 ## `crypto.verify_file`
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Check a file against its detached signature file and a public key.
 

@@ -364,9 +364,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [crypto](commands/crypto.md)
 
-- [`crypto.keygen`](commands/crypto.md#cryptokeygen-modifies-state): Make an Ed25519 signing key pair: the private key goes to an owner-only file, the public key is returned. _Not released yet._
-- [`crypto.sign_file`](commands/crypto.md#cryptosign_file-modifies-state): Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig. _Not released yet._
-- [`crypto.verify_file`](commands/crypto.md#cryptoverify_file): Check a file against its detached signature file and a public key. _Not released yet._
+- [`crypto.keygen`](commands/crypto.md#cryptokeygen-modifies-state): Make an Ed25519 signing key pair: the private key goes to an owner-only file, the public key is returned. _Since 0.40.0._
+- [`crypto.sign_file`](commands/crypto.md#cryptosign_file-modifies-state): Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig. _Since 0.40.0._
+- [`crypto.verify_file`](commands/crypto.md#cryptoverify_file): Check a file against its detached signature file and a public key. _Since 0.40.0._
 
 ### [docs](commands/docs.md)
 
@@ -562,7 +562,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.serve_web`](commands/project.md#projectserve_web-modifies-state): Serve the game's web build on this computer, or on the Wi-Fi to try it on a phone; it reloads when the project changes. _Since 0.18.0._
 - [`project.templates`](commands/project.md#projecttemplates): List the project templates `project.create` can start from.
 - [`project.test`](commands/project.md#projecttest-modifies-state): Run the project's JavaScript tests (tests/*.test.js) headless and return the report.
-- [`project.trust_status`](commands/project.md#projecttrust_status): Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it. _Not released yet._
+- [`project.trust_status`](commands/project.md#projecttrust_status): Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it. _Since 0.40.0._
 - [`project.validate`](commands/project.md#projectvalidate): Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.
 
 ### [publish](commands/publish.md)

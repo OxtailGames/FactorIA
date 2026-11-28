@@ -4078,7 +4078,7 @@ At most 1048576 elements in one call. Errors: `unavailable` without compute (see
 
 ### `crypto.keygen` (modifies state)
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Make an Ed25519 signing key pair: the private key goes to an owner-only file, the public key is returned.
 
@@ -4094,7 +4094,7 @@ Relative paths are inside the project folder (the current folder at the time of 
 
 ### `crypto.sign_file` (modifies state)
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig.
 
@@ -4113,7 +4113,7 @@ The signature covers the bytes of the file and nothing else. Signing is determin
 
 ### `crypto.verify_file`
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Check a file against its detached signature file and a public key.
 
@@ -8218,7 +8218,7 @@ Tests run inside this engine instance and change the world; reload the scene aft
 
 ### `project.trust_status`
 
-Not released yet (on main after 0.39.0).
+Since 0.40.0.
 
 Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.
 
