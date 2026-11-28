@@ -212,7 +212,8 @@ Json key_schema(const char* description) { return Json::object({{"type", "string
 }  // namespace
 
 void register_crypto_commands(CommandRegistry& registry, const std::string& projectDir) {
-    const std::string root = root_of(projectDir);
+    // No `root` here: with no project folder the current folder is read when a command RUNS, not when it is registered (an
+    // editor or MCP server may have changed folder since).
 
     {
         CommandInfo info;
@@ -231,7 +232,8 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
             "logged. "
             "Keep it outside the project and out of version control. Example: {\"out\":\"/home/me/keys/release.key\"}.";
         info.details =
-            "Relative paths are inside the project folder (the current folder when there is no project); an absolute "
+            "Relative paths are inside the project folder (the current folder at the time of the call when there is no "
+            "project); an absolute "
             "path is "
             "for the command-line user. The key file is a text file with the seed of RFC 8032, so any Ed25519 tool "
             "that "
@@ -242,11 +244,16 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
             {{"type", "object"},
              {"properties",
               Json::object(
-                  {{"out", Json::object({{"type", "string"},
-                                         {"x-fa-path", "write"},
-                                         {"description", "Where to write the private key file. Must not exist."}})}})},
+                  {{"out", Json::object(
+                               {{"type", "string"},
+                                {"x-fa-path", "write"},
+                                {"description",
+                                 "Where to write the private key file: inside the project (an absolute path only from "
+                                 "the command line; "
+                                 ".git and .factoria are refused). Must not exist; missing folders are created."}})}})},
              {"required", Json::array({"out"})}});
-        registry.add(info, [root](const Json& args) {
+        registry.add(info, [projectDir](const Json& args) {
+            const std::string root = root_of(projectDir);
             const std::string out = tooling_detail::arg_string(args, "out", true);
             const stdfs::path target = write_path(root, out, "out");
             std::error_code ec;
@@ -299,11 +306,14 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
             "its 64 hex characters; command line only), exactly one of them. Returns {file, out, keyId, publicKey, "
             "size}; the "
             "key itself is never returned. Example: {\"file\":\"SHA256SUMS\",\"key\":\"/home/me/keys/release.key\"}.";
-        info.details = "The signature covers the bytes of the file and nothing else. Signing is deterministic (RFC "
-                       "8032): the same file "
-                       "and key give the same 78 bytes. Relative paths are inside the project folder (the current "
-                       "folder when there is "
-                       "no project); an absolute path, and `keyEnv`, are for the command-line user.";
+        info.details =
+            "The signature covers the bytes of the file and nothing else. Signing is deterministic (RFC "
+            "8032): the same file "
+            "and key give the same 78 bytes. `out` may not be the file that is signed or the key file (an existing "
+            "file with either identity is refused before the key is read), and an existing signature file at `out` "
+            "is replaced. Relative paths are inside the project folder (the current "
+            "folder at the time of the call when there is "
+            "no project); an absolute path, and `keyEnv`, are for the command-line user.";
         Json props = Json::object(
             {{"file", Json::object({{"type", "string"}, {"x-fa-path", "read"}, {"description", "The file to sign."}})},
              {"key", Json::object({{"type", "string"},
@@ -311,12 +321,18 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
                                    {"description", "Private key file (from crypto.keygen). Give this or keyEnv."}})},
              {"keyEnv", key_schema("Name of an environment variable holding the private key as 64 hex characters "
                                    "(command line only). Give this or key.")},
-             {"out", Json::object({{"type", "string"},
-                                   {"x-fa-path", "write"},
-                                   {"description", "Where to write the signature file (default <file>.sig)."}})}});
+             {"out",
+              Json::object({{"type", "string"},
+                            {"x-fa-path", "write"},
+                            {"description",
+                             "Where to write the signature file (default <file>.sig): inside the project (an absolute "
+                             "path only from "
+                             "the command line; .git and .factoria are refused). An existing file is replaced, except "
+                             "`file` itself and the `key` file, which are refused; missing folders are created."}})}});
         info.inputSchema =
             Json::object({{"type", "object"}, {"properties", props}, {"required", Json::array({"file"})}});
-        registry.add(info, [root](const Json& args) {
+        registry.add(info, [projectDir](const Json& args) {
+            const std::string root = root_of(projectDir);
             const std::string file = tooling_detail::arg_string(args, "file", true);
             std::string outArg = tooling_detail::arg_string(args, "out", false);
             if (outArg.empty()) outArg = file + ".sig";
@@ -389,7 +405,8 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
             "canonical "
             "points of the curve and not of small order (docs/design/ARCHITECTURE_FILES.md, \"Signatures\"). Relative "
             "paths "
-            "are inside the project folder (the current folder when there is no project); an absolute path is for the "
+            "are inside the project folder (the current folder at the time of the call when there is no project); an "
+            "absolute path is for the "
             "command-line user.";
         Json props = Json::object(
             {{"file", Json::object({{"type", "string"}, {"x-fa-path", "read"}, {"description", "The signed file."}})},
@@ -399,7 +416,8 @@ void register_crypto_commands(CommandRegistry& registry, const std::string& proj
              {"publicKey", key_schema("The signer's public key as 64 hex characters.")}});
         info.inputSchema =
             Json::object({{"type", "object"}, {"properties", props}, {"required", Json::array({"file", "publicKey"})}});
-        registry.add(info, [root](const Json& args) {
+        registry.add(info, [projectDir](const Json& args) {
+            const std::string root = root_of(projectDir);
             const std::string file = tooling_detail::arg_string(args, "file", true);
             std::string sigArg = tooling_detail::arg_string(args, "sig", false);
             if (sigArg.empty()) sigArg = file + ".sig";

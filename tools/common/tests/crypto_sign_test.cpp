@@ -326,6 +326,31 @@ TEST_CASE("crypto commands: in the scratch project of the command line a relativ
               .ok);
 }
 
+TEST_CASE(
+    "crypto commands: with no project a relative path is in the folder current at the call, not at registration") {
+    testing::TempDir first, second;
+    struct Cwd {
+        stdfs::path saved = stdfs::current_path();
+        ~Cwd() {
+            std::error_code ec;
+            stdfs::current_path(saved, ec);
+        }
+    } restore;
+    stdfs::current_path(first.path);
+    CommandRegistry reg;
+    register_crypto_commands(reg, "");  // registered while `first` is the current folder
+    stdfs::current_path(second.path);   // the process moves on before the call
+    testing::write_all(second.path / "data.bin", "bytes");
+    CommandResult gen = reg.call("crypto.keygen", Json::object({{"out", "a.key"}}));
+    REQUIRE_MESSAGE(gen.ok, gen.error.dump());
+    CHECK(stdfs::exists(second.path / "a.key"));
+    CHECK_FALSE(stdfs::exists(first.path / "a.key"));
+    CHECK(reg.call("crypto.sign_file", Json::object({{"file", "data.bin"}, {"key", "a.key"}})).ok);
+    CHECK(stdfs::exists(second.path / "data.bin.sig"));
+    CHECK(reg.call("crypto.verify_file", Json::object({{"file", "data.bin"}, {"publicKey", gen.result["publicKey"]}}))
+              .ok);
+}
+
 TEST_CASE("crypto commands: keygen never overwrites, and sign_file never writes over its file or its key") {
     Project p;
     p.write("data.bin", "bytes");
