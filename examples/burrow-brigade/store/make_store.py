@@ -20,7 +20,7 @@ TMP = os.path.join(GAME, ".factoria/tmp/store")
 
 # store scene -> (stratum, floor, seed); stratum 0 Topsoil, 1 Crystal Caves, 2 Magma Deep; floor 3 of stratum 2 is the King's
 PLAYS = {"topsoil": (0, 1, 2026), "crystal": (1, 2, 31), "magma": (2, 2, 77), "king": (2, 3, 9)}
-# (file, scene, replay, frame): looked at one by one; the frames are where something happens (see record.test.js marks)
+# (file, scene, replay, frame): looked at one by one; the frames are where something happens (see tests/store/record.test.js marks)
 SHOTS = [
     ("01_crystal_caves", "play_crystal", "crystal", 1000),
     ("02_mole_king", "play_king", "king", 1320),
@@ -81,7 +81,12 @@ def step_record():
     tmp = os.path.join(GAME, ".factoria/tmp")
     for old in glob.glob(os.path.join(tmp, "record_*.json")):
         os.remove(old)
-    run([FACTORIA, "test", "store/record.test.js"], cwd=GAME, stdout=subprocess.DEVNULL)  # it saves each floor with fs.write
+    request = os.path.join(GAME, ".factoria/tmp/store/record_requested")  # without it the cases end at once
+    write(request, "")
+    try:
+        run([FACTORIA, "test", "tests/store/record.test.js"], cwd=GAME, stdout=subprocess.DEVNULL)  # it saves each floor with fs.write
+    finally:
+        os.remove(request)
     for path in sorted(glob.glob(os.path.join(tmp, "record_*.json"))):
         d = json.load(open(path))
         write(os.path.join(HERE, "replays", d["name"] + ".json"), d["replay"])

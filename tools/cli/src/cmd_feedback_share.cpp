@@ -57,8 +57,7 @@ std::string resolve_share_project(const Context& ctx, std::size_t posIndex) {
     std::string given = ctx.args.pos(posIndex);
     if (given.empty()) given = ctx.args.str("project");
     if (given.empty()) {
-        std::error_code ec;
-        return find_project_root(fsys::current_path(ec).string());
+        return current_project_root_narrow();
     }
     const std::string abs = absolute_path(given);
     std::error_code ec;
@@ -66,7 +65,7 @@ std::string resolve_share_project(const Context& ctx, std::size_t posIndex) {
         throw CliError("'" + given + "' is not a folder (looked for " + abs + ").",
                        "Pass the project folder: the one that contains " + std::string(kProjectFileName) +
                            ", for example --project ../my-game, or --project . inside the project.");
-    const std::string root = find_project_root(abs);
+    const std::string root = find_project_root_narrow(abs);
     if (root.empty())
         throw CliError("'" + abs + "' is not inside a FactorIA project: there is no " + std::string(kProjectFileName) +
                            " in it or in any folder above it.",
