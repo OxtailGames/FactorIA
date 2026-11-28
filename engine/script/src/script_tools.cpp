@@ -89,20 +89,20 @@ SkippedTool* Impl::stub_for(const std::string& commandName) {
 void Impl::add_skipped_tool(SkippedTool t, const std::string& cname) {
     // The name is taken: a tool that runs wins over a stub, whatever the order of the files; between two stubs the first file wins.
     // The loser is listed as skipped (without a command) and gets a load error that names both files.
-    std::string owner;
+    std::string taker;
     if (auto it = tools.find(cname); it != tools.end())
-        owner = it->second.file + " (a tool that is loaded)";
+        taker = it->second.file + " (a tool that is loaded)";
     else if (SkippedTool* other = stub_for(cname))
-        owner = other->file + " (also skipped, and loaded first)";
+        taker = other->file + " (also skipped, and loaded first)";
     else if (host->commands().has(cname))
-        owner = "the built-in command " + cname;
-    if (!owner.empty()) {
+        taker = "the built-in command " + cname;
+    if (!taker.empty()) {
         ScriptError e;
         e.file = t.file;
         e.message =
             "tool name '" + cname.substr(std::string("project.").size()) + "' of " + t.file + " (skipped: " +
             (t.evaluated ? "its declaration is wider than {read, state}" : "it asks for more than {read, state}") +
-            ", and this project is not trusted) is also the name of " + owner + "; " +
+            ", and this project is not trusted) is also the name of " + taker + "; " +
             (tools.count(cname) ? "the tool that runs keeps the name" : "the first keeps the name") +
             ". Rename one of them";
         record_error(std::move(e), t.file);

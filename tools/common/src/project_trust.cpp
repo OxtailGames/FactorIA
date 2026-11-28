@@ -114,10 +114,12 @@ std::string test_file() {
     return g_testFile;
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
 std::string lower_ascii(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
+#endif
 
 // The variable as UTF-8 ("" when unset). Windows reads the wide form: the narrow one is in the ANSI code page.
 std::string env_value(const char* name) {

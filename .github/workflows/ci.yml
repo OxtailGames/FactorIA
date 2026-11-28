@@ -2159,14 +2159,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Formatting and bug-finding lint (docs/design/BUILDING_CI.md, "Formatting and lint"). Cheap: nothing is compiled, CMake only
-  # writes compile_commands.json for clang-tidy.
+  # Formatting and bug-finding lint (docs/design/BUILDING_CI.md, "Formatting and lint"). CMake writes compile_commands.json
+  # for clang-tidy, and the headers a build writes are made first: their custom commands belong to library targets, so
+  # Ninja builds those libraries too (~970 steps, no ccache here). That took 19-27 minutes on a cold runner, and a change
+  # of 115 sources then needed more than the old 30-minute limit for clang-tidy itself.
   lint:
     name: Lint (format, clang-tidy)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # `all`: every C/C++ file (the code base was formatted in 0.26.0, .git-blame-ignore-revs); `changed`: only the
       # files this change touches (the base of the pull request, or the commit before a push).

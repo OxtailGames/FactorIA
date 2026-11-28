@@ -2,8 +2,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-
 #include <map>
+#include <utility>
 
 #include "doctest.h"
 #include "fa/ai/process.h"
@@ -153,9 +153,10 @@ Release make_release(const stdfs::path& root, const std::map<std::string, std::s
 }
 
 // A transport that serves `served` (404 for anything else); `finalUrls` overrides the address a response says it came from.
+// `served` must outlive the transport; `finalUrls` is copied (a stored transport would otherwise point at a dead temporary).
 ai::HttpTransport serve(const std::map<std::string, std::string>& served, std::vector<std::string>* asked = nullptr,
-                        const std::map<std::string, std::string>& finalUrls = {}) {
-    return [&served, asked, &finalUrls](const ai::HttpRequest& rq) {
+                        std::map<std::string, std::string> finalUrls = {}) {
+    return [&served, asked, finalUrls = std::move(finalUrls)](const ai::HttpRequest& rq) {
         if (asked) asked->push_back(rq.url);
         ai::HttpResponse resp;
         auto it = served.find(rq.url);

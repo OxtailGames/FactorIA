@@ -27,8 +27,9 @@ Windows (Git Bash). To change a version, edit that file.
 `.clang-tidy` enables bug finders only (use after move, dangling views, `sizeof` mistakes, `memset` and string
 constructor mistakes, redundant expressions, `std::move` of a const...), no style or modernizing checks, and every hit is
 an error. `scripts/tidy-changed.sh <base> [build-dir]` runs them over the first-party `.cpp` files changed against the
-base, with the `compile_commands.json` of a CMake configure (`build/tidy`, configured on first use: configure only,
-nothing is compiled). Files that only a commit of `.git-blame-ignore-revs` changed (a repository-wide reformat) are
+base, with the `compile_commands.json` of a CMake configure (`build/tidy`, configured on first use). The headers a
+build writes are made first, and their custom commands belong to library targets, so Ninja builds those libraries too:
+seconds with a warm compiler cache, about twenty minutes on a CI runner without one. Files that only a commit of `.git-blame-ignore-revs` changed (a repository-wide reformat) are
 left out. A false positive: rewrite the line or end it with `// NOLINT(<check>)` and a reason.
 
 Both scripts exit 0 when clean, 1 when they found something (files to format, a tidy diagnostic) and 2 when the tool
