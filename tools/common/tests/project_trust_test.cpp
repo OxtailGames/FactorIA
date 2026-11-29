@@ -1124,9 +1124,9 @@ TEST_CASE("project trust: a check given a reader never reads the process environ
         mid.afterFile = [&] {
             if (++files == 3) stop = true;
         };
-        const ProjectTrustStatus st = project_trust_status(dir, {}, mid);
-        CHECK(st.cancelled);
-        CHECK_FALSE(st.trusted);
+        const ProjectTrustStatus stMid = project_trust_status(dir, {}, mid);
+        CHECK(stMid.cancelled);
+        CHECK_FALSE(stMid.trusted);
         CHECK(files == 3);  // the loop looked at the flag before the next file
         CHECK_FALSE(stdfs::exists(t.record, ec));
     }
@@ -1146,8 +1146,8 @@ TEST_CASE("project trust: a check given a reader never reads the process environ
         mid.afterFile = [&] {
             if (++files == 5) stop = true;
         };
-        const ProjectTrustStatus st = project_trust_status(chain, {}, mid);
-        CHECK(st.cancelled);
+        const ProjectTrustStatus stChain = project_trust_status(chain, {}, mid);
+        CHECK(stChain.cancelled);
         CHECK(files == 5);
         // not cancelled it reads every module of the chain, so the stop above was a stop
         int all = 0;

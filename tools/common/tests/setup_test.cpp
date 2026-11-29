@@ -738,13 +738,13 @@ TEST_CASE("setup android: installs the JDK, the pinned tools, the license and th
     CHECK(pathOfTools);
     // The origin says what was installed and how it was checked, with the kind of hash the vendor's listing gave.
     REQUIRE(status.origin.size() == 2);
-    for (const SetupOrigin& o : status.origin) {
-        CAPTURE(o.pin);
-        CHECK(o.hashChecked == "yes");
-        if (o.pin == "jdk") CHECK(o.check == "SHA-256 of Adoptium's listing");
-        if (o.pin == "android-cmdline-tools") {
-            CHECK(o.version == "22.0");
-            CHECK(o.check == "SHA-1 of Google's listing, pinned revision");
+    for (const SetupOrigin& og : status.origin) {
+        CAPTURE(og.pin);
+        CHECK(og.hashChecked == "yes");
+        if (og.pin == "jdk") CHECK(og.check == "SHA-256 of Adoptium's listing");
+        if (og.pin == "android-cmdline-tools") {
+            CHECK(og.version == "22.0");
+            CHECK(og.check == "SHA-1 of Google's listing, pinned revision");
         }
     }
     const std::size_t requested = w.requested.size(), called = w.calls.size();
@@ -806,11 +806,11 @@ TEST_CASE("setup android: when Google's list no longer has the pinned tools, `la
     CHECK(status.state == "installed");
     // The record says what was installed (revision 23, `latest`), not the pinned 22.0, and that the hash was a SHA-1.
     bool tools = false;
-    for (const SetupOrigin& o : status.origin)
-        if (o.pin == "android-cmdline-tools") {
+    for (const SetupOrigin& og : status.origin)
+        if (og.pin == "android-cmdline-tools") {
             tools = true;
-            CHECK(o.version == "23.0");
-            CHECK(o.check == "SHA-1 of Google's listing, newest revision (the pinned one is gone)");
+            CHECK(og.version == "23.0");
+            CHECK(og.check == "SHA-1 of Google's listing, newest revision (the pinned one is gone)");
         }
     CHECK(tools);
 }
