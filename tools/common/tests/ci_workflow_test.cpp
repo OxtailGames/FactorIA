@@ -510,7 +510,8 @@ TEST_CASE("ci workflow and sign.macos are part of the tooling every game project
 
 // .github/workflows/release.yml, job `publish`: it cannot run here, so its text is checked for what makes a release verifiable.
 TEST_CASE("release workflow: publish signs the checksums, verifies them and attests the files") {
-    const std::string release = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "release.yml");
+    std::string release = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "release.yml");
+    std::erase(release, '\r');  // a Windows checkout has CRLF lines; the job's lines are found by "\n"
     const std::string publish = job_of(release, "publish");
     REQUIRE_FALSE(publish.empty());
 
