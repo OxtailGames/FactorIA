@@ -780,7 +780,7 @@
       "workaround": "A generated scene per shot (store/make_store.py) holds a script with literal props; store/record.test.js drives MinerBots under factoria test and prints @@REPLAY lines the script turns into replays; scripts/game/busiest.js reads an override export for tests",
       "workaroundFiles": [
         "store/make_store.py",
-        "store/record.test.js",
+        "tests/store/record.test.js",
         "scripts/game/busiest.js"
       ],
       "suggestion": "factoria run --prop name=value (read through an engine API) and input.record(path) that writes the replay format",
@@ -909,7 +909,7 @@
       "missing": "factoria test scripts have no file-writing API, so a bot session cannot save the replay it produced",
       "workaround": "store/record.test.js prints one @@REPLAY JSON line per floor and make_store.py parses them out of the test output",
       "workaroundFiles": [
-        "store/record.test.js",
+        "tests/store/record.test.js",
         "store/make_store.py"
       ],
       "suggestion": "A files.write under the project's build/ folder available to tests (tools already have project files)",

@@ -27,6 +27,7 @@
 #include "fa/tooling/export.h"  // executable_dir()
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_pins.h"
 
 namespace fa::setup_detail {
 
@@ -80,7 +81,21 @@ public:
 
     double elapsed() const;
 
+    // A download of the pin table whose SHA-256 (or the vendor's checksum) matched: finish() writes it to
+    // <home>/tools/sources/<component>.json, which `setup.status` reads back as the component's origin.
+    // `release` is for the `players` pin: the tag of the release the packages came from. `check` says how the download
+    // was checked ("signed manifest", "GitHub digest", "SHA-1 of Google's listing..."); setup.status shows both.
+    // `pin.version` is what the record keeps as the version: pass a copy of the pin with the version that was really
+    // installed.
+    void record_pin(const SetupPin& pin, bool hashChecked, std::string release = {}, std::string check = {});
+
 private:
+    struct RecordedPin {
+        SetupPin pin;
+        bool hashChecked = false;
+        std::string release, check;
+    };
+    std::vector<RecordedPin> pins_;
     stdfs::path staging_;
     bool staged_ = false;
     std::chrono::steady_clock::time_point start_;
@@ -99,20 +114,34 @@ private:
 // ---- network ---------------------------------------------------------------------------------------------------------
 
 // Downloads `url` to `destination` through ctx.fetch with progress lines ("Downloading <what> (190 MB): 40%"). `bytes`
-// receives the size of the file when it is not null.
+// receives the size of the file when it is not null. `maxBytes` (0 = none) refuses a bigger file and `githubReleaseOnly`
+// one that did not end on a GitHub release address (DownloadRequest). A file over `maxBytes` (curl's limit, or the size
+// of the file that arrived) fails with code `checksum_mismatch`, and nothing is kept.
 std::optional<Fail> download_file(const SetupContext& ctx, const std::string& url, const stdfs::path& destination,
                                   const std::string& what, std::uint64_t expectedBytes, std::uint64_t* bytes = nullptr,
-                                  const std::vector<std::string>& headers = {});
+                                  const std::vector<std::string>& headers = {}, std::uint64_t maxBytes = 0,
+                                  bool githubReleaseOnly = false);
 
 // Downloads a small text (a JSON or XML listing) into memory. `httpStatus` receives the server's status on an HTTP
-// error (404...). The temporary file lives in the staging folder `scratch`.
+// error (404...). The temporary file lives in the staging folder `scratch`. A reply over `maxBytes` (0: 4 MB) fails with
+// code `checksum_mismatch` (as download_file does over its `maxBytes`), and its hint names `url` and says to try again later.
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus = nullptr,
-                               const std::vector<std::string>& headers = {});
+                               const std::vector<std::string>& headers = {}, std::uint64_t maxBytes = 0);
 
 // "sha1" or "sha256" of `file` against `expected` (hex, case-insensitive). The Error names the file and both values.
 std::optional<Fail> verify_checksum(const stdfs::path& file, const std::string& type, const std::string& expected,
                                     const std::string& what);
+
+// The hash a pin is checked against: the table's, or the one a test put in the SetupTestSeams of the context under the
+// pin's id.
+std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin);
+
+// Where the install of `component` records its pins, and what `setup.status` shows from it.
+stdfs::path pin_record_path(const SetupContext& ctx, const std::string& component);
+// The origin of an installed component: the pins of the table for this host, with what the install recorded (hashChecked
+// is "unknown" when no record exists: an install by an older factoria, or by hand).
+std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::string& component);
 
 // ---- files ----------------------------------------------------------------------------------------------------------
 

@@ -21,12 +21,14 @@
 #include "fa/audio/audio.h"
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/platform/accessibility.h"
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
 #include "fa/script/bytecode.h"
+#include "fa/script/module_path.h"
 #include "fa/script/script_budget.h"
 #include "fa/ui/ui.h"
 #include "debugger_internal.h"
@@ -68,17 +70,35 @@ static Json logs_json(const std::vector<TestLogLine>& logs) {
     return a;
 }
 
+static std::string join_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : ", ") + n;
+    return out;
+}
+
+std::string TestReport::warning() const {
+    if (passed > 0 || failed > 0 || !loadErrors.empty() || skipped == 0) return {};
+    return "WARNING: no test ran: all " + std::to_string(skipped) +
+           " were skipped because they ask for more than {read, state} and the project is not trusted, so nothing was "
+           "checked. " +
+           trust_how_text();
+}
+
 Json TestReport::to_json() const {
     Json j = Json::object();
     j["ok"] = ok();
     j["passed"] = passed;
     j["failed"] = failed;
+    if (skipped > 0)
+        j["skipped"] = skipped;  // tests that asked for more than {read, state} in a project nobody trusted
     Json arr = Json::array();
     for (const auto& c : cases) {
         Json o = Json::object();
         o["file"] = c.file;
         o["name"] = c.name;
         o["passed"] = c.passed;
+        if (c.skipped) o["skipped"] = true;
+        if (!c.grantedCapabilities.empty()) o["grantedCapabilities"] = c.grantedCapabilities;
         if (!c.message.empty()) o["message"] = c.message;
         if (c.loggedError) o["loggedError"] = true;
         o["ms"] = std::round(c.milliseconds * 100.0) / 100.0;
@@ -86,6 +106,7 @@ Json TestReport::to_json() const {
         arr.push_back(std::move(o));
     }
     j["cases"] = std::move(arr);
+    if (const std::string w = warning(); !w.empty()) j["warning"] = w;
     if (!otherLogs.empty()) j["logs"] = logs_json(otherLogs);
     Json errs = Json::array();
     for (const auto& e : loadErrors) {
@@ -100,13 +121,15 @@ Json TestReport::to_json() const {
 std::string TestReport::summary() const {
     std::string s;
     for (const auto& c : cases) {
-        s += c.passed ? "  PASS " : "  FAIL ";
+        s += c.skipped ? "  SKIP " : c.passed ? "  PASS " : "  FAIL ";
         s += c.file + " > " + c.name;
+        if (!c.grantedCapabilities.empty()) s += " [granted: " + join_names(c.grantedCapabilities) + "]";
         if (!c.passed && !c.message.empty()) s += "\n       " + replace_all(c.message, "\n", "\n       ");
         s += "\n";
     }
     for (const auto& e : loadErrors) s += "  ERROR " + e.to_string() + "\n";
     s += std::format("{} passed, {} failed", passed, failed);
+    if (skipped > 0) s += std::format(", {} skipped (the project is not trusted)", skipped);
     if (const auto n = std::count_if(cases.begin(), cases.end(),
                                      [](const TestCaseResult& c) { return !c.passed && c.loggedError; });
         n > 0)
@@ -780,10 +803,7 @@ JSValue ScriptSystem::Impl::from_json(const Json& j) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Modules
 // ---------------------------------------------------------------------------------------------------------------------
-std::string ScriptSystem::Impl::module_file(const std::string& normalized) const {
-    size_t q = normalized.find("?v=");
-    return q == std::string::npos ? normalized : normalized.substr(0, q);
-}
+std::string ScriptSystem::Impl::module_file(const std::string& normalized) const { return module_file_of(normalized); }
 
 std::string ScriptSystem::Impl::module_name_for(const std::string& path) const {
     auto it = versions.find(path);
@@ -799,43 +819,14 @@ std::string ScriptSystem::Impl::normalize_module(const std::string& base, const 
     if (syntaxBase) basePath = basePath.substr(9);
     bool baseIsProject =
         !basePath.empty() && basePath[0] != '<' && basePath != "factoria" && basePath != "factoria:test";
-    std::string joined;
-    if (spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0) {
-        if (!baseIsProject) {
-            joined = spec;  // no importing module (REPL, entry): relative to the project root
-        } else {
-            std::string dir = fs::parent(basePath);
-            joined = dir.empty() ? spec : dir + "/" + spec;
-        }
-    } else {
-        joined = spec;
-        if (!joined.empty() && joined[0] == '/' && !fs::is_absolute(joined)) joined.erase(0, 1);
-    }
-    auto norm = fs::normalize_checked(joined);
-    if (!norm) {
-        if (err)
-            *err = std::format("cannot resolve import \"{}\"{}: {}", spec,
-                               baseIsProject ? " in '" + basePath + "'" : std::string(), norm.error().to_string());
+    // The rule itself is shared with the project trust's import closure (fa/script/module_path.h): what it hashes is what
+    // this loads.
+    auto resolved = resolve_module_path(basePath, spec, [](const std::string& p) { return fs::exists(p); });
+    if (!resolved) {
+        if (err) *err = resolved.error().message;
         return {};
     }
-    std::string path = *norm;
-    if (path.find('*') != std::string::npos) {
-        // A glob import of JSON data: `import tables from "../data/dialogue/*.json"`. Only the file name may hold `*`. The
-        // spec may be a module name this function returned, with its "?v=N" (import_module's pre-pass imports a test's
-        // dependencies by name): the check reads the file part.
-        const std::string file = module_file(path);
-        const std::string dir = fs::parent(file), pattern = fs::filename(file);
-        if (dir.find('*') != std::string::npos || pattern.find("**") != std::string::npos ||
-            fs::extension(pattern) != ".json") {
-            if (err)
-                *err = std::format(
-                    "cannot resolve import \"{}\"{}: a glob import takes `*` in the file name only and names "
-                    "JSON data, like \"../data/dialogue/*.json\" (no `**`, no `*` in a folder, no other extension)",
-                    spec, baseIsProject ? " in '" + basePath + "'" : std::string());
-            return {};
-        }
-    } else if (!fs::exists(path) && fs::extension(path).empty() && fs::exists(path + ".js"))
-        path += ".js";
+    std::string path = std::move(*resolved);
     if (baseIsProject && !syntaxBase) {
         importers[path].insert(basePath);
     }
@@ -853,7 +844,14 @@ JSModuleDef* ScriptSystem::Impl::load_module(const char* cname) {
     if (name == "factoria" || name == "factoria:test") return make_builtin_module(name);
     std::string file = module_file(name);
     if (file.find('*') != std::string::npos) return load_glob_module(name, file);
-    auto text = fs::read_text(file);
+    // A tool file reload_tools has just scanned is evaluated from the text it scanned, not from a second read (pinnedSources).
+    Result<std::string> text = Error{"", ""};
+    if (auto pin = pinnedSources.find(file); pin != pinnedSources.end()) {
+        text = std::move(pin->second);
+        pinnedSources.erase(pin);
+    } else {
+        text = fs::read_text(file);
+    }
     if (!text) {
         std::string from = firstImporter.count(name) && !firstImporter[name].empty()
                                ? " (imported from '" + firstImporter[name] + "')"
@@ -1432,6 +1430,15 @@ double ScriptSystem::memory_limit_mb() const { return impl_->memoryLimitMB; }
 double ScriptSystem::frame_budget_ms() const { return impl_->frameBudgetMs; }
 void ScriptSystem::begin_frame() { impl_->frameOpen = true; }
 void ScriptSystem::end_frame(std::uint64_t frame, double dt) { impl_->end_frame(frame, dt); }
+void ScriptSystem::set_project_trusted(std::function<bool()> trusted) {
+    impl_->projectTrustedFn = std::move(trusted);
+    impl_->trustCache.reset();
+}
+const std::vector<SkippedTool>& ScriptSystem::skipped_tools() const { return impl_->skippedTools; }
+void ScriptSystem::project_trust_changed() {
+    impl_->trustCache.reset();
+    if (impl_->initialized) impl_->reload_tools();
+}
 void ScriptSystem::set_plugins(std::vector<ScriptPlugin> plugins) { impl_->plugins = std::move(plugins); }
 bool ScriptSystem::init(ScriptHost& host, std::string* error) { return impl_->init(host, error); }
 void ScriptSystem::shutdown() { impl_->shutdown(); }
@@ -1715,6 +1722,16 @@ Result<void> ScriptSystem::check_load(std::string_view modulePath) {
     if (!impl_->initialized) return Error{"script system is not initialized", ""};
     auto norm = fs::normalize_checked(modulePath);
     if (!norm) return Error{norm.error().message, norm.error().hint};
+    // A project tool of a project nobody trusted: the validation must not run what loading the tools did not (its top level).
+    // One the scan sees ask for more than {read, state} is not evaluated here either (skipped_tools() lists it, and project.validate
+    // says it was not checked); any other is evaluated inside a scope of {read, state}, as reload_tools does.
+    std::optional<CommandCapabilityScope> narrow;
+    std::optional<Impl::UntrustedCodeScope> untrustedCode;
+    if (norm->rfind("tools/", 0) == 0 && !impl_->project_trusted()) {
+        untrustedCode.emplace(impl_->untrustedRunning, true);
+        if (auto source = fs::read_text(*norm); source && scan_declared_capabilities(*source, true).wide) return {};
+        narrow.emplace(capability_sets::test_script(), untrusted_tool_hint());
+    }
     auto ns = impl_->import_module(*norm, nullptr);
     if (!ns) return ns.error();
     JS_FreeValue(impl_->ctx, *ns);
@@ -1747,8 +1764,17 @@ std::vector<std::string> ScriptSystem::refresh_modules(bool force) {
             I.moduleMtime[p] = fs::modified_time(p);
             if (p.rfind("tools/", 0) == 0) toolsAffected = true;
         }
-    clear_errors();  // before reload_tools, which may record fresh errors
-    if (toolsAffected) I.reload_tools();
+    // The trust answer is asked again at every scene load and script.reload (this function), so a change made elsewhere (the
+    // dialog of another window, `factoria trust` or `factoria trust --forget` in another process) takes effect here: the tools are
+    // loaded again when the answer is not the one they were loaded under, in either direction (trusted: the skipped tools load;
+    // forgotten: the wide ones become stubs and the narrow ones get the {read, state} scope). The host's answer reads the trust
+    // record and compares the project's files by (path, size, time), so asking again does not hash the project again.
+    if (!I.inTestRun) I.trustCache.reset();  // a test run asked once when it started
+    // Only when the tools were loaded under an answer: a project with no tools asks nothing here (the editor's answer also decides
+    // what is held back from plugins, and a project with nothing to gate never asks).
+    if (!toolsAffected && I.toolsLoadedTrusted && *I.toolsLoadedTrusted != I.project_trusted()) toolsAffected = true;
+    clear_errors();                            // before reload_tools, which may record fresh errors
+    if (toolsAffected) I.reload_tools(false);  // the answer above is the one to load under: the host is asked once
     return stale;
 }
 std::vector<std::string> ScriptSystem::reload_changed_modules() {

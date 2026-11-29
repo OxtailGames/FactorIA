@@ -35,10 +35,17 @@ class Engine;
 // feedback.{report,list,update}, docs.{list,read,search,components,commands},
 // fs.{list,read,write,edit,search,delete}, assets.{import,slice_sheet,analyze_audio}, project.validate, i18n.{export,import}, project.export,
 // checkpoint.{create,list,diff,restore}, project.new_plugin, publish.{steam,itch,epic,gog}, setup.{status,install}, engine.update_status, shader.compile, material.info.
-void register_tooling_commands(CommandRegistry& registry, const std::string& projectDir);
+//
+// `scratchProject`: `projectDir` is a throw-away folder the command line made because there is no project (`factoria call` outside
+// one). The crypto.* commands then take the current folder as their root, not that folder (it is deleted at exit).
+void register_tooling_commands(CommandRegistry& registry, const std::string& projectDir, bool scratchProject = false);
 
 // project.new_plugin: writes a native plugin from platforms/plugin/ and declares it in factoria.json (plugin_scaffold.cpp).
 void register_plugin_commands(CommandRegistry& registry, const std::string& projectDir);
+
+// project.trust_status: whether this project's native plugins, tools and tests may run (read-only; project_trust.cpp,
+// fa/tooling/project_trust.h). There is deliberately no command that grants the trust.
+void register_project_trust_commands(CommandRegistry& registry, const std::string& projectDir);
 
 // platform.add_backend: sets a store backend plugin (Steamworks, Apple, Google Play) up in a game (platform_setup.cpp).
 // `androidSearch` (tests): where the Google Play backend looks for the Android SDK instead of the usual folders; it must
@@ -54,7 +61,8 @@ namespace fa {
 //   register_tooling_commands(...)  plus project.templates, project.create, and a project.validate bound to this
 //   engine (script syntax via check_syntax, Script.props via check_props, misspelled hooks via check_hooks).
 // project.test is a built-in engine command. Call it once after Engine::init; a second call replaces the commands.
-void register_project_commands(Engine& engine, const std::string& projectDir);
+void register_project_commands(Engine& engine, const std::string& projectDir,
+                               bool scratchProject = false);  // see register_tooling_commands
 
 // Validation options backed by `engine`'s script system (syntax, Script.props and hook-name checks). The engine must
 // outlive them.

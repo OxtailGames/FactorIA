@@ -351,7 +351,8 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
     auto project = j.contains("plugins") ? load_project(generic(p.dir)) : Result<ProjectSettings>(ProjectSettings{});
     if (!project.ok()) return project.error();
     for (const PluginSettings& plugin : project->plugins) {
-        if (auto folder = plugin_folder(generic(p.dir), plugin); folder.ok()) p.pluginFolders.push_back(folder.value());
+        if (auto folder = plugin_folder(generic(p.dir), plugin); folder.ok())
+            p.pluginFolders.push_back(fs::path_from_utf8(folder.value()));
         const std::vector<std::string> platforms = project->plugin_platforms(plugin);
         if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end()) continue;
         auto build = plugin_build(generic(p.dir), plugin, platform);
@@ -374,7 +375,7 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
                                " (allowMissingPlugins / --allow-missing-plugins is on)");
             continue;
         }
-        p.plugins.push_back({plugin.name, build.value()});
+        p.plugins.push_back({plugin.name, fs::path_from_utf8(build.value())});
     }
     if (platform != "web" && p.settings.icon_for(platform).empty())  // a web export has no icon to set
         warnings.push_back("No icon is set for " + platform +
@@ -1034,7 +1035,7 @@ std::vector<std::string> list_game_files(const stdfs::path& dir, const std::stri
     if (auto project = load_project(generic(dir)); project.ok())
         for (const PluginSettings& plugin : project->plugins)
             if (auto folder = plugin_folder(generic(dir), plugin); folder.ok())
-                p.pluginFolders.push_back(folder.value());
+                p.pluginFolders.push_back(fs::path_from_utf8(folder.value()));
     return collect_game_files(p, {});
 }
 
@@ -1378,11 +1379,12 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "replace it; the image documents are described in docs/IMAGES.md. Checked first: factoria.json, the name, "
         "mainScene, the reverse-DNS id, the icon and the export settings. "
         "android: the first build downloads Gradle and the Android Gradle plugin; \"aab\" is the Google Play bundle, "
-        "and "
-        "\"gradle\" only writes the project and builds nothing. `release` builds the release variant "
+        "and \"gradle\" only writes the project and builds nothing. `release` builds the release variant "
         "(signed with export.android.signing; without a keystore it is an error unless `allowDebugKey` is "
         "true); on linux, windows and macos it packs the whole game into one archive, game.pak, next to the "
-        "executable (no game/ folder, no loose scripts: they become bytecode unless export.scriptBytecode is "
+        "executable (no game/ folder; the pack is marked release, so the player runs only it and ignores a game/ "
+        "folder, a project argument and --scene; no loose scripts: they become bytecode unless export.scriptBytecode "
+        "is "
         "false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; "
         "the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and "
         "reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: "

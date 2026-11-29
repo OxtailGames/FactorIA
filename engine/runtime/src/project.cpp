@@ -453,11 +453,11 @@ Result<PluginSettings> read_plugin(const std::string& name, const Json& v) {
 // True when `dir` is the folder fs treats as the project root (the player sets it before the engine starts).
 bool is_project_root(std::string_view dir) {
     std::error_code ec;
-    stdfs::path a = stdfs::absolute(stdfs::path(std::string(dir)), ec).lexically_normal();
+    stdfs::path a = stdfs::absolute(fs::path_from_utf8(dir), ec).lexically_normal();
     stdfs::path b = fs::project_root();
     if (!a.has_filename()) a = a.parent_path();
     if (!b.has_filename()) b = b.parent_path();
-    return a.generic_string() == b.generic_string();
+    return fs::path_to_utf8(a) == fs::path_to_utf8(b);
 }
 
 Result<std::string> read_project_text(std::string_view projectDir) {
@@ -465,7 +465,7 @@ Result<std::string> read_project_text(std::string_view projectDir) {
     if (fs::pack_mounted() && (projectDir.empty() || is_project_root(projectDir)))
         return fs::read_text(kProjectFileName);
     if (!projectDir.empty()) {
-        stdfs::path p = stdfs::path(std::string(projectDir)) / kProjectFileName;
+        stdfs::path p = fs::path_from_utf8(projectDir) / kProjectFileName;  // UTF-8 text, never the ANSI code page
         std::error_code ec;
         if (stdfs::is_regular_file(p, ec)) {
             fa::fs::ReadStream in(p, std::ios::binary);
@@ -635,7 +635,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             "Cannot read " + std::string(kProjectFileName) + " in '" + std::string(projectDir) +
                 "': " + text.error().message,
             "Run from the project folder, pass --project <dir>, or create a project with `factoria new`.");
-    auto parsed = parse_json(text.value(), (stdfs::path(std::string(projectDir)) / kProjectFileName).generic_string());
+    auto parsed = parse_json(text.value(), fs::path_to_utf8(fs::path_from_utf8(projectDir) / kProjectFileName));
     if (!parsed.ok()) return parsed.error();
     const Json& j = parsed.value();
     if (!j.is_object())
@@ -650,14 +650,15 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     // Default the name to the folder name when absent.
     {
-        std::string dirName = stdfs::path(std::string(projectDir)).filename().string();
+        // UTF-8 both ways (fs::path_from_utf8): path::string() throws on Windows for a name outside the ANSI code page.
+        std::string dirName = fs::path_to_utf8(fs::path_from_utf8(projectDir).filename());
         if (dirName.empty() || dirName == ".") {
             // "" means the current directory; libstdc++'s absolute("") throws (MSVC's does not).
             std::error_code ec;
-            dirName = stdfs::absolute(stdfs::path(projectDir.empty() ? "." : std::string(projectDir)), ec)
-                          .parent_path()
-                          .filename()
-                          .string();
+            dirName = fs::path_to_utf8(
+                stdfs::absolute(fs::path_from_utf8(projectDir.empty() ? std::string_view(".") : projectDir), ec)
+                    .parent_path()
+                    .filename());
         }
         if (!dirName.empty()) s.name = dirName;
     }
@@ -966,10 +967,11 @@ Result<void> save_project(std::string_view projectDir, const ProjectSettings& se
 
 std::string find_project_root(std::string_view startDir) {
     std::error_code ec;
-    stdfs::path p = stdfs::absolute(stdfs::path(startDir.empty() ? "." : std::string(startDir)), ec).lexically_normal();
+    stdfs::path p =
+        stdfs::absolute(fs::path_from_utf8(startDir.empty() ? std::string_view(".") : startDir), ec).lexically_normal();
     if (p.has_filename() == false && p.has_parent_path()) p = p.parent_path();
     while (!p.empty()) {
-        if (stdfs::is_regular_file(p / kProjectFileName, ec)) return p.generic_string();
+        if (stdfs::is_regular_file(p / kProjectFileName, ec)) return fs::path_to_utf8(p);
         stdfs::path parent = p.parent_path();
         if (parent == p) break;
         p = parent;

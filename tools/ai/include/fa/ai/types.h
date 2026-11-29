@@ -51,6 +51,11 @@ struct ToolResult {
     std::string content;  // text (usually compact JSON)
     bool isError = false;
     std::vector<ImageData> images;
+    // Set when `content` is data from outside (project text, an external tool server, another model): the session, once the
+    // hooks and the savers have read `content` as it is, replaces it with marker + fenced content (wrap_content_for_model).
+    std::string dataMarker;
+    // What the hooks and the loop guard added (feedback, context, a redirect): put after the fenced content, so it is not taken for data.
+    std::string hookNotes;
 };
 
 struct Message {

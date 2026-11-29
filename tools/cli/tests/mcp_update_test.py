@@ -151,6 +151,13 @@ class Server:
             self.p.kill()
 
 
+def result_json(text):
+    """The command's JSON in a tool result: engine.update_status is project content, so the text is a marker line and a
+    fenced block, then the notice (if any)."""
+    body = text.split("\n[FactorIA notice]")[0]
+    return json.loads(body[body.index("{"):body.rindex("}") + 1])
+
+
 def retry_io(what, fn, seconds=30):
     """Runs a file operation that Windows refuses while another program has the file open ("being used by another
     process": an antivirus scanning the copy this test just wrote, the indexer, the server reading its own folder). Such a
@@ -210,7 +217,7 @@ def main():
         r, text = s.tool("engine_update_status")
         check(r is not None and '"state":"current"' in text.replace(" ", "").replace("\n", "") or "current" in text,
               "engine_update_status says current before the swap", text)
-        before = json.loads(text.split("\n[FactorIA notice]")[0]) if r else {}
+        before = result_json(text) if r else {}
         running_before = before.get("running", {}).get("fingerprint", "")
         if IS_WINDOWS:  # a running program cannot be written over, only renamed: an installer moves it aside first
             retry_io("moving the running program aside", lambda: os.replace(exe, exe + ".old"))
@@ -227,7 +234,7 @@ def main():
             check(r is not None, "the server keeps answering after the restart, without a new initialize", text)
             check("[FactorIA notice]" in text and "restarted itself in place" in text,
                   "the first tool result after the restart says it restarted", text)
-            body = json.loads(text.split("\n[FactorIA notice]")[0]) if r else {}
+            body = result_json(text) if r else {}
             check(body.get("running", {}).get("fingerprint", "x") != running_before, "the new process runs the new build", text)
             check(body.get("state") == "current", "...and finds nothing left to restart", text)
             r, text = s.tool("engine_update_status")

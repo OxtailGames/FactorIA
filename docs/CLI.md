@@ -54,6 +54,32 @@ factoria new my-game
 factoria new platformer --template 2d-platformer --name "Pixel Hop" --id com.acme.pixelhop
 ```
 
+### `factoria trust [project] [--folder] [--forget] [--status] [--json]`
+Says whether this computer trusts a project to run its code (native plugins, tools and tests; see [Project trust](EXTENDING.md#g5-project-trust)),
+and records or forgets the answer. It prints the plugins, tools and tests that ask for a decision, the modules they import,
+the capabilities each declares and what changed since the project was trusted, then asks `Trust this version? [y/N]` and
+records the hashes of exactly what it listed (**version** trust: a new or changed file asks again); `--status` only prints
+(with `--json`: what `project.trust_status` returns); `--folder` trusts whatever changes in the folder while
+`factoria.json` keeps its `id` (your own project); `--forget` removes the record. It refuses when stdin is not a terminal,
+and there is no `--yes`: no command, MCP tool or script API grants. That is a boundary inside the engine; a program with a
+shell of its own can drive a terminal, so run it yourself, in your own terminal. `factoria new`, and `project.create` when
+you call it, start the project trusted as the folder (not inside a project that is not trusted). A CI machine names its
+absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `factoria` command line only (never by
+`factoria mcp`, `factoria dap` or the editor: they ignore it and `FACTORIA_PROJECT_TRUST_FILE` (the record's location,
+which the command line and the tests do read) and remove both from what they start; the client's own settings, such as `.claude/settings.json` `env`, can set the environment of the command line too). When the scan cannot tell exactly
+what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
+the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
+`factoria.json`. The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command
+that starts its game (`run`, `test`, `call`, `mcp`, `dap`, the headless reports) loads none of its native
+plugins: each is one start-up problem that names the file, says when its path is outside the project and says to run
+`factoria trust <project>`; the run goes on (a script that uses the plugin is told "the native plugin is not loaded").
+```
+factoria trust --status             # only print what the project would run
+factoria trust my-game              # list it, ask, trust this version
+factoria trust my-game --folder     # my own project: trust whatever changes
+factoria trust my-game --forget
+```
+
 ### `factoria templates [--json]`
 Lists templates with dimension and description.
 
@@ -90,7 +116,7 @@ A desktop export checks that the `factoria_player` comes from the same build as 
 Android builds the app itself with the Gradle wrapper it writes into the project: `--format apk` (default), `aab` (the
 Google Play bundle) or `gradle` (only the project; no JDK or SDK needed), `--release` for the signed release build (without a keystore it fails; `--allow-debug-key` signs with the debug key for tests on your own device); Gradle's
 output scrolls on stderr (not with `--json`) and is kept in `build.log` of the export (see [EXPORTING.md](exporting/EXPORTING_MOBILE.md#android)).
-`--release` on linux, windows and macos puts the whole game in one `game.pak` next to the executable instead of a `game/` folder, with the
+`--release` on linux, windows and macos puts the whole game in one `game.pak` next to the executable instead of a `game/` folder (the player then runs only that pack: it ignores a `game/` folder, a project argument and `--scene`), with the
 scripts compiled to bytecode unless `export.scriptBytecode` is `false` in `factoria.json` ([EXPORTING.md](exporting/EXPORTING_DESKTOP.md#release-build-gamepak)),
 each file compressed with its type's codec and the files in the order play sessions first read them (`export.pack`, [EXPORTING.md](exporting/EXPORTING_DESKTOP.md#compression-and-pack-order)).
 Linux: `--format appimage` also builds `<slug>-x86_64.AppImage`, the game as one file (Linux x86_64 or WSL, after
@@ -212,6 +238,10 @@ exported function of a pure module without tests, use `factoria call script.eval
 the totals. Exit 1 if a test fails or a test file does not load. Tests simulate every frame but only draw when a
 screenshot is taken (`--render-all` draws every frame; much slower with software rendering), `storage.*` is in memory,
 and the same commands as `factoria call` (including `fs.*`) are available to scripts via `fa.call(name, args)`.
+A test whose `capabilities` option asks for more than `{read, state}` runs only in a trusted project (`factoria trust`,
+[Project trust](EXTENDING.md#g5-project-trust)): otherwise the line is `SKIP` with the capabilities it asked for and how to
+trust the project, the totals say `N skipped`, and the exit code is not affected (a run where every test was skipped adds a `WARNING: no test ran` line, and `warning` in `--json`, because nothing was checked); in a trusted one the line is followed by
+`granted beyond {read, state}: ...` (`--json`: `skipped` on the case and in the report, `grantedCapabilities` per case).
 `game.today()` returns the fixed date `2026-01-01` in tests (`--date` changes it for the run, `game.setDate(iso)` per test; it is
 reset before each test).
 `console.log/warn/error` output of test files and behaviours is shown by default, indented under the test as

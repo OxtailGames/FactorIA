@@ -11,6 +11,11 @@
 #error "FA_D3D12_AGILITY_SDK_VERSION is set by CMake (-DFA_D3D12_AGILITY_SDK_VERSION=620)"
 #endif
 
+// A whole number above zero with no leading zero (0620 would be octal, which this check cannot see); CMake and
+// tools/ci/agility/fetch_agility.ps1 check the text before it gets here.
+static_assert(FA_D3D12_AGILITY_SDK_VERSION > 0,
+              "FA_D3D12_AGILITY_SDK_VERSION is the D3D12SDKVersion of the Agility SDK package, e.g. 620");
+
 extern "C" {
 __declspec(dllexport) extern const UINT D3D12SDKVersion = FA_D3D12_AGILITY_SDK_VERSION;
 __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D12\\";

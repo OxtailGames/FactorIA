@@ -73,9 +73,12 @@ void Impl::set_game_role(ScriptSystem::GameRole role) {
 }
 
 CommandResult Impl::run_command(const std::string& name, const Json& args) {
+    // project.create's trust grant asks script_code_running(): a command a script calls is never the person's own call
+    ScriptCodeScope scriptCode;
     switch (capMode) {
         case CapMode::Game: {
-            CommandCapabilityScope scope(gameCaps, gameHint);
+            // Inside an untrusted project's tool (its top level, a module it imports) the refusal says why: the project is not trusted.
+            CommandCapabilityScope scope(gameCaps, untrustedRunning > 0 ? untrusted_tool_hint() : gameHint);
             return host->commands().call(name, args);
         }
         case CapMode::Test: {

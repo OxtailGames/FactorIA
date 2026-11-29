@@ -42,7 +42,8 @@ inline constexpr int kInflightFrames = 2;             // frames the CPU may reco
 // ---------------------------------------------------------------------------------------------------------------------
 
 // An opaque handle: `id` 0 is the invalid handle; any other id names one resource of the device that made it, until it
-// is destroyed. The Tag makes a Buffer and an Image different types, so a view cannot be passed where an image is meant.
+// is destroyed. The Tag makes a Buffer and an Image different types, so a view cannot be passed where an image is
+// meant.
 template <class Tag>
 struct Handle {
     std::uint32_t id = 0;
@@ -938,8 +939,8 @@ struct BufferImageCopy {
 // Passes
 // ---------------------------------------------------------------------------------------------------------------------
 
-// The formats and sample count of the attachments a pass writes, which a pipeline drawn in that pass must match: the key
-// of the pipelines made for a pass (std::hash<TargetFormat> below hashes the four fields the same on every run).
+// The formats and sample count of the attachments a pass writes, which a pipeline drawn in that pass must match: the
+// key of the pipelines made for a pass (std::hash<TargetFormat> below hashes the four fields the same on every run).
 struct TargetFormat {
     PixelFormat color = PixelFormat::None;  // colour attachment 0; None for a depth-only pass
     PixelFormat depth = PixelFormat::None;  // the depth(-stencil) attachment; None without one
@@ -1146,16 +1147,17 @@ struct TotalStats {
     ResourceTotals pipelines{};
 };
 
-// A pending asynchronous buffer readback (Device::request_buffer_read): `slot` -1 = none. `generation` tells this request
-// from a later one in the same slot: a ticket that was polled to the end or released is stale and is ignored.
+// A pending asynchronous buffer readback (Device::request_buffer_read): `slot` -1 = none. `generation` tells this
+// request from a later one in the same slot: a ticket that was polled to the end or released is stale and is ignored.
 struct ReadTicket {
     int slot = -1;
     std::uint32_t generation = 0;
     bool valid() const { return slot >= 0 && generation != 0; }
 };
 
-// The hardware queue a command list runs on (Device::begin_commands(label, queue)). A backend without Features::asyncCompute
-// runs every list on the graphics queue, whatever was asked, and says so through CommandList::queue().
+// The hardware queue a command list runs on (Device::begin_commands(label, queue)). A backend without
+// Features::asyncCompute runs every list on the graphics queue, whatever was asked, and says so through
+// CommandList::queue().
 enum class QueueKind : std::uint8_t {
     Graphics,  // draws, compute passes and copies; the queue that presents
     Compute,   // compute passes and copies, concurrent with Graphics (Features::asyncCompute)
@@ -1167,12 +1169,12 @@ inline constexpr int kQueueKinds = int(QueueKind::Count);
 const char* queue_name(QueueKind queue);
 
 // A point on one queue's timeline: "everything submitted to `queue` up to and including the list whose submit_token()
-// returned this token has finished". `value` is that queue's fence value: it starts at 1, only grows, and is never reused
-// or reset (not by commit(), not by a swapchain resize), so a token of an earlier frame stays valid and means "already
-// done" once the GPU is past it. value 0 is the invalid token: waiting for it waits for nothing. Values only GROW: they
-// are not contiguous (a backend may take values for its own fix-up submissions), so compare tokens, never count them.
-// A backend implements them with timeline semaphores (Vulkan 1.2, which the engine already requires) or 64-bit fences
-// (D3D12).
+// returned this token has finished". `value` is that queue's fence value: it starts at 1, only grows, and is never
+// reused or reset (not by commit(), not by a swapchain resize), so a token of an earlier frame stays valid and means
+// "already done" once the GPU is past it. value 0 is the invalid token: waiting for it waits for nothing. Values only
+// GROW: they are not contiguous (a backend may take values for its own fix-up submissions), so compare tokens, never
+// count them. A backend implements them with timeline semaphores (Vulkan 1.2, which the engine already requires) or
+// 64-bit fences (D3D12).
 struct SyncToken {
     QueueKind queue = QueueKind::Graphics;
     std::uint64_t value = 0;
@@ -1182,8 +1184,8 @@ struct SyncToken {
 };
 
 // One resource that Device::submit_token() hands to another queue (see "RESOURCES BETWEEN QUEUES" in gpu/device.h).
-// Names the Image of a texture or storage image, or the Buffer of a storage buffer, never both: the whole resource goes,
-// whatever views of it exist (the backends track the state of images and buffers, not of views).
+// Names the Image of a texture or storage image, or the Buffer of a storage buffer, never both: the whole resource
+// goes, whatever views of it exist (the backends track the state of images and buffers, not of views).
 struct QueueHandoff {
     Image image{};
     Buffer buffer{};
@@ -1204,7 +1206,7 @@ inline constexpr std::uint32_t kNoBindlessIndex = 0xFFFFFFFFu;
 //   UnorderedAccess  UNORDERED_ACCESS                          GENERAL (shader read and write)
 //   RenderTarget     RENDER_TARGET                             COLOR_ATTACHMENT_OPTIMAL (colour read and write)
 //   DepthWrite       DEPTH_WRITE                               DEPTH_STENCIL_ATTACHMENT_OPTIMAL (depth read and write)
-//   DepthRead        DEPTH_READ | NON_PIXEL | PIXEL (1)        DEPTH_STENCIL_READ_ONLY_OPTIMAL (depth read, shader read)
+//   DepthRead        DEPTH_READ | NON_PIXEL | PIXEL (1)        DEPTH_STENCIL_READ_ONLY_OPTIMAL (depth + shader read)
 //   CopySource       COPY_SOURCE                               TRANSFER_SRC_OPTIMAL (transfer read)
 //   CopyDest         COPY_DEST                                 TRANSFER_DST_OPTIMAL (transfer write)
 // (1) NON_PIXEL_SHADER_RESOURCE only on a compute list. A Vulkan buffer has no layout: its state is the access.

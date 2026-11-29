@@ -5,7 +5,7 @@
 #   scripts/tidy-changed.sh <base> [build-dir]
 #
 # <base> is a branch, tag or commit (origin/main); files changed and not yet committed count too. [build-dir] defaults
-# to build/tidy, configured on first use (configure only: nothing is compiled, so it takes seconds). Exit 1 when a
+# to build/tidy, configured on first use. Exit 1 when a
 # check reports something, 2 for a setup problem. A hit that is a false positive: rewrite the line, or end it with
 # `// NOLINT(<check name>)` and a reason.
 set -u
@@ -47,7 +47,8 @@ if [ ! -f "$build/compile_commands.json" ]; then
 fi
 
 # Headers that only a build writes (the build fingerprint, the embedded docs, fonts and scripts) are made now, all of
-# them (a few seconds); the sources themselves are not compiled.
+# them. Their custom commands belong to library targets, so Ninja builds those libraries first: seconds with a warm
+# compiler cache, about twenty minutes without one (the CI lint job).
 generated="$(ninja -C "$build" -t targets all 2>/dev/null | grep -E '^[^/][^ ]*\.h: CUSTOM_COMMAND' | cut -d: -f1)"
 # shellcheck disable=SC2086
 ninja -C "$build" $generated > "$build.generate.log" 2>&1 ||

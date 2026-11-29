@@ -19,10 +19,11 @@ bool Speech::available() {
     return !b || b->available();
 }
 
-bool Speech::speak(std::string_view text, std::string_view language, bool interrupt) {
+bool Speech::speak(std::string_view text, std::string_view language, bool interrupt, bool say) {
     if (text.empty()) return true;
     spoken_.push_back({std::string(text), std::string(language), interrupt});
     if (spoken_.size() > kMaxRecorded) spoken_.erase(spoken_.begin());
+    if (!say) return true;
     SpeechBackend* b = backend();
     if (!b) return true;
     if (!b->available()) {

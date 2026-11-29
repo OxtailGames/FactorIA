@@ -42,10 +42,7 @@ namespace {
 
 std::string shdc_file(const SetupContext& ctx) { return "sokol-shdc" + exe_suffix(ctx.host_os()); }
 
-std::string shdc_url(const SokolShdcBinary& b, const SetupContext& ctx) {
-    return std::string("https://raw.githubusercontent.com/floooh/sokol-tools-bin/") + kSetupSokolShdcCommit + "/bin/" +
-           b.dir + "/" + shdc_file(ctx);
-}
+const SetupPin* shdc_pin(const SokolShdcBinary& b) { return find_setup_pin("sokol-shdc", b.host, b.arch); }
 
 // Windows only: antivirus programs flag the pinned sokol-shdc.exe by mistake, so the file may vanish after the install.
 std::string defender_note(const SetupContext& ctx, const SokolShdcBinary& b) {
@@ -134,8 +131,14 @@ SetupResult shaders_install_binary(const SetupContext& ctx, const SetupInstallOp
     const stdfs::path file = in.staging() / shdc_file(ctx);
     std::uint64_t bytes = 0;
     const std::uint64_t expected = std::uint64_t(shdc_size_mb(ctx.host_os())) << 20;
-    if (auto f = download_file(ctx, shdc_url(*bin, ctx), file, "sokol-shdc", expected, &bytes)) return in.fail(*f);
+    const SetupPin* pin = shdc_pin(*bin);
+    if (!pin)
+        return in.fail("unsupported", make_error("sokol-shdc has no pinned download for " + std::string(bin->host) +
+                                                     "-" + bin->arch + ".",
+                                                 "This is a bug in FactorIA's pin table; please report it."));
+    if (auto f = download_file(ctx, pin->url, file, "sokol-shdc", expected, &bytes)) return in.fail(*f);
     if (auto f = verify_checksum(file, "sha256", bin->sha256, "sokol-shdc")) return in.fail(*f);
+    in.record_pin(*pin, true);
     std::error_code ec;
     stdfs::create_directories(dir, ec);
     const char* const writable = "Check that the folder is writable and the disk is not full.";

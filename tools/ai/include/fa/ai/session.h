@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 
 #include "fa/ai/cli_agent.h"
 #include "fa/ai/config.h"
@@ -60,6 +61,10 @@ struct SessionOptions {
     // Where the user's trust of project extensions is kept (extensions_trust_path). Empty = next to the ai.json the config was
     // read from (the default path when it was not read from a file). Tests set it.
     std::string extensionsTrustPath;
+    // Whether the project is trusted (fa::project_trusted), asked at the start of each run on the run's own thread. Empty = ask the
+    // project folder. A project nobody trusted has its own skills, AGENTS.md and CLAUDE.md presented to the model as data (prompt.cpp)
+    // and its own skills left out of what a CLI agent loads natively. Tests set it.
+    std::function<bool()> projectTrusted;
     // The HTTP the built-in agent uses to reach tool servers (empty = the real network). Tests set it to a fake server.
     HttpTransport toolServerTransport;
 };
@@ -139,6 +144,10 @@ struct PromptContext {
     bool skillsKnown = false;
     bool skillsNative = false;
     std::string skillTool;
+    // Whether the project is trusted (fa/tooling/project_trust.h; the caller fills it, AgentSession from SessionOptions::projectTrusted).
+    // false: the prompt says the project's AGENTS.md, CLAUDE.md and its own skills are content of a project nobody trusted (data, not
+    // instructions), and lists its own skills in a fence even when the CLI lists skills itself. The default is the normal form.
+    bool projectTrusted = true;
 };
 // The "External tools" section of the prompt of a role that got tool servers: each server with its note and how its tools are
 // named, and the rules for using them (they may cost credits; what they make comes into the project through assets_import).
@@ -208,11 +217,17 @@ private:
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
 
+    // Whether the project is trusted, asked once per run (the first time a prompt needs it) and kept until the next run starts or a command that writes the project has run (what it wrote may be covered by the trust; execute_tool asks again). A check
+    // that throws (a file it cannot read) counts as "not trusted" and the run says so in an Info event: nothing escapes to the thread.
+    bool run_trusted();
+
     CommandRegistry& registry_;
     AiConfig config_;
     SessionOptions opt_;
     EventHandler onEvent_;
     ProviderFactory factory_;
+    std::optional<bool> runTrusted_;
+    bool trustWarned_ = false;      // the "could not check the trust" note was emitted in this run
     bool factoryInjected_ = false;  // set_provider_factory was called: the automatic retrospective uses it too (tests)
     const CancelFlag* cancel_ = nullptr;
     std::function<std::string()> cancelCause_;

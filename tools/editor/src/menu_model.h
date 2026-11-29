@@ -30,6 +30,9 @@ struct Item {
     std::string shortcut;
     std::string macShortcut;  // when set, replaces `shortcut` on macOS (Redo is Cmd+Shift+Z there)
     bool enabled = true;
+    // When set, asked every time the item is shown (a window's frame, the opening of a native menu) and wins over
+    // `enabled`: for an item whose state changes on another thread between two frames (the update check).
+    std::function<bool()> enabledFn;
     bool checked = false;  // a check mark before the label
     // True for the shortcuts that must reach a focused text field instead (Save, Undo, Redo): the native menu disables
     // them while a text box has the keyboard, so Cmd+Z undoes the typing and not the scene.
@@ -43,6 +46,7 @@ struct Item {
     // A Menu whose items are built only when it opens (a file listing must not run every frame). Used instead of `children`.
     std::function<std::vector<Item>()> lazyChildren;
 
+    bool is_enabled() const { return enabledFn ? enabledFn() : enabled; }
     bool is_menu() const { return kind == Kind::Menu; }
     bool is_separator() const { return kind == Kind::Separator; }
     // The items of a Menu right now: `children`, or what `lazyChildren` returns (it runs on every call).

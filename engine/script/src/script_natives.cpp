@@ -17,6 +17,7 @@
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/number_format.h"
 #include "fa/core/notices.h"
@@ -72,6 +73,13 @@ struct CStr {
 };
 
 JSValue throw_err(JSContext* ctx, const std::string& msg) { return JS_ThrowPlainError(ctx, "%s", msg.c_str()); }
+
+// A thrown Error with a message of any length (JS_ThrowPlainError cuts at 255 bytes).
+JSValue throw_long(JSContext* ctx, const std::string& msg) {
+    JSValue exc = JS_NewError(ctx);
+    JS_SetPropertyStr(ctx, exc, "message", JS_NewStringLen(ctx, msg.data(), msg.size()));
+    return JS_Throw(ctx, exc);
+}
 
 // What the watchdog throws: JS cannot catch it, so the script stops at once (check_interrupt() has set timedOut).
 JSValue throw_interrupted(JSContext* ctx) {
@@ -1475,8 +1483,11 @@ NATIVE(speak) {  // (text, interrupt) -> true when the system was asked to say i
     SETUP;
     const I18n* L = I->host->i18n();
     const std::string language = L && L->enabled() ? L->language() : std::string();
+    // The code of an untrusted project's tool, or a test of one, does not make the system speak: the line is recorded (game.spoken())
+    // and the call answers as a headless run does. It does not throw, so a game that speaks from a test it is stepped in still runs.
+    const bool say = !I->untrusted_refusal("ui.speak()", I->host->speech().has_system_backend());
     return JS_NewBool(
-        ctx, I->host->speech().speak(arg_str(ctx, argc, argv, 0), language, arg_bool(ctx, argc, argv, 1, true)));
+        ctx, I->host->speech().speak(arg_str(ctx, argc, argv, 0), language, arg_bool(ctx, argc, argv, 1, true), say));
 }
 
 NATIVE(stopSpeaking) {
@@ -2010,6 +2021,8 @@ NATIVE(meshList) {  // () -> [info]; mesh.list
 
 NATIVE(meshSave) {  // (id, path) -> the path written; mesh.save
     SETUP;
+    if (auto refused = I->untrusted_refusal("mesh.save()", true))  // it writes a .glb into the project
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     auto got = W.meshes().get(arg_str(ctx, argc, argv, 0));
     if (!got.ok()) return throw_err(ctx, "mesh.save: " + got.error().to_string());
     auto path = save_mesh_glb((*got)->data, arg_str(ctx, argc, argv, 1));
@@ -3268,6 +3281,25 @@ NATIVE(inTestRun) {  // whether `factoria test` (or a test run of the editor) is
     return JS_NewBool(ctx, I->inTestRun);
 }
 
+NATIVE(
+    untrustedNow) {  // whether the code of an untrusted project's tool is running now: what a callback registered now must remember
+    SETUP;
+    return JS_NewBool(ctx, I->untrustedRunning > 0);
+}
+
+// (fn, thisValue, ...args): calls fn the way the tool that registered it would have: counted as untrusted code (the natives that
+// reach the network, the platform's services or the clipboard refuse) and with {read, state} as the most a command can do. The
+// timers, listeners, back handlers, WebSocket handlers and tween callbacks that a tool of an untrusted project registers run later
+// in the game's frames; the prelude calls them through here.
+NATIVE(callUntrusted) {
+    SETUP;
+    if (argc < 2 || !JS_IsFunction(ctx, argv[0]))
+        return JS_ThrowTypeError(ctx, "callUntrusted(fn, thisValue, ...args)");
+    Impl::UntrustedCodeScope untrusted(I->untrustedRunning, true);
+    CommandCapabilityScope narrow(capability_sets::test_script(), untrusted_tool_hint());
+    return JS_Call(ctx, argv[0], argv[1], argc - 2, argv + 2);
+}
+
 NATIVE(quitCancel) {  // event.cancel() of game.on("quit"): the window stays open
     SETUP;
     I->quitCancelled = true;
@@ -3288,8 +3320,16 @@ NATIVE(clipboardSupported) {
     return JS_NewBool(ctx, c && c->supported());
 }
 
+// What a script reaches through `I->host`: the system's, or a stand-in that touches nothing outside the process.
+static bool clipboard_is_real(Impl* I) {
+    Clipboard* c = I->host->clipboard();
+    return c && c->supported() && dynamic_cast<MemoryClipboard*>(c) == nullptr;
+}
+
 NATIVE(clipboardGet) {
     SETUP;
+    if (auto refused = I->untrusted_refusal("clipboard.read()", clipboard_is_real(I)))
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     Clipboard* c = I->host->clipboard();
     const std::string text = c && c->supported() ? c->get() : std::string();
     return JS_NewStringLen(ctx, text.data(), text.size());
@@ -3297,7 +3337,18 @@ NATIVE(clipboardGet) {
 
 NATIVE(clipboardSet) {  // (text)
     SETUP;
+    if (auto refused = I->untrusted_refusal("clipboard.write()", clipboard_is_real(I)))
+        return throw_long(ctx, refused->first + " (hint: " + refused->second + ")");
     if (Clipboard* c = I->host->clipboard(); c && c->supported()) c->set(arg_str(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
+NATIVE(clipboardReset) {  // the test harness's own reset between tests: not a script's write, so no trust refusal
+    SETUP;
+    // The user's real clipboard is cleared only for a project the user trusted: a test run of an untrusted project (the editor's) has
+    // no right to it, not even to empty it. The in-memory stand-in is always cleared.
+    if (Clipboard* c = I->host->clipboard(); c && c->supported() && (!clipboard_is_real(I) || I->project_trusted()))
+        c->set("");
     return JS_UNDEFINED;
 }
 
@@ -4682,8 +4733,32 @@ NATIVE(testCapabilities) {
     SETUP;
     Json names = argc > 0 ? I->to_json(argv[0]) : Json::array();
     auto set = CapabilitySet::parse(names);
-    I->testCaps = capability_sets::test_script().unite(set.ok() ? *set : CapabilitySet::none());
+    // A project nobody trusted gives no test more than {read, state}, whatever the runner asked (testRun skips such tests; this
+    // is the second lock).
+    I->testCaps = capability_sets::test_script();
+    if (set.ok() && !names.empty() && I->project_trusted()) I->testCaps = I->testCaps.unite(*set);
     return JS_UNDEFINED;
+}
+
+// The names of a test's `capabilities` option that are beyond {read, state} (fa/core/js_capability_scan.h: the rule the trust scan uses).
+NATIVE(testWideCapabilities) {
+    SETUP;
+    Json names = argc > 0 ? I->to_json(argv[0]) : Json::array();
+    std::vector<std::string> list;
+    if (names.is_array())
+        for (const Json& n : names)
+            if (n.is_string()) list.push_back(n.get<std::string>());
+    return I->from_json(Json(wide_capability_names(list)));
+}
+
+NATIVE(projectTrusted) {  // whether the project's own code may run beyond {read, state} (set_project_trusted)
+    SETUP;
+    return JS_NewBool(ctx, I->project_trusted());
+}
+
+NATIVE(trustHow) {  // the sentence that says how to trust the project
+    SETUP;
+    return JS_NewString(ctx, trust_how_text());
 }
 
 // ---- native plugins (ScriptSystem::set_plugins) -------------------------------------------------------------------
@@ -4724,6 +4799,21 @@ NATIVE(platformStart) {  // (method, args) -> {id, answer?} | {mistake: {message
     if (args.is_null()) args = Json::object();
     PlatformServices* services = I->host->platform_services();
     JSValue o = JS_NewObject(ctx);
+    // What this call would reach: the engine's HTTP client or a real store plugin, not the fake backend (headless runs, tests,
+    // `factoria call`, the MCP server), which answers what game.platform.respond scripted.
+    bool realService = false;
+    if (services) {
+        const PlatformBackend* http = services->http_backend();
+        const std::string backend =
+            (method == "http.fetch" && http) ? http->name() : services->info().value("backend", "none");
+        realService = backend != "fake" && backend != "none";
+    }
+    if (auto refused = I->untrusted_refusal(
+            method, realService)) {  // http.fetch, the stores, ads...: nothing of an untrusted project's tools
+        JS_SetPropertyStr(ctx, o, "mistake",
+                          I->from_json(Json::object({{"message", refused->first}, {"hint", refused->second}})));
+        return o;
+    }
     if (!services) {
         JS_SetPropertyStr(ctx, o, "mistake",
                           I->from_json(Json::object({{"message", "this run has no platform services"}, {"hint", ""}})));
@@ -4813,6 +4903,9 @@ NATIVE(
     };
     WebSocketClient* client = I->host->websocket_client();
     if (!client) return mistake("this run has no WebSocket client", "");
+    if (auto refused =
+            I->untrusted_refusal("websocket.connect()", dynamic_cast<MemoryWebSocketClient*>(client) == nullptr))
+        return mistake(refused->first, refused->second);
     const NetworkPolicy none;
     PlatformServices* services = I->host->platform_services();
     auto checked = check_ws_url(arg_str(ctx, argc, argv, 0), services ? services->network() : none);
@@ -5323,8 +5416,33 @@ NATIVE(testStep) {
 NATIVE(testScreenshot) {
     SETUP;
     std::string err;
-    if (!I->host->screenshot_simulated(arg_str(ctx, argc, argv, 0), arg_num(ctx, argc, argv, 1, 1.0),
-                                       arg_str(ctx, argc, argv, 2), &err))
+    // It writes a PNG into the project. A test of an untrusted project may keep its pictures in the scratch folder `.factoria/` (the
+    // examples' screenshot tests do) and nowhere else: a picture over an asset of the project is a write the test was not granted.
+    // The path is resolved the way every write is (links of the existing part followed, the result inside the project): a
+    // `.factoria` that is a link to another folder resolves to that folder and is refused, and the host gets the resolved spelling,
+    // not the text the test wrote. The save folder `.factoria/save/` is not a place for pictures either.
+    std::string path = arg_str(ctx, argc, argv, 0);
+    if (auto refused = I->untrusted_refusal("game.screenshot()", true)) {
+        std::string why = "Only a path under .factoria/ is allowed (not .factoria/save/).";
+        auto resolved = fs::resolve_for_write(path, fs::WriteRoot::Project, false, fs::ManagedFolders::Allow);
+        bool ok = false;
+        if (resolved) {
+            const std::string spelling = fs::project_spelling(*resolved);
+            // Windows and macOS volumes ignore case by default: `.Factoria/SAVE/x` is the save folder there
+            std::string folded = spelling;
+#if defined(_WIN32) || defined(__APPLE__)
+            for (char& c : folded)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+#endif
+            ok = folded.rfind(".factoria/", 0) == 0 && folded != ".factoria/save" &&
+                 folded.rfind(".factoria/save/", 0) != 0;
+            if (ok) path = spelling;
+        } else {
+            why += " " + resolved.error().message;
+        }
+        if (!ok) return JS_NewString(ctx, (refused->first + " " + why + " " + refused->second).c_str());
+    }
+    if (!I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err))
         return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
     return JS_NewString(ctx, "");
 }
@@ -5500,10 +5618,13 @@ const Reg kRegs[] = {
     R(testQuit, 1),
     R(quitCancel, 0),
     R(inTestRun, 0),
+    R(untrustedNow, 0),
+    R(callUntrusted, 2),
     R(testCloseWindow, 0),
     R(clipboardSupported, 0),
     R(clipboardGet, 0),
     R(clipboardSet, 1),
+    R(clipboardReset, 0),
     R(testSystemLanguages, 1),
     R(testVibrations, 0),
     R(testRumbles, 0),
@@ -5665,6 +5786,9 @@ const Reg kRegs[] = {
     R(commands, 0),
     R(capabilitiesCheck, 2),
     R(testCapabilities, 1),
+    R(testWideCapabilities, 1),
+    R(projectTrusted, 0),
+    R(trustHow, 0),
     R(pluginList, 0),
     R(pluginCall, 3),
     R(platformStart, 2),

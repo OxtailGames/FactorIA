@@ -23,6 +23,8 @@ namespace fa::setup_detail {
 namespace {
 
 constexpr int kMinJdk = 17;
+// The most Google's Android SDK package list (repository2-3.xml) may have: 16 MB, four times the cap of the other listings.
+constexpr std::uint64_t kMaxSdkRepositoryBytes = 16ull << 20;
 
 struct AndroidPlan {
     MachineExportConfig config;
@@ -203,7 +205,10 @@ std::optional<Fail> fetch_sdk_repository(const SetupContext& ctx, const stdfs::p
             xml = ctx.cache->repositoryXml;
     }
     if (xml.empty()) {
-        if (auto f = fetch_text(ctx, kSdkRepositoryUrl, "the Android SDK package list", scratch, xml)) return f;
+        // Google's list is about 0.4 MB today: a cap of 16 MB leaves room to grow, and a reply over it is not a list.
+        if (auto f = fetch_text(ctx, kSdkRepositoryUrl, "the Android SDK package list", scratch, xml, nullptr, {},
+                                kMaxSdkRepositoryBytes))
+            return f;
         if (ctx.cache) {
             std::lock_guard<std::mutex> lock(ctx.cache->mutex);
             ctx.cache->repositoryXml = xml;
@@ -340,8 +345,8 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
     } else {
         StepTimer timer;
         const stdfs::path ownJdk = stdfs::path(home) / "android" / "jdk";
-        const std::string url = "https://api.adoptium.net/v3/assets/latest/" + std::to_string(kSetupJdkMajor) +
-                                "/hotspot?os=" + adoptium_os(os) + "&architecture=" + ctx.host_architecture() +
+        const SetupPin* jdkPin = find_setup_pin("jdk");
+        const std::string url = jdkPin->url + "?os=" + adoptium_os(os) + "&architecture=" + ctx.host_architecture() +
                                 "&image_type=jdk&vendor=eclipse";
         ctx.say("Looking up the newest Eclipse Temurin JDK " + std::to_string(kSetupJdkMajor) + "...");
         std::string text;
@@ -358,6 +363,7 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
                 download_file(ctx, jdk->url, archive, "JDK " + jdk->version + " (Eclipse Temurin)", jdk->size, &bytes))
             return in.fail(*f);
         if (auto f = verify_checksum(archive, "sha256", jdk->sha256, "the JDK")) return in.fail(*f);
+        in.record_pin(*jdkPin, true, {}, "SHA-256 of Adoptium's listing");
         const stdfs::path unpacked = in.make_staging_subdir("jdk");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;
@@ -423,6 +429,14 @@ SetupResult android_install(const SetupContext& ctx, const SetupInstallOptions& 
         if (auto f = verify_checksum(archive, repo.cmdlineTools.checksumType, repo.cmdlineTools.checksum,
                                      "the Android command-line tools"))
             return in.fail(*f);
+        // Record what was installed: its revision (the newest one when Google no longer lists the pinned 22.0) and the
+        // kind of hash that checked it (Google's listing only gives a SHA-1).
+        SetupPin installedTools = *find_setup_pin("android-cmdline-tools");
+        installedTools.version = repo.cmdlineToolsRevision;
+        in.record_pin(installedTools, true, {},
+                      std::string(repo.cmdlineToolsPinned
+                                      ? "SHA-1 of Google's listing, pinned revision"
+                                      : "SHA-1 of Google's listing, newest revision (the pinned one is gone)"));
         const stdfs::path unpacked = in.make_staging_subdir("cmdline-tools");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         std::error_code ec;

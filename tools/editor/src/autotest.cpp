@@ -259,10 +259,17 @@ void Editor::autotest_pre_frame() {
         if (f == 2) {
             update_.current = "0.1.0";
             update_.latest = "0.2.0";
+            update_.manifestUrl = "https://github.com/OxtailGames/FactorIA/releases/download/v0.2.0/SHA256SUMS";
+            update_.signatureUrl = update_.manifestUrl + ".sig";
+            update_.releaseVersionUrl =
+                "https://github.com/OxtailGames/FactorIA/releases/download/v0.2.0/RELEASE_VERSION";
             update_.notes =
                 "# FactorIA v0.2.0\n\n## What's Changed\n* The editor updates itself\n\n# FactorIA v0.1.1\n\nFixes.\n";
             updateStage_ = UpdateStage::Offer;
         } else if (f == 6) {
+            // The normal offer (a release that can be verified), not the "cannot be verified" variant.
+            at_check(update_.verifiable() && at_visible("update:install") && !at_visible("update:releases"),
+                     "the update offer of a verifiable release has the Update button and no Releases-page variant");
             atPendingShots_.push_back(atOutDir_ + "/editor_update.png");
         } else if (f == 7) {
             atMouse_ = at_widget("update:notnow");

@@ -9,9 +9,10 @@
 //   android/              a Gradle library module (build.gradle) or .aar files; the APK carries libexample.so
 //   ios/iphoneos/libexample.a, ios/iphonesimulator/libexample.a           (static: linked into the app)
 //
-// Engine::init loads the plugins of this platform (once per process: a library is never unloaded, so rebuilding a
-// plugin needs a new process) and adds their commands to the engine's registry and their functions to scripts
-// (plugins.<name>.<function>). A plugin that cannot load is a warning, not a failure: the game runs without it and
+// Engine::init loads the plugins of this platform, only when the host says the project is trusted (EngineConfig::projectTrusted,
+// fa/tooling/project_trust.h: a plugin is code that nobody read; docs/EXTENDING.md "Native plugins"). A library is
+// loaded once per process and never unloaded, so rebuilding a plugin needs a new process. Init adds their commands to the
+// engine's registry and their functions to scripts (plugins.<name>.<function>). A plugin that cannot load is a warning, not a failure: the game runs without it and
 // scripts that use it get the reason, so a collaborator without a private SDK can still work on the game.
 #pragma once
 
@@ -67,14 +68,29 @@ struct PluginInstall {
     // What the plugins said with api->set_device_fact("steamDeck", v) (ABI version 4): -1 nobody said, else 0 or 1 (a plugin that
     // says 1 wins).
     int steamDeck = -1;
+    // At least one plugin of this platform was left out because the gate said the project is not trusted (the host can ask
+    // again once the project is trusted, and start the engine over so they load). False when no plugin was due.
+    bool heldBackForTrust = false;
+};
+
+// Who may a project's plugins run for (EngineConfig::projectTrusted and ::pluginLibraryUnchanged). A native plugin is code
+// of the project that runs with the user's rights, so nothing of it is opened or called (no dlopen, no static entry point)
+// unless `trusted` is set and answers true; a project that is not trusted gets one problem per plugin instead, which names
+// the file and how to trust the project. `libraryUnchanged`, when set, is asked with each library file right before it is
+// opened, and false refuses it (its text goes in the problem).
+struct PluginGate {
+    std::function<bool()> trusted;
+    std::function<bool(const std::string& file, std::string& why)> libraryUnchanged;
 };
 
 // What Engine::init does: loads (once per process) the plugins `project` declares for this platform and installs what
 // they registered into `commands` and `scripts` (ScriptSystem::set_plugins, before its init); the platform backends
 // they registered are returned for the engine to choose from (fa/runtime/platform_backend.h). `libraryDir` is where an
-// exported game keeps the libraries (next to the executable; "" = each plugin's folder, for development runs).
+// exported game keeps the libraries (next to the executable; "" = each plugin's folder, for development runs). `gate`
+// says whether the project may run its plugins at all (default: it may not). `projectDir` and every path here are UTF-8.
 PluginInstall install_plugins(const ProjectSettings& project, const std::string& projectDir,
-                              const std::string& libraryDir, CommandRegistry& commands, ScriptSystem& scripts);
+                              const std::string& libraryDir, CommandRegistry& commands, ScriptSystem& scripts,
+                              const PluginGate& gate = {});
 
 // The texts plugins handed back with api->submit_text since the last call, oldest first. The engine takes them once per
 // frame and gives them to the TextField that took the platform keyboard (UiSystem::submit_text).

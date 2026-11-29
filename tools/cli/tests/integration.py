@@ -580,6 +580,9 @@ def main():
     # the whole run uses a scratch user folder, so nothing here creates or touches the real ~/.factoria (a test with its own
     # FACTORIA_AI_CONFIG, like the ai ones, keeps it).
     os.environ["FACTORIA_AI_CONFIG"] = os.path.join(tmp, "user-config", "ai.json")
+    # The trust record sits in that scratch folder too: `factoria mcp` ignores FACTORIA_PROJECT_TRUST_FILE (a project's own
+    # settings can set it), so a project that `factoria new` trusted must be found there, where mcp looks.
+    os.environ.pop("FACTORIA_PROJECT_TRUST_FILE", None)
     try:
         for t in TEMPLATES:
             test_template(tmp, t)

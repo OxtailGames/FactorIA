@@ -57,7 +57,10 @@ public:
     bool available();
     // Records the line and, with a backend that can speak, says it. Returns false when it was not said because the
     // system has no speech (the first time also logs one warning); an empty text is ignored (true, not recorded).
-    bool speak(std::string_view text, std::string_view language, bool interrupt);
+    // `say` false records the line and never calls the backend (the caller is not allowed to make the system speak).
+    bool speak(std::string_view text, std::string_view language, bool interrupt, bool say = true);
+    // True when a system backend exists or can be made (a game with a window): what speak() would reach is outside the process.
+    bool has_system_backend() const { return backend_ != nullptr || factory_ != nullptr; }
     void stop();
     void update();
 

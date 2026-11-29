@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/i18n.h"
+#include "fa/core/js_capability_scan.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/platform/input.h"
@@ -30,6 +31,12 @@ std::string sanitize_tool_name(std::string s) {
     return s;
 }
 
+std::string capability_list_text(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) out += (out.empty() ? "" : ", ") + n;
+    return out;
+}
+
 std::string js_to_string(JSContext* ctx, JSValueConst v) {
     const char* s = JS_ToCString(ctx, v);
     std::string out = s ? s : "";
@@ -39,6 +46,80 @@ std::string js_to_string(JSContext* ctx, JSValueConst v) {
 
 }  // namespace
 
+namespace {
+// Words a capability_denied refusal inside a tool of an untrusted project.
+class UntrustedToolHint final : public CapabilityHintProvider {
+public:
+    std::string hint(const CapabilityDenial& d) const override {
+        return "This project is not trusted, so its tools run with {read, state} only and `" + d.command.name +
+               "` needs " + d.missing.to_string() + ". " + trust_how_text();
+    }
+};
+}  // namespace
+
+std::shared_ptr<const CapabilityHintProvider> untrusted_tool_hint() {
+    static const std::shared_ptr<const CapabilityHintProvider> hint = std::make_shared<UntrustedToolHint>();
+    return hint;
+}
+
+// How a person trusts the project (the tests and tools that were skipped say it).
+const char* trust_how_text() {
+    return "Read what the project's tools and tests do, then trust it: `factoria trust <project folder>` (a person at "
+           "a "
+           "terminal; `--folder` for your own project), or open it in the editor and choose \"Trust this version\". "
+           "Tests and tools that ask for {read, state} only run without it. Do not trust the project yourself: ask the "
+           "user to read "
+           "it and trust it.";
+}
+
+std::optional<std::pair<std::string, std::string>> Impl::untrusted_refusal(const std::string& what, bool real) {
+    if (!untrusted_code_running(real)) return std::nullopt;
+    return std::make_pair(
+        what + " was not run: this project is not trusted, so the code of its tools and tests gets {read, state} "
+               "only and may not use the network, the platform's services or the clipboard.",
+        std::string("This project is not trusted. ") + trust_how_text());
+}
+
+SkippedTool* Impl::stub_for(const std::string& commandName) {
+    for (SkippedTool& t : skippedTools)
+        if (!t.command.empty() && t.command == commandName) return &t;
+    return nullptr;
+}
+
+void Impl::add_skipped_tool(SkippedTool t, const std::string& cname) {
+    // The name is taken: a tool that runs wins over a stub, whatever the order of the files; between two stubs the first file wins.
+    // The loser is listed as skipped (without a command) and gets a load error that names both files.
+    std::string taker;
+    if (auto it = tools.find(cname); it != tools.end())
+        taker = it->second.file + " (a tool that is loaded)";
+    else if (SkippedTool* other = stub_for(cname))
+        taker = other->file + " (also skipped, and loaded first)";
+    else if (host->commands().has(cname))
+        taker = "the built-in command " + cname;
+    if (!taker.empty()) {
+        ScriptError e;
+        e.file = t.file;
+        e.message =
+            "tool name '" + cname.substr(std::string("project.").size()) + "' of " + t.file + " (skipped: " +
+            (t.evaluated ? "its declaration is wider than {read, state}" : "it asks for more than {read, state}") +
+            ", and this project is not trusted) is also the name of " + taker + "; " +
+            (tools.count(cname) ? "the tool that runs keeps the name" : "the first keeps the name") +
+            ". Rename one of them";
+        record_error(std::move(e), t.file);
+    } else {
+        t.command = cname;
+        CommandInfo info;
+        info.name = cname;
+        info.summary = "SKIPPED (project not trusted): tool " + t.file + " asks for more than {read, state}.";
+        info.description = t.reason + " " + trust_how_text();
+        info.category = "project";
+        host->commands().add(std::move(info), [reason = t.reason](const Json&) -> Json {
+            throw CommandError("project_not_trusted", reason, trust_how_text());
+        });
+    }
+    skippedTools.push_back(std::move(t));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------------------------------------------------
@@ -46,21 +127,69 @@ void Impl::unregister_tools() {
     if (!host) return;
     for (auto& [name, t] : tools) host->commands().remove(name);
     tools.clear();
+    for (const SkippedTool& t : skippedTools)
+        if (!t.command.empty()) host->commands().remove(t.command);
+    skippedTools.clear();
 }
 
-void Impl::reload_tools() {
+void Impl::reload_tools(bool askAgain) {
     if (!host || !ctx) return;
     std::set<std::string> before;
     for (auto& [name, t] : tools) before.insert(name);
     unregister_tools();
+    // The answer is asked again for every (re)load: a project can be trusted while the editor runs. Not inside a test run, which
+    // loads the tools again for every test file (reset_modules) and asked once when it started: hashing the project each time
+    // would be the cost of the run. refresh_modules has just asked and says so (askAgain false): the host is asked once.
+    if (!inTestRun && askAgain) trustCache.reset();
+    // The host is asked only when something below needs the answer (a tool file to scan or to scope): a project with no tools
+    // never asks (the editor's answer also decides what is held back from plugins). What was asked is what refresh_modules compares.
+    toolsLoadedTrusted.reset();
 
     std::vector<std::string> files = fs::list("tools", true, ".js");
     for (const std::string& file : files) {
-        // Fresh evaluation every time.
+        // A project nobody trusted runs no tool that asks for more than {read, state}: the file is not evaluated at all (its
+        // top level would run with the user's rights), it is read as text and scanned. The same rule as the trust dialog's
+        // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it. The text that was scanned is
+        // the text that is evaluated (pinnedSources, used by the module loader), so a file that changes in between cannot be scanned
+        // as one thing and run as another; its hash is the one of that text too.
+        std::optional<std::string> scanned;
+        if (auto source = fs::read_text(file)) {
+            scanned = *source;
+            const DeclaredCapabilities declared = scan_declared_capabilities(*source, true);
+            if (declared.wide && !project_trusted()) {
+                SkippedTool t;
+                t.file = file;
+                t.capabilities = declared.names;
+                std::string name = scan_tool_name(*source);
+                if (name.empty()) {  // the name is not readable without running the file: its file name stands for it
+                    std::string stem =
+                        file.substr(file.find_last_of('/') == std::string::npos ? 0 : file.find_last_of('/') + 1);
+                    if (stem.size() > 3 && stem.compare(stem.size() - 3, 3, ".js") == 0) stem.resize(stem.size() - 3);
+                    name = sanitize_tool_name(stem);
+                }
+                const std::string asks = declared.source == "unknown"
+                                             ? "capabilities that cannot be read without running it"
+                                             : "the capabilities [" + capability_list_text(declared.names) + "]";
+                t.reason = "tool " + file + " was skipped: it asks for " + asks +
+                           " (more than {read, state}) and this project is not trusted, so none of its code ran.";
+                add_skipped_tool(std::move(t), "project." + name);
+                continue;
+            }
+        }
+        // Fresh evaluation every time. In a project nobody trusted the tool's top level (and the modules it imports) runs inside
+        // a CommandCapabilityScope of {read, state}: what the static scan above did not see cannot use more than that while the
+        // file is evaluated, whatever the caller of script.reload or the editor's own set is.
         namespaces.erase(module_name_for(file));
         versions[file] += 1;
         ScriptError detail;
+        const bool trusted = project_trusted();
+        std::optional<CommandCapabilityScope> narrowTopLevel;
+        if (!trusted) narrowTopLevel.emplace(capability_sets::test_script(), untrusted_tool_hint());
+        UntrustedCodeScope untrustedTop(untrustedRunning, !trusted);
+        if (scanned) pinnedSources[file] = *scanned;
         auto ns = import_module(file, &detail);
+        pinnedSources.erase(file);
+        narrowTopLevel.reset();
         if (!ns) {
             if (detail.message.empty()) {
                 detail.file = file;
@@ -99,7 +228,9 @@ void Impl::reload_tools() {
             continue;
         }
         std::string cname = "project." + name;
-        if (host->commands().has(cname)) {
+        // A stub of another file (wide, not trusted) may hold the name: it is evicted below, only once this tool is certain to be
+        // registered (a tool dropped by a check that follows leaves the stub where it was).
+        if (host->commands().has(cname) && !stub_for(cname)) {
             ScriptError e;
             e.file = file;
             e.message = "tool name '" + name + "' collides with built-in command " + cname + "; rename the tool";
@@ -162,8 +293,25 @@ void Impl::reload_tools() {
         entry.commandName = cname;
         entry.file = file;
         entry.fn = std::move(def);
-        if (auto text = fs::read_text(file)) entry.hash = sha256_hex(*text).substr(0, 16);
+        if (scanned)
+            entry.hash = sha256_hex(*scanned).substr(0, 16);  // the text that ran
+        else if (auto text = fs::read_text(file))
+            entry.hash = sha256_hex(*text).substr(0, 16);
         entry.loadedAt = iso_utc_ms(unix_time_ms_now());
+        // A stub of another file (wide, not trusted) holds the name: this tool runs, so it wins. The stub gives the name up and its
+        // file gets the load error, naming both (the same result whichever file comes first).
+        if (SkippedTool* stub = stub_for(cname)) {
+            ScriptError e;
+            e.file = stub->file;
+            e.message = "tool name '" + name + "' of " + stub->file + " (skipped: " +
+                        (stub->evaluated ? "its declaration is wider than {read, state}"
+                                         : "it asks for more than {read, state}") +
+                        ", and this project is not trusted) is also the name of " + file +
+                        ", a tool that is loaded; the tool that runs keeps the name. Rename one of them";
+            record_error(std::move(e), stub->file);
+            host->commands().remove(cname);
+            stub->command.clear();
+        }
         tools[cname] = std::move(entry);
         host->commands().add(std::move(info), [this, cname](const Json& args) -> Json {
             auto it = tools.find(cname);
@@ -176,6 +324,14 @@ void Impl::reload_tools() {
             // job in that mode, so a game promise continuation or event listener that is pending then also runs with the caller's
             // set (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "What fa.call can do from a game"); a job pumped after the call returns runs in the mode of whoever
             // pumps it. Game code the tool triggers directly (game.step, a behaviour callback) is back to Game.
+            //
+            // A project nobody trusted: the tool's own code, and every module it imports, runs inside a scope of {read, state}
+            // (it only narrows: the caller's set intersected with it). Whatever the tool declared and the scan saw, it cannot
+            // write a file, run a program or use the network through fa.call; the first "project_not_trusted" refusal says so.
+            std::optional<CommandCapabilityScope> untrustedScope;
+            const bool untrusted = !project_trusted();
+            if (untrusted) untrustedScope.emplace(capability_sets::test_script(), untrusted_tool_hint());
+            UntrustedCodeScope untrustedCode(untrustedRunning, untrusted);
             CapModeScope callerSet(*this, CapMode::Caller);
             const std::string toolFile = it->second.file;
             // Which version of the tool file ran, so a stale tool is visible: added to an object result.
@@ -247,7 +403,28 @@ void Impl::reload_tools() {
             run_jobs();
             return stamp(to_json(result.get()));
         });
+        // What was evaluated decides, not the static scan (a first filter that can be fooled: a decoy declaration, a re-export, a
+        // computed key, a regex literal that hides the text): a tool of an untrusted project whose registered capabilities (the
+        // registry fills in a tool that declares none from readOnly) are wider than {read, state} is not kept. Its top level ran
+        // with {read, state} at most (above), and it is unregistered here.
+        if (!trusted) {
+            const CommandInfo* registered = host->commands().info(cname);
+            if (registered && !capability_sets::test_script().has_all(registered->capabilities)) {
+                SkippedTool t;
+                t.file = file;
+                t.evaluated = true;
+                t.capabilities = registered->capabilities.names();
+                t.reason = "tool " + file + " was skipped: its declaration, as evaluated, asks for the capabilities [" +
+                           capability_list_text(t.capabilities) +
+                           "] (more than {read, state}) and this project is not trusted. Its top-level code ran with "
+                           "{read, state} at most and the tool is not registered.";
+                host->commands().remove(cname);
+                tools.erase(cname);
+                add_skipped_tool(std::move(t), cname);
+            }
+        }
     }
+    toolsLoadedTrusted = trustCache;  // empty when nothing asked: refresh_modules then has nothing to compare
     std::set<std::string> after;
     for (auto& [name, t] : tools) after.insert(name);
     if (toolsChanged && before != after)
@@ -265,6 +442,11 @@ Result<Json> Impl::eval(std::string_view code) {
     JsVal codeV(ctx, JS_NewStringLen(ctx, code.data(), code.size()));
     CapModeScope callerSet(*this,
                            CapMode::Caller);  // the code typed into script.eval acts for whoever called it, like a tool
+    // In a project nobody trusted, what script.eval runs (the code, and the pending jobs it pumps: a project promise continuation
+    // or listener) gets {read, state} at most through fa.call, like a tool of that project.
+    std::optional<CommandCapabilityScope> untrustedScope;
+    const bool untrusted = !project_trusted();
+    if (untrusted) untrustedScope.emplace(capability_sets::test_script(), untrusted_tool_hint());
     auto debugEntry = debug_entry(*this);
     const size_t depth = push_guard("eval", 5.0);
     timedOut = false;
@@ -531,6 +713,7 @@ void Impl::reset_for_test_file() {
 TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_view nameFilter) {
     TestReport rep;
     inTestRun = true;
+    trustCache.reset();  // asked again for every run, and only when a test asks for more than {read, state}
     // console.log/warn/error (category "script", info and above) is captured into the report, per test. The global
     // level is lowered to info while tests run so --log-level warn does not hide console.log; stderr keeps showing
     // only what the caller's level allowed, minus script lines (they are in the report instead).
@@ -668,6 +851,17 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
             c.milliseconds = j.value("ms", 0.0);
             c.loggedError = j.value("loggedError", false);
             if (j.value("skipped", false)) continue;
+            if (j.value("trustSkipped",
+                        false)) {  // asked for more than {read, state} in a project nobody trusted: did not run
+                c.skipped = true;
+                ++rep.skipped;
+                rep.cases.push_back(std::move(c));
+                ranges.push_back({0, 0});
+                continue;
+            }
+            if (j.contains("granted") && j["granted"].is_array())
+                for (const Json& g : j["granted"])
+                    if (g.is_string()) c.grantedCapabilities.push_back(g.get<std::string>());
             c.passed ? ++rep.passed : ++rep.failed;
             rep.cases.push_back(std::move(c));
             ranges.push_back(
@@ -693,6 +887,7 @@ TestReport Impl::run_tests(const std::vector<std::string>& files, std::string_vi
     testCaps = capability_sets::test_script();
     set_scales_quietly(savedUiScale, savedTextScale);
     inTestRun = false;
+    trustCache.reset();  // the next load or tool call that needs the answer asks the host again
     testErrors.reset();
     loggedKeys = std::move(savedLoggedKeys);
     storageMode = savedMode;

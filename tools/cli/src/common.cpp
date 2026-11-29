@@ -20,6 +20,7 @@
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "fa/tooling/agent_cost.h"
 
@@ -101,6 +102,19 @@ std::string resolve_input_path(const std::string& path, const std::string& proje
     throw UsageError(msg, hint);
 }
 
+// find_project_root takes and returns UTF-8; the command line keeps paths in the narrow encoding std::filesystem uses
+// (the ANSI code page on Windows), so convert both ways (a folder with letters outside ASCII is found again on Windows).
+std::string find_project_root_narrow(const std::string& startDir) {
+    const std::string root = find_project_root(fs::path_to_utf8(fs::path_from_utf8(startDir)));
+    return root.empty() ? root : fs::path_from_utf8(root).string();
+}
+
+std::string current_project_root_narrow() {
+    std::error_code ec;
+    const std::string root = find_project_root(fs::path_to_utf8(fsys::current_path(ec)));
+    return root.empty() ? root : fs::path_from_utf8(root).string();
+}
+
 std::string find_project_dir_or_empty(const Context& ctx, std::size_t posIndex) {
     std::string given = ctx.args.pos(posIndex);
     if (given.empty()) given = ctx.args.str("project");
@@ -109,8 +123,7 @@ std::string find_project_dir_or_empty(const Context& ctx, std::size_t posIndex) 
         while (abs.size() > 1 && (abs.back() == '/' || abs.back() == '\\')) abs.pop_back();
         return abs;
     }
-    std::error_code ec;
-    return find_project_root(fsys::current_path(ec).string());
+    return current_project_root_narrow();
 }
 
 std::string resolve_project_dir(const Context& ctx, std::size_t posIndex, bool required) {
@@ -149,6 +162,7 @@ EngineConfig project_engine_config(const std::string& projectDir, const std::str
     cfg.scene = scene;
     cfg.seed = seed;
     cfg.date = date;
+    apply_project_trust(cfg, projectDir);  // `factoria run` and `dap`: native plugins open only for a trusted project
     return cfg;
 }
 
@@ -216,6 +230,12 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
     cfg.platformBackend =
         "fake";  // call, session, test and the MCP server never talk to a real store (docs/PLATFORM.md)
     cfg.scriptDebugger = opt.scriptDebugger;
+    if (s->scratch())
+        cfg.projectTrusted = [] {
+            return true;
+        };  // the scratch project is made here, empty: nothing of anybody's to run
+    else
+        apply_project_trust(cfg, s->projectDir_);  // call, session, test, mcp: plugins open only for a trusted project
 
     std::string firstError;
     if (opt.gfx != Gfx::None) {
@@ -225,7 +245,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
         if (e->init(cfg, nullptr, &err)) {
             s->engine_ = std::move(e);
             s->graphics_ = true;
-            register_project_commands(*s->engine_, s->projectDir_);
+            register_project_commands(*s->engine_, s->projectDir_, s->scratch());
             return s;
         }
         firstError = err;
@@ -246,7 +266,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
     if (!firstError.empty())
         FA_WARN("cli", "No GPU available ({}); running without graphics (screenshots are disabled).", firstError);
     s->engine_ = std::move(e);
-    register_project_commands(*s->engine_, s->projectDir_);
+    register_project_commands(*s->engine_, s->projectDir_, s->scratch());
     return s;
 }
 
@@ -323,6 +343,8 @@ void register_cli_commands(CommandRegistry& registry, const std::string& project
             auto r = create_project(absolute_path(a.at("dir").get<std::string>()),
                                     a.value("template", std::string("2d-empty")), o);
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
+            // A project the user made is their own; an AI's or an MCP client's is not (fa/tooling/project_trust.h).
+            trust_project_created_by_command(fs::path_from_utf8(r->dir));
             return r->to_json();
         });
         // The same capabilities as the project.create of register_project_commands: it writes the folder it creates; the network one

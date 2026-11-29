@@ -247,11 +247,15 @@ SetupResult webplayer_install(const SetupContext& ctx, const SetupInstallOptions
     if (emsdk.empty()) {
         StepTimer timer;
         const stdfs::path target = root / ".cache" / "emsdk";
-        const std::string url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz";
+        const SetupPin* pin = find_setup_pin("emsdk");
         const stdfs::path archive = in.staging() / "emsdk.tar.gz";
         std::uint64_t bytes = 0;
-        if (auto f = download_file(ctx, url, archive, "the Emscripten SDK installer (emsdk)", 0, &bytes))
+        if (auto f = download_file(ctx, pin->url, archive, "the Emscripten SDK installer (emsdk " + pin->version + ")",
+                                   std::uint64_t(pin->sizeMb) << 20, &bytes))
             return in.fail(*f);
+        if (auto f = verify_checksum(archive, "sha256", pin_sha256(ctx, *pin), "the Emscripten SDK installer (emsdk)"))
+            return in.fail(*f);
+        in.record_pin(*pin, true);
         const stdfs::path unpacked = in.make_staging_subdir("emsdk");
         if (auto f = extract_archive(ctx, archive, unpacked)) return in.fail(*f);
         const stdfs::path top = single_child_dir(unpacked);
@@ -278,7 +282,8 @@ SetupResult webplayer_install(const SetupContext& ctx, const SetupInstallOptions
         s.id = "emsdk";
         s.title = "Emscripten SDK " + std::string(kSetupEmscriptenVersion);
         s.outcome = "installed";
-        s.detail = "fetched into the checkout's .cache/ (the pinned version, the one CI uses)";
+        s.detail = "fetched into the checkout's .cache/ (the pinned version, the one CI uses; emsdk's own checks cover "
+                   "what `emsdk install` then downloads)";
         s.path = target.string();
         s.downloadedBytes = bytes;
         s.seconds = timer.seconds();

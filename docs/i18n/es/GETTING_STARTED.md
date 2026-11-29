@@ -6,7 +6,8 @@
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés.
 
 > **Esta traducción va por detrás del texto inglés** ([GETTING_STARTED.md](../../GETTING_STARTED.md)): no recoge
-> los cambios posteriores a su última revisión. Lo que falta aquí: los roles `artist` y `audio` y `factoria ai review` (los
+> los cambios posteriores a su última revisión. Lo que falta aquí: cómo comprobar a mano una descarga (`SHA256SUMS`, su firma Ed25519 con la clave de
+> publicación y `gh attestation verify`: sección "Check your download"), los roles `artist` y `audio` y `factoria ai review` (los
 > críticos de arte y los revisores de juego), `factoria setup launcher` (la app que abre el editor), el aviso de
 > **Restart** del editor y el reinicio de `factoria mcp` cuando el motor se actualiza en disco, que las
 > descargas de Windows aún no están firmadas (el flujo de publicación no tiene certificado de Windows; lo de macOS ya está
@@ -100,6 +101,19 @@ cada versión posterior a la tuya, y el editor espera a que respondas:
   editor con el proyecto que tenías abierto (si la escena tiene cambios sin guardar, primero pregunta). Los archivos
   reemplazados quedan como `<nombre>.old` hasta el siguiente arranque, que los borra.
 - **Not now** mantiene tu versión. El editor vuelve a preguntar la próxima vez que se abra.
+
+**Qué comprueba Update antes de tocar un archivo.** Todas las direcciones (el paquete, `SHA256SUMS`, `SHA256SUMS.sig` y `RELEASE_VERSION`) deben
+ser `https` en una carpeta de releases de `github.com/OxtailGames/FactorIA` (tras las redirecciones, `github.com`,
+`objects.githubusercontent.com` o `release-assets.githubusercontent.com`); `SHA256SUMS` debe llevar la firma válida
+de una clave de publicación de FactorIA; `RELEASE_VERSION` (su hash va en esa lista) debe nombrar la versión que se instala y ser
+más nueva que la que corre; el paquete debe tener el tamaño que lista GitHub y el SHA-256 que da la lista firmada
+para su nombre; y en macOS cada programa del paquete (ejecutables, bibliotecas dinámicas y bundles; las bibliotecas estáticas
+del player de iOS no van firmadas y se omiten) debe pasar `codesign --verify --strict` con el mismo Team ID que el
+factoria en marcha. Si algo falla, la actualización se detiene, borra lo descargado y no cambia nada; la ventana dice qué
+comprobación, qué archivo, qué se esperaba y qué llegó, con un enlace a la página de Releases. Una versión sin la lista firmada
+no se instala nunca: las anteriores a 0.40.0 no la tienen, y una más nueva sin ella está incompleta o la alteraron. Las firmas Authenticode de Windows aún no se
+comprueban. El menú Help > **Check for Updates When the Editor Opens** (activado por defecto) apaga la búsqueda al abrir;
+**Check for Updates...** busca cuando lo pides.
 
 Sin conexión, o si GitHub no responde, el editor se abre como siempre y la consola dice por qué. La carpeta FactorIA
 tiene que ser una en la que puedas escribir (no `C:\Program Files`). Para volver a una versión anterior, descárgala de

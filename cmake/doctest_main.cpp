@@ -2,11 +2,16 @@
 #include <doctest.h>
 
 #include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
+#include <random>
 #include <set>
 #include <string>
+#include <vector>
 
 // The test executables of fa_authoring and of every module above it (tooling, mcp, dap, ai, editor, cli) see the header of
 // fa_authoring through their link dependencies and get its commands in every Engine; the runtime's own tests do not link it,
@@ -92,15 +97,67 @@ void add_file_filters(doctest::Context& context, int argc, char** argv) {
     if (hasOnly && !anyOnly) context.addFilter("source-file", "fa:no source file has these names");
 }
 
+void set_env(const char* name, const std::filesystem::path& value) {
+#ifdef _WIN32
+    const std::wstring wname(name, name + std::strlen(name));
+    _wputenv_s(wname.c_str(), value.wstring().c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+// The project trust record (tools/common/include/fa/tooling/project_trust.h) of this test process: a folder of its own under
+// FA_CACHE_DIR (add_test sets it to <build>/test-cache) or the temp folder, removed at the end, so a test never writes the
+// user's real record, two test processes never share one, and none grows from run to run. A test process started by
+// another one (FA_TEST_TRUST_OWNER is set) shares its parent's, so what the parent trusted counts in the child. A process that
+// crashed or was killed leaves its folder behind: each new one removes the folders "p*" not written for a day (no test
+// runs that long, so none of them is in use).
+struct TrustFile {
+    std::filesystem::path folder;
+    TrustFile() {
+        if (const char* owner = std::getenv("FA_TEST_TRUST_OWNER"); owner && *owner) return;
+        std::error_code ec;
+        const char* cache = std::getenv("FA_CACHE_DIR");
+        std::filesystem::path base = cache && *cache ? std::filesystem::path(cache) : std::filesystem::temp_directory_path(ec);
+        base = std::filesystem::absolute(base, ec);
+        remove_orphans(base / "trust");
+        std::random_device rd;
+        folder = base / "trust" / ("p" + std::to_string(rd()) + std::to_string(rd()));
+        std::filesystem::create_directories(folder, ec);
+        set_env("FACTORIA_PROJECT_TRUST_FILE", folder / "project-trust.json");
+        set_env("FA_TEST_TRUST_OWNER", "1");
+    }
+    static void remove_orphans(const std::filesystem::path& trustDir) {
+        std::error_code ec;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        std::vector<std::filesystem::path> old;
+        for (std::filesystem::directory_iterator it(trustDir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::filesystem::path& p = it->path();
+            const auto name = p.filename().native();  // never converted: another name in the folder cannot throw
+            std::error_code entryEc;
+            if (name.size() < 2 || name[0] != 'p' || it->is_symlink(entryEc) || !it->is_directory(entryEc)) continue;
+            const auto when = std::filesystem::last_write_time(p, entryEc);
+            if (!entryEc && now - when > std::chrono::hours(24)) old.push_back(p);
+        }
+        for (const auto& p : old) std::filesystem::remove_all(p, ec);
+    }
+    void remove() {
+        std::error_code ec;
+        if (!folder.empty()) std::filesystem::remove_all(folder, ec);
+    }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
 #ifdef FA_TEST_HAS_AUTHORING
     fa::authoring::install();
 #endif
+    TrustFile trustFile;
     doctest::Context context(argc, argv);
     add_file_filters(context, argc, argv);
     int result = context.run();
+    trustFile.remove();
 #if defined(_MSC_VER) && !defined(_DLL)
     // Static MSVC runtime: returning from main tears the CRT down (heap locks, locale) while other threads still run,
     // and a thread that starts in that window (XInput starts some) runs doctest's thread_local std::ostringstream

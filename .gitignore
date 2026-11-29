@@ -40,3 +40,7 @@ ai.local.json
 
 # The maintainers' private files, cloned here by hand; never committed in this repository.
 /private/
+
+# Python bytecode
+__pycache__/
+*.pyc

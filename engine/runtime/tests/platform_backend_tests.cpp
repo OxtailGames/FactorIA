@@ -161,6 +161,7 @@ struct StoreGame {
         c.headless = true;
         c.graphics = false;
         c.hotReload = false;
+        c.projectTrusted = [] { return true; };  // the test's own static plugins
         return c;
     }
 };

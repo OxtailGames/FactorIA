@@ -256,6 +256,25 @@ TEST_CASE("every registered command declares its capabilities (M92)") {
             << undeclared);
 }
 
+TEST_CASE("every command of project_content_commands() exists in the real registry (a misspelt name marks nothing)") {
+    Sandbox box;
+    cli::SessionOptions so;
+    so.gfx = cli::Gfx::None;
+    auto session = cli::Session::open(box.dir, so);
+    cli::register_cli_commands(session->registry(), box.dir, &session->engine());
+    CommandRegistry bootstrap;  // what `factoria mcp` serves before it has a project
+    cli::register_cli_commands(bootstrap, "", nullptr);
+
+    std::set<std::string> known;
+    for (const CommandInfo* c : all_commands(session->registry(), bootstrap)) known.insert(c->name);
+    std::string unknown;
+    for (const std::string& name : project_content_commands())
+        if (!known.count(name)) unknown += (unknown.empty() ? "" : ", ") + name;
+    CHECK_MESSAGE(unknown.empty(),
+                  "names in project_content_commands() (engine/core/src/command.cpp) that no command has: " << unknown);
+    CHECK(project_content_commands().size() > 20);
+}
+
 namespace {
 
 bool contains(const std::string& haystack, const std::string& needle) {

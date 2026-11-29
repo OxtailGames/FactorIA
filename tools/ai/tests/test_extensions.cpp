@@ -275,7 +275,7 @@ TEST_CASE("trust: kept per project path and file hash, dropped when the file cha
     CHECK_FALSE(project_extensions_trusted(trust, proj.str(), "h1"));
 
     REQUIRE(trust_project_extensions(trust, proj.str(), "h1"));
-    REQUIRE(forget_project_trust(trust, proj.str()));
+    REQUIRE(forget_project_extensions_trust(trust, proj.str()));
     CHECK_FALSE(project_extensions_trusted(trust, proj.str(), "h1"));
     CHECK_FALSE(trust_project_extensions(trust, proj.str(), ""));  // no file, nothing to trust
     write_file(trust, "garbage");
@@ -498,6 +498,8 @@ TEST_CASE("the trust gate: a project's plugin or hooks run only after the user t
     CHECK(fsys::path(after.pluginDirs[0]) == proj.path / "tools" / "p");
     CHECK(after.hooks.is_object());
     CHECK(after.skillDirs.size() == 1);
+    CHECK(after.projectSkillDirs ==
+          after.skillDirs);  // an entry of the project's file: the run's native skills leave it out when untrusted
 
     // the file changes (an AI edited it): the trust is gone and the plan says so again
     write_file(proj.path / ".factoria" / "extensions.json",

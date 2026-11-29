@@ -78,15 +78,86 @@ built into `factoria`, and on Windows the C++ runtime is too, so a fresh PC need
    package the same way. No engine source is involved; see [EXPORTING.md](exporting/EXPORTING_MOBILE.md#mobile-exports-prebuilt-or-source)
    and [MOBILE.md](MOBILE.md). Build from source if you want to change the engine itself.
 
+#### Check your download
+
+Every release lists the SHA-256 of each of its files in `SHA256SUMS` and carries a signature of that list,
+`SHA256SUMS.sig`, made with the FactorIA release key. Download both next to your package (the same
+[Releases page](https://github.com/OxtailGames/FactorIA/releases); `releases/latest/download/SHA256SUMS` and
+`releases/latest/download/SHA256SUMS.sig` are the newest). A release from 0.40.0 on also carries `RELEASE_VERSION`, a few bytes holding its tag, and the signed list
+includes its hash: the tag is signed too. From 0.40.0 on, the editor's update and `factoria setup players`
+check every download against the signed list themselves, and install nothing that does not match (see [Updates](#updates)); this is
+how to do it by hand.
+
+1. The package against the list (run it in the folder with the downloads; `--ignore-missing` skips the files you did not
+   download):
+   - macOS or Linux: `shasum -a 256 -c SHA256SUMS --ignore-missing` (or `sha256sum -c SHA256SUMS --ignore-missing`)
+   - Windows (PowerShell): `(Get-FileHash FactorIA-windows-x64.zip -Algorithm SHA256).Hash.ToLower()` and compare it with
+     the line of `FactorIA-windows-x64.zip` in `SHA256SUMS`.
+2. The list against the key. The release key (Ed25519, name `release-1`, key id `f2c47a90b888d83f`) is:
+
+   ```
+   d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e
+   ```
+
+   - With `factoria` already installed (an older release you trust):
+     `factoria call crypto.verify_file '{"file":"SHA256SUMS","publicKey":"d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e"}'`
+     prints `"ok": true` and the key id. An error means the list or the signature is not the one the key made: do not
+     install from that download. (PowerShell 5.1 drops the quotes inside `'{...}'`: put the JSON in a file and pass
+     `@args.json`.)
+   - For a first download, with OpenSSL 3 or newer (macOS's own `/usr/bin/openssl` is LibreSSL 3.3 and cannot read Ed25519
+     keys: `brew install openssl`, then run `$(brew --prefix openssl)/bin/openssl`). Save this as `release.pem`:
+
+     ```
+     -----BEGIN PUBLIC KEY-----
+     MCowBQYDK2VwAyEA1EO1/XwomeUVJvzE2LxDdBhtFReoL+7NBKH+cz0P4G4=
+     -----END PUBLIC KEY-----
+     ```
+
+     (an Ed25519 public key in this format is the 12 bytes `302a300506032b6570032100` followed by the 32 bytes of the key
+     above, in base64). The signature file is 78 bytes, a 14-byte header (`FASG`, version, algorithm, key id) and the 64-byte
+     signature, which OpenSSL takes alone:
+
+     ```
+     tail -c 64 SHA256SUMS.sig > sig.bin
+     openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in SHA256SUMS -sigfile sig.bin
+     ```
+
+     It prints `Signature Verified Successfully` for a good list and `Signature Verification Failure` otherwise.
+3. Where the package came from: `gh attestation verify FactorIA-linux-x64.tar.gz --repo OxtailGames/FactorIA` (GitHub's CLI)
+   checks the signed statement GitHub keeps of every release file, that this repository's release workflow built it.
+
+The releases before the one that added these files have no `SHA256SUMS`. A second key, `release-2` (key id
+`cd4dd5207c33b706`), is kept offline for the day the current one has to be replaced: this FactorIA already carries its public key, and a
+release signed with it is announced here.
+
 #### Updates
 
 When the editor opens, it asks GitHub whether a newer release is out. If one is, a window shows the release notes of
 every version newer than yours, and the editor waits for your answer:
 
-- **Update** downloads the package for your system, replaces the files in the FactorIA folder and reopens the editor
-  on the project you had open (if the scene has unsaved changes, it asks first). The replaced files stay as
-  `<name>.old` until the next start, which deletes them.
+- **Update** downloads the package for your system, checks it (below), replaces the files in the FactorIA folder and
+  reopens the editor on the project you had open (if the scene has unsaved changes, it asks first). The replaced files
+  stay as `<name>.old` until the next start, which deletes them.
 - **Not now** keeps your version. The editor asks again the next time it opens.
+
+**What Update checks before it touches a file.** Every address (the package, `SHA256SUMS`, `SHA256SUMS.sig` and
+`RELEASE_VERSION`) must be `https` on a release folder of `github.com/OxtailGames/FactorIA`, and, after GitHub's redirects, on
+`github.com`, `objects.githubusercontent.com` or `release-assets.githubusercontent.com`. `SHA256SUMS` must carry a
+valid signature of a FactorIA release key ([Check your download](#check-your-download)), and `RELEASE_VERSION` (its hash is in
+that list) must name the release being installed and a version newer than the running one, so an older signed release
+cannot be offered as an update. The package must have the size GitHub
+lists and the SHA-256 the signed list gives for its name. On macOS every program in the package (executables, dynamic libraries and bundles; the static
+libraries of the iOS player are not signed and are skipped) must also pass `codesign --verify --strict` with the requirement
+"Apple-issued certificate of the same Team ID as the factoria that is running". If any check fails, the
+update stops, deletes what it downloaded and changes nothing; the window says which check, which file, what was expected and
+what arrived, and links to the Releases page to download the package by hand. A release without the signed list is never installed: releases before
+0.40.0 do not have it, and a newer one without it is incomplete or was altered. The window shows its notes and says so, with an
+**Open Releases page** button. Windows packages are not checked for an Authenticode signature yet (it needs the code-signing certificate of the Windows
+work, not done); the signed list is what protects them.
+
+**Turning the check off.** Help > **Check for Updates When the Editor Opens** (on by default) stops the check at start-up;
+the choice is kept in `update.json` in the FactorIA settings folder. **Check for Updates...** in the same menu checks when
+you ask, whatever that setting says.
 
 Files you copy over the installation yourself (without the updater) are noticed too: the running editor offers a
 **Restart** notice at the bottom of its window ([EDITOR.md, Updates](editor/EDITOR_SETUP.md#updates)), and a `factoria mcp` that your AI

@@ -39,6 +39,7 @@
 #include "fa/ai/session.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/graphics_settings.h"
+#include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -991,6 +992,61 @@ public:
     void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
+    void start_update_check(
+        bool manual);  // dialogs.cpp: asks GitHub on a thread; `manual` says the answer even when there is none
+
+    // Project trust (trust_dialog.cpp, docs/EDITOR.md "Project trust"): the modal "This project wants to run code on your computer".
+    // boot() reads the status once (trust_check_after_boot); a project that is not trusted and has plugins, or tools and tests that
+    // ask for more than {read, state}, opens the modal over the editor. Trust this version / this folder records it and reopens the
+    // project (the plugins are loaded by the engine's init, which runs before this window exists: the reopen is what makes the grant
+    // count); Not now leaves the project open as it is. File > Project Trust... shows the same window for any project.
+    // The check hashes what the project would run, so it runs on a worker thread (trust_check_start): "Checking the project's
+    // code..." shows meanwhile and the modal opens when it is done. trust_check_join (boot, before the old project goes;
+    // ~Editor) waits for it and drops its result. trust_check_pending(): a check runs or waits to run; what acts on trust_
+    // (the autotest, a plugin's or a test's gate) waits until it is false.
+    enum class TrustCheck {
+        Menu,
+        Boot,
+        Quiet
+    };  // open the window / open the modal if it must ask / only refresh trust_
+    void trust_check_after_boot();
+    void trust_check_start(TrustCheck why);
+    void trust_check_poll();  // every frame (draw_trust_window): takes a finished check's status
+    void trust_check_join();
+    bool trust_check_pending() const { return trustChecking_; }
+    void draw_trust_window();  // trust_dialog.cpp
+    void trust_grant(TrustMode mode);
+    std::thread trustThread_;
+    std::mutex trustMu_;
+    std::optional<ProjectTrustStatus> trustResult_;  // under trustMu_: what the worker read
+    std::atomic<bool> trustDone_{false};             // the worker is done (joining it does not wait)
+    std::atomic<bool> trustCancel_{false};           // trust_check_join: the worker stops reading the project
+    bool trustChecking_ = false;                     // UI thread: a check runs
+    TrustCheck trustWhy_ = TrustCheck::Quiet;        // UI thread: why the running check was started
+    std::optional<TrustCheck> trustNext_;            // UI thread: asked while one ran, started when it ends
+    ProjectTrustStatus trust_;  // the status read when the project opened (or after a grant / forget)
+    bool trustShown_ = false;   // the window is open (asked by boot, or by the menu)
+    bool trustAsked_ =
+        false;                // it was opened because the project is not trusted (the title says so; Not now closes it)
+    std::string trustError_;  // a grant or forget that failed, shown in the window
+    // Native plugins and the trust check (EngineConfig::projectTrusted, docs/EDITOR.md "Project trust"): the engine starts
+    // inside boot(), before the check that hashes the project can answer (it runs on a worker thread, and a UI thread never
+    // hashes a project), and project code must not run while that is pending. So boot() gives the engine a projectTrusted
+    // that answers false (no plugin opens, no wide tool or test runs; trustToolsAskedEarly_), unless this editor already
+    // knows the project is trusted: trustVerifiedDir_ is the project a finished check or a grant of this session found
+    // trusted, and its engine asks fa::project_trusted itself (the hashes are cached by then). Whether a plugin was held back is asked of
+    // the engine afterwards (trustPluginsHeldBack_), never noted by that answer, which scripts ask too. When a check finds
+    // the project trusted and the engine held its plugins back, the project reopens once (trust_check_poll) so they load;
+    // with unsaved work it says so instead. A project with tools only does not reopen: its script system is told. A reopen never repeats: the second engine starts verified.
+    std::string trustVerifiedDir_;
+    std::atomic<bool> trustPluginsHeldBack_{
+        false};  // the engine left a plugin out for trust (Engine::plugins_held_back_for_trust)
+    std::string
+        trustReopenedDir_;  // the folder the last automatic reopen for plugins was of: not reopened again at once
+    bool trustToolsAskedEarly_ =
+        false;                     // the engine started before the project was known trusted: its tools may be stubs
+    int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)
+    bool trustAutoReopen_ = true;  // the autotest turns it off outside its trust section
 
     // Export window (export_panel.cpp): one button per platform. Each row is checked with fa::plan_export and a button
     // runs fa::export_project on a worker thread (export_job.h); the window shows the report it returns.
@@ -1343,7 +1399,12 @@ public:
     std::string updateError_;  // written before Failed
     std::atomic<float> updateProgress_{0};
     std::thread updateThread_;
-    std::thread launcherThread_;     // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
+    std::atomic<bool> updateChecking_{false};  // updateThread_ is asking GitHub
+    std::atomic<int> updateNoteLevel_{-1};     // the answer of a manual check for the UI thread's toast (-1 = none yet)
+    std::string updateNote_;                   // written before updateNoteLevel_
+    bool updateCheckAtStart_ =
+        true;                     // the setting (fa/editor/update.h, update_check_enabled); the autotest never reads it
+    std::thread launcherThread_;  // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
     bool restartAfterQuit_ = false;  // on_cleanup starts the updated editor
 
     // The program replaced on disk (tooling/self_update.h, docs/EDITOR.md "Updates"): files copied over the installation without
@@ -2010,6 +2071,7 @@ public:
     void at_section_R4(AtScript& at);
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
+    void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);

@@ -67,11 +67,16 @@ using ScriptHooksCheckHook = std::function<std::vector<std::string>(const std::s
 // first in the message; ScriptSystem::check_load. Only called for scripts that passed the syntax check.
 using ScriptLoadCheckHook = std::function<Result<void>(const std::string& scriptPath)>;
 
+// The tools a project that nobody trusted did not load (ScriptSystem::skipped_tools): one informational note each, saying the tool
+// was not checked until the project is trusted.
+using SkippedToolNotesHook = std::function<std::vector<ValidationIssue>()>;
+
 struct ValidateOptions {
-    ScriptPropsCheckHook propsCheck;  // empty: Script.props are not checked
-    ScriptHooksCheckHook hooksCheck;  // empty: behaviour method names are not checked
-    ScriptCheckHook scriptCheck;      // empty: scripts are counted, not compiled
-    ScriptLoadCheckHook loadCheck;    // empty: a module whose top level throws is not found
+    SkippedToolNotesHook skippedToolNotes;  // empty: none
+    ScriptPropsCheckHook propsCheck;        // empty: Script.props are not checked
+    ScriptHooksCheckHook hooksCheck;        // empty: behaviour method names are not checked
+    ScriptCheckHook scriptCheck;            // empty: scripts are counted, not compiled
+    ScriptLoadCheckHook loadCheck;          // empty: a module whose top level throws is not found
     Json scriptApi;  // ScriptSystem::api_manifest(); null: imported names, members and component names are not checked
     bool checkScenes = true;  // load scenes into a temporary World
     SetupContext

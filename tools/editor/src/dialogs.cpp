@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <filesystem>
 
+#include "fa/core/engine_version.h"
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/project_trust.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -27,11 +29,11 @@ static void scan_projects(std::vector<std::string>& out) {
             for (auto& d : stdfs::directory_iterator(sub, ec)) {
                 if (++n > 200) break;
                 if (d.is_directory(ec) && stdfs::exists(d.path() / kProjectFileName, ec))
-                    out.push_back(d.path().string());
+                    out.push_back(fs::path_to_utf8(d.path()));
             }
         }
     } else {
-        out.push_back(root.string());
+        out.push_back(fs::path_to_utf8(root));
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -41,17 +43,17 @@ static void scan_projects(std::vector<std::string>& out) {
 // "" or what went wrong.
 static std::string delete_project_folder(const std::string& dir) {
     std::error_code ec;
-    if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec))
+    if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
         return "'" + dir + "' is not a FactorIA project (no " + std::string(kProjectFileName) +
                "); nothing was deleted.";
-    if (fs::remove_tree(dir, ec) == static_cast<std::uintmax_t>(-1) || ec) {
+    if (fs::remove_tree(fs::path_from_utf8(dir), ec) == static_cast<std::uintmax_t>(-1) || ec) {
         // Read-only files (a .git folder's objects) stop remove_all on Windows: make them writable and try again.
         std::error_code ec2;
         for (auto it = stdfs::recursive_directory_iterator(dir, ec2);
              !ec2 && it != stdfs::recursive_directory_iterator(); it.increment(ec2))
             stdfs::permissions(it->path(), stdfs::perms::owner_write, stdfs::perm_options::add, ec2);
         ec.clear();
-        fs::remove_tree(dir, ec);
+        fs::remove_tree(fs::path_from_utf8(dir), ec);
     }
     if (ec)
         return "Could not delete everything in '" + dir + "': " + ec.message() +
@@ -280,9 +282,9 @@ void Editor::draw_project_dialog() {
         // New projects go to Documents by default, not to the working directory (factoria's own folder when the
         // editor was started from Explorer).
         if (std::string h = home_dir(); dlgNewParent_.empty()) {
-            stdfs::path docs = stdfs::path(h) / "Documents";
-            dlgNewParent_ =
-                !h.empty() && stdfs::is_directory(docs, ec) ? docs.string() : stdfs::current_path(ec).string();
+            stdfs::path docs = fs::path_from_utf8(h) / "Documents";
+            dlgNewParent_ = !h.empty() && stdfs::is_directory(docs, ec) ? fs::path_to_utf8(docs)
+                                                                        : fs::path_to_utf8(stdfs::current_path(ec));
         }
         if (dlgOpenPath_.empty() && !recentProjects_.empty()) dlgOpenPath_ = recentProjects_.front();
     }
@@ -325,11 +327,11 @@ void Editor::draw_project_dialog() {
         if (ImGui::Button("Open", ImVec2(80, 0)) || openNow) {
             std::string dir = dlgOpenPath_;
             std::error_code ec;
-            if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec)) {
+            if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec)) {
                 std::string root = find_project_root(dir);
                 if (!root.empty()) dir = root;
             }
-            if (!stdfs::exists(stdfs::path(dir) / kProjectFileName, ec))
+            if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec))
                 dlgError_ = "No " + std::string(kProjectFileName) + " in '" + dir +
                             "'. Pick the project's root folder, or create a new project below.";
             else {
@@ -340,8 +342,9 @@ void Editor::draw_project_dialog() {
         ImGui::SameLine();
         {
             std::error_code ec;
-            const bool isOpen = engine_ && stdfs::equivalent(dlgOpenPath_, projectDir_, ec);
-            ImGui::BeginDisabled(isOpen || !stdfs::exists(stdfs::path(dlgOpenPath_) / kProjectFileName, ec));
+            const bool isOpen =
+                engine_ && stdfs::equivalent(fs::path_from_utf8(dlgOpenPath_), fs::path_from_utf8(projectDir_), ec);
+            ImGui::BeginDisabled(isOpen || !stdfs::exists(fs::path_from_utf8(dlgOpenPath_) / kProjectFileName, ec));
             if (ImGui::Button("Delete...", ImVec2(80, 0))) dlgDelete_ = dlgOpenPath_;
             at_track("project:delete");
             ImGui::EndDisabled();
@@ -353,7 +356,7 @@ void Editor::draw_project_dialog() {
             // The folder name; the full path in the tooltip.
             auto project_row = [&](const std::string& r) {
                 ImGui::PushID(r.c_str());
-                if (ImGui::Selectable(stdfs::path(r).filename().string().c_str(), dlgOpenPath_ == r,
+                if (ImGui::Selectable(fs::path_to_utf8(fs::path_from_utf8(r).filename()).c_str(), dlgOpenPath_ == r,
                                       ImGuiSelectableFlags_AllowDoubleClick)) {
                     dlgOpenPath_ = r;
                     if (ImGui::IsMouseDoubleClicked(0)) open_project(r);
@@ -394,14 +397,17 @@ void Editor::draw_project_dialog() {
         }
         ImGui::BeginDisabled(templates.empty() || dlgNewName_.empty());
         if (ImGui::Button("Create project")) {
-            stdfs::path target = stdfs::path(dlgNewParent_) / dlgNewName_;
+            // UTF-8 in and out: a folder with accents or CJK characters never goes through the ANSI code page
+            const stdfs::path target = fs::path_from_utf8(dlgNewParent_) / fs::path_from_utf8(dlgNewName_);
             ScaffoldOptions so;
             so.name = dlgNewName_;
-            auto r = create_project(target.string(), templates[size_t(dlgTemplate_)].name, so);
+            auto r = create_project(fs::path_to_utf8(target), templates[size_t(dlgTemplate_)].name, so);
             if (!r)
                 dlgError_ = r.error().to_string();
             else {
                 dlgError_.clear();
+                trust_created_project(
+                    fs::path_from_utf8(r->dir));  // made here, so it is the user's own (fa/tooling/project_trust.h)
                 open_project(r->dir);
             }
         }
@@ -421,7 +427,7 @@ void Editor::draw_project_dialog() {
 
     if (!dlgDelete_.empty() && !ImGui::IsPopupOpen("Delete project?")) ImGui::OpenPopup("Delete project?");
     if (ImGui::BeginPopupModal("Delete project?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Delete the project '%s'?", stdfs::path(dlgDelete_).filename().string().c_str());
+        ImGui::Text("Delete the project '%s'?", fs::path_to_utf8(fs::path_from_utf8(dlgDelete_).filename()).c_str());
         ImGui::TextDisabled("%s", dlgDelete_.c_str());
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1),
                            "The folder and everything in it are deleted from disk. This cannot be undone.");
@@ -518,7 +524,30 @@ void Editor::draw_docs_window() {
     ImGui::End();
 }
 
+void Editor::start_update_check(bool manual) {
+    if (updateChecking_.exchange(true)) return;
+    if (updateThread_.joinable()) updateThread_.join();  // the previous check ended (updateChecking_ was false)
+    updateThread_ = std::thread([this, manual] {
+        auto r = check_for_update();
+        if (!r) {
+            FA_WARN("editor", "update check: {}", r.error().to_string());
+            if (manual) {
+                updateNote_ = "Update check failed: " + r.error().to_string();
+                updateNoteLevel_ = 1;
+            }
+        } else if (r->available()) {
+            update_ = std::move(*r);
+            updateStage_ = UpdateStage::Offer;
+        } else if (manual) {
+            updateNote_ = std::string("FactorIA ") + FA_ENGINE_VERSION + " is the newest version.";
+            updateNoteLevel_ = 0;
+        }
+        updateChecking_ = false;
+    });
+}
+
 void Editor::draw_update_popup() {
+    if (const int level = updateNoteLevel_.exchange(-1); level >= 0) notify(updateNote_, level);
     const UpdateStage stage = updateStage_;
     if (stage == UpdateStage::Idle) return;
     const char* id = "FactorIA update###update";
@@ -535,10 +564,36 @@ void Editor::draw_update_popup() {
     ImGui::BeginChild("##notes", ImVec2(640, 340), ImGuiChildFlags_Borders);
     draw_markdown(update_.notes);
     ImGui::EndChild();
-    if (stage == UpdateStage::Offer) {
+    auto releases_button = [&] {
+        if (ImGui::Button("Open Releases page", ImVec2(180, 0))) {
+            if (std::string why = open_url(update_.releasesUrl.empty() ? update_releases_url() : update_.releasesUrl);
+                !why.empty())
+                notify(why, 1);
+        }
+        at_track("update:releases");
+    };
+    if (stage == UpdateStage::Offer && !update_.verifiable()) {
+        // Without its signed list or its RELEASE_VERSION the editor cannot check what it would download, so it never
+        // installs it.
         ImGui::PushTextWrapPos(640);
-        ImGui::TextDisabled("Update downloads it, replaces this version and reopens the editor (and the open project). "
-                            "Not now keeps this version; the editor asks again the next time it opens.");
+        ImGui::TextColored(
+            ImVec4(1, 0.75f, 0.3f, 1),
+            "This release has no signed SHA256SUMS or no RELEASE_VERSION file, so it cannot be verified. "
+            "Releases before 0.40.0 have neither; if this one is newer, it is incomplete or was "
+            "altered. The editor does not install what it cannot verify.");
+        ImGui::TextDisabled("Download it from the Releases page and check it as docs/GETTING_STARTED.md, \"Check your "
+                            "download\", says.");
+        ImGui::PopTextWrapPos();
+        releases_button();
+        ImGui::SameLine();
+        if (ImGui::Button("Not now", ImVec2(120, 0))) close();
+        at_track("update:notnow");
+    } else if (stage == UpdateStage::Offer) {
+        ImGui::PushTextWrapPos(640);
+        ImGui::TextDisabled(
+            "Update downloads it, checks it against the release's signed list of checksums, replaces this "
+            "version and reopens the editor (and the open project). "
+            "Not now keeps this version; the editor asks again the next time it opens.");
         ImGui::PopTextWrapPos();
         if (ImGui::Button("Update", ImVec2(120, 0))) {
             updateProgress_ = 0;
@@ -550,6 +605,7 @@ void Editor::draw_update_popup() {
                 updateStage_ = r ? UpdateStage::Installed : UpdateStage::Failed;
             });
         }
+        at_track("update:install");
         ImGui::SameLine();
         if (ImGui::Button("Not now", ImVec2(120, 0))) close();
         at_track("update:notnow");
@@ -560,6 +616,8 @@ void Editor::draw_update_popup() {
         ImGui::PushTextWrapPos(640);
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", updateError_.c_str());
         ImGui::PopTextWrapPos();
+        releases_button();
+        ImGui::SameLine();
         if (ImGui::Button("Close", ImVec2(120, 0))) close();
     } else {  // Installed: quit (the unsaved-changes dialog still asks), on_cleanup starts the new editor
         restartAfterQuit_ = true;

@@ -10,6 +10,8 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/release_keys.h"
+#include "fa/tooling/setup_testing.h"
 #include "setup_internal.h"
 #include "util.h"
 
@@ -80,6 +82,9 @@ Error curl_failure(int exitCode, const std::string& stderrText, const std::strin
         case 56:
         case 52:
         case 18: return make_error(prefix + "the connection to " + host + " broke off.", network);
+        case 63:
+            return make_error(prefix + "the file is bigger than the limit set for it.",
+                              "The download is not the file it should be; nothing was kept.");
         case 23:
             return make_error(prefix + "cannot write the file.",
                               "Check the free disk space and that the folder is writable.");
@@ -141,15 +146,22 @@ Downloader curl_downloader(ProcessRunner run) {
         stdfs::remove(part, ec);
 
         ProcessOptions po;
-        po.argv = {curl,     "-fL",           "-sS",  "--retry",      "3", "--connect-timeout", "30", "--proto-redir",
-                   "=https", "--speed-limit", "1024", "--speed-time", "60"};
+        po.argv = {curl, "-fL", "-sS", "--retry", "3", "--connect-timeout", "30", "--proto-redir", "=https",
+                   "--speed-limit", "1024", "--speed-time", "60",
+                   // Where the redirects ended is the only thing curl writes to stdout (the body goes to -o).
+                   "-w", "%{url_effective}"};
+        if (rq.maxBytes) {
+            po.argv.push_back("--max-filesize");
+            po.argv.push_back(std::to_string(rq.maxBytes));
+        }
         for (const std::string& h : rq.headers) {
             po.argv.push_back("-H");
             po.argv.push_back(h);
         }
         // run_process takes UTF-8 arguments: path::string() is the ANSI code page on Windows and breaks on accented user names.
         po.argv.insert(po.argv.end(), {"-o", fs::path_to_utf8(part), rq.url});
-        po.captureStdout = false;
+        po.captureStdout = true;
+        po.maxCapture = 64 * 1024;
         po.cancel = rq.cancel;
 
         std::atomic<bool> done{false};
@@ -185,8 +197,10 @@ Downloader curl_downloader(ProcessRunner run) {
         if (r->exitCode != 0) {
             stdfs::remove(part, ec);
             Error e = curl_failure(r->exitCode, r->stderrText, what, rq.url, out.httpStatus);
+            out.tooBig = r->exitCode == 63;  // curl's --max-filesize
             return fail(std::move(e));
         }
+        out.finalUrl = std::string(trim(r->stdoutText));
         if (!stdfs::is_regular_file(part, ec))
             return fail(make_error("Downloading " + what + " finished but curl wrote no file at " +
                                        fs::path_to_utf8(part) + ".",
@@ -243,7 +257,45 @@ AndroidToolchainSearch SetupContext::search() const {
 DownloadResult SetupContext::fetch(const DownloadRequest& request) const {
     DownloadRequest rq = request;
     if (!rq.cancel) rq.cancel = cancel;
-    return download ? download(rq) : curl_downloader(run)(rq);
+    DownloadResult r = download ? download(rq) : curl_downloader(run)(rq);
+    if (!r.ok) return r;
+    // What came back is checked here, whatever downloads it: a download is only kept when it ended on a GitHub release
+    // address (a redirect may lead anywhere) and is not bigger than the limit (curl's own limit needs a Content-Length).
+    auto refuse = [&](Error e) {
+        std::error_code ec;
+        stdfs::remove(fs::os_path(fs::path_from_utf8(rq.destination)), ec);
+        r.ok = false;
+        r.tooBig = false;
+        r.error = std::move(e);
+        return r;
+    };
+    const std::string what = rq.what.empty() ? rq.url : rq.what;
+    if (rq.githubReleaseOnly && !r.finalUrl.empty() && !release_download_host_allowed(r.finalUrl))
+        return refuse(make_error("Downloading " + what + " ended at " + r.finalUrl +
+                                     ", which is not a GitHub release address (https on github.com, "
+                                     "objects.githubusercontent.com or release-assets.githubusercontent.com).",
+                                 "The download was redirected away from GitHub, so it was thrown away. Try again "
+                                 "later; if it keeps happening, check for a proxy that rewrites downloads."));
+    if (rq.githubReleaseOnly && r.finalUrl.empty() && !download)
+        return refuse(make_error("Downloading " + what + ": curl did not say where the download ended.",
+                                 "Update curl, then run it again."));
+    if (rq.maxBytes) {
+        std::error_code ec;
+        const std::uint64_t size = stdfs::file_size(fs::os_path(fs::path_from_utf8(rq.destination)), ec);
+        if (ec)  // fail closed: a size that cannot be read is not a size under the cap
+            return refuse(make_error("Downloading " + what + ": the size of the file that arrived cannot be read (" +
+                                         ec.message() + ").",
+                                     "Run it again; nothing was kept."));
+        if (size > rq.maxBytes) {
+            Error e = make_error("Downloading " + what + ": the file has " + std::to_string(size) +
+                                     " bytes, more than the " + std::to_string(rq.maxBytes) + " it should have.",
+                                 "The download is not the file it should be; nothing was kept.");
+            r = refuse(std::move(e));
+            r.tooBig = true;
+            return r;
+        }
+    }
+    return r;
 }
 Result<ProcessResult> SetupContext::run_process_with(const ProcessOptions& options) const {
     ProcessOptions po = options;
@@ -328,9 +380,118 @@ SetupResult Installer::fail(std::string code, Error error) {
     return r;
 }
 
+void Installer::record_pin(const SetupPin& pin, bool hashChecked, std::string release, std::string check) {
+    RecordedPin n{pin, hashChecked, std::move(release), std::move(check)};
+    for (auto& p : pins_)
+        if (p.pin.id == pin.id) {
+            p = std::move(n);
+            return;
+        }
+    pins_.push_back(std::move(n));
+}
+
+std::string pin_sha256(const SetupContext& ctx, const SetupPin& pin) {
+    if (ctx.testSeams)
+        if (auto it = ctx.testSeams->pinSha256.find(pin.id); it != ctx.testSeams->pinSha256.end()) return it->second;
+    return pin.sha256;
+}
+
+stdfs::path pin_record_path(const SetupContext& ctx, const std::string& component) {
+    return fs::path_from_utf8(ctx.home_dir()) / "tools" / "sources" / fs::path_from_utf8(component + ".json");
+}
+
+namespace {
+
+struct PinNote {
+    bool hashChecked = false;
+    std::string version, release, check;
+};
+
+// The pins an earlier install recorded: pin id -> what it recorded.
+std::map<std::string, PinNote> read_pin_record(const SetupContext& ctx, const std::string& component) {
+    std::map<std::string, PinNote> out;
+    auto text = fs::read_text(fs::path_to_utf8(pin_record_path(ctx, component)));
+    if (!text.ok()) return out;
+    auto json = parse_json(*text, "pin record");
+    if (!json.ok() || !json->is_object()) return out;
+    auto pins = json->find("pins");
+    if (pins == json->end() || !pins->is_array()) return out;
+    for (const Json& p : *pins) {
+        if (!p.is_object() || !p.contains("pin") || !p["pin"].is_string()) continue;
+        PinNote n;
+        n.hashChecked = p.contains("hashChecked") && p["hashChecked"].is_boolean() && p["hashChecked"].get<bool>();
+        const auto text_of = [&p](const char* key) {
+            return p.contains(key) && p[key].is_string() ? p[key].get<std::string>() : std::string();
+        };
+        n.version = text_of("version");
+        n.release = text_of("release");
+        n.check = text_of("check");
+        out[p["pin"].get<std::string>()] = std::move(n);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<SetupOrigin> component_origin(const SetupContext& ctx, const std::string& component) {
+    const std::map<std::string, PinNote> recorded = read_pin_record(ctx, component);
+    std::vector<SetupOrigin> out;
+    for (const SetupPin& p : setup_pins()) {
+        if (p.component != component) continue;
+        if (!p.host.empty() && p.host != ctx.host_os()) continue;
+        if (!p.arch.empty() && p.arch != ctx.host_architecture()) continue;
+        const auto it = recorded.find(p.id);
+        if (!recorded.empty() && it == recorded.end()) continue;  // this install used other pins of the component
+        // No record (installed by an older factoria or by hand): list a pin only when the files it names are in setup's
+        // own folder. A JDK or SDK the user already had (a system JDK, Android Studio's SDK) was not downloaded by
+        // setup.
+        if (recorded.empty() && p.component == "android") {
+            const stdfs::path own = fs::path_from_utf8(ctx.home_dir()) / "android";
+            std::error_code ec;
+            if (p.id == "jdk" && !stdfs::is_directory(own / "jdk", ec)) continue;
+            if (p.id == "android-cmdline-tools" && !stdfs::is_directory(own / "sdk" / "cmdline-tools", ec)) continue;
+        }
+        SetupOrigin o;
+        o.pin = p.id;
+        o.version = p.version;
+        o.urlHost = pin_url_host(p.url);
+        o.source = p.source;
+        o.hashChecked = it == recorded.end() ? "unknown" : it->second.hashChecked ? "yes" : "no";
+        if (it != recorded.end()) {
+            o.release = it->second.release;
+            o.check = it->second.check;
+            if (!it->second.version.empty()) o.version = it->second.version;  // what was installed, not what is pinned
+        }
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
 SetupResult Installer::finish() {
     SetupResult r;
     r.ok = true;
+    if (!pins_.empty()) {
+        // Merge with what earlier installs of the component recorded (an install may skip one of its downloads).
+        std::map<std::string, PinNote> all = read_pin_record(ctx, report.component);
+        for (const auto& p : pins_) all[p.pin.id] = PinNote{p.hashChecked, p.pin.version, p.release, p.check};
+        Json arr = Json::array();
+        for (const auto& [id, note] : all) {
+            std::string version = note.version;
+            if (version.empty())
+                for (const SetupPin& p : setup_pins())
+                    if (p.id == id) {
+                        version = p.version;
+                        break;
+                    }
+            Json entry = Json::object({{"pin", id}, {"version", version}, {"hashChecked", note.hashChecked}});
+            if (!note.release.empty()) entry["release"] = note.release;
+            if (!note.check.empty()) entry["check"] = note.check;
+            arr.push_back(std::move(entry));
+        }
+        const Json doc = Json::object({{"component", report.component}, {"pins", arr}});
+        // Best effort: a record that cannot be written leaves the status saying "unknown", never fails the install.
+        (void)fs::write_text(fs::path_to_utf8(pin_record_path(ctx, report.component)), doc.dump(2) + "\n");
+    }
     report.seconds = elapsed();
     r.report = std::move(report);
     return r;
@@ -340,11 +501,14 @@ SetupResult Installer::finish() {
 
 std::optional<Fail> download_file(const SetupContext& ctx, const std::string& url, const stdfs::path& destination,
                                   const std::string& what, std::uint64_t expectedBytes, std::uint64_t* bytes,
-                                  const std::vector<std::string>& headers) {
+                                  const std::vector<std::string>& headers, std::uint64_t maxBytes,
+                                  bool githubReleaseOnly) {
     DownloadRequest rq;
     rq.url = url;
     rq.destination = fs::path_to_utf8(destination);  // UTF-8, not the ANSI path::string() of Windows
     rq.headers = headers;
+    rq.maxBytes = maxBytes;
+    rq.githubReleaseOnly = githubReleaseOnly;
     rq.expectedBytes = expectedBytes;
     rq.what = what;
     ctx.say("Downloading " + what + (expectedBytes ? " (" + format_bytes(expectedBytes) + ")" : std::string()) + "...");
@@ -359,7 +523,13 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
                                : std::string()));
     };
     const DownloadResult r = ctx.fetch(rq);
-    if (!r.ok) return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:
+    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it.
+    if (!r.ok)
+        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled"
+                    : r.tooBig                              ? "checksum_mismatch"
+                                                            : "network",
+                    r.error};
     if (bytes) {
         std::error_code ec;
         *bytes = stdfs::file_size(fs::os_path(destination), ec);
@@ -368,9 +538,13 @@ std::optional<Fail> download_file(const SetupContext& ctx, const std::string& ur
     return std::nullopt;
 }
 
+// The most a JSON or XML listing may have unless the caller says another cap (a release, a JDK listing or a licence text
+// are a few KB): the reply is read into memory, so a server that sends more is refused.
+constexpr std::uint64_t kMaxTextBytes = 4ull << 20;
+
 std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, const std::string& what,
                                const stdfs::path& scratch, std::string& out, int* httpStatus,
-                               const std::vector<std::string>& headers) {
+                               const std::vector<std::string>& headers, std::uint64_t maxBytes) {
     static std::atomic<int> counter{0};
     const stdfs::path file =
         scratch / ("fetch-" + std::to_string(process_id()) + "-" + std::to_string(++counter) + ".txt");
@@ -379,9 +553,23 @@ std::optional<Fail> fetch_text(const SetupContext& ctx, const std::string& url, 
     rq.destination = fs::path_to_utf8(file);
     rq.headers = headers;
     rq.what = what;
+    rq.maxBytes = maxBytes ? maxBytes : kMaxTextBytes;
     const DownloadResult r = ctx.fetch(rq);
     if (httpStatus) *httpStatus = r.httpStatus;
-    if (!r.ok) return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    // A file bigger than its limit is refused like any other file that is not what the release lists (checksum_mismatch:
+    // nothing was installed), whichever of curl's limit or the size of the file that arrived caught it. The server may be
+    // sending an error page or a list that changed, so the hint names the address and says to try again later.
+    if (!r.ok) {
+        if (r.tooBig && !r.cancelled && !is_cancelled(ctx.cancel)) {
+            Error e = r.error;
+            e.hint = "Nothing was installed. The reply from " + url + " is bigger than the " +
+                     format_bytes(rq.maxBytes) + " that " + what +
+                     " can have: the server may be sending an error page or a list that changed. Try again later; "
+                     "if it keeps happening, open that address in a browser to see what it sends.";
+            return Fail{"checksum_mismatch", std::move(e)};
+        }
+        return Fail{r.cancelled || is_cancelled(ctx.cancel) ? "cancelled" : "network", r.error};
+    }
     auto text = tooling_detail::read_file(file);
     std::error_code ec;
     stdfs::remove(file, ec);

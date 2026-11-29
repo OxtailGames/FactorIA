@@ -45,7 +45,7 @@ export default {
 
 - **Schema keywords** the validator checks: `type`, `properties`, `required`, `additionalProperties`, `default`, `enum`, `const`, `minimum`, `maximum`, `minLength`, `pattern`, `items`, `anyOf`, `oneOf`. Invalid arguments are refused before `run` is called. The error names the field and gives a hint, such as the allowed values.
 - **Closed by default.** A key that `input` (or a nested object with `properties`) does not declare is an error, not an ignored extra: `invalid_arguments`, `/crates: unknown property 'crates'`, with a "did you mean" and the accepted keys in the hint. So declare every key `run` reads, with a `description`. A tool without `input`, or with `properties: {}`, takes no arguments. If the keys really are open-ended (a free-form map), say so: `additionalProperties: true` on that object accepts any key, and `additionalProperties: { type: "number" }` accepts any key whose value matches the schema. A project from before 0.13.0 whose tools or scripts pass extra keys now gets this error: add the missing properties to `input` (or drop the key from the call).
-- **Capabilities.** `capabilities` is an optional array of names saying what the tool can do outside the engine's memory: `read`, `state` (changes the running game in memory), `writeProject`, `writeAnywhere`, `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted all of them (a game script gets `read` and `state`) is refused with `capability_denied`. Without the key the set follows `readOnly`: `["read"]` when it is true, `["read", "state", "writeProject"]` otherwise, so a tool that only changes the world in memory should declare `["read", "state"]` and one that talks to a server `["read", "network"]`. A tool with `capabilities` also gets `readOnly: true` only when the set is exactly `["read"]`. A name that does not exist (`"writeProjct"`) is a script error with the file, the position in the array and a "did you mean"; the tool is not registered until it is fixed.
+- **Capabilities.** `capabilities` is an optional array of names saying what the tool can do outside the engine's memory: `read`, `state` (changes the running game in memory), `writeProject`, `writeAnywhere`, `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted all of them (a game script gets `read` and `state`) is refused with `capability_denied`. Without the key the set follows `readOnly`: `["read"]` when it is true, `["read", "state", "writeProject"]` otherwise, so a tool that only changes the world in memory should declare `["read", "state"]` and one that talks to a server `["read", "network"]`. A tool with `capabilities` also gets `readOnly: true` only when the set is exactly `["read"]`. A tool that declares more than `["read", "state"]` (or nothing, without `readOnly: true`) is evaluated only in a project the user trusted (see G.5, "Project trust"): in any other project its file is not run and the tool is listed as skipped. A name that does not exist (`"writeProjct"`) is a script error with the file, the position in the array and a "did you mean"; the tool is not registered until it is fixed.
 - **Hot reload.** Saving the file reloads the tool. MCP clients receive `notifications/tools/list_changed`.
 - **Errors.** Two kinds, and the caller sees them differently.
   - An *expected* failure, such as a check that found bad level data, is `throw new ToolError(message, hint, data?)` (import it from `"factoria"`). The caller gets code `tool_error`, the message, and your `hint`, which says how to fix the data or the call. `data` is an optional object with details. It appears in the JSON error of `factoria session` and `factoria call --batch`, and as `e.data` on the Error that `fa.call` throws in a script or test; MCP shows only the code, message and hint, so put what a fixer needs into the hint.
@@ -390,6 +390,20 @@ the two iOS libraries.
 - A plugin that does not load (a missing build, an entry point that fails, a missing dependency) does not stop the
   game: it is a warning in the log, and a script that uses it gets an error with the reason. A collaborator without a
   private SDK can still run the game.
+- A project that is not trusted loads **no** plugin: nothing is opened or called, not a static plugin's start either. Each
+  plugin is one start-up problem that names its file, says when the path is outside the project (absolute or `${NAME}`) and
+  how to trust it (`factoria trust <dir>` or the editor's window); a script that uses it gets "the native plugin is not
+  loaded", like a missing build. For a project trusted **by version** (the dialog's "Trust this version"), the
+  plugin's main library is hashed again right before it is loaded and refused when it is not the file the trust check
+  listed; a small window remains between that hash and the loader's own open. A project trusted **as a folder** (what
+  `factoria new`, `project.create`, New project and the Examples copies get) or by `FACTORIA_TRUSTED_PROJECTS` accepts
+  whatever changes, so nothing is compared. Only the main library is checked, never the DLLs or dylibs it loads in turn. The hosts ask `fa::project_trusted` through `apply_project_trust`
+  (`fa/tooling/project_trust.h`) before `Engine::init` and put the answer in `EngineConfig::projectTrusted`; an empty one
+  means not trusted. The exported player sets it to true only for the game that sits next to its own executable: the `game/`
+  folder or `game.pak` beside it and the libraries beside those (in a macOS `.app`, `Contents/Resources` and
+  `Contents/Frameworks` of the bundle the executable is in). `factoria_player <game folder or game.pak>` and a player
+  started in a folder with `factoria.json` run somebody's project: its plugins stay shut even when the libraries sit
+  beside the pack, and the player has no flag that skips this (use `factoria trust <dir>` and `factoria run <dir>`).
 - A library is loaded once per process and never unloaded: after rebuilding a plugin, restart `factoria run` (or the
   editor).
 
@@ -466,3 +480,156 @@ FA_PLUGIN_INIT(example) {
   `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted
   all of them (a game script gets `read` and `state`) gets `capability_denied`; `read_only` follows the declaration (1 only
   for `["read"]`). A plugin built for version 5 checks `api->version >= 5` first.
+
+### G.5 Project trust
+
+A project's `factoria.json` can name native libraries that load into the process with the rights of whoever runs it, and its
+`tools/` and `tests/` hold scripts that may ask for wider capabilities than `{read, state}` (a tool's `capabilities`, the
+`capabilities` option of `test(...)`). A project downloaded from somewhere, or a file an AI wrote after reading hidden
+instructions, must not run those unasked. The user's answer is recorded in `project-trust.json` (in the folder of
+`ai-trust.json`, owner-only permissions), one entry per project folder:
+
+- **version**: accepted for exactly these contents: the `plugins` section of `factoria.json` (canonical JSON), every native
+  library the host would load for the platform (the library's build folder, so the DLLs beside it count, linked folders
+  inside the project followed), every `tools/**/*.js` and every `tests/**/*.test.js` (the `.js` in any case, as the
+  loaders list them; a test file outside `tests/` never runs), and every module they import, by their own imports in turn,
+  each resolved by the module loader's own rule (`./` from the importer, `.js` added, `?v=N` dropped; a module named
+  `data/p.txt` runs as script, so it is hashed too). When a script names a module in a way a scan cannot read, every
+  `*.js` of the project is listed, imported by `(every script)`. Each by SHA-256. A new or changed one ends the trust; a
+  file that is gone can run nothing and is only listed. Not hashed: JSON modules and JSON data imported with a glob
+  (`../data/*.json`), which are data; the debug and link-time files of a plugin build that no loader reads (`.pdb`,
+  `.ilk`, `.lib`, `.exp`, `.obj`, `.o`, `.idb`, `.iobj`, `.ipdb`, `.map`, `*.dSYM`) inside a build output folder (`build`,
+  `obj`, `CMakeFiles`, `cmake-build-*` and the like; next to the library such a file is hashed like any other, since a
+  payload could hide under its name); and the data files a script reads. A folder that is a symbolic link or a Windows junction (a
+  name-surrogate reparse point) is not followed by the loaders' folder walk, so the scripts behind it are neither listed nor
+  hashed; the hash of a plugin's build folder does follow such links (what the library loader can reach is what it must
+  cover; one that leads outside the project makes the plugin `incomplete`), and a cloud placeholder (OneDrive and the like) is an ordinary file or folder for both.
+- **folder**: "my own project": trusted whatever changes in it, as long as `factoria.json` keeps the `id` it had when it
+  was trusted (another id is another project: it asks again). A project without an `id` cannot be trusted as a folder:
+  the grant is refused with a hint to add one.
+
+A version cannot be accepted at all when what would run cannot be told from the files: the status is `incomplete`, only
+the folder is offered, and `problems` says why. That is the case when a tool, test or module they import names a module
+in a way a scan cannot read (`import(name)`, a template string, an escape such as `\x2e` in the name, `eval`,
+`Function`, a `.constructor` chain, a computed `globalThis[name]`, `globalThis` handed on as a value (also in `typeof globalThis !== 'undefined' ? globalThis : window`) or `this['a' + 'b']`), when one of them is compiled bytecode (a `--release` export's file), when a module resolves outside the
+project folder (an absolute import, a linked folder), when a plugin's build folder links to a folder outside the project,
+and when the project's files cannot all be read (too many, a file that fails to open).
+
+These do not count: a comment (in a file without a backtick) that names them, a variable the file declares itself as
+`self` or `global`, a template without `${}` and a name that starts with a fixed word no global has (`this[`on${type}`]`).
+
+That detection is **best effort**: a first filter for the person reading, not a guarantee. A script can build code in
+more ways than a text scan names (the QuickJS context has `eval`), so the real wall is the one that does not read the
+source: a project that is not trusted runs every tool with `{read, state}` at most, whatever its source says.
+
+On Windows and macOS the record's keys are the project folder lowercased, also on a case-sensitive APFS volume (two
+projects there whose folders differ only in case share an entry); Linux keys keep their case.
+
+A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
+
+A project with no plugins section, no tools and no tests has nothing to gate and is trusted. The editor asks when a
+project that is not trusted has a plugin or a tool or test that asks for more than `{read, state}` (the capabilities it
+declares are read by a scan of the source that evaluates nothing, for the person reading: `unknown` when they cannot be
+read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
+`factoria trust` in [the CLI](CLI.md).
+
+The AI is told too: while a project is not trusted, an AI run's prompt calls the project's `AGENTS.md`, `CLAUDE.md` and own
+skills data and not instructions, and `skills.read` fences them (docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "A project nobody
+trusted").
+
+What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load (none is opened or called; each is a start-up problem naming the file), and its tools
+and tests that ask for more than `{read, state}` are skipped:
+
+- **A test** that asks for more (its `capabilities` option names anything besides `read` and `state`) does not run. It is
+  reported as skipped, not failed (`factoria test` prints `SKIP`, `project.test` has `"skipped": true` on the case and a
+  `skipped` count in the report, and the exit code stays 0), with the capabilities it asked for and how to trust the
+  project. Tests that stay within `{read, state}` run as always.
+- **A tool** has two checks, and only the second is the barrier.
+  1. A first filter reads the tool's file as text (`scan_declared_capabilities`, the same rule as the dialog's list). A tool
+     that looks wide (it declares more than `{read, state}`, or declares nothing and is not `readOnly: true`, or declares
+     `capabilities` in a way the scan cannot read) is **not evaluated at all**: no top-level code of its file runs. It still
+     appears in `factoria commands`, the MCP tool list and the AI's tools as `project.<name>` with a summary that starts with
+     `SKIPPED (project not trusted)`; calling it fails with `project_not_trusted` and the same reason and hint. Its name is the
+     `name: "..."` the file declares, read without running it (the file name when that cannot be read).
+  2. The scan is only a text scan, and a file can fool it (a decoy `capabilities` or `readOnly: true` that is not the export,
+     `export { default } from "./impl.js"`, a computed key, a spread, a regex literal that hides the real declaration). So
+     **every tool of an untrusted project runs with `{read, state}` at most, whatever it says**: its top-level code (and the
+     modules it imports) is evaluated inside a capability scope of `{read, state}`, and each call of it runs inside the same
+     scope, so `fa.call("fs.write", ...)` or `fa.call("process.run", ...)` from it is refused with the words "This project is
+     not trusted" (also when a narrow tool imports a wide module and calls it; except in what a pending promise continues,
+     which runs later as game code). After a tool is evaluated, its registered
+     capabilities are compared with `{read, state}`: one that turns out wider is unregistered and becomes the same `SKIPPED`
+     stub (`skipped_tools()` marks it `evaluated`; its top-level code ran, with `{read, state}` at most).
+  What that barrier covers, for the code of a tool of an untrusted project (its top level, its modules, its handler and the jobs
+  it pumps): **command calls** (`fa.call`), **the network** (`http.fetch`, `websocket.connect`, and every
+  other platform service: stores, ads, cloud save...) and **the clipboard** (`clipboard.read`, `clipboard.write`). The last two
+  are refused with the same teaching text as a refused command ("this project is not trusted ... ask the user to read it and
+  trust it"). A test of an untrusted project is refused those natives only where they would reach outside the
+  process: a window's clipboard, a real store, the system's HTTP and WebSocket clients (the editor). Headless runs, `factoria
+  test`, `factoria call` and the MCP server use in-memory stand-ins and a fake store (docs/PLATFORM.md) that touch nothing, and a
+  test that uses them runs as always (a non-in-memory WebSocket client or a store that is not the fake one is refused). `script.eval` is bound for command calls only (`{read, state}`), not for these natives.
+  The same rule covers `mesh.save` (it writes a `.glb` into the project: refused) and `ui.speak` (the line is recorded for
+  `game.spoken()` but the system's speech is never started); `game.screenshot` of a test is refused outside `.factoria/`
+  (the examples' own tests keep their screenshots under `.factoria/screenshots/`), and the harness's per-test clipboard reset
+  clears a real clipboard only in a trusted project. Work a tool leaves behind keeps the rule it was registered under: a timer
+  or behaviour callback, an event listener, an `input.onBack` handler, a WebSocket handler and a tween's `onStart`,
+  `onUpdate`, `onComplete` and `ease` that untrusted code registers run later under the same `{read, state}` scope and the same
+  refusals. Game code that an untrusted tool runs by calling `game.step` (a behaviour's `onUpdate`, a listener the game
+  registered) runs while the tool is on the stack, so it sees the refusals too (`http.fetch` fails, hints say "not trusted").
+  Not covered: storage (it is the `state` capability, which every tool has), `plugins.call`
+  (a plugin runs native code of its own: the plugin gate), a promise continuation a tool leaves pending (QuickJS runs it from its
+  own job queue, where the engine cannot tell who made it) and a behaviour the tool spawns (a Script component is game code
+  that the scene creates, with the game's rules, whoever added the entity): those run later as game code. A callback
+  registered before the project lost trust keeps the rule it had. A module that an untrusted tool imports first keeps the
+  registrations its top level made (they were made under the counter, so they are wrapped) until the module is reloaded, even
+  when game code imports it later; and a behaviour stepped inside the tool (`game.step`) runs as untrusted code, so what it
+  registers in that step is wrapped too. `audio.play` `onEnded`, the functions of `ui.setTooltip`, `ui.setWorldTooltip`,
+  `ui.setDropTarget`, `ui.setWorldDropTarget`, `game.autoplay` and the functions and hooks of a `bt` tree are wrapped the same
+  way. Game scripts in play mode keep their own rules.
+  Tools that ask for `{read, state}` only load and run as always.
+- The rule for "asks for more" is one function (`scan_declared_capabilities`, fa/core/js_capability_scan.h) for the dialog's
+  list and for the first filter. A tool's file is read as text to apply it, so a tool that is QuickJS bytecode or that hides its
+  declaration counts as wide. `project.validate` does not evaluate a skipped tool either and says in its `notes` that the tool
+  was not checked until the project is trusted. When trust is granted or taken back in the editor's own dialog, the tools are loaded again at once. A change made elsewhere
+  (`factoria trust` or `factoria trust --forget` in another terminal, another editor window) takes effect at the next scene load
+  or `script.reload` (`refresh_modules`), which ask the host again: when the answer is not the one the tools were loaded under,
+  they load again, in both directions (a revoked project's wide tools become stubs and its narrow ones get the `{read, state}`
+  scope). One question per load, and none for a project with no tools: `refresh_modules` asks and the reload it triggers uses that answer. Until then the tools stay
+  as they were loaded, and calls use the last answer the host gave; that answer is dropped (so the next call asks again) when the
+  tools load again (`reload_tools`: `script.reload` and `project_trust_changed`; `refresh_modules` drops it itself, both only
+  outside a run of tests), at the end of a run of tests and when the host's answer function is replaced. A run of tests
+  asks once, when it starts.
+  A stub's name and a loaded tool's name are one name: the tool that runs keeps it, whichever file comes first, and the file
+  that lost gets a load error naming both files (two stubs: the first file in load order keeps the name). The text of a tool
+  that is evaluated is the text the scan read, and `toolVersion.hash` is that text's hash, so a file edited between the scan
+  and the evaluation cannot run as something the scan did not see.
+- A trusted project runs both as before, and the test report lists what each test was granted beyond `{read, state}`
+  (`factoria test` prints `granted beyond {read, state}: writeProject`, `project.test` has `grantedCapabilities` on the
+  case). Trust is asked when the tools are loaded and when the tests start: after you trust a project in the editor or at
+  the terminal, the next scene load or `script.reload` loads the tools that were skipped, and the tests run as trusted the next time you run them.
+
+Who can grant: the editor's dialog, `factoria trust` at a terminal (no `--yes`: it refuses when stdin is not one) and the
+project creators of the machine (`factoria new`, the editor's New project, an Examples copy, and `project.create` when the
+user calls it straight (the CLI or the editor's console or menu: not an AI, an MCP client, nor a call that another command, a project's tool, a test or a game script makes, even one a person started), which trust the new project as a folder; a project made inside a project
+that is not trusted is not trusted either. A `project.create` that script code calls never trusts, wherever the script runs
+(`factoria test` and the debug adapter included): the script system marks every command its code calls. No command, MCP tool or script API grants or forgets. That is a boundary for
+what runs inside the engine; a program with a shell of its own can drive a terminal like a person, so trusting is your
+act, in your own terminal or in the editor. `project.trust_status` (read only) returns the items with their hashes,
+declared capabilities, `importedBy` for modules and status (`unchanged`, `new`, `changed`, `missing`), what changed,
+`needsDecision`, `incomplete`, `problems` and how to trust.
+
+A CI machine, whose checkouts are fresh, lists its absolute project folders in the environment variable
+`FACTORIA_TRUSTED_PROJECTS` (`;` on Windows, `:` elsewhere), trusted as folders: the owner's setting, never the project's.
+Only the `factoria` command line reads it (`factoria test`, `factoria call`, `factoria export`...). `factoria mcp`,
+`factoria dap` and the editor never do, since the AI client or code editor that starts them may take its environment from
+the project's own files (an `env` block of `.mcp.json`, a launch configuration); they also remove it from their
+environment, so nothing they start inherits it. A relative entry is ignored. `FACTORIA_PROJECT_TRUST_FILE` moves the
+record to another absolute file (the test runs give each test process its own, so they never touch the user's); only the
+`factoria` command line and the tests read it: `factoria mcp`, `factoria dap` and the editor ignore it and remove it from
+their environment (a check given an environment reader, as the editor's autotest does, also says so in `problems`), since a project's `.mcp.json` can set it. A record inside the project folder (once links and
+junctions are resolved), one whose path cannot be resolved and a relative path are not used. `problems` says which was
+ignored; no project is trusted by a record that is not used, and a grant is refused until it is fixed. The command line's environment can also come from a client's own settings (`.claude/settings.json`
+`env`, an `env` block of `.mcp.json`, a launch configuration): another way for a project's files to set it, which is why
+the servers and the editor ignore both variables. An agent that can run a shell is out of scope: it can run anything you
+can, trust or not (it can set the variable for a `factoria` it starts itself). `FACTORIA_AI_CONFIG` and `HOME` also move the record (it lives in the user's config folder); an MCP server of a project that you approve could set them for what it starts, a low risk, since approving it already lets it run its own command. In C++ (`fa/tooling/project_trust.h`):
+`project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.

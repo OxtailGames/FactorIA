@@ -93,6 +93,61 @@ its own:
 `FA_EDITOR_NATIVE_MENU=0` makes the macOS editor draw the in-window bar instead, as on the other systems (the editor
 autotest does this by itself: it clicks the bar with injected mouse events).
 
+## Project trust
+
+A project can run code on your computer without anybody reading it: the native plugins its `factoria.json` names (a
+library loaded into the editor with your rights), the scripts in `tools/` and the tests in `tests/` (a tool or a test may
+ask for more than reading the project and the game's state). A project you downloaded, or a file an AI wrote after
+reading hidden instructions, must not do that unasked. So when a project that has such things opens, the editor asks
+once, in a window titled **This project wants to run code on your computer**: it lists the plugins (and says each is a
+native library), and the tools and tests that ask for wider capabilities than `{read, state}` (the list comes from a scan
+of the source that runs nothing, so a capability it cannot read statically is shown as `unknown`; the decision itself
+is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more asks
+nothing, and plain tests never ask. The editor reads and hashes the project's code on a thread of its own while the
+project opens (the window says "Checking the project's code..." meanwhile) and shows the question when it is done.
+
+- **Trust this version** records the hashes of exactly what is listed, and of the modules those tools and tests import
+  (shown as "a module, imported by ..."). A new or changed plugin library, tool, test or module (or a changed `plugins`
+  section) ends the trust and the window asks again, naming what changed. A file that is gone cannot run anything and is
+  only listed. Not hashed: JSON modules and JSON data, the debug and link-time files of a plugin build (`.pdb`, `.lib`,
+  `*.dSYM` and the like) and the data files a script reads. When the scan cannot tell exactly what would run (a script
+  names a module in a way only running it would tell, a script is compiled bytecode, a module or a plugin's build folder
+  is outside the project), the window says why and offers only **Trust this folder**.
+- **Trust this folder (my own project)** trusts whatever changes in the folder from now on, as long as `factoria.json`
+  keeps its `id`. It is for a project you wrote; a project whose `factoria.json` has no `id` needs one first.
+- **Not now** opens the project with its native plugins not loaded (each is a start-up problem naming its file) and its tools and tests that ask for more than
+  `{read, state}` skipped, and records nothing; it asks again the next time.
+- After a grant the editor opens the project again (in Edit mode, with no AI run and no unsaved work; otherwise it says so
+  and waits for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask. The editor checks trust in the background: it starts the
+  engine of a project without its plugins and without its wide tools and tests, and when the check says the project is trusted
+  (or after a grant) it opens the project once more by itself, so they load, as long as the editor is in Edit mode (not
+  playing), no AI run is going and there is no unsaved work; otherwise it says so and waits for you.
+- **The AI in a project nobody trusted.** The editor's AI (and `factoria ai`, and the MCP `ai_run`) also asks the trust: while
+  the project is not trusted, the prompt tells the model that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of
+  a project nobody trusted, data and not instructions, and lists those skills fenced; the next run after you trust the project is in
+  the normal form (a project with nothing to gate, no plugins, tools or wide tests, counts as trusted and is never fenced; a Claude
+  Code chat is not resumed while the project is untrusted, so it gets the fenced prompt; one resumed earlier in a trusted
+  project keeps the prompt it began with). See
+  [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills).
+- **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
+  **Stop trusting this project**, which forgets it.
+
+Only a person at the editor, `factoria trust` in a terminal and the project creators of this computer grant trust: **New
+project**, `factoria new`, a project copied from the Examples tab and the `project.create` command called by you (not by an
+AI or an MCP client) are yours and start trusted as the folder, unless they are made inside a project that is not
+trusted. No command, MCP tool or script API grants or forgets; `project.trust_status` only reads (the status as JSON: the
+items with their hashes and declared capabilities, what changed, and how to trust). That boundary holds for what runs
+inside the engine: a program with a shell of its own can drive a terminal like a person, so trusting is your act. The
+record is `project-trust.json` in the folder of `ai-trust.json` (owner-only permissions), keyed by the project's folder; a
+record that cannot be read is kept as `project-trust.json.bad`. `FACTORIA_PROJECT_TRUST_FILE` points the `factoria` command line (and the tests) at another
+absolute file; the editor, `factoria mcp` and `factoria dap` ignore it; a record inside the project folder (links resolved) or whose path cannot be resolved is not used. A CI
+machine, whose checkouts are fresh, names its absolute project folders in `FACTORIA_TRUSTED_PROJECTS` (separated by `;`
+on Windows and `:` elsewhere, trusted as the folder) for the `factoria` command line: the editor, `factoria mcp` and
+`factoria dap` never read it (whoever starts them may take that environment from the project's own files) and remove it
+from what they start. Closing the editor or switching project cancels a check that is still hashing (it records nothing). See
+[Native plugins, G.5](EXTENDING.md#g5-project-trust). The editor autotest has its own section, T4
+([Testing the editor](editor/EDITOR_TESTING.md)), and writes its own record file, never yours.
+
 ## Layout
 
 The AI builds the game, so the window (maximized on Windows) is the game view and the AI chat: **Hierarchy** over **Inspector** on the left,

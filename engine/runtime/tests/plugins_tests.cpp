@@ -13,6 +13,7 @@
 #include "fa/core/fs.h"
 #include "fa/platform/input.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/plugins.h"
 #include "fa/scene/components.h"
 #include "fa/ui/ui.h"
@@ -102,6 +103,12 @@ struct Game {
         c.headless = true;
         c.graphics = false;
         c.hotReload = false;
+        c.projectTrusted = [] { return true; };  // the plugins below are the test's own: the gate has its own cases
+        return c;
+    }
+    EngineConfig untrusted() const {
+        EngineConfig c = cfg();
+        c.projectTrusted = nullptr;
         return c;
     }
 };
@@ -289,6 +296,121 @@ TEST_CASE("plugins: a plugin's functions and commands reach scripts and the comm
     CHECK(second.commands().has("probe.info"));
     second.shutdown();
     engine.shutdown();
+}
+
+TEST_CASE("plugins: a project that is not trusted opens none of its plugins and says how to trust it") {
+    static int s_inits;
+    s_inits = 0;
+    fa_register_static_plugin("gated", [](const FaPluginApi*) {
+        ++s_inits;
+        return 0;
+    });
+    const std::string abs = (stdfs::temp_directory_path() / "fa_gated_sdk" / "gated").generic_string();
+    Game game(R"({"gated": {"path": "native/gated"}, "sdk": {"path": ")" + abs + R"("}})");
+    // The script system asks the same answer when it loads the project's tools (and again on each reload): what a project
+    // with no plugin at all is asked is not the plugins' doing.
+    int scriptAsks = 0;
+    {
+        Game bare("{}");
+        EngineConfig cfg = bare.untrusted();
+        cfg.projectTrusted = [&scriptAsks] {
+            ++scriptAsks;
+            return false;
+        };
+        Engine engine;
+        std::string err;
+        REQUIRE(engine.init(cfg, nullptr, &err));
+        CHECK_FALSE(engine.plugins_held_back_for_trust());
+        engine.shutdown();
+    }
+    for (const bool answered : {false, true}) {  // no gate at all, then a gate that says no
+        EngineConfig cfg = game.untrusted();
+        int asked = 0;
+        if (answered)
+            cfg.projectTrusted = [&asked] {
+                ++asked;
+                return false;
+            };
+        Engine engine;
+        std::string err;
+        REQUIRE(engine.init(cfg, nullptr, &err));         // the game runs without them
+        CHECK(s_inits == 0);                              // the entry point of a static plugin is not called either
+        CHECK(asked == (answered ? scriptAsks + 1 : 0));  // by the plugins once, not once per plugin
+        CHECK(engine.plugins_held_back_for_trust());
+        std::string all;
+        for (const std::string& p : engine.runtime_impl().startupProblems) all += p + "\n";
+        INFO(all);
+        CHECK(all.find("plugin 'gated' is not loaded: this project is not trusted to run native code") !=
+              std::string::npos);
+        CHECK(all.find("native/gated/" + plugin_library("gated", runtime_platform())) != std::string::npos);
+        CHECK(all.find("factoria trust") != std::string::npos);
+        CHECK(all.find("File > Project Trust") != std::string::npos);
+        // Only the plugin whose path leaves the project says so.
+        const std::size_t sdk = all.find("plugin 'sdk'");
+        REQUIRE(sdk != std::string::npos);
+        CHECK(all.substr(sdk).find("is outside the project") != std::string::npos);
+        CHECK(all.substr(0, sdk).find("is outside the project") == std::string::npos);
+        // A script that calls it is told, not crashed; nothing of it is registered.
+        auto r = engine.scripts().eval("plugins.gated.anything()");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("not trusted") != std::string::npos);
+        CHECK(r.error().message.find("factoria trust") != std::string::npos);
+        engine.shutdown();
+    }
+    // The same project with the answer yes opens it.
+    Engine trusted;
+    std::string err;
+    REQUIRE(trusted.init(game.cfg(), nullptr, &err));
+    CHECK(s_inits == 1);
+    trusted.shutdown();
+    // A project with no plugin for this platform never asks.
+    const std::string other = std::string(runtime_platform()) == "android" ? "ios" : "android";
+    Game none(R"({"gated": {"path": "x", "platforms": [")" + other + R"("]}})");
+    EngineConfig cfg = none.untrusted();
+    int asked = 0;
+    cfg.projectTrusted = [&asked] {
+        ++asked;
+        return false;
+    };
+    Engine quiet;
+    REQUIRE(quiet.init(cfg, nullptr, &err));
+    CHECK(asked == scriptAsks);  // only the script system asks: no plugin of this platform to gate
+    CHECK_FALSE(quiet.plugins_held_back_for_trust());
+    CHECK(quiet.runtime_impl().startupProblems.empty());
+    quiet.shutdown();
+}
+
+TEST_CASE("plugins: a library the trust check did not read is not opened") {
+    const std::string platform = runtime_platform();
+    if (platform != "windows" && platform != "macos" && platform != "linux") return;  // those load a file by path
+    Game game(R"({"swapped": {"path": "native/swapped"}})");
+    const stdfs::path file = game.dir / "native/swapped" / plugin_library("swapped", platform);
+    stdfs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << "not a library";
+    for (const bool same : {false, true}) {
+        EngineConfig cfg = game.cfg();
+        std::vector<std::string> asked;
+        cfg.pluginLibraryUnchanged = [&asked, same](const std::string& f, std::string& why) {
+            asked.push_back(f);
+            if (!same) why = "the plugin library changed after the project was checked (test)";
+            return same;
+        };
+        Engine engine;
+        std::string err;
+        REQUIRE(engine.init(cfg, nullptr, &err));
+        REQUIRE(asked.size() == 1);
+        CHECK(asked[0].find("native/swapped/") != std::string::npos);
+        std::string all;
+        for (const std::string& p : engine.runtime_impl().startupProblems) all += p + "\n";
+        INFO(all);
+        if (!same) {  // refused before the loader saw the file
+            CHECK(all.find("changed after the project was checked (test)") != std::string::npos);
+            CHECK(all.find("cannot load") == std::string::npos);
+        } else {  // it goes on to the loader, which says it is no library
+            CHECK(all.find("cannot load") != std::string::npos);
+        }
+        engine.shutdown();
+    }
 }
 
 TEST_CASE("plugins: folders, ${VARIABLE} parts and library names") {

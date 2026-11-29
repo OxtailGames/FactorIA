@@ -71,7 +71,7 @@ std::string d3d12_removal_text(const std::string& reason, const std::string& dur
     if (!during.empty()) s += " while " + during;
     s += ": " + reason;
     if (!firstSeen.empty() && firstSeen != during) s += "; first seen while " + firstSeen;
-    if (!lastPipeline.empty()) s += "; last pipeline made or loaded: " + lastPipeline;
+    if (!lastPipeline.empty()) s += "; last pipeline being made or loaded: " + lastPipeline;
     if (!lastList.empty()) s += "; last list executed: " + lastList;
     return s;
 }

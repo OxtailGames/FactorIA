@@ -21,6 +21,19 @@
 
 namespace fa::test {
 
+// A platform backend whose name is not "fake": for the trust rule it is a real store (a plugin). Answers at once and counts the requests
+// it was given, so a test sees whether a refused call reached it.
+class StoreLikeBackend final : public PlatformBackend {
+public:
+    int requests = 0;
+    std::string name() const override { return "teststore"; }
+    std::vector<std::string> services() const override { return platform_services_all(); }
+    void request(std::uint64_t id, const std::string&, const Json&, const PlatformSink& sink) override {
+        ++requests;
+        sink.complete(id, Json::object());
+    }
+};
+
 inline void write_file(const std::filesystem::path& root, const std::string& rel, const std::string& text) {
     auto p = root / rel;
     std::filesystem::create_directories(p.parent_path());
@@ -43,9 +56,12 @@ struct TestHost : ScriptHost {
     std::string pendingScene;
     bool quitRequested = false;
     std::string initError;
+    // What the host answers to ScriptSystem::set_project_trusted: a test project is trusted unless a test says otherwise.
+    bool projectIsTrusted = true;
 
     explicit TestHost(const std::string& tag, const Json& settings = Json::object()) {
         ensure_builtin_components();
+        scripts.set_project_trusted([this] { return projectIsTrusted; });
         root = fs::make_temp_dir("fa_script_test_" + tag).value();
         fs::set_project_root(root);
         fs::set_user_dir(root / "save");
@@ -89,13 +105,30 @@ struct TestHost : ScriptHost {
     Input& input() override { return in; }
     Audio& audio() override { return au; }
     Physics& physics() override { return ph; }
-    MemoryClipboard clip;  // clipboard.* in tests: in memory, like a headless run
-    Clipboard* clipboard() override { return &clip; }
+    MemoryClipboard clip;                    // clipboard.* in tests: in memory, like a headless run
+    Clipboard* clipboardOverride = nullptr;  // a test that wants a clipboard that is not the in-memory stand-in
+    Clipboard* clipboard() override { return clipboardOverride ? clipboardOverride : &clip; }
+    UiSystem* uiOverride =
+        nullptr;  // a test that needs the UI's hooks (tooltips, drop targets) sets one before start()
+    UiSystem* ui() override { return uiOverride; }
     Renderer* renderer() override { return nullptr; }
     PlatformServices* platform_services() override { return &platformServices; }
     MemoryWebSocketClient websockets;              // websocket.connect in tests: a scripted server, game.websocket
     WebSocketClient* websocketOverride = nullptr;  // a test that wants another client (an unavailable one)
     WebSocketClient* websocket_client() override { return websocketOverride ? websocketOverride : &websockets; }
+    // What a window's host has: a client that is not the in-memory one (named like a system client, never available here).
+    std::unique_ptr<WebSocketClient> systemLikeWebSocket;
+    void use_system_like_websocket() {
+        systemLikeWebSocket = make_unavailable_websocket_client("curl", "the test host pretends to be a system client");
+        websocketOverride = systemLikeWebSocket.get();
+    }
+    // The platform backend of a store plugin instead of the fake one (the host starts with the fake).
+    StoreLikeBackend* storeLikeBackend = nullptr;
+    void use_store_like_platform_backend() {
+        auto backend = std::make_unique<StoreLikeBackend>();
+        storeLikeBackend = backend.get();
+        platformServices.set_backend(std::move(backend), "the test host pretends to be a store plugin");
+    }
     const I18n* i18n() override { return &loc; }
     std::string set_language(std::string_view language) override {  // what Engine::switch_language does
         const std::string previous = loc.language();

@@ -147,6 +147,11 @@ struct EngineConfig {
     // Where the native plugins' libraries are (fa/runtime/plugins.h): an exported game keeps them next to its executable.
     // "" = in each plugin's folder (factoria.json "plugins"), as `factoria run`, the editor and tests use them.
     std::string pluginDir;
+    // Called with a plugin library's file (UTF-8, the file about to be opened) right before the engine opens it, after
+    // projectTrusted answered true: false (and `why`) refuses to open it. A host that trusts a project by the hashes of its
+    // files (apply_project_trust) says here whether the library is still the file those hashes were made of, so a file
+    // swapped after the trust check never runs. Empty: no check (the exported player, tests).
+    std::function<bool(const std::string& file, std::string& why)> pluginLibraryUnchanged;
     // Which backend answers the game's `platform` calls (docs/PLATFORM.md, "Which backend runs"): "" = automatic (the store
     // plugin the game declares, else platformFallback), "fake" (deterministic, in memory: headless runs, tests, `factoria
     // call/session` and the MCP server always use it), "none", or the name of a plugin that registered a backend.
@@ -184,6 +189,10 @@ struct EngineConfig {
     // the frames do not depend on the machine. A game with a window always uses the timed budget; a replay uses the units
     // its recording kept.
     bool timedLoads = false;
+    // Whether the project's own code may run: its native plugins, and its tests and tools beyond {read, state}. The host
+    // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
+    // plugins come from the export: only the game next to the player's own executable). Empty: the project is not trusted.
+    std::function<bool()> projectTrusted;
 };
 
 class Engine final : public ScriptHost {
@@ -226,6 +235,11 @@ public:
     Json stop_input_recording();
     bool input_recording() const;
     std::size_t input_recording_frames() const;  // frames recorded so far
+
+    // True when Engine::init left out a native plugin of this platform because EngineConfig::projectTrusted said no (or was
+    // empty): the plugin loader only, never a tool or a test that asked the same function. A host that finds the project
+    // trusted later starts the engine again so those plugins load.
+    bool plugins_held_back_for_trust() const;
 
     // True while the world is a Play session's copy of the scene (the editor sets it from Play to Stop, also while paused): what a
     // command writes into it is thrown away at Stop. A command that edits the scene's own data (SceneSettings.lightmaps after a bake)

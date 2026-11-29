@@ -15,9 +15,11 @@
 #include "fa/ai/savers.h"
 #include "fa/ai/tool_catalog.h"
 #include "fa/core/date.h"
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_trust.h"
 #include "util.h"
 
 namespace fa::ai {
@@ -314,6 +316,9 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     images_.clear();
     imagePaths_.clear();
     SessionResult r;
+    runTrusted_.reset();
+    trustWarned_ = false;
+    const ScopedRunProjectTrust runTrust(run_trusted());
     for (const auto& path : imageFiles) {
         auto img = load_image_data(path);
         if (!img) {
@@ -397,9 +402,40 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
 }
 
+bool AgentSession::run_trusted() {
+    if (runTrusted_) return *runTrusted_;
+    // No project: nothing to distrust.
+    bool trusted = false;
+    try {
+        trusted = opt_.projectTrusted
+                      ? opt_.projectTrusted()
+                      : (opt_.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt_.projectDir)));
+    } catch (const std::exception& e) {
+        if (!trustWarned_) {  // once per run, however often the answer is asked again
+            trustWarned_ = true;
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = std::string("Could not check whether the project is trusted (") + e.what() +
+                        "); treating it as not trusted for this run.";
+            emit(info, 0, opt_.role);
+        }
+    } catch (...) {
+        if (!trustWarned_) {
+            trustWarned_ = true;
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = "Could not check whether the project is trusted; treating it as not trusted for this run.";
+            emit(info, 0, opt_.role);
+        }
+    }
+    runTrusted_ = trusted;
+    return trusted;
+}
+
 // The skills this role is offered, for its system prompt (docs/SKILLS.md). `native`: the CLI lists them itself.
 static void add_prompt_skills(PromptContext& pctx, const AiConfig& config, const SessionOptions& opt,
-                              const std::string& role, bool native) {
+                              const std::string& role, bool native, bool projectTrusted) {
+    pctx.projectTrusted = projectTrusted;
     SkillsContext sctx;
     sctx.projectDir = opt.projectDir;
     sctx.env = opt.env;
@@ -458,11 +494,25 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     for (const std::string& note : extPlan.notes) serverNotes.push_back(note);
     // Claude Code lists the skills itself. Codex also finds them (.agents/skills of the project), but the prompt keeps its lines: a
     // Codex that does not scan that folder (an older one) still knows the names and reads them with skills_read.
-    add_prompt_skills(pctx, config_, opt_, role, extPlan.support.skills && pc.kind == ProviderKind::ClaudeCode);
+    add_prompt_skills(pctx, config_, opt_, role, extPlan.support.skills && pc.kind == ProviderKind::ClaudeCode,
+                      run_trusted());
     const std::string fullPrompt = build_system_prompt(pctx) + "\n\n# Task\n" + task;
     // A follow-up message continues the CLI's session: the system prompt is already part of it, so only the task is sent.
-    const bool canResume = depth == 0 && cli_supports_resume(pc);
+    // A project nobody trusted never continues a session: a resumed one does not get the prompt again, so it would keep the normal form
+    // it began with (the project may have lost its trust since: a pull changed a gated file).
+    const bool canResume = depth == 0 && pctx.projectTrusted && cli_supports_resume(pc);
     const Conversation& prev = opt_.conversation;
+    if (depth == 0 && !pctx.projectTrusted && cli_supports_resume(pc) && !prev.cliSessionId.empty() &&
+        prev.key == pc.name) {
+        // A session of this chat is dropped: the chat would look forgetful for no visible reason, so say why and what ends it. (Not on the
+        // first message of a chat: nothing is lost yet.)
+        AgentEvent info;
+        info.type = AgentEvent::Type::Info;
+        info.text = "This project is not trusted, so " + pc.name +
+                    " starts a fresh session each time and does not remember earlier messages. Run `factoria trust` "
+                    "(or File > Project Trust... in the editor) to let it continue one session.";
+        emit(info, depth, role);
+    }
     const bool resuming = canResume && !prev.cliSessionId.empty() && prev.key == pc.name;
     CliRunRequest req;
     req.prompt = resuming ? task : fullPrompt;
@@ -487,6 +537,18 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     req.pluginDirs = extPlan.pluginDirs;
     req.skillDirs = extPlan.skillDirs;
     req.skillDirs.insert(req.skillDirs.end(), extPlan.implicitSkillDirs.begin(), extPlan.implicitSkillDirs.end());
+    if (!pctx.projectTrusted) {
+        // A project nobody trusted: its own skills are not handed to the CLI as skills of its own (Claude Code's plugin, Codex's
+        // .agents/skills); the prompt lists them fenced as data instead.
+        req.skillDirs.erase(std::remove_if(req.skillDirs.begin(), req.skillDirs.end(),
+                                           [&](const std::string& d) {
+                                               return is_project_skill_dir(d, opt_.projectDir) ||
+                                                      std::find(extPlan.projectSkillDirs.begin(),
+                                                                extPlan.projectSkillDirs.end(),
+                                                                d) != extPlan.projectSkillDirs.end();
+                                           }),
+                            req.skillDirs.end());
+    }
     req.hooks = extPlan.hooks;
     req.userPluginsOff = extPlan.userPluginsOff;
     req.projectSettingsOff = extPlan.projectSettingsOff;
@@ -711,14 +773,18 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
                                    {"message", sub.error.empty() ? "sub-agent stopped: " + sub.stopReason : sub.error},
                                    {"stopReason", sub.stopReason},
                                    {"partialResult", sub.finalText}}));
+            tr.dataMarker = agent_report_marker(r);  // the partial result is another model's text
             return finish(tr, Json::parse(tr.content));
         }
         tr.content = sub.finalText.empty() ? "(sub-agent finished without a report)" : sub.finalText;
+        tr.dataMarker = agent_report_marker(r);  // another model's output reaches this one as data
         return finish(tr, Json(tr.content));
     }
     if (toolServers && toolServers->owns(call.name)) {  // a tool of one of the user's external tool servers
         ToolResult r = toolServers->call(call);
         r.content = clip_text(r.content, kMaxToolResultChars);
+        // Whatever a tool server answers, a failure included (its message is the server's text), is data; isError travels apart.
+        r.dataMarker = tool_server_content_marker(toolServers->server_of(call.name));
         return finish(r, Json(r.content));
     }
     auto it = toolToCommand_.find(call.name);
@@ -738,6 +804,15 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         CommandCapabilityScope capabilities(granted, role_denial_hint(role));
         cr = registry_.call(it->second, callInput);
     }
+    // A command that writes the project may have changed what the trust hash covers (AGENTS.md, a script): the answer asked at the start
+    // of the run is asked again, for the prompts built from here on and for skills.read / skills.list on this thread.
+    // Only a command that declared writeProject says so itself: the registry fills {read, state, writeProject} into every command that
+    // declared nothing, which would ask again after almost every call.
+    if (const CommandInfo* written = registry_.info(it->second);
+        written && written->capabilitiesDeclared && written->capabilities.has(Capability::WriteProject)) {
+        runTrusted_.reset();
+        ScopedRunProjectTrust::update(run_trusted());
+    }
     if (!cr.ok) {
         // A command the model has not seen the definition of (listed in the catalog, not offered in full): the schema comes
         // with the error, so one failed call is enough to learn the arguments.
@@ -750,6 +825,8 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         }
         tr.isError = true;
         tr.content = clip_text(dump(cr.error), kMaxToolResultChars);
+        // The error of a content command can quote what it read (a path, a line of a file, a regex): data as well.
+        if (command_carries_project_content(it->second)) tr.dataMarker = project_content_marker();
         return finish(tr, cr.error);
     }
     Json shown = cr.result;
@@ -787,6 +864,9 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         }
     }
     tr.content = clip_text(dump(shown), kMaxToolResultChars);
+    // Project content (a file, a log, test output, a feedback report) reaches the model as data, not as instructions: run() wraps
+    // `content` once the hooks and the savers have read it; the event (`shown`) and the command's JSON stay as they are.
+    if (command_carries_project_content(it->second)) tr.dataMarker = project_content_marker();
     return finish(tr, shown);
 }
 
@@ -913,7 +993,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     planOptions.catalog = opt_.toolCatalog;
     const ToolPlan plan = plan_tools(registry_, planOptions);
     pctx.toolCatalog = plan.catalogText;
-    add_prompt_skills(pctx, config_, opt_, role, false);
+    add_prompt_skills(pctx, config_, opt_, role, false, run_trusted());
     req.system = build_system_prompt(pctx);
     req.tools = plan.tools;
     if (!toolServers.empty()) {
@@ -1272,8 +1352,8 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                 if (post.updatedToolOutput)
                     r.content = post.updatedToolOutput->is_string() ? post.updatedToolOutput->get<std::string>()
                                                                     : dump(*post.updatedToolOutput);
-                if (!post.feedback.empty()) r.content += "\n\n[Hook feedback]\n" + context_text(post.feedback);
-                if (!post.context.empty()) r.content += "\n\n[Context from hooks]\n" + context_text(post.context);
+                if (!post.feedback.empty()) r.hookNotes += "\n\n[Hook feedback]\n" + context_text(post.feedback);
+                if (!post.context.empty()) r.hookNotes += "\n\n[Context from hooks]\n" + context_text(post.context);
                 if (post.stop && hookStopReason.empty())
                     hookStopReason = post.stopReason.empty() ? "A hook stopped the run" : post.stopReason;
             }
@@ -1354,7 +1434,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                 body["loopGuard"] = redirect->text;
                 r.content = dump(body);
             } else {
-                r.content += "\n\n" + redirect->text;
+                r.hookNotes += "\n\n" + redirect->text;  // our own words: after the data, not inside it
             }
         };
 
@@ -1380,6 +1460,13 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
             const std::int64_t toolStartMs = unix_time_ms_now();
             results.push_back(run_tool(call));
             observe(call, results.back());
+            // Only now: the hooks and the loop guard read the result as the command returned it; the model gets data under its
+            // marker and the hooks' own words after it.
+            ToolResult& done = results.back();
+            if (!done.dataMarker.empty()) done.content = wrap_content_for_model(done.dataMarker, done.content);
+            done.content += done.hookNotes;
+            done.dataMarker.clear();
+            done.hookNotes.clear();
             toolMs.push_back(unix_time_ms_now() - toolStartMs);
         }
         if (is_cancelled(cancel_)) {

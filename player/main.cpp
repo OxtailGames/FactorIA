@@ -2,13 +2,16 @@
 //
 //   Desktop : factoria_player [projectDir | game.pak] [--scene S] [--fullscreen] [--frames N] [--input F] [--dump-state F]
 //             [--screenshot F] [--persist-storage] [--version] [--help]
-//             Without an argument the game is, in this order: the folder "<exe dir>/game" (or
-//             "<exe dir>/../Resources/game" inside a macOS .app) when it contains factoria.json; else the pack
-//             "<exe dir>/game.pak" (or "<exe dir>/../Resources/game.pak"), the one archive a `factoria export
-//             --release` writes in place of the folder (fa/core/pack.h); else the current directory. A game.pak given
-//             as the argument is mounted the same way. While a pack is mounted fa::fs answers every project-relative
-//             path from it, and the project root is the (absent) game/ folder next to the pack, so a file the game
-//             writes with a relative path lands there as it always did; save games go to the user folder.
+//             A `factoria export --release` writes ONE archive, game.pak (fa/core/pack.h), next to the executable
+//             ("<exe dir>/game.pak", or "<exe dir>/../Resources/game.pak" inside a macOS .app), marked `release` in its
+//             header. The player looks for it first, and when it is marked it runs ONLY that pack: a loose "game"
+//             folder, the current folder, a projectDir or game.pak argument and --scene are ignored, each with one line
+//             on stderr ("ignored: this is a release build, it runs only its game.pak"). Without a release pack (a
+//             development export, a pack without the mark, a player run by hand) the game is, in this order: the argument;
+//             else the folder "<exe dir>/game" (or "<exe dir>/../Resources/game") when it contains factoria.json; else
+//             the pack next to the executable; else the current directory. A game.pak is mounted so fa::fs answers every
+//             project-relative path from it, and the project root is the (absent) game/ folder next to the pack, so a
+//             file the game writes with a relative path lands there as it always did; save games go to the user folder.
 //             The log of every run also goes to <save folder>/log.txt, and a crash leaves a report (stack + last log
 //             lines; a minidump on Windows) in <save folder>/crashes (fa/core/crash.h, docs/EXPORTING.md). On Windows the
 //             player is a GUI program (no console window); started from a terminal it prints to that terminal.
@@ -19,8 +22,10 @@
 // Mobile entry points are UNTESTED on the Linux development machine (CI builds them).
 #include "fa/core/engine_version.h"
 #include <cctype>
+#include <algorithm>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "fa/core/build_info.h"
 #include "fa/core/crash.h"
@@ -143,7 +148,8 @@ int main() {
                          ".\nhint: game.pak must be the pack `factoria export --release` writes.");
     g_cfg.projectDir = "/game";
     g_cfg.hotReload = false;
-    g_cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    g_cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    g_cfg.projectTrusted = [] { return true; };  // the export's own plugins (the web build has none that load)
     g_cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     auto proj = fa::load_project(g_cfg.projectDir);
     if (!proj.ok()) return web_error("error: " + proj.error().to_string());
@@ -184,20 +190,56 @@ int main() {
 namespace {
 
 stdfs::path executable_dir() {
-    std::error_code ec;
 #if defined(_WIN32)
-    wchar_t buf[MAX_PATH * 4];
-    DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(sizeof(buf) / sizeof(buf[0])));
-    if (n > 0) return stdfs::path(std::wstring(buf, n)).parent_path();
+    // Grow the buffer while the name is truncated (n == size): 1040, 2080, ... up to 32768 characters (a path is at most
+    // 32767), and give up when that one is truncated too.
+    for (DWORD size = MAX_PATH * 4;; size = std::min<DWORD>(size * 2, 32768)) {
+        std::wstring buf(size, L'\0');
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), size);
+        if (n == 0) break;
+        if (n < size) return stdfs::path(buf.substr(0, n)).parent_path();
+        if (size >= 32768) break;
+    }
 #elif defined(__APPLE__)
+    std::error_code ec;
     char buf[4096];
     uint32_t size = sizeof(buf);
     if (_NSGetExecutablePath(buf, &size) == 0) return stdfs::weakly_canonical(buf, ec).parent_path();
 #else
+    std::error_code ec;
     stdfs::path p = stdfs::read_symlink("/proc/self/exe", ec);
     if (!ec) return p.parent_path();
 #endif
-    return stdfs::current_path(ec);
+    return stdfs::path();  // unknown: nothing counts as "next to the executable"
+}
+
+// Set by the Vulkan player just before it hands the game to the OpenGL one (Linux), after saying the "ignored" lines.
+// The OpenGL player reads it and removes it from its environment, so the game's own child processes do not inherit it.
+constexpr const char* kIgnoredSaidEnv = "FA_INTERNAL_IGNORED_SAID";
+
+// True when the variable is set; it is removed from the environment then (and there is nothing to remove otherwise).
+bool take_ignored_said_env() {
+    const bool said = std::getenv(kIgnoredSaidEnv) != nullptr;
+    if (said) {
+#if defined(_WIN32)
+        _putenv_s(kIgnoredSaidEnv, "");  // an empty value removes the variable
+#else
+        ::unsetenv(kIgnoredSaidEnv);
+#endif
+    }
+    return said;
+}
+
+// Only inside a macOS bundle (<name>.app/Contents/MacOS/<exe>) are ../Resources and ../Frameworks the game's own: a
+// player installed in some folder does not trust that folder's siblings. A function, so no condition on it is a
+// constant (MSVC C4127) on the platforms that have no bundle.
+bool in_macos_bundle(const stdfs::path& exeDir) {
+#if defined(__APPLE__)
+    return !exeDir.empty() && exeDir.filename() == "MacOS";
+#else
+    (void)exeDir;
+    return false;
+#endif
 }
 
 bool has_project(const stdfs::path& dir) {
@@ -310,8 +352,12 @@ void print_usage() {
         "                [--input <replay.json>] [--dump-state <file>] [--screenshot <file>] [--persist-storage]\n"
         "                [--version] [--help]\n"
         "  projectDir  folder containing factoria.json, or a game.pak (default: ./game next to the executable, else\n"
-        "              ./game.pak next to it, else the current directory)\n"
+        "              ./game.pak next to it, else the current directory). Only the game next to the executable is\n"
+        "              trusted: for a folder or pack given here, native plugins stay closed and tools and tests that\n"
+        "              ask for more than read and state are skipped; use `factoria trust` and `factoria run` for it.\n"
         "  --scene     start scene override, project-relative (e.g. scenes/level2.scene.json)\n"
+        "              A release build (game.pak made by `export --release`) runs only its own pack: projectDir and\n"
+        "              --scene are ignored there, with a line on stderr.\n"
         "  --fullscreen  start fullscreen (overrides factoria.json display.fullscreen)\n"
         "  --frames N  draw N frames, then exit: 0, or 1 when a script failed (a crash exits non-zero too); for CI "
         "smoke tests\n"
@@ -448,8 +494,59 @@ int main(int argc, char** argv) {
     // An exported game keeps its native plugins next to the executable (Contents/Frameworks in a macOS .app); a game
     // folder passed on the command line uses the plugins' own folders, as `factoria run` does.
     stdfs::path projectDir, pluginDir, packFile;
+    // Whether the game and its plugins are the files that sit next to THIS executable (an export): what the player trusts.
+    // A folder or a game.pak named on the command line, or the current folder, is somebody's project, whatever sits
+    // beside it (a downloaded zip can hold a pack, a factoria.json that names plugins and the libraries).
+    bool fromExport = false;
     std::error_code ec;
-    if (!projectArg.empty()) {
+    // The pack of a `--release` export sits next to the executable (game.pak, or ../Resources/game.pak in a macOS .app).
+    // When its header says `release` the player runs ONLY that pack: no loose game folder, current folder, project
+    // argument or --scene can replace the shipped game (docs/exporting/EXPORTING_DESKTOP.md, "Release build"). A
+    // development pack (flags 0) and a build without a pack keep the lookup below.
+    const stdfs::path exeDir = executable_dir();
+    const bool inBundle = in_macos_bundle(exeDir);
+    const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
+    stdfs::path nextToExe, nextToExePlugins;
+    if (exeDir.empty()) {
+        // The executable's folder is unknown: no pack, game folder or plugin beside it can be told from the current folder's.
+    } else if (stdfs::is_regular_file(exeDir / fa::kPackFileName, ec)) {
+        nextToExe = exeDir / fa::kPackFileName;
+        nextToExePlugins = exeDir;
+    } else if (inBundle && stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
+        nextToExe = resources / fa::kPackFileName;
+        nextToExePlugins = exeDir.parent_path() / "Frameworks";
+    }
+    bool releasePack = false;
+    std::vector<std::string> ignored;  // what a release build ignored of the command line, said once (flush_ignored)
+    // Not said again when the Vulkan player that exec'd this one has said them already (set just before the exec).
+    const bool ignoredSaidByParent = take_ignored_said_env();
+    const auto flush_ignored = [&ignored, ignoredSaidByParent] {
+        if (!ignoredSaidByParent)
+            for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
+        ignored.clear();
+    };
+    if (!nextToExe.empty()) {
+        auto opened = fa::PackReader::open(nextToExe);
+        if (!opened.ok())
+            return startup_error("error: cannot read '" + fa::fs::path_to_utf8(nextToExe) +
+                                 "' (the game.pak next to this player): " + opened.error().message +
+                                 "\nhint: remove that file, or export the game again with this version of FactorIA.\n");
+        releasePack = opened.value()->is_release();
+    }
+    if (releasePack) {
+        const char* why = "ignored: this is a release build, it runs only its game.pak";
+        // Printed once the run is settled (flush_ignored below): the Vulkan player may still hand the game to the OpenGL
+        // one, which prints them itself.
+        if (!projectArg.empty()) ignored.push_back(std::string(why) + " (the argument '" + projectArg + "')");
+        if (!scene.empty()) ignored.push_back(std::string(why) + " (--scene " + scene + ")");
+        if (has_project(exeDir / "game") || (inBundle && has_project(resources / "game")))
+            ignored.push_back(std::string(why) + " (the loose game folder next to it)");
+        packFile = nextToExe;
+        projectDir = nextToExe.parent_path() / "game";
+        pluginDir = nextToExePlugins;
+        fromExport = true;
+        scene.clear();
+    } else if (!projectArg.empty()) {
         if (stdfs::is_regular_file(projectArg, ec)) {  // factoria_player path/to/game.pak
             packFile = projectArg;
             projectDir = packFile.parent_path() / "game";
@@ -458,34 +555,33 @@ int main(int argc, char** argv) {
             projectDir = projectArg;
         }
     } else {
-        stdfs::path exeDir = executable_dir();
-        const stdfs::path resources = exeDir.parent_path() / "Resources";
-        if (has_project(exeDir / "game")) {
+        if (!exeDir.empty() && has_project(exeDir / "game")) {
             projectDir = exeDir / "game";
             pluginDir = exeDir;
-        } else if (has_project(resources / "game")) {
+            fromExport = true;
+        } else if (inBundle && has_project(resources / "game")) {
             projectDir = resources / "game";
             pluginDir = exeDir.parent_path() / "Frameworks";
-        } else if (stdfs::is_regular_file(exeDir / fa::kPackFileName,
-                                          ec)) {  // a --release export: the whole game in one file
-            packFile = exeDir / fa::kPackFileName;
-            projectDir = exeDir / "game";
-            pluginDir = exeDir;
-        } else if (stdfs::is_regular_file(resources / fa::kPackFileName, ec)) {
-            packFile = resources / fa::kPackFileName;
-            projectDir = resources / "game";
-            pluginDir = exeDir.parent_path() / "Frameworks";
+            fromExport = true;
+        } else if (!nextToExe.empty()) {  // a development pack: the whole game in one file
+            packFile = nextToExe;
+            projectDir = nextToExe.parent_path() / "game";
+            pluginDir = nextToExePlugins;
+            fromExport = true;
         } else {
             projectDir = stdfs::current_path();
         }
     }
     if (!packFile.empty()) {
         // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
-        if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok())
+        if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok()) {
+            flush_ignored();
             return startup_error("error: " + mounted.error().to_string() + "\n");
+        }
         fa::fs::set_project_root(projectDir);
     }
     if (packFile.empty() ? !has_project(projectDir) : !fa::fs::exists(fa::kProjectFileName)) {
+        flush_ignored();
         return startup_error(
             std::string("error: no ") + fa::kProjectFileName + " in '" +
             (packFile.empty() ? projectDir : packFile).string() +
@@ -498,8 +594,13 @@ int main(int argc, char** argv) {
     cfg.scene = scene;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    // Only a game that came out of an export trusts its plugins: the files that sit next to this executable (its game.pak or
+    // game folder and the libraries beside them). A game folder or game.pak named on the command line, or the current
+    // folder, is somebody's project: its plugins (pluginDir may still say where their libraries are) stay shut until the
+    // project is trusted and run with `factoria run`; the player cannot read the trust record and has no flag that skips it.
+    if (fromExport) cfg.projectTrusted = [] { return true; };
     cfg.maxFrames = frames;
-    cfg.pluginDir = pluginDir.generic_string();
+    cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     if (auto proj = fa::load_project(cfg.projectDir); proj.ok()) {
         fa::fs::set_user_dir(desktop_user_dir(proj->id));
@@ -530,13 +631,19 @@ int main(int argc, char** argv) {
         if (!execFailed && !glPlayer.empty() && !std::getenv(fa::kGpuFallbackFromEnv)) {
             cfg.gpuBackendFailed = [glPlayer, args](const std::string& backend, const std::string& why) {
                 if (backend != "vulkan") return;
+                // This player has said the "ignored" lines (flush_ignored); the OpenGL one must not say them again.
+                ::setenv(kIgnoredSaidEnv, "1", 1);
                 auto r = fa::exec_gl_player(glPlayer, args, backend, why);
+                ::unsetenv(kIgnoredSaidEnv);  // only back here when the exec failed
                 FA_WARN("player", "{}; this player draws with its own sokol backend", r.error().message);
             };
         }
 #endif
+        // The Vulkan player that started the OpenGL one in its place has exec'd by now: its lines are the OpenGL player's.
+        flush_ignored();
         report_crashes_to_file(fa::fs::user_dir(), *proj);
     } else {
+        flush_ignored();
         return startup_error("error: " + proj.error().to_string() + "\n");
     }
     if (checkRun) {
@@ -660,7 +767,10 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
             std::string("factoria_player " FA_ENGINE_VERSION " (build ") + fa::build_fingerprint() + ")");
     fa::EngineConfig cfg;
     cfg.hotReload = false;
-    cfg.exportedPlayer = true;      // no read checks on the script API objects, errors may blame an old player
+    cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    cfg.projectTrusted = [] {
+        return true;
+    };  // its plugins, tools and tests are the export's own: its maker trusted them
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
 #if defined(__ANDROID__)
     auto* activity = static_cast<ANativeActivity*>(const_cast<void*>(sapp_android_get_native_activity()));

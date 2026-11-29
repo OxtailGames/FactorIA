@@ -989,7 +989,7 @@
       for (const n of this.nexts) n.cancel();
       return this;
     }
-    onComplete(fn) { this.o.onComplete = ((prev) => () => { if (prev) prev(this); fn(this); })(this.o.onComplete); return this; }
+    onComplete(fn) { fn = bindUntrusted(fn); this.o.onComplete = ((prev) => () => { if (prev) prev(this); fn(this); })(this.o.onComplete); return this; }
     next(target, props, options) {
       const t = makeTween(target, props, options);
       if (this.cancelled) { t.cancelled = true; if (this.dropped) t.dropped = true; else t.$resolve(false); return t; }
@@ -1059,6 +1059,7 @@
 
   function makeTween(target, props, options) {
     const o = Object.assign({ duration: 1, delay: 0, ease: "linear", repeat: 0, yoyo: false }, options || {});
+    for (const k of ["onStart", "onUpdate", "onComplete", "ease"]) o[k] = bindUntrusted(o[k]);
     if (typeof target === "number") {
       if (typeof props !== "number") throw new Error("tween(from, to, { onUpdate }): both values must be numbers, e.g. tween(0, 100, { duration: 2, onUpdate: (v) => label.text = String(v) })");
       if (typeof o.onUpdate !== "function") throw new Error("tween(from, to, options) needs options.onUpdate(value) to receive the value");
@@ -1112,13 +1113,29 @@
     for (const t of tweens.list.slice()) if (target === undefined || t.target === target) t.cancel();
   }
 
+  // ======================================================================================================== untrusted callbacks
+  // A callback that the code of an untrusted project's tool registers (a timer, a world.on listener, an input.onBack handler, a
+  // WebSocket handler, a tween callback) is called later, by the game's frames, outside that tool. It remembers where it came from:
+  // the engine calls it counted as untrusted code, with {read, state} as the most a command can do (ScriptSystem::Impl::callUntrusted).
+  // Every place that keeps a function for later goes through it: timers, listeners (world/game/ui/platform/i18n/animation/video/music
+  // .on), input.onBack, WebSocket handlers, tween callbacks, audio.play onEnded, ui drop targets and tooltips, game.autoplay and the
+  // functions of a behaviour tree. Not wrapped: promise continuations a tool leaves pending (the job queue is the engine's, a
+  // continuation cannot be tagged) and behaviours (an entity's Script component names a project script, which is game code the engine
+  // builds at the next sync).
+  function bindUntrusted(fn) {
+    if (typeof fn !== "function" || !N.untrustedNow()) return fn;
+    const bound = function (...args) { return N.callUntrusted(fn, this, ...args); };
+    bound.$orig = fn;
+    return bound;
+  }
+
   // ======================================================================================================== timers
   const timers = {
     list: [], nextId: 1, now: 0,
     add(owner, seconds, fn, repeat) {
       if (typeof fn !== "function") throw new Error("after/every expect a function as second argument");
       if (!(seconds >= 0)) throw new Error("after/every expect a duration in seconds >= 0");
-      const t = { id: this.nextId++, owner, due: this.now + seconds, interval: seconds, repeat, fn, cancelled: false };
+      const t = { id: this.nextId++, owner, due: this.now + seconds, interval: seconds, repeat, fn: bindUntrusted(fn), cancelled: false };
       this.list.push(t);
       return { cancel() { t.cancelled = true; }, get active() { return !t.cancelled; } };
     },
@@ -1171,7 +1188,7 @@
     if (typeof name !== "string" || typeof fn !== "function") throw new Error("world.on(name, fn) expects an event name and a function");
     let arr = listeners.get(name);
     if (!arr) { arr = []; listeners.set(name, arr); }
-    const l = { fn, owner: owner ?? null, dead: false };
+    const l = { fn: bindUntrusted(fn), owner: owner ?? null, dead: false };
     arr.push(l);
     return () => { l.dead = true; const a = listeners.get(name); if (a) { const i = a.indexOf(l); if (i >= 0) a.splice(i, 1); } };
   }
@@ -1427,7 +1444,7 @@
     onBack(fn) {
       if (typeof fn !== "function")
         throw new Error(`input.onBack(fn) expects a function, e.g. input.onBack(() => { if (menu.open) { menu.close(); return true; } return false; }), but got ${inspect(fn)}`);
-      const handler = { fn };
+      const handler = { fn: bindUntrusted(fn) };
       backHandlers.push(handler);
       return () => { const i = backHandlers.indexOf(handler); if (i >= 0) backHandlers.splice(i, 1); };
     },
@@ -1735,7 +1752,7 @@
         at ? at[7] : "", at ? at[8][0] : 0, at ? at[8][1] : 0, at ? at[8][2] : 0, at ? at[9][0] : 360, at ? at[9][1] : 360, at ? at[9][2] : 0,
         at ? at[10][0] : 0, at ? at[10][1] : 0, at ? at[10][2] : 0, at ? at[11] : 0,
         at ? at[12][0] : false, at ? at[12][1] : -1, at ? at[12][2] : 0.4, at ? at[12][3] : 1500);
-      if (o.onEnded && id) voiceEnded.set(id, o.onEnded);  // a sound that did not start (id 0) never ends: no callback
+      if (o.onEnded && id) voiceEnded.set(id, bindUntrusted(o.onEnded));  // a sound that did not start (id 0) never ends: no callback
       return id;
     },
     // activeVoices() -> [{ id, path, bus, volume, pitch, pan, loop, music, source }], oldest first: the sounds that play now.
@@ -2401,7 +2418,7 @@
       if (typeof fn !== "function") {
         throw new Error(`game.autoplay(fn) expects a function that gets the bot state and returns the actions to hold, e.g. game.autoplay((bot) => ["move_right"]), but got ${inspect(fn)}`);
       }
-      autoplayFn = fn;
+      autoplayFn = bindUntrusted(fn);
     },
     // A named mark of the run in the play.auto report ("boss", "shop"); { ends: "won" | "lost" } also ends the run. Does nothing outside play.auto.
     phase(name, options) {
@@ -2753,13 +2770,13 @@
       const h = entityHandle(target, "ui.setDropTarget(widget, rule)");
       if (rule !== null && typeof rule !== "boolean" && typeof rule !== "function") throw new Error(`ui.setDropTarget(widget, rule): rule is true, false, a function ({ source, payload }) => boolean, or null to remove it, but got ${inspect(rule)}`);
       dropFns.delete(h);
-      if (typeof rule === "function") dropFns.set(h, rule);
+      if (typeof rule === "function") dropFns.set(h, bindUntrusted(rule));
       N.uiSetDropTarget(h, rule === null ? 0 : typeof rule === "function" ? 3 : rule ? 1 : 2);
     },
     // The same for a drop over no widget (the map): true by default; false refuses; a function ({ source, payload, x, y }) => boolean can look at the map.
     setWorldDropTarget(rule) {
       if (rule !== null && typeof rule !== "boolean" && typeof rule !== "function") throw new Error(`ui.setWorldDropTarget(rule): rule is true, false, a function ({ source, payload, x, y }) => boolean, or null for the default (true), but got ${inspect(rule)}`);
-      worldDropFn = typeof rule === "function" ? rule : null;
+      worldDropFn = typeof rule === "function" ? bindUntrusted(rule) : null;
       N.uiSetDropTarget(null, rule === null ? 0 : typeof rule === "function" ? 3 : rule ? 1 : 2);
     },
     // The widget that follows the pointer during the drag (its centre under the pointer, ignored by hit tests). Call it from the
@@ -2787,7 +2804,7 @@
       tooltipFns.delete(h);
       N.uiSetTooltipFn(h, false);
       if (typeof what === "function") {
-        tooltipFns.set(h, what);
+        tooltipFns.set(h, bindUntrusted(what));
         N.uiSetTooltipFn(h, true);
         return;
       }
@@ -2802,7 +2819,7 @@
     // null removes it. It lasts until the scene unloads.
     setWorldTooltip(fn) {
       if (fn !== null && typeof fn !== "function") throw new Error(`ui.setWorldTooltip(fn) expects a function (x, y) => content | null, or null to remove it, but got ${inspect(fn)}`);
-      worldTooltipFn = fn;
+      worldTooltipFn = bindUntrusted(fn);
       N.uiSetWorldTooltipFn(fn !== null);
     },
   };
@@ -3359,12 +3376,12 @@
         throw new Error(`websocket.on(${platformArg(event)}, fn): unknown event${sug ? ` (did you mean '${sug}'?)` : ""}; use ${quotedList(WS_EVENTS)}`);
       }
       if (typeof fn !== "function") throw new Error(`websocket.on(${platformArg(event)}, fn): fn must be a function, but got ${platformArg(fn)}`);
-      st.handlers[event].push(fn);
+      st.handlers[event].push(bindUntrusted(fn));
       return () => this.off(event, fn);
     }
     off(event, fn) {
       const list = wsStates.get(this).handlers[event];
-      const i = list ? list.indexOf(fn) : -1;
+      const i = list ? list.findIndex((h) => h === fn || h.$orig === fn) : -1;
       if (i >= 0) list.splice(i, 1);
     }
     // send(data) -> true when the message was queued, false when the connection is not open (still connecting, waiting to
@@ -4295,7 +4312,13 @@
   }
   function btFn(label, fn) {
     if (typeof fn !== "function") throw new Error(`bt.${label} expects a function, e.g. bt.${label}((bb) => bb.ready), but got ${inspect(fn)}`);
-    return fn;
+    return bindUntrusted(fn);  // a tree a tool builds is ticked later by game code: its conditions and actions keep the tool's rule
+  }
+  function btHooks(hooks) {  // onEnter / onExit of an action: functions kept for later too
+    if (hooks === null || typeof hooks !== "object" || !N.untrustedNow()) return hooks;
+    const out = {};
+    for (const k of Object.keys(hooks)) out[k] = bindUntrusted(hooks[k]);
+    return out;
   }
   function btSeconds(label, s) {
     if (!(typeof s === "number" && s >= 0)) throw new Error(`bt.${label}(seconds): seconds must be a number >= 0, but got ${inspect(s)}`);
@@ -4432,7 +4455,7 @@
     selector: (...children) => btNode("selector", { type: "selector", children: btChildren("selector", children) }),
     parallel: (...args) => { const [o, children] = btParallelArgs(args); return { type: "parallel", succeed: o.succeed, children }; },
     condition: (fn) => ({ type: "condition", fn: btFn("condition", fn) }),
-    action: (fn, hooks = {}) => ({ type: "action", fn: btFn("action", fn), hooks }),
+    action: (fn, hooks = {}) => ({ type: "action", fn: btFn("action", fn), hooks: btHooks(hooks) }),
     wait: (seconds) => ({ type: "wait", seconds: btSeconds("wait", seconds) }),
     cooldown: (seconds, child) => ({ type: "cooldown", seconds: btSeconds("cooldown", seconds), children: btChildren("cooldown", [child]) }),
     repeat: (child, times) => ({ type: "repeat", times: btTimes(times), children: btChildren("repeat", [child]) }),
@@ -5232,6 +5255,14 @@
     for (const t of tests) {
       if (f && !t.name.toLowerCase().includes(f)) continue;
       if (t.skip) { results.push({ name: t.name, skipped: true, passed: true, ms: 0 }); continue; }
+      // What the test asks for beyond {read, state}. A project nobody trusted does not run it (the test is reported skipped, not
+      // failed); a trusted one runs it and the report lists what it was granted.
+      const wide = N.testWideCapabilities(t.capabilities);
+      if (wide.length && !N.projectTrusted()) {
+        results.push({ name: t.name, trustSkipped: true, passed: false, wide, ms: 0,
+          message: `skipped: the test asks for the capabilities [${wide.join(", ")}] (more than {read, state}) and this project is not trusted, so it did not run. ${N.trustHow()}` });
+        continue;
+      }
       testCurrentName = t.name;
       N.forgetLoggedErrors();  // a script error is logged once per place and text: this test must see again the ones it causes
       const seq0 = N.logSeq();  // before the resets below: an error they log counts for this test
@@ -5242,7 +5273,7 @@
       N.captionClear();
       N.testAccessibility();
       N.testQuit(true);
-      N.clipboardSet("");
+      N.clipboardReset();
       N.testSystemLanguages();
       N.testDevice();
       if (N.renderScaleGet() !== 1) N.renderScaleSet(1);
@@ -5305,7 +5336,7 @@
       testExpected = [];
       consoleErrorsOn = false;
       consoleErrorTexts.clear();
-      results.push({ name: t.name, passed, message, loggedError, ms: N.nowMs() - start, seq0, seq1: N.logSeq() });
+      results.push({ name: t.name, passed, message, loggedError, ms: N.nowMs() - start, seq0, seq1: N.logSeq(), granted: wide });
     }
     N.resetInput();
     N.setTimeScale(1); pausedScale = null; tweens.reset();

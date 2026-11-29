@@ -14,6 +14,7 @@
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/api_export.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
 #include "fa/tooling/validate.h"
@@ -63,6 +64,8 @@ Command make_new_command() {
         o.force = ctx.args.has("force");
         auto r = create_project(absolute_path(ctx.args.pos(0)), tmpl, o);
         if (!r.ok()) return report_failure(ctx, r.error().message, r.error().hint);
+        // A project made here is its owner's own, trusted as a folder; with --force the folder may hold someone else's files.
+        if (!o.force) trust_created_project(fs::path_from_utf8(r->dir));
         if (ctx.args.has("json")) {
             print_json(ctx.out, r->to_json());
             return 0;
@@ -300,7 +303,8 @@ Command make_export_command() {
          "FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json); without a "
          "keystore it is an error unless --allow-debug-key is given. Linux, Windows, macOS: the whole game in ONE "
          "file, game.pak, next to the executable instead of a game/ folder, with the scripts compiled to bytecode "
-         "(export.scriptBytecode: false in factoria.json keeps them as source)."},
+         "(export.scriptBytecode: false in factoria.json keeps them as source). The player then runs only that "
+         "pack: a game/ folder, a project argument and --scene are ignored."},
         {"allow-debug-key", "",
          "Android --release without export.android.signing: sign with the debug key instead of failing. Fine for "
          "trying the build on your own device; Google Play rejects it, so never upload that build."},

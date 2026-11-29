@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,6 +40,7 @@
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/json.h"
 #include "fa/core/process.h"
 #include "fa/core/types.h"
@@ -330,13 +332,23 @@ struct DownloadRequest {
     std::string what;                  // "JDK 21 (Eclipse Temurin)": names the download in errors
     std::function<void(std::uint64_t bytesSoFar)> onBytes;  // about twice a second while it runs; may be empty
     const CancelFlag* cancel = nullptr;
+    // 0 = no limit. A file bigger than this is refused (curl gets --max-filesize, and SetupContext::fetch checks the
+    // size of the file that arrived, since a reply without a Content-Length passes curl's own limit and is only refused
+    // once it is whole on disk).
+    std::uint64_t maxBytes = 0;
+    // True = the download must end (after the redirects) on a GitHub release address: https on github.com,
+    // objects.githubusercontent.com or release-assets.githubusercontent.com (fa::release_download_host_allowed). A
+    // download that ends anywhere else is deleted and fails.
+    bool githubReleaseOnly = false;
 };
 
 struct DownloadResult {
     bool ok = true;
     bool cancelled = false;
-    int httpStatus = 0;  // the server's status when it answered with an error (404, 403...); 0 = none or unknown
-    Error error;         // when !ok: what failed and how to fix it
+    bool tooBig = false;   // when !ok: the file was bigger than DownloadRequest::maxBytes (refused, nothing kept)
+    int httpStatus = 0;    // the server's status when it answered with an error (404, 403...); 0 = none or unknown
+    Error error;           // when !ok: what failed and how to fix it
+    std::string finalUrl;  // where the download ended after the redirects ("" = the downloader did not say)
 };
 using Downloader = std::function<DownloadResult(const DownloadRequest&)>;
 
@@ -346,7 +358,8 @@ using Downloader = std::function<DownloadResult(const DownloadRequest&)>;
 // kills curl.
 Downloader curl_downloader(ProcessRunner run = {});
 
-struct SetupCache;  // optional per-process cache of the Android repository listing (below)
+struct SetupTestSeams;  // fa/tooling/setup_testing.h: only tests include it
+struct SetupCache;      // optional per-process cache of the Android repository listing (below)
 
 struct SetupContext {
     ExportEnvLookup env = system_export_env();
@@ -367,6 +380,9 @@ struct SetupContext {
     std::shared_ptr<SetupCache> cache;                      // null = every call fetches what it needs again
     bool verifyVendorSdkFiles =
         true;  // verify_installed_vendor_sdk checks the pinned hashes; tests with fake DLLs set false
+    // Test seams (a pinned download's hash, the release keys): defined in fa/tooling/setup_testing.h, which only tests
+    // include. Null in every real run, so no caller can weaken a check by accident.
+    std::shared_ptr<const SetupTestSeams> testSeams;
 
     // The effective values (the defaults above filled in).
     std::string home_dir() const;
@@ -398,6 +414,23 @@ struct SetupLicense {
     std::string text;   // the full text to show to the user before they agree
 };
 
+// Where an installed component's files came from (an entry of the pin table, fa/tooling/setup_pins.h).
+struct SetupOrigin {
+    std::string pin;  // the table id: "cmake", "ffmpeg"...
+    std::string version;
+    std::string urlHost;      // "github.com"
+    std::string source;       // "pinned" | "vendor checksum" | "per-file pins"
+    std::string hashChecked;  // "yes" (the install checked it), "no", or "unknown" (installed before this was recorded)
+    // `release`: `players` only, the release the packages came from ("v0.40.0"). `check`: how each download was
+    // checked, for `players` "signed manifest" (SHA256SUMS signed with a release key) or "GitHub digest" (a release
+    // below 0.40.0), for the JDK and the Android command-line tools the hash of the vendor's listing ("SHA-1 of
+    // Google's listing..."). `version` is what was installed, which can differ from the pinned one (the newest
+    // command-line tools revision).
+    std::string release;
+    std::string check;
+    Json to_json() const;
+};
+
 struct SetupComponent {
     std::string
         id;  // "android" | "players" | "webplayer" | "cmake" | "xcode" | "appimage" | "shaders" | "vscode" | "ffmpeg" | "launcher" |
@@ -410,6 +443,8 @@ struct SetupComponent {
     int installSizeMb = 0;               // download size of an install, approximately (0 = nothing to download)
     std::vector<SetupLicense> licenses;  // licenses to show before `acceptLicenses`; only while not yet accepted
     bool canInstall = false;             // `setup.install` can do something here
+    std::vector<SetupOrigin>
+        origin;  // installed: which pinned downloads it came from; empty when nothing was downloaded
     Json to_json() const;
 };
 

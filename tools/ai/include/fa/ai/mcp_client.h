@@ -92,6 +92,11 @@ public:
     // Sorted by name.
     std::vector<ToolDef> tool_defs() const;
     bool owns(const std::string& toolName) const { return routes_.count(toolName) > 0; }
+    // The name of the server that offers `toolName` ("" when none does).
+    std::string server_of(const std::string& toolName) const {
+        auto it = routes_.find(toolName);
+        return it == routes_.end() ? std::string() : it->second.client->name();
+    }
     // Calls the tool and shapes the answer like any other tool result (text; images; isError).
     ToolResult call(const ToolCall& call);
     // The servers that connected, with how many tools each offers: [{name, tools, description}].

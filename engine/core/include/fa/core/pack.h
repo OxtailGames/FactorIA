@@ -5,7 +5,7 @@
 //
 // File format (version 2, what PackWriter writes), all integers little-endian:
 //
-//   offset 0    header, 16 bytes   "FAPACK\r\n" (8)  u32 format version (2)  u32 flags (0)
+//   offset 0    header, 16 bytes   "FAPACK\r\n" (8)  u32 format version (2)  u32 flags (PackFlags)
 //   offset 16   the data: each file's blocks back to back, file after file in PACK ORDER (the order the game first read
 //               them in, fa::PackWriter::set_order; the files no recorded session read come last, sorted by path), so a
 //               scene's files lie next to each other and a load reads the drive mostly forward
@@ -82,6 +82,16 @@
 namespace fa {
 
 inline constexpr std::uint32_t kPackFormatVersion = 2;
+
+// The header's flags word, one bit each. The format version stays 2: every pack written before the flags had a meaning
+// carries 0, which reads as "a development pack" (what a pack without a flag always was). A reader that meets a bit it
+// does not know refuses the pack (a newer FactorIA made it), so a bit never changes what an older player does silently.
+enum PackFlags : std::uint32_t {
+    // Bit 0: exported with `--release` (also every web export): the desktop player runs ONLY this pack. It ignores a
+    // loose game folder next to it, the current folder, a project or pack given as argument and --scene.
+    kPackFlagRelease = 1u << 0,
+};
+inline constexpr std::uint32_t kPackKnownFlags = kPackFlagRelease;
 inline constexpr std::uint32_t kPackBlockSize = 256 * 1024;  // the most bytes one block decodes to (format 2)
 inline constexpr const char* kPackFileName =
     "game.pak";  // where an export puts it: next to the executable (see EXPORTING.md)
@@ -150,6 +160,9 @@ public:
     // The export uses it for export.pack.codec (docs/exporting/EXPORTING_DESKTOP.md, "Release build").
     void set_default_codec(std::optional<Codec> codec) { defaultCodec_ = codec; }
 
+    // The header's flags (PackFlags, or-ed): 0 = a development pack (the default), kPackFlagRelease for a release export.
+    void set_flags(std::uint32_t flags) { flags_ = flags; }
+
     // Compression level for every file (fa::CompressOptions::level; 0 = each codec's default).
     void set_level(int level) { level_ = level; }
 
@@ -172,6 +185,7 @@ private:
     std::vector<Item> items_;
     std::vector<std::string> order_;
     int level_ = 0;
+    std::uint32_t flags_ = 0;
     std::optional<Codec> defaultCodec_;
     Codec choose_codec(Codec chosenByType) const {
         return chosenByType != Codec::Store && defaultCodec_ ? *defaultCodec_ : chosenByType;
@@ -223,6 +237,9 @@ public:
     // A fixed number (the pack file's modification time when it was opened) for every file: a pack never changes.
     std::int64_t modified_time() const { return mtime_; }
     std::uint32_t format_version() const { return version_; }
+    // The header's flags (PackFlags; 0 for a format 1 pack and every pack written before the flags existed).
+    std::uint32_t flags() const { return flags_; }
+    bool is_release() const { return (flags_ & kPackFlagRelease) != 0; }
     bool mapped() const {
         return map_ != nullptr;
     }  // reads come from memory: a mapping or open_memory (else positional reads)
@@ -305,6 +322,7 @@ private:
     std::vector<Entry> entries_;  // sorted by path
     std::vector<Block> blocks_;
     std::uint32_t version_ = 0;
+    std::uint32_t flags_ = 0;
     std::uint32_t blockSize_ = kPackBlockSize;
     std::int64_t mtime_ = 0;
     std::intptr_t native_ = -1;          // the open file (HANDLE or descriptor), shared by every reader thread

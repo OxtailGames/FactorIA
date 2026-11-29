@@ -17,6 +17,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/setup_parse.h"
+#include "fa/tooling/setup_testing.h"
 #include "setup_job.h"
 
 using namespace fa;
@@ -55,6 +56,7 @@ struct World {
     std::set<std::string> blocked;              // urls whose download waits until it is cancelled
     std::mutex mu;
     std::vector<std::string> requested, ran;
+    std::map<std::string, std::string> pinSha256;  // pin id -> the hash of the test's fake download
 
     World() {
         root = fs::make_temp_dir("fa_editor_setup").value();
@@ -75,8 +77,7 @@ struct World {
     void serve_cmake() {
         const std::string name = "cmake-3.31.6-macos-universal.tar.gz";
         const std::string content = "the cmake archive " + std::string(300, 'c');
-        served[std::string(kCmakeBase) + "cmake-3.31.6-SHA-256.txt"] =
-            std::string(64, 'e') + "  cmake-3.31.6-files-v1.json\n" + sha256_hex(content) + "  " + name + "\n";
+        pinSha256["cmake"] = sha256_hex(content);  // the fake archive stands for the pinned one
         served[std::string(kCmakeBase) + name] = content;
     }
 
@@ -88,6 +89,7 @@ struct World {
             return std::string();  // no PATH, no JAVA_HOME, no ANDROID_HOME: only the folders of this world
         };
         c.host = host;
+        setup_test_seams(c).pinSha256 = pinSha256;
         c.hostArch = "aarch64";
         c.engineVersion = "0.1.3";
         c.executableDir = exeDir.string();
@@ -543,8 +545,6 @@ TEST_CASE("setup job: an install runs on a worker with its progress, and finishe
 
     const std::vector<std::string> lines = job.recent_lines();
     CHECK(std::any_of(lines.begin(), lines.end(),
-                      [](const std::string& l) { return l.find("Looking up the checksum") != std::string::npos; }));
-    CHECK(std::any_of(lines.begin(), lines.end(),
                       [](const std::string& l) { return l.find("Downloading CMake 3.31.6") != std::string::npos; }));
     {
         std::lock_guard<std::mutex> lock(outerMu);
@@ -595,7 +595,7 @@ TEST_CASE("setup job: Cancel stops the download and nothing is installed") {
     w.served[kTagsUrl] =
         R"({"tag_name":"v0.1.3","assets":[{"name":")" + name +
         R"(","size":1000,"browser_download_url":"https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/)" +
-        name + R"(","digest":null}]})";
+        name + R"(","digest":"sha256:)" + std::string(64, '0') + R"("}]})";  // a release before 0.40.0: GitHub's digest
     w.blocked.insert("https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/" + name);
     SetupJob job;
     SetupInstallOptions opt;
@@ -640,7 +640,7 @@ TEST_CASE("setup job: a destructor cancels a running install instead of waiting 
     w.served[kTagsUrl] =
         R"({"tag_name":"v0.1.3","assets":[{"name":")" + name +
         R"(","size":1000,"browser_download_url":"https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/)" +
-        name + R"(","digest":null}]})";
+        name + R"(","digest":"sha256:)" + std::string(64, '0') + R"("}]})";  // a release before 0.40.0: GitHub's digest
     w.blocked.insert("https://github.com/OxtailGames/FactorIA/releases/download/v0.1.3/" + name);
     const auto started = std::chrono::steady_clock::now();
     {

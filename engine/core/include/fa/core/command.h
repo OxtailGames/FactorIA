@@ -16,6 +16,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
@@ -169,7 +170,26 @@ std::optional<CommandCaller> command_caller_from_env_value(const char* value);
 std::optional<CommandCaller> command_caller_from_env();  // reads kCallerEnvVar
 
 CommandCaller command_caller();  // the caller of the command running on this thread (User outside any scope)
+// How many CommandRegistry::call()s this thread is inside of, of any registry (0 outside any command). Inside the handler of a
+// command that was called straight (the CLI's `factoria call`, the editor's console, a menu) it is 1; a command a project's tool
+// or another command calls from its handler sees 2 or more. A handler that must act only for a person's direct call, not for
+// code running on the person's behalf (a tool's script is the user's caller too), asks command_caller() == User and this <= 1.
+std::size_t command_call_depth();
 const char* command_caller_name(CommandCaller caller);  // "the user", "an AI agent", "an MCP client"
+
+// True while a command that script code called (a project's tool, a test, a game script through fa.call) is running on this
+// thread. The script system raises it around every command it hands to the registry (ScriptCodeScope), whatever the call depth:
+// `factoria test` and the debug adapter run a test's code at depth 1, so the depth alone cannot tell a person's direct call from
+// code running on the person's behalf. A handler that must act only for a person asks this too (project.create's trust).
+bool script_code_running();
+// Raises script_code_running() on this thread for its lifetime (nests: a counter, not a flag).
+class ScriptCodeScope {
+public:
+    ScriptCodeScope();
+    ~ScriptCodeScope();
+    ScriptCodeScope(const ScriptCodeScope&) = delete;
+    ScriptCodeScope& operator=(const ScriptCodeScope&) = delete;
+};
 
 // What the caller of the command running on this thread may do (capability.h). It is the set of the caller's kind
 // (capability_sets::cli_user for the User, mcp for Mcp, agent for Agent; command_caller() includes the process-wide floor)
@@ -379,5 +399,32 @@ struct CommandCapabilityRow {
 // Declares every row on `registry` (CommandRegistry::declare_capabilities). A row naming a command that is not registered is a
 // bug of the module (a renamed command): it is logged as an error, not ignored.
 void declare_command_capabilities(CommandRegistry& registry, std::initializer_list<CommandCapabilityRow> rows);
+
+// Project content as data for a model (the "AI sees project text as data" rule, ARCHITECTURE_COMMANDS.md, "Project content is
+// data"). Text a project carries (files, logs, test output, feedback reports) can hold hidden instructions; the code that
+// sends a command's result to a model (the MCP server's tools/call, the in-engine agent's execute_tool) wraps it. The JSON
+// scripts and `factoria call` see is never changed.
+// True for the commands whose result carries text the model must not obey: `project_content_commands()`.
+// The rule that decides the set: a command is in it when its result holds free text or names that came from a file, a log, a
+// script, the running game, a project's scenes and documents (entity names, tags, string fields, layer and bone names an
+// import brought in), a remote server or another model (file contents and names, search hits, logs, test and validation output,
+// script values and errors, feedback reports, verdicts and the server's replies, skills, asset provenance, copied entities,
+// recorded transcripts and play sessions, a vision model's verdict, another agent's report or review). Prefer marking too much
+// over too little. A command whose result the engine generates alone (docs, settings values, versions, numbers, ids,
+// measurements) stays out, and so does one that only writes.
+bool command_carries_project_content(std::string_view command);
+// Every command of that set, sorted by name (the instruction texts list them from here).
+const std::vector<std::string>& project_content_commands();
+// The one-line marker that precedes project content.
+std::string project_content_marker();
+// The marker of what an external MCP server (or another tool) returned.
+std::string tool_server_content_marker(std::string_view serverName);
+// The marker of what a sub-agent (another model) reported back.
+std::string agent_report_marker(std::string_view role);
+// `text` in a fenced block (backticks, always longer than the longest run of backticks in `text`, so the content cannot close
+// it), without the marker.
+std::string fence_content(std::string_view text);
+// marker + "\n" + fence_content(text).
+std::string wrap_content_for_model(std::string_view marker, std::string_view text);
 
 }  // namespace fa

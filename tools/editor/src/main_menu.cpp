@@ -99,6 +99,14 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "the GitHub sign-in "
                         "and what waits to be sent"));
     file.push_back(
+        with(menu::action(
+                 "Project Trust...",
+                 [this] { trust_check_start(TrustCheck::Menu); },  // the window opens when the check is done
+                 have),
+             "menu:project-trust",
+             "Whether this project may run code on this computer (its native plugins, tools and tests): what it "
+             "contains, what changed since you trusted it, and a button to stop trusting it"));
+    file.push_back(
         with(menu::action("Set Up This Computer...", [this] { open_setup_window(); }), "menu:setup",
              "Install what an export needs: the Android build tools, the players of other platforms, CMake, Xcode"));
     if (!native) {  // on macOS Quit is in the app menu
@@ -286,6 +294,27 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     help.push_back(doc_item("AI providers setup", "ai-providers", "AI_PROVIDERS.md"));
     help.push_back(doc_item("Scripting guide", "scripting", "SCRIPTING.md"));
     help.push_back(doc_item("Engine feedback guide", "engine-feedback", "ENGINE_FEEDBACK.md"));
+    if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
+        Item check =
+            with(menu::action("Check for Updates...", [this] { start_update_check(true); }), "menu:check-updates",
+                 "Ask GitHub now whether a newer FactorIA is out (works with the start-up check turned off)");
+        // Asked each time the menu is shown (and when the native macOS menu opens), not only when the frame built it:
+        // the check ends on its own thread, and an idle editor draws no frame in between.
+        check.enabledFn = [this] { return updateStage_ == UpdateStage::Idle && !updateChecking_; };
+        help.push_back(std::move(check));
+        Item atStart = menu::action("Check for Updates When the Editor Opens", [this] {
+            updateCheckAtStart_ = !updateCheckAtStart_;
+            if (autotest_) return;  // the autotest never touches the user's files
+            if (auto r = set_update_check_enabled(update_settings_file(), updateCheckAtStart_); !r)
+                notify("Cannot save this setting: " + r.error().to_string(), 1);
+        });
+        atStart.checked = updateCheckAtStart_;
+        atStart.atName = "menu:update-check-at-start";
+        atStart.tooltip =
+            "Ask GitHub for a newer FactorIA each time the editor opens. Off: the editor never asks by itself; "
+            "Check for Updates... still does";
+        help.push_back(std::move(atStart));
+    }
 
     menu::MainMenu m;
     m.items.push_back(with(menu::submenu("File", std::move(file)), "menu:file"));

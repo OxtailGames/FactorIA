@@ -1,6 +1,7 @@
 #include "fa/ai/http.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -41,6 +42,41 @@ bool http_has_libcurl() {
 #else
     return false;
 #endif
+}
+
+namespace {
+
+// True when `ref` starts with a URI scheme (RFC 3986: a letter, then letters, digits, "+", "-" or ".", then ":") before
+// any "/", "?" or "#". "https:evil.com" and "https://evil.com" both do, so neither is read as a relative path.
+bool has_scheme(const std::string& ref) {
+    if (ref.empty() || !std::isalpha(static_cast<unsigned char>(ref[0]))) return false;
+    for (std::size_t i = 1; i < ref.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(ref[i]);
+        if (c == ':') return true;
+        if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') return false;
+    }
+    return false;
+}
+
+}  // namespace
+
+std::string resolve_location(const std::string& base, const std::string& location) {
+    const std::size_t schemeEnd = base.find("://");
+    // Absolute: it has a scheme ("/go?to=https://x/" is a path with a query, not an address, and has none before its "/").
+    if (has_scheme(location)) return location;
+    if (schemeEnd == std::string::npos) return location;
+    // Scheme-relative: "//host/x" is another host, with the scheme of `base`.
+    if (location.rfind("//", 0) == 0) return base.substr(0, schemeEnd + 1) + location;
+    const std::size_t hostEnd = base.find_first_of("/?#", schemeEnd + 3);
+    const std::string origin = base.substr(0, hostEnd);
+    if (!location.empty() && location[0] == '/') return origin + location;
+    // Relative to the document: `base` without its fragment (and, for a path, its query).
+    const std::string noFragment = base.substr(0, base.find('#'));
+    if (!location.empty() && location[0] == '?') return noFragment.substr(0, noFragment.find('?')) + location;
+    if (!location.empty() && location[0] == '#') return noFragment + location;
+    const std::string path = noFragment.substr(0, noFragment.find('?'));
+    const std::size_t slash = path.find_last_of('/');
+    return (slash == std::string::npos || slash < schemeEnd + 3 ? origin + "/" : path.substr(0, slash + 1)) + location;
 }
 
 namespace {
@@ -157,6 +193,11 @@ HttpResponse curl_request(const HttpRequest& req) {
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     resp.status = static_cast<int>(code);
+    {
+        char* effective = nullptr;
+        if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective)
+            resp.finalUrl = effective;
+    }
     if (rc != CURLE_OK) {
         if (is_cancelled(req.cancel)) {
             resp.cancelled = true;
@@ -288,7 +329,11 @@ HttpResponse http_request_curl_exe(const HttpRequest& req) {
                     proxyBlock = false;
                     continue;
                 }  // proxy CONNECT reply: real response follows
-                if (resp.status >= 300 && resp.status < 400 && !resp.header("location").empty()) continue;  // followed
+                if (resp.status >= 300 && resp.status < 400 && !resp.header("location").empty()) {  // followed
+                    resp.finalUrl =
+                        resolve_location(resp.finalUrl.empty() ? req.url : resp.finalUrl, resp.header("location"));
+                    continue;
+                }
                 phase = Phase::Body;
                 std::string rest = std::move(pending);
                 pending.clear();
@@ -303,6 +348,7 @@ HttpResponse http_request_curl_exe(const HttpRequest& req) {
     po.onStderrLine = [&](std::string_view l) { errText += std::string(l) + "\n"; };
     auto run = run_process(po);
     cleanup();
+    if (resp.finalUrl.empty()) resp.finalUrl = req.url;
     if (!run) {
         resp.error = run.error().message;
         return resp;

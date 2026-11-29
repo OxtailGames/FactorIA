@@ -300,6 +300,7 @@ Result<void> install_player(const Project& p, const stdfs::path& player, const s
 Result<void> pack_game(const Project& p, const std::string& platform, const std::vector<std::string>& files,
                        const stdfs::path& packFile, ExportReport& report) {
     PackWriter writer;
+    writer.set_flags(kPackFlagRelease);  // pack_game is only for release exports (desktop --release, web)
     const PackExportSettings& pack = p.settings.pack;
     // export.pack.codec: a name replaces the codec of every file the default would compress; "auto" keeps each type's
     // own, except that a Windows export with the DirectStorage option on packs them as gdeflate.

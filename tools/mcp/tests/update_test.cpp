@@ -145,8 +145,8 @@ TEST_CASE("mcp update: a notice is added once to the next tool result, after the
     CHECK(notice.find("second note") != std::string::npos);
     CHECK(notice.find("first note\n") == std::string::npos);
     INFO(content.dump());
-    CHECK(content[0]["text"].get<std::string>().find("state") !=
-          std::string::npos);  // the result stays the first block
+    CHECK(content[1]["text"].get<std::string>().find("state") !=
+          std::string::npos);  // the result (marker, fenced text) stays before the notice
     CHECK(rig.server.pending_tool_notices().empty());
     CHECK(Rig::last_text(rig.call("engine_update_status")).find("[FactorIA notice]") == std::string::npos);  // once
 }

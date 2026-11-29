@@ -15,6 +15,7 @@
 #include "fa/tooling/bundle.h"
 #include "fa/tooling/feedback.h"
 #include "fa/tooling/mcp_config.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/core/log.h"
 #include "util.h"
 
@@ -79,6 +80,7 @@ Result<std::string> write_project_typings(const std::string& projectDir) {
         cfg.hotReload = false;
         cfg.memoryStorage = true;
         cfg.platformBackend = "fake";
+        apply_project_trust(cfg, projectDir);  // the typings of an untrusted project leave its plugins' functions out
         Engine engine;
         std::string err;
         if (!engine.init(cfg, nullptr, &err)) {
