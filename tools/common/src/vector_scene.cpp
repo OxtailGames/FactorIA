@@ -98,10 +98,10 @@ int VecScene::pick_in_context(int item, int context) const {
     return cur;
 }
 
-Result<VecScene> vector_scene(const std::string& svg) {
+Result<VecScene> vector_scene(const std::string& svg, const ImportLimits& limits) {
     SvgDoc doc;
     try {
-        doc = SvgDoc::parse(svg, "the SVG");
+        doc = SvgDoc::parse(svg, "the SVG", limits);
     } catch (const CommandError& e) {
         return Error{e.what(), e.hint};
     }
@@ -252,14 +252,14 @@ std::vector<int> vector_shapes_in_rect(const VecScene& scene, const VecRect& box
 }
 
 Result<Image> vector_rasterize(const std::string& svg, const VecRect* region, int width, int height,
-                               std::vector<std::string>* warnings) {
+                               std::vector<std::string>* warnings, const ImportLimits& limits) {
     if (width < 1 || height < 1 || width > 16384 || height > 16384)
         return Error{std::format("The picture size {}x{} is outside 1 to 16384 pixels.", width, height),
                      "Ask for the size of the part of the screen that shows the drawing."};
     try {
         std::string text = svg;
         if (region) {
-            SvgDoc doc = SvgDoc::parse(svg, "the SVG");
+            SvgDoc doc = SvgDoc::parse(svg, "the SVG", limits);
             VecRect r = *region;
             if (!(r.width() > 0) || !(r.height() > 0))
                 return Error{"The region to draw is empty.", "Give a region with a width and a height above 0."};
@@ -271,7 +271,8 @@ Result<Image> vector_rasterize(const std::string& svg, const VecRect* region, in
             text = doc.write();
         }
         std::vector<std::string> w;
-        assets_detail::SvgRaster raster = assets_detail::rasterize_svg_text(text, width, height, "none", 0.0, 0, w);
+        assets_detail::SvgRaster raster =
+            assets_detail::rasterize_svg_text(text, width, height, "none", 0.0, 0, w, limits);
         if (warnings)
             for (const std::string& s : w)
                 if (std::find(warnings->begin(), warnings->end(), s) == warnings->end()) warnings->push_back(s);

@@ -79,8 +79,10 @@ std::string index_path_string(const std::vector<int>& path);
 // A name for a new layer that no layer of the document uses: "pixels", then "pixels 2", ...
 std::string unique_layer_name(const Json& doc, const std::string& base);
 
-// A PNG of the project as a picture (nullopt when it is missing or does not decode), and a picture written as a PNG of the project.
-std::optional<Image> read_png_file(const std::string& projectDir, const std::string& rel);
+// A picture of the project (a PNG), read under `limits` (the project's importLimits: project_import_limits_or_default, read once by the
+// command and passed to every picture it reads). The error says why it cannot be read: a file that is missing, one that does not decode,
+// or one over a limit (is_import_limit_error: its hint names the setting that raises it). And a picture written as a PNG of the project.
+Result<Image> read_project_picture(const std::string& projectDir, const std::string& rel, const ImportLimits& limits);
 void write_png_file(const std::string& projectDir, const std::string& rel, const Image& img);
 
 // ---- results ------------------------------------------------------------------------------------------------------

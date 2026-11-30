@@ -255,6 +255,13 @@ Raster render_content(Ctx& ctx, const ImageLayer& layer, const ImageCelView& cel
             std::string text = layer.svg;
             if (!layer.source.empty()) {
                 auto path = resolve_project_path(ctx.projectDir, layer.source);
+                if (path.ok()) {
+                    try {
+                        assets_detail::require_source_size(*path, ctx.import_limits());
+                    } catch (const CommandError& e) {
+                        ctx.fail(layer.pointer + "/source", e.what(), e.hint);
+                    }
+                }
                 auto data = path.ok() ? tooling_detail::read_file(*path) : std::nullopt;
                 if (!data)
                     ctx.fail(layer.pointer + "/source", "Cannot read '" + layer.source + "'.",

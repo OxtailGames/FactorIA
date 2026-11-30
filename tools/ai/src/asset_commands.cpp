@@ -17,6 +17,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/asset_import.h"
@@ -375,10 +376,16 @@ WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const Asset
     auto decoded = decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size(), limits,
                                 "the picture of '" + plan.target.provider->name + "'");
     if (!decoded) {
+        // A picture over an import limit is an image: the decoder's hint names the setting that raises the limit, and
+        // that is the one thing the user can do about it (the doctor would find nothing wrong with the provider).
+        const bool overLimit = is_import_limit_error(decoded.error());
         throw CommandError("bad_output",
-                           std::format("The provider '{}' returned data that is not an image: {}",
-                                       plan.target.provider->name, decoded.error().message),
-                           "Check the provider and model with ai.providers (action doctor).");
+                           std::format("The provider '{}' returned {}: {}", plan.target.provider->name,
+                                       overLimit ? "a picture over the import limits" : "data that is not an image",
+                                       decoded.error().message),
+                           overLimit ? decoded.error().hint
+                                     : (decoded.error().hint.empty() ? std::string() : decoded.error().hint + " ") +
+                                           "Check the provider and model with ai.providers (action doctor).");
     }
     WrittenImage out;
     out.image = std::move(*decoded);

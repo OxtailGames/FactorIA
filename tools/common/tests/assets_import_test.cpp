@@ -897,6 +897,43 @@ TEST_CASE("assets.import: the cels of one Aseprite file are bounded together by 
 }
 
 TEST_CASE(
+    "assets.import: Aseprite cels count the bytes they are stored in, so an indexed file is not counted as RGBA") {
+    AssetsProject p;
+    // Two frames, each with its own 8 x 8 indexed cel: 64 bytes each, 128 together (512 if they were counted as RGBA).
+    const std::vector<Rgba> pal = {{0, 0, 0, 255}, {200, 10, 10, 255}};
+    const std::string source =
+        art(p, "indexed-pair.aseprite",
+            aseprite(8, 8, 8,
+                     {frame(100, {palette(pal), layer("a"), cel_zlib(0, 0, 0, 8, 8, std::vector<std::uint8_t>(64, 1))}),
+                      frame(100, {cel_zlib(0, 0, 0, 8, 8, std::vector<std::uint8_t>(64, 0))})}));
+    set_limits(p, R"({"maxDecompressedBytes": 150})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "aseprite");
+    set_limits(p, R"({"maxDecompressedBytes": 100})");  // 128 stored bytes together: over
+    const CommandResult over = p.call("assets.import", {{"source", source}, {"license", "CC0"}, {"overwrite", true}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(names(error_text(over), {"maxDecompressedBytes = 100", "importLimits.maxDecompressedBytes"}),
+                  error_text(over));
+}
+
+TEST_CASE("assets.import: an Aseprite cel with no pixels, or one that holds more than it says, is not a crash") {
+    AssetsProject p;
+    // A zlib cel of 0 x 0 pixels used to hand a null buffer to the inflater (found by the fuzz target `aseprite`).
+    const std::string empty = art(p, "empty-cel.aseprite",
+                                  aseprite(4, 4, 32,
+                                           {frame(100, {layer("a"), cel_zlib(0, 0, 0, 0, 0, {}),
+                                                        cel_zlib(0, 0, 0, 2, 2, rgba_block(4, {1, 2, 3, 255}))})}));
+    CHECK(p.ok("assets.import", {{"source", empty}, {"license", "CC0"}, {"flat", true}})["importer"] == "aseprite");
+    // A 2 x 2 cel (16 bytes) whose stream holds 256: refused as damaged, after at most 16 bytes of output.
+    const std::string liar =
+        art(p, "liar-cel.aseprite",
+            aseprite(4, 4, 32, {frame(100, {layer("a"), cel_zlib(0, 0, 0, 2, 2, rgba_block(64, {1, 2, 3, 255}))})}));
+    const CommandResult refused = p.call("assets.import", {{"source", liar}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(refused.ok);
+    CHECK_MESSAGE(names(error_text(refused), {"liar-cel.aseprite", "compressed pixel data is damaged"}),
+                  error_text(refused));
+}
+
+TEST_CASE(
     "assets.import: an OBJ's .mtl and textures are source files too (maxFileBytes), its face corners count against "
     "maxVertices") {
     AssetsProject p;

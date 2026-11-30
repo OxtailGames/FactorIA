@@ -389,6 +389,9 @@ std::unique_ptr<XNode> make_element(const std::string& name) {
 // ---- SvgDoc ----------------------------------------------------------------------------------------------------------
 
 SvgDoc SvgDoc::parse(const std::string& text, const std::string& what, const ImportLimits& limits) {
+    // The source against maxFileBytes BEFORE it is read into a tree (an SVG is text, but a 2 GB one is still refused here).
+    if (auto fit = check_import_limit(limits, ImportLimit::FileBytes, text.size(), what); !fit.ok())
+        fail("too_large", fit.error().message, fit.error().hint);
     Reader r(text, what, limits);
     SvgDoc d;
     std::size_t i = r.skip_prolog();

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "review_model.h"
 
@@ -82,6 +83,7 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     std::deque<Job> jobs_;
+    std::string projectDir_;  // the project of the last list or sheet request (guarded by mu_)
     std::vector<ReviewLoaded> done_;
     std::thread thread_;
     bool stopping_ = false;
@@ -89,7 +91,9 @@ private:
     std::atomic<bool> readingProjectFile_{false};
 };
 
-// Reads and decodes one picture for the window: refuses what is too big before allocating it, shrinks it to `maxSide`.
-Result<Image> review_read_picture(const std::filesystem::path& file, int maxSide);
+// Reads and decodes one picture for the window: refuses what is too big before allocating it, shrinks it to `maxSide`. `limits`: the
+// project's importLimits (a picture over them is refused with the setting that raises it).
+
+Result<Image> review_read_picture(const std::filesystem::path& file, int maxSide, const ImportLimits& limits = {});
 
 }  // namespace fa::editor

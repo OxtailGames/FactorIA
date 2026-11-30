@@ -10,6 +10,7 @@
 #include "asset_commands.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/pixel_art.h"
@@ -313,11 +314,17 @@ ImageEditStored store_image_edit(const ImageEditEnv& env, const ImageEditPlan& p
     auto decoded =
         decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size(),
                      import_limits_of_project(env.projectDir), "the picture of '" + plan.provider.name + "'");
-    if (!decoded)
+    if (!decoded) {
+        // Over an import limit the decoder's hint names the setting that raises it; the doctor would find nothing wrong.
+        const bool overLimit = is_import_limit_error(decoded.error());
         throw CommandError("bad_output",
-                           std::format("The provider '{}' returned data that is not an image: {}", plan.provider.name,
+                           std::format("The provider '{}' returned {}: {}", plan.provider.name,
+                                       overLimit ? "a picture over the import limits" : "data that is not an image",
                                        decoded.error().message),
-                           "Check the provider and model with ai.providers (action doctor).");
+                           overLimit ? decoded.error().hint
+                                     : (decoded.error().hint.empty() ? std::string() : decoded.error().hint + " ") +
+                                           "Check the provider and model with ai.providers (action doctor).");
+    }
     Image image = std::move(*decoded);
     std::string notes = plan.inpaint ? "Inpainting of " +
                                            (plan.selection.empty() ? std::string("the picture")

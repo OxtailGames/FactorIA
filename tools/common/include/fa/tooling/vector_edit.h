@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/tooling/vector.h"
@@ -145,7 +146,9 @@ struct VecScene {
 };
 
 // Reads the SVG text. Error: the same message as the commands give for an SVG that is not well-formed.
-Result<VecScene> vector_scene(const std::string& svg);
+// `limits`: the project's importLimits (import_limits_of_project, fa/tooling/asset_import.h): a drawing over maxNodes or maxFileBytes is
+// refused with the setting that raises it. The default is for text that belongs to no project.
+Result<VecScene> vector_scene(const std::string& svg, const ImportLimits& limits = {});
 
 // The topmost visible, unlocked shape whose fill covers `p` or whose stroke (or, for unfilled shapes, outline) is within `tolerance` of it.
 // -1 when none. Hidden and locked elements (and those inside hidden or locked groups) are skipped when `skipLocked`.
@@ -159,6 +162,6 @@ std::vector<int> vector_shapes_in_rect(const VecScene& scene, const VecRect& box
 // RGBA, transparent where nothing is drawn. `region` is the part of the drawing space to show (null = the whole canvas) and the
 // picture is `width` x `height` pixels. The warnings are things the rasterizer does not draw.
 Result<Image> vector_rasterize(const std::string& svg, const VecRect* region, int width, int height,
-                               std::vector<std::string>* warnings = nullptr);
+                               std::vector<std::string>* warnings = nullptr, const ImportLimits& limits = {});
 
 }  // namespace fa

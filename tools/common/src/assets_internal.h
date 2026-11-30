@@ -363,6 +363,9 @@ Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path);
 // Ok when the file is within limits.maxFileBytes (or its size cannot be read: opening it says why); otherwise the import-limit
 // error that names the file. For a source file an importer is about to read whole: checked BEFORE it is read.
 Result<void> check_file_size(const stdfs::path& file, const ImportLimits& limits);
+// The same check for a text source a command reads whole (an SVG): throws a CommandError ("too_large") with the limit error, so
+// the file is refused before it is read into memory. A file whose size cannot be read passes (reading it says why).
+void require_source_size(const stdfs::path& file, const ImportLimits& limits);
 // The pixels of an image file, or the error that says why they cannot be read. An image over `limits` is refused from its
 // header, before the pixels are allocated; the error names the file's name.
 Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits = {});

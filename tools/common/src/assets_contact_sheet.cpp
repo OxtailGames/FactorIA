@@ -130,8 +130,9 @@ Json model_scene(const std::string& rel, const MeshGeometry& geometry) {
 // Draws every model of `rels` once in one engine; the pictures have straight alpha (transparent around the model).
 std::vector<Image> render_models(const std::string& projectDir, const std::vector<std::string>& rels) {
     std::vector<Json> scenes;
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
     for (const std::string& rel : rels) {
-        auto geometry = load_mesh_geometry(rel);
+        auto geometry = load_mesh_geometry(rel, limits);
         if (!geometry.ok())
             fail("invalid_argument", "'" + rel + "' cannot be read as a model: " + geometry.error().message,
                  geometry.error().hint);

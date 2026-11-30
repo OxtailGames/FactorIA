@@ -351,7 +351,7 @@ Json frame_cel(const std::string& projectDir, const Json& a) {
         cels[std::size_t(frame)] = cels[std::size_t(frame_number(cmd, a["from"], "/from", F, "from"))];
     else
         cels[std::size_t(frame)].empty = true;
-    write_layer_cels(*ref.layer, cels, projectDir);
+    write_layer_cels(*ref.layer, cels, projectDir, assets_detail::project_import_limits_or_default(projectDir));
     Json extra = Json::object(
         {{"layer",
           Json::object({{"index", ref.indexPath}, {"name", ref.layer->value("name", std::string())}, {"kind", kind}})},

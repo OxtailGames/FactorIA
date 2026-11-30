@@ -27,15 +27,15 @@ int json_int(const Json& j, const char* key, int def) {
     return it != j.end() && it->is_number() ? int(std::lround(it->get<double>())) : def;
 }
 
-std::optional<Image> read_png_rel(const std::string& projectDir, const std::string& rel) {
+// A picture of the project, or nullopt when there is none to read (no file, not a picture): the callers treat that as "nothing to
+// compare". A picture over the project's import limits is a refusal that says so, never a silent "nothing".
+std::optional<Image> read_png_rel(const std::string& projectDir, const std::string& rel, const ImportLimits& limits) {
     if (rel.empty()) return std::nullopt;
-    auto path = resolve_project_path(projectDir, rel);
-    if (!path.ok()) return std::nullopt;
-    auto bytes = tooling_detail::read_file(*path);
-    if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
-                            assets_detail::project_import_limits_or_default(projectDir), rel);
-    if (!img.ok()) return std::nullopt;
+    auto img = read_project_picture(projectDir, rel, limits);
+    if (!img.ok()) {
+        if (is_import_limit_error(img.error())) fail("too_large", img.error().message, img.error().hint);
+        return std::nullopt;
+    }
     return std::move(*img);
 }
 
@@ -97,12 +97,12 @@ void collect_timeline(const Json& list, const std::string& base, int frames, std
 
 }  // namespace
 
-bool CelData::same(const CelData& o, const std::string& projectDir) const {
+bool CelData::same(const CelData& o, const std::string& projectDir, const ImportLimits& limits) const {
     if (empty || o.empty) return empty == o.empty;
     if (x != o.x || y != o.y || opacity != o.opacity || rows != o.rows) return false;
     if (source == o.source) return true;
     if (projectDir.empty() || source.empty() || o.source.empty()) return false;
-    const auto a = read_png_rel(projectDir, source), b = read_png_rel(projectDir, o.source);
+    const auto a = read_png_rel(projectDir, source, limits), b = read_png_rel(projectDir, o.source, limits);
     return a && b && a->width == b->width && a->height == b->height && a->rgba == b->rgba;
 }
 
@@ -169,7 +169,8 @@ std::vector<CelData> layer_cels(const Json& layer, int frames) {
     return t;
 }
 
-void write_layer_cels(Json& layer, const std::vector<CelData>& t, const std::string& projectDir) {
+void write_layer_cels(Json& layer, const std::vector<CelData>& t, const std::string& projectDir,
+                      const ImportLimits& limits) {
     const bool indexed = layer.value("kind", std::string()) == "indexed";
     const CelData& b = t.at(0);
     if (indexed) {
@@ -188,7 +189,7 @@ void write_layer_cels(Json& layer, const std::vector<CelData>& t, const std::str
     Json cels = Json::array();
     for (std::size_t f = 1; f < t.size(); ++f) {
         const CelData& c = t[f];
-        if (c.same(t[f - 1], projectDir)) continue;
+        if (c.same(t[f - 1], projectDir, limits)) continue;
         Json cel = Json::object({{"frame", int(f)}});
         if (c.empty) {
             cel["empty"] = true;
@@ -197,7 +198,7 @@ void write_layer_cels(Json& layer, const std::vector<CelData>& t, const std::str
         }
         int link = -1;
         for (int g = int(f) - 2; g >= 0; --g)
-            if (!t[std::size_t(g)].empty && c.same(t[std::size_t(g)], projectDir)) {
+            if (!t[std::size_t(g)].empty && c.same(t[std::size_t(g)], projectDir, limits)) {
                 link = g;
                 break;
             }
@@ -225,9 +226,10 @@ std::vector<TimelineLayer> load_timeline(const Json& doc) {
 }
 
 void store_timeline(Json& doc, const std::vector<TimelineLayer>& layers, const std::string& projectDir) {
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
     for (const TimelineLayer& t : layers) {
         Json& l = doc.at(Json::json_pointer(t.pointer));
-        write_layer_cels(l, t.frames, projectDir);
+        write_layer_cels(l, t.frames, projectDir, limits);
     }
 }
 
@@ -305,7 +307,8 @@ ImageOnionSkin onion_arg(const char* command, const Json& v) {
 
 FrameScope::FrameScope(const std::string& projectDir, const std::string& rel, Json& doc, const Json& args,
                        const char* command)
-    : projectDir_(projectDir), rel_(rel), command_(command), doc_(&doc) {
+    : projectDir_(projectDir), rel_(rel), command_(command), doc_(&doc),
+      limits_(assets_detail::project_import_limits_or_default(projectDir)) {
     frames_ = json_frame_count(doc);
     if (auto it = args.find("frame"); it != args.end() && !it->is_null()) {
         frame_ = frame_number(command, *it, "/frame", frames_);
@@ -419,7 +422,7 @@ void FrameScope::confine_new_layer(Json& doc, const std::string& indexPath) {
         c.empty = true;
     }
     table[std::size_t(frame_)] = mine;
-    write_layer_cels(*layer, table, projectDir_);
+    write_layer_cels(*layer, table, projectDir_, limits_);
 }
 
 Json FrameScope::folded(const Json& doc) {
@@ -445,16 +448,16 @@ Json FrameScope::folded(const Json& doc) {
             if (auto r = L.find("rows"); r != L.end() && r->is_array())
                 for (const Json& row : *r) now.rows.push_back(row.is_string() ? row.get<std::string>() : std::string());
             now.empty = now.rows.empty();
-            unchanged = now.same(was, std::string());
+            unchanged = now.same(was, std::string(), limits_);
         } else {
             now.source = L.value("source", std::string());
-            const auto img = read_png_rel(projectDir_, now.source);
+            const auto img = read_png_rel(projectDir_, now.source, limits_);
             const Trimmed t = img ? trimmed(*img, now.x, now.y) : Trimmed();
             now.empty = t.empty;
             if (was.empty || was.source.empty()) {
                 unchanged = t.empty;
             } else {
-                const auto old = read_png_rel(projectDir_, was.source);
+                const auto old = read_png_rel(projectDir_, was.source, limits_);
                 const Trimmed ot = old ? trimmed(*old, was.x, was.y) : Trimmed();
                 unchanged = !t.empty && !ot.empty && t.x == ot.x && t.y == ot.y && t.img.width == ot.img.width &&
                             t.img.height == ot.img.height && t.img.rgba == ot.img.rgba;
@@ -469,7 +472,7 @@ Json FrameScope::folded(const Json& doc) {
             table[std::size_t(frame_)] = now;
             o.kept = true;
         }
-        write_layer_cels(L, table, projectDir_);
+        write_layer_cels(L, table, projectDir_, limits_);
     }
     return out;
 }

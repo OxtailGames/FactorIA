@@ -156,8 +156,8 @@ IRect ink_box(const Image& img) {
 // ---- the SVG ------------------------------------------------------------------------------------------------------------
 
 // A fresh copy of the normalized SVG with the elements whose document index is in `drop` taken out.
-std::string text_without(const std::string& text, const std::set<int>& drop) {
-    SvgDoc doc = SvgDoc::parse(text, "the SVG");
+std::string text_without(const std::string& text, const std::set<int>& drop, const ImportLimits& limits) {
+    SvgDoc doc = SvgDoc::parse(text, "the SVG", limits);
     const std::vector<XNode*> all = doc.all_elements();
     for (int i : drop)
         if (i >= 0 && i < int(all.size())) doc.remove(all[std::size_t(i)]);
@@ -426,13 +426,14 @@ Json to_rig(const std::string& projectDir, const Json& a) {
 
     require_usable_manifest(projectDir);
     const stdfs::path srcAbs = project_file(projectDir, sourceRel);
+    const ImportLimits limits = assets_detail::project_import_limits(projectDir);  // read once for the whole command
+    assets_detail::require_source_size(srcAbs, limits);
     auto srcText = tooling_detail::read_file(srcAbs);
     if (!srcText)
         fail("not_found", std::format("{} /source: '{}' does not exist or cannot be read.", kCommand, sourceRel),
              "Check the path (project-relative).");
 
     std::vector<std::string> warnings;
-    const ImportLimits limits = assets_detail::project_import_limits(projectDir);
     SvgDoc doc = SvgDoc::parse(*srcText, sourceRel, limits);
     {
         const std::vector<std::string> dw = document_warnings(doc);
@@ -507,7 +508,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
         doc.root()->set_attr("height", format_number(hpx, 6));
     }
     const std::string normText = doc.write();
-    SvgDoc norm = SvgDoc::parse(normText, sourceRel);
+    SvgDoc norm = SvgDoc::parse(normText, sourceRel, limits);
     const std::vector<XNode*> allEls = norm.all_elements();
     std::map<const XNode*, int> docIndex;
     for (std::size_t i = 0; i < allEls.size(); ++i) docIndex[allEls[i]] = int(i);
@@ -676,7 +677,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
     }
 
     // ---- draw every part alone ----
-    const std::string markersGone = [&] { return text_without(normText, markerIndex); }();
+    const std::string markersGone = [&] { return text_without(normText, markerIndex, limits); }();
     std::vector<std::string> drawWarnings;
     const Image whole = draw_svg(markersGone, g, drawWarnings, limits);
     for (std::size_t pi = 0; pi < parts.size(); ++pi) {
@@ -687,7 +688,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
         for (XNode* s : shapes)
             if (!keep.count(s)) drop.insert(docIndex[s]);
         for (int mi : markerIndex) drop.insert(mi);
-        const std::string text = text_without(normText, drop);
+        const std::string text = text_without(normText, drop, limits);
         std::vector<std::string> w;
         Image full;
         try {

@@ -649,14 +649,11 @@ TEST_CASE("assets.import: a PSD whose layer, canvas or layer count is over impor
     CHECK(p.ok("assets.import", {{"source", src}})["importer"] == "psd");
 }
 
-TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio falls back to the merged image, and the "
-          "layers of one file are bounded together") {
+TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio, or layers that are too many bytes "
+          "together, fall back to the merged image") {
     AssetsProject p;
     auto limits = [&](const std::string& json) {
         write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
-    };
-    auto text = [](const CommandResult& r) {
-        return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
     };
     // A 200 x 200 layer whose zip stream holds 4 samples: 40000 bytes from about a dozen is over the 1032 ratio, so the
     // layers are given up (a damaged layer, not an import limit) and the merged image of the file is imported.
@@ -673,7 +670,7 @@ TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio fa
     CHECK(fallback["details"]["layersFlattened"] == true);
 
     // Two honest layers of 8 x 8 (256 bytes of RGBA8 each): each one is under maxDecompressedBytes = 300, together they
-    // are not, and that is refused with the setting (not flattened).
+    // are not. A big file is not refused for that: its merged image is imported, and the warning names the setting.
     PsdTestLayer one;
     one.name = "one";
     one.bottom = one.right = 8;
@@ -684,13 +681,31 @@ TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio fa
     const auto both = make_psd(8, 8, {one, two});
     const std::string src = art(p, "both.psd", std::string(both.begin(), both.end()));
     limits(R"({"maxDecompressedBytes": 300})");
-    const CommandResult aggregate = p.call("assets.import", {{"source", src}});
-    REQUIRE_FALSE(aggregate.ok);
-    CHECK_MESSAGE(text(aggregate).find("maxDecompressedBytes = 300") != std::string::npos, text(aggregate));
-    CHECK(text(aggregate).find("importLimits.maxDecompressedBytes") != std::string::npos);
-    CHECK(text(aggregate).find("two") != std::string::npos);
+    const Json aggregate = p.ok("assets.import", {{"source", src}});
+    CHECK(aggregate["details"]["layersFlattened"] == true);
+    CHECK_MESSAGE(has_warning(aggregate, "importLimits.maxDecompressedBytes"), aggregate.dump());
+    CHECK(has_warning(aggregate, "maxDecompressedBytes = 300"));
+    CHECK(has_warning(aggregate, "layer 'two'"));
     limits(R"({"maxDecompressedBytes": 512})");
-    const Json fits = p.ok("assets.import", {{"source", src}});
+    const Json fits = p.ok("assets.import", {{"source", src}, {"overwrite", true}});
     CHECK(fits["importer"] == "psd");
     CHECK_FALSE(has_warning(fits, "flattened"));
+}
+
+TEST_CASE("image.layer.add_provider: a picture over the project's importLimits keeps the message and the hint of the "
+          "limit, and a missing file says it cannot be read") {
+    AssetsProject p;
+    make_scene(p);
+    write_png(p.file("assets/art/big.png"), make_image(20, 20, {1, 2, 3, 255}));
+    write_all(p.file("factoria.json"), R"({"name": "Limits", "importLimits": {"maxImagePixels": 100}})");
+    const Json prov = {{"provider", "openai"}, {"prompt", "a key"}};
+    const CommandResult over =
+        p.call("image.layer.add_provider", {{"path", kDoc}, {"source", "assets/art/big.png"}, {"provenance", prov}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(error_of(over).find("importLimits.maxImagePixels") != std::string::npos, error_of(over));
+    CHECK_MESSAGE(error_of(over).find("big.png") != std::string::npos, error_of(over));
+    const CommandResult missing =
+        p.call("image.layer.add_provider", {{"path", kDoc}, {"source", "assets/art/none.png"}, {"provenance", prov}});
+    REQUIRE_FALSE(missing.ok);
+    CHECK_MESSAGE(error_of(missing).find("cannot be read") != std::string::npos, error_of(missing));
 }
