@@ -24,6 +24,8 @@ fa_add_fuzz_target(terrain DEPS fa_scene)
 fa_add_fuzz_target(probes DEPS fa_scene)
 if(TARGET fa_mcp)  # the developer tools (not on mobile or web)
     fa_add_fuzz_target(mcp_jsonrpc DEPS fa_mcp fa_ai)
+    fa_add_fuzz_target(mcp_http DEPS fa_mcp)
+    fa_add_fuzz_target(serve_web_http DEPS fa_tooling)
     fa_add_fuzz_target(translations DEPS fa_tooling)
     # The asset importers of tools/common read their private headers (tools/common/src).
     fa_add_fuzz_target(psd DEPS fa_tooling)

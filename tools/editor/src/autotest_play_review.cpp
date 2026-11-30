@@ -527,9 +527,20 @@ void Editor::at_section_T2(AtScript& at) {
         snap("editor_play_phone.png");
         // The phone's page: it asks for its files and POSTs what it logs.
         step(3, [this, ps, http] {
-            const std::string page = http(ps->port, "GET " + ps->base + " HTTP/1.1\r\nHost: x\r\n\r\n");
+            // The address hands the token over as a session cookie and redirects to /, where the page is served to the cookie.
+            const std::string host = "Host: 127.0.0.1:" + std::to_string(ps->port) + "\r\n";
+            const std::string redirect = http(ps->port, "GET " + ps->base + " HTTP/1.1\r\n" + host + "\r\n");
+            const std::size_t setCookie = redirect.find("Set-Cookie: ");
+            const std::size_t cookieEnd = redirect.find(';', setCookie);
+            at_check(redirect.rfind("HTTP/1.1 302", 0) == 0 && setCookie != std::string::npos &&
+                         cookieEnd != std::string::npos && redirect.find("\r\nLocation: /\r\n") != std::string::npos,
+                     "The address answers a redirect to / that sets the token's cookie");
+            const std::string cookie = setCookie == std::string::npos || cookieEnd == std::string::npos
+                                           ? std::string()
+                                           : redirect.substr(setCookie + 12, cookieEnd - setCookie - 12);
+            const std::string page = http(ps->port, "GET / HTTP/1.1\r\n" + host + "Cookie: " + cookie + "\r\n\r\n");
             at_check(page.rfind("HTTP/1.1 200", 0) == 0 && page.find("__fa/client.js") != std::string::npos,
-                     "The address serves the page with the reload and log script");
+                     "...and the page with the reload and log script is served to that cookie");
             at_check(http(ps->port, "GET /wrong-token/ HTTP/1.1\r\n\r\n").rfind("HTTP/1.1 404", 0) == 0,
                      "...and a path without the token is a 404");
             const std::string body = R"([{"l":"error","t":"T2 phone says hello"}])";

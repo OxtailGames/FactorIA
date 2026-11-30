@@ -56,6 +56,8 @@ reader:read_gltf_mesh_bytes             gltf
 reader:Soundfont::from_memory           soundfont
 reader:VideoDecoder                     video
 reader:McpServer::handle_message        mcp_jsonrpc
+reader:parse_mcp_request_head          mcp_http
+reader:serve_web_detail::parse_request_head serve_web_http
 reader:read_translation_file            translations
 reader:read_psd_layers                  psd
 reader:SvgDoc::parse                    svg

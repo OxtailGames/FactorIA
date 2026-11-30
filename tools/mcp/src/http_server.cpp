@@ -19,6 +19,7 @@
 #include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/mcp/http_head.h"
 #include "fa/tooling/net.h"
 
 namespace fa {
@@ -88,6 +89,16 @@ std::optional<std::string> handler_failure(const std::string& body, const std::s
     return Json::object({{"jsonrpc", "2.0"},
                          {"id", id},
                          {"error", Json::object({{"code", -32603}, {"message", "Internal error: " + what}})}})
+        .dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+// A JSON-RPC error body for a request that is not HTTP the endpoint can parse.
+std::string http_error_body(const std::string& message, const std::string& hint) {
+    return Json::object(
+               {{"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error",
+                 Json::object({{"code", -32600}, {"message", message}, {"data", Json::object({{"hint", hint}})}})}})
         .dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
@@ -262,23 +273,24 @@ struct McpHttpServer::Impl {
                 return final_reply(408, "Request Timeout", "");  // half a request
             if (got != Received::Data) return false;
         }
-        const std::vector<std::string> lines = split(std::string_view(buf).substr(0, headEnd), '\n');
-        const std::vector<std::string> request =
-            lines.empty() ? std::vector<std::string>{} : split(trim(lines[0]), ' ');
-        if (request.size() != 3) return final_reply(400, "Bad Request", "");
-        std::map<std::string, std::string> headers;  // lowercase names
-        for (std::size_t i = 1; i < lines.size(); ++i) {
-            if (const auto colon = lines[i].find(':'); colon != std::string::npos)
-                headers[to_lower(lines[i].substr(0, colon))] =
-                    std::string(trim(std::string_view(lines[i]).substr(colon + 1)));
-        }
-        const std::string& method = request[0];
-        if (request[1] != path) return final_reply(404, "Not Found", "");
+        auto parsed = parse_mcp_request_head(std::string_view(buf).substr(0, headEnd));
+        if (!parsed)
+            return final_reply(400, "Bad Request", http_error_body(parsed.error().message, parsed.error().hint));
+        const McpRequestHead& head = parsed.value();
+        // A web page can reach this port too: what only a page sends (Origin, another Host) is refused before the token is looked at.
+        if (const auto refusal = mcp_refuse_web_page(head, port))
+            return final_reply(refusal->status, "Forbidden", refusal->body);
+        const std::string& method = head.method;
+        if (!mcp_target_matches(head.target, path)) return final_reply(404, "Not Found", "");
         if (method != "POST")
             return final_reply(405, "Method Not Allowed", "", "Allow: POST\r\n");  // no SSE stream, no session
-        const auto len = headers.find("content-length");
-        if (len == headers.end()) return final_reply(411, "Length Required", "");
-        const unsigned long long declared = std::strtoull(len->second.c_str(), nullptr, 10);
+        if (!head.has("content-length")) return final_reply(411, "Length Required", "");
+        const auto length = parse_mcp_content_length(head.header("content-length"));
+        if (!length)
+            return final_reply(400, "Bad Request",
+                               http_error_body("The Content-Length header is not a number of bytes.",
+                                               "Send the length of the body as decimal digits."));
+        const unsigned long long declared = *length;
         if (declared > options.maxBody) {
             // Teaches what to do instead, as a JSON-RPC error the client shows its model. The body is not read: the
             // connection ends after the answer (the lingering close keeps the unread body from resetting it away).
@@ -299,7 +311,8 @@ struct McpHttpServer::Impl {
             return final_reply(413, "Content Too Large", error.dump());
         }
         const std::size_t size = static_cast<std::size_t>(declared);
-        if (iequals(headers["expect"], "100-continue") && !send_all(c, "HTTP/1.1 100 Continue\r\n\r\n")) return false;
+        if (iequals(head.header("expect"), "100-continue") && !send_all(c, "HTTP/1.1 100 Continue\r\n\r\n"))
+            return false;
         const std::size_t bodyAt = headEnd + 4;
         while (buf.size() < bodyAt + size) {
             const Received got = receive(c, buf);
@@ -308,12 +321,12 @@ struct McpHttpServer::Impl {
         }
         const std::string body = buf.substr(bodyAt, size);
         buf.erase(0, bodyAt + size);
-        const bool keepAlive = !iequals(headers["connection"], "close");
+        const bool keepAlive = !iequals(head.header("connection"), "close");
         // A tool call can run for minutes (ai_run hands a whole task to the worker), longer than an HTTP client waits
         // for an answer (fetch gives up after 5 idle minutes). So a call still running after `streamAfter`, or one
         // that notifies the client (progress), is answered as an event stream at once: notifications go out as they
         // come, a comment line every 15 s keeps it alive, and the reply ends it.
-        const bool canStream = headers["accept"].find("text/event-stream") != std::string::npos;
+        const bool canStream = head.header("accept").find("text/event-stream") != std::string::npos;
         struct Call {
             std::mutex mu;
             std::condition_variable cv;

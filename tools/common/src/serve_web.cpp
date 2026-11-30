@@ -31,7 +31,6 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-constexpr std::size_t kMaxHead = 8 * 1024;      // the request line and headers
 constexpr std::size_t kMaxLogBody = 16 * 1024;  // POST __fa/log
 constexpr int kWorkers = 8;                     // connections answered at the same time
 constexpr std::size_t kMaxWaiting = 32;         // accepted connections waiting for a worker; more are closed
@@ -260,6 +259,108 @@ std::optional<std::string> safe_relative_path(std::string_view urlPath, bool* ba
     return out;
 }
 
+int parse_request_head(std::string_view head, RequestHead& out) {
+    if (head.size() > kMaxHeadBytes) return 431;
+    out = RequestHead{};
+    // Request line: METHOD SP target SP HTTP/1.x
+    const std::size_t eol = head.find("\r\n");
+    const std::string_view line = head.substr(0, eol);
+    const std::size_t sp1 = line.find(' '), sp2 = sp1 == std::string_view::npos ? sp1 : line.find(' ', sp1 + 1);
+    if (sp1 == std::string_view::npos || sp2 == std::string_view::npos || !starts_with(line.substr(sp2 + 1), "HTTP/1."))
+        return 400;
+    out.method = std::string(line.substr(0, sp1));
+    out.target = std::string(line.substr(sp1 + 1, sp2 - sp1 - 1));
+    if (out.target.empty() || out.target[0] != '/') return 400;
+    const std::size_t q = out.target.find('?');
+    out.path = out.target.substr(0, q);
+    if (q != std::string::npos) out.query = out.target.substr(q + 1);
+    // Headers: Content-Length, Host and Cookie matter.
+    bool hasLength = false;
+    std::size_t at = eol == std::string_view::npos ? head.size() : eol + 2;
+    while (at < head.size()) {
+        std::size_t next = head.find("\r\n", at);
+        if (next == std::string_view::npos) next = head.size();
+        const std::string_view h = head.substr(at, next - at);
+        at = next + 2;
+        const std::size_t colon = h.find(':');
+        if (colon == std::string_view::npos) continue;
+        const std::string name = lower(h.substr(0, colon));
+        const std::string_view value = trim(h.substr(colon + 1));
+        if (name == "content-length") {
+            if (value.empty() || value.size() > 9 || value.find_first_not_of("0123456789") != std::string_view::npos)
+                return 400;
+            const std::size_t n = static_cast<std::size_t>(std::stoul(std::string(value)));
+            if (hasLength && n != out.contentLength) return 400;  // two lengths: how requests get smuggled
+            hasLength = true;
+            out.contentLength = n;
+        } else if (name == "host") {
+            if (out.hasHost && out.host != value) return 400;
+            out.hasHost = true;
+            out.host = std::string(value);
+        } else if (name == "cookie") {
+            if (!out.cookie.empty()) out.cookie += "; ";
+            out.cookie += std::string(value);
+        }
+    }
+    return 0;
+}
+
+std::optional<std::string> cookie_value(std::string_view cookieHeader, std::string_view name) {
+    std::size_t at = 0;
+    while (at <= cookieHeader.size()) {
+        std::size_t end = cookieHeader.find(';', at);
+        if (end == std::string_view::npos) end = cookieHeader.size();
+        const std::string_view pair = trim(cookieHeader.substr(at, end - at));
+        const std::size_t eq = pair.find('=');
+        if (eq != std::string_view::npos && trim(pair.substr(0, eq)) == name)
+            return std::string(trim(pair.substr(eq + 1)));
+        at = end + 1;
+    }
+    return std::nullopt;
+}
+
+bool host_is_loopback(std::string_view host, int port) {
+    const std::string h = lower(host), p = ":" + std::to_string(port);
+    return h == "127.0.0.1" + p || h == "localhost" + p || h == "[::1]" + p;
+}
+
+std::string cookie_name(int port) { return "fa_serve_" + std::to_string(port); }
+
+AccessDecision decide_access(const RequestHead& head, std::string_view token, int port, bool lan) {
+    AccessDecision d;
+    if (!lan && head.hasHost && !host_is_loopback(head.host, port)) {
+        d.access = Access::Forbidden;
+        return d;
+    }
+    // The token in the path: "/<token>" followed by the end or a '/'.
+    const std::string_view path = head.path;
+    const bool pathToken = path.size() >= token.size() + 1 &&
+                           (path.size() == token.size() + 1 || path[token.size() + 1] == '/') &&
+                           net::constant_time_equal(path.substr(1, token.size()), token);
+    if (pathToken) {
+        const std::string_view rest = path.substr(token.size() + 1);  // "" or "/..."
+        if ((rest.empty() || rest == "/") && (head.method == "GET" || head.method == "HEAD")) {
+            d.access = Access::SetCookie;
+            d.location = "/";
+            const bool plain = !head.query.empty() && std::all_of(head.query.begin(), head.query.end(), [](char c) {
+                return static_cast<unsigned char>(c) > 0x20 && static_cast<unsigned char>(c) < 0x7f;
+            });
+            if (plain) d.location += "?" + head.query;
+            return d;
+        }
+        d.access = Access::Serve;
+        d.servePath = rest.empty() ? "/" : std::string(rest);
+        return d;
+    }
+    const auto cookie = cookie_value(head.cookie, cookie_name(port));
+    if (cookie && net::constant_time_equal(*cookie, token)) {
+        d.access = Access::Serve;
+        d.servePath = head.path;
+        return d;
+    }
+    return d;  // NotFound
+}
+
 }  // namespace serve_web_detail
 
 // ---- status ----------------------------------------------------------------------------------------------------------
@@ -410,7 +511,8 @@ struct WebServer::Impl {
         switch (code) {
             case 200: return "OK";
             case 204: return "No Content";
-            case 301: return "Moved Permanently";
+            case 302: return "Found";
+            case 403: return "Forbidden";
             case 400: return "Bad Request";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
@@ -450,9 +552,7 @@ struct WebServer::Impl {
 
     // ---- one request ----
 
-    struct Request {
-        std::string method, target, path, query;
-        std::size_t contentLength = 0;
+    struct Request : serve_web_detail::RequestHead {
         std::string body;  // POST: the bytes after the head, up to contentLength
     };
 
@@ -463,42 +563,15 @@ struct WebServer::Impl {
         std::size_t headEnd = std::string::npos;
         char chunk[2048];
         while ((headEnd = buf.find("\r\n\r\n")) == std::string::npos) {
-            if (buf.size() > kMaxHead) return 431;
+            if (buf.size() > serve_web_detail::kMaxHeadBytes) return 431;
             if (Clock::now() > deadline) return -1;
             const std::ptrdiff_t n = net::recv_some(s, chunk, sizeof(chunk));
             if (n <= 0) return -1;
             buf.append(chunk, static_cast<std::size_t>(n));
         }
-        if (headEnd > kMaxHead) return 431;
-        const std::string headText = buf.substr(0, headEnd);
+        if (const int bad = serve_web_detail::parse_request_head(std::string_view(buf).substr(0, headEnd), req))
+            return bad;
         std::string rest = buf.substr(headEnd + 4);
-        // Request line: METHOD SP target SP HTTP/1.x
-        const std::size_t eol = headText.find("\r\n");
-        const std::string line = headText.substr(0, eol);
-        const std::size_t sp1 = line.find(' '), sp2 = sp1 == std::string::npos ? sp1 : line.find(' ', sp1 + 1);
-        if (sp1 == std::string::npos || sp2 == std::string::npos ||
-            !starts_with(std::string_view(line).substr(sp2 + 1), "HTTP/1."))
-            return 400;
-        req.method = line.substr(0, sp1);
-        req.target = line.substr(sp1 + 1, sp2 - sp1 - 1);
-        if (req.target.empty() || req.target[0] != '/') return 400;
-        const std::size_t q = req.target.find('?');
-        req.path = req.target.substr(0, q);
-        if (q != std::string::npos) req.query = req.target.substr(q + 1);
-        // Headers: only Content-Length matters.
-        std::size_t at = eol == std::string::npos ? headText.size() : eol + 2;
-        while (at < headText.size()) {
-            std::size_t next = headText.find("\r\n", at);
-            if (next == std::string::npos) next = headText.size();
-            const std::string h = headText.substr(at, next - at);
-            const std::size_t colon = h.find(':');
-            if (colon != std::string::npos && lower(h.substr(0, colon)) == "content-length") {
-                const std::string v = std::string(trim(h.substr(colon + 1)));
-                if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != std::string::npos) return 400;
-                req.contentLength = static_cast<std::size_t>(std::stoul(v));
-            }
-            at = next + 2;
-        }
         if (req.method == "POST") {
             if (req.contentLength > kMaxLogBody) return 413;
             req.body = std::move(rest);
@@ -528,12 +601,18 @@ struct WebServer::Impl {
             respond_text(s, 405, "Method not allowed", false, "Allow: GET, HEAD, POST\r\n");
             return;
         }
-        // The token is the only door in: everything else is the same 404, so nothing tells a guess from a miss.
-        const std::string prefix = "/" + token;
-        const bool tokenOk = req.path.size() >= prefix.size() &&
-                             (req.path.size() == prefix.size() || req.path[prefix.size()] == '/') &&
-                             net::constant_time_equal(std::string_view(req.path).substr(1, token.size()), token);
-        if (!tokenOk) {
+        // The token (in the path, or in the cookie the address hands out) is the only door in: everything else is the same
+        // 404, so nothing tells a guess from a miss. A Host that is not this computer's own is refused first (without lan).
+        const serve_web_detail::AccessDecision access =
+            serve_web_detail::decide_access(req, token, static_cast<int>(listener.port), opts.lan);
+        if (access.access == serve_web_detail::Access::Forbidden) {
+            respond_text(s, 403,
+                         "Forbidden: this server answers only to 127.0.0.1, localhost and [::1] on port " +
+                             std::to_string(listener.port) + " (start it with lan:true to open it from another device)",
+                         headOnly);
+            return;
+        }
+        if (access.access == serve_web_detail::Access::NotFound) {
             respond_text(s, 404, "Not found", headOnly);
             return;
         }
@@ -541,11 +620,17 @@ struct WebServer::Impl {
             std::lock_guard<std::mutex> lock(m);
             ++requests;
         }
-        if (req.path == prefix) {
-            respond_text(s, 301, "Moved", headOnly, "Location: " + prefix + "/\r\n");
+        if (access.access == serve_web_detail::Access::SetCookie) {
+            // The first load: the token goes into a session cookie and out of the address (no Expires: it ends with the
+            // browser; HttpOnly: the page's scripts cannot read it; SameSite=Lax: no other site's subresource, fetch or
+            // POST carries it, but a click on a link from another site does, so that first load still works).
+            // 302, not 301: a cached redirect would not set the cookie again.
+            respond_text(s, 302, "Found", headOnly,
+                         "Set-Cookie: " + serve_web_detail::cookie_name(static_cast<int>(listener.port)) + "=" + token +
+                             "; Path=/; HttpOnly; SameSite=Lax\r\nLocation: " + access.location + "\r\n");
             return;
         }
-        const std::string rest = req.path.substr(prefix.size() + 1);
+        const std::string rest = access.servePath.substr(1);
         if (starts_with(rest, "__fa/")) {
             handle_control(s, req, rest.substr(5), headOnly);
             return;
@@ -1228,13 +1313,19 @@ void register_serve_web_commands(CommandRegistry& registry, const std::string& p
         "real export folder is not touched; the web player must be installed: `factoria setup players "
         "--platforms web`) and serves it from a small HTTP server inside this process. It listens on "
         "127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random "
-        "token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns "
+        "token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). "
+        "Returns "
         "{running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While "
         "the server runs, a changed script, scene, asset or factoria.json exports the build again and every "
         "open page reloads itself (a banner on the page says when it is rebuilding or when the export "
         "failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with "
         "category \"phone\" (read it with game.logs or in the editor console). With lan, open the URL on a "
         "phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code." FA_COMMAND_DETAILS
+        "Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries "
+        "the token from then on, so it is not in the browser's address bar; a request with neither the token nor the "
+        "cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. "
+        "With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it "
+        "on a network you trust. "
         "The server stops with the process or with {\"stop\":true}; it lives in the process that runs it: "
         "the editor, `factoria mcp` and `factoria session` keep it, a one-shot `factoria call` ends it when "
         "the call returns. Calling it again with the same project and `lan` returns the current status; with "

@@ -1,0 +1,2 @@
+ GET /0123456789abcdef0123456789abcdef/a.wasm HTTP/1.1
+Host: 192.168.1.20:4000

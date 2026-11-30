@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [json, json_schema, pak, gdeflate, scene, prefab, mcp_jsonrpc, translations, image, ktx2, gltf, font, audio, midi, soundfont, psd, aseprite, obj, svg, zip, ies_lut, terrain, probes]
+        target: [json, json_schema, pak, gdeflate, scene, prefab, mcp_jsonrpc, mcp_http, serve_web_http, translations, image, ktx2, hdr, gltf, font, audio, midi, soundfont, video, signature, psd, aseprite, obj, svg, zip, ies_lut, terrain, probes]
     env:
       FA_FUZZ_MINUTES: ${{ github.event.inputs.minutes || '25' }}
     steps:

@@ -1,0 +1,5 @@
+ POST /mcp/0123456789abcdef0123456789abcdef HTTP/1.1
+Host: 127.0.0.1:4000
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Content-Length: 42
