@@ -17,6 +17,13 @@ constexpr float kLowBand = 0.05f;       // ...for candidates this close to the l
 Vec3 core_centre(const Core& c) {
     return c.kind == Core::Segment ? (c.a + c.b) * 0.5f : (c.kind == Core::Triangle ? (c.a + c.b + c.c) / 3.0f : c.a);
 }
+
+// A shape key is "M:" or "H:" + the mesh; a procedural mesh adds "@<version>" ("M:mesh:3@7"). A model path may hold an '@'
+// itself ("M:models/hero@2x.glb"), so the key is procedural when the part between the prefix and the first '@' is a mesh id.
+bool is_procedural_shape_key(std::string_view key) {
+    const std::size_t at = key.find('@');
+    return at != std::string_view::npos && at >= 2 && MeshStore::is_id(std::string(key.substr(2, at - 2)));
+}
 }  // namespace
 
 float Physics3D::bound_radius(const Body& b) {
@@ -346,7 +353,7 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
     if (shapesLimitsGen_ != world.import_limits_generation()) {
         // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
         // on them), so they are made again, and a model over the new limits is refused.
-        std::erase_if(shapes_, [](const auto& kv) { return kv.first.find('@') == std::string::npos; });
+        std::erase_if(shapes_, [](const auto& kv) { return !is_procedural_shape_key(kv.first); });
         shapesLimitsGen_ = world.import_limits_generation();
     }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
@@ -379,7 +386,7 @@ void Physics3D::prune_procedural_shapes(const World& world) {
         const std::string& key = it->first;  // "M:mesh:3@7"
         const std::size_t at = key.find('@');
         bool keep = true;
-        if (at != std::string::npos && MeshStore::is_id(std::string_view(key).substr(2, at - 2))) {
+        if (is_procedural_shape_key(key)) {
             const MeshStore::Entry* e = world.meshes().find(key.substr(2, at - 2));
             keep = e && std::to_string(e->version) == key.substr(at + 1);
         }
