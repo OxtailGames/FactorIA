@@ -5,6 +5,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <optional>
 #include <set>
 
 // miniz, as vendored by the Basis Universal encoder: the zlib decoder of the cels. stb_image's zlib reader loops for ever on some
@@ -116,6 +117,9 @@ struct Ase {
     ImportLimits limits;
     std::string file;
     std::optional<Error> limitError;
+    // The pixels of the cels read so far, as RGBA8 (4 bytes each; a linked cel shares its pixels and adds nothing): the
+    // cels TOGETHER stay under maxDecompressedBytes, so thousands of cels each under the per-cel limits cannot add up to GB.
+    std::uint64_t celBytes = 0;
 };
 
 const char* blend_name(int mode) {
@@ -231,11 +235,20 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     if (c.overrun()) return "a cel chunk is cut short";
     // A cel bigger than the limits is refused before a byte is allocated (65535 x 65535 px of RGBA is 16 GB), and so is a
     // compressed cel that claims more than a deflate stream of its size can hold.
+    // The label of an error is built only for the cel that fails, not for every cel of the file.
     {
-        const std::string name = std::format("{} ({})", ase.file, where);
-        Result<void> fit = check_image_size(ase.limits, cel.width, cel.height, name);
-        if (fit.ok()) fit = check_inflate_size(ase.limits, expected, type == 2 ? c.remaining() : expected, name);
-        if (!fit.ok()) {
+        const std::uint64_t celPixels = std::uint64_t(cel.width) * std::uint64_t(cel.height);  // both under 2^16
+        ase.celBytes += celPixels * 4;                                                         // under 2^34 a cel
+        const auto fits = [&](const std::string& name) {
+            Result<void> fit = check_image_size(ase.limits, cel.width, cel.height, name);
+            if (fit.ok()) fit = check_inflate_size(ase.limits, expected, type == 2 ? c.remaining() : expected, name);
+            if (fit.ok())
+                fit = check_import_limit(ase.limits, ImportLimit::DecompressedBytes, ase.celBytes, name,
+                                         std::format("the cels' pixels up to here ({} bytes)", ase.celBytes));
+            return fit;
+        };
+        if (!fits(ase.file).ok()) {
+            const Result<void> fit = fits(std::format("{} ({})", ase.file, where));
             ase.limitError = fit.error();
             return fit.error().message;
         }

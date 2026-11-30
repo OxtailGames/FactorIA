@@ -20,6 +20,7 @@
 #include "fa/tooling/image_tileset.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
+#include "assets_internal.h"
 #include "image_edit.h"
 #include "util.h"
 
@@ -51,7 +52,8 @@ std::optional<Image> read_png(const std::string& projectDir, const std::string& 
     if (!path.ok()) return std::nullopt;
     auto bytes = tooling_detail::read_file(*path);
     if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                            assets_detail::project_import_limits_or_default(projectDir), rel);
     if (!img.ok()) return std::nullopt;
     return std::move(*img);
 }

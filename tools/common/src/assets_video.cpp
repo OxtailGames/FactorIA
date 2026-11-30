@@ -162,6 +162,7 @@ Result<ImportOutput> import_video(const ImportRequest& request) {
     auto bytes = read_bytes(result);
     if (!bytes.ok()) return bytes.error();
     auto shared = std::make_shared<const std::vector<std::uint8_t>>(*bytes);
+    // TODO(M151 PC2-A): pass the project's importLimits (project_import_limits(projectDir)) once VideoDecoder::open takes them.
     auto decoder = VideoDecoder::open(shared, file);
     if (!decoder.ok()) return make_error(decoder.error().message, decoder.error().hint);
     const VideoInfo info = (*decoder)->info();

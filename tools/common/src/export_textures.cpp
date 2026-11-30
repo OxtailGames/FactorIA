@@ -22,6 +22,7 @@
 #pragma warning(pop)
 #endif
 
+#include "assets_internal.h"
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
@@ -68,10 +69,10 @@ std::string content_key(std::string_view what, const Image& img) {
     return h.finish_hex();
 }
 
-Result<Image> load_source(const Project& p, const std::string& rel) {
+Result<Image> load_source(const Project& p, const std::string& rel, const ImportLimits& limits) {
     auto data = read_file(p.dir / rel);
     if (!data) return err("cannot read the file");
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(), limits, rel);
     if (!img.ok()) return err(img.error().message);
     return std::move(*img);
 }
@@ -259,13 +260,15 @@ Result<void> convert_textures(ExportAssets& ea) {
     if (textures.empty()) return {};
 
     Shipper shipper{ea};
+    // The project's importLimits, read once: a texture over them is not packed or compressed, and the warning says why.
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(ea.project.dir);
 
     // 1. Atlas groups.
     std::map<std::string, std::vector<Member>> groups;
     for (const std::string& path : textures) {
         const std::string group = setting(assets::import_settings(ea.manifest, path), "atlas");
         if (group.empty()) continue;
-        auto img = load_source(ea.project, path);
+        auto img = load_source(ea.project, path, limits);
         if (!img.ok()) {
             ea.report.warnings.push_back("Texture " + path + " (atlas \"" + group + "\") could not be read (" +
                                          img.error().message + "), so it is not packed");
@@ -315,7 +318,7 @@ Result<void> convert_textures(ExportAssets& ea) {
         if (packed.contains(path)) continue;  // in an atlas: not shipped on its own
         const std::string mode = shipper.mode_of(path);
         if (mode == "none") continue;  // ships as it is: not even decoded
-        auto img = load_source(ea.project, path);
+        auto img = load_source(ea.project, path, limits);
         if (!img.ok()) {
             ea.report.warnings.push_back("Texture " + path + " could not be read (" + img.error().message +
                                          "), so it ships as it is");

@@ -310,8 +310,8 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   the classic order, for a load with `LOAD_WITH_ALTERED_SEARCH_PATH` by a library the process uses (nothing of the
   engine loads that way), which Windows documents apart from the default set and may still search that way; the
   programs the process starts inherit that. A refusal (not expected on Windows 10 and later, which the engine needs: the
-  calls are made on every such system) is one warning on stderr and the run goes on. The calls cannot be undone, so the test runners do not make them, except fa_test_core's case that
-  checks them (`test_dll_search_win32.cpp`), after which the rest of that runner runs restricted.
+  calls are made on every such system) is one warning on stderr and the run goes on. The calls cannot be undone, so the
+  test runners do not make them, except fa_test_core's case that checks them (`test_dll_search_win32.cpp`), after which the rest of that runner runs restricted.
 - **Libraries of Windows the engine names** come from System32 only: `fa::load_system_library`
   (`LOAD_LIBRARY_SEARCH_SYSTEM32`, a bare name only) opens `d3dcompiler_47.dll` for the D3D11 shader cache and the D3D12
   backend, and the same flag is used in place for `vulkan-1.dll`, `xinput1_4.dll` / `xinput9_1_0.dll` and `hid.dll`.
@@ -332,9 +332,10 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   folder first, where a game unpacked into a Downloads folder shares the folder with whatever else was downloaded. So an
   MSVC build links `factoria.exe`, the player and `FactorIA-Editor.exe` with `/DEPENDENTLOADFLAG:0x800`
   (`LOAD_LIBRARY_SEARCH_SYSTEM32`, `fa_system32_only_imports` in `cmake/FactoriaHelpers.cmake`): their imports come from
-  System32 only. Microsoft documents the switch for the static imports of the image, not for every `LoadLibrary` call, so
-  the plain `LoadLibrary` calls of the executable are not counted on: `fa::restrict_dll_search` covers those. That is safe because the executables import
-  nothing but Windows' own libraries: whatever a game ships next to itself (plugins, vendor SDKs, DirectStorage, WARP,
-  the Agility SDK's `D3D12Core.dll`) is opened at run time by its full path, never imported. A MinGW build (CI's
+  System32 only. Microsoft documents the switch for the static imports of the image, not for every `LoadLibrary` call,
+  so the plain `LoadLibrary` calls of the executable are not counted on: `fa::restrict_dll_search` covers those. That is
+  safe because the executables import nothing but Windows' own libraries: whatever a game ships next to itself
+  (plugins, vendor SDKs, DirectStorage, WARP, the Agility SDK's `D3D12Core.dll`) is opened at run time by its full path,
+  never imported. A MinGW build (CI's
   cross-build) cannot do this: GNU ld has no equivalent of the switch, so there a DLL named like one of those imports next
   to the executable is still loaded. An MSVC build links the C++ runtime statically, so there is no runtime DLL to plant.

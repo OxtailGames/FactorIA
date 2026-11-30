@@ -16,7 +16,7 @@ const TextureEntry* Editor::texture_for(const std::string& path) {
     auto it = textures_.find(path);
     if (it != textures_.end()) return it->second.failed ? nullptr : &it->second;
     TextureEntry t;
-    auto img = load_image(path);
+    auto img = load_image(path, import_limits());
     if (!img || img->empty() || img->width > 8192 || img->height > 8192 ||
         !ui::make_texture(img->width, img->height, img->rgba.data(), t.image, t.view)) {
         t.failed = true;
@@ -35,7 +35,7 @@ Vec2 Editor::image_size_of(const std::string& path) {
     if (it != imageSizes_.end() && it->second.mtime == mtime) return it->second.size;
     ImageSizeEntry entry;
     entry.mtime = mtime;
-    auto img = load_image(path);
+    auto img = load_image(path, import_limits());
     if (img && !img->empty()) entry.size = Vec2{float(img->width), float(img->height)};
     imageSizes_[path] = entry;
     return entry.size;

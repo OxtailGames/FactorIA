@@ -102,9 +102,10 @@ struct SvgRaster {
 // The picture of the SVG `text` in a `w` x `h` image (the SVG fitted inside, aspect kept, centred; a 0 side follows the
 // SVG's proportions, both 0 is the SVG's own size), then the painterly `style` ("none" or one of image_style_names()) at
 // `styleStrength` with `seed`. The core of assets.rasterize_svg and assets.animate_svg. Warnings (features nanosvg does not
-// draw) are appended to `warnings`. Throws CommandError for text that is not a drawable SVG.
+// draw) are appended to `warnings`. Throws CommandError for text that is not a drawable SVG, or ("too_large") one whose shapes
+// and paths are more than maxNodes, or whose path points are more than maxVertices, of `limits` (the project's importLimits).
 SvgRaster rasterize_svg_text(const std::string& text, int w, int h, const std::string& style, double styleStrength,
-                             std::uint32_t seed, std::vector<std::string>& warnings);
+                             std::uint32_t seed, std::vector<std::string>& warnings, const ImportLimits& limits = {});
 
 // ---- procedural textures (assets_texture.cpp) -----------------------------------------------------------
 
@@ -359,14 +360,20 @@ void require_usable_manifest(const std::string& projectDir);
 // A file name that is safe in a path, a glTF uri and a JSON key on every OS: "My Hero (2)" -> "My_Hero__2_".
 std::string safe_file_name(const std::string& name, const char* fallback);
 Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path);
+// Ok when the file is within limits.maxFileBytes (or its size cannot be read: opening it says why); otherwise the import-limit
+// error that names the file. For a source file an importer is about to read whole: checked BEFORE it is read.
+Result<void> check_file_size(const stdfs::path& file, const ImportLimits& limits);
 // The pixels of an image file, or the error that says why they cannot be read. An image over `limits` is refused from its
 // header, before the pixels are allocated; the error names the file's name.
 Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits = {});
 // The "importLimits" of the project's factoria.json (the defaults when the project has none or no factoria.json). A value that
 // is not valid throws a CommandError that says where, so an import never runs with limits the user did not mean.
 ImportLimits project_import_limits(const std::string& projectDir);
+ImportLimits
+project_import_limits(const stdfs::path& projectDir);  // for a folder held as a path (no string round trip)
 // The same, for a check that reports and goes on: an invalid "importLimits" gives the defaults here (project.validate
 // names the problem; the commands that import refuse it).
 ImportLimits project_import_limits_or_default(const std::string& projectDir);
+ImportLimits project_import_limits_or_default(const stdfs::path& projectDir);
 
 }  // namespace fa::assets_detail

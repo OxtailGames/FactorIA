@@ -9,10 +9,12 @@
 //                      sheet with transparent gutters and repacks them into a uniform grid.
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/import_limits.h"
 
 namespace fa {
 
@@ -44,5 +46,11 @@ void set_fbx_converters(const FbxConverters* converters);
 // by default assets.import uses find_ffmpeg() ($FACTORIA_FFMPEG, "publish" in export.json, PATH, then the copy `factoria setup
 // ffmpeg` installs). A path replaces it until the next call, "" means "not installed", nullptr goes back to find_ffmpeg().
 void set_video_ffmpeg(const std::string* path);
+
+// The "importLimits" of the project's factoria.json (docs/assets/ASSETS_IMPORT.md, "Import limits"), for the tools above
+// fa_tooling that decode a project picture (the AI review and the image providers). The defaults when the project has none, has
+// no factoria.json, or its table is invalid (project.validate says which).
+ImportLimits import_limits_of_project(const std::string& projectDir);
+ImportLimits import_limits_of_project(const std::filesystem::path& projectDir);  // a folder held as a path
 
 }  // namespace fa

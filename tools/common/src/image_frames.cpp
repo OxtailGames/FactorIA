@@ -10,6 +10,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/project_fs.h"
+#include "assets_internal.h"
 #include "util.h"
 
 namespace fa::imgedit {
@@ -32,7 +33,8 @@ std::optional<Image> read_png_rel(const std::string& projectDir, const std::stri
     if (!path.ok()) return std::nullopt;
     auto bytes = tooling_detail::read_file(*path);
     if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                            assets_detail::project_import_limits_or_default(projectDir), rel);
     if (!img.ok()) return std::nullopt;
     return std::move(*img);
 }

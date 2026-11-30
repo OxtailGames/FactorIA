@@ -653,7 +653,7 @@ Json check(const std::string& projectDir, const Json& a) {
         auto loaded = load_image(file, limits);
         if (!loaded.ok()) fail("invalid_argument", "'" + rel + "': " + loaded.error().message, loaded.error().hint);
         asset.image = std::move(*loaded);
-        auto measure = measure_art_file(projectDir, asset.path, &asset.fromCache);
+        auto measure = measure_art_file(projectDir, asset.path, &asset.fromCache, &limits);
         if (!measure.ok()) fail("invalid_argument", "'" + rel + "': " + measure.error().message, measure.error().hint);
         asset.measure = std::move(*measure);
         asset.uses = project.of(asset.path);

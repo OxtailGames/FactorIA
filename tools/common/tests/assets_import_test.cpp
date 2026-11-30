@@ -877,3 +877,51 @@ TEST_CASE("assets.import: an Aseprite file over the layer, frame, cel and decomp
     set_limits(p, R"({"maxLayers": 2, "maxDecompressedBytes": 256, "maxImagePixels": 128})");
     CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}})["importer"] == "aseprite");
 }
+
+TEST_CASE("assets.import: the cels of one Aseprite file are bounded together by maxDecompressedBytes") {
+    AssetsProject p;
+    // Two frames, each with its own 8 x 8 cel: 256 bytes of RGBA8 each, 512 together.
+    const std::string source =
+        art(p, "pair.aseprite",
+            aseprite(8, 8, 32,
+                     {frame(100, {layer("a"), cel_zlib(0, 0, 0, 8, 8, rgba_block(64, {1, 2, 3, 255}))}),
+                      frame(100, {cel_zlib(0, 0, 0, 8, 8, rgba_block(64, {4, 5, 6, 255}))})}));
+    set_limits(p, R"({"maxDecompressedBytes": 400})");  // one cel (256) fits, the second one makes 512
+    const CommandResult over = p.call("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(
+        names(error_text(over), {"pair.aseprite", "maxDecompressedBytes = 400", "importLimits.maxDecompressedBytes"}),
+        error_text(over));
+    set_limits(p, R"({"maxDecompressedBytes": 512})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}})["importer"] == "aseprite");
+}
+
+TEST_CASE(
+    "assets.import: an OBJ's .mtl and textures are source files too (maxFileBytes), its face corners count against "
+    "maxVertices") {
+    AssetsProject p;
+    const std::string obj = "mtllib quad.mtl\nv 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                            "usemtl Red\nf 1/1 2/2 3/3 4/4\n";
+    const std::string source = art(p, "quad.obj", obj);
+    art(p, "quad.mtl", "newmtl Red\nKd 1 0 0\n# " + std::string(2000, 'x') + "\n");
+    set_limits(p, R"({"maxFileBytes": 1000})");  // the OBJ (about 150 bytes) is under it, the .mtl (2 KB) is not
+    const CommandResult mtl = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(mtl.ok);
+    CHECK_MESSAGE(names(error_text(mtl), {"quad.mtl", "maxFileBytes = 1000", "importLimits.maxFileBytes"}),
+                  error_text(mtl));
+    set_limits(p, R"({"maxFileBytes": 100000})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "obj");
+
+    // The same triangle three times, with a normal: 3 positions, 1 normal and 3 vertices, but 9 face corners. Each count
+    // is on its own against maxVertices, so only the corners are over 5.
+    const std::string repeated = art(
+        p, "tri.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\nf 1//1 2//1 3//1\nf 1//1 2//1 3//1\n");
+    set_limits(p, R"({"maxVertices": 5})");
+    const CommandResult corners = p.call("assets.import", {{"source", repeated}, {"license", "CC0"}});
+    REQUIRE_FALSE(corners.ok);
+    CHECK_MESSAGE(names(error_text(corners),
+                        {"tri.obj", "line 6", "face corners", "maxVertices = 5", "importLimits.maxVertices"}),
+                  error_text(corners));
+    set_limits(p, R"({"maxVertices": 9})");
+    CHECK(p.ok("assets.import", {{"source", repeated}, {"license", "CC0"}})["importer"] == "obj");
+}

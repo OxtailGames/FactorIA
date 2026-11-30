@@ -164,8 +164,9 @@ std::string text_without(const std::string& text, const std::set<int>& drop) {
     return doc.write();
 }
 
-Image draw_svg(const std::string& text, const Geometry& g, std::vector<std::string>& warnings) {
-    SvgRaster r = rasterize_svg_text(text, g.w, g.h, "none", 0.0, 0, warnings);
+Image draw_svg(const std::string& text, const Geometry& g, std::vector<std::string>& warnings,
+               const ImportLimits& limits) {
+    SvgRaster r = rasterize_svg_text(text, g.w, g.h, "none", 0.0, 0, warnings, limits);
     return std::move(r.image);
 }
 
@@ -431,7 +432,8 @@ Json to_rig(const std::string& projectDir, const Json& a) {
              "Check the path (project-relative).");
 
     std::vector<std::string> warnings;
-    SvgDoc doc = SvgDoc::parse(*srcText, sourceRel);
+    const ImportLimits limits = assets_detail::project_import_limits(projectDir);
+    SvgDoc doc = SvgDoc::parse(*srcText, sourceRel, limits);
     {
         const std::vector<std::string> dw = document_warnings(doc);
         warnings.insert(warnings.end(), dw.begin(), dw.end());
@@ -676,7 +678,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
     // ---- draw every part alone ----
     const std::string markersGone = [&] { return text_without(normText, markerIndex); }();
     std::vector<std::string> drawWarnings;
-    const Image whole = draw_svg(markersGone, g, drawWarnings);
+    const Image whole = draw_svg(markersGone, g, drawWarnings, limits);
     for (std::size_t pi = 0; pi < parts.size(); ++pi) {
         Part& p = parts[pi];
         if (p.own.empty()) continue;
@@ -689,7 +691,7 @@ Json to_rig(const std::string& projectDir, const Json& a) {
         std::vector<std::string> w;
         Image full;
         try {
-            full = draw_svg(text, g, w);
+            full = draw_svg(text, g, w, limits);
         } catch (const CommandError&) {
             warnings.push_back(std::format("'{}' draws nothing the rasterizer can show (shapes with no fill and no "
                                            "stroke?), so it is a joint without a picture.",

@@ -11,6 +11,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/pixel_art.h"
 #include "util.h"
 
@@ -309,7 +310,9 @@ Result<AssetResult> run_image_edit(const ImageEditPlan& plan, const ProviderRunt
 
 ImageEditStored store_image_edit(const ImageEditEnv& env, const ImageEditPlan& plan, const AssetResult& made) {
     ProjectScope scope(env.projectDir);
-    auto decoded = decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size());
+    auto decoded =
+        decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size(),
+                     import_limits_of_project(env.projectDir), "the picture of '" + plan.provider.name + "'");
     if (!decoded)
         throw CommandError("bad_output",
                            std::format("The provider '{}' returned data that is not an image: {}", plan.provider.name,

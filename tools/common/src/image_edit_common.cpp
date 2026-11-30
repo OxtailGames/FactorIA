@@ -7,6 +7,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/project_fs.h"
+#include "assets_internal.h"
 #include "image_doc_internal.h"
 #include "image_edit.h"
 #include "image_frames.h"
@@ -340,7 +341,8 @@ std::optional<Image> read_png_file(const std::string& projectDir, const std::str
     if (!path.ok()) return std::nullopt;
     auto bytes = tooling_detail::read_file(*path);
     if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                            assets_detail::project_import_limits_or_default(projectDir), rel);
     if (!img.ok()) return std::nullopt;
     return std::move(*img);
 }

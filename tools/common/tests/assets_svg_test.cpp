@@ -293,3 +293,39 @@ TEST_CASE("assets.rasterize_svg: a luminance mask fades a shape") {
     CHECK(get(img, 97, 50).a < 20);
     CHECK(get(img, 50, 50).r == 255);
 }
+
+TEST_CASE(
+    "assets.rasterize_svg and vector.*: a drawing over maxNodes or maxVertices of importLimits is refused with the "
+    "setting that raises it") {
+    AssetsProject p;
+    auto limits = [&](const std::string& json) {
+        write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+    };
+    auto text = [](const CommandResult& r) {
+        return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
+    };
+    const Json args = {{"path", "assets/art/limited.png"}, {"svg", kSvg}, {"width", 64}};
+    limits(R"({"maxNodes": 5})");  // 3 shapes and their 3 paths are 6 nodes
+    CommandResult nodes = p.call("assets.rasterize_svg", args);
+    REQUIRE_FALSE(nodes.ok);
+    CHECK_MESSAGE(text(nodes).find("maxNodes = 5") != std::string::npos, text(nodes));
+    CHECK(text(nodes).find("importLimits.maxNodes") != std::string::npos);
+    limits(R"({"maxVertices": 3})");  // every path of the drawing has more points than that, added up
+    CommandResult points = p.call("assets.rasterize_svg", args);
+    REQUIRE_FALSE(points.ok);
+    CHECK_MESSAGE(text(points).find("maxVertices = 3") != std::string::npos, text(points));
+    CHECK(text(points).find("importLimits.maxVertices") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(p.file("assets/art/limited.png")));
+    limits(R"({"maxNodes": 6, "maxVertices": 1000})");
+    CHECK(p.call("assets.rasterize_svg", args).ok);
+
+    // The editable document counts its elements (svg, rect, circle, rect: 4) against maxNodes before it reads on.
+    limits(R"({"maxNodes": 3})");
+    CommandResult edit =
+        p.call("vector.add", Json{{"svg", kSvg}, {"kind", "rect"}, {"x", 1}, {"y", 1}, {"width", 5}, {"height", 5}});
+    REQUIRE_FALSE(edit.ok);
+    CHECK_MESSAGE(text(edit).find("maxNodes = 3") != std::string::npos, text(edit));
+    limits(R"({"maxNodes": 10})");
+    CHECK(p.call("vector.add", Json{{"svg", kSvg}, {"kind", "rect"}, {"x", 1}, {"y", 1}, {"width", 5}, {"height", 5}})
+              .ok);
+}
