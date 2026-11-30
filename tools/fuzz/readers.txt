@@ -48,6 +48,7 @@ reader:load_scene                       scene
 reader:entity_from_json                 prefab
 reader:PackReader::open_memory          pak
 reader:decompress(Codec::GDeflate)      gdeflate
+reader:zlib_decompress                  zlib
 reader:parse_signature_file             signature
 reader:decode_ktx2                      ktx2
 reader:decode_hdr                       hdr

@@ -43,7 +43,7 @@ struct Huffman {
             int code = next[len]++, rev = 0;
             for (int i = 0; i < len; ++i, code >>= 1) rev = (rev << 1) | (code & 1);
             for (std::size_t at = std::size_t(rev); at < table.size(); at += std::size_t(1) << len)
-                table[at] = std::uint16_t((sym << 4) | len);
+                table[at] = static_cast<std::uint16_t>((sym << 4) | len);
         }
         return true;
     }
@@ -66,7 +66,7 @@ struct Reader {
     bool take(int n, std::uint32_t& value) {
         refill();
         if (n > have) return false;
-        value = std::uint32_t(buf & ((std::uint64_t(1) << n) - 1));
+        value = static_cast<std::uint32_t>(buf & ((std::uint64_t(1) << n) - 1));
         buf >>= n;
         have -= n;
         return true;
@@ -74,12 +74,12 @@ struct Reader {
     // The symbol of the next code, or -1 for a code that is not in the table or an input that ends inside it.
     int symbol(const Huffman& h) {
         refill();
-        const std::uint16_t entry = h.table[std::size_t(buf & ((std::uint64_t(1) << h.bits) - 1))];
-        const int len = entry & 15;
+        const std::uint16_t entry = h.table[static_cast<std::size_t>(buf & ((std::uint64_t(1) << h.bits) - 1))];
+        const int len = static_cast<int>(entry & 15);
         if (len == 0 || len > have) return -1;
         buf >>= len;
         have -= len;
-        return entry >> 4;
+        return static_cast<int>(entry >> 4);
     }
 };
 
@@ -100,7 +100,7 @@ InflateStatus inflate_block(Reader& r, const Huffman& lit, const Huffman& dist, 
         if (sym < 0) return InflateStatus::Damaged;
         if (sym < 256) {
             if (out.size() >= cap) return InflateStatus::OverCap;
-            out.push_back(char(sym));
+            out.push_back(static_cast<char>(sym));
             continue;
         }
         if (sym == 256) return InflateStatus::Ok;
@@ -129,18 +129,18 @@ InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, st
     std::uint32_t cmf = 0, flg = 0;
     if (!r.take(8, cmf) || !r.take(8, flg)) return InflateStatus::Damaged;
     if ((cmf & 15) != 8 || (flg & 32) || ((cmf << 8) | flg) % 31 != 0) return InflateStatus::Damaged;
-    out.reserve(std::size_t(std::min<std::uint64_t>(cap, sizeHint)));
+    out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(cap, sizeHint)));
 
     static const Huffman fixedLit = [] {
         std::uint8_t lens[288];
-        for (int i = 0; i < 288; ++i) lens[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+        for (int i = 0; i < 288; ++i) lens[i] = static_cast<std::uint8_t>(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
         Huffman h;
         h.build(lens, 288);
         return h;
     }();
     static const Huffman fixedDist = [] {
         std::uint8_t lens[30];
-        std::fill(lens, lens + 30, std::uint8_t(5));
+        std::fill(lens, lens + 30, static_cast<std::uint8_t>(5));
         Huffman h;
         h.build(lens, 30);
         return h;
@@ -178,7 +178,7 @@ InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, st
             for (std::uint32_t i = 0; i < hclen; ++i) {
                 std::uint32_t v = 0;
                 if (!r.take(3, v)) return InflateStatus::Damaged;
-                codeLens[order[i]] = std::uint8_t(v);
+                codeLens[order[i]] = static_cast<std::uint8_t>(v);
             }
             Huffman lengthCode;
             if (!lengthCode.build(codeLens, 19)) return InflateStatus::Damaged;
@@ -186,7 +186,7 @@ InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, st
                 const int sym = r.symbol(lengthCode);
                 if (sym < 0) return InflateStatus::Damaged;
                 if (sym < 16) {
-                    lens[i++] = std::uint8_t(sym);
+                    lens[i++] = static_cast<std::uint8_t>(sym);
                     continue;
                 }
                 std::uint32_t repeat = 0;

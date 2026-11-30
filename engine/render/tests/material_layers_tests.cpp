@@ -509,22 +509,30 @@ TEST_CASE(
     std::string error;
     CHECK(decode("assets/limits.gltf", text, mesh, error));  // the defaults
 
+    // The model has 3 vertices: a limit of 2 refuses it, a limit of 3 passes. Of the error, only what the user needs is
+    // checked: the file and the setting that raises it, not the rest of the wording.
     fa::ImportLimits lowered;
-    lowered.maxVertices = 2;  // the triangle has 3
+    lowered.maxVertices = 2;
     PreparedMesh over;
+    error.clear();
     CHECK_FALSE(fa::render::decode_gltf("assets/limits.gltf", reinterpret_cast<const std::uint8_t*>(text.data()),
                                         text.size(), over, error, lowered));
     CHECK(error.find("assets/limits.gltf") != std::string::npos);
-    CHECK(error.find("maxVertices") != std::string::npos);
-    CHECK(error.find("importLimits.maxVertices") != std::string::npos);  // the hint travels with the message
-    CHECK(error.find("factoria.json") != std::string::npos);
+    CHECK(error.find("importLimits.maxVertices") != std::string::npos);
+    CHECK(over.parts.empty());  // nothing is built from a refused file
+    lowered.maxVertices = 3;
+    PreparedMesh fits;
+    CHECK(fa::render::decode_gltf("assets/limits.gltf", reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
+                                  fits, error, lowered));
+    CHECK_FALSE(fits.parts.empty());
 
-    std::string fractional = text;
-    const std::size_t at = fractional.find("\"count\":3");
-    REQUIRE(at != std::string::npos);
-    fractional.replace(at, 9, "\"count\":3.5");
+    // A count that is not a whole number is refused, naming where it is: the document is edited as JSON, not as text.
+    Json doc = Json::parse(text);
+    REQUIRE(doc["accessors"].is_array());
+    REQUIRE_FALSE(doc["accessors"].empty());
+    doc["accessors"][0]["count"] = 3.5;
     PreparedMesh broken;
-    CHECK_FALSE(decode("assets/fraction.gltf", fractional, broken, error));
+    error.clear();
+    CHECK_FALSE(decode("assets/fraction.gltf", doc.dump(), broken, error));
     CHECK(error.find("/accessors/0/count") != std::string::npos);
-    CHECK(error.find("whole number") != std::string::npos);
 }

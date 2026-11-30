@@ -31,8 +31,10 @@ void open_video(World& w, Entity e, Video& v) {
         const std::string hint = bytes.error().hint.empty() ? "" : " (hint: " + bytes.error().hint + ")";
         return fail(bytes.error().message + hint);
     }
-    auto decoder =
-        VideoDecoder::open(std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes.value())), v.path);
+    // The project's importLimits (maxImageSide, maxImagePixels) refuse a video whose frame is too big before the picture
+    // buffer exists; to_string() carries the hint that names the setting.
+    auto decoder = VideoDecoder::open(std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes.value())),
+                                      v.path, w.import_limits());
     if (!decoder) return fail(decoder.error().to_string());
     rt.decoder = std::move(decoder.value());
     v.duration = float(rt.decoder->info().duration);

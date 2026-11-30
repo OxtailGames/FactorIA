@@ -196,3 +196,48 @@ TEST_CASE("zlib_decompress: reads dynamic and stored deflate blocks written by z
         (void)zlib_decompress(junk);
     }
 }
+
+TEST_CASE(
+    "zlib_decompress: a tiny output cap on a small stream refuses at the byte over it, with the setting in the error") {
+    const std::string text = "abcdefabcdefabcdef";  // 18 bytes
+    const std::string z = zlib_compress(text);
+    REQUIRE(z.size() < 40);
+    ImportLimits limits;
+    limits.maxDecompressedBytes = 1;
+    const auto cut = zlib_decompress(z, 0, limits, "tiny.psd");
+    REQUIRE_FALSE(cut.ok());
+    CHECK(is_import_limit_error(cut.error()));
+    CHECK(has(both(cut.error()), "importLimits.maxDecompressedBytes"));
+    CHECK(has(both(cut.error()), "tiny.psd"));
+    // The same cap with the size known: refused before anything is inflated, still naming the setting.
+    const auto known = zlib_decompress(z, text.size(), limits, "tiny.psd");
+    REQUIRE_FALSE(known.ok());
+    CHECK(is_import_limit_error(known.error()));
+    // Zero bytes allowed: only an empty stream comes through.
+    limits.maxDecompressedBytes = 0;
+    CHECK_FALSE(zlib_decompress(z, 0, limits, "tiny.psd").ok());
+    // The stream of nothing: zlib_compress writes a valid one (stb's compressor wrote no block for an empty input), and
+    // so does zlib itself (zlib.compress(b"")).
+    const auto empty = zlib_decompress(zlib_compress(""), 0, limits, "tiny.psd");
+    REQUIRE(empty.ok());
+    CHECK(empty.value().empty());
+    const unsigned char zlibEmpty[] = {0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01};
+    const auto fromZlib =
+        zlib_decompress(std::string_view(reinterpret_cast<const char*>(zlibEmpty), 8), 0, limits, "t");
+    REQUIRE(fromZlib.ok());
+    CHECK(fromZlib.value().empty());
+    // The cap is on the output, not on the input: a one-byte cap still reads a one-byte stream.
+    limits.maxDecompressedBytes = 1;
+    const auto one = zlib_decompress(zlib_compress("x"), 0, limits, "tiny.psd");
+    REQUIRE(one.ok());
+    CHECK(one.value() == "x");
+    // A stored block (no compression) is cut by the cap as well.
+    const unsigned char stored[] = {0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, 'a', 'b', 'c', 0x02, 0x4d, 0x01, 0x27};
+    const std::string_view storedView(reinterpret_cast<const char*>(stored), sizeof(stored));
+    limits.maxDecompressedBytes = 2;
+    CHECK_FALSE(zlib_decompress(storedView, 0, limits, "tiny.psd").ok());
+    limits.maxDecompressedBytes = 3;
+    const auto abc = zlib_decompress(storedView, 0, limits, "tiny.psd");
+    REQUIRE(abc.ok());
+    CHECK(abc.value() == "abc");
+}

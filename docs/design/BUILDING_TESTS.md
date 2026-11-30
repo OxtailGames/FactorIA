@@ -179,7 +179,7 @@ every race of the run and fails the test with its exit code.
 is that every input is a result or an error, never a crash, a hang, runaway memory or undefined behaviour. The targets are
 `json` (`parse_json`), `json_schema` (`validate_json` and the schema helpers), `scene` (`load_scene`), `prefab`
 (`entity_from_json`), `pak` (`PackReader::open_memory`, the reader of `game.pak`), `gdeflate` (`decompress` and
-`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `mcp_jsonrpc` (`McpServer::handle_message`
+`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `zlib` (`zlib_decompress` with an output cap and a size hint, and a round trip), `mcp_jsonrpc` (`McpServer::handle_message`
 with the read-only capabilities of `factoria mcp --read-only`, over an empty temporary project), `mcp_http` (the MCP endpoint's
 request head: `parse_mcp_request_head`, the `Origin`/`Host` refusal and the token compare), `serve_web_http`
 (`project.serve_web`'s request head, session cookie and access decision), `translations`
