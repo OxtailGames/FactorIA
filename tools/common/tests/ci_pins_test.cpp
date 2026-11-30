@@ -71,7 +71,8 @@ TEST_CASE("ci pins: every action of every workflow is pinned by its commit, with
             ++count;
             const std::string where = file.filename().string() + ":" + std::to_string(number);
             CHECK_MESSAGE(std::regex_match(ref, pinned),
-                          where << ": `uses: " << ref << "` is not `<action>@<40-hex commit>`: resolve the tag with `gh api "
+                          where << ": `uses: " << ref
+                                << "` is not `<action>@<40-hex commit>`: resolve the tag with `gh api "
                                    "repos/<owner>/<repo>/git/ref/tags/<tag>` (an annotated tag: git/tags/<sha>)");
             CHECK_MESSAGE(std::regex_match(std::string(m[2]), version),
                           where << ": `uses: " << ref << "` has no `  # v<release>` comment after the commit");
@@ -89,21 +90,23 @@ TEST_CASE("ci pins: a workflow downloads no program without scripts/ci-fetch.sh 
             const std::string where = file.filename().string() + ":" + std::to_string(number);
             // curl and wget are only inside scripts/ci-fetch.sh; a Windows package manager would install an unchecked file.
             const bool noFetcher = line.find("curl ") == std::string::npos && line.find("wget ") == std::string::npos;
-            CHECK_MESSAGE(noFetcher,
-                          where << ": download with `bash scripts/ci-fetch.sh <url> <sha256> <file>`, which checks the hash");
-            CHECK_MESSAGE(line.find("choco install") == std::string::npos,
-                          where << ": a package manager installs a file nobody checked: download the pinned installer with "
-                                   "scripts/ci-fetch.sh");
+            CHECK_MESSAGE(
+                noFetcher,
+                where << ": download with `bash scripts/ci-fetch.sh <url> <sha256> <file>`, which checks the hash");
+            CHECK_MESSAGE(
+                line.find("choco install") == std::string::npos,
+                where << ": a package manager installs a file nobody checked: download the pinned installer with "
+                         "scripts/ci-fetch.sh");
         }
     }
-    const std::string script =
-        [] {
-            std::string all;
-            for (const std::string& l : lines_of(stdfs::path(FA_REPO_ROOT) / "scripts" / "ci-fetch.sh")) all += l + "\n";
-            return all;
-        }();
+    const std::string script = [] {
+        std::string all;
+        for (const std::string& l : lines_of(stdfs::path(FA_REPO_ROOT) / "scripts" / "ci-fetch.sh")) all += l + "\n";
+        return all;
+    }();
     CHECK(script.find("is not the pinned file: expected SHA-256") != std::string::npos);
-    CHECK(script.find("mv \"$part\" \"$out\"") != std::string::npos);  // the real name only exists once the hash matched
+    CHECK(script.find("mv \"$part\" \"$out\"") !=
+          std::string::npos);  // the real name only exists once the hash matched
 }
 
 TEST_CASE("ci pins: the Windows ccache and Inno Setup downloads list their hash once per workflow") {
@@ -115,7 +118,8 @@ TEST_CASE("ci pins: the Windows ccache and Inno Setup downloads list their hash 
             if (std::regex_match(line, m, sha)) hashes[m[1]] = m[2];
         }
         CHECK_MESSAGE(hashes.count("CCACHE_WINDOWS") == 1, name << ": no top-level CCACHE_WINDOWS_SHA256");
-        if (std::string(name) == "release.yml") CHECK_MESSAGE(hashes.count("INNOSETUP") == 1, name << ": no INNOSETUP_SHA256");
+        if (std::string(name) == "release.yml")
+            CHECK_MESSAGE(hashes.count("INNOSETUP") == 1, name << ": no INNOSETUP_SHA256");
     }
 }
 
@@ -136,7 +140,8 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
         const std::size_t eq = line.find('=');
         if (eq == std::string::npos || is_comment(line)) continue;
         std::string value = line.substr(eq + 1);
-        for (std::size_t at = value.find("\\:"); at != std::string::npos; at = value.find("\\:", at)) value.erase(at, 1);
+        for (std::size_t at = value.find("\\:"); at != std::string::npos; at = value.find("\\:", at))
+            value.erase(at, 1);
         props[line.substr(0, eq)] = value;
     }
     std::smatch m;
@@ -149,6 +154,6 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
                   "distributionSha256Sum is not the published hash of gradle-" << gradle << "-bin.zip");
     auto jar = sha256_file_hex(wrapper / "gradle-wrapper.jar");
     REQUIRE(jar.ok());
-    CHECK_MESSAGE(*jar == pins[gradle].second,
-                  "gradle-wrapper.jar is not the wrapper jar Gradle " << gradle << " publishes (" << pins[gradle].second << ")");
+    CHECK_MESSAGE(*jar == pins[gradle].second, "gradle-wrapper.jar is not the wrapper jar Gradle "
+                                                   << gradle << " publishes (" << pins[gradle].second << ")");
 }
