@@ -769,6 +769,32 @@ TEST_CASE("assets.import: a PNG over importLimits names the file, the limit and 
     CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "copy");
 }
 
+TEST_CASE("importLimits of factoria.json reach the readers of the project's pictures, not only assets.import") {
+    AssetsProject p;
+    Image img;
+    img.width = img.height = 20;
+    img.rgba.assign(20 * 20 * 4, 255);
+    std::filesystem::create_directories(p.file("assets"));
+    write_png(p.file("assets/tiles.png"), img);
+    set_limits(p, R"({"maxImagePixels": 100})");
+    // The table is read from the project of the command: a 20 x 20 picture (400 pixels) is over it.
+    for (const char* command : {"assets.check_art", "assets.preview_sheet"}) {
+        const CommandResult over = p.call(command, {{"path", "assets/tiles.png"}});
+        REQUIRE_FALSE(over.ok);
+        CHECK_MESSAGE(names(error_text(over),
+                            {"tiles.png", "20 x 20 pixels", "maxImagePixels = 100", "importLimits.maxImagePixels"}),
+                      command, ": ", error_text(over));
+    }
+    const CommandResult sheet = p.call("assets.contact_sheet", {{"paths", Json::array({"assets/tiles.png"})}});
+    REQUIRE_FALSE(sheet.ok);
+    CHECK_MESSAGE(names(error_text(sheet), {"maxImagePixels = 100"}), error_text(sheet));
+    // Raised, the same picture is read; the default table never refused it.
+    set_limits(p, R"({"maxImagePixels": 400})");
+    CHECK(p.call("assets.check_art", {{"path", "assets/tiles.png"}}).ok);
+    std::filesystem::remove(p.file("factoria.json"));
+    CHECK(p.call("assets.check_art", {{"path", "assets/tiles.png"}}).ok);
+}
+
 TEST_CASE("assets.import: a source file over maxFileBytes is refused before it is read") {
     AssetsProject p;
     const std::string source = art(p, "huge.ttf", std::string(2048, 'x'));

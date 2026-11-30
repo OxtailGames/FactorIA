@@ -365,5 +365,8 @@ Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits = {
 // The "importLimits" of the project's factoria.json (the defaults when the project has none or no factoria.json). A value that
 // is not valid throws a CommandError that says where, so an import never runs with limits the user did not mean.
 ImportLimits project_import_limits(const std::string& projectDir);
+// The same, for a check that reports and goes on: an invalid "importLimits" gives the defaults here (project.validate
+// names the problem; the commands that import refuse it).
+ImportLimits project_import_limits_or_default(const std::string& projectDir);
 
 }  // namespace fa::assets_detail

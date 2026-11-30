@@ -73,6 +73,24 @@ TEST_CASE("decode_terrain_heightmap: a 16-bit PNG keeps every sample") {
     CHECK(load->heights->source == "terrain/h.png");
 }
 
+TEST_CASE(
+    "decode_terrain_heightmap: a picture over the project's importLimits is refused with the setting that raises it") {
+    const auto png = encode_png_gray16(ramp(33));  // 33 x 33 = 1089 pixels
+    ImportLimits limits;
+    limits.maxImagePixels = 1000;
+    auto over = decode_terrain_heightmap(png.data(), png.size(), "terrain/h.png", limits);
+    REQUIRE_FALSE(over.ok());
+    CHECK(contains(over.error().message, "terrain/h.png"));
+    CHECK(contains(over.error().message, "maxImagePixels = 1000"));
+    CHECK(contains(over.error().hint, "importLimits.maxImagePixels"));
+    limits.maxImagePixels = 2000;
+    CHECK(decode_terrain_heightmap(png.data(), png.size(), "terrain/h.png", limits).ok());
+    World world;
+    CHECK(world.import_limits() == ImportLimits{});
+    world.set_import_limits(limits);
+    CHECK(world.import_limits().maxImagePixels == 2000);
+}
+
 TEST_CASE("decode_terrain_heightmap: an 8-bit PNG is accepted with a warning about steps") {
     Image img;
     img.width = img.height = 33;

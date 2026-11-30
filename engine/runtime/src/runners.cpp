@@ -121,7 +121,8 @@ void apply_expand(Engine& engine, int fbW, int fbH) {
 // The window icon (AppDesc::icon): the game's icon (`icon` / `export.<this platform>.icon` of factoria.json) as a few square
 // images of 16 to 256 px, never larger than the file itself. A missing or unreadable icon is a warning, never a failure:
 // the window just keeps the platform's default icon. Desktop only (mobile apps have no window icon).
-std::vector<AppIconImage> load_window_icon(const std::string& projectDir, const std::string& rel) {
+std::vector<AppIconImage> load_window_icon(const std::string& projectDir, const std::string& rel,
+                                           const ImportLimits& limits) {
     std::vector<AppIconImage> out;
     if (rel.empty() || app_is_mobile()) return out;
     auto relative = fs::normalize_checked(rel);
@@ -138,7 +139,7 @@ std::vector<AppIconImage> load_window_icon(const std::string& projectDir, const 
                 rel, bytes.error().message);
         return out;
     }
-    auto decoded = decode_image(bytes->data(), bytes->size());
+    auto decoded = decode_image(bytes->data(), bytes->size(), limits, rel);
     if (!decoded.ok()) {
         FA_WARN("engine", "window icon: cannot decode '{}': {} (use a PNG or JPG; the window keeps the default icon)",
                 rel, decoded.error().message);
@@ -230,7 +231,7 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
     d.height = config.height > 0 ? config.height : st->project.height;
     d.fullscreen = st->project.fullscreen;
     d.vsync = st->project.vsync;
-    d.icon = load_window_icon(dir, st->project.window_icon());
+    d.icon = load_window_icon(dir, st->project.window_icon(), st->project.importLimits);
     d.input = &st->engine.input();
     d.to_design_coords = [st](Vec2 p) {
         Renderer* r = st->engine.renderer();

@@ -366,7 +366,8 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
         if (auto it = textureIndex.find(m.textureFile); it != textureIndex.end()) return it->second;
         int index = -1;
         const auto bytes = tooling_detail::read_file(m.textureFile);
-        auto image = bytes ? decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size())
+        auto image = bytes ? decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                                          request.limits, m.textureFile.filename().string())
                            : Result<Image>(make_error("cannot read the file"));
         if (!image.ok()) {
             out.warnings.push_back(what + " cannot be read (" + image.error().message +

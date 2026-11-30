@@ -69,6 +69,7 @@ struct PropsCheck {
 
 struct Ctx {
     std::string dir;
+    ImportLimits importLimits;  // the project's, for the pictures the checks decode
     std::vector<PropsCheck> propChecks;
     std::set<std::string> spriteTextures;  // what Sprites draw, for the asset checks
     std::set<std::string>
@@ -383,7 +384,7 @@ void check_tilemap_tileset(Ctx& c, const std::string& file, const std::string& p
     const std::string path = fields["tileset"].get<std::string>();
     if (path.empty() || !stdfs::exists(stdfs::path(c.dir) / path))
         return;  // a missing file is reported as a missing asset
-    auto img = load_image(path);
+    auto img = load_image(path, c.importLimits);
     if (!img.ok()) return;
     Tilemap tm;
     if (fields.contains("tileSize") && fields["tileSize"].is_array() && fields["tileSize"].size() == 2 &&
@@ -1430,6 +1431,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     Ctx c;
     std::error_code ec;
     c.dir = stdfs::absolute(projectDir, ec).lexically_normal().string();
+    c.importLimits = assets_detail::project_import_limits_or_default(projectDir);
     if (!c.dir.empty() && (c.dir.back() == '/' || c.dir.back() == '\\')) c.dir.pop_back();
     if (!stdfs::is_directory(c.dir, ec)) {
         c.error("", "", "Project directory '" + projectDir + "' does not exist.",

@@ -28,7 +28,8 @@ struct Image {
 inline constexpr int kMaxImageSide = 16384;
 inline constexpr std::uint64_t kMaxImagePixels = std::uint64_t(1) << 27;
 
-Result<Image> load_image(std::string_view path);  // png/jpg/tga/bmp via fs
+// png/jpg/tga/bmp via fs; `limits` as for decode_image.
+Result<Image> load_image(std::string_view path, const ImportLimits& limits = {});
 // Decodes a PNG, JPG, TGA or BMP held in memory to RGBA8. An empty or over-limit file (`limits`: maxImageSide and
 // maxImagePixels, checked from the header before any pixel is allocated; fa/core/import_limits.h) and a damaged one are errors
 // that say so; never a crash. `file` names the file in the error (empty: "the file").

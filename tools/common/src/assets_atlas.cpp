@@ -88,6 +88,7 @@ Json read_table(const stdfs::path& file) {
 }
 
 Json pack_atlas(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     const std::string folderArg = tooling_detail::arg_string(a, "folder", true);
     const std::string outArg = tooling_detail::arg_string(a, "out", true);
     const int maxSize = int(tooling_detail::arg_int(a, "maxSize", 2048));
@@ -144,7 +145,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
                  "'" + dup->second + "' and '" + rel + "' would both be the frame '" + f.name + "'.",
                  "Rename or remove one of them.");
         source[f.name] = rel;
-        auto img = load_image(dir / rel);
+        auto img = load_image(dir / rel, limits);
         if (!img.ok()) fail("invalid_argument", *folder + "/" + rel + ": " + img.error().message, img.error().hint);
         f.image = std::move(*img);
         if (f.image.width + 2 * pad > maxSize || f.image.height + 2 * pad > maxSize)

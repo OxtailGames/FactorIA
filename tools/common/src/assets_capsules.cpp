@@ -245,6 +245,7 @@ void parse_safe_area(const Json& v, Framing& f) {
 }
 
 Json draw_capsules(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     if (!a.is_object())
         fail("invalid_argument", "assets.draw_capsules expects an object.",
              "See the description of the command for the fields.");
@@ -317,7 +318,7 @@ Json draw_capsules(const std::string& projectDir, const Json& a) {
         if (hasImage) {
             if (!(*l)["image"].is_string())
                 bad("/logo/image", "expected a project path.", "Example: \"assets/logo.png\".");
-            auto img = load_image(project_file(projectDir, (*l)["image"].get<std::string>()));
+            auto img = load_image(project_file(projectDir, (*l)["image"].get<std::string>()), limits);
             if (!img.ok())
                 bad("/logo/image", img.error().message,
                     "Use a PNG inside the project, ideally with a transparent background.");
@@ -342,7 +343,7 @@ Json draw_capsules(const std::string& projectDir, const Json& a) {
         }
     }
 
-    auto art = load_image(project_file(projectDir, keyArt));
+    auto art = load_image(project_file(projectDir, keyArt), limits);
     if (!art.ok())
         bad("/keyArt", art.error().message,
             "Name an image inside the project, e.g. a screenshot: factoria run --headless --screenshot-at 60 "

@@ -224,7 +224,7 @@ Image read_image(const std::string& projectDir, const std::string& rel) {
     if (!stdfs::is_regular_file(file, ec))
         fail("not_found", "'" + rel + "' does not exist.",
              "Use assets.list to see the images of the project, or assets.import to bring one in.");
-    auto image = load_image(file);
+    auto image = load_image(file, project_import_limits(projectDir));
     if (!image.ok()) fail("invalid_argument", "'" + rel + "': " + image.error().message, image.error().hint);
     return std::move(*image);
 }

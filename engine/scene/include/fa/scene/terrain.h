@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -222,9 +223,11 @@ Result<int> terrain_grid_samples(int width, int height, std::string_view what);
 // Reads a 16-bit greyscale PNG (an 8-bit one, JPG... is accepted with a `warning`) or a raw little-endian `.r16` file (16-bit
 // samples, square, no header; the size comes from the file size) into the heights of a terrain. The budget is checked from the
 // header (or the file size) before any sample is allocated.
-Result<TerrainLoad> load_terrain_heightmap(std::string_view path);
+// `limits` is the project's importLimits (fa/core/import_limits.h): the picture is refused over them before it is decoded.
+Result<TerrainLoad> load_terrain_heightmap(std::string_view path, const ImportLimits& limits = {});
 // The same from bytes already in memory (`name` is the path the errors name; ".r16" in it selects the raw format).
-Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size_t size, std::string_view name);
+Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size_t size, std::string_view name,
+                                             const ImportLimits& limits = {});
 
 // ---- writing the files back ----
 
@@ -272,7 +275,8 @@ struct TerrainLayerImages {
 // Decodes the `kind` ("albedo" or "normal") of every layer of `t`. An error (the pointer /layers/3/albedo, both sizes, the limits, what to
 // do) when two pictures differ in size or the textures would take more than kTerrainMaxLayerBytes of GPU memory; a file that is missing
 // or cannot be decoded is listed in `problems` and leaves its layer neutral.
-Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::string_view kind);
+Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::string_view kind,
+                                                     const ImportLimits& limits = {});
 
 // ---- sampling ----
 

@@ -392,6 +392,7 @@ struct PsdTestLayer {
     int divider = 0;                 // lsct type
     std::vector<std::uint8_t> mask;  // a layer mask over the whole layer rect (empty = none)
     std::string unicodeName;         // luni
+    bool noChannels = false;         // a record that lists no channel at all (a hostile file)
 };
 
 Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle) {
@@ -424,7 +425,7 @@ Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle) 
 std::vector<std::uint8_t> make_psd(int w, int h, const std::vector<PsdTestLayer>& layers) {
     Be records, data;
     for (const PsdTestLayer& l : layers) {
-        const int lw = l.right - l.left, lh = l.bottom - l.top;
+        const int lw = int(std::int64_t(l.right) - l.left), lh = int(std::int64_t(l.bottom) - l.top);
         struct Ch {
             int id;
             Be bytes;
@@ -439,6 +440,7 @@ std::vector<std::uint8_t> make_psd(int w, int h, const std::vector<PsdTestLayer>
             for (int id : {-1, 0, 1, 2}) chs.push_back({id, Be().u16(0)});
         }
         if (!l.mask.empty()) chs.push_back({-2, channel_data(l.mask, lw, lh, false)});
+        if (l.noChannels) chs.clear();
         records.u32(unsigned(l.top))
             .u32(unsigned(l.left))
             .u32(unsigned(l.bottom))
@@ -581,4 +583,59 @@ TEST_CASE("assets.import: a PSD with layers becomes an image document") {
         p.ok("assets.import", {{"source", art(p, "damaged.psd", std::string(damaged.begin(), damaged.end()))}});
     CHECK(has_warning(fb, "flattened"));
     CHECK(fb["details"]["layersFlattened"] == true);
+}
+
+TEST_CASE("assets.import: a PSD whose layer, canvas or layer count is over importLimits is refused with the setting "
+          "that raises it") {
+    AssetsProject p;
+    auto limits = [&](const std::string& json) {
+        write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+    };
+    auto text = [](const CommandResult& r) {
+        return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
+    };
+    // A record with no channel and a 30000 x 30000 rectangle: the picture it would get is 3.6 GB.
+    PsdTestLayer hostile;
+    hostile.name = "huge";
+    hostile.bottom = hostile.right = 30000;
+    hostile.noChannels = true;
+    const auto bad = make_psd(4, 4, {hostile});
+    const CommandResult refused =
+        p.call("assets.import", {{"source", art(p, "hostile.psd", std::string(bad.begin(), bad.end()))}});
+    REQUIRE_FALSE(refused.ok);
+    CHECK_MESSAGE(text(refused).find("maxImagePixels") != std::string::npos, text(refused));
+    CHECK(text(refused).find("importLimits.maxImagePixels") != std::string::npos);
+    CHECK(text(refused).find("huge") != std::string::npos);
+    // The edges can overflow an int: still a refusal, not a crash.
+    PsdTestLayer wrap = hostile;
+    wrap.left = -2000000000;
+    wrap.right = 2000000000;
+    wrap.top = -2000000000;
+    wrap.bottom = 2000000000;
+    const auto wrapped = make_psd(4, 4, {wrap});
+    CHECK_FALSE(
+        p.call("assets.import", {{"source", art(p, "wrap.psd", std::string(wrapped.begin(), wrapped.end()))}}).ok);
+
+    PsdTestLayer small;
+    small.name = "small";
+    small.bottom = small.right = 2;
+    small.r = solid(4, 9);
+    small.g = solid(4, 9);
+    small.b = solid(4, 9);
+    small.a = solid(4, 255);
+    PsdTestLayer second = small;
+    second.name = "second";
+    const auto fine = make_psd(4, 4, {small, second});
+    const std::string src = art(p, "fine.psd", std::string(fine.begin(), fine.end()));
+    limits(R"({"maxLayers": 1})");
+    const CommandResult layers = p.call("assets.import", {{"source", src}});
+    REQUIRE_FALSE(layers.ok);
+    CHECK_MESSAGE(text(layers).find("2 layers") != std::string::npos, text(layers));
+    CHECK(text(layers).find("importLimits.maxLayers") != std::string::npos);
+    limits(R"({"maxImageSide": 3})");  // the canvas is 4 x 4
+    const CommandResult canvas = p.call("assets.import", {{"source", src}});
+    REQUIRE_FALSE(canvas.ok);
+    CHECK_MESSAGE(text(canvas).find("maxImageSide = 3") != std::string::npos, text(canvas));
+    limits(R"({"maxLayers": 2, "maxImageSide": 4})");
+    CHECK(p.ok("assets.import", {{"source", src}})["importer"] == "psd");
 }

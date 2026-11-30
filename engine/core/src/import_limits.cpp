@@ -11,7 +11,8 @@
 
 namespace fa {
 
-static_assert(kMaxImagePixels == ImportLimits{}.maxImagePixels, "the default pixel limit is the decoders' old constant");
+static_assert(kMaxImagePixels == ImportLimits{}.maxImagePixels,
+              "the default pixel limit is the decoders' old constant");
 
 namespace {
 
@@ -55,8 +56,8 @@ std::uint64_t import_limit_value(const ImportLimits& limits, ImportLimit which) 
     return limits.*(import_limit_info(which).field);
 }
 
-Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked, std::string_view file,
-                                std::string_view detail) {
+Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked,
+                                std::string_view file, std::string_view detail) {
     const ImportLimitInfo& info = import_limit_info(which);
     const std::uint64_t limit = limits.*(info.field);
     if (asked <= limit) return {};
@@ -66,19 +67,22 @@ Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, s
         return brief == std::to_string(value) ? text : text + " (" + brief + ")";
     };
     const std::string what = with_short(detail.empty() ? std::to_string(asked) : std::string(detail), asked);
-    return make_error(std::format("{}: {} is over the import limit {} = {} ({}).",
-                                  file.empty() ? std::string("the file") : std::string(file), what, info.name,
-                                  with_short(std::to_string(limit), limit), info.measures),
-                      std::format("Raise \"importLimits.{}\" in factoria.json if the file is meant to be this large, or "
-                                  "make the file smaller.",
-                                  info.name));
+    return make_error(
+        std::format("{}: {} is over the import limit {} = {} ({}).",
+                    file.empty() ? std::string("the file") : std::string(file), what, info.name,
+                    with_short(std::to_string(limit), limit), info.measures),
+        std::format("Raise \"importLimits.{}\" in factoria.json if the file is meant to be this large, or "
+                    "make the file smaller.",
+                    info.name));
 }
 
 bool is_import_limit_error(const Error& error) {
-    return error.hint.rfind("Raise \"importLimits.", 0) == 0 && error.message.find(" is over the import limit ") != std::string::npos;
+    return error.hint.rfind("Raise \"importLimits.", 0) == 0 &&
+           error.message.find(" is over the import limit ") != std::string::npos;
 }
 
-Result<void> check_image_size(const ImportLimits& limits, std::int64_t width, std::int64_t height, std::string_view file) {
+Result<void> check_image_size(const ImportLimits& limits, std::int64_t width, std::int64_t height,
+                              std::string_view file) {
     const std::uint64_t w = std::uint64_t(width < 0 ? -width : width), h = std::uint64_t(height < 0 ? -height : height);
     const std::string detail = std::format("{} x {} pixels", w, h);
     if (auto r = check_import_limit(limits, ImportLimit::ImageSide, std::max(w, h), file, detail); !r.ok()) return r;

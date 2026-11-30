@@ -465,12 +465,14 @@ struct PreparedMesh {
     std::vector<std::string> warnings;  // logged when it is uploaded, on the main thread
 };
 // glTF bytes -> a prepared mesh (any thread; reads the model's buffers through fa::fs). False + `error` when unusable.
+// `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h).
 bool decode_gltf(const std::string& path, const std::uint8_t* data, std::size_t size, PreparedMesh& out,
-                 std::string& error);
+                 std::string& error, const ImportLimits& limits = {});
 // A texture file's bytes -> a prepared texture (any thread). `ktx2Format`: ktx2_target_format() of the main thread. `srgbMips`: the
 // texture will be made as an sRGB image (a linear scene, Gpu::texture_format of the main thread): its mips average in linear light.
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,
-                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips = false);
+                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips = false,
+                                            const ImportLimits& limits = {});
 
 // Fonts ---------------------------------------------------------------------
 struct GlyphInfo {
@@ -1227,6 +1229,10 @@ public:
     // The baked probe of a *.probe.json manifest, loaded on first use and cached (a failed one too, with `error`, until the file changes
     // on disk and reload() forgets it). Null for an empty path; never null otherwise (check `ok`). No GPU object: the renderer uploads it.
     const ProbeBakeAsset* probe_bake(const std::string& manifestPath);
+    // The project's importLimits: every picture and model this loads is refused over them (set by the renderer from the
+    // project, before any scene loads).
+    void set_import_limits(const ImportLimits& limits) { importLimits_ = limits; }
+    const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
     // M74 (Sprite.normalFrom): the normal map made from the picture of `path` (`fromHeight` false: its silhouette and brightness, see
     // normal_map_from_sprite) or from the grey image `path` read as a height field (normal_map_from_height_image), at `strength`.
@@ -1427,6 +1433,7 @@ private:
     std::string missing_hint(const std::string& path, std::string_view ext) const;
 
     Gpu& gpu_;
+    ImportLimits importLimits_;
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> textures_;
     std::unordered_map<std::string, std::unique_ptr<LutAsset>> luts_;
     void destroy_lut(LutAsset& l);

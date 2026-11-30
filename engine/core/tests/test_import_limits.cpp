@@ -51,7 +51,8 @@ TEST_CASE("import limits: an error names the file, what was measured, the limit 
     CHECK(has(both(check_import_limit(bytes, ImportLimit::FileBytes, 5u << 20, "m.glb").error()), "5.0 MiB"));
 }
 
-TEST_CASE("import limits: a deflate stream cannot claim more than 1032 times its size, and zlib_decompress checks before it allocates") {
+TEST_CASE("import limits: a deflate stream cannot claim more than 1032 times its size, and zlib_decompress checks "
+          "before it allocates") {
     ImportLimits limits;
     CHECK(check_inflate_size(limits, 1000, 10, "f.psd").ok());
     const auto bomb = check_inflate_size(limits, 100000, 10, "f.psd");

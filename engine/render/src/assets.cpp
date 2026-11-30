@@ -347,11 +347,12 @@ bool read_primitive(const cgltf_primitive& prim, const Mat4& world, const Mat4& 
     return !idx.empty();
 }
 
-PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir) {
+PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir, const ImportLimits& limits) {
     PreparedTextureRef r;
     if (img.buffer_view) {
         const auto* base = static_cast<const std::uint8_t*>(img.buffer_view->buffer->data);
-        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size);
+        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size, limits,
+                                    img.name ? img.name : "<gltf-embedded>");
         std::string name = std::format("<gltf-embedded:{}>", img.name ? img.name : "image");
         if (!decoded) {
             r.kind = PreparedTextureRef::Kind::Missing;
@@ -371,7 +372,7 @@ PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir) {
             auto comma = uri.find(',');
             if (comma != std::string::npos) {
                 auto raw = base64_decode(std::string_view(uri).substr(comma + 1));
-                auto decoded = decode_image(raw.data(), raw.size());
+                auto decoded = decode_image(raw.data(), raw.size(), limits, "<gltf-data-uri>");
                 if (decoded) {
                     r.kind = PreparedTextureRef::Kind::Image;
                     r.name = "<gltf-data-uri>";
@@ -405,7 +406,8 @@ struct LayerCache {
 // The five layer extensions of `mat`: their factors, and their textures packed into the occlusion and metallic-roughness maps
 // of `part` (pack_layer_textures). Reads the extension once per material; later parts copy the result.
 void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std::string& path, const std::string& dir,
-                    PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings) {
+                    PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings,
+                    const ImportLimits& limits) {
     auto it = cache.byMaterial.find(mat);
     if (it == cache.byMaterial.end()) {
         LayerCache::Entry e;
@@ -414,7 +416,7 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
         read_material_layers(*mat, what, e.layers, warnings);
         LayerTextureRefs refs;
         auto ref = [&](const cgltf_texture_view& v, PreparedTextureRef& out) {
-            if (v.texture && v.texture->image) out = image_ref(*v.texture->image, dir);
+            if (v.texture && v.texture->image) out = image_ref(*v.texture->image, dir, limits);
         };
         if (mat->has_clearcoat) {
             ref(mat->clearcoat.clearcoat_texture, refs.clearcoat);
@@ -456,8 +458,8 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
 }
 
 void prepare_material(const cgltf_material* mat, const cgltf_data* data, const std::string& path,
-                      const std::string& dir, PreparedPart& part, LayerCache& cache,
-                      std::vector<std::string>& warnings) {
+                      const std::string& dir, PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings,
+                      const ImportLimits& limits) {
     if (!mat) return;
     SubMesh& sm = part.material;
     if (mat->name) sm.materialName = mat->name;
@@ -468,30 +470,30 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
         sm.baseColor = Color{pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2],
                              pbr.base_color_factor[3]};
         const cgltf_texture* tex = pbr.base_color_texture.texture;
-        if (tex && tex->image) part.base = image_ref(*tex->image, dir);
+        if (tex && tex->image) part.base = image_ref(*tex->image, dir, limits);
         sm.hasPbr = true;
         sm.metallic = pbr.metallic_factor;
         sm.roughness = pbr.roughness_factor;
         const cgltf_texture* mr = pbr.metallic_roughness_texture.texture;
-        if (mr && mr->image) part.metalRough = image_ref(*mr->image, dir);
+        if (mr && mr->image) part.metalRough = image_ref(*mr->image, dir, limits);
     }
     const cgltf_texture* nt = mat->normal_texture.texture;
     if (nt && nt->image) {
-        part.normal = image_ref(*nt->image, dir);
+        part.normal = image_ref(*nt->image, dir, limits);
         sm.normalScale = mat->normal_texture.scale;
     }
     const cgltf_texture* ot = mat->occlusion_texture.texture;
     if (ot && ot->image) {
-        part.occlusion = image_ref(*ot->image, dir);
+        part.occlusion = image_ref(*ot->image, dir, limits);
         sm.occlusionStrength = mat->occlusion_texture.scale;
     }
     const cgltf_texture* et = mat->emissive_texture.texture;
-    if (et && et->image) part.emissive = image_ref(*et->image, dir);
+    if (et && et->image) part.emissive = image_ref(*et->image, dir, limits);
     float strength = mat->has_emissive_strength ? mat->emissive_strength.emissive_strength : 1.0f;
     sm.emissiveFactor = Color{mat->emissive_factor[0] * strength, mat->emissive_factor[1] * strength,
                               mat->emissive_factor[2] * strength, 1.0f};
     if (mat->has_clearcoat || mat->has_sheen || mat->has_anisotropy || mat->has_specular || mat->has_ior)
-        prepare_layers(mat, data, path, dir, part, cache, warnings);
+        prepare_layers(mat, data, path, dir, part, cache, warnings, limits);
 }
 
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
@@ -528,7 +530,7 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
 }  // namespace
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
-                 std::string& error) {
+                 std::string& error, const ImportLimits& limits) {
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -582,7 +584,7 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
             PreparedPart part;
             if (!read_primitive(prim, world, normalMat, part.verts, part.idx, part.uv1, part.color1)) continue;
             compute_bounds(part.verts, part.material.bmin, part.material.bmax);
-            prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings);
+            prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings, limits);
             prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings);
             out.bmin = min(out.bmin, part.material.bmin);
             out.bmax = max(out.bmax, part.material.bmax);
@@ -609,7 +611,7 @@ public:
             return false;
         }
         PreparedMesh prepared;
-        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error)) return false;
+        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error, assets_.import_limits())) return false;
         upload(path, prepared, out);
         return true;
     }
@@ -1214,7 +1216,8 @@ bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file,
 }
 
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,
-                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips) {
+                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips,
+                                            const ImportLimits& limits) {
     AssetLoadScope trace("texture", key);  // the decode time (the read was the IO thread's); free without a load trace
     trace.set_bytes(size);
     PreparedTexture p;
@@ -1227,7 +1230,7 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
         p.transcoded = std::move(*tex);
         return p;
     }
-    auto img = decode_image(data, size);
+    auto img = decode_image(data, size, limits, key);
     if (!img) return img.error();
     p.chain = mip_chain(*img, srgbMips);
     p.srgbMips = srgbMips;
@@ -1536,7 +1539,7 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");
     }
-    auto img = load_image(path);
+    auto img = load_image(path, importLimits_);
     if (!img)
         return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint);
     upload_texture(t, *img, true);

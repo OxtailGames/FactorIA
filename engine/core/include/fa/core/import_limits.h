@@ -57,8 +57,8 @@ std::uint64_t import_limit_value(const ImportLimits& limits, ImportLimit which);
 // "<file>: <detail or the number> (<short form>) is over the import limit <name> = <limit> (<what it measures>)." and whose
 // hint names the setting: Raise "importLimits.<name>" in factoria.json. `detail` is what was measured, e.g. "40000 x 30000
 // pixels"; empty = just the number. `file` is the name the user knows the file by.
-Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked, std::string_view file,
-                                std::string_view detail = {});
+Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked,
+                                std::string_view file, std::string_view detail = {});
 
 // True for an error check_import_limit made: a caller that wraps decoder errors keeps these as they are.
 bool is_import_limit_error(const Error& error);

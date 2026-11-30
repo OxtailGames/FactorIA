@@ -29,7 +29,7 @@ Result<std::array<std::uint8_t, 3>> parse_colour(const std::string& text, std::s
 
 }  // namespace
 
-Result<Palette> load_palette(const Json& spec) {
+Result<Palette> load_palette(const Json& spec, const ImportLimits& limits) {
     Palette palette;
     if (spec.is_array()) {
         for (std::size_t i = 0; i < spec.size(); ++i) {
@@ -41,7 +41,7 @@ Result<Palette> load_palette(const Json& spec) {
         }
     } else if (spec.is_string()) {
         const std::string path = spec.get<std::string>();
-        auto img = load_image(path);
+        auto img = load_image(path, limits);
         if (!img)
             return make_error("The palette image '" + path + "' cannot be read: " + img.error().message,
                               img.error().hint);

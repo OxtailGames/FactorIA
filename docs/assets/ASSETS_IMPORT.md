@@ -453,6 +453,13 @@ with the hint `Raise "importLimits.maxImagePixels" in factoria.json if the file 
 A value that is not a whole number, or a key that is not in the list, is an error that names its place in `factoria.json`
 (`factoria.json#/importLimits/maxLayer`) and the nearest key. Lowering a limit is a way to refuse hostile files sooner.
 
+The table is the project's everywhere a picture, model or heightmap of it is decoded: `assets.import`, the tools that read the
+project's pictures (`project.validate`, `assets.check_art`, `assets.pack_atlas`, `assets.contact_sheet`, `assets.slice_sheet`,
+`assets.draw_capsules`, `assets.preview_sheet`, `assets.regenerate`, `assets.review_sheet`, the model texture bake and the model
+import), and the engine itself when the game runs (textures and glTF models, terrain heightmaps, holes and splat maps and layer
+pictures, the window icon). A game reads `importLimits` of its own `factoria.json` at start and again when the file changes. There is one table, so a file the importer accepts is read by the game. The readers that decode a picture by themselves
+without a project in reach (the editor's panels, the fuzz targets, the AI providers' replies) keep the defaults.
+
 Not part of this table: the sizes a GPU or an option fixes, such as the 16384-pixel side of a repacked sprite sheet, the `size` of an
 SVG rasterization and the width videos are scaled to; and the `.hdr`, `.cube`, `.ies` and video readers, which keep their own
 fixed limits.

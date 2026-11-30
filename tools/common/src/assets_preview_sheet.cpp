@@ -86,7 +86,7 @@ Json preview(const std::string& projectDir, const Json& a) {
     std::error_code ec;
     if (!stdfs::is_regular_file(imageFile, ec))
         fail("not_found", "'" + rel + "' does not exist.", "Use assets.list to see the images of the project.");
-    auto loaded = load_image(imageFile);
+    auto loaded = load_image(imageFile, project_import_limits(projectDir));
     if (!loaded.ok()) fail("invalid_argument", "'" + rel + "': " + loaded.error().message, loaded.error().hint);
     const Image& img = *loaded;
 

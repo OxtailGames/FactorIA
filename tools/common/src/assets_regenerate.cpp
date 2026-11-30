@@ -49,7 +49,8 @@ struct Snapshot {
     Json provenance;
 };
 
-Snapshot snapshot(const std::string& projectDir, const std::string& rel, const Json& entry) {
+Snapshot snapshot(const std::string& projectDir, const std::string& rel, const Json& entry,
+                  const ImportLimits& limits) {
     Snapshot s;
     const stdfs::path file = stdfs::path(projectDir) / rel;
     std::error_code ec;
@@ -62,7 +63,7 @@ Snapshot snapshot(const std::string& projectDir, const std::string& rel, const J
     s.bytes = stdfs::file_size(file, ec);
     if (auto h = sha256_file_hex(file); h.ok()) s.sha = *h;
     if (assets::kind_of(rel) == assets::AssetKind::Texture) {
-        auto img = load_image(file);
+        auto img = load_image(file, limits);
         if (img.ok()) s.image = std::move(*img);
     }
     return s;
@@ -134,9 +135,11 @@ Json describe_change(const Snapshot& before, const Snapshot& after, const Json& 
 }
 
 Json run_group(const CommandRegistry& registry, const std::string& projectDir, const Group& g, bool single) {
+    const ImportLimits limits = project_import_limits(projectDir);
     Json item = Json::object({{"command", g.command}, {"outputs", Json(g.outputs)}});
     std::map<std::string, Snapshot> before;
-    for (const std::string& rel : g.outputs) before[rel] = snapshot(projectDir, rel, manifest_entry(projectDir, rel));
+    for (const std::string& rel : g.outputs)
+        before[rel] = snapshot(projectDir, rel, manifest_entry(projectDir, rel), limits);
 
     Json args = g.args;
     if (const CommandInfo* info = registry.info(g.command))
@@ -176,7 +179,7 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
         bool keepSheet =
             !before[rel].sheet.is_null() && !(fresh.is_object() && fresh.contains("sheet")) && before[rel].image;
         if (keepSheet) {
-            const Snapshot now = snapshot(projectDir, rel, fresh);
+            const Snapshot now = snapshot(projectDir, rel, fresh, limits);
             keepSheet = now.image && now.image->width == before[rel].image->width &&
                         now.image->height == before[rel].image->height;
         }
@@ -187,7 +190,7 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
                 if (keepSheet) e["sheet"] = before[rel].sheet;
             });
         }
-        const Snapshot after = snapshot(projectDir, rel, manifest_entry(projectDir, rel));
+        const Snapshot after = snapshot(projectDir, rel, manifest_entry(projectDir, rel), limits);
         changes[rel] = describe_change(before[rel], after, manifest_entry(projectDir, rel));
         any = any || changes[rel].value("changed", false);
     }

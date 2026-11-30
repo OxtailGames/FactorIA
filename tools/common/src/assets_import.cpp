@@ -116,6 +116,14 @@ ImportLimits project_import_limits(const std::string& projectDir) {
     return limits;
 }
 
+ImportLimits project_import_limits_or_default(const std::string& projectDir) {
+    try {
+        return project_import_limits(projectDir);
+    } catch (const CommandError&) {
+        return {};
+    }
+}
+
 }  // namespace assets_detail
 
 namespace {

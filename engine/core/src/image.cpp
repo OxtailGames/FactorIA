@@ -27,6 +27,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -123,10 +124,11 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
     return img;
 }
 
-Result<Image> load_image(std::string_view path) {
+Result<Image> load_image(std::string_view path, const ImportLimits& limits) {
     auto bytes = fs::read_bytes(path);
     if (!bytes) return bytes.error();
-    auto img = decode_image(bytes->data(), bytes->size());
+    auto img = decode_image(bytes->data(), bytes->size(), limits, std::string(path));
+    if (!img && is_import_limit_error(img.error())) return img.error();  // it names the file already
     if (!img) return make_error("'" + std::string(path) + "': " + img.error().message, img.error().hint);
     return img;
 }

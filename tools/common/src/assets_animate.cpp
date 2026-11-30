@@ -367,7 +367,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     std::vector<std::string> inputs;
     if (a.contains("palette") && !a["palette"].is_null()) {
         ProjectRootGuard root(projectDir);
-        auto loaded = load_palette(a["palette"]);
+        auto loaded = load_palette(a["palette"], project_import_limits(projectDir));
         if (!loaded.ok()) arg_error(kCommand, "/palette", loaded.error().message, loaded.error().hint);
         palette = std::move(*loaded);
         if (a["palette"].is_string()) {

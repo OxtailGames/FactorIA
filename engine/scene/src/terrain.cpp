@@ -508,7 +508,8 @@ Result<int> terrain_grid_samples(int width, int height, std::string_view what) {
             " (a power of two from 32 to 4096 also works: one row and column are added by repeating the last).");
 }
 
-Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size_t size, std::string_view name) {
+Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size_t size, std::string_view name,
+                                             const ImportLimits& limits) {
     TerrainLoad out;
     if (ends_with_ci(name, ".r16")) {
         // Raw little-endian 16-bit samples, square: the side is the root of the sample count.
@@ -540,7 +541,8 @@ Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size
     if (!sz) return make_error(std::format("Terrain heightmap '{}': {}", name, sz.error().message), sz.error().hint);
     auto n = terrain_grid_samples(sz->width, sz->height, name);
     if (!n) return n.error();
-    auto img = decode_gray16(data, size);
+    auto img = decode_gray16(data, size, limits, name);
+    if (!img && is_import_limit_error(img.error())) return img.error();  // it names the file
     if (!img) return make_error(std::format("Terrain heightmap '{}': {}", name, img.error().message), img.error().hint);
     if (img->width != sz->width || img->height != sz->height)
         return make_error(std::format("Terrain heightmap '{}' changed size while it was read", name),
@@ -557,7 +559,7 @@ Result<TerrainLoad> decode_terrain_heightmap(const std::uint8_t* data, std::size
     return out;
 }
 
-Result<TerrainLoad> load_terrain_heightmap(std::string_view path) {
+Result<TerrainLoad> load_terrain_heightmap(std::string_view path, const ImportLimits& limits) {
     if (path.empty())
         return make_error("Terrain.heightmap is empty", "Set it to a 16-bit greyscale PNG or a .r16 file.");
     if (ends_with_ci(path, ".r16")) {
@@ -576,7 +578,7 @@ Result<TerrainLoad> load_terrain_heightmap(std::string_view path) {
             std::format("Terrain heightmap '{}' cannot be read: {}", path, bytes.error().message),
             "Put the file in the project (for example assets/terrain/height.png) and set Terrain.heightmap to its "
             "project-relative path.");
-    return decode_terrain_heightmap(bytes->data(), bytes->size(), path);
+    return decode_terrain_heightmap(bytes->data(), bytes->size(), path, limits);
 }
 
 // ---- the splat weights ----
@@ -635,7 +637,8 @@ bool TerrainSampler::layer_weights(float worldX, float worldZ, TerrainLayerWeigh
 
 // ---- the layer textures ----
 
-Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::string_view kind) {
+Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::string_view kind,
+                                                     const ImportLimits& limits) {
     TerrainLayerImages out;
     const std::size_t count =
         t.layers.is_array() ? std::min<std::size_t>(t.layers.size(), std::size_t(kMaxTerrainLayers)) : 0;
@@ -687,7 +690,7 @@ Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::st
                                           "pixels each)",
                                           i, kind, at, kind, kTerrainMaxLayerBytes >> 20, sz->width, sz->height),
                               "Use smaller layer textures (1024 x 1024 for 8 layers is 45 MB), or fewer layers.");
-        auto img = decode_image(bytes->data(), bytes->size());
+        auto img = decode_image(bytes->data(), bytes->size(), limits, path);
         if (!img) {
             out.problems.push_back(std::format("Terrain.layers[{}].{} ({}): '{}': {}, so layer {} uses a neutral {}", i,
                                                kind, at, path, img.error().message, i, kind));
@@ -793,7 +796,7 @@ void load_planes(TerrainHeights& h, const Terrain3D& t, const World& world, Enti
                 fail("Terrain.holes (/holes)",
                      make_error("'" + t.holes + "' cannot be read: " + bytes.error().message,
                                 "Put the greyscale PNG in the project or clear Terrain.holes."));
-            } else if (auto img = decode_gray16(bytes->data(), bytes->size()); !img) {
+            } else if (auto img = decode_gray16(bytes->data(), bytes->size(), world.import_limits(), t.holes); !img) {
                 fail("Terrain.holes (/holes)",
                      make_error("'" + t.holes + "': " + img.error().message, img.error().hint));
             } else {
@@ -847,7 +850,7 @@ void load_planes(TerrainHeights& h, const Terrain3D& t, const World& world, Enti
                                               kTerrainMaxSplatSide)));
             continue;
         }
-        auto img = decode_image(bytes->data(), bytes->size());
+        auto img = decode_image(bytes->data(), bytes->size(), world.import_limits(), want);
         if (!img) {
             fail(what, make_error("'" + want + "': " + img.error().message, img.error().hint));
             continue;
@@ -882,7 +885,7 @@ std::shared_ptr<TerrainHeights> TerrainStore::heights(const World& world, Entity
         if (key.empty()) {
             fresh.heights = TerrainHeights::flat(kTerrainMinSamples);
         } else {
-            auto load = load_terrain_heightmap(key);
+            auto load = load_terrain_heightmap(key, world.import_limits());
             if (!load) {
                 fresh.problem = std::format("entity '{}': Terrain.heightmap (/heightmap): {}. Hint: {}", world.id_of(e),
                                             load.error().message, load.error().hint);
@@ -919,7 +922,7 @@ bool TerrainStore::reload(const World& world, Entity e) const {
         old = it->second.heights;  // null when the first read failed: the rewritten file gets its second try below
     }
     if (old && old->any_unsaved()) return false;
-    auto load = load_terrain_heightmap(key);  // outside the lock: a big file takes a while
+    auto load = load_terrain_heightmap(key, world.import_limits());  // outside the lock: a big file takes a while
     if (!load || !load->heights) {
         if (!load)
             FA_WARN("terrain", "entity '{}': Terrain.heightmap '{}' changed but cannot be read again, keeping {}: {}",
