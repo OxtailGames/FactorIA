@@ -96,10 +96,6 @@ void ReviewLoader::push(Job job) {
 }
 
 void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen) {
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        projectDir_ = projectDir;
-    }
     Job j;
     j.kind = ReviewLoaded::Kind::List;
     j.gen = gen;
@@ -108,10 +104,6 @@ void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen
 }
 
 void ReviewLoader::request_sheet(const std::string& projectDir, const std::string& sheet, std::uint64_t gen) {
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        projectDir_ = projectDir;
-    }
     Job j;
     j.kind = ReviewLoaded::Kind::Sheet;
     j.gen = gen;
@@ -120,20 +112,16 @@ void ReviewLoader::request_sheet(const std::string& projectDir, const std::strin
     push(std::move(j));
 }
 
-void ReviewLoader::request_picture(const std::string& key, const stdfs::path& file, int maxSide, bool projectFile,
-                                   std::uint64_t gen) {
+void ReviewLoader::request_picture(const std::string& projectDir, const std::string& key, const stdfs::path& file,
+                                   int maxSide, bool projectFile, std::uint64_t gen) {
     Job j;
     j.kind = ReviewLoaded::Kind::Picture;
+    j.projectDir = projectDir;
     j.gen = gen;
     j.key = key;
     j.file = file;
     j.maxSide = maxSide;
     j.projectFile = projectFile;
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        j.projectDir =
-            projectDir_;  // the project of the last list or sheet asked: its importLimits apply to the picture
-    }
     push(std::move(j));
 }
 
@@ -204,6 +192,36 @@ void ReviewLoader::run() {
     }
 }
 
+ImportLimits ReviewLoader::limits_of(const std::string& projectDir) {
+    if (projectDir.empty()) return {};
+    // A big grid asks for hundreds of thumbnails: the limits of the last project asked for are kept, and its factoria.json is parsed
+    // again only when the project changes or the file's time or size does (a stat per picture; file times step ~15 ms on Windows, so
+    // the size is compared too). `projectDir` is UTF-8, like every project path of the editor.
+    const stdfs::path dir = fs::path_from_utf8(projectDir);
+    const stdfs::path json = fs::os_path(dir / "factoria.json");
+    std::error_code ec;
+    const bool exists = stdfs::is_regular_file(json, ec) && !ec;
+    stdfs::file_time_type time{};
+    std::uintmax_t size = 0;
+    if (exists) {
+        time = stdfs::last_write_time(json, ec);
+        if (ec) time = {};
+        ec.clear();
+        size = stdfs::file_size(json, ec);
+        if (ec) size = 0;
+    }
+    LimitsCache& c = limitsCache_;
+    if (!c.valid || c.projectDir != projectDir || c.exists != exists || c.time != time || c.size != size) {
+        c.limits = import_limits_of_project(dir);
+        c.projectDir = projectDir;
+        c.exists = exists;
+        c.time = time;
+        c.size = size;
+        c.valid = true;
+    }
+    return c.limits;
+}
+
 ReviewLoaded ReviewLoader::work(const Job& job) {
     ReviewLoaded out;
     out.kind = job.kind;
@@ -227,7 +245,9 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
                 for (ReviewDroppedLine& d : h->dropped) {
                     if (d.status != "moved" || d.to.empty()) continue;
                     std::error_code ec;
-                    if (!stdfs::exists(fs::os_path(stdfs::path(job.projectDir) / fs::path_from_utf8(d.to)), ec) && !ec)
+                    if (!stdfs::exists(fs::os_path(fs::path_from_utf8(job.projectDir) / fs::path_from_utf8(d.to)),
+                                       ec) &&
+                        !ec)
                         d.status = "gone";
                 }
                 out.history.push_back(std::move(*h));
@@ -246,9 +266,8 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
         }
         case ReviewLoaded::Kind::Picture: {
             out.key = job.key;
-            // The project's limits are read here, on the reader thread: factoria.json is a small file but not the UI thread's to read.
-            const ImportLimits limits =
-                job.projectDir.empty() ? ImportLimits{} : import_limits_of_project(stdfs::path(job.projectDir));
+            // The limits of the project the request named, read here on the reader thread (cached per project).
+            const ImportLimits limits = limits_of(job.projectDir);
             Result<Image> img = review_read_picture(job.file, job.maxSide, limits);
             readingProjectFile_.store(false);
             if (!img.ok())

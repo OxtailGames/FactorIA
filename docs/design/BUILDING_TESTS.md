@@ -175,19 +175,26 @@ every race of the run and fails the test with its exit code.
 
 ## Fuzzing
 
-`tools/fuzz/` holds the fuzz targets: each feeds arbitrary bytes to one reader of data other people wrote, and the contract
-is that every input is a result or an error, never a crash, a hang, runaway memory or undefined behaviour. The targets are
-`json` (`parse_json`), `json_schema` (`validate_json` and the schema helpers), `scene` (`load_scene`), `prefab`
-(`entity_from_json`), `pak` (`PackReader::open_memory`, the reader of `game.pak`), `gdeflate` (`decompress` and
-`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `zlib` (`zlib_decompress` with an output cap and a size hint, and a round trip), `mcp_jsonrpc` (`McpServer::handle_message`
-with the read-only capabilities of `factoria mcp --read-only`, over an empty temporary project), `mcp_http` (the MCP endpoint's
-request head: `parse_mcp_request_head`, the `Origin`/`Host` refusal and the token compare), `serve_web_http`
-(`project.serve_web`'s request head, session cookie and access decision), `translations`
-(`read_csv`, `read_xliff`), `signature` (`parse_signature_file`, `ed25519_check` and `verify_detached` on a key, a signature and a message of any bytes) and the decoders of the files a project brings: `image` (`decode_image` and `image_size`:
-PNG, JPG, TGA, BMP, GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode of Basis Universal UASTC and ETC1S),
-`gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font` (`rasterize_text` with a TrueType font
-in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`, `.mp3` or `.qoa`), `midi` (`parse_midi`
-and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note) and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`, `aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`), `probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`, `hid_reports`, `audio_docs` and `text_formats` (`parse_world_index`, `parse_rig_doc`, `parse_string_table`, `parse_calendar_date`, `parse_iso_utc_ms`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
+`tools/fuzz/` holds the fuzz targets: each feeds arbitrary bytes to one reader of data other people wrote, and the
+contract is that every input is a result or an error, never a crash, a hang, runaway memory or undefined behaviour. The
+targets are `json` (`parse_json`), `json_schema` (`validate_json` and the schema helpers), `scene` (`load_scene`),
+`prefab` (`entity_from_json`), `pak` (`PackReader::open_memory`, the reader of `game.pak`), `gdeflate` (`decompress` and
+`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `zlib`
+(`zlib_decompress` with an output cap and a size hint, and a round trip), `mcp_jsonrpc` (`McpServer::handle_message`
+with the read-only capabilities of `factoria mcp --read-only`, over an empty temporary project), `mcp_http` (the MCP
+endpoint's request head: `parse_mcp_request_head`, the `Origin`/`Host` refusal and the token compare), `serve_web_http`
+(`project.serve_web`'s request head, session cookie and access decision), `translations` (`read_csv`, `read_xliff`),
+`signature` (`parse_signature_file`, `ed25519_check` and `verify_detached` on a key, a signature and a message of any
+bytes) and the decoders of the files a project brings: `image` (`decode_image` and `image_size`: PNG, JPG, TGA, BMP,
+GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode
+of Basis Universal UASTC and ETC1S), `gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font`
+(`rasterize_text` with a TrueType font in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`,
+`.mp3` or `.qoa`), `midi` (`parse_midi` and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note)
+and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`,
+`aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`),
+`probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`,
+`hid_reports`, `audio_docs` and `text_formats` (`parse_world_index`, `parse_rig_doc`, `parse_string_table`,
+`parse_calendar_date`, `parse_iso_utc_ms`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
 `extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t)`, and a corpus folder of small seed files in
 `tools/fuzz/corpus/<name>/`.
 

@@ -3,11 +3,14 @@
 // File format: https://github.com/aseprite/aseprite/blob/main/docs/ase-file-specs.md
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
+#include <utility>
 
 #include "assets_internal.h"
 #include "fa/core/compress.h"
@@ -82,7 +85,17 @@ struct Layer {
     float opacity = 1;     // its own opacity times the groups'
 };
 
-using Pixels = std::shared_ptr<const std::vector<std::uint8_t>>;  // as stored in the file: depth/8 bytes per pixel
+// The bytes of a cel as stored in the file (depth/8 bytes per pixel). Held in the std::string the inflater returns, so a cel's pixels
+// exist once in memory, not once as the string and once as a copy.
+struct PixelData {
+    std::string bytes;
+    std::size_t size() const { return bytes.size(); }
+    const std::uint8_t* data() const { return reinterpret_cast<const std::uint8_t*>(bytes.data()); }
+    const std::uint8_t* begin() const { return data(); }
+    const std::uint8_t* end() const { return data() + bytes.size(); }
+    std::uint8_t operator[](std::size_t i) const { return static_cast<std::uint8_t>(bytes[i]); }
+};
+using Pixels = std::shared_ptr<const PixelData>;
 
 struct Cel {
     int layer = 0, x = 0, y = 0, z = 0;
@@ -138,12 +151,14 @@ Error bad(const std::string& file, const std::string& what) {
 // capped inflater stops at `expected` bytes (a stream that goes on is cut there, never unpacked to the end), so a cel that
 // lies about its size costs what it said, not what it holds. Nothing is inflated for 0 bytes: a cel with no pixels has none.
 Pixels inflate(const std::uint8_t* data, std::size_t size, std::size_t expected) {
-    if (expected == 0) return std::make_shared<std::vector<std::uint8_t>>();
+    if (expected == 0) return std::make_shared<PixelData>();
     ImportLimits cap;
     cap.maxDecompressedBytes = expected;
     auto unpacked = zlib_decompress(std::string_view(reinterpret_cast<const char*>(data), size), expected, cap);
     if (!unpacked.ok() || unpacked->size() != expected) return nullptr;
-    return std::make_shared<std::vector<std::uint8_t>>(unpacked->begin(), unpacked->end());
+    auto pixels = std::make_shared<PixelData>();
+    pixels->bytes = std::move(*unpacked);  // the decompressed string is the storage: no second copy of the cel
+    return pixels;
 }
 
 void read_palette_chunk(Cursor& c, Ase& ase) {
@@ -261,7 +276,9 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     if (type == 0) {
         const std::uint8_t* raw = c.take(expected);
         if (!raw) return std::format("{}: the pixel data is cut short", where);
-        cel.pixels = std::make_shared<std::vector<std::uint8_t>>(raw, raw + expected);
+        auto pixels = std::make_shared<PixelData>();
+        pixels->bytes.assign(reinterpret_cast<const char*>(raw), expected);
+        cel.pixels = std::move(pixels);
     } else {
         const std::size_t size = c.remaining();
         const std::uint8_t* z = c.take(size);
@@ -845,7 +862,7 @@ Result<ImportOutput> import_flat_sheet(const Ase& ase, const ImportRequest& requ
 }  // namespace
 
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request) {
-    const std::string file = request.source.filename().string();
+    const std::string file = fs::path_to_utf8(request.source.filename());
     auto parsed = parse(bytes, file, request.limits);
     if (!parsed.ok()) return parsed.error();
     return request.flat ? import_flat_sheet(*parsed, request) : import_document(*parsed, request, file);
