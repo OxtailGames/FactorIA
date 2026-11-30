@@ -36,7 +36,10 @@
 //                        cannot be trusted by folder: the grant is refused with a hint to add one.
 //
 // A project with no plugins section, no tools and no tests has nothing to gate: project_trusted() is true for it, so a
-// plain project never asks anything.
+// plain project never asks anything before it runs. That answer is about what runs code. What a model reads as instructions
+// (AGENTS.md, CLAUDE.md, the project's skills) has its own, stricter one: project_in_trust_record() is true only for a project
+// the person accepted (the record or FACTORIA_TRUSTED_PROJECTS); a downloaded project with nothing to gate is not in it, and the
+// AI side presents its files to the model as data until `factoria trust` or the editor's dialog records it.
 //
 // Who may grant: ONLY C++ callers that a person drives (the editor's dialog, `factoria trust` at a terminal, and the
 // project creators on this machine). No command, MCP tool or script API grants or forgets: `factoria call` runs commands
@@ -137,7 +140,12 @@ struct ProjectTrustStatus {
     bool trusted = false;
     // Meaningful when `recorded`: the mode the user accepted. Trusted through FACTORIA_TRUSTED_PROJECTS: Folder.
     TrustMode mode = TrustMode::Version;
-    bool recorded = false;   // there is an entry for this project in project-trust.json
+    bool recorded = false;  // there is an entry for this project in project-trust.json
+    // The person accepted this project and what they accepted still holds: FACTORIA_TRUSTED_PROJECTS names it, or its entry is a
+    // folder trust whose project id matches, or a version entry whose gated files are all as accepted. Unlike `trusted`, a project
+    // with nothing to gate that nobody recorded is NOT in the record (source "nothing to gate"). The AI side asks this
+    // (project_in_trust_record).
+    bool inRecord = false;
     std::string source;      // "record" | "environment" | "nothing to gate" | "none" (not trusted, nothing accepted)
     std::string when;        // the UTC time of the acceptance ("" when not recorded)
     std::string projectKey;  // the key in the record
@@ -185,6 +193,15 @@ ProjectTrustStatus project_trust_status(const std::filesystem::path& projectDir,
 // seconds old then: an overwrite that keeps the size and the modification time (an archive extract, cp -p) still moves the
 // change time. A damaged record or a folder that cannot be read answer false.
 bool project_trusted(const std::filesystem::path& projectDir, const std::string& platform = {});
+
+// Whether the person accepted this project: true only when it is in the record (a folder entry whose project id still matches, or
+// a version entry whose gated files are as accepted) or named by FACTORIA_TRUSTED_PROJECTS (where honoured); false for a project
+// with nothing to gate that nobody recorded, which project_trusted() answers true for. The AI side uses this one (a model reads a
+// project's AGENTS.md, CLAUDE.md and skills as instructions only in such a project); project_trusted() keeps its meaning for the
+// engine, scripts, tests, project tools and the editor's run gate. As cheap as project_trusted(): the same hash cache, nothing
+// is hashed for a folder entry or the environment variable. A damaged record or an unreadable folder answer false. It does not keep the
+// plugin libraries' hashes for plugin_library_unchanged (project_trusted does).
+bool project_in_trust_record(const std::filesystem::path& projectDir, const std::string& platform = {});
 
 // What a caller can hand to a check besides the project.
 //   cancel   when it becomes true the check ends at the next file or folder entry it reaches (a single file that is being

@@ -63,13 +63,15 @@ records the hashes of exactly what it listed (**version** trust: a new or change
 `factoria.json` keeps its `id` (your own project); `--forget` removes the record. It refuses when stdin is not a terminal,
 and there is no `--yes`: no command, MCP tool or script API grants. That is a boundary inside the engine; a program with a
 shell of its own can drive a terminal, so run it yourself, in your own terminal. `factoria new`, and `project.create` when
-you call it, start the project trusted as the folder (not inside a project that is not trusted). A CI machine names its
+you call it, start the project trusted as the folder (not inside a project that is not in your trust record). A CI machine names its
 absolute project folders in `FACTORIA_TRUSTED_PROJECTS` instead, read by the `factoria` command line only (never by
 `factoria mcp`, `factoria dap` or the editor: they ignore it and `FACTORIA_PROJECT_TRUST_FILE` (the record's location,
 which the command line and the tests do read) and remove both from what they start; the client's own settings, such as `.claude/settings.json` `env`, can set the environment of the command line too). When the scan cannot tell exactly
 what would run (a module named in a way only running it would tell, compiled bytecode, a module or plugin build outside
 the project), the status says `INCOMPLETE` and why, and only `--folder` can trust it; `--folder` needs an `id` in
-`factoria.json`. The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command
+`factoria.json`. A project with nothing to review (no plugins, tools or tests) is trusted to run, but it is not in the record, and the record
+is what an AI assistant reads as instructions (its `AGENTS.md`, `CLAUDE.md` and skills are data until it is recorded): `factoria trust` records
+it too, after the same question, and says it (a project with no `id` is recorded by version only). The read-only command is `factoria call project.trust_status`. Until a project is trusted, every command
 that starts its game (`run`, `test`, `call`, `mcp`, `dap`, the headless reports) loads none of its native
 plugins: each is one start-up problem that names the file, says when its path is outside the project and says to run
 `factoria trust <project>`; the run goes on (a script that uses the plugin is told "the native plugin is not loaded").

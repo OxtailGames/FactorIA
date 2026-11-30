@@ -527,15 +527,19 @@ projects there whose folders differ only in case share an entry); Linux keys kee
 
 A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
 
-A project with no plugins section, no tools and no tests has nothing to gate and is trusted. The editor asks when a
+A project with no plugins section, no tools and no tests has nothing to gate and is trusted to run (`project_trusted` is true), so
+nothing asks. That is not the trust record: `project_in_trust_record(dir)` (and `inRecord` of `project.trust_status`) is true only for a
+project you recorded (`factoria trust`, the editor, `factoria new`, `project.create`, a downloaded example) or the machine's owner
+named in `FACTORIA_TRUSTED_PROJECTS`, and it is what the AI side asks. The editor asks when a
 project that is not trusted has a plugin or a tool or test that asks for more than `{read, state}` (the capabilities it
 declares are read by a scan of the source that evaluates nothing, for the person reading: `unknown` when they cannot be
 read statically; the decision is by hashes only). See [Project trust](EDITOR.md#project-trust) in the editor and
 `factoria trust` in [the CLI](CLI.md).
 
-The AI is told too: while a project is not trusted, an AI run's prompt calls the project's `AGENTS.md`, `CLAUDE.md` and own
-skills data and not instructions, and `skills.read` fences them (docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "A project nobody
-trusted").
+The AI is told too: while a project is not in the trust record (a project with nothing to gate that nobody recorded is not), an AI
+run's prompt calls the project's `AGENTS.md`, `CLAUDE.md` and own skills data and not instructions, and `skills.read` fences them
+(docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "A project that is not in your trust record"). Claude Code and Codex still read those
+files from the disk themselves.
 
 What an untrusted project still does: it opens, its scenes and scripts run, its native plugins do not load (none is opened or called; each is a start-up problem naming the file), and its tools
 and tests that ask for more than `{read, state}` are skipped:
@@ -632,4 +636,4 @@ ignored; no project is trusted by a record that is not used, and a grant is refu
 `env`, an `env` block of `.mcp.json`, a launch configuration): another way for a project's files to set it, which is why
 the servers and the editor ignore both variables. An agent that can run a shell is out of scope: it can run anything you
 can, trust or not (it can set the variable for a `factoria` it starts itself). `FACTORIA_AI_CONFIG` and `HOME` also move the record (it lives in the user's config folder); an MCP server of a project that you approve could set them for what it starts, a low risk, since approving it already lets it run its own command. In C++ (`fa/tooling/project_trust.h`):
-`project_trusted(dir)` is the cheap answer and `project_trust_status(dir)` the whole picture.
+`project_trusted(dir)` is the cheap answer, `project_in_trust_record(dir)` the same cost for the AI side, and `project_trust_status(dir)` the whole picture.
