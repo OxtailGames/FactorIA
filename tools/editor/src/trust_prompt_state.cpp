@@ -12,7 +12,8 @@ namespace stdfs = std::filesystem;
 
 std::string trust_prompt_marker_file(const std::string& folder, const std::string& projectKey) {
     if (folder.empty() || projectKey.empty()) return {};
-    return fs::path_to_utf8(fs::path_from_utf8(folder) / fs::path_from_utf8(sha256_hex(projectKey).substr(0, 32) + ".json"));
+    return fs::path_to_utf8(fs::path_from_utf8(folder) /
+                            fs::path_from_utf8(sha256_hex(projectKey).substr(0, 32) + ".json"));
 }
 
 bool trust_prompt_dismissed(const std::string& folder, const std::string& projectKey) {

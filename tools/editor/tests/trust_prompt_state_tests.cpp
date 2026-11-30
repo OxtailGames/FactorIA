@@ -15,8 +15,8 @@ struct TempFolder {
     stdfs::path dir;
     TempFolder() {
         static int n = 0;
-        dir = stdfs::temp_directory_path() /
-              ("fa_trust_prompt_test_" + std::to_string(n++) + "_" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        dir = stdfs::temp_directory_path() / ("fa_trust_prompt_test_" + std::to_string(n++) + "_" +
+                                              std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         stdfs::remove_all(dir);
     }
     ~TempFolder() {
@@ -35,7 +35,7 @@ TEST_CASE("trust prompt state: Not now is kept per project and cleared by a gran
 
     REQUIRE(trust_prompt_set_dismissed(t.folder(), a, true).ok());
     CHECK(trust_prompt_dismissed(t.folder(), a));
-    CHECK_FALSE(trust_prompt_dismissed(t.folder(), b));  // another project is still asked
+    CHECK_FALSE(trust_prompt_dismissed(t.folder(), b));             // another project is still asked
     REQUIRE(trust_prompt_set_dismissed(t.folder(), a, true).ok());  // twice is fine
     CHECK(trust_prompt_dismissed(t.folder(), a));
 
