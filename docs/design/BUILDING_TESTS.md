@@ -232,7 +232,11 @@ refuses the whole font for table offsets, glyph offsets and `cmap` segments outs
 the engine does not read, a font with no glyphs and a glyph 0 that is itself unsafe. A format 4 `cmap` search header is
 not required to equal the specification (a few system fonts, such as Shree714.ttc, write other values): the check runs
 stb_truetype's binary search on it and refuses it only when the entries it can reach lie outside the subtable, and a
-`head` table with 0 units per em (stb_truetype divides by it and gets an infinite scale) is refused. What is wrong with
+`head` table with 0 units per em (stb_truetype divides by it and gets an infinite scale) is refused. A table listed at
+offset 0 is a missing table, as in `stbtt__find_table` (a `maxp` at offset 0 would otherwise make stb_truetype count 65535
+glyphs over a short `loca`). A glyph whose header box ends at the baseline over an outline that rises above it is drawn
+through `FontFace::bitmap_box` and `draw_glyph`, which grow the box to the outline, because stb_truetype asserts on it
+when its rows start at 0. What is wrong with
 one glyph does not condemn the font: a glyph that includes itself or nests more than 32 levels, composite glyphs placed
 by matching points, contours that do not end at rising points, a last contour of a single point off the curve, or a
 composite that draws more than 20000 glyphs is listed as unsafe, `FontFace::stb_glyph` hands stb_truetype glyph 0 (the
@@ -257,7 +261,8 @@ damage), the codebooks of its setup header are walked the way stb_vorbis reads t
 than 4 million entries or lookup values in all are refused, because stb_vorbis multiplies entries by dimensions in an
 int and its bit reader returns zeros past the packet), and `sf2_problem` follows the index chains of a SoundFont
 (preset, instrument and sample numbers, zone and generator ranges) before TinySoundFont, which trusts them, reads it; it
-also refuses the RIFF shapes TinySoundFont reads differently from a SoundFont (a `LIST` + `sfbk` or bare `sfbk` head, a
+also refuses a sample header whose range, loop points or kind (compressed SF3, ROM) its sample data cannot serve, and
+`fa_tsf_limit_regions` cuts the regions TinySoundFont builds to the data; it also refuses the RIFF shapes TinySoundFont reads differently from a SoundFont (a `LIST` + `sfbk` or bare `sfbk` head, a
 `RIFF` or `LIST` size smaller than its 4-byte id, a list nested in `pdta` or `sdta`), whose checks it would otherwise
 skip. What stays inside `external/` and is only fuzzed: the charstrings of a CFF font (stb_truetype's interpreter
 runs on the INDEX entries the check proved lie inside the table, with an operand stack of 48 and 10 nested subroutines,
@@ -266,8 +271,7 @@ with assertions and is clamped to the entry without them, so it is memory-safe e
 RelWithDebInfo, which defines `NDEBUG`, so the fuzzer does not stop on it, and the Debug `linux-asan` job only replays
 the corpus and runs the unit tests, none of which has such a charstring; no charstring walker checks it), the Basis
 transcoder's own parsing after the header, level and Huffman table checks, dr_wav, dr_mp3, qoa, stb_vorbis beyond the
-comment header and the codebooks (floors, residues, mappings, modes), TinySoundFont once its tables check out (sample
-ranges are not checked) and the cgltf parser itself (`gltf_check` validates accessors, not the JSON parse). The sanitizer build silences UBSan (not ASan) inside
+comment header and the codebooks (floors, residues, mappings, modes), TinySoundFont once its tables and sample ranges check out and the cgltf parser itself (`gltf_check` validates accessors, not the JSON parse). The sanitizer build silences UBSan (not ASan) inside
 `external/` through `tools/fuzz/ubsan_ignorelist.txt`, which `cmake/FactoriaFuzz.cmake` gives the compiler
 (`-fsanitize-ignorelist`; a runtime `UBSAN_OPTIONS=suppressions` does not work with `-fno-sanitize-recover`), so a
 benign wrap-around or shift in their code does not stop a run; an out-of-bounds access there still does, and is then

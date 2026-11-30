@@ -232,6 +232,9 @@ FontCheck check_font_bytes(const unsigned char* data, std::size_t size, int offs
         for (std::uint32_t i = 0; i < tables; ++i) {
             const std::uint64_t rec = dir + 12 + 16ull * i;
             if (std::memcmp(data + rec, tag, 4) != 0) continue;
+            // stbtt__find_table returns the offset and uses 0 for "no such table": a table listed at offset 0 is a missing
+            // table for it (it takes the first record with the tag, as this does). Here it is absent too, whatever its length.
+            if (f.u32(rec + 8) == 0) return t;
             t.at = f.u32(rec + 8);
             t.len = f.u32(rec + 12);
             t.present = true;
@@ -257,7 +260,11 @@ FontCheck check_font_bytes(const unsigned char* data, std::size_t size, int offs
     const bool trueType = glyf.present && glyf.at != 0;
     if (!trueType && (!cff.present || cff.at == 0)) return {};  // no outlines: refused by stb_truetype
     if (trueType && !loca.present) return {};                   // refused by stb_truetype
-    const std::uint64_t glyphs = maxp.present && maxp.len >= 6 ? f.u16(maxp.at + 4) : 0xffffull;
+    // stb_truetype reads the count from the 'maxp' offset without looking at the table's length, and takes 0xffff for a
+    // font without that table (or with it listed at offset 0): the count must be the one it uses, or its loca reads leave
+    // the table. A 'maxp' too short to hold the count at the end of the file is read outside the file by it.
+    const std::uint64_t glyphs = maxp.present ? f.u16(maxp.at + 4) : 0xffffull;
+    if (f.bad) return refuse("its 'maxp' table is cut short");
     if (glyphs == 0) return refuse("its 'maxp' table says it has no glyphs");
     CffCheck cffCheck;
     if (!trueType) {

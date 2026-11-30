@@ -6,6 +6,9 @@ Older versions, one file per minor version with its patch releases: [0.40](chang
 
 ## Unreleased
 
+- **Fonts, fuzz fix:** a font that lists its `maxp` table at offset 0 (stb_truetype reads that as "no such table" and counts 65535 glyphs) is now checked with the same count and refused, instead of reading far past its `loca` table; any other table listed at offset 0 is treated as missing too. A glyph whose declared box ends at the baseline over an outline that rises above it no longer trips stb_truetype's assertion: its bitmap box grows to the outline (`FontFace::bitmap_box` and `draw_glyph`, used by the glyph atlas and `rasterize_text`).
+- **SoundFonts, fuzz fix:** a SoundFont whose sample headers point past its sample data (or whose loop points do, or that are compressed SF3 or ROM samples) is refused with the sample's number and name; and the regions TinySoundFont builds from the headers and the address-offset generators are cut to the data, so a note that plays to the last sample no longer reads one sample past the buffer.
+
 ## 0.41.0
 
 Security (M145.5, M147): the AI side now asks the trust record itself. Every project you have not trusted, including an older project of your own or a download with nothing to gate, gets its `AGENTS.md`, `CLAUDE.md` and skills as data until you trust it, and the editor asks once per such project ("Not now" is remembered). The repository's release chain is pinned: every GitHub Action by commit, every CI download by SHA-256, the Gradle wrapper jar and emsdk by their published hashes and commit, with checks that fail on anything unpinned. `SECURITY.md` says how to report a vulnerability, `external/VERSIONS.md` records each vendored library's upstream commit and tree id, and `scripts/check-vendored.py` lists edited copies and published vulnerabilities. A crafted `.mpg` can no longer make a video seek read out of bounds.
