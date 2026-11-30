@@ -61,7 +61,7 @@ headers are committed, so a normal build never needs it.
 ## Provenance and integrity
 
 Where each folder of `external/` came from, and a fingerprint of it as committed. One row per folder; a test
-(`tooling`, "every folder of external/ has a row in VERSIONS.md") keeps the table and the folders equal.
+(`tooling`, `vendored_versions_test.cpp`, "every folder of external/ has a row in external/VERSIONS.md and every row names a folder") keeps the table and the folders equal.
 
 - **Upstream commit**: the full SHA of the commit of the release tag (or of the commit the first table names), resolved
   with `gh api repos/<owner>/<repo>/commits/<tag>`. A folder that holds only part of upstream (see the notes under the first
@@ -103,4 +103,4 @@ version bump (docs/design/BUILDING_RELEASE.md, "Releasing").
 | `vulkan_headers` | https://github.com/KhronosGroup/Vulkan-Headers | `6802bb4733b63ed5efd3adb308a6c885ef180ea1` | `e112637b088e5c6a2d69e1f2b70b9a2eb0098949` | - |
 | `xatlas` | https://github.com/jpcy/xatlas | `f700c7790aaa030e794b52ba7791a05c085faf0c` | `8ac4c3e5d34fa5b580bb22727e9d72bc3713a19c` | - |
 
-Notes: `acorn` is the npm package's `dist/acorn.js` (the registry's file, not a file of the repository), so its commit is the one of the 8.15.0 tag and the file is compared by the OSV query on the package. `imgui` is the `-docking` tag, which sits on the branch of the same name. `sdl_gamecontrollerdb` is the Linux lines only. Every folder the first table calls a subset (Basis Universal, HarfBuzz, Vulkan-Headers, Clipper2, Manifold, xatlas, meshoptimizer, SheenBidi) is the commit above minus the files left out.
+Notes: `acorn` is the npm package's `dist/acorn.js` (the registry's file, not a file of the repository), so its commit is the one of the 8.15.0 tag; the tree id of the folder covers the integrity of `dist/acorn.js`, and the OSV query on the package only lists published vulnerabilities (it does not compare the file). `imgui` is the `-docking` tag, which sits on the branch of the same name. `sdl_gamecontrollerdb` is the Linux lines only. Every folder the first table calls a subset (Basis Universal, HarfBuzz, Vulkan-Headers, Clipper2, Manifold, xatlas, meshoptimizer, SheenBidi) is the commit above minus the files left out.
