@@ -1,5 +1,7 @@
-// Private header of the block codecs (compress_blocks.cpp, lz4_codec.cpp, zstd_decode.cpp, zstd_encode.cpp,
-// gdeflate_codec.cpp, xxh64.cpp).
+// Private header of the codecs under fa/core/compress.h: the block codecs of game.pak (compress_blocks.cpp, lz4_codec.cpp,
+// zstd_decode.cpp, zstd_encode.cpp, gdeflate_codec.cpp, xxh64.cpp, and pack.cpp, which reads and writes the blocks) and the
+// zlib inflater with an output cap (inflate_capped.cpp), which zlib_decompress in image.cpp calls. The tests of the codecs include it
+// too (tests/test_compress_blocks.cpp, tests/test_gdeflate.cpp). Nothing outside engine/core sees it.
 // Everything here is pure: no global state, no floats in any decision, explicit little-endian loads and stores, and
 // size arithmetic in 64 bits (the web build has a 32-bit size_t).
 #pragma once

@@ -23,7 +23,9 @@ struct MeshSurface {
 };
 
 // The surface of `mesh`: a primitive name ("cube", "sphere", "plane", "cylinder", "capsule", "cone", "quad") or a
-// project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only). Cached by name.
+// project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only). Cached by name for the rest of the process, never invalidated (a model that loaded
+// stays whatever `limits` say later and even if the file changes; a failed or refused load is not cached, so the next call reads
+// it again); the cache has no lock: call from the main thread.
 // Errors name the mesh and say what to use instead. A model over `limits` (the project's importLimits) is refused with the teaching
 // message of check_import_limit.
 Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh, const ImportLimits& limits = {});

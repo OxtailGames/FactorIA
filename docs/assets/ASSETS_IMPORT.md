@@ -437,9 +437,11 @@ Leave a key out to keep its default. Two old bounds are stricter than before: a 
 limited to `maxImagePixels` (2^27, 134 M), and a PSD canvas was limited to 30000 pixels per side and is now limited to 32768 per
 side and `maxImagePixels` in all; a project with PSD files over that raises `maxImagePixels`. The keys, what each measures and its default:
 
-- `maxImageSide` (32768): the longest side of one picture, in pixels (an image, a PSD or Aseprite canvas, a PSD layer).
+- `maxImageSide` (32768): the longest side of one picture, in pixels (an image, a KTX2 texture, a PSD or Aseprite canvas, a PSD
+  layer, the frame of a video).
 - `maxImagePixels` (134217728): width x height of one picture or layer; an RGBA8 copy takes 4 bytes of each (512 MB at the default). An
-  Aseprite file's frames become one sprite sheet, so their pixels together count as one picture.
+  Aseprite file's frames become one sprite sheet, so their pixels together count as one picture. A project with pictures over
+  this raises BOTH `maxImagePixels` and `maxDecompressedBytes` (below): the bytes a picture unpacks to are checked against the second.
 - `maxLayers` (4096): the layers of a PSD or Aseprite file and the frames of an Aseprite file.
 - `maxNodes` (200000): each of the counts of a glTF or GLB file (nodes, meshes, materials, images, skins, animations, textures,
   samplers, scenes, cameras, accessors, buffers and bufferViews), the objects of an OBJ file, and the
@@ -447,11 +449,19 @@ side and `maxImagePixels` in all; a project with PSD files over that raises `max
 - `maxVertices` (50000000): the `count` of each glTF accessor (a sparse one too) and the vertices the mesh nodes of a glTF place
   in all, of an OBJ file (its `v` lines, its
   `vn` lines, its `vt` lines and the corners of its faces, each counted on its own, not added together) and the path points of an SVG.
-- `maxDecompressedBytes` (1073741824): the bytes one compressed stream may expand to (a PSD channel, an Aseprite cel). The size a stream
-  declares is checked first; one that claims more than 1032 times its own length (the most a deflate stream can expand) is refused
-  whatever this says. The layers of one PSD file, and the cels of one Aseprite file, are also bounded together: their pixels
-  as RGBA8 (4 bytes each) may not add up to more than this (1 GB: 268 M pixels at the default), because each layer is
-  decoded to a picture of its own and the file asks for all of them at once.
+- `maxDecompressedBytes` (1073741824): the bytes one compressed stream, or one picture, may expand to: a PSD channel, an Aseprite
+  cel, any stream `zlib_decompress` inflates (PSD channels, save files; a script or tool that calls it passes its own limits) and
+  a picture after it is decoded. For a picture the bytes it holds are counted from its header before any pixel exists (a PNG, JPEG
+  or other picture the engine decodes, whose deflate stream is therefore bounded by the picture's size): width x height x the larger of 4
+  (the RGBA8 copy the engine converts it to) and its own channels at their depth, so a 16-bit RGBA picture counts 8 bytes a pixel
+  and a KTX2 texture the sum of its mip levels. At the default that is 268 M RGBA8 pixels, twice `maxImagePixels`; a project
+  that raises `maxImagePixels` or `maxImageSide` past it raises `maxDecompressedBytes` with it, or the picture is refused by this
+  one. The size a stream declares is checked first; one that claims more than 1032 times its own length (the most a deflate stream
+  can expand) is refused whatever this says. The inflater itself stops at the limit, so a stream that expands past what it said, or
+  one that said nothing, is refused when it reaches the limit, not after allocating it. The layers of one PSD file, and the cels
+  of one Aseprite file, are also bounded together: their pixels as RGBA8 (4 bytes each) may not add up to more than this (1 GB:
+  268 M pixels at the default), because each layer is decoded to a picture of its own and the file asks for all of them at once.
+  If the computer runs out of memory before the limit, the error says so and suggests LOWERING this setting.
 - `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, of a glTF (and the
   `byteLength` each of its buffers declares, with every `byteOffset` and `byteStride`), and of an OBJ file's `.mtl` and the
   textures it names. The images next to a glTF are bounded when they are decoded, by `maxImageSide` and `maxImagePixels`.
@@ -498,7 +508,15 @@ files of a game (`storage.*`: a fixed bound, the default 1 GiB, so that lowering
 saves unreadable; its error names the key and suggests `storage.remove` or restoring a backup). The readers that decode something without a project in reach
 (the fuzz targets, the replies of an AI provider's edit, the editor's clipboard pictures) keep the defaults. Not counted
 either: the sizes a GPU or an option fixes, such as the 16384-pixel side of a repacked sprite sheet, the `size` of an SVG
-rasterization and the width videos are scaled to. The video decoder takes no limits yet.
+rasterization and the width videos are scaled to.
+
+A video (`Video` component, `.mpg`) is checked when the game opens it: the width and height in its header go through
+`maxImageSide` and `maxImagePixels`, before any frame buffer exists. The `Video` component of a game takes the World's table. A video
+over a limit does not play, and the log says once, in the "video" category, which limit and the setting that raises it
+(`importLimits.maxImageSide` in `factoria.json`).
+
+A picture that was refused when the game ran stays a placeholder, with its failure, until its asset reloads (a change of the file, or
+the game restarting): raising `importLimits` in `factoria.json` while the game runs does not bring it back by itself.
 
 ## Checks
 

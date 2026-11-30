@@ -42,7 +42,8 @@ std::string zlib_compress(std::string_view data);
 // stream of that length can hold, is refused before the buffer exists. The inflater itself stops at
 // limits.maxDecompressedBytes, so a stream that is bigger than it said, or one whose size is unknown (0), is refused the
 // moment it reaches the limit, never after it has allocated what it asks for. `file` names the file in that error. The
-// Adler-32 at the end of the stream is not checked.
+// Adler-32 at the end of the stream is not checked. A cap that the computer cannot allocate (out of memory, or over what a
+// string holds) is an error too, whose hint says to lower maxDecompressedBytes; it never ends the program.
 Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize = 0,
                                     const ImportLimits& limits = {}, std::string_view file = {});
 

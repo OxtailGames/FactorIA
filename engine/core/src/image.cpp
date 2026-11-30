@@ -24,12 +24,14 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <new>
+#include <stdexcept>
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
-#include "compress_internal.h"
 #include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
+#include "compress_internal.h"
 
 namespace fa {
 
@@ -593,6 +595,9 @@ void simulate_color_vision(Image& img, ColorSimulation mode) {
 namespace fa {
 
 std::string zlib_compress(std::string_view data) {
+    // stb's compressor writes no block at all for an empty input (its stored-block fallback loops over the input), which is
+    // not a stream: the zlib stream of nothing is a header, one empty final fixed block and an Adler-32 of 1.
+    if (data.empty()) return std::string("\x78\x9c\x03\x00\x00\x00\x00\x01", 8);
     int outLen = 0;
     unsigned char* z = stbi_zlib_compress(reinterpret_cast<unsigned char*>(const_cast<char*>(data.data())),
                                           static_cast<int>(data.size()), &outLen, 8);
@@ -653,7 +658,22 @@ Result<std::string> zlib_decompress(std::string_view stream, std::size_t expecte
     // the limit, not after the buffer has grown to what it asks for. The expected size is only the first allocation.
     const std::uint64_t cap = limits.maxDecompressedBytes;
     std::string out;
-    switch (codec::inflate_zlib_capped(stream, cap, expectedSize > 0 ? expectedSize : stream.size() * 4 + 64, out)) {
+    codec::InflateStatus status = codec::InflateStatus::Damaged;
+    try {
+        status = codec::inflate_zlib_capped(stream, cap, expectedSize > 0 ? expectedSize : stream.size() * 4 + 64, out);
+    } catch (const std::bad_alloc&) {
+        return Error{std::format("{}: the computer has no memory left for the {} bytes this compressed data unpacks to",
+                                 file.empty() ? std::string("the compressed data") : std::string(file), cap),
+                     "Close other programs, or lower \"importLimits.maxDecompressedBytes\" in factoria.json so a file "
+                     "this large is refused before it uses that much memory."};
+    } catch (
+        const std::length_error&) {  // the string cannot hold what the limit allows (a 32-bit size_t, the web build)
+        return Error{
+            std::format("{}: this compressed data unpacks to more bytes than one buffer of this build can hold",
+                        file.empty() ? std::string("the compressed data") : std::string(file)),
+            "Lower \"importLimits.maxDecompressedBytes\" in factoria.json to a value below 2 GiB."};
+    }
+    switch (status) {
         case codec::InflateStatus::Ok: return out;
         case codec::InflateStatus::OverCap:
             return import_limit_reached(limits, ImportLimit::DecompressedBytes, file,
