@@ -185,7 +185,7 @@ with the read-only capabilities of `factoria mcp --read-only`, over an empty tem
 PNG, JPG, TGA, BMP, GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode of Basis Universal UASTC and ETC1S),
 `gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font` (`rasterize_text` with a TrueType font
 in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`, `.mp3` or `.qoa`), `midi` (`parse_midi`
-and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note) and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`, `aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`) and `probes` (`decode_probe_set`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
+and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note) and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`, `aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`) `probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`, `hid_reports` and `audio_docs`. Each is one `tools/fuzz/targets/<name>.cpp` that defines
 `extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t)`, and a corpus folder of small seed files in
 `tools/fuzz/corpus/<name>/`.
 

@@ -1,0 +1,1 @@
+030000004C050000CC09000011810000,PS4 Controller,a:b0,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b4,leftstick:b10,lefttrigger:a3,leftx:a0,lefty:a1,rightx:a2,righty:a5,start:b9,platform:Linux,

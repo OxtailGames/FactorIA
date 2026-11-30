@@ -1,0 +1,4 @@
+# db
+030000004c050000cc09000011810000,PS4,a:b0,b:b1,platform:Linux,
+030000005e040000ea02000000000000,Xbox,a:b0,b:b1,platform:Windows,
+030000004c050000cc09000011810000,Broken,leftshouldr:b4,platform:Linux,
