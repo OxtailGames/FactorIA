@@ -4,6 +4,8 @@
 Usage:
     python3 -I scripts/check-vendored.py [--offline] [--fail-on-vulns] [--only NAME ...] [--json]
 
+With --json, stdout holds only the JSON document; every other line (progress, findings, the summary) goes to stderr.
+
 What it does, per row of the "Provenance and integrity" table of external/VERSIONS.md:
 
   1. Tree check (offline): `git rev-parse HEAD:external/<folder>` (the folder as committed; with --worktree the
@@ -33,6 +35,7 @@ import urllib.error
 import urllib.request
 
 OSV_URL = "https://api.osv.dev/v1/query"
+MAX_PAGES = 20  # pages of one answer followed through next_page_token (a safety net far above any real answer)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -76,11 +79,22 @@ def worktree_tree_id(root, folder):
         return git(root, "rev-parse", whole + ":external/" + folder)
 
 
-def osv_query(body):
-    req = urllib.request.Request(OSV_URL, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "factoria-check-vendored"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode()).get("vulns", [])
+def osv_query(body, log=None):
+    """All vulnerabilities of one query, following next_page_token until there is none (at most MAX_PAGES pages)."""
+    vulns = []
+    for page in range(MAX_PAGES):
+        req = urllib.request.Request(OSV_URL, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "factoria-check-vendored"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            answer = json.loads(resp.read().decode())
+        vulns += answer.get("vulns", [])
+        token = answer.get("next_page_token")
+        if not token:
+            return vulns
+        body = dict(body, page_token=token)
+    if log:
+        log("check-vendored: OSV still had more pages after %d; the list is cut there" % MAX_PAGES)
+    return vulns
 
 
 def queries_for(row):
@@ -112,6 +126,10 @@ def severity(vuln):
 
 
 def main():
+    # A non-ASCII OSV summary must not raise UnicodeEncodeError on a cp1252 console.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--offline", action="store_true", help="only the tree check; no network")
     ap.add_argument("--fail-on-vulns", action="store_true", help="exit 2 when a vulnerability is found or a library could not be queried")
@@ -119,6 +137,10 @@ def main():
     ap.add_argument("--only", nargs="+", metavar="FOLDER", help="check only these folders of external/")
     ap.add_argument("--json", action="store_true", help="print the result as JSON instead of text")
     args = ap.parse_args()
+    out = sys.stderr if args.json else sys.stdout  # with --json stdout carries only the JSON document
+
+    def say(*a):
+        print(*a, file=out)
 
     root = repo_root()
     try:
@@ -134,11 +156,11 @@ def main():
     names = {r["folder"] for r in rows}
     for f in folders:
         if f not in names:
-            print("MISSING ROW  external/%s/ has no row in external/VERSIONS.md (add one: docs/design/BUILDING_RELEASE.md, \"Vendored libraries\")" % f)
+            say("MISSING ROW  external/%s/ has no row in external/VERSIONS.md (add one: docs/design/BUILDING_RELEASE.md, \"Vendored libraries\")" % f)
             problems += 1
     for r in rows:
         if r["folder"] not in folders:
-            print("STALE ROW    external/VERSIONS.md names `%s`, but external/%s/ does not exist" % (r["folder"], r["folder"]))
+            say("STALE ROW    external/VERSIONS.md names `%s`, but external/%s/ does not exist" % (r["folder"], r["folder"]))
             problems += 1
 
     selected = [r for r in rows if r["folder"] in folders and (not args.only or r["folder"] in args.only)]
@@ -152,47 +174,47 @@ def main():
         report["trees"].append({"folder": r["folder"], "recorded": r["tree"], "current": now, "match": ok})
         if not ok:
             problems += 1
-            print("TREE DIFFERS external/%s: recorded %s, now %s\n             the copy was edited or updated without its row: put the new tree id (and, for an update, the version, upstream commit and OSV package) in external/VERSIONS.md in the same commit" % (r["folder"], r["tree"], now))
+            say("TREE DIFFERS external/%s: recorded %s, now %s\n             the copy was edited or updated without its row: put the new tree id (and, for an update, the version, upstream commit and OSV package) in external/VERSIONS.md in the same commit" % (r["folder"], r["tree"], now))
         elif not args.json:
-            print("tree ok      external/%s %s" % (r["folder"], now))
+            say("tree ok      external/%s %s" % (r["folder"], now))
 
     vulns_found = 0
     if not args.offline:
-        print("\nAsking %s (library names, versions and commit hashes only)..." % OSV_URL)
+        say("\nAsking %s (library names, versions and commit hashes only)..." % OSV_URL)
         for r in selected:
             if not SHA.match(r["commit"]):
                 continue
             found = {}
             try:
                 for q in queries_for(r):
-                    for v in osv_query(q):
+                    for v in osv_query(q, say):
                         found[v["id"]] = v
             except (urllib.error.URLError, OSError, ValueError) as e:
                 reason = getattr(e, "reason", e)
-                print("no answer    %s: %s (no network? run again later, or --offline for the tree check only)" % (r["folder"], reason))
+                say("no answer    %s: %s (no network? run again later, or --offline for the tree check only)" % (r["folder"], reason))
                 report["unchecked"].append(r["folder"])
                 continue
             report["vulnerabilities"][r["folder"]] = sorted(found)
             if not found:
-                print("no records   %s (%s)" % (r["folder"], r["commit"][:12]))
+                say("no records   %s (%s)" % (r["folder"], r["commit"][:12]))
                 continue
             vulns_found += len(found)
-            print("VULNERABLE   %s (%s): %d published" % (r["folder"], r["commit"][:12], len(found)))
+            say("VULNERABLE   %s (%s): %d published" % (r["folder"], r["commit"][:12], len(found)))
             for vid in sorted(found):
                 v = found[vid]
                 fx = fixed_versions(v)
                 aliases = [a for a in v.get("aliases", []) if a != vid][:3]
-                print("    %s%s  [%s]" % (vid, " (%s)" % ", ".join(aliases) if aliases else "", severity(v)))
-                print("        %s" % (v.get("summary") or (v.get("details") or "").split("\n")[0][:160]))
-                print("        fixed in: %s" % (", ".join(fx) if fx else "no fixed version published"))
-        print("\n%d vulnerabilit%s published for the vendored commits; %d librar%s not queried." % (
+                say("    %s%s  [%s]" % (vid, " (%s)" % ", ".join(aliases) if aliases else "", severity(v)))
+                say("        %s" % (v.get("summary") or (v.get("details") or "").split("\n")[0][:160]))
+                say("        fixed in: %s" % (", ".join(fx) if fx else "no fixed version published"))
+        say("\n%d vulnerabilit%s published for the vendored commits; %d librar%s not queried." % (
             vulns_found, "y" if vulns_found == 1 else "ies", len(report["unchecked"]), "y" if len(report["unchecked"]) == 1 else "ies"))
-        print("OSV matches a commit against the version ranges of its records: no record is not a proof of safety.")
+        say("OSV matches a commit against the version ranges of its records: no record is not a proof of safety.")
 
     if args.json:
         print(json.dumps(report, indent=2))
     if problems:
-        print("\n%d problem%s with external/VERSIONS.md." % (problems, "" if problems == 1 else "s"))
+        say("\n%d problem%s with external/VERSIONS.md." % (problems, "" if problems == 1 else "s"))
         return 1
     if args.fail_on_vulns and (vulns_found or report["unchecked"]):
         return 2
