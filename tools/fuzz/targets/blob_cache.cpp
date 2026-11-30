@@ -4,8 +4,8 @@
 // The input is also taken as a payload that is stored and loaded back (it must come back unchanged).
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <span>
 #include <string>
@@ -22,7 +22,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::filesystem::create_directories(dir, ec);
     fa::BlobCache cache(dir, "fuzz-key");
     {
-        std::ofstream out(cache.file_for("input"), std::ios::binary | std::ios::trunc);
+        std::ofstream out(fa::fs::os_path(cache.file_for("input")), std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(data), std::streamsize(size));
     }
     std::vector<std::uint8_t> payload;
@@ -30,7 +30,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     const std::span<const std::uint8_t> bytes(data, size);
     {
-        std::ofstream out(cache.file_for("encoded"), std::ios::binary | std::ios::trunc);
+        std::ofstream out(fa::fs::os_path(cache.file_for("encoded")), std::ios::binary | std::ios::trunc);
         const auto file = fa::BlobCache::encode("fuzz-key", bytes);
         out.write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
     }

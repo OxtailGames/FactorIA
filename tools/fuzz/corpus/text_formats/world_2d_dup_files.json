@@ -1,0 +1,1 @@
+€{"format":"factoria.world/1","version":1,"dimension":"2d","cellSize":50,"origin":[0,0],"cells":[{"coord":[2,1],"scene":"cells/2_1.scene.json","bounds":{"min":[100,50],"max":[150,100]}},{"coord":[2,1],"scene":"x.scene.json","bounds":{"min":[0,0,0],"max":[5,5,5]}}]}
