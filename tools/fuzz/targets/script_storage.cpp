@@ -1,7 +1,8 @@
 // The save slots behind `storage.*` (engine/script/src/script_storage.h): decode of a key file, plain, compressed (zlib) and
 // encrypted, with and without key material. The file is whatever a player (or another program) left in the storage folder.
 //
-// Input: byte 0 bit 0 = key material given, bit 1 = `compress` in the encode/decode round trip (the decode of the input itself does not depend on it).
+// Input: byte 0 bit 0 = key material given, bit 1 = `compress` in the encode/decode round trip (the decode of the input
+// itself does not depend on it).
 #include <cstddef>
 #include <cstdint>
 #include <optional>

@@ -11,11 +11,13 @@ namespace fa {
 // LoadLibrary, and the libraries such a library needs) to the executable's folder, the folders added with AddDllDirectory
 // and System32, in that order (SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)): the current folder, the
 // Windows folder and PATH are no longer searched. It also takes the current folder out of the classic search order, which a
-// load with LOAD_WITH_ALTERED_SEARCH_PATH may still use (SetDllDirectoryW(L"")); programs this process starts inherit that.
+// load with LOAD_WITH_ALTERED_SEARCH_PATH (none of the engine's own loads is one, but a library it uses may make one) may
+// still follow (SetDllDirectoryW(L"")); programs this process starts inherit that.
 // It cannot be undone: factoria and the player call it once, first thing in main (FactorIA-Editor makes the same two calls
 // itself). The libraries in the executable's import table were found before main ran (see the doc section above).
 // Returns false and says which call Windows refused, with its error number: when the first one is refused the search stays
-// the classic one; when only the second is, the classic order of LOAD_WITH_ALTERED_SEARCH_PATH keeps the current folder.
+// the classic one; when only the second is, the classic order (what a LOAD_WITH_ALTERED_SEARCH_PATH load of a library
+// the process uses follows) keeps the current folder.
 // (Windows 10 and later, the only systems the engine starts on, do not refuse them; the warning is for an odd system.)
 // Elsewhere: returns true and does nothing.
 bool restrict_dll_search(std::string* why = nullptr);

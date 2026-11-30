@@ -29,9 +29,9 @@ namespace {
 // a bag that points past the generator list, indices that go backwards or an instrument number that is the terminal record make
 // it read outside its arrays while loading. This walks the file's RIFF structure the way TinySoundFont does (no padding bytes) and
 // checks every index the loader follows, with the file's length in hand. Returns what is wrong, or "" (also when the file is not a
-// SoundFont or lacks a table: TinySoundFont refuses those itself). `sampleCount` is set to the number of 16-bit samples of the
-// 'smpl' chunk TinySoundFont loads (0 when it finds none). `unsupported` is set when the file is fine but holds what the engine does
-// not read (a ROM sample, a compressed SoundFont 3 sample): not a damaged file.
+// SoundFont or lacks a table: TinySoundFont refuses those itself). `sampleCount` is set to the number of 16-bit samples
+// of the 'smpl' chunk TinySoundFont loads (0 when it finds none). `unsupported` is set when the file is fine but holds
+// what the engine does not read (a ROM sample, a compressed SoundFont 3 sample): not a damaged file.
 std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sampleCount, bool& unsupported) {
     sampleCount = 0;
     unsupported = false;
@@ -153,9 +153,10 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sa
     for (std::uint64_t i = 0; i < count[7]; ++i)  // instrument generators: the sample header must exist
         if (field(7, i, 0) == 53 && field(7, i, 2) >= count[8])
             return "an instrument zone names a sample header that does not exist";
-    // The sample headers an instrument plays must lie inside the sample data: TinySoundFont reads the samples from `start` to `end`
-    // without looking at how many there are. (A header nothing names is not read, so it is not held to this: the terminal 'EOS'
-    // record and the headers of samples a font keeps but no zone uses are often zeroed or stale.)
+    // The sample headers an instrument plays must lie inside the sample data: TinySoundFont reads the samples from
+    // `start` to `end` without looking at how many there are. (A header nothing names is not read, so it is not held to
+    // this: the terminal 'EOS' record and the headers of samples a font keeps but no zone uses are often zeroed or
+    // stale.)
     if (!smplSeen) return {};  // TinySoundFont refuses a file with no sample data itself
     std::vector<bool> checked(count[8], false);
     for (std::uint64_t i = 0; i < count[7]; ++i) {
@@ -165,8 +166,8 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sa
         checked[id] = true;
         const std::uint64_t rec = at[8] + id * sizes[8];
         const std::uint64_t first = u32(rec + 20), last = u32(rec + 24);
-        // Loop points are not checked: files carry junk ones on samples that do not loop, and TinySoundFont plays a loop only when
-        // its start is below its end, with the end cut to the data (fa_tsf_limit_regions).
+        // Loop points are not checked: files carry junk ones on samples that do not loop, and TinySoundFont plays a
+        // loop only when its start is below its end, with the end cut to the data (fa_tsf_limit_regions).
         const std::uint32_t type = field(8, id, 44);
         std::string name(reinterpret_cast<const char*>(d + rec), 20);
         name.resize(std::strlen(name.c_str()));
@@ -243,8 +244,8 @@ Result<Soundfont> Soundfont::from_memory(const std::vector<std::uint8_t>& bytes,
     sf.impl_ = std::make_shared<Impl>();
     sf.impl_->font = font;  // owned from here: Impl closes it on every return below
     sf.path_ = std::string(label);
-    // The zones' address-offset generators and the sample headers add up to the region TinySoundFont plays; whatever sum the
-    // file asks for, the region is cut to the sample data (fa_tsf_limit_regions, audio_tsf.c).
+    // The zones' address-offset generators and the sample headers add up to the region TinySoundFont plays; whatever
+    // sum the file asks for, the region is cut to the sample data (fa_tsf_limit_regions, audio_tsf.c).
     if (sampleCount == 0)
         return make_error(std::string(label) + ": the SoundFont is damaged: it has no sample data the engine can read",
                           "Download the .sf2 file again or export it again from the SoundFont editor.");

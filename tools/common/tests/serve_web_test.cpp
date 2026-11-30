@@ -102,8 +102,8 @@ Reply get(int port, const std::string& path, const std::string& extraHeaders = "
     return raw(port, "GET " + path + " HTTP/1.1\r\nHost: " + host_of(port) + "\r\n" + extraHeaders + "\r\n");
 }
 
-// What a browser does with the address /<token>/: the answer is a redirect that sets the cookie, then the page at the redirect's
-// Location, with the cookie. Returns the page's answer (or the first one when it is not a redirect).
+// What a browser does with the address /<token>/: the answer is a redirect that sets the cookie, then the page at the
+// redirect's Location, with the cookie. Returns the page's answer (or the first one when it is not a redirect).
 Reply get_page(int port, const std::string& address) {
     Reply first = get(port, address);
     if (first.status != 302) return first;
@@ -301,8 +301,8 @@ TEST_CASE(
     CHECK(get(f.port, f.base + "?x=1").header("Location") == "/?x=1");
     Reply headFirst = raw(f.port, "HEAD " + f.base + " HTTP/1.1\r\nHost: " + host_of(f.port) + "\r\n\r\n");
     CHECK(headFirst.status == 302);
-    // Later requests, with only the cookie: the page, its files, the reload poll and the log POST; the client script does
-    // not need the token in its address.
+    // Later requests, with only the cookie: the page, its files, the reload poll and the log POST; the client script
+    // does not need the token in its address.
     const std::string with = "Cookie: " + cookie + "\r\n";
     Reply page = get(f.port, "/", with);
     CHECK(page.status == 200);
@@ -384,8 +384,8 @@ TEST_CASE("serve web: the request head parser and the access decision") {
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2", h) == 400);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\nHost: b", h) == 400);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes, 'a'), h) == 431);
-    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes - 100, 'a'), h) ==
-          0);                                                                             // 32 KB fits
+    // 32 KB fits
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes - 100, 'a'), h) == 0);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n folded: b", h) == 400);  // obsolete line folding
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n\tfolded: b", h) == 400);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: Localhost:80\r\nOrigin: http://localhost:80", h) == 0);
@@ -413,13 +413,13 @@ TEST_CASE("serve web: the request head parser and the access decision") {
     CHECK(decide("GET /" + token + "/ HTTP/1.1").access == sd::Access::SetCookie);
     CHECK(decide("GET /" + token + " HTTP/1.1").location == "/");
     CHECK(decide("GET /" + token + "/?a=b HTTP/1.1").location == "/?a=b");
-    CHECK(decide("GET /" + token + "/?a=b\x01 HTTP/1.1").location ==
-          "/");  // a control character is not copied into a header
+    // a control character is not copied into a header
+    CHECK(decide("GET /" + token + "/?a=b\x01 HTTP/1.1").location == "/");
     const auto inPath = decide("GET /" + token + "/x/y.js HTTP/1.1");
     CHECK(inPath.access == sd::Access::Serve);
     CHECK(inPath.servePath == "/x/y.js");
-    CHECK(decide("POST /" + token + "/ HTTP/1.1").access ==
-          sd::Access::Serve);  // only a GET/HEAD navigation is redirected
+    // only a GET/HEAD navigation is redirected
+    CHECK(decide("POST /" + token + "/ HTTP/1.1").access == sd::Access::Serve);
     CHECK(decide("GET /" + token + "x/ HTTP/1.1").access == sd::Access::NotFound);
     CHECK(decide("GET /" + token.substr(1) + "/ HTTP/1.1").access == sd::Access::NotFound);
     CHECK(decide("GET / HTTP/1.1").access == sd::Access::NotFound);
@@ -479,11 +479,12 @@ TEST_CASE("serve web: a path cannot leave the export folder") {
 TEST_CASE("serve web: the request is bounded") {
     Fixture f;
     f.start();
-    // A head over 32 KB (a browser with the cookies of many localhost ports sends about 8 KB and more).
-    // The server answers and then reads what is left of the request (a lingering close), so the client always gets the status and
-    // never a reset connection that wipes it (that made this check flaky on Windows and macOS). Repeated: a race shows up in some of them.
+    // A head over 32 KB (a browser with the cookies of many localhost ports sends about 8 KB and more). Only a little
+    // over the limit (33-40 KB): the server answers and then reads what is left of the request (a lingering close, up to
+    // half a second), so the client always gets the status and never a reset connection that wipes it; a much longer head
+    // could outlast that read on a loaded machine. Repeated: a race shows up in some of them.
     for (int i = 0; i < 10; ++i)
-        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(40000 + 5000 * i, 'a') + "\r\n\r\n")
+        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(33000 + 800 * i, 'a') + "\r\n\r\n")
                   .status == 431);
     // A log body announced over 16 KB is refused before it is read.
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 100000\r\n\r\n").status == 413);
@@ -492,7 +493,8 @@ TEST_CASE("serve web: the request is bounded") {
           400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 5\r\n\r\nnojson").status == 400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}").status == 400);
-    // A page on another localhost port is same-site (it would carry the Lax cookie): its POST is refused, its own page's is not.
+    // A page on another localhost port is same-site (it would carry the Lax cookie): its POST is refused, its own
+    // page's is not.
     {
         const std::string logBody = R"([{"l":"warn","t":"origin test"}])";
         const auto post = [&](const std::string& origin) {
@@ -687,6 +689,14 @@ TEST_CASE("serve web: lan listens on every interface and lists the private addre
     if (f.st.lanUrls.empty())
         CHECK_FALSE(f.st.warnings.empty());  // it says so instead of showing a URL that cannot work
     CHECK(get_page(f.port, f.base).status == 200);
+    // The 404 of an address with no token names the address this server is reachable at: the LAN one, not 127.0.0.1.
+    const std::string slashToken = "/" + f.token + "/";
+    const std::string reachable = f.st.lanUrls.empty()
+                                      ? "http://127.0.0.1:" + std::to_string(f.port)
+                                      : f.st.lanUrls.front().substr(0, f.st.lanUrls.front().find(slashToken));
+    const auto miss = get(f.port, "/");
+    CHECK(miss.status == 404);
+    CHECK_MESSAGE(miss.body.find(reachable + "/<token>/") != std::string::npos, miss.body);
     auto j = f.st.to_json();
     CHECK(j["lan"].get<bool>());
     CHECK(j.contains("urls"));

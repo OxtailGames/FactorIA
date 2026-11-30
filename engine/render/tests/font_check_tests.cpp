@@ -232,10 +232,11 @@ TEST_CASE("font bytes: a table listed at offset 0 is a missing table, as stb_tru
         CAPTURE(tag);
         Bytes atZero = good;
         set_table(atZero, tag, 0, 16);
-        // stb_truetype or the check refuses the font with a message that names a table, or it loads and draws: nothing else.
+        // stb_truetype or the check refuses the font (the message says it is damaged or not usable; every message quotes
+        // the font's key, so a quote proves nothing), or it loads and draws: nothing else.
         const std::string said = says(atZero);
         MESSAGE(tag << " at offset 0: " << (said.empty() ? "draws" : said));
-        if (!said.empty()) CHECK_MESSAGE(has(said, "'"), said);
+        if (!said.empty()) CHECK_MESSAGE((has(said, "damaged") || has(said, "not a usable")), said);
     }
 }
 

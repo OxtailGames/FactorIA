@@ -352,8 +352,12 @@ void add_plugin_dll_directory(const stdfs::path& folder) {
     std::wstring key = folder.native();
     std::transform(key.begin(), key.end(), key.begin(), [](wchar_t c) { return wchar_t(::towlower(c)); });
     std::lock_guard<std::mutex> lock(mutex);
-    if (!added.insert(std::move(key)).second) return;
-    if (!AddDllDirectory(folder.c_str())) {
+    if (added.count(key)) return;
+    // The key is remembered only once Windows took the folder: a refusal is tried (and reported) again by the next plugin
+    // load from that folder, not silently forgotten.
+    if (AddDllDirectory(folder.c_str())) {
+        added.insert(std::move(key));
+    } else {
         const DWORD code = GetLastError();  // before anything that allocates can change it
         FA_WARN(
             "plugin",
