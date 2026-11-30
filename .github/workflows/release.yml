@@ -65,6 +65,19 @@ on:
 permissions:
   contents: read
 
+# Every file a job downloads and runs is pinned here by version and SHA-256, and scripts/ci-fetch.sh stops the job when
+# the file does not match, before it is unpacked or run (docs/design/BUILDING_CI.md, "Pinned actions and downloads").
+# To move a pin: change the version and the hash together; the hash is the one the project publishes (the ccache
+# release lists a SHA-256 for each asset: `gh api repos/ccache/ccache/releases/tags/v<version>`; Inno Setup
+# signs a file with the hash in innosetup-<version>.exe.issig, next to the installer in the jrsoftware/issrc release).
+env:
+  WIN_CCACHE_VERSION: '4.14.1'
+  WIN_CCACHE_URL: https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+  WIN_CCACHE_SHA256: 6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4
+  INNOSETUP_VERSION: '6.7.1'
+  INNOSETUP_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe
+  INNOSETUP_SHA256: 4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0
+
 jobs:
   # libfactoria_player.so for the ABIs platforms/android filters, built with the runner's preinstalled NDK (Release,
   # stripped). One job per ABI, in parallel. The library does not depend on the game: the game is in the APK assets.
@@ -81,7 +94,7 @@ jobs:
           - abi: x86_64
             preset: android-x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install Ninja and ccache
         run: |
@@ -90,7 +103,7 @@ jobs:
 
       # Unlike the package jobs this one also saves the cache: runs of this file (and "Run workflow" on main) warm it.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-mobile-${{ matrix.abi }}-${{ github.run_id }}
@@ -126,7 +139,7 @@ jobs:
           done
           ls -l "$out"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mobile-android-${{ matrix.abi }}
           path: mobile
@@ -141,7 +154,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-android-${{ matrix.abi }}
           path: player-size/
@@ -153,7 +166,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-android-${{ matrix.abi }}-vulkan
           path: player-size-vulkan/
@@ -177,7 +190,7 @@ jobs:
             preset: ios-simulator
             archs: "arm64;x86_64"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Configure (${{ matrix.preset }}, ${{ matrix.archs }})
         run: cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_ARCHITECTURES="${{ matrix.archs }}"
@@ -203,7 +216,7 @@ jobs:
           done
           du -sh "$out"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mobile-ios-${{ matrix.sdk }}
           path: mobile
@@ -218,7 +231,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-ios-arm64
           path: player-size/
@@ -234,7 +247,7 @@ jobs:
     env:
       EMSDK_VERSION: 6.0.10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install Ninja and ccache
         run: |
@@ -242,7 +255,7 @@ jobs:
           sudo apt-get install -y ninja-build ccache
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-webplayer-${{ github.run_id }}
@@ -250,7 +263,7 @@ jobs:
 
       - name: Restore the Emscripten SDK
         id: emsdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/emsdk
           key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}  # the same key as ci.yml
@@ -276,7 +289,7 @@ jobs:
           ls -l web
           test -s web/factoria_player.js && test -s web/factoria_player.wasm
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: web-player
           path: web
@@ -289,7 +302,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-web-wasm
           path: player-size/
@@ -333,7 +346,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
@@ -347,15 +360,15 @@ jobs:
       - name: Install ccache (Windows)
         if: runner.os == 'Windows'
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ccache.zip" https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+          bash scripts/ci-fetch.sh "$WIN_CCACHE_URL" "$WIN_CCACHE_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       # The CI runs on main fill these caches (ci.yml); a release only reads them.
       - name: Restore ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ matrix.ccache }}
           key: ccache-${{ runner.os }}-${{ matrix.ccache-key }}-${{ github.run_id }}
@@ -402,7 +415,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-${{ matrix.size-platform }}
           path: player-size/
@@ -417,7 +430,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-linux-x64-vulkan
           path: player-size-vulkan/
@@ -454,7 +467,7 @@ jobs:
 
       # FactorIA/mobile/: the Android players in every package, the iOS ones as well in the macOS package.
       - name: Add the prebuilt mobile players
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: ${{ runner.os == 'macOS' && 'mobile-*' || 'mobile-android-*' }}
           path: dist/FactorIA/mobile
@@ -462,7 +475,7 @@ jobs:
 
       # FactorIA/web/: the web player, in every package.
       - name: Add the prebuilt web player
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: web-player
           path: dist/FactorIA/web
@@ -560,7 +573,8 @@ jobs:
           arch -x86_64 FactorIA/sokol-shdc --help > /dev/null  # the x86_64 slice of the shader compiler
 
       # FactorIA-windows-x64-setup.exe wraps the same FactorIA/ folder as the zip (signed exes inside). Inno Setup is on
-      # the runner image; the fallback installs the same version.
+      # the runner image; the fallback installs the pinned version (INNOSETUP_* at the top of this file): the installer is
+      # downloaded from the project's GitHub release, its SHA-256 is checked, and only then it runs, silently.
       - name: Build the installer (Windows)
         if: runner.os == 'Windows'
         env:
@@ -569,7 +583,11 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-          [[ -f "$iscc" ]] || choco install innosetup --version=6.7.1 -y --no-progress
+          if [[ ! -f "$iscc" ]]; then
+            bash scripts/ci-fetch.sh "$INNOSETUP_URL" "$INNOSETUP_SHA256" "$RUNNER_TEMP/innosetup-$INNOSETUP_VERSION.exe"
+            "$RUNNER_TEMP/innosetup-$INNOSETUP_VERSION.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+            [[ -f "$iscc" ]] || { echo "::error::Inno Setup $INNOSETUP_VERSION was installed but $iscc is not there"; exit 1; }
+          fi
           # platforms/windows/FactorIA.iss reads both from the environment.
           export FA_INSTALLER_VERSION="$(dist/FactorIA/factoria.exe version | tr -d '\r' | sed 's/^factoria //; s/ (build .*//')"
           export FA_INSTALLER_SOURCE="$(cygpath -w "$PWD/dist/FactorIA")"
@@ -680,7 +698,7 @@ jobs:
       # The export builds the APK, so it needs a JDK 17+ (it reads JAVA_HOME) next to the runner's Android SDK.
       - name: Set up JDK 17
         if: runner.os == 'Linux'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
@@ -734,14 +752,14 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = dev.factoria.smoke
           lipo -info "$app/factoria_player"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ${{ env.PACKAGE_NAME }}
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
           compression-level: 0  # already compressed
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: runner.os == 'Windows'
         with:
           name: FactorIA-windows-x64-setup
@@ -749,7 +767,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: runner.os == 'Linux'
         with:
           name: FactorIA-linux-x64-AppImage
@@ -794,7 +812,7 @@ jobs:
           "$fa" call project.validate '{}' --project "$RUNNER_TEMP/examples-unpacked" --no-graphics | tee "$RUNNER_TEMP/examples-validate.json"
           jq -e '.ok == true' "$RUNNER_TEMP/examples-validate.json" > /dev/null || fail "the unpacked block-push does not validate"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: runner.os == 'Linux'
         with:
           name: FactorIA-examples
@@ -819,7 +837,7 @@ jobs:
       attestations: write
     steps:
       # Only the packages: the mobile-* artifacts are folders already inside them, and a folder cannot be an asset.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: FactorIA-*
           path: dist
@@ -830,7 +848,7 @@ jobs:
       - name: Keep the old macOS package name for older editors
         run: cp dist/FactorIA-macos-universal.tar.gz dist/FactorIA-macos-arm64.tar.gz
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           path: src
           sparse-checkout: CHANGELOG.md

@@ -59,8 +59,8 @@ compilers other than yours, other platforms):
    file:line, why it matters and what to check. The table is the `RULES` block of the script: add a line to add a pattern.
    The scan reads commits only, and never fails the run unless `--strict`.
 2. **Lint.** What the `lint` job of CI runs, against the same base: `scripts/format.sh --check --changed <base>`,
-   `scripts/check-ci-cache-keys.py`, `scripts/check-player-includes.py` (player/ and templates/ never include
-   `fa/runtime/internal/`), `scripts/ctest_shard.py --self-test` and `scripts/tidy-changed.sh <base>` (clang-tidy,
+   `scripts/check-ci-cache-keys.py`, `scripts/check-ci-pins.py` (see "Pinned actions and downloads"),
+   `scripts/check-player-includes.py` (player/ and templates/ never include `fa/runtime/internal/`), `scripts/ctest_shard.py --self-test` and `scripts/tidy-changed.sh <base>` (clang-tidy,
    the slow one: `FA_TIDY_JOBS`, half the CPUs by default). Each has its own line in the summary, and one that fails
    does not stop the others. `--lint-only` runs the risk scan and this step and nothing else: it builds nothing and takes
    minutes, so run it before every push, also the push of a fix (a file left unformatted costs a whole CI round).
@@ -263,6 +263,49 @@ waits for the app, so a build that ended without one (failed, or cancelled becau
 the step at once with that message instead of timing out. The Android game also carries a native plugin (built by
 `android-apk` with the NDK, outside the game's folder through `FA_CI_PLUGINS`), and the emulator job checks that its
 script got the plugin's answers. What they cover and what not is in [MOBILE.md](../MOBILE.md).
+
+### Pinned actions and downloads
+
+What a workflow runs is named by its content, never by a name someone can move.
+
+- **Actions.** Every `uses:` is `<action>@<40-hex commit>  # v<release>`: `actions/checkout@<sha>  # v4.4.0`. A tag or a
+  branch is moved by whoever owns the action; a commit is not. The commit is the newest release of the same major
+  (`v4` stays `v4`; a major is its own change). `actions/cache`, `cache/restore` and `cache/save` are one repository and
+  one commit. `scripts/check-ci-pins.py` (the `lint` job and `ci-preflight.sh --lint-only`) and the test
+  `ci_pins_test.cpp` fail on any `uses:` that is a tag, a branch or a short SHA, or has no version comment; `./` actions
+  and `docker://` images are not checked. `.github/dependabot.yml` opens ONE grouped pull request a week with every
+  newer minor or patch release (the commit and the comment move together); a new major is its own pull request. By hand: `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`
+  gives the object; when its `type` is `tag` (an annotated tag) run `gh api repos/<owner>/<repo>/git/tags/<sha>` and take
+  its `object.sha`, the commit; `gh api repos/<owner>/<repo>/commits/<sha>` confirms it exists.
+- **Downloads.** A file a job downloads and then runs or unpacks is listed once, at the top of its workflow (`env:` of
+  `ci.yml` and `release.yml`: `WIN_CCACHE_VERSION`, `WIN_CCACHE_URL`, `WIN_CCACHE_SHA256`, and in `release.yml` the
+  `INNOSETUP_*` ones) and fetched with `bash scripts/ci-fetch.sh <url> <sha256> <file>`. The script writes
+  `<file>.part`, checks the SHA-256 (`sha256sum`, `shasum -a 256` or `Get-FileHash`, whichever the runner has) and renames
+  it only when it matches; otherwise it deletes it and stops the job with `::error::` naming the file, the expected and
+  the actual hash. The hashes come from the projects: ccache lists a SHA-256 for every asset of a release
+  (`gh api repos/ccache/ccache/releases/tags/v<version>`), Inno Setup publishes it in the signed
+  `innosetup-<version>.exe.issig` beside the installer (GitHub release `is-<version with _>` of `jrsoftware/issrc`). To
+  move a pin, change the version, the URL and the hash together. The Windows installer is run only after the check, with
+  `/VERYSILENT`. The WARP package keeps its own hash check (`WARP_SHA256` in `ci.yml`), and the tools `factoria setup`
+  downloads are checked against the table of `fa/tooling/setup.h`. The test refuses a `curl`, `wget`, `Invoke-WebRequest` or `choco install` in a workflow (the WARP
+  download is the one named exception), and it runs `ci-fetch.sh` on a `file://` URL: right hash keeps the file, wrong
+  hash leaves neither the file nor its `.part`.
+  Not hashed: the Emscripten SDK (`git clone` of emsdk, then `emsdk install` of the version of `EMSDK_VERSION`, cached by
+  that version), the `apt-get` and `brew` packages of the runner images, the Android SDK packages that `sdkmanager`
+  installs (`ndk;27.2.12479018`, `cmake;3.31.6`, `build-tools;35.0.0`, `platforms;android-36` in `ci.yml` and
+  `release.yml`: pinned by version, and `sdkmanager` checks the checksum its own repository manifest lists), the
+  `clang-format` and `clang-tidy` wheels of `scripts/lint-tools.sh` (pinned by version in that file and installed by `pip`
+  from PyPI, which checks the hash its index lists but not one recorded here: the per-platform wheels and their
+  dependencies would need a `--require-hashes` list for every OS and Python), and the Gradle distribution of a CI build,
+  which the wrapper checks itself (next item).
+- **Gradle.** `platforms/android/gradle/wrapper/gradle-wrapper.properties` has `distributionSha256Sum`, which the wrapper
+  checks against the distribution it downloads, and the wrapper jar is the one Gradle publishes for that version:
+  `tools/ci/gradle-wrapper-pins.txt` records both hashes for the version and type (`-bin` or `-all`) that
+  `distributionUrl` names (`gradle-<v>-<type>.zip.sha256` and `gradle-<v>-wrapper.jar.sha256`
+  of `services.gradle.org/distributions`), and the check and the test compare the files with it, offline. The exporter
+  copies this folder into every exported Android project, so an exported project has the same pinned wrapper. To move to
+  another Gradle, take the jar from the `gradle/gradle` repository at tag `v<version>`
+  (`gradle/wrapper/gradle-wrapper.jar`), add the line, and change `distributionUrl` and `distributionSha256Sum`.
 
 ### Checking Windows from the Mac
 
