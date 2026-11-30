@@ -395,8 +395,8 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
             if (rec.divider != 0 || rec.width() <= 0 || rec.height() <= 0) continue;
             check_layer_size(rec.width(), rec.height(), rec.name);
             const std::uint64_t pixels = std::uint64_t(rec.width()) * std::uint64_t(rec.height());  // both under 2^32
-            const std::uint64_t bytes = pixels > UINT64_MAX / 4 ? UINT64_MAX : pixels * 4;
-            layerBytes = bytes > UINT64_MAX - layerBytes ? UINT64_MAX : layerBytes + bytes;
+            const std::uint64_t layerRgba = pixels > UINT64_MAX / 4 ? UINT64_MAX : pixels * 4;
+            layerBytes = layerRgba > UINT64_MAX - layerBytes ? UINT64_MAX : layerBytes + layerRgba;
             if (layerBytes > limits.maxDecompressedBytes)
                 throw LimitHit{check_import_limit(limits, ImportLimit::DecompressedBytes, layerBytes,
                                                   std::format("{} (layer '{}')", file, rec.name),
