@@ -33,6 +33,7 @@
 #include "fa/ui/ui.h"
 #include "debugger_internal.h"
 #include "script_internal.h"
+#include "script_stack.h"
 
 namespace fa {
 
@@ -1252,7 +1253,7 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     // In 64 bits and saturated: a 32-bit size_t (the web build) cannot hold more than 4095 MB.
     const std::uint64_t memoryBytes = static_cast<std::uint64_t>(memoryLimitMB * 1024.0 * 1024.0);
     JS_SetMemoryLimit(rt, static_cast<size_t>(std::min<std::uint64_t>(memoryBytes, SIZE_MAX)));
-    JS_SetMaxStackSize(rt, size_t(2) * 1024 * 1024);
+    JS_SetMaxStackSize(rt, script_stack_budget());  // this thread runs the runtime; JS_NewRuntime took its stack top
     JS_SetInterruptHandler(rt, interrupt_cb, this);
     JS_SetModuleLoaderFunc(rt, normalize_cb, loader_cb, this);
     JS_SetHostPromiseRejectionTracker(rt, rejection_cb, this);

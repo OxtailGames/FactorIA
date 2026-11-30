@@ -43,4 +43,16 @@ if(FA_PLATFORM STREQUAL "web")
     add_link_options(-fwasm-exceptions)
 endif()
 
+if(FA_PLATFORM STREQUAL "windows")
+    # Executables reserve 8 MB of stack for the main thread (and for threads started without a size), as Linux and macOS
+    # give it, instead of Windows's 1 MB: a game script then recurses as deep on every desktop (a script runtime's call
+    # stack limit fits the stack of its thread, fa/core/thread_stack.h). Only the reservation grows; Windows commits the
+    # pages as the stack reaches them.
+    if(MSVC)
+        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:/STACK:8388608>)
+    else()
+        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:-Wl,--stack,8388608>)
+    endif()
+endif()
+
 message(STATUS "FactorIA: platform=${FA_PLATFORM} gfx=${FA_SOKOL_BACKEND} desktop=${FA_DESKTOP}")

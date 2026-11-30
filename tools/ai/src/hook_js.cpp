@@ -13,6 +13,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/core/thread_stack.h"
 #include "util.h"
 
 namespace fa::ai {
@@ -89,6 +90,7 @@ struct Runtime {
         deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(std::int64_t(seconds * 1e6));
         timedOut = false;
         JS_UpdateStackTop(rt);
+        JS_SetMaxStackSize(rt, fit_stack_budget(kStackLimit));  // within the stack of the thread that runs the hook
     }
 
     static char* normalize(JSContext* ctx, const char* base, const char* name, void* opaque) {
