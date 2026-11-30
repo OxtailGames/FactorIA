@@ -13,6 +13,9 @@
 
 namespace fa {
 
+// A JSON-RPC error body (id null, code -32600) for a request the endpoint refuses before it is JSON-RPC: what is wrong and a hint.
+std::string mcp_error_body(const std::string& message, const std::string& hint);
+
 struct McpRequestHead {
     std::string method, target, version;         // "POST", "/mcp/<token>", "HTTP/1.1"
     std::map<std::string, std::string> headers;  // lower-case names, values trimmed
@@ -24,7 +27,7 @@ struct McpRequestHead {
 // Parses what comes before the empty line: the request line ("METHOD SP target SP HTTP/1.0|1.1") and the header lines
 // ("name: value", ended by CRLF or a bare LF). The error says what is wrong (the server answers 400 with it). Refused: a
 // request line that is not three parts, a target that does not start with '/', another HTTP version, a header line without a
-// colon or with a name that is empty or has a space in it, a control character in a value, more than 200 header lines, and a
+// colon or with a name that is empty or has a space in it, a line that starts with a space or a tab (obsolete line folding), a control character in a value, more than 200 header lines, and a
 // Content-Length or Host that is repeated with another value (two lengths are how requests get smuggled past a proxy).
 Result<McpRequestHead> parse_mcp_request_head(std::string_view head);
 

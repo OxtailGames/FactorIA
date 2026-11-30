@@ -92,16 +92,6 @@ std::optional<std::string> handler_failure(const std::string& body, const std::s
         .dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
-// A JSON-RPC error body for a request that is not HTTP the endpoint can parse.
-std::string http_error_body(const std::string& message, const std::string& hint) {
-    return Json::object(
-               {{"jsonrpc", "2.0"},
-                {"id", nullptr},
-                {"error",
-                 Json::object({{"code", -32600}, {"message", message}, {"data", Json::object({{"hint", hint}})}})}})
-        .dump(-1, ' ', false, Json::error_handler_t::replace);
-}
-
 std::string random_token() {
     std::random_device rd;  // not simulation state: a secret for the endpoint's path
     char hex[33];
@@ -275,7 +265,7 @@ struct McpHttpServer::Impl {
         }
         auto parsed = parse_mcp_request_head(std::string_view(buf).substr(0, headEnd));
         if (!parsed)
-            return final_reply(400, "Bad Request", http_error_body(parsed.error().message, parsed.error().hint));
+            return final_reply(400, "Bad Request", mcp_error_body(parsed.error().message, parsed.error().hint));
         const McpRequestHead& head = parsed.value();
         // A web page can reach this port too: what only a page sends (Origin, another Host) is refused before the token is looked at.
         if (const auto refusal = mcp_refuse_web_page(head, port))
@@ -288,8 +278,8 @@ struct McpHttpServer::Impl {
         const auto length = parse_mcp_content_length(head.header("content-length"));
         if (!length)
             return final_reply(400, "Bad Request",
-                               http_error_body("The Content-Length header is not a number of bytes.",
-                                               "Send the length of the body as decimal digits."));
+                               mcp_error_body("The Content-Length header is not a number of bytes.",
+                                              "Send the length of the body as decimal digits."));
         const unsigned long long declared = *length;
         if (declared > options.maxBody) {
             // Teaches what to do instead, as a JSON-RPC error the client shows its model. The body is not read: the
