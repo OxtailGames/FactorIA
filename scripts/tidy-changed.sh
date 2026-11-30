@@ -47,8 +47,9 @@ if [ ! -f "$build/compile_commands.json" ]; then
 fi
 
 # Headers that only a build writes (the build fingerprint, the embedded docs, fonts and scripts) are made now, all of
-# them. Their custom commands belong to library targets, so Ninja builds those libraries first: seconds with a warm
-# compiler cache, about twenty minutes without one (the CI lint job).
+# them. Each command belongs to its own fa_embed_<name> target (fa_embed_files, cmake/FactoriaHelpers.cmake), not to the
+# library it feeds, so only the generators run: a few seconds, no compiler. A command owned by a library makes Ninja
+# build everything that library links first (~970 steps in the 0.40.0 CI lint job).
 generated="$(ninja -C "$build" -t targets all 2>/dev/null | grep -E '^[^/][^ ]*\.h: CUSTOM_COMMAND' | cut -d: -f1)"
 # shellcheck disable=SC2086
 ninja -C "$build" $generated > "$build.generate.log" 2>&1 ||

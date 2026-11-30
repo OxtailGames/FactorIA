@@ -1810,6 +1810,47 @@ TEST_CASE("trust: a person at a terminal answers y or n; --folder and --forget")
     CHECK_FALSE(fa::project_trusted(p.dir));
 }
 
+TEST_CASE("trust: a project with nothing to gate is not in the record until a person records it") {
+    TrustProject p;
+    const std::filesystem::path flat = p.root / "flat";  // no id in factoria.json: only a version record is possible
+    std::filesystem::create_directories(flat);
+    std::ofstream(flat / "factoria.json") << R"({"format":"factoria.project/1","name":"Flat"})";
+    const std::string d = fa::fs::path_to_utf8(flat);
+    CHECK(fa::project_trusted(flat));  // nothing runs code
+    CHECK_FALSE(fa::project_in_trust_record(flat));
+    auto status = run({"trust", d, "--status"});
+    CHECK(status.code == 0);
+    CHECK(status.out.find("NOT in") != std::string::npos);
+    CHECK(status.out.find("AGENTS.md") != std::string::npos);
+    CHECK(fa::parse_json(run({"trust", d, "--status", "--json"}).out).value()["inRecord"] == false);
+    fa::cli::set_trust_terminal_probe_for_test([] { return true; });  // a terminal, for the test
+    auto no = run({"trust", d}, "n\n");
+    CHECK(no.code != 0);
+    CHECK(no.out.find("Record this project as trusted? [y/N]") != std::string::npos);
+    CHECK(no.out.find("nothing to review") != std::string::npos);
+    CHECK_FALSE(fa::project_in_trust_record(flat));
+    CHECK_FALSE(std::filesystem::exists(p.record));
+    auto folder = run({"trust", d, "--folder"}, "y\n");  // a folder record needs an id: refused before the question
+    CHECK(folder.code != 0);
+    CHECK(folder.out.find("[y/N]") == std::string::npos);
+    CHECK(folder.err.find("needs an \"id\"") != std::string::npos);
+    CHECK(folder.err.find("\"id\":") != std::string::npos);  // and says how to add one
+    CHECK_FALSE(fa::project_in_trust_record(flat));
+    auto yes = run({"trust", d}, "y\n");
+    CHECK(yes.code == 0);
+    CHECK(yes.out.find("trust record") != std::string::npos);
+    CHECK(fa::project_in_trust_record(flat));
+    auto st = fa::project_trust_status(flat);
+    CHECK(st.recorded);
+    CHECK(st.mode == fa::TrustMode::Version);
+    CHECK(st.inRecord);
+    auto again = run({"trust", d}, "y\n");
+    CHECK(again.code == 0);
+    CHECK(again.out.find("Already trusted") != std::string::npos);
+    CHECK(run({"trust", d, "--forget"}).code == 0);
+    CHECK_FALSE(fa::project_in_trust_record(flat));
+}
+
 TEST_CASE("trust: factoria new and project.create start the project trusted as a folder") {
     TrustProject p;
     const std::string made = fa::fs::path_to_utf8(p.root / "mine");

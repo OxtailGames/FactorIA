@@ -108,6 +108,8 @@ endfunction()
 #                      std::span<const EmbeddedFile> files(); }
 #   Used to bake docs/ and templates/ into the factoria binary so AIs can read
 #   them offline (`factoria docs`, MCP docs tools, `factoria new`).
+#   Creates the target `fa_embed_<header_name>` (the step that writes the two files), so `header_name` must be unique in the
+#   whole CMake tree, not only in one module.
 function(fa_embed_files target ns header_name)
     cmake_parse_arguments(ARG "" "BASE" "FILES" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/embedded)
@@ -122,6 +124,11 @@ function(fa_embed_files target ns header_name)
         DEPENDS ${ARG_FILES} ${FA_ROOT}/cmake/EmbedFiles.cmake
         COMMENT "Embedding ${header_name}"
         VERBATIM)
+    # A custom command whose output is a source of <target> becomes a step of <target>: Ninja then orders it after
+    # everything <target> links, so asking for the header alone (scripts/tidy-changed.sh) built every library below it.
+    # fa_embed_<header_name> owns the command instead (it depends on nothing but the files), and <target> waits for it.
+    add_custom_target(fa_embed_${header_name} DEPENDS ${out_cpp} ${out_h})
+    add_dependencies(${target} fa_embed_${header_name})
     target_sources(${target} PRIVATE ${out_cpp} ${out_h})
     target_include_directories(${target} PRIVATE ${out_dir})
 endfunction()

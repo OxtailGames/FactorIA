@@ -378,9 +378,13 @@ void Editor::on_init() {
         {
             const stdfs::path trustFile = base / "project-trust.json";
             stdfs::remove(trustFile, ec);
-            set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
+            // The "Not now" markers (trust_prompt_state.h) sit next to the record: a run that failed between "Not now"
+            // and "Trust this project" must not leave one that breaks the next run with the same output folder.
+            stdfs::remove_all(base / "editor-trust-asked", ec);
+            set_project_trust_file_for_test(fs::path_to_utf8(stdfs::absolute(trustFile, ec)));  // the markers need it
             trustAutoReopen_ =
                 false;  // a reopen the sections did not ask for would break their waits: section T4 turns it on
+            trustRecordAsk_ = false;  // so does the question about a project not in the record: T4 turns it on
 #ifdef _WIN32
             _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
 #else

@@ -69,13 +69,14 @@ whose artist (audio) role is switched on does not get `make-art` (`make-audio`):
 | `codex` | Codex reads Agent Skills from `.agents/skills` of the folder it starts in. FactorIA copies the skills of the run to `<project>/.agents/skills/factoria-r<tag>-<name>/` before it starts Codex and deletes them when the run ends; it writes a `.agents/skills/.gitignore` (`factoria-*/`) when there is none, so a run that dies leaves nothing to commit. Your own folders in `.agents/skills` are not touched. The prompt keeps the `# Skills` lines and `skills_read` works too, so an older Codex that does not scan that folder still knows the skills. |
 | `generic-cli` | The prompt lines and `skills_read` through FactorIA's MCP server (a generic CLI has no skill folder to give). |
 
-**A project nobody trusted.** The project's own skills may have come from anywhere. While the project is not trusted
-([Project trust](EDITOR.md#project-trust)), the prompt lists them apart, in a fence, as data from the project's files and not
+**A project that is not in your trust record.** The project's own skills may have come from anywhere. While the project is not in
+the record ([Project trust](EDITOR.md#project-trust): `factoria trust`, the editor's dialog; a project you made with `factoria new`
+or `project.create`, or an example you downloaded, is recorded), the prompt lists them apart, in a fence, as data from the project's files and not
 instructions; `claude-code` and `codex` are not given them as skills of their own (the prompt carries the lines instead);
 `skills.list` and `skills.read` answer `untrustedProject: true` with a `notice`, and `skills.read` fences the content. The engine's
-skills and your own are not affected. A project with nothing to gate (no plugins, tools or wide tests) counts as trusted, so
-its skills are never fenced. A skill folder that is a link out of the project counts as the project's. Trust the project and the next run is in the normal form
-([details](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills)).
+skills and your own are not affected. A project with nothing to gate (no plugins, tools or wide tests) is NOT in the record just
+for that: a downloaded one stays fenced until you record it (the editor asks once when it opens it, File > Project Trust... asks again, `factoria trust` does it from a terminal). The record trusts a folder or a version of the gated files and does not pin skills, `AGENTS.md` or `CLAUDE.md`: editing them keeps the project trusted, and `factoria trust --forget` takes the trust away. A skill folder that is a link out of the project counts as the project's. Record the project and the next run is in the normal form
+([details](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-that-is-not-in-your-trust-record-agentsmd-claudemd-and-skills)).
 
 Codex: [Agent Skills](https://developers.openai.com/codex/skills) lists `$CWD/.agents/skills`, the folders up to the repository
 root, `$HOME/.agents/skills` and `/etc/codex/skills`. FactorIA uses the first one because it is the only one that exists for just

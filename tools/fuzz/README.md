@@ -19,7 +19,7 @@ are the size to decode to), `mcp_jsonrpc` (McpServer::handle_message, read-only 
 empty project), `translations` (read_csv, read_xliff), and the decoders of project files: `image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr),
 `ktx2` (ktx2_size, decode_ktx2), `gltf` (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory),
 `audio` (decode_audio; the first byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and
-`soundfont` (Soundfont::from_memory, one rendered note). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/` (ASan is
+`soundfont` (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/` (ASan is
 not); `.github/workflows/fuzz-weekly.yml` is the long run.
 
 Two builds, one source:

@@ -5,7 +5,7 @@
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés.
 
-> **Esta traducción va por detrás del texto inglés** ([README.md](README.md), al día en la versión 0.40; este texto sigue
+> **Esta traducción va por detrás del texto inglés** ([README.md](README.md), al día en la versión 0.41; este texto sigue
 > en la 0.1). Lo que falta aquí: el estado actual (versión 0.32 y los 11 juegos de ejemplo, no siete), el estado de la
 > firma en «Descarga» (las descargas de Windows no están firmadas todavía), las licencias de terceros (además de MIT, zlib
 > y dominio público hay Apache-2.0, BSL-1.0 y BSD-3-Clause) y la estructura del repositorio con `skills/` y el contenido
@@ -215,5 +215,7 @@ gratuitos o comerciales, siempre que el aviso de copyright y la licencia acompa�
 - **El nombre.** La licencia cubre el código, no el nombre ni el logo de FactorIA. Puedes decir que tu juego está
   "hecho con FactorIA"; un motor modificado o redistribuido no debe presentarse como FactorIA, ni como respaldado por
   FactorIA, sin permiso.
+- **Seguridad.** Una vulnerabilidad se comunica en privado, desde la pestaña Security del repositorio;
+  [SECURITY.md](SECURITY.md) (en inglés) dice qué entra y qué versiones reciben arreglos.
 - **Conducta.** Las issues, los pull requests, las discusiones y el servidor de feedback siguen el
   [código de conducta](CODE_OF_CONDUCT.md) (en inglés).

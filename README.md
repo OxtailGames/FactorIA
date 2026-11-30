@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.40 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.41 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 11 example games in `examples/` (counted on 2026-11-09) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -208,5 +208,7 @@ commercial, as long as the copyright notice and the license travel with the engi
   notice; the downloads ship them as `THIRD_PARTY_NOTICES.txt`.
 - **The name.** The license covers the code, not the FactorIA name or logo. Say that your game is "made with FactorIA";
   a modified or redistributed engine must not present itself as FactorIA, or as endorsed by it, without permission.
+- **Security.** Report a vulnerability in private, through the repository's Security tab; [SECURITY.md](SECURITY.md)
+  says what is in scope and which versions get fixes.
 - **Conduct.** Issues, pull requests, discussions and the feedback server follow the
   [code of conduct](CODE_OF_CONDUCT.md).

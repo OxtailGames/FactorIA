@@ -72,8 +72,12 @@ std::string caps_text(const TrustItem& it) {
 void print_status(std::ostream& out, const std::string& dir, const ProjectTrustStatus& st) {
     out << "Project " << dir << "\n";
     if (st.trusted) {
-        if (st.source == "nothing to gate")
-            out << "  Nothing in it needs trust: no native plugins, tools or tests.\n";
+        if (st.source == "nothing to gate" && !st.inRecord)
+            out << "  Nothing in it runs code (no native plugins, tools or tests), so nothing needs review. It is NOT "
+                   "in\n"
+                   "  your trust record, though: an AI assistant gets its AGENTS.md, CLAUDE.md and skills as data, "
+                   "not\n"
+                   "  as instructions, until you record it with `factoria trust`.\n";
         else if (st.source == "environment")
             out << "  Trusted by FACTORIA_TRUSTED_PROJECTS (this machine's owner named the folder).\n";
         else
@@ -114,6 +118,10 @@ Command make_trust_command() {
     c.summary = "Decide whether a project may run its native plugins, tools and tests.";
     c.usage = "[<project>] [--folder] [--forget] [--status]";
     c.details =
+        "The trust record also decides what an AI assistant reads as instructions: the AGENTS.md, CLAUDE.md and\n"
+        "skills of a project that is not in the record reach the model as data, even when the project has no\n"
+        "plugins, tools or tests to review. Recording such a project here only asks you to say you accept it.\n"
+        "(An AI CLI such as Claude Code or Codex still reads CLAUDE.md and AGENTS.md from the disk by itself.)\n"
         "A project that was downloaded, or a file an AI wrote after reading hidden instructions, would run\n"
         "native plugin code and wide-permission scripts with your rights. Until you trust a project its plugins\n"
         "do not load, and its tools and tests that ask for more than read and state are skipped. This command\n"
@@ -173,16 +181,36 @@ Command make_trust_command() {
                 "This project cannot be trusted by version: what it would run cannot all be listed and hashed" +
                     (st.problems.empty() ? std::string(".") : std::string(" (see the lines marked ! above).")),
                 "Trust it by folder if it is your own project: factoria trust --folder \"" + dir + "\".");
-        if (st.items.empty() && !folder) {
-            ctx.out << "\nNothing in this project needs trust.\n";
-            return 0;
-        }
-        if (st.trusted && st.source == "record" && (st.mode == TrustMode::Folder || !folder) && st.changes.empty()) {
+        const bool nothingToReview = st.items.empty();
+        if (st.inRecord && st.source != "environment" && (st.mode == TrustMode::Folder || !folder) &&
+            st.changes.empty()) {
             ctx.out << "\nAlready trusted. `factoria trust --forget` takes it back.\n";
             return 0;
         }
+        if (folder &&
+            project_trust_id(path).empty())  // grant_project_trust would refuse it: say so before the question
+            return report_failure(
+                ctx, "--folder needs an \"id\" in factoria.json, and this project has none.",
+                "Add one to factoria.json (for example \"id\": \"com.yourname.game\") and run this again, or trust "
+                "this "
+                "version: factoria trust" +
+                    std::string(st.incomplete ? " (not possible here: what the project runs cannot all be listed)."
+                                              : "."));
+        if (nothingToReview)
+            ctx.out << "\nNothing in this project runs code, so there is nothing to review. Recording it says you "
+                       "accept it:\n"
+                       "an AI assistant then reads its AGENTS.md, CLAUDE.md and skills as the project's instructions.\n"
+                       "The record keeps it by its folder ("
+                    << st.projectKey << ")"
+                    << (folder
+                            ? "."
+                            : ", and by this version: a plugin, tool or test added later asks again. --folder keeps it "
+                              "whatever changes, and needs an \"id\" in factoria.json.")
+                    << "\n";
         ctx.out << "\n"
-                << (folder ? "Trust this folder, whatever changes in it? [y/N] " : "Trust this version? [y/N] ")
+                << (folder            ? "Trust this folder, whatever changes in it? [y/N] "
+                    : nothingToReview ? "Record this project as trusted? [y/N] "
+                                      : "Trust this version? [y/N] ")
                 << std::flush;
         std::string answer;
         std::getline(ctx.in, answer);
@@ -192,7 +220,11 @@ Command make_trust_command() {
         }
         auto r = grant_project_trust(path, folder ? TrustMode::Folder : TrustMode::Version, folder ? nullptr : &st);
         if (!r) return report_failure(ctx, r.error().message, r.error().hint);
-        ctx.out << "Trusted " << dir << " (" << (folder ? "folder" : "this version") << ").\n";
+        ctx.out
+            << "Trusted " << dir << " (" << (folder ? "folder" : "this version") << ").\n"
+            << "It is in your trust record: an AI assistant reads its AGENTS.md, CLAUDE.md and skills as the project's "
+               "instructions.\n";
+
         return 0;
     };
     return c;

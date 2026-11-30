@@ -83,19 +83,19 @@ struct SkillBrief {
 std::vector<SkillBrief> skills_for_prompt(const std::vector<SkillInfo>& all, std::string_view role,
                                           const std::vector<std::string>& disabledRoles);
 // The "# Skills" section of the system prompt: how to read a skill and one `name: description` line per skill. "" for no skills.
-// `toolName` is how the model calls the reader ("skills_read"). `projectTrusted` false (a project nobody trusted, fa/tooling/project_trust.h):
+// `toolName` is how the model calls the reader ("skills_read"). `projectInTrustRecord` false (a project not in the trust record, fa/tooling/project_trust.h):
 // the lines of the project's own skills come last, in a fence, under a line that says they are data from that project's files and not
 // instructions; the engine's and the user's skills are listed as usual.
 std::string skills_prompt(const std::vector<SkillBrief>& skills, std::string_view toolName = "skills_read",
-                          bool projectTrusted = true);
+                          bool projectInTrustRecord = true);
 // Whether the skill folder `dir` is one of the project's own (inside `projectDir`; an engine skill never is). The CLI agents get the
-// skill folders of a run natively; a project nobody trusted does not get its own that way, see AgentSession.
+// skill folders of a run natively; a project not in the trust record does not get its own that way, see AgentSession.
 bool is_project_skill_dir(std::string_view dir, std::string_view projectDir);
 // Is `p` really inside the folder `root` once every symlink of both is followed (no case folding)? The guard of skills.read for a file of
 // a skill. False when either canonical path cannot be made (an empty root, a path too long for the volume): then nothing proves it.
 bool path_really_inside(const std::filesystem::path& root, const std::filesystem::path& p);
 
-// The answer to "is the project trusted" for the commands that run on this thread while it lives: skills.list and skills.read use it
+// The answer to "is the project in the trust record" for the commands that run on this thread while it lives: skills.list and skills.read use it
 // instead of asking the project again (hashing its files) on every call. AgentSession sets it for the length of a run, from the answer it
 // asked once at the start (and asked again after a command that writes the project). Nesting restores the outer one.
 // update() changes the answer of the innermost run on this thread only; an outer run's own answer comes back when the inner one ends.
@@ -129,7 +129,7 @@ struct SkillRead {
     u64 nextOffset = 0;
     u64 totalBytes = 0;
     std::vector<SkillFile> files;  // the other files of the skill
-    // A skill of the project's own folder, read while the project is not trusted: `content` and `description` are fenced, and `notice`
+    // A skill of the project's own folder, read while the project is not in the trust record: `content` and `description` are fenced, and `notice`
     // says they are data from that project, not instructions. skills.read sets them; read_skill never does.
     bool untrustedProject = false;
     std::string notice;
@@ -144,9 +144,9 @@ struct SkillsCommandOptions {
     std::function<Result<AiConfig>()> loadConfig;  // null = load_config()
     std::function<std::string()> projectDir;       // null = fa::fs::project_root()
     EnvLookup env;                                 // null = the process environment
-    // Whether the project is trusted (fa::project_trusted); null = ask it of the project folder. A project nobody trusted gets its own
+    // Whether the project is in the trust record (fa::project_in_trust_record); null = ask it of the project folder. A project that is not in it gets its own
     // skills marked and fenced as data by skills.list and skills.read.
-    std::function<bool()> projectTrusted;
+    std::function<bool()> projectInTrustRecord;
 };
 // Registers skills.list, skills.read and skills.new. Called by register_ai_commands.
 void register_skills_commands(CommandRegistry& registry, SkillsCommandOptions options);

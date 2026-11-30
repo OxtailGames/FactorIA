@@ -2,6 +2,8 @@
 #include <cctype>
 #include <stdexcept>
 
+#include "fa/core/fs.h"
+#include "fa/tooling/project_trust.h"
 #include "test_common.h"
 
 using namespace fa;
@@ -462,7 +464,8 @@ TEST_CASE("system prompt: the project's own text (manifest, file names, feedback
 
 #ifndef _WIN32
 // A Claude Code run: which skill folders reach the CLI (the fake CLI lists the plugin the run wrote) and whether it resumes.
-TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither natively nor in a resumed session") {
+TEST_CASE("run_cli: a project that is not in the trust record hands its skills to the CLI neither natively nor in a "
+          "resumed session") {
     TempDir home, project, scratch;
     const auto skill = [](const std::filesystem::path& dir, const std::string& name) {
         std::filesystem::create_directories(dir);
@@ -473,6 +476,7 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
 
     const std::string argvFile = (scratch.path / "argv.txt").string();
     bool trusted = false;
+    bool useRecord = false;  // the real trust record answers (nothing set in SessionOptions)
     std::vector<AgentEvent> events;
     const auto says_fresh_start = [&] {
         return std::any_of(events.begin(), events.end(), [](const AgentEvent& e) {
@@ -493,7 +497,7 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
         SessionOptions so;
         so.projectDir = project.str();
         so.env = fake_env({{"HOME", home.str()}});
-        so.projectTrusted = [&] { return trusted; };
+        if (!useRecord) so.projectInTrustRecord = [&] { return trusted; };
         so.conversation.key = "claude-code";
         so.conversation.cliSessionId = cliSession;
         AgentSession session(registry, cfg, so);
@@ -523,6 +527,29 @@ TEST_CASE("run_cli: a project nobody trusted hands its skills to the CLI neither
     run("sess-old");
     CHECK(has_text(read_file(argvFile), "--resume\nsess-old\n"));
     CHECK_FALSE(says_fresh_start());  // trusted: it continues the session (the next run below starts a new chat)
+
+    // M145.5: the same through the real record. The project has nothing to gate, so project_trusted() is true; it is still out of
+    // the record until a person records it.
+    TempDir recordDir;
+    set_project_trust_file_for_test(fa::fs::path_to_utf8(recordDir.path / "project-trust.json"));
+    struct RestoreRecord {
+        ~RestoreRecord() { set_project_trust_file_for_test(""); }
+    } restoreRecord;
+    useRecord = true;
+    REQUIRE(project_trusted(project.path));
+    REQUIRE_FALSE(project_in_trust_record(project.path));
+    run("");
+    CHECK_FALSE(has_text(skills_of_run(), "enemies"));
+    CHECK(has_text(skills_of_run(), "tone"));
+    run("sess-old");
+    CHECK_FALSE(has_text(read_file(argvFile), "--resume"));
+    CHECK(says_fresh_start());  // the notice names `factoria trust`
+    REQUIRE(grant_project_trust(project.path, TrustMode::Version).ok());
+    run("");
+    CHECK(has_text(skills_of_run(), "enemies"));
+    run("sess-old");
+    CHECK(has_text(read_file(argvFile), "--resume\nsess-old\n"));
+    CHECK_FALSE(says_fresh_start());
 }
 #endif
 
@@ -551,7 +578,7 @@ TEST_CASE("run: the trust answer of a run is asked again after a command that wr
         text_response("report"), text_response("Done.")};
     SessionOptions so;
     so.projectDir = project.str();
-    so.projectTrusted = [&] {
+    so.projectInTrustRecord = [&] {
         ++asked;
         return trusted;
     };
@@ -561,10 +588,71 @@ TEST_CASE("run: the trust answer of a run is asked again after a command that wr
     });
     REQUIRE(session.run("write it").ok);
     REQUIRE(provider->requests.size() == 5);
-    CHECK(provider->requests[0].system.find("This project is not trusted") == std::string::npos);
+    CHECK(provider->requests[0].system.find("This project is not in your trust record") == std::string::npos);
     // the sub-agent started after the write builds its prompt with the new answer
-    CHECK(provider->requests[3].system.find("This project is not trusted") != std::string::npos);
+    CHECK(provider->requests[3].system.find("This project is not in your trust record") != std::string::npos);
     CHECK(asked == 2);  // once at the start, once after the write: not on every prompt
+}
+
+TEST_CASE("run: the first message of a chat in a project not in the trust record says so once") {
+    TempDir project;
+    const auto notices = [&](bool trusted, bool firstMessage) {
+        CommandRegistry registry = make_registry();
+        auto provider = std::make_shared<FakeProvider>();
+        provider->script = {text_response("Done.")};
+        SessionOptions so;
+        so.projectDir = project.str();
+        so.projectInTrustRecord = [trusted] { return trusted; };
+        if (!firstMessage) {  // a later message: the chat already has a conversation
+            Message earlier;
+            earlier.text = "hi";
+            so.conversation.history.push_back(earlier);
+        }
+        AgentSession session(registry, default_config(), so);
+        session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+            return std::static_pointer_cast<ChatProvider>(provider);
+        });
+        std::vector<AgentEvent> events;
+        session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
+        REQUIRE(session.run("hello").ok);
+        return std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
+            return e.type == AgentEvent::Type::Info && e.text.find("not in your trust record") != std::string::npos &&
+                   e.text.find("factoria trust") != std::string::npos;
+        });
+    };
+    CHECK(notices(false, true) == 1);   // the first message of the chat
+    CHECK(notices(false, false) == 0);  // the next ones: not every message
+    CHECK(notices(true, true) == 0);    // a project in the record: nothing to say
+}
+
+TEST_CASE("run: a first message that fails before the run starts does not use up the trust notice") {
+    TempDir project;
+    CommandRegistry registry = make_registry();
+    auto provider = std::make_shared<FakeProvider>();
+    provider->script = {text_response("Done."), text_response("Again.")};
+    SessionOptions so;
+    so.projectDir = project.str();
+    so.projectInTrustRecord = [] { return false; };
+    AgentSession session(registry, default_config(), so);
+    bool keyMissing = true;  // the first message finds no API key: no provider, no run
+    session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        if (keyMissing) return Error{"No API key.", "Set it in ai.json."};
+        return std::static_pointer_cast<ChatProvider>(provider);
+    });
+    std::vector<AgentEvent> events;
+    session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
+    const auto notices = [&] {
+        return std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
+            return e.type == AgentEvent::Type::Info && e.text.find("not in your trust record") != std::string::npos;
+        });
+    };
+    CHECK_FALSE(session.run("hello").ok);
+    CHECK(notices() == 0);  // nothing started: nothing said
+    keyMissing = false;
+    REQUIRE(session.run("hello").ok);
+    CHECK(notices() == 1);  // the run that starts says it
+    REQUIRE(session.run("again").ok);
+    CHECK(notices() == 1);  // and not again in this session
 }
 
 TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
@@ -574,7 +662,7 @@ TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     provider->script = {text_response("Done.")};
     SessionOptions so;
     so.projectDir = project.str();
-    so.projectTrusted = []() -> bool { throw std::runtime_error("disk gone"); };
+    so.projectInTrustRecord = []() -> bool { throw std::runtime_error("disk gone"); };
     AgentSession session(registry, default_config(), so);
     session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
         return std::static_pointer_cast<ChatProvider>(provider);
@@ -583,7 +671,7 @@ TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
     REQUIRE(session.run("hello").ok);
     REQUIRE(provider->requests.size() == 1);
-    CHECK(provider->requests[0].system.find("This project is not trusted") != std::string::npos);
+    CHECK(provider->requests[0].system.find("This project is not in your trust record") != std::string::npos);
     CHECK(std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
               return e.type == AgentEvent::Type::Info && e.text.find("disk gone") != std::string::npos;
           }) == 1);  // once per run

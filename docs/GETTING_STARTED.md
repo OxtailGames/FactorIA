@@ -80,6 +80,8 @@ built into `factoria`, and on Windows the C++ runtime is too, so a fresh PC need
 
 #### Check your download
 
+How to report a vulnerability, and what the project does about the ones it finds: [SECURITY.md](../SECURITY.md).
+
 Every release lists the SHA-256 of each of its files in `SHA256SUMS` and carries a signature of that list,
 `SHA256SUMS.sig`, made with the FactorIA release key. Download both next to your package (the same
 [Releases page](https://github.com/OxtailGames/FactorIA/releases); `releases/latest/download/SHA256SUMS` and

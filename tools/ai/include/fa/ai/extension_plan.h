@@ -63,7 +63,7 @@ struct ExtensionPlan {
     // takes skill folders. They are not an extension the user configured, so they do not make the plan non-empty or get a note.
     std::vector<std::string> implicitSkillDirs;
     // The skillDirs that belong to the project: an entry of the project's .factoria/extensions.json (whatever folder it names, inside
-    // the project or not). A project nobody trusted does not get these handed to a CLI as native skills (AgentSession::run_cli), the
+    // the project or not). A project not in the trust record does not get these handed to a CLI as native skills (AgentSession::run_cli), the
     // same rule as the prompt's (a skill whose entry is of the project's scope is fenced there).
     std::vector<std::string> projectSkillDirs;
     Json hooks;  // merged events object; null when there are none

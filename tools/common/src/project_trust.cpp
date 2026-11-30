@@ -995,6 +995,7 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     if (env) st.mode = TrustMode::Folder;
     if (quick && folderTrust) {
         st.trusted = true;
+        st.inRecord = true;
         st.source = env ? "environment" : "record";
         st.problems = std::move(problems);
         return b;
@@ -1052,6 +1053,9 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     }
 
     // The verdict.
+    // In the record: the person accepted this project (folder trust that still holds, FACTORIA_TRUSTED_PROJECTS, or a version
+    // entry whose gated files are as accepted), as opposed to "nothing to gate", which says nothing about the person.
+    st.inRecord = folderTrust || (entry && !idMismatch && !blocked && mismatches == 0);
     if (folderTrust) {
         st.trusted = true;
         st.source = env ? "environment" : "record";
@@ -1185,6 +1189,7 @@ Json ProjectTrustStatus::to_json() const {
     Json out = Json::object({{"trusted", trusted},
                              {"mode", trust_mode_name(mode)},
                              {"recorded", recorded},
+                             {"inRecord", inRecord},
                              {"source", source},
                              {"when", when},
                              {"projectKey", projectKey},
@@ -1198,6 +1203,8 @@ Json ProjectTrustStatus::to_json() const {
 }
 
 std::string project_trust_key(const stdfs::path& projectDir) { return to_key(projectDir); }
+
+std::string project_trust_id(const stdfs::path& projectDir) { return project_id(projectDir); }
 std::string project_canonical_folder(const stdfs::path& projectDir) { return canonical_folder(projectDir); }
 
 std::string project_trust_file() { return record_place(nullptr, nullptr).file; }
@@ -1268,6 +1275,10 @@ bool project_trusted(const stdfs::path& projectDir, const std::string& platform)
         g_pins.erase(key);
     }
     return trusted;
+}
+
+bool project_in_trust_record(const stdfs::path& projectDir, const std::string& platform) {
+    return build_status(projectDir, platform, true).status.inRecord;
 }
 
 bool plugin_library_unchanged(const stdfs::path& projectDir, const stdfs::path& file, std::string& why) {
@@ -1390,7 +1401,8 @@ bool trust_project_created_by_command(const stdfs::path& projectDir) {
     const stdfs::path abs = stdfs::absolute(projectDir, ec);
     const stdfs::path parent = (ec ? projectDir : abs).parent_path();
     if (const std::string root = find_project_root(fs::path_to_utf8(parent)); !root.empty())
-        if (!project_trusted(fs::path_from_utf8(root))) return false;  // made inside a project nobody trusted
+        if (!project_in_trust_record(fs::path_from_utf8(root)))
+            return false;  // made inside a project the user never accepted (nothing to gate is not an acceptance)
     trust_created_project(projectDir);
     return true;
 }
