@@ -29,7 +29,8 @@ void fuzz_dates(std::string_view text) {
     } else {
         auto again = fa::parse_calendar_date(date->iso_datetime(), "again");
         if (!again.ok()) fa::fuzz::fail("a date that parsed does not parse again from iso_datetime");
-        if (again->iso_datetime() != date->iso_datetime()) fa::fuzz::fail("a date changed when printed and parsed again");
+        if (again->iso_datetime() != date->iso_datetime())
+            fa::fuzz::fail("a date changed when printed and parsed again");
         (void)date->weekday();
         (void)date->utc();
         (void)date->days_since_epoch();
@@ -80,7 +81,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (rig.ok()) (void)fa::rig_doc_to_json(*rig);
     } else {
         auto table = fa::parse_string_table(*json, "es", "locales/es.json");
-        if (!table.ok() && table.error().message.empty()) fa::fuzz::fail("parse_string_table failed without saying why");
+        if (!table.ok() && table.error().message.empty())
+            fa::fuzz::fail("parse_string_table failed without saying why");
     }
     return 0;
 }
