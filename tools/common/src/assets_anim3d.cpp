@@ -278,7 +278,7 @@ RigHold load_rig_arg(const char* command, const std::string& projectDir, const s
     hold.path = glb;
     {
         ProjectRootGuard root(projectDir);
-        auto sk = load_skeleton(glb);
+        auto sk = load_skeleton(glb, assets_detail::project_import_limits_or_default(projectDir));
         if (!sk.ok()) fail("invalid_document", std::string(command) + ": " + sk.error().message, sk.error().hint);
         hold.skeleton = *sk;
     }
@@ -1368,7 +1368,7 @@ std::shared_ptr<Anim3DRigModel> rig_model_arg(const char* command, const std::st
     GltfMesh glb;
     {
         ProjectRootGuard root(projectDir);
-        auto mesh = read_gltf_mesh(model->path);
+        auto mesh = read_gltf_mesh(model->path, assets_detail::project_import_limits_or_default(projectDir));
         if (!mesh.ok()) fail("failed", std::string(command) + ": " + mesh.error().message, mesh.error().hint);
         glb = std::move(*mesh);
     }

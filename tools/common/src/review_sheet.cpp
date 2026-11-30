@@ -1054,7 +1054,7 @@ Rendered render_prefab(GpuSession& session, const Item& item) {
         Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
         const std::string ext = to_lower(fs::extension(mesh->mesh));
         if (ext == ".glb" || ext == ".gltf") {
-            auto geometry = load_mesh_geometry(mesh->mesh);
+            auto geometry = load_mesh_geometry(mesh->mesh, world.import_limits());
             if (!geometry.ok()) continue;
             lo = (*geometry)->bmin;
             hi = (*geometry)->bmax;

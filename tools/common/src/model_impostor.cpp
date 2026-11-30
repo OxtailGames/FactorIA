@@ -400,7 +400,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     ProjectRootGuard root(projectDir);
     const ImportLimits limits =
         project_import_limits(projectDir);  // the textures below are refused over the project's importLimits
-    auto gltf = read_gltf_mesh(meshPath);
+    auto gltf = read_gltf_mesh(meshPath, limits);
     if (!gltf.ok()) fail("invalid_argument", gltf.error().message, gltf.error().hint);
     const MeshData& data = gltf->data;
     Scene sc;

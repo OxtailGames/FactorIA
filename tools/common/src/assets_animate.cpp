@@ -186,6 +186,8 @@ Json animate(const std::string& projectDir, const Json& a) {
              "{\"path\":\"assets/art/coin_spin.png\",\"source\":\"art/"
              "coin_spin.anim.js\",\"frames\":8,\"fps\":10,\"frameWidth\":64,\"frameHeight\":64}");
 
+    const ImportLimits svgLimits =
+        project_import_limits(projectDir);  // read once: the source, the palette and the frames
     // ---- the source ----
     std::string sourceRel, svgText;
     bool isModule = false;
@@ -205,6 +207,7 @@ Json animate(const std::string& projectDir, const Json& a) {
         if (ext == ".js" || ext == ".mjs") {
             isModule = true;
         } else if (ext == ".svg") {
+            require_source_size(project_file(projectDir, sourceRel), svgLimits);
             auto data = tooling_detail::read_file(project_file(projectDir, sourceRel));
             if (!data)
                 fail("not_found", "Cannot read '" + sourceRel + "'.",
@@ -367,7 +370,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     std::vector<std::string> inputs;
     if (a.contains("palette") && !a["palette"].is_null()) {
         ProjectRootGuard root(projectDir);
-        auto loaded = load_palette(a["palette"], project_import_limits(projectDir));
+        auto loaded = load_palette(a["palette"], svgLimits);
         if (!loaded.ok()) arg_error(kCommand, "/palette", loaded.error().message, loaded.error().hint);
         palette = std::move(*loaded);
         if (a["palette"].is_string()) {
@@ -516,7 +519,6 @@ Json animate(const std::string& projectDir, const Json& a) {
     }
 
     // ---- draw every frame of every layer ----
-    const ImportLimits svgLimits = project_import_limits(projectDir);
     std::unique_ptr<AnimModule> module;
     if (isModule) {
         AnimModule::Limits limits;

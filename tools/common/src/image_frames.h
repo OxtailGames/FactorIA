@@ -27,9 +27,8 @@ struct CelData {
     std::vector<std::string> rows;  // indexed: the picture as text rows
     int x = 0, y = 0;               // where its top-left corner lands, in the layer's own coordinates
     float opacity = 1;
-    bool
-    same(const CelData& other,
-         const std::string& projectDir) const;  // the same picture, place and opacity (pixels: the same file or bytes)
+    // The same picture, place and opacity (pixels: the same file or bytes, read under `limits`: the project's importLimits).
+    bool same(const CelData& other, const std::string& projectDir, const ImportLimits& limits) const;
 };
 
 // The layers that can have cels (pixels and indexed), in document order, depth first.
@@ -47,7 +46,8 @@ bool json_animated(const Json& doc);
 std::vector<CelData> layer_cels(const Json& layer, int frames);
 // Writes `cels` into `layer`: its own `source` / `rows` / x / y are frame 0, the shortest `cels` list spells out the rest (a frame equal
 // to the one before has none; a frame equal to an earlier one that is not the one before links to it).
-void write_layer_cels(Json& layer, const std::vector<CelData>& cels, const std::string& projectDir);
+void write_layer_cels(Json& layer, const std::vector<CelData>& cels, const std::string& projectDir,
+                      const ImportLimits& limits);
 
 std::vector<TimelineLayer> load_timeline(const Json& doc);
 void store_timeline(Json& doc, const std::vector<TimelineLayer>& layers, const std::string& projectDir);
@@ -104,6 +104,7 @@ private:
     };
     std::string projectDir_, rel_, command_;
     const Json* doc_ = nullptr;
+    ImportLimits limits_;  // the project's importLimits, read once for the whole command
     bool active_ = false;
     bool frameGiven_ = false;
     int frame_ = 0, frames_ = 1;

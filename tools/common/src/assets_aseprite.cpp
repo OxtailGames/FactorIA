@@ -4,17 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
 
-// miniz, as vendored by the Basis Universal encoder: the zlib decoder of the cels. stb_image's zlib reader loops for ever on some
-// damaged streams (the fuzz target `aseprite` found one), miniz stops at the size it is given.
-#define MINIZ_HEADER_FILE_ONLY
-#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
-#include <encoder/basisu_miniz.h>
-
 #include "assets_internal.h"
+#include "fa/core/compress.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/pixel_art.h"
 #include "util.h"
@@ -117,8 +113,9 @@ struct Ase {
     ImportLimits limits;
     std::string file;
     std::optional<Error> limitError;
-    // The pixels of the cels read so far, as RGBA8 (4 bytes each; a linked cel shares its pixels and adds nothing): the
-    // cels TOGETHER stay under maxDecompressedBytes, so thousands of cels each under the per-cel limits cannot add up to GB.
+    // The pixels of the cels read so far, as stored (1, 2 or 4 bytes each by the color depth: an indexed file counts a
+    // quarter of an RGBA one; a linked cel shares its pixels and adds nothing): the cels TOGETHER stay under
+    // maxDecompressedBytes, so thousands of cels each under the per-cel limits cannot add up to GB.
     std::uint64_t celBytes = 0;
 };
 
@@ -137,13 +134,16 @@ Error bad(const std::string& file, const std::string& what) {
         "fine, export a PNG sprite sheet from Aseprite (File > Export Sprite Sheet) and import the PNG.");
 }
 
-// The `expected` bytes a zlib stream holds, or null when it is damaged or holds a different number of bytes.
+// The `expected` bytes a zlib stream holds, or null when it is damaged or holds a different number of bytes. The engine's
+// capped inflater stops at `expected` bytes (a stream that goes on is cut there, never unpacked to the end), so a cel that
+// lies about its size costs what it said, not what it holds. Nothing is inflated for 0 bytes: a cel with no pixels has none.
 Pixels inflate(const std::uint8_t* data, std::size_t size, std::size_t expected) {
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(expected);
-    const std::size_t n = buminiz::tinfl_decompress_mem_to_mem(pixels->data(), expected, data, size,
-                                                               buminiz::TINFL_FLAG_PARSE_ZLIB_HEADER);
-    if (n != expected) return nullptr;
-    return pixels;
+    if (expected == 0) return std::make_shared<std::vector<std::uint8_t>>();
+    ImportLimits cap;
+    cap.maxDecompressedBytes = expected;
+    auto unpacked = zlib_decompress(std::string_view(reinterpret_cast<const char*>(data), size), expected, cap);
+    if (!unpacked.ok() || unpacked->size() != expected) return nullptr;
+    return std::make_shared<std::vector<std::uint8_t>>(unpacked->begin(), unpacked->end());
 }
 
 void read_palette_chunk(Cursor& c, Ase& ase) {
@@ -230,18 +230,19 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     if (type != 0 && type != 2) return std::format("{}: unknown cel type {}", where, type);
     cel.width = int(c.u16());
     cel.height = int(c.u16());
-    const std::size_t bytesPerPixel = std::size_t(ase.depth / 8);
-    const std::size_t expected = std::size_t(cel.width) * std::size_t(cel.height) * bytesPerPixel;
+    const std::uint64_t bytesPerPixel = std::uint64_t(ase.depth / 8);
+    // 64-bit: 65535 x 65535 x 4 bytes does not fit a 32-bit size_t (wasm32); it is narrowed after the limits.
+    const std::uint64_t expected64 = std::uint64_t(cel.width) * std::uint64_t(cel.height) * bytesPerPixel;
     if (c.overrun()) return "a cel chunk is cut short";
     // A cel bigger than the limits is refused before a byte is allocated (65535 x 65535 px of RGBA is 16 GB), and so is a
     // compressed cel that claims more than a deflate stream of its size can hold.
     // The label of an error is built only for the cel that fails, not for every cel of the file.
     {
-        const std::uint64_t celPixels = std::uint64_t(cel.width) * std::uint64_t(cel.height);  // both under 2^16
-        ase.celBytes += celPixels * 4;                                                         // under 2^34 a cel
+        ase.celBytes += expected64;  // under 2^34 a cel
         const auto fits = [&](const std::string& name) {
             Result<void> fit = check_image_size(ase.limits, cel.width, cel.height, name);
-            if (fit.ok()) fit = check_inflate_size(ase.limits, expected, type == 2 ? c.remaining() : expected, name);
+            if (fit.ok())
+                fit = check_inflate_size(ase.limits, expected64, type == 2 ? c.remaining() : expected64, name);
             if (fit.ok())
                 fit = check_import_limit(ase.limits, ImportLimit::DecompressedBytes, ase.celBytes, name,
                                          std::format("the cels' pixels up to here ({} bytes)", ase.celBytes));
@@ -253,6 +254,10 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
             return fit.error().message;
         }
     }
+    // Under maxDecompressedBytes, which a project may raise past what a 32-bit size_t (wasm32) holds.
+    if (expected64 > std::numeric_limits<std::size_t>::max())
+        return std::format("{}: the cel is {} bytes, more than this build can hold in memory", where, expected64);
+    const std::size_t expected = std::size_t(expected64);
     if (type == 0) {
         const std::uint8_t* raw = c.take(expected);
         if (!raw) return std::format("{}: the pixel data is cut short", where);

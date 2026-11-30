@@ -47,17 +47,6 @@ int int_arg(const Json& a, const char* command, const char* key, int lo, int hi,
     return int(it->get<long long>());
 }
 
-std::optional<Image> read_png(const std::string& projectDir, const std::string& rel) {
-    auto path = resolve_project_path(projectDir, rel);
-    if (!path.ok()) return std::nullopt;
-    auto bytes = tooling_detail::read_file(*path);
-    if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
-                            assets_detail::project_import_limits_or_default(projectDir), rel);
-    if (!img.ok()) return std::nullopt;
-    return std::move(*img);
-}
-
 // Writes a picture under .factoria/previews/ (a disposable cache) and returns its project-relative path.
 std::string write_preview(const std::string& projectDir, const std::string& docRel, const char* suffix,
                           const Image& img) {
@@ -819,11 +808,12 @@ Json tileset_check(const std::string& projectDir, const Json& a) {
     // the parts, one by one: every problem, not only the first
     Json problems = Json::array();
     std::map<std::string, Image> loaded;
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);  // once for every picture
     auto load = [&](const std::string& pointer, const std::string& relPng) -> const Image& {
         auto it = loaded.find(relPng);
         if (it == loaded.end()) {
-            auto img = read_png(projectDir, relPng);
-            if (!img) throw std::runtime_error(pointer + ": cannot read '" + relPng + "'");
+            auto img = read_project_picture(projectDir, relPng, limits);
+            if (!img.ok()) throw std::runtime_error(pointer + ": cannot read '" + relPng + "': " + img.error().message);
             it = loaded.emplace(relPng, std::move(*img)).first;
         }
         return it->second;
@@ -832,11 +822,13 @@ Json tileset_check(const std::string& projectDir, const Json& a) {
         for (const TilesetPart& v : variants) {
             Json issue;
             if (!v.source.empty()) {
-                auto img = read_png(projectDir, v.source);
-                if (!img)
-                    issue = Json::object({{"pointer", v.pointer + "/source"},
-                                          {"message", "'" + v.source + "' cannot be read as a PNG."},
-                                          {"hint", "Check the file; it must be a PNG of the project."}});
+                auto img = read_project_picture(projectDir, v.source, limits);
+                if (!img.ok())
+                    issue = Json::object(
+                        {{"pointer", v.pointer + "/source"},
+                         {"message", "'" + v.source + "' cannot be read as a picture: " + img.error().message},
+                         {"hint", img.error().hint.empty() ? "Check the file; it must be a PNG of the project."
+                                                           : img.error().hint}});
                 else if (img->width != lay.tileWidth || img->height != lay.tileHeight)
                     issue = Json::object(
                         {{"pointer", v.pointer + "/source"},

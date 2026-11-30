@@ -336,15 +336,14 @@ Json bake_result_json(const std::string& projectDir, const ImageBakeResult& r) {
     return out;
 }
 
-std::optional<Image> read_png_file(const std::string& projectDir, const std::string& rel) {
+Result<Image> read_project_picture(const std::string& projectDir, const std::string& rel, const ImportLimits& limits) {
     auto path = resolve_project_path(projectDir, rel);
-    if (!path.ok()) return std::nullopt;
+    if (!path.ok()) return path.error();
     auto bytes = tooling_detail::read_file(*path);
-    if (!bytes) return std::nullopt;
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
-                            assets_detail::project_import_limits_or_default(projectDir), rel);
-    if (!img.ok()) return std::nullopt;
-    return std::move(*img);
+    if (!bytes)
+        return make_error("Cannot read '" + rel + "'.",
+                          "Check that the file exists; it is relative to the project folder.");
+    return decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(), limits, rel);
 }
 
 void write_png_file(const std::string& projectDir, const std::string& rel, const Image& img) {
@@ -389,7 +388,14 @@ Json commit_document(const std::string& projectDir, const std::string& rel, cons
     if (animated || fs)
         after = render_frame_json(projectDir, doc, fs ? fs->frame() : 0);
     else if (bake)
-        after = read_png_file(projectDir, r->output);
+        after = [&]() -> std::optional<Image> {
+            // The picture shown with the result: the PNG this command has just written, so it only fails over a limit the
+            // bake already checked; a result without a preview is still the result.
+            auto written = read_project_picture(projectDir, r->output,
+                                                assets_detail::project_import_limits_or_default(projectDir));
+            if (!written.ok()) return std::nullopt;
+            return std::move(*written);
+        }();
     else
         after = render_document_json(projectDir, doc);
     if (!bake) out.erase("$image");
@@ -633,8 +639,13 @@ Mask load_selection(const std::string& projectDir, const std::string& rel, const
         assets_detail::arg_error(command, "/selection", "there is no selection named '" + name + "' for '" + rel + "'.",
                                  hint);
     }
-    auto img = read_png_file(projectDir, selection_file(rel, name));
-    if (!img) fail("failed", "The stored selection '" + name + "' cannot be read.", "Make it again with image.select.");
+    auto img = read_project_picture(projectDir, selection_file(rel, name),
+                                    assets_detail::project_import_limits_or_default(projectDir));
+    if (!img.ok())
+        fail(is_import_limit_error(img.error()) ? "too_large" : "failed",
+             "The stored selection '" + name + "' cannot be read: " + img.error().message,
+             img.error().hint.empty() || !is_import_limit_error(img.error()) ? "Make it again with image.select."
+                                                                             : img.error().hint);
     if (img->width != canvasW || img->height != canvasH)
         assets_detail::arg_error(
             command, "/selection",
@@ -761,10 +772,12 @@ Work open_work(const std::string& projectDir, Json& doc, const LayerRef& ref, co
     const int W = doc.value("width", 0), H = doc.value("height", 0);
     if (w.kind == "pixels") {
         const std::string src = L.value("source", std::string());
-        auto img = read_png_file(projectDir, src);
-        if (!img)
-            fail("failed", label + " reads '" + src + "', which cannot be read as a PNG.",
-                 "Check the file, or replace the layer's `source`.");
+        auto img = read_project_picture(projectDir, src, assets_detail::project_import_limits_or_default(projectDir));
+        if (!img.ok())
+            fail(is_import_limit_error(img.error()) ? "too_large" : "failed",
+                 label + " reads '" + src + "', which cannot be read as a PNG: " + img.error().message,
+                 is_import_limit_error(img.error()) ? img.error().hint
+                                                    : "Check the file, or replace the layer's `source`.");
         w.img = std::move(*img);
         w.ox = w.originX = ref.parentX + int_or(L, "x", 0);
         w.oy = w.originY = ref.parentY + int_or(L, "y", 0);

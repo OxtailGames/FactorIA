@@ -160,8 +160,15 @@ TEST_CASE("assets.import: an .mp4 is converted to an .mpg the engine decodes (od
 
 namespace {
 
-ValidationReport validate_with_video(TempDir& tmp, const std::string& videoPath, const std::string& fileContent) {
+ValidationReport validate_with_video(TempDir& tmp, const std::string& videoPath, const std::string& fileContent,
+                                     const Json& importLimits = Json()) {
     REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    if (importLimits.is_object()) {
+        auto project = load_json_file(tmp.sub("game/factoria.json"));
+        REQUIRE(project.ok());
+        (*project)["importLimits"] = importLimits;
+        REQUIRE(save_json_file(tmp.sub("game/factoria.json"), *project).ok());
+    }
     if (!fileContent.empty()) write_all(tmp.path / "game" / videoPath, fileContent);
     auto scene = load_json_file(tmp.sub("game/scenes/main.scene.json"));
     REQUIRE(scene.ok());
@@ -188,6 +195,34 @@ TEST_CASE("validate: a Video that names a playable .mpg passes") {
     auto r = validate_with_video(tmp, "assets/video/intro.mpg", fixture());
     for (auto& e : r.errors) MESSAGE(e.to_string());
     CHECK(r.ok);
+}
+
+TEST_CASE("validate and assets.import: a video whose picture is over the project's importLimits is refused with the "
+          "setting that raises it") {
+    {  // validate: the fixture is 64 x 64 pixels
+        TempDir tmp;
+        auto r = validate_with_video(tmp, "assets/video/intro.mpg", fixture(), Json{{"maxImageSide", 32}});
+        REQUIRE_FALSE(r.ok);
+        const ValidationIssue* issue = find_video_issue(r.errors);
+        REQUIRE(issue);
+        const bool names = issue->message.find("importLimits.maxImageSide") != std::string::npos ||
+                           issue->hint.find("importLimits.maxImageSide") != std::string::npos;
+        CHECK_MESSAGE(names, issue->to_string());
+        TempDir again;
+        auto raised = validate_with_video(again, "assets/video/intro.mpg", fixture(), Json{{"maxImageSide", 64}});
+        CHECK(raised.ok);
+    }
+    {  // assets.import
+        AssetsProject p;
+        write_all(p.tmp.path / "art/intro.mpg", fixture());
+        write_all(p.file("factoria.json"), R"({"name": "Limits", "importLimits": {"maxImageSide": 32}})");
+        const CommandResult over = p.call("assets.import", {{"source", (p.tmp.path / "art/intro.mpg").string()}});
+        REQUIRE_FALSE(over.ok);
+        const std::string text =
+            over.error.value("message", std::string()) + " " + over.error.value("hint", std::string());
+        CHECK_MESSAGE(text.find("importLimits.maxImageSide") != std::string::npos, text);
+        CHECK_FALSE(p.exists("assets/video/intro.mpg"));
+    }
 }
 
 TEST_CASE("validate: a Video whose file is missing or is not MPEG-1 is an error at the path field") {

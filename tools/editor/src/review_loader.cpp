@@ -5,19 +5,25 @@
 #include <system_error>
 
 #include "fa/core/fs.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/review.h"
 
 namespace fa::editor {
 
 namespace stdfs = std::filesystem;
 
-Result<Image> review_read_picture(const stdfs::path& file, int maxSide) {
+Result<Image> review_read_picture(const stdfs::path& file, int maxSide, const ImportLimits& limits) {
     std::error_code ec;
     const std::uintmax_t bytes = stdfs::file_size(fs::os_path(file), ec);
     if (ec)
         return Error{"Cannot read " + fs::path_to_utf8(file) + ": " + ec.message(),
                      "The file was moved or deleted; press Refresh."};
     if (bytes == 0) return Error{fs::path_to_utf8(file) + " is empty.", "Make the sheet again."};
+    // The project's importLimits come first: a project that lowers one is refused with the setting, whatever the window's own caps say.
+    if (auto fit =
+            check_import_limit(limits, ImportLimit::FileBytes, std::uint64_t(bytes), fs::path_to_utf8(file.filename()));
+        !fit.ok())
+        return fit.error();
     std::vector<std::uint8_t> data;
     {
         // ReadStream: under the Windows file rules a pick that tries to move this file while it is open fails like on Windows.
@@ -58,9 +64,10 @@ Result<Image> review_read_picture(const stdfs::path& file, int maxSide) {
                              std::to_string(size->height) + " pixels, more than the Review window shows.",
                          "The Compare view shows the thumbnail instead; open a picture this big in the Image panel."};
     }
-    Result<Image> img = decode_image(data.data(), data.size());
+    Result<Image> img = decode_image(data.data(), data.size(), limits, fs::path_to_utf8(file.filename()));
     data.clear();
     data.shrink_to_fit();
+    if (!img.ok() && is_import_limit_error(img.error())) return img.error();
     if (!img.ok())
         return Error{"Cannot decode " + fs::path_to_utf8(file) + ": " + img.error().message, img.error().hint};
     int w = 0, h = 0;
@@ -89,6 +96,10 @@ void ReviewLoader::push(Job job) {
 }
 
 void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        projectDir_ = projectDir;
+    }
     Job j;
     j.kind = ReviewLoaded::Kind::List;
     j.gen = gen;
@@ -97,6 +108,10 @@ void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen
 }
 
 void ReviewLoader::request_sheet(const std::string& projectDir, const std::string& sheet, std::uint64_t gen) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        projectDir_ = projectDir;
+    }
     Job j;
     j.kind = ReviewLoaded::Kind::Sheet;
     j.gen = gen;
@@ -114,6 +129,11 @@ void ReviewLoader::request_picture(const std::string& key, const stdfs::path& fi
     j.file = file;
     j.maxSide = maxSide;
     j.projectFile = projectFile;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        j.projectDir =
+            projectDir_;  // the project of the last list or sheet asked: its importLimits apply to the picture
+    }
     push(std::move(j));
 }
 
@@ -226,7 +246,10 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
         }
         case ReviewLoaded::Kind::Picture: {
             out.key = job.key;
-            Result<Image> img = review_read_picture(job.file, job.maxSide);
+            // The project's limits are read here, on the reader thread: factoria.json is a small file but not the UI thread's to read.
+            const ImportLimits limits =
+                job.projectDir.empty() ? ImportLimits{} : import_limits_of_project(stdfs::path(job.projectDir));
+            Result<Image> img = review_read_picture(job.file, job.maxSide, limits);
             readingProjectFile_.store(false);
             if (!img.ok())
                 out.error = img.error().message;

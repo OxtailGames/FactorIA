@@ -346,7 +346,7 @@ Json preview(const std::string& projectDir, const Json& a) {
     std::vector<std::string> warnings;
     Json asset = Json::object({{"path", spec.path}, {"kind", isModel ? "model" : "sprite"}});
     if (isModel) {
-        auto geometry = load_mesh_geometry(spec.path);
+        auto geometry = load_mesh_geometry(spec.path, limits);
         if (!geometry.ok())
             fail("invalid_argument", "'" + spec.path + "' cannot be read as a model: " + geometry.error().message,
                  geometry.error().hint);

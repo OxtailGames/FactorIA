@@ -101,6 +101,8 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
     check_arg_keys(kCommand, a, "",
                    {"path", "svg", "source", "width", "height", "background", "overwrite", "ai", "author", "license",
                     "style", "styleStrength", "seed"});
+    const ImportLimits limits =
+        project_import_limits(projectDir);  // read once: the source, the drawing and the picture
     const std::string rel = checked_png_path(tooling_detail::arg_string(a, "path", true));
     const bool hasSvg = a.contains("svg"), hasSource = a.contains("source");
     if (hasSvg == hasSource)
@@ -121,6 +123,7 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
         if (to_lower(fs::extension(sourceRel)) != ".svg")
             fail("invalid_argument", "source '" + sourceRel + "' is not an .svg file.",
                  "Pass SVG text in `svg` instead, or name an .svg file.");
+        require_source_size(project_file(projectDir, sourceRel), limits);
         auto data = tooling_detail::read_file(project_file(projectDir, sourceRel));
         if (!data)
             fail("not_found", "Cannot read '" + sourceRel + "'.",
@@ -163,8 +166,7 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
     require_usable_manifest(projectDir);
 
     SvgRaster raster = rasterize_svg_text(text, side_arg(a, "width"), side_arg(a, "height"), style, styleStrength,
-                                          std::uint32_t(seedArg) ^ std::uint32_t(seedArg >> 32), warnings,
-                                          project_import_limits(projectDir));
+                                          std::uint32_t(seedArg) ^ std::uint32_t(seedArg >> 32), warnings, limits);
     Image& out = raster.image;
     const int w = out.width, h = out.height;
     const double svgW = raster.svgWidth, svgH = raster.svgHeight;
@@ -249,6 +251,9 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
 
 SvgRaster rasterize_svg_text(const std::string& text, int w, int h, const std::string& style, double styleStrength,
                              std::uint32_t seed, std::vector<std::string>& warnings, const ImportLimits& limits) {
+    // The source against maxFileBytes before nanosvg reads it (it is also copied into a buffer it edits in place).
+    if (auto fit = check_import_limit(limits, ImportLimit::FileBytes, text.size(), "the SVG"); !fit.ok())
+        fail("too_large", fit.error().message, fit.error().hint);
     if (text.find("<svg") == std::string::npos)
         fail("invalid_svg", "The text has no <svg> element.",
              "Start with <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" "

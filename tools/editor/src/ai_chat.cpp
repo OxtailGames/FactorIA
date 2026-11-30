@@ -664,7 +664,9 @@ Image image_from_dib(const std::uint8_t* d, std::size_t size) {
         bmp[10 + i] = std::uint8_t((14 + pixels) >> (8 * i));
     }
     std::copy(d, d + size, bmp.begin() + 14);
-    auto img = decode_image(bmp.data(), bmp.size());  // 32-bit bitmaps whose alpha bytes are all 0 come out opaque
+    // The default import limits: this is a picture on the system clipboard, not a file of a project, and the size was bounded above
+    // (16384 a side, the bytes the clipboard really holds). 32-bit bitmaps whose alpha bytes are all 0 come out opaque.
+    auto img = decode_image(bmp.data(), bmp.size());
     return img ? std::move(*img) : Image{};
 }
 

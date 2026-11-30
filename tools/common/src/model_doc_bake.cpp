@@ -56,6 +56,8 @@ bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelD
 
 ModelEvalOptions model_project_eval_options(const std::string& projectDir) {
     ModelEvalOptions options;
+    options.importLimits =
+        assets_detail::project_import_limits_or_default(projectDir);  // the glTF files a `mesh` node reads
     {
         const StyleParse style = load_style_guide(projectDir);
         if (style.guide.texelsPerUnit) options.defaultTexelsPerMeter = float(*style.guide.texelsPerUnit);

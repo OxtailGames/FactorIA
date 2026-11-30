@@ -264,6 +264,8 @@ private:
 
     std::string projectDir_;
     VectorCommandFn call_;
+    ImportLimits
+        limits_;  // the project's importLimits, read when an SVG is opened (the scene and the picture are checked against them)
     std::string rel_, layer_, layerPath_, layerSource_, error_, status_;
     bool isLayer_ = false;
     bool valid_ = false;

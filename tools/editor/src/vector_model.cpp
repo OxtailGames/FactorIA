@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "fa/core/strings.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
 #include "inspector_model.h"
@@ -130,6 +131,8 @@ bool VectorModel::open(const std::string& svgRel) {
     rel_ = svgRel;
     isLayer_ = false;
     status_.clear();
+    limits_ = import_limits_of_project(
+        std::filesystem::path(projectDir_));  // once per open: a project file read, not one per edit
     load_from_disk();
     load_palette();
     return valid_;
@@ -152,6 +155,7 @@ bool VectorModel::open_layer(const std::string& documentRel, const std::string& 
     layer_ = layer;
     isLayer_ = true;
     status_.clear();
+    limits_ = import_limits_of_project(std::filesystem::path(projectDir_));
     load_from_disk();
     load_palette();
     return valid_;
@@ -244,7 +248,7 @@ std::uint64_t VectorModel::compute_stamp() const {
 
 bool VectorModel::rescene(const std::string& text) {
     const double t0 = now_ms();
-    auto sc = vector_scene(text);
+    auto sc = vector_scene(text, limits_);
     sceneMs_ = now_ms() - t0;
     ++rev_;
     if (!sc.ok()) {
@@ -305,7 +309,7 @@ bool VectorModel::poll_external() {
 Result<Image> VectorModel::rasterize(const VecRect* region, int width, int height) {
     if (!valid_) return Error{"The SVG does not load: " + error_, "Fix it, then Reload."};
     const double t0 = now_ms();
-    auto r = vector_rasterize(svg(), region, width, height);
+    auto r = vector_rasterize(svg(), region, width, height, nullptr, limits_);
     rasterMs_ = now_ms() - t0;
     return r;
 }

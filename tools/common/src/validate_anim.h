@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/validate.h"
@@ -13,13 +14,14 @@ namespace fa::validate_detail {
 
 // Each Animator of `world` (a loaded scene or prefab file `file`) that plays clip files: the file of every clip must exist
 // and its tracks must resolve to parts of that entity. `source` is the file's JSON, used to point at the entity; the clip
-// files found are added to `named`.
+// files found are added to `named`. The models the clips play are read under `limits` (the project's importLimits).
 void check_animator_clips(const std::string& file, const World& world, const Json& source, std::set<std::string>& named,
-                          ValidationReport& report);
+                          ValidationReport& report, const ImportLimits& limits);
 
 // Each IK3D component of `world`: it needs an Animator that plays a skinned model, and its `solvers` must pass ik3d_check_solvers
-// against that model's bones (pointers inside the component).
-void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report);
+// against that model's bones (pointers inside the component). The model is read under `limits`.
+void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                const ImportLimits& limits);
 
 // Every *.anim.json under the project (hidden folders, node_modules and a top-level build/ skipped) and every file in
 // `named`: valid JSON and a valid clip (parse_anim_clip's own messages, with the JSON pointer inside the file).

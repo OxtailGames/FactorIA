@@ -397,11 +397,15 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
             const std::uint64_t pixels = std::uint64_t(rec.width()) * std::uint64_t(rec.height());  // both under 2^32
             const std::uint64_t layerRgba = pixels > UINT64_MAX / 4 ? UINT64_MAX : pixels * 4;
             layerBytes = layerRgba > UINT64_MAX - layerBytes ? UINT64_MAX : layerBytes + layerRgba;
-            if (layerBytes > limits.maxDecompressedBytes)
-                throw LimitHit{check_import_limit(limits, ImportLimit::DecompressedBytes, layerBytes,
-                                                  std::format("{} (layer '{}')", file, rec.name),
-                                                  std::format("the layers' pixels up to here ({} bytes)", layerBytes))
-                                   .error()};
+            if (layerBytes > limits.maxDecompressedBytes) {
+                // Not a refusal: the merged image of the file is still there, so the importer falls back to it and says
+                // why. The error is a plain one (not is_import_limit_error), whose text names the setting.
+                throw Bad{
+                    std::format("the layers' pixels up to layer '{}' are {} bytes together, over the import limit "
+                                "importLimits.maxDecompressedBytes = {} (the bytes a file may unpack to); raise "
+                                "importLimits.maxDecompressedBytes in factoria.json to import the layers",
+                                rec.name, layerBytes, limits.maxDecompressedBytes)};
+            }
         }
 
         // channel data, in the order of the records

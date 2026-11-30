@@ -94,7 +94,7 @@ std::string safe_file_name(const std::string& name, const char* fallback) {
 
 Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path) {
     auto text = tooling_detail::read_file(path);
-    if (!text) return make_error("cannot read '" + path.string() + "'");
+    if (!text) return make_error("cannot read '" + fs::path_to_utf8(path) + "'");
     return std::vector<std::uint8_t>(text->begin(), text->end());
 }
 
@@ -102,7 +102,11 @@ Result<void> check_file_size(const stdfs::path& file, const ImportLimits& limits
     std::error_code ec;
     const std::uintmax_t size = stdfs::file_size(file, ec);
     if (ec) return {};
-    return check_import_limit(limits, ImportLimit::FileBytes, std::uint64_t(size), file.filename().string());
+    return check_import_limit(limits, ImportLimit::FileBytes, std::uint64_t(size), fs::path_to_utf8(file.filename()));
+}
+
+void require_source_size(const stdfs::path& file, const ImportLimits& limits) {
+    if (auto fit = check_file_size(file, limits); !fit.ok()) fail("too_large", fit.error().message, fit.error().hint);
 }
 
 Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits) {
@@ -219,10 +223,11 @@ Result<ImportOutput> import_copy(const ImportRequest& request) {
     ImportOutput out;
     out.details = Json::object();
     if (assets::kind_of(request.dest) == assets::AssetKind::Texture) {
-        auto image = decode_image(bytes->data(), bytes->size(), request.limits, request.source.filename().string());
+        auto image =
+            decode_image(bytes->data(), bytes->size(), request.limits, fs::path_to_utf8(request.source.filename()));
         if (!image.ok() && is_import_limit_error(image.error())) return image.error();
         if (!image.ok())
-            return make_error("'" + request.source.filename().string() +
+            return make_error("'" + fs::path_to_utf8(request.source.filename()) +
                                   "' is not an image the engine can read: " + image.error().message,
                               "Open it in an image editor and save it again as PNG.");
         out.details = Json::object({{"width", image->width}, {"height", image->height}});
@@ -238,10 +243,11 @@ Result<ImportOutput> import_lut(const ImportRequest& request) {
     if (!bytes.ok()) return bytes.error();
     if (bytes->size() > kCubeLutMaxFileBytes)
         return make_error(std::format("'{}' is larger than {} MB, more than a 3D table of {} entries per side needs",
-                                      request.source.filename().string(), kCubeLutMaxFileBytes >> 20, kCubeLutMaxSize),
+                                      fs::path_to_utf8(request.source.filename()), kCubeLutMaxFileBytes >> 20,
+                                      kCubeLutMaxSize),
                           "Export the table with 32 or 64 entries per side.");
     const std::string text(bytes->begin(), bytes->end());
-    auto lut = parse_cube_lut(text, request.source.filename().string());
+    auto lut = parse_cube_lut(text, fs::path_to_utf8(request.source.filename()));
     if (!lut.ok()) return lut.error();
     ImportOutput out;
     out.details = Json::object({{"size", lut->size}, {"title", lut->title}});
@@ -257,11 +263,11 @@ Result<ImportOutput> import_ies(const ImportRequest& request) {
     if (bytes->size() > kIesMaxFileBytes)
         return make_error(
             std::format("'{}' is larger than {} MB, more than a photometric table needs",
-                        request.source.filename().string(), kIesMaxFileBytes >> 20),
+                        fs::path_to_utf8(request.source.filename()), kIesMaxFileBytes >> 20),
             "An IES file is a few kilobytes of text: this is probably not one. Export the profile again from the "
             "manufacturer's tool.");
     const std::string text(bytes->begin(), bytes->end());
-    auto profile = parse_ies(text, request.source.filename().string());
+    auto profile = parse_ies(text, fs::path_to_utf8(request.source.filename()));
     if (!profile.ok()) return profile.error();
     ImportOutput out;
     out.details = Json::object({{"name", profile->name},
@@ -280,7 +286,7 @@ Result<ImportOutput> import_ies(const ImportRequest& request) {
 Result<ImportOutput> import_hdri(const ImportRequest& request) {
     auto bytes = read_bytes(request.source);
     if (!bytes.ok()) return bytes.error();
-    const std::string name = request.source.filename().string();
+    const std::string name = fs::path_to_utf8(request.source.filename());
     auto check = hdri_check(bytes->data(), bytes->size(), name);
     if (!check.ok()) return check.error();
     auto pixels = decode_hdr(bytes->data(), bytes->size());
@@ -363,7 +369,7 @@ Result<void> check_gltf_limits(const Json& doc, const ImportLimits& limits, cons
 // A .gltf (or .glb) with the .bin buffers and images it refers to, which sit next to it (or in subfolders) and are copied along.
 Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<std::uint8_t> bytes,
                                       const std::string& jsonText) {
-    const std::string file = request.source.filename().string();
+    const std::string file = fs::path_to_utf8(request.source.filename());
     auto doc = parse_json(jsonText, file);
     if (!doc.ok())
         return make_error("'" + file + "' is not valid JSON: " + doc.error().message,
@@ -386,14 +392,16 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
             if (starts_with(raw, "data:")) continue;
             const std::string uri = uri_decode(raw);
             const bool buffer = std::string(key) == "buffers";
-            if (uri.find("://") != std::string::npos || fs::normalize(uri).empty() || stdfs::path(uri).is_absolute() ||
-                starts_with(uri, "/"))
+            if (uri.find("://") != std::string::npos || fs::normalize(uri).empty() ||
+                fs::path_from_utf8(uri).is_absolute() || starts_with(uri, "/"))
                 return make_error("'" + file + "' refers to '" + raw + "', which is not a file next to the model.",
                                   "Put the file in the folder of the .gltf (or a subfolder) and make the uri relative, "
                                   "e.g. \"textures/wood.png\".");
             const std::string norm = fs::normalize(uri);
+            // `norm` is UTF-8 text: the host path is built from it (never `from / norm`, which reads it in the ANSI code page on Windows).
+            const stdfs::path sidePath = fs::os_path(from / fs::path_from_utf8(norm));
             std::error_code ec;
-            if (!stdfs::is_regular_file(from / norm, ec)) {
+            if (!stdfs::is_regular_file(sidePath, ec)) {
                 if (buffer)
                     return make_error("'" + file + "' needs the buffer '" + raw + "', which is not next to it.",
                                       "Copy the .bin file next to the .gltf and import again.");
@@ -403,10 +411,10 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
                 continue;
             }
             if (!seen.insert(norm).second) continue;
-            if (const auto sideSize = stdfs::file_size(from / norm, ec); !ec)
+            if (const auto sideSize = stdfs::file_size(sidePath, ec); !ec)
                 if (auto fit = check_import_limit(request.limits, ImportLimit::FileBytes, sideSize, raw); !fit.ok())
                     return fit.error();
-            auto side = read_bytes(from / norm);
+            auto side = read_bytes(sidePath);
             if (!side.ok()) return side.error();
             out.files.push_back({toDir + "/" + norm, std::move(*side)});
             ++(buffer ? buffers : images);
@@ -426,7 +434,7 @@ Result<ImportOutput> import_gltf(const ImportRequest& request) {
 Result<ImportOutput> import_glb(const ImportRequest& request) {
     auto bytes = read_bytes(request.source);
     if (!bytes.ok()) return bytes.error();
-    auto json = glb_json(*bytes, request.source.filename().string());
+    auto json = glb_json(*bytes, fs::path_to_utf8(request.source.filename()));
     if (!json.ok()) return json.error();
     return import_gltf_text(request, std::move(*bytes), *json);
 }
@@ -479,7 +487,7 @@ void psd_layer_json(const imgedit::PsdLayer& l, const std::string& layersDir, st
 Result<ImportOutput> import_psd(const ImportRequest& request) {
     auto bytes = read_bytes(request.source);
     if (!bytes.ok()) return bytes.error();
-    const std::string file = request.source.filename().string();
+    const std::string file = fs::path_to_utf8(request.source.filename());
     if (bytes->size() < 4 || std::string_view(reinterpret_cast<const char*>(bytes->data()), 4) != "8BPS")
         return make_error("'" + file + "' is not a Photoshop (.psd) file.",
                           "Large documents (.psb) are not supported: flatten and save a PNG.");
