@@ -692,8 +692,9 @@ Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::st
                               "Use smaller layer textures (1024 x 1024 for 8 layers is 45 MB), or fewer layers.");
         auto img = decode_image(bytes->data(), bytes->size(), limits, path);
         if (!img) {
-            out.problems.push_back(std::format("Terrain.layers[{}].{} ({}): '{}': {}, so layer {} uses a neutral {}", i,
-                                               kind, at, path, img.error().message, i, kind));
+            out.problems.push_back(std::format("Terrain.layers[{}].{} ({}): '{}': {}{}, so layer {} uses a neutral {}",
+                                               i, kind, at, path, img.error().message,
+                                               img.error().hint.empty() ? "" : " " + img.error().hint, i, kind));
             continue;
         }
         if (firstLayer < 0) {
@@ -927,7 +928,7 @@ bool TerrainStore::reload(const World& world, Entity e) const {
         if (!load)
             FA_WARN("terrain", "entity '{}': Terrain.heightmap '{}' changed but cannot be read again, keeping {}: {}",
                     world.id_of(e), key, old ? "the loaded heights" : "the terrain as it is (it never loaded)",
-                    load.error().message);
+                    load.error().message + (load.error().hint.empty() ? "" : " " + load.error().hint));
         return false;
     }
     // The compare reads `old` with no lock: reload runs on the thread that draws and edits (the main thread), the only one that writes a

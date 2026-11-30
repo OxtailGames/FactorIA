@@ -319,7 +319,7 @@ bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullpt
     a.rt.skeleton = nullptr;
     a.rt.extraClips.clear();
     a.rt.extraClipsBuilt = false;
-    auto r = load_skeleton(path);
+    auto r = load_skeleton(path, w.import_limits());
     if (!r) return fail(r.error().to_string());
     a.rt.skeleton = *r;
     sync_extra_clips(w, e, a);

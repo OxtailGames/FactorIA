@@ -105,7 +105,7 @@ bool build_primitive_surface(const std::string& name, MeshSurface& s) {
     return true;
 }
 
-Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& path) {
+Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& path, const ImportLimits& limits) {
     auto bytes = fs::read_bytes(path);
     if (!bytes)
         return make_error(
@@ -113,6 +113,7 @@ Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& 
                         bytes.error().message),
             "Use a primitive name (cube, sphere, plane, cylinder, capsule, cone, quad) or a project-relative path to a "
             ".gltf/.glb file, e.g. \"assets/models/screen.glb\".");
+    if (auto fit = gltf_check_limits(bytes->data(), bytes->size(), path, limits); !fit) return fit.error();
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -174,7 +175,7 @@ Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& 
 
 }  // namespace
 
-Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh) {
+Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh, const ImportLimits& limits) {
     static std::map<std::string, std::shared_ptr<const MeshSurface>> cache;
     if (mesh.empty())
         return make_error("a MeshRenderer has no `mesh`",
@@ -199,14 +200,15 @@ Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& 
                 ".gltf/.glb path. " +
                     did_you_mean(mesh, names));
         }
-        out = load_gltf_surface(mesh);
+        out = load_gltf_surface(mesh, limits);
     }
     if (out) cache[key] = out.value();
     return out;
 }
 
-Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(MeshStore& store, const std::string& mesh) {
-    if (!MeshStore::is_id(mesh)) return load_mesh_surface(mesh);
+Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(MeshStore& store, const std::string& mesh,
+                                                             const ImportLimits& limits) {
+    if (!MeshStore::is_id(mesh)) return load_mesh_surface(mesh, limits);
     if (auto s = store.surface(mesh)) {
         if (!s->indices.empty()) return s;
         return make_error(

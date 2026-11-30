@@ -60,7 +60,7 @@ UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I) {
             std::string target = shown_target(world, mr);
             if (target.empty()) return;
             static std::set<std::string> warned;
-            auto surface = load_mesh_surface(world.meshes(), mr.mesh);
+            auto surface = load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
             if (!surface) {
                 if (warned.insert(mr.mesh).second)
                     FA_WARN("ui",
@@ -229,7 +229,7 @@ UiPageAimFn make_ui_page_aim(Engine::Impl& I) {
                 for (Entity m : meshes) {
                     MeshRenderer& mr = *world.get<MeshRenderer>(m);
                     if (!world.active_in_hierarchy(m)) continue;
-                    auto surface = load_mesh_surface(world.meshes(), mr.mesh);
+                    auto surface = load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
                     if (!surface) continue;
                     // forward is uv * uvScale (tiled); the first tile is the way back
                     const Vec2 uv{q.x / W / std::max(mr.uvScale.x, 1e-6f), q.y / H / std::max(mr.uvScale.y, 1e-6f)};

@@ -347,18 +347,20 @@ void* native_handle(const char* name) {
 void add_plugin_dll_directory(const stdfs::path& folder) {
     static std::mutex mutex;
     static std::set<std::wstring> added;
+    static std::set<std::wstring> warned;  // folders Windows refused: reported once, still tried again (not in `added`)
     if (folder.empty()) return;
     // Windows paths are not case-sensitive: the key is the folder in lower case.
     std::wstring key = folder.native();
     std::transform(key.begin(), key.end(), key.begin(), [](wchar_t c) { return wchar_t(::towlower(c)); });
     std::lock_guard<std::mutex> lock(mutex);
     if (added.count(key)) return;
-    // The key is remembered only once Windows took the folder: a refusal is tried (and reported) again by the next plugin
-    // load from that folder, not silently forgotten.
+    // The key is remembered as added only once Windows took the folder: a refusal is tried again by the next plugin load from
+    // that folder (it may work then), but reported only the first time, so a failing folder does not warn on every load.
     if (AddDllDirectory(folder.c_str())) {
         added.insert(std::move(key));
     } else {
         const DWORD code = GetLastError();  // before anything that allocates can change it
+        if (!warned.insert(std::move(key)).second) return;
         FA_WARN(
             "plugin",
             "could not add {} to the DLL search list (Windows error {}): a library the plugin loads later by a bare "

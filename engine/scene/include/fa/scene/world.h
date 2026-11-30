@@ -295,12 +295,14 @@ public:
     // reduce motion / reduced effects choices. clear() drops the effects and keeps the choices.
     FeelState& feel() { return feel_; }
     const FeelState& feel() const { return feel_; }
-    // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
-    // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
-    // The project's importLimits (factoria.json), set by the runtime: the readers that decode a project picture on their own
-    // (terrain heightmaps, holes and splat maps) refuse a file over them (fa/core/import_limits.h).
+    // The project's importLimits (factoria.json), set by the runtime: the readers that decode a project picture or a model on their
+    // own (terrain heightmaps, holes and splat maps, bone outlines, run-time glTF colliders, surfaces and skeletons) refuse a
+    // file over them (fa/core/import_limits.h). Written on the main thread only (the runtime, when it reads or reloads factoria.json);
+    // a background job that decodes a file takes a COPY of the limits when it is launched, never a reference to this member.
     const ImportLimits& import_limits() const { return importLimits_; }
     void set_import_limits(const ImportLimits& limits) { importLimits_ = limits; }
+    // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
+    // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
     InterpState& interp() { return interp_; }
     const InterpState& interp() const { return interp_; }
     // The pose `e` has now is a jump, not a move: the next draw shows it where it is instead of blending from where it was.

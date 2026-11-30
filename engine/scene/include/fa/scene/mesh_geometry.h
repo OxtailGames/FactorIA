@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 
@@ -23,12 +24,14 @@ struct MeshGeometry {
 // height 1), "capsule" (radius 0.5, height 2: hemispheres centred at y = +-0.5), "cone" (radius 0.5, height 1, apex up).
 // Anything else is a project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives
 // only), read through fa::fs. Results are cached by name. Errors name the mesh, list the primitives and suggest a
-// close one.
-Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh);
+// close one. A model over `limits` (the project's importLimits, fa/core/import_limits.h) is refused with the teaching message of
+// check_import_limit; a model cached under earlier limits stays cached.
+Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh,
+                                                               const ImportLimits& limits = {});
 
 // The names of the materials a .gltf/.glb model uses on its triangle meshes (the names MeshRenderer.materialColors is keyed
 // by), in file order, without duplicates; materials without a name are left out. Read through fa::fs.
-Result<std::vector<std::string>> gltf_material_names(const std::string& path);
+Result<std::vector<std::string>> gltf_material_names(const std::string& path, const ImportLimits& limits = {});
 
 // The name a mesh is cached under: primitive names lower-cased, paths as written. Use it as a key for per-mesh data.
 std::string mesh_key(const std::string& mesh);

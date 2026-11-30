@@ -188,7 +188,7 @@ bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
 // `materials` (a node's own `material` or `part` replaces them), a primitive's part comes from its extras.
 bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& mesh) {
     const std::string source = n.params["source"].get<std::string>();
-    auto read = read_gltf_mesh(source);
+    auto read = read_gltf_mesh(source, eval.options.importLimits);
     if (!read) {
         fail(eval, n, read.error().message,
              read.error().hint.empty() ? "Check the path; the file must be inside the project." : read.error().hint);

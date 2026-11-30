@@ -501,3 +501,30 @@ TEST_CASE("layers: a row of spheres per layer (golden)") {
     const Image img = g.render(w);
     CHECK(expect_golden(img, "3d_material_layers", 0.008).ok());
 }
+
+TEST_CASE(
+    "decode_gltf: a model over the project's import limits, or with a count that is not a whole number, is refused") {
+    const std::string text = triangle_gltf(Json::array({Json{{"name", "plain"}}}), Json::array(), Json::array());
+    PreparedMesh mesh;
+    std::string error;
+    CHECK(decode("assets/limits.gltf", text, mesh, error));  // the defaults
+
+    fa::ImportLimits lowered;
+    lowered.maxVertices = 2;  // the triangle has 3
+    PreparedMesh over;
+    CHECK_FALSE(fa::render::decode_gltf("assets/limits.gltf", reinterpret_cast<const std::uint8_t*>(text.data()),
+                                        text.size(), over, error, lowered));
+    CHECK(error.find("assets/limits.gltf") != std::string::npos);
+    CHECK(error.find("maxVertices") != std::string::npos);
+    CHECK(error.find("importLimits.maxVertices") != std::string::npos);  // the hint travels with the message
+    CHECK(error.find("factoria.json") != std::string::npos);
+
+    std::string fractional = text;
+    const std::size_t at = fractional.find("\"count\":3");
+    REQUIRE(at != std::string::npos);
+    fractional.replace(at, 9, "\"count\":3.5");
+    PreparedMesh broken;
+    CHECK_FALSE(decode("assets/fraction.gltf", fractional, broken, error));
+    CHECK(error.find("/accessors/0/count") != std::string::npos);
+    CHECK(error.find("whole number") != std::string::npos);
+}

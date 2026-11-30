@@ -409,6 +409,47 @@ TEST_CASE("bones2d: an outline whose picture cannot be read draws the full grid 
     for (std::uint8_t k : grid->keep) CHECK(k == 1);
 }
 
+TEST_CASE("bones2d: an outline picture over the project's import limits is refused with the teaching message") {
+    Image img;
+    img.width = img.height = 64;
+    img.rgba.assign(64 * 64 * 4, 255);
+    const std::filesystem::path path = fa::fs::make_temp_dir_until_exit("fa_bones2d_limits").value() / "big.png";
+    REQUIRE(save_png(img, path.string()).ok());
+
+    ImportLimits lowered;
+    lowered.maxImagePixels = 1000;  // the picture is 4096 pixels
+    invalidate_sprite_outlines();
+    const auto refused = sprite_outline_grid(path.string(), Rect{0, 0, 0, 0}, 8, 8, lowered);
+    CHECK_FALSE(refused->traced);
+    CHECK(refused->problem.find("maxImagePixels") != std::string::npos);
+    CHECK(refused->problem.find("factoria.json") != std::string::npos);  // the hint travels with the message
+    for (std::uint8_t k : refused->keep) CHECK(k == 1);                  // the full grid is drawn instead
+
+    // The world's limits reach a skinned sprite's outline.
+    invalidate_sprite_outlines();
+    World w;
+    w.set_import_limits(lowered);
+    Entity e = w.create("shape", "shape");
+    Sprite& s = w.add<Sprite>(e);
+    s.texture = path.string();
+    s.size = {64, 64};
+    s.pivot = {0, 0};
+    SpriteSkin& skin = w.add<SpriteSkin>(e);
+    skin.outline = true;
+    skin.outlineDetail = 8;
+    Entity bone = w.create("bone", "bone");
+    w.add<Bone2D>(bone).length = 30;
+    w.set_parent(bone, e);
+    skin.bones = Json::array({"bone"});
+    SkinMesh m;
+    std::string problem;
+    REQUIRE(build_skin_mesh(w, e, s, SkinBox{0, 0, 64, 64}, m, &problem));
+    CHECK(problem.find("maxImagePixels") != std::string::npos);
+    invalidate_sprite_outlines();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // ---------------------------------------------------------------------------------------------------------------- IK ----
 TEST_CASE("ik2d: twoBone puts the tip on a reachable target") {
     Rig r;

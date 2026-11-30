@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/components.h"
@@ -124,14 +125,16 @@ Result<Json> skin_auto_weights(const World& w, Entity e, const SkinBox& box);
 
 // The grid of an outline mesh: which cells of a columns x rows grid over `region` of the texture hold opaque pixels (alpha above
 // 5%). `traced` false when the image could not be read: every cell is kept and `problem` says why. Cached per texture file and
-// region; the first call reads the image.
+// region; the first call reads the image, refusing one over `limits` (the project's importLimits, fa/core/import_limits.h) with
+// the teaching message in `problem`.
 struct OutlineGrid {
     int columns = 0, rows = 0;
     std::vector<std::uint8_t> keep;  // rows * columns, row 0 = top; 1 = keep
     bool traced = false;
     std::string problem;
 };
-std::shared_ptr<const OutlineGrid> sprite_outline_grid(const std::string& texture, Rect region, int columns, int rows);
+std::shared_ptr<const OutlineGrid> sprite_outline_grid(const std::string& texture, Rect region, int columns, int rows,
+                                                       const ImportLimits& limits = {});
 // Forgets the traced outlines of a texture file ("" = all): the renderer calls it when a texture is reloaded.
 void invalidate_sprite_outlines(std::string_view texture = {});
 // The columns and rows of an outline grid of `detail` cells along the longer side of `box`.

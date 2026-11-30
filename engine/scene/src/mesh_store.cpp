@@ -394,13 +394,14 @@ std::shared_ptr<const MeshSurface> MeshStore::surface(const std::string& id) {
     return e.surface;
 }
 
-std::shared_ptr<const MeshGeometry> mesh_geometry_for(MeshStore& store, const std::string& mesh, std::string* error) {
+std::shared_ptr<const MeshGeometry> mesh_geometry_for(MeshStore& store, const std::string& mesh, std::string* error,
+                                                      const ImportLimits& limits) {
     if (MeshStore::is_id(mesh)) {
         auto g = store.geometry(mesh);
         if (!g && error) *error = store.get(mesh).error().to_string();
         return g;
     }
-    auto r = load_mesh_geometry(mesh);
+    auto r = load_mesh_geometry(mesh, limits);
     if (!r) {
         if (error) *error = r.error().to_string();
         return nullptr;
