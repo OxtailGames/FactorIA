@@ -1830,8 +1830,11 @@ TEST_CASE("trust: a project with nothing to gate is not in the record until a pe
     CHECK(no.out.find("nothing to review") != std::string::npos);
     CHECK_FALSE(fa::project_in_trust_record(flat));
     CHECK_FALSE(std::filesystem::exists(p.record));
-    auto folder = run({"trust", d, "--folder"}, "y\n");  // a folder record needs an id
+    auto folder = run({"trust", d, "--folder"}, "y\n");  // a folder record needs an id: refused before the question
     CHECK(folder.code != 0);
+    CHECK(folder.out.find("[y/N]") == std::string::npos);
+    CHECK(folder.err.find("needs an \"id\"") != std::string::npos);
+    CHECK(folder.err.find("\"id\":") != std::string::npos);  // and says how to add one
     CHECK_FALSE(fa::project_in_trust_record(flat));
     auto yes = run({"trust", d}, "y\n");
     CHECK(yes.code == 0);

@@ -14,6 +14,7 @@
 #include "fa/core/fs.h"
 #include "fa/tooling/scaffold.h"
 #include "sokol_app.h"
+#include "trust_prompt_state.h"
 
 namespace fa::editor {
 
@@ -24,7 +25,7 @@ using at_support::write_file;
 namespace {
 
 struct T4World {
-    std::string root, project, toolsOnly, nothing, fixtureDir;
+    std::string root, project, toolsOnly, nothing, fixtureDir, flat, withId, created;
     int reopens = 0;
 };
 
@@ -66,6 +67,7 @@ void Editor::at_section_T4(AtScript& at) {
     });
 
     step(2, [this, w] {
+        trustRecordAsk_ = true;  // the question about a project that is not in the record is part of this section
         std::error_code ec;
         w->root = atOutDir_ + "/t4";
         w->fixtureDir = projectDir_;
@@ -107,6 +109,9 @@ void Editor::at_section_T4(AtScript& at) {
                      win->Pos.x + win->Size.x <= float(sapp_width()) &&
                      win->Pos.y + win->Size.y <= float(sapp_height()),
                  "...and the window fits the editor window");
+        // One window and one id (###projecttrust): the record question is not a second dialog on top of this one, and its
+        // buttons (trust:record) are not on screen.
+        at_check(!at_visible("trust:record"), "...and it is the only dialog: no second one asks about the AI's files");
     });
     snap("editor_trust_dialog.png");
 
@@ -233,6 +238,127 @@ void Editor::at_section_T4(AtScript& at) {
             const CommandResult spawned = engine_->commands().call("project.spawn", Json::object());
             at_check(spawned.ok, "...and its wide tool runs (project.spawn answers ok): " + spawned.error.dump());
         }
+    });
+
+    // A project that is not in the trust record and has nothing gated (a downloaded one, or one made before the record existed) is
+    // asked once: Not now is remembered per project, File > Project Trust... opens the question again, Trust this project records
+    // the folder (an id in factoria.json) or this version (none). A project the editor's New project made is in the record already.
+    auto wait_project = [this, &step, w](std::string T4World::* dir, const char* what) {
+        step(1, [this, w, dir, what] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this, w, dir] {
+                std::error_code ec;
+                return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0 &&
+                       stdfs::equivalent(projectDir_, (*w).*dir, ec) && !trust_check_pending();
+            };
+            atWaitWhat_ = what;
+        });
+    };
+    step(2, [this, w] {
+        w->flat = w->root + "/flat";
+        ScaffoldOptions so;
+        so.name = "Flat Project";
+        auto made = create_project(w->flat, "2d-empty", so);
+        at_check(made.ok(), "the project without an id was made");
+        if (!made.ok()) return;
+        auto json = parse_json(read_file(w->flat + "/factoria.json"));
+        if (json.ok()) {
+            Json doc = *json;
+            doc.erase("id");
+            write_file(w->flat + "/factoria.json", doc.dump(2));
+        }
+        at_check(project_trust_id(fs::path_from_utf8(w->flat)).empty(), "...and has no id");
+        open_project(w->flat);
+    });
+    wait_project(&T4World::flat, "the project without an id to open and its trust check to end");
+    step(3, [this, w] {
+        at_check(trustShown_ && trustAsked_ && trust_.trusted && !trust_.inRecord && !trust_.needsDecision,
+                 "a project with nothing gated that is not in the trust record opens with the question");
+        at_check(at_visible("trust:window") && at_visible("trust:record") && at_visible("trust:later") &&
+                     !at_visible("trust:version") && !at_visible("trust:folder"),
+                 "...with Trust this project and Not now (one dialog, no version or folder choice)");
+        ImGuiWindow* win = ImGui::FindWindowByName("Do you trust this project?###projecttrust");
+        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
+                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
+                     win->Pos.y + win->Size.y <= float(sapp_height()),
+                 "...which fits the editor window");
+        at_check(!project_in_trust_record(fs::path_from_utf8(w->flat)), "...the AI still fences its files");
+    });
+    snap("editor_trust_record_dialog.png");
+    click("trust:later");
+    step(3, [this, w] {
+        at_check(!trustShown_ && engine_ != nullptr, "Not now closes the question and leaves the project open");
+        at_check(trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey),
+                 "...remembered for this project, in the editor's own folder");
+        at_check(!project_in_trust_record(fs::path_from_utf8(w->flat)), "...and the record is untouched");
+    });
+    step(2, [this, w] { open_project(w->flat); });
+    wait_project(&T4World::flat, "the project without an id to open again");
+    step(3, [this] {
+        at_check(!trustShown_ && !trustAsked_ && !trust_.inRecord, "opening it again does not ask again");
+        trust_check_start(TrustCheck::Menu);  // File > Project Trust...
+    });
+    wait_check();
+    step(3, [this] {
+        at_check(trustShown_ && !trustAsked_ && at_visible("trust:record") && at_visible("trust:later"),
+                 "File > Project Trust... of a project that is not in the record can record it");
+        at_check(!trustHasId_, "...and says this version, as factoria.json has no id");
+    });
+    snap("editor_trust_record_menu.png");
+    click("trust:record");
+    wait_check();
+    step(3, [this, w] {
+        const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->flat));
+        at_check(st.recorded && st.mode == TrustMode::Version && st.inRecord,
+                 "Trust this project records this version");
+        at_check(project_in_trust_record(fs::path_from_utf8(w->flat)), "...and the AI reads its files as instructions");
+        at_check(!trustShown_, "...and the window closes");
+        at_check(!trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey),
+                 "...and the Not now answer is cleared");
+    });
+
+    // With an id the same button trusts the folder.
+    step(2, [this, w] {
+        w->withId = w->root + "/with_id";
+        ScaffoldOptions so;
+        so.name = "Id Project";
+        so.id = "com.example.trustid";
+        auto made = create_project(w->withId, "2d-empty", so);
+        at_check(made.ok(), "the project with an id was made");
+        if (!made.ok()) return;
+        open_project(w->withId);
+    });
+    wait_project(&T4World::withId, "the project with an id to open and its trust check to end");
+    step(3, [this] {
+        at_check(trustShown_ && trustAsked_ && trustHasId_ && at_visible("trust:record"),
+                 "a project with an id that is not in the record asks too");
+    });
+    click("trust:record");
+    wait_check();
+    step(3, [this, w] {
+        const ProjectTrustStatus st = project_trust_status(fs::path_from_utf8(w->withId));
+        at_check(st.recorded && st.mode == TrustMode::Folder && st.inRecord, "Trust this project records the folder");
+        at_check(!trustShown_, "...and the window closes");
+    });
+    step(2, [this, w] { open_project(w->withId); });
+    wait_project(&T4World::withId, "the project with an id to open again");
+    step(3, [this] { at_check(!trustShown_ && trust_.inRecord, "a project in the record opens without a question"); });
+
+    // What the editor's New project made (dialogs.cpp calls trust_created_project) is in the record: no question.
+    step(2, [this, w] {
+        w->created = w->root + "/created";
+        ScaffoldOptions so;
+        so.name = "Created Project";
+        auto made = create_project(w->created, "2d-empty", so);
+        at_check(made.ok(), "the New project's project was made");
+        if (!made.ok()) return;
+        trust_created_project(fs::path_from_utf8(w->created));
+        open_project(w->created);
+    });
+    wait_project(&T4World::created, "the New project's project to open and its trust check to end");
+    step(3, [this] {
+        at_check(!trustShown_ && trust_.inRecord, "a project the editor made opens without a question");
+        trustRecordAsk_ = false;  // the rest of the autotest opens projects of its own
     });
 
     // A project with nothing to gate is accepted by the check; a wide tool that appears afterwards (the AI of the editor, a

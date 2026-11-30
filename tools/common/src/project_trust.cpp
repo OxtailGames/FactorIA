@@ -1203,6 +1203,8 @@ Json ProjectTrustStatus::to_json() const {
 }
 
 std::string project_trust_key(const stdfs::path& projectDir) { return to_key(projectDir); }
+
+std::string project_trust_id(const stdfs::path& projectDir) { return project_id(projectDir); }
 std::string project_canonical_folder(const stdfs::path& projectDir) { return canonical_folder(projectDir); }
 
 std::string project_trust_file() { return record_place(nullptr, nullptr).file; }

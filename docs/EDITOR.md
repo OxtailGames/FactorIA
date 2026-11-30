@@ -102,8 +102,9 @@ reading hidden instructions, must not do that unasked. So when a project that ha
 once, in a window titled **This project wants to run code on your computer**: it lists the plugins (and says each is a
 native library), and the tools and tests that ask for wider capabilities than `{read, state}` (the list comes from a scan
 of the source that runs nothing, so a capability it cannot read statically is shown as `unknown`; the decision itself
-is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more asks
-nothing, and plain tests never ask. The editor reads and hashes the project's code on a thread of its own while the
+is made only by the files' SHA-256 hashes). A project with no plugins, no tools and no tests that ask for more has no
+code to decide on, and plain tests never ask for it; it can still ask once whether it is in your trust record (the last
+bullet of this list). The editor reads and hashes the project's code on a thread of its own while the
 project opens (the window says "Checking the project's code..." meanwhile) and shows the question when it is done.
 
 - **Trust this version** records the hashes of exactly what is listed, and of the modules those tools and tests import
@@ -117,6 +118,17 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   keeps its `id`. It is for a project you wrote; a project whose `factoria.json` has no `id` needs one first.
 - **Not now** opens the project with its native plugins not loaded (each is a start-up problem naming its file) and its tools and tests that ask for more than
   `{read, state}` skipped, and records nothing; it asks again the next time.
+- **A project that is not in your trust record** (one you downloaded, or made before 0.40.0: nothing migrates, so none of
+  those is in it), with nothing to review, opens a smaller window, **Do you trust this project?**: it says that until the
+  project is trusted the AI treats its `AGENTS.md`, `CLAUDE.md` and skills as data, and offers **Trust this project** and
+  **Not now**. Trust this project records the folder when `factoria.json` has an `id`, and this version when it has none (add
+  an `id` and you can trust the folder instead). A project that also has code to review gets the one window above, never two
+  in a row; its Trust this version / folder buttons put the project in the record too. **Not now** is remembered for that
+  project in the editor's own folder (`editor-trust-asked/` next to `editor_recent.json`, one small file per project): the
+  question does not come back at every open, and the notice in the AI chat that names `factoria trust` stays. File >
+  Project Trust... opens the question again, and Trust this project there records it. Nothing trusts a project by itself:
+  not the recent-projects list, not opening it, only a click here, `factoria trust` or a project the editor or the CLI made
+  for you.
 - After a grant the editor opens the project again (in Edit mode, with no AI run and no unsaved work; otherwise it says so
   and waits for you) so that the answer counts from the start: the engine starts a project's plugins before the window can ask. The editor checks trust in the background: it starts the
   engine of a project without its plugins and without its wide tools and tests, and when the check says the project is trusted
@@ -128,12 +140,13 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of a project that is not in the record, data and not
   instructions, and lists those skills fenced; the next run after you record the project is in the normal form. A project with
   nothing to gate (no plugins, tools or wide tests) still runs without asking, but a downloaded one is not in the record, so it is
-  fenced for the AI until you record it (`factoria trust` asks once). A Claude Code chat is not resumed while the project is out of
+  fenced for the AI until you record it (the editor asks once when it opens, File > Project Trust... again; `factoria trust` records it from a terminal). A Claude Code chat is not resumed while the project is out of
   the record, so it gets the fenced prompt; one resumed earlier in a recorded project keeps the prompt it began with. Claude Code
   and Codex still read `CLAUDE.md` and `AGENTS.md` from the disk by themselves. See
   [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-that-is-not-in-your-trust-record-agentsmd-claudemd-and-skills).
 - **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
-  **Stop trusting this project**, which forgets it.
+  **Stop trusting this project**, which forgets it (and does not ask about it again at the next open). For a project that is
+  not in the record it offers Trust this project.
 
 Only a person at the editor, `factoria trust` in a terminal and the project creators of this computer grant trust: **New
 project**, `factoria new`, a project copied from the Examples tab and the `project.create` command called by you (not by an

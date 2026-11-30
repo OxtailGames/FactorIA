@@ -594,6 +594,37 @@ TEST_CASE("run: the trust answer of a run is asked again after a command that wr
     CHECK(asked == 2);  // once at the start, once after the write: not on every prompt
 }
 
+TEST_CASE("run: the first message of a chat in a project not in the trust record says so once") {
+    TempDir project;
+    const auto notices = [&](bool trusted, bool firstMessage) {
+        CommandRegistry registry = make_registry();
+        auto provider = std::make_shared<FakeProvider>();
+        provider->script = {text_response("Done.")};
+        SessionOptions so;
+        so.projectDir = project.str();
+        so.projectInTrustRecord = [trusted] { return trusted; };
+        if (!firstMessage) {  // a later message: the chat already has a conversation
+            Message earlier;
+            earlier.text = "hi";
+            so.conversation.history.push_back(earlier);
+        }
+        AgentSession session(registry, default_config(), so);
+        session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+            return std::static_pointer_cast<ChatProvider>(provider);
+        });
+        std::vector<AgentEvent> events;
+        session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
+        REQUIRE(session.run("hello").ok);
+        return std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
+            return e.type == AgentEvent::Type::Info && e.text.find("not in your trust record") != std::string::npos &&
+                   e.text.find("factoria trust") != std::string::npos;
+        });
+    };
+    CHECK(notices(false, true) == 1);   // the first message of the chat
+    CHECK(notices(false, false) == 0);  // the next ones: not every message
+    CHECK(notices(true, true) == 0);    // a project in the record: nothing to say
+}
+
 TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     TempDir project;
     CommandRegistry registry = make_registry();

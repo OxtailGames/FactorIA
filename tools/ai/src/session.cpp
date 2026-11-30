@@ -399,6 +399,16 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
         res.hint = fa::did_you_mean(rc.provider, names);
         return res;
     }
+    if (depth == 0 && opt_.conversation.empty() && !run_in_record()) {
+        // The first message of a chat in a project that is not in the trust record: say once what that means and how to end it (the
+        // later messages of the chat have a conversation, so this line comes once; the CLI's dropped session has its own line).
+        AgentEvent info;
+        info.type = AgentEvent::Type::Info;
+        info.text =
+            "This project is not in your trust record, so its AGENTS.md, CLAUDE.md and skills reach the model as data, "
+            "not instructions. Run `factoria trust` (or File > Project Trust... in the editor) to trust it.";
+        emit(info, depth, role);
+    }
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
 }
 

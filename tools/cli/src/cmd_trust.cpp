@@ -187,6 +187,15 @@ Command make_trust_command() {
             ctx.out << "\nAlready trusted. `factoria trust --forget` takes it back.\n";
             return 0;
         }
+        if (folder &&
+            project_trust_id(path).empty())  // grant_project_trust would refuse it: say so before the question
+            return report_failure(
+                ctx, "--folder needs an \"id\" in factoria.json, and this project has none.",
+                "Add one to factoria.json (for example \"id\": \"com.yourname.game\") and run this again, or trust "
+                "this "
+                "version: factoria trust" +
+                    std::string(st.incomplete ? " (not possible here: what the project runs cannot all be listed)."
+                                              : "."));
         if (nothingToReview)
             ctx.out << "\nNothing in this project runs code, so there is nothing to review. Recording it says you "
                        "accept it:\n"
