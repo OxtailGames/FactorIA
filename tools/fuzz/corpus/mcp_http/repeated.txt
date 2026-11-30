@@ -1,0 +1,5 @@
+ POST /mcp/x HTTP/1.1
+Content-Length: 1
+Content-Length: 2
+Host: a
+Host: b

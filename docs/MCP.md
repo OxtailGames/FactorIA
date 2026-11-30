@@ -238,6 +238,34 @@ there, whatever its value, is the user's and is left alone.
 `changedAfterClientStarted`, `timeoutAddedByFactoria`, `advice`). Run it first when tools seem to behave as in an older
 version. Inside the editor the same command has an `editor` part (`noticeShown`, `restartAllowed`, `restartBlockedBy`).
 
+## The editor's HTTP endpoint
+
+The editor serves MCP over Streamable HTTP to the AI CLIs it starts (Claude Code, Codex...), so their tool calls run on the
+editor's own live world: `http://127.0.0.1:<port>/mcp/<token>`, a free port and a random 128-bit token for each run (the editor
+writes the URL into the MCP config it hands the CLI; [EDITOR_ASSISTANT.md](editor/EDITOR_ASSISTANT.md)). Every POST carries
+one JSON-RPC message or batch; GET and DELETE get `405` (no server stream, no session). What keeps other programs and web pages
+out, since a page in any browser on this computer can send requests to `127.0.0.1` too:
+
+- **Loopback only.** The listener is bound to `127.0.0.1`, never to the network.
+- **The token is the path.** Any other path is `404`; the path is compared in constant time.
+- **No web page.** A request with an `Origin` header is refused with `403` and a JSON-RPC error that says why: browsers add
+  `Origin` to cross-site requests and to every `fetch` with a body, and MCP clients are programs that send none (Claude Code,
+  Codex, `curl` and scripts do not). A request whose `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` (this
+  endpoint's own port, case-insensitive) is refused with `403` too: a page that rebound its own name to `127.0.0.1`
+  (DNS rebinding) sends its own name as `Host`. A request with no `Host` (HTTP/1.0 from a script; a browser never omits it) is
+  let through. The check comes before the token, so a page learns nothing about it from the status. A client behind a proxy
+  that rewrites `Host`, or one that adds an `Origin` of its own, has to stop doing it: connect to the URL the editor gave, as it
+  is.
+- **A bad request.** A request line or header that is not HTTP, a repeated `Content-Length` or `Host` with another value, or a
+  `Content-Length` that is not a number gets `400` with a JSON-RPC error that says what is wrong (nothing is read past it).
+- **Bounded.** Heads over 64 KB get `431`, bodies over 8 MiB `413`, and the number of connections served at once is limited
+  (`fa/mcp/http_server.h`).
+
+The traffic is plain http on the loopback interface: another user of the same computer can capture it only with
+administrator privileges. Do not forward the port to another machine (an SSH tunnel or a
+container's port mapping): the token is then the only protection left, and a remote client has no `Host` of `127.0.0.1`.
+The parsers of both local HTTP listeners (this one and `project.serve_web`) are fuzz targets, `mcp_http` and `serve_web_http`.
+
 ## Embedding (C++)
 
 ```cpp

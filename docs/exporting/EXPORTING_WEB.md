@@ -181,14 +181,32 @@ factoria call project.serve_web '{"lan":true}'     # from an MCP session or the 
 It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
 
 - **Where.** `127.0.0.1` (this computer only) unless `lan` is true, then every network interface; always a random port, and a
-  random 128-bit token in the path: `http://<address>:<port>/<token>/`. Any request without the token, and any request for a
-  file that is not in the build, gets the same `404`. With `lan`, `urls` has one address per private IPv4 address of this
+  random 128-bit token in the path: `http://<address>:<port>/<token>/`. Any request without the token (or its cookie, below),
+  and any request for a file that is not in the build, gets the same `404`. With `lan`, `urls` has one address per private IPv4 address of this
   computer (the first is `lanUrl`) and the warnings say so when there is none.
+- **The token becomes a cookie.** Opening the address (`GET /<token>/`, what a browser or a QR code does) answers `302` to `/` with
+  a session cookie that carries the token (`fa_serve_<port>=<token>; Path=/; HttpOnly; SameSite=Strict`, no `Expires`: it ends
+  with the browser), so the token is not in the address bar, the history or a bookmark, and everything the page loads after that
+  (its files, the wasm, `__fa/version`, `__fa/log`) uses the cookie. A request with the token in its path is still served as
+  before, so `curl` and scripts keep working with `http://<address>:<port>/<token>/index.html`; only the bare address redirects.
+  A client that does not keep cookies (`curl` without `-c`) follows the redirect to a `404`: use `curl -L -c jar -b jar`, or a file
+  below the token. The cookie name carries the port because browsers share cookies between ports of one host; a program on another
+  local port of the same host is sent the cookie too, so close the page of a server you do not use. A tab that lost its cookie
+  (browser restarted) needs the address again.
+- **Which names it answers to.** Without `lan` a request whose `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`
+  is refused with `403` before the token is looked at (a web page that rebound its own name to `127.0.0.1` sends its own name);
+  a request with no `Host` at all, which a browser never sends, is let through. With `lan` the devices use this computer's
+  address, so `Host` is not checked.
+- **Plain http on the network.** With `lan: true` the server is on every interface and speaks plain http: anyone on the same
+  network (a shared Wi-Fi, a hotel or a school network, a cafe) can read the whole build (the game's files and scripts), the
+  token in the address and the cookie, and then open the page too. A home network or your own hotspot is fine; on a network you
+  do not trust leave `lan` false (the default) and test with the browser on this computer, and stop the server (`{"stop":true}`)
+  when you are done.
 - **What it serves.** The export goes to `<project>/build/serve-web/` (two folders that take turns, so the page that is being
   downloaded is never replaced under it); the folder of a normal export is not touched. A needed web player that is not
   installed fails with the command that gets it (`factoria setup players --platforms web`).
 - **Live reload.** While it runs, a change to a script, scene, asset or `factoria.json` exports again once the files stopped
-  changing, and every open page reloads (it asks `<token>/__fa/version` once a second). If the new export fails, the last good
+  changing, and every open page reloads (it asks `__fa/version` once a second). If the new export fails, the last good
   build keeps being served and `state` is `failed` with the error and the fix; the page shows a banner with it.
 - **Safe by construction.** `.wasm` is sent as `application/wasm`, the other types by extension. The path is cut at the
   token, decoded once, and refused (404) when what is left has a `.` or `..` segment or a file name starting with a dot, a
@@ -204,7 +222,7 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   start that failed is reported as the error of that call. The CLI, `factoria mcp` and `factoria session` wait for the first
   export.
 - **The phone's console.** The served page posts what the game logs (`console.log/warn/error`, uncaught errors) to
-  `<token>/__fa/log`; the lines are written to the engine log with category `phone`, so they show in the editor's Console and
+  `__fa/log`; the lines are written to the engine log with category `phone`, so they show in the editor's Console and
   in `game.logs`. At most 600 lines per minute, 1000 bytes each, a line break in a message becomes a space; when a minute ends
   with lines dropped, one warning says how many.
 - **Plain http.** The page is not served over https, so a phone's browser may call it "not secure", and features that need a
