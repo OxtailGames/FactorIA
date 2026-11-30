@@ -47,6 +47,158 @@ std::uint64_t count_pictures(std::uint8_t* data, std::size_t size) {
     plm_demux_destroy(demux);
     return count;
 }
+
+// ---- seeking --------------------------------------------------------------------------------------------------------
+// pl_mpeg's plm_seek -> plm_seek_frame -> plm_demux_seek is not safe on a hostile file (CVE-2026-130833, no fixed upstream
+// version): while it looks for an intra picture it loops `for (size_t i = 0; i < packet->length - 6; ...)`, so a packet
+// whose payload is shorter than 6 bytes (a stream can hold one anywhere, even inside the payload of another packet, since
+// the scan looks for the start code bytes at any offset) wraps the bound to ~2^64 and reads `packet->data[i]` past the end
+// of the file. external/ is not edited, so these three functions are copies of pl_mpeg's (same results on every file it
+// handles) with the bound fixed and the casts of a double to an integer made total (an unusable duration or byte rate gave
+// undefined behaviour there). Everything else the engine calls of pl_mpeg stays pl_mpeg's. When pl_mpeg is updated,
+// compare them with the new plm_demux_seek, plm_seek_frame and plm_seek (external/VERSIONS.md says so).
+
+// A double as a 64-bit byte count or offset: NaN is 0 and the rest is clamped (a file never has 10^15 bytes).
+std::int64_t to_bytes(double v) {
+    if (std::isnan(v)) return 0;
+    return std::int64_t(std::clamp(v, -1.0e15, 1.0e15));
+}
+
+plm_packet_t* demux_seek(plm_demux_t* self, double seekTime, int type, int forceIntra) {
+    if (!plm_demux_has_headers(self)) return nullptr;
+
+    // Jump to a byte position that should have packets with time stamps within scanSpan seconds before seekTime (the file's
+    // average byte rate, refined after each try), scan them for the last one that starts an intra picture and return it.
+    // At most 32 tries, as in pl_mpeg: a file that needs more is broken.
+    const double duration = plm_demux_get_duration(self, type);
+    const double startTime = plm_demux_get_start_time(self, type);
+    if (startTime == PLM_PACKET_INVALID_TS) return nullptr;
+    const std::int64_t fileSize = std::int64_t(plm_buffer_get_size(self->buffer));
+    const bool known = duration > 0 && std::isfinite(duration);
+    std::int64_t byteRate = known ? to_bytes(double(fileSize) / duration) : 0;
+    if (!known) plm_demux_buffer_seek(self, 0);  // no usable length: scan from the start
+
+    double curTime = self->last_decoded_pts;
+    double scanSpan = 1;
+    seekTime = std::clamp(std::isnan(seekTime) ? 0.0 : seekTime, 0.0, known ? duration : 0.0) + startTime;
+
+    for (int retry = 0; retry < 32; ++retry) {
+        bool foundPacketWithPts = false;
+        bool foundPacketInRange = false;
+        std::int64_t lastValidPacketStart = -1;
+        double firstPacketTime = PLM_PACKET_INVALID_TS;
+        const std::int64_t curPos = std::int64_t(plm_buffer_tell(self->buffer));
+
+        // Estimate the byte offset and jump to it (inside the file, 256 bytes before its end at the latest).
+        const std::int64_t offset = to_bytes((seekTime - curTime - scanSpan) * double(byteRate));
+        std::int64_t seekPos = std::min(curPos + offset, fileSize - 256);
+        seekPos = std::max<std::int64_t>(seekPos, 0);
+        plm_demux_buffer_seek(self, std::size_t(seekPos));
+
+        while (plm_buffer_find_start_code(self->buffer, type) != -1) {
+            const std::int64_t packetStart = std::int64_t(plm_buffer_tell(self->buffer));
+            plm_packet_t* packet = plm_demux_decode_packet(self, type);
+            if (!packet || packet->pts == PLM_PACKET_INVALID_TS) continue;
+
+            // A packet outside [seekTime - scanSpan, seekTime] ends the scan and refines the estimate for the next try.
+            if (packet->pts > seekTime || packet->pts < seekTime - scanSpan) {
+                foundPacketWithPts = true;
+                byteRate = to_bytes(double(seekPos - curPos) / (packet->pts - curTime));
+                curTime = packet->pts;
+                break;
+            }
+            if (!foundPacketInRange) {
+                foundPacketInRange = true;
+                firstPacketTime = packet->pts;
+            }
+
+            // The packet that holds an intra picture (picture_coding_type 1 in the 3 bits after the temporal reference):
+            // the loop stops 6 bytes before the end, and a packet shorter than that holds none (pl_mpeg wrapped here).
+            if (forceIntra) {
+                for (std::size_t i = 0; i + 6 < packet->length; ++i) {
+                    if (packet->data[i] == 0x00 && packet->data[i + 1] == 0x00 && packet->data[i + 2] == 0x01 &&
+                        packet->data[i + 3] == 0x00) {
+                        if ((packet->data[i + 5] & 0x38) == 8) lastValidPacketStart = packetStart;
+                        break;
+                    }
+                }
+            } else {
+                lastValidPacketStart = packetStart;
+            }
+        }
+
+        // An intra picture in range: go back to its packet and decode it again.
+        if (lastValidPacketStart != -1) {
+            plm_demux_buffer_seek(self, std::size_t(lastValidPacketStart));
+            return plm_demux_decode_packet(self, type);
+        }
+        // The range was right but held no intra picture: widen it (files with few intra pictures).
+        if (foundPacketInRange) {
+            scanSpan *= 2;
+            seekTime = firstPacketTime;
+        } else if (!foundPacketWithPts) {
+            // No packet with a time stamp: the end of the file; estimate the byte rate for it.
+            byteRate = to_bytes(double(seekPos - curPos) / (duration - curTime));
+            curTime = duration;
+        }
+    }
+    return nullptr;
+}
+
+plm_frame_t* seek_frame(plm_t* self, double time, int seekExact) {
+    if (!plm_init_decoders(self) || !self->video_packet_type) return nullptr;
+    const int type = self->video_packet_type;
+
+    const double startTime = plm_demux_get_start_time(self->demux, type);
+    const double duration = plm_demux_get_duration(self->demux, type);
+    time = std::isnan(time) ? 0.0 : std::clamp(time, 0.0, duration > 0 ? duration : 0.0);
+
+    plm_packet_t* packet = demux_seek(self->demux, time, type, TRUE);
+    if (!packet) return nullptr;
+
+    // No audio is written while the video is decoded.
+    const int previousAudioPacketType = self->audio_packet_type;
+    self->audio_packet_type = 0;
+
+    // Clear the video buffer and decode the packet found.
+    plm_video_rewind(self->video_decoder);
+    plm_video_set_time(self->video_decoder, packet->pts - startTime);
+    plm_buffer_write(self->video_buffer, packet->data, packet->length);
+    plm_frame_t* frame = plm_video_decode(self->video_decoder);
+
+    // To land on an exact picture, decode on from the intra picture just jumped to.
+    if (seekExact) {
+        while (frame && frame->time < time) frame = plm_video_decode(self->video_decoder);
+    }
+
+    self->audio_packet_type = previousAudioPacketType;
+    if (frame) self->time = frame->time;
+    self->has_ended = FALSE;
+    return frame;
+}
+
+bool seek_to(plm_t* self, double time, int seekExact) {
+    plm_frame_t* frame = seek_frame(self, time, seekExact);
+    if (!frame) return false;
+    if (self->video_decode_callback) self->video_decode_callback(self, frame, self->video_decode_callback_user_data);
+    if (!self->audio_packet_type) return true;  // no audio: done
+
+    // Sync the audio: demux on until the first audio packet with a time stamp after the current time, then decode enough of
+    // it for the audio lead time.
+    const double startTime = plm_demux_get_start_time(self->demux, self->video_packet_type);
+    plm_audio_rewind(self->audio_decoder);
+    while (plm_packet_t* packet = plm_demux_decode(self->demux)) {
+        if (packet->type == self->video_packet_type) {
+            plm_buffer_write(self->video_buffer, packet->data, packet->length);
+        } else if (packet->type == self->audio_packet_type && packet->pts - startTime > self->time) {
+            plm_audio_set_time(self->audio_decoder, packet->pts - startTime);
+            plm_buffer_write(self->audio_buffer, packet->data, packet->length);
+            plm_decode(self, 0);
+            break;
+        }
+    }
+    return true;
+}
 }  // namespace
 
 struct VideoDecoder::Impl {
@@ -140,7 +292,7 @@ bool VideoDecoder::seek(double t) {
     epochStart_ = t;
     played_ = 0;
     ++audioEpoch_;
-    if (!plm_seek(im.plm, target, TRUE)) return false;
+    if (!seek_to(im.plm, target, TRUE)) return false;
     time_ = t;
     ended_ = t >= dur;
     return true;

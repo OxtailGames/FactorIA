@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <vector>
 
 #include "fa/core/video.h"
 #include "fa_test_paths.h"
@@ -44,6 +45,48 @@ Rgb centre(const VideoDecoder& v) {
 bool is_red(Rgb c) { return c.r > 200 && c.g < 60 && c.b < 60; }
 bool is_green(Rgb c) { return c.g > 100 && c.r < 60 && c.b < 60; }
 bool is_blue(Rgb c) { return c.b > 200 && c.r < 60 && c.g < 60; }
+
+// The last PTS (90 kHz ticks) a video packet (stream 0xE0) of `f` carries, 0 when there is none.
+std::uint64_t last_video_pts(const std::vector<std::uint8_t>& f) {
+    std::uint64_t ticks = 0;
+    for (std::size_t i = 0; i + 16 < f.size(); ++i) {
+        if (f[i] != 0 || f[i + 1] != 0 || f[i + 2] != 1 || f[i + 3] != 0xE0) continue;
+        std::size_t j = i + 6;
+        while (j < f.size() && f[j] == 0xFF) ++j;          // stuffing
+        if (j + 7 < f.size() && (f[j] >> 6) == 1) j += 2;  // P-STD
+        if (j + 5 < f.size() && ((f[j] >> 4) == 2 || (f[j] >> 4) == 3))
+            ticks = (std::uint64_t((f[j] >> 1) & 7) << 30) | (std::uint64_t(((f[j + 1] << 8) | f[j + 2]) >> 1) << 15) |
+                    std::uint64_t(((f[j + 3] << 8) | f[j + 4]) >> 1);
+    }
+    return ticks;
+}
+
+// A PES packet of stream 0xE0 with a PTS and `payload` zero bytes (the length field covers the 5 bytes of the PTS and them).
+void append_packet(std::vector<std::uint8_t>& f, std::uint64_t ticks, std::size_t payload) {
+    const std::size_t length = 5 + payload;
+    const std::uint8_t pts[] = {std::uint8_t(0x21 | ((ticks >> 30) & 7) << 1), std::uint8_t((ticks >> 22) & 0xff),
+                                std::uint8_t(((ticks >> 15) & 0x7f) << 1 | 1), std::uint8_t((ticks >> 7) & 0xff),
+                                std::uint8_t((ticks & 0x7f) << 1 | 1)};
+    const std::uint8_t head[] = {0x00, 0x00, 0x01, 0xE0, std::uint8_t(length >> 8), std::uint8_t(length & 0xff)};
+    f.insert(f.end(), std::begin(head), std::end(head));
+    f.insert(f.end(), std::begin(pts), std::end(pts));
+    f.insert(f.end(), payload, std::uint8_t(0));
+}
+
+// The fixture followed by two video packets: the first has an empty payload (its length field only covers the 5 bytes of its
+// PTS), the PTS of the last real packet; the second is later by half a second, has 10 zero bytes and is followed by 24 more
+// (so the first is found by the scan, which needs 16 bytes after a start code, and the seek can reach its time). CVE-2026-130833:
+// pl_mpeg's seek looked for an intra picture in `length - 6` bytes, which wraps for a payload shorter than 6, and read from
+// the first packet to the end of the file and past it (the tail has no 00 00 01 00 to stop it).
+std::shared_ptr<const std::vector<std::uint8_t>> hostile_bytes() {
+    std::vector<std::uint8_t> f = *fixture_bytes();
+    const std::uint64_t last = last_video_pts(f);
+    REQUIRE(last > 0);
+    append_packet(f, last, 0);
+    append_packet(f, last + 45000, 10);
+    f.insert(f.end(), 24, std::uint8_t(0));
+    return std::make_shared<const std::vector<std::uint8_t>>(std::move(f));
+}
 
 }  // namespace
 
@@ -188,5 +231,46 @@ TEST_CASE("video: not-a-video bytes are refused with a teaching error") {
     if (c.ok()) {
         c.value()->advance(2.0);
         c.value()->picture();
+    }
+}
+
+TEST_CASE("video: a packet with a payload shorter than 6 bytes does not make a seek read outside the file") {
+    auto clean = open_fixture();
+    auto r = VideoDecoder::open(hostile_bytes(), "hostile.mpg");
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    auto& hostile = *r.value();
+    CHECK(hostile.info().duration == doctest::Approx(clean->info().duration));
+    const std::size_t bytes = std::size_t(clean->info().width) * clean->info().height * 4;
+    // Every position, the end included (a seek is aimed under the time it is given, so the packet is in range for several).
+    // pl_mpeg's search starts from where the last one ended, which the extra packets change: a seek may end in another
+    // intra picture, so some seeks of the file with the packets can fail where they do not on the fixture. Those that
+    // succeed show the same picture.
+    int shown = 0;
+    for (int i = 0; i <= 120; ++i) {
+        const double t = i * 0.01;
+        CAPTURE(t);
+        const bool a = clean->seek(t), b = hostile.seek(t);
+        CHECK(a);
+        if (!b) continue;
+        ++shown;
+        CHECK(std::memcmp(hostile.picture(), clean->picture(), bytes) == 0);
+    }
+    CHECK(shown >= 100);
+    hostile.advance(2.0);
+    CHECK(hostile.ended());
+}
+
+TEST_CASE("video: seeking in a very short file stays inside it") {
+    // The first 300 bytes of a video: whatever opens, seeking and playing it must not leave the 300 bytes (pl_mpeg jumped
+    // to `size - 256`, which is before the start for a file shorter than that).
+    auto bytes = fixture_bytes();
+    for (std::size_t n : {16u, 100u, 200u, 255u, 256u, 300u, 1200u, 3000u}) {
+        auto cut =
+            std::make_shared<const std::vector<std::uint8_t>>(bytes->begin(), bytes->begin() + std::ptrdiff_t(n));
+        auto c = VideoDecoder::open(cut, "cut.mpg");
+        if (!c.ok()) continue;
+        c.value()->seek(0.3);
+        c.value()->advance(1.0);
+        c.value()->seek(0.0);
     }
 }
