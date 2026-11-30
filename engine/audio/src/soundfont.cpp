@@ -12,6 +12,8 @@
 #include "fa/core/strings.h"
 #include "tsf.h"
 
+extern "C" void fa_tsf_limit_regions(tsf* f, std::uint32_t sampleCount);  // audio_tsf.c
+
 namespace fa {
 
 struct Soundfont::Impl {
@@ -27,8 +29,10 @@ namespace {
 // a bag that points past the generator list, indices that go backwards or an instrument number that is the terminal record make
 // it read outside its arrays while loading. This walks the file's RIFF structure the way TinySoundFont does (no padding bytes) and
 // checks every index the loader follows, with the file's length in hand. Returns what is wrong, or "" (also when the file is not a
-// SoundFont or lacks a table: TinySoundFont refuses those itself).
-std::string sf2_problem(const std::vector<std::uint8_t>& file) {
+// SoundFont or lacks a table: TinySoundFont refuses those itself). `sampleCount` is set to the number of 16-bit samples of the
+// 'smpl' chunk TinySoundFont loads (0 when it finds none).
+std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sampleCount) {
+    sampleCount = 0;
     const std::uint8_t* d = file.data();
     const std::uint64_t n = file.size();
     auto u16 = [&](std::uint64_t at) { return std::uint32_t(d[at]) | std::uint32_t(d[at + 1]) << 8; };
@@ -55,6 +59,8 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file) {
     std::uint64_t count[9] = {};  // and how many it has
     bool seen[9] = {};            // found with a size that is a whole number of records
     bool named[9] = {};           // found at all
+    bool smplSeen =
+        false;  // TinySoundFont loads the first 'smpl' chunk of an 'sdta' list that holds at least one sample
     for (std::uint64_t pos = 12; pos + 8 <= end;) {
         if (!plausible_id(pos)) break;
         const std::uint64_t size = u32(pos + 4), next = pos + 8 + size;
@@ -83,6 +89,10 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file) {
                 const std::uint64_t inner = u32(p + 4), innerNext = p + 8 + inner;
                 if (innerNext > next)
                     return "a chunk of the '" + std::string(list) + "' list runs past the end of the list";
+                if (sdta && !smplSeen && id_at(p, "smpl") && inner >= 2) {
+                    smplSeen = true;
+                    sampleCount = inner / 2;
+                }
                 for (int t = 0; pdta && t < 9; ++t) {
                     if (!id_at(p, names[t])) continue;
                     // TinySoundFont allocates a table every time it meets one and frees only the last: a repeated
@@ -141,6 +151,32 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file) {
     for (std::uint64_t i = 0; i < count[7]; ++i)  // instrument generators: the sample header must exist
         if (field(7, i, 0) == 53 && field(7, i, 2) >= count[8])
             return "an instrument zone names a sample header that does not exist";
+    // The sample headers an instrument plays must lie inside the sample data: TinySoundFont reads the samples from `start` to `end`
+    // without looking at how many there are. (A header nothing names is not read, so it is not held to this: the terminal 'EOS'
+    // record and the headers of samples a font keeps but no zone uses are often zeroed or stale.)
+    if (!smplSeen) return {};  // TinySoundFont refuses a file with no sample data itself
+    std::vector<bool> checked(count[8], false);
+    for (std::uint64_t i = 0; i < count[7]; ++i) {
+        if (field(7, i, 0) != 53) continue;
+        const std::uint64_t id = field(7, i, 2);
+        if (checked[id]) continue;
+        checked[id] = true;
+        const std::uint64_t rec = at[8] + id * sizes[8];
+        const std::uint64_t first = u32(rec + 20), last = u32(rec + 24), loopFirst = u32(rec + 28),
+                            loopLast = u32(rec + 32);
+        const std::uint32_t type = field(8, id, 44);
+        std::string name(reinterpret_cast<const char*>(d + rec), 20);
+        name.resize(std::strlen(name.c_str()));
+        const std::string who = "sample " + std::to_string(id) + (name.empty() ? "" : " (\"" + name + "\")");
+        if (type & 0x8000) return who + " is a ROM sample (its data is in the sound card, not in the file)";
+        if (type & 0x30) return who + " is compressed (SoundFont 3); the engine reads uncompressed 16-bit samples only";
+        if (first > last || last > sampleCount)
+            return who + " runs from sample " + std::to_string(first) + " to " + std::to_string(last) +
+                   ", but the file holds " + std::to_string(sampleCount) + " samples of sample data";
+        if (loopFirst > sampleCount || loopLast > sampleCount)
+            return who + " has loop points (" + std::to_string(loopFirst) + " to " + std::to_string(loopLast) +
+                   ") outside the " + std::to_string(sampleCount) + " samples of sample data";
+    }
     return {};
 }
 
@@ -178,9 +214,12 @@ Result<Soundfont> Soundfont::from_memory(const std::vector<std::uint8_t>& bytes,
     if (bytes.empty() || bytes.size() > 0x7fffffffu)
         return make_error(std::string(label) + ": the SoundFont is " + (bytes.empty() ? "empty" : "too large"),
                           "A SoundFont is a .sf2 file of a few hundred kilobytes to a few hundred megabytes.");
-    if (const std::string why = sf2_problem(bytes); !why.empty())
-        return make_error(std::string(label) + ": the SoundFont is damaged: " + why,
-                          "Download the .sf2 file again or export it again from the SoundFont editor.");
+    std::uint64_t sampleCount = 0;
+    if (const std::string why = sf2_problem(bytes, sampleCount); !why.empty())
+        return make_error(
+            std::string(label) + ": the SoundFont is damaged: " + why,
+            "Download the .sf2 file again or export it again from the SoundFont editor. A compressed .sf3 "
+            "must be converted to .sf2 first.");
     tsf* font = tsf_load_memory(bytes.data(), int(bytes.size()));
     if (!font)
         return make_error(std::string(label) + ": not a SoundFont 2 file, or it is damaged",
@@ -188,8 +227,14 @@ Result<Soundfont> Soundfont::from_memory(const std::vector<std::uint8_t>& bytes,
                           "first, and a .sfz or .dls file is another format.");
     Soundfont sf;
     sf.impl_ = std::make_shared<Impl>();
-    sf.impl_->font = font;
+    sf.impl_->font = font;  // owned from here: Impl closes it on every return below
     sf.path_ = std::string(label);
+    // The zones' address-offset generators and the sample headers add up to the region TinySoundFont plays; whatever sum the
+    // file asks for, the region is cut to the sample data (fa_tsf_limit_regions, audio_tsf.c).
+    if (sampleCount == 0 || sampleCount > 0xffffffffu)
+        return make_error(std::string(label) + ": the SoundFont is damaged: it has no sample data the engine can read",
+                          "Download the .sf2 file again or export it again from the SoundFont editor.");
+    fa_tsf_limit_regions(font, std::uint32_t(sampleCount));
     const int count = tsf_get_presetcount(font);
     if (count <= 0)
         return make_error(std::string(label) + ": the SoundFont has no presets",

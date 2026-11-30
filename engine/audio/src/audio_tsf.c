@@ -31,3 +31,22 @@ float fa_tsf_sqrtf(float x);
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+
+/* The region of every preset cut to the sample data (the `sampleCount` 16-bit samples TinySoundFont loaded). TinySoundFont adds the
+ * header's start/end and the address-offset generators of the zones (instrument and preset level, fine and coarse) in unsigned
+ * arithmetic and plays the samples from `offset` while the position is below `end`, interpolating with the NEXT sample: a region
+ * that ends at the last sample (or, when the sum wraps or is 0, at `sampleCount`) reads one float past the buffer. A region that
+ * starts at or after its end plays nothing. So the end is cut to `sampleCount - 1`; nothing else of a region can leave the buffer
+ * (the loop end is cut to `sampleCount` by TinySoundFont and a loop is used only when its start is below its end). */
+void fa_tsf_limit_regions(tsf* f, unsigned int sampleCount) {
+    int i, j;
+    if (!f || sampleCount == 0) return;
+    for (i = 0; i < f->presetNum; i++) {
+        struct tsf_preset* p = &f->presets[i];
+        for (j = 0; j < p->regionNum; j++) {
+            struct tsf_region* r = &p->regions[j];
+            if (r->end > sampleCount - 1) r->end = sampleCount - 1;
+            if (r->loop_end > sampleCount) r->loop_end = sampleCount;
+        }
+    }
+}

@@ -40,7 +40,7 @@ Result<TextBitmap> rasterize_with(std::string_view utf8, std::unique_ptr<render:
         stbtt_GetGlyphHMetrics(&face->info, glyph, &adv, &lsb);
         const float fx = pen - std::floor(pen);
         Placed p{face, glyph, 0, 0, 0, 0, scale, fx};
-        stbtt_GetGlyphBitmapBoxSubpixel(&face->info, glyph, scale, scale, fx, 0, &p.x0, &p.y0, &p.x1, &p.y1);
+        face->bitmap_box(glyph, scale, fx, p.x0, p.y0, p.x1, p.y1);
         // A font whose units-per-em is tiny draws a glyph hundreds of thousands of pixels wide (stb_truetype's box can be
         // INT_MAX): that glyph draws nothing, and its box is not moved by the pen (that sum would overflow).
         constexpr std::int64_t kFar = 1 << 24;
@@ -84,7 +84,7 @@ Result<TextBitmap> rasterize_with(std::string_view utf8, std::unique_ptr<render:
     for (const Placed& p : placed) {
         const int w = p.x1 - p.x0, h = p.y1 - p.y0;
         tmp.assign(std::size_t(w) * h, 0);
-        stbtt_MakeGlyphBitmapSubpixel(&p.face->info, tmp.data(), w, h, w, p.scale, p.scale, p.fx, 0, p.glyph);
+        p.face->draw_glyph(tmp.data(), w, h, w, p.scale, p.fx, p.glyph);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 std::uint8_t& dst = out.coverage[std::size_t(y + p.y0 - minY) * out.width + (x + p.x0 - minX)];

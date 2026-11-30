@@ -221,6 +221,68 @@ TEST_CASE("Soundfont::from_memory: a pdta table that appears twice is refused (T
     CHECK(font.error().message.find("appears twice") != std::string::npos);
 }
 
+TEST_CASE(
+    "Soundfont::from_memory: a sample header that points past the sample data is refused; one that ends at the last "
+    "sample plays without reading past it") {
+    // The weekly fuzz run's input: a sample header whose end is far past the 4446 samples of the file. TinySoundFont cut the
+    // region to the data, and its interpolation then read the sample after the last one.
+    const auto fuzz = Soundfont::from_memory(corpus_bytes("soundfont", "sample_header_past_data.sf2"), "fuzz.sf2");
+    REQUIRE_FALSE(fuzz.ok());
+    CHECK_MESSAGE(fuzz.error().message.find("fuzz.sf2") != std::string::npos, fuzz.error().message);
+    CHECK_MESSAGE(fuzz.error().message.find("sample 0") != std::string::npos, fuzz.error().message);
+    CHECK_MESSAGE(fuzz.error().message.find("4446 samples") != std::string::npos, fuzz.error().message);
+
+    const std::vector<std::uint8_t> good = fa::testing::tiny_sf2();
+    const Table shdr = sf2_table(good, "shdr", 46);
+    auto put32 = [](std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+        put16(b, at, v & 0xFFFF);
+        put16(b, at + 2, v >> 16);
+    };
+    auto refused = [&](std::size_t field, std::uint32_t value, const char* why) {
+        std::vector<std::uint8_t> bad = good;
+        put32(bad, shdr.at + field, value);
+        const auto font = Soundfont::from_memory(bad, "bad.sf2");
+        REQUIRE_FALSE(font.ok());
+        CHECK_MESSAGE(font.error().message.find(why) != std::string::npos, font.error().message);
+        CHECK_FALSE(font.error().hint.empty());
+    };
+    const std::uint32_t samples = 4400 + 46;
+    refused(24, samples + 1, "runs from sample 0 to 4447");  // end past the data
+    refused(20, 4401, "runs from sample 4401 to 4400");      // start after end
+    refused(32, samples + 5, "loop points");                 // loop end past the data
+
+    std::vector<std::uint8_t> compressed = good;  // the SoundFont 3 flag on the sample type
+    put16(compressed, shdr.at + 44, 0x10 | 1);
+    const auto sf3 = Soundfont::from_memory(compressed, "compressed.sf2");
+    REQUIRE_FALSE(sf3.ok());
+    CHECK(sf3.error().message.find("SoundFont 3") != std::string::npos);
+
+    // A sample that ends at the very last sample of the data (no 46 zero samples after it): the note plays to its end.
+    std::vector<std::uint8_t> atEnd = good;
+    put32(atEnd, shdr.at + 24, samples);
+    put32(atEnd, shdr.at + 32, samples);
+    auto font = Soundfont::from_memory(atEnd, "at_end.sf2");
+    REQUIRE(font.ok());
+    std::vector<double> left, right;
+    REQUIRE(font->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+    CHECK(std::any_of(left.begin(), left.end(), [](double v) { return v != 0.0; }));
+
+    // Address-offset generators that sum to more than the data hold (the instrument zone adds 100000 to the end): the region is
+    // cut to the data instead of read past it.
+    std::vector<std::uint8_t> offsets = good;
+    const Table igen = sf2_table(good, "igen", 4);
+    for (std::size_t g = 0; g < igen.count; ++g)
+        if (good[igen.at + g * 4] == 54) {  // reuse the sampleModes slot of the first zone: it becomes endAddrsOffset
+            put16(offsets, igen.at + g * 4, 1);
+            put16(offsets, igen.at + g * 4 + 2, 30000);
+        }
+    auto longer = Soundfont::from_memory(offsets, "offsets.sf2");
+    REQUIRE(longer.ok());
+    left.clear();
+    right.clear();
+    CHECK(longer->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+}
+
 TEST_CASE("decode_audio: an Ogg whose setup header is damaged mid-codebook is an error and leaks nothing") {
     // The fuzz input's first byte is the format selector (1 = .ogg); the rest is the file.
     const auto bytes = corpus_bytes("audio", "sparse_codebook_leak.bin");
