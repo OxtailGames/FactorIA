@@ -16,14 +16,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (!opened) return 0;
     fa::VideoDecoder& video = *opened.value();
     const fa::VideoInfo& info = video.info();
-    if (info.width < 1 || info.height < 1 || !(info.duration >= 0)) fa::fuzz::fail("VideoDecoder: an unusable size or duration");
+    if (info.width < 1 || info.height < 1 || !(info.duration >= 0))
+        fa::fuzz::fail("VideoDecoder: an unusable size or duration");
     // A picture of a huge size is converted only now and then: the fuzzer's time goes to the demuxer and the decoder.
-    const bool small = std::size_t(info.width) * std::size_t(info.height) <= (1u << 20);
+    const bool cheap_picture = std::size_t(info.width) * std::size_t(info.height) <= (1u << 20);
     std::vector<float> audio;
     for (double t : {0.0, info.duration * 0.5, info.duration, info.duration * 0.25, 0.0}) {
         video.seek(t);
         video.advance(0.25);
-        if (small) (void)video.picture();
+        if (cheap_picture) (void)video.picture();
         audio.clear();
         video.take_audio(0.25, audio);
     }
