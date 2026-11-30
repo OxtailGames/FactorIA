@@ -403,11 +403,11 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
 }
 
 void AgentSession::emit_trust_notice(const std::string& role, int depth) {
-    // The first message of a chat in a project that is not in the trust record: say once what that means and how to end
-    // it. Called where a run actually starts (the provider exists), so a first message that fails before (no API key, no
-    // model) says nothing yet and the next one does. The later messages of the chat have a conversation, and the flag
-    // keeps one session to one line. The CLI (`factoria ai ...`) makes a new session per run, so it says it at every
-    // run: each run is a first message there.
+    // The first message of a chat in a project that is not in the trust record: say once what that means and how to
+    // end it. Called where a run actually starts (the provider exists), so a first message that fails before (no API
+    // key, no model) says nothing yet and the next one does. The later messages of the chat have a conversation, and
+    // the flag keeps one session to one line. The CLI (`factoria ai ...`) makes a new session per run, so it says it at
+    // every run: each run is a first message there.
     if (depth != 0 || !opt_.conversation.empty() || trustNoticeShown_ || run_in_record()) return;
     trustNoticeShown_ = true;
     AgentEvent info;

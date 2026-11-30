@@ -378,8 +378,8 @@ void Editor::on_init() {
         {
             const stdfs::path trustFile = base / "project-trust.json";
             stdfs::remove(trustFile, ec);
-            // The "Not now" markers (trust_prompt_state.h) sit next to the record: a run that failed between "Not now" and
-            // "Trust this project" must not leave one that breaks the next run with the same output folder.
+            // The "Not now" markers (trust_prompt_state.h) sit next to the record: a run that failed between "Not now"
+            // and "Trust this project" must not leave one that breaks the next run with the same output folder.
             stdfs::remove_all(base / "editor-trust-asked", ec);
             set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
             trustAutoReopen_ =

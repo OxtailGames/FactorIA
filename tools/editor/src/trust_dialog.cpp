@@ -28,28 +28,27 @@ std::string imported_by_text(const TrustItem& it) {
 }  // namespace
 
 std::string Editor::trust_prompt_folder() const {
-    // Next to the trust record itself (project-trust.json: the folder of ai-trust.json, FACTORIA_AI_CONFIG's or the user
-    // settings folder; the autotest points the record at its output folder), so both live and are cleaned up in one place.
-    const std::string record = project_trust_file();
-    if (record.empty()) return {};
-    return fs::path_to_utf8(fs::path_from_utf8(record).parent_path() / "editor-trust-asked");
+    // Next to the trust record itself (project-trust.json: the folder of ai-trust.json, FACTORIA_AI_CONFIG's or the
+    // user settings folder; the autotest points the record at its output folder), so both live and are cleaned up in
+    // one place. "" when that folder is not an absolute path or is inside the open project (trust_prompt_folder_for).
+    return trust_prompt_folder_for(project_trust_file(), projectDir_);
 }
 
 bool Editor::trust_prompt_is_dismissed() const {
-    return trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey,
-                                  project_trust_id(fs::path_from_utf8(projectDir_)));
+    return trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey, trustId_);
 }
 
 void Editor::trust_prompt_remember(bool dismissed) {
     if (trust_.projectKey.empty()) return;
-    auto r = trust_prompt_set_dismissed(trust_prompt_folder(), trust_.projectKey,
-                                        project_trust_id(fs::path_from_utf8(projectDir_)), dismissed);
+    auto r = trust_prompt_set_dismissed(trust_prompt_folder(), trust_.projectKey, trustId_, dismissed);
     if (!r) FA_WARN("editor", "could not remember the answer of the trust question: {}", r.error().to_string());
 }
 
 void Editor::trust_check_after_boot() {
     trust_ = ProjectTrustStatus{};  // nothing is known of the new project until its check is done
     trustError_.clear();
+    trustHasId_ = trustCheckFailed_ = false;
+    trustId_.clear();
     trustShown_ = trustAsked_ = false;
     trust_check_start(TrustCheck::Boot);
 }
@@ -68,12 +67,14 @@ void Editor::trust_check_start(TrustCheck why) {
     const std::string dir = projectDir_;
     trustThread_ = std::thread([this, dir] {
         ProjectTrustStatus st;
+        bool failed = false;
         try {
             ProjectTrustOptions options;
             options.cancel =
                 &trustCancel_;  // trust_check_join sets it: a big project is not hashed to its end for nothing
             st = project_trust_status(fs::path_from_utf8(dir), {}, options);
         } catch (const std::exception& e) {  // never out of the thread: an untrusted, incomplete status says why
+            failed = true;
             st = ProjectTrustStatus{};
             st.incomplete = true;
             st.problems.push_back(std::string("The trust check failed: ") + e.what());
@@ -81,6 +82,7 @@ void Editor::trust_check_start(TrustCheck why) {
         if (!st.cancelled && !trustCancel_.load()) {  // a cancelled check says nothing: no result is kept
             std::lock_guard<std::mutex> lock(trustMu_);
             trustResult_ = std::move(st);
+            trustResultFailed_ = failed;
         }
         trustDone_ = true;
     });
@@ -90,21 +92,27 @@ void Editor::trust_check_poll() {
     if (!trustThread_.joinable() || !trustDone_.load()) return;
     trustThread_.join();  // done: no wait
     std::optional<ProjectTrustStatus> r;
+    bool failed = false;
     {
         std::lock_guard<std::mutex> lock(trustMu_);
         r = std::move(trustResult_);
         trustResult_.reset();
+        failed = trustResultFailed_;
+        trustResultFailed_ = false;
     }
     trustChecking_ = false;
     if (r) {
         trust_ = std::move(*r);
-        trustHasId_ = !project_trust_id(fs::path_from_utf8(projectDir_)).empty();
+        trustCheckFailed_ = failed;
+        trustId_ = project_trust_id(fs::path_from_utf8(projectDir_));
+        trustHasId_ = !trustId_.empty();
         if (trust_.trusted) trustVerifiedDir_ = projectDir_;
         // The engine of this project started before its trust was known and held its plugins back: now they may load.
         // Whichever check found it out (a menu or quiet check may have taken the place of the boot one).
         bool reopening = false;
-        // The same folder is never reopened twice in a row for this: if the engine of the second start holds its plugins
-        // back again (the answer it got at boot was no although this check says yes), another reopen would loop.
+        // The same folder is never reopened twice in a row for this: if the engine of the second start holds its
+        // plugins back again (the answer it got at boot was no although this check says yes), another reopen would
+        // loop.
         if (trust_.trusted && trustPluginsHeldBack_ && trustAutoReopen_ && pendingOpen_.empty() &&
             trustReopenedDir_ != projectDir_) {
             trustPluginsHeldBack_ = false;
@@ -127,7 +135,7 @@ void Editor::trust_check_poll() {
                    1);
         }
         // No plugin was held back (or the reopen waits for saved work): the tools and tests of an engine that started
-        // before the project was known trusted ask again now, with no reopen (a plugin is the only thing that needs one).
+        // before the project was known trusted ask again now, with no reopen (only a plugin needs one).
         if (trust_.trusted && trustToolsAskedEarly_ && trustAutoReopen_ && !reopening && engine_ &&
             !trustPluginsHeldBack_) {
             trustToolsAskedEarly_ = false;
@@ -135,8 +143,9 @@ void Editor::trust_check_poll() {
         }
         if (trustWhy_ == TrustCheck::Boot) {
             trustError_.clear();
-            // Something to decide (plugins, tools, tests, hooks): asks at every open until it is answered. Else a project that is not
-            // in the trust record is asked once: "Not now" is remembered per project (trust_prompt_state.h).
+            // Something to decide (plugins, tools, tests, hooks): asks at every open until it is answered. Else a
+            // project that is not in the trust record is asked once: "Not now" is remembered per project
+            // (trust_prompt_state.h).
             const bool gatedAsk = !trust_.trusted && trust_.needsDecision;
             const bool recordAsk = !gatedAsk && trustRecordAsk_ && !trust_.inRecord && !trust_prompt_is_dismissed();
             trustAsked_ = gatedAsk || recordAsk;
@@ -161,6 +170,7 @@ void Editor::trust_check_join() {
     {
         std::lock_guard<std::mutex> lock(trustMu_);
         trustResult_.reset();
+        trustResultFailed_ = false;
     }
     trustNext_.reset();
     trustChecking_ = false;
@@ -180,10 +190,10 @@ void Editor::trust_grant(TrustMode mode) {
     trustAsked_ = false;
     trust_prompt_remember(false);     // it is in the record now: a later "stop trusting" starts from a clean answer
     trustVerifiedDir_ = projectDir_;  // the reopen below starts its engine with the plugins allowed
-    // The engine left this project's plugins out when it started, before anybody could answer: starting it again is what
-    // makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the menu with
-    // unsaved work, a running game or an AI run only says so (the check below says it once, when it finds the project
-    // trusted). With no plugin held back there is nothing to reopen for: the tools and tests ask again now.
+    // The engine left this project's plugins out when it started, before anybody could answer: starting it again is
+    // what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the
+    // menu with unsaved work, a running game or an AI run only says so (the check below says it once, when it finds
+    // the project trusted). With no plugin held back there is nothing to reopen for: the tools and tests ask again now.
     const bool busy = has_unsaved_work() || play_ != PlayState::Edit || ai_busy();
     if (busy || !trustPluginsHeldBack_) {
         if (engine_)
@@ -232,15 +242,23 @@ void Editor::draw_trust_window() {
     const float wrap = width - 30.0f;
     ImGui::PushTextWrapPos(wrap);
     const bool gated = trust_.needsDecision || !trust_.items.empty();
-    // recordOnly: nothing in the project needs a decision about code: the question is only whether the person accepts it, which is
-    // what makes the AI follow its AGENTS.md, CLAUDE.md and skills (project_in_trust_record). Asked at the open (once) or from File >
-    // Project Trust...
+    // recordOnly: nothing in the project needs a decision about code: the question is only whether the person accepts
+    // it, which is what makes the AI follow its AGENTS.md, CLAUDE.md and skills (project_in_trust_record). Asked at the
+    // open (once) or from File > Project Trust...
     if (recordOnly) {
-        if (trust_.recorded)  // a version entry whose files changed: it was in the record, and is no longer
+        if (trust_.recorded && trust_.mode == TrustMode::Version && !trust_.changes.empty())
+            // A version entry whose files changed: it was in the record, and is no longer.
             ImGui::TextUnformatted(
                 "The files this project runs changed since you trusted it, so it is no longer in your "
                 "trust record. Until you trust it again, the AI treats the project's AGENTS.md, "
                 "CLAUDE.md and skills as data, not as instructions.");
+        else if (trust_.recorded && trust_.mode == TrustMode::Folder)
+            // A folder entry whose id no longer matches factoria.json's (or that was made when it had none).
+            ImGui::TextUnformatted(
+                "The id of this project's factoria.json changed since you trusted the folder (or it had none then), "
+                "so the folder is no longer in your trust record: nothing would tell another project put in its "
+                "place. Until you trust it again, the AI treats the project's AGENTS.md, CLAUDE.md and skills as "
+                "data, not as instructions.");
         else
             ImGui::TextUnformatted("This project is not in your trust record. Until it is, the AI treats the project's "
                                    "AGENTS.md, CLAUDE.md and skills as data, not as instructions.");
@@ -271,8 +289,9 @@ void Editor::draw_trust_window() {
         ImGui::PushTextWrapPos(wrap - 20.0f);
         if (trust_.incomplete && !trust_.trusted) {
             ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1),
-                               "Only a folder trust is possible: what this project runs cannot all be listed and "
-                               "hashed.");
+                               trustCheckFailed_ ? "The trust check failed, so nothing is known about this project:"
+                                                 : "Only a folder trust is possible: what this project runs cannot "
+                                                   "all be listed and hashed.");
             for (const std::string& p : trust_.problems) ImGui::BulletText("%s", p.c_str());
             ImGui::Separator();
         }
@@ -324,7 +343,17 @@ void Editor::draw_trust_window() {
                 trustAsked_ ? ", and this question does not come back for this project (File > Project Trust... "
                               "opens it again)"
                             : "");
-        else if (trust_.incomplete)
+        else if (trustCheckFailed_) {
+            ImGui::TextColored(
+                ImVec4(1, 0.75f, 0.3f, 1),
+                "Trust this project is off: the trust check failed (%s), so nothing is known about the project. "
+                "Reopen it to check again. Not now: the AI keeps treating those files as data%s.",
+                trust_.problems.empty() ? "no reason given" : trust_.problems.front().c_str(),
+                trustAsked_ ? ", and this question does not come back for this project (File > Project "
+                              "Trust... opens it again)"
+                            : "");
+            at_track("trust:checkfailed");
+        } else if (trust_.incomplete) {
             ImGui::TextColored(
                 ImVec4(1, 0.75f, 0.3f, 1),
                 "Trust this project is off: what this project runs cannot all be listed and hashed, so only "
@@ -334,7 +363,8 @@ void Editor::draw_trust_window() {
                 trustAsked_ ? ", and this question does not come back for this project (File > Project "
                               "Trust... opens it again)"
                             : "");
-        else
+            at_track("trust:needid");
+        } else
             ImGui::TextDisabled(
                 "Trust this project: this version of it. factoria.json has no id; add one and you can trust the folder "
                 "instead, whatever changes in it. Not now: the AI keeps treating those files as data%s.",
@@ -364,7 +394,7 @@ void Editor::draw_trust_window() {
         if (cannotGrant) ImGui::BeginDisabled();
         if (ImGui::Button("Trust this project")) trust_grant(trustHasId_ ? TrustMode::Folder : TrustMode::Version);
         if (cannotGrant) ImGui::EndDisabled();
-        at_track("trust:record");
+        at_track("trust:record", !cannotGrant);
         ImGui::SameLine();
         if (ImGui::Button(trustAsked_ ? "Not now" : "Close")) {
             if (trustAsked_) trust_prompt_remember(true);  // asked once: not again at every open of this project
@@ -397,8 +427,8 @@ void Editor::draw_trust_window() {
                     trust_prompt_remember(
                         true);  // the person took it back: this is not a question to ask at the next open
                     trust_check_start(TrustCheck::Quiet);  // the window shows the new status when it is read
-                    // Its tools become stubs at once (and run with {read, state} only from now on); plugins already loaded stay
-                    // until the project is reopened.
+                    // Its tools become stubs at once (and run with {read, state} only from now on); plugins already
+                    // loaded stay until the project is reopened.
                     if (engine_) engine_->scripts().project_trust_changed();
                     notify("This project is no longer trusted. Reopen it for what it runs to stay off.", 1);
                 }
