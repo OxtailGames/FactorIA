@@ -88,8 +88,36 @@ Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& k
     return k;
 }
 
+std::string too_deep_problem(const std::string& key, const std::string& valueText) {
+    if (json_nesting_overflow(valueText, kMaxJsonDepth - 1) < 0) return {};
+    int depth = 0, deepest = 0;
+    bool inString = false;
+    for (std::size_t i = 0; i < valueText.size(); ++i) {
+        const char c = valueText[i];
+        if (inString) {
+            if (c == '\\')
+                ++i;
+            else if (c == '"')
+                inString = false;
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '[' || c == '{') {
+            deepest = std::max(deepest, ++depth);
+        } else if (c == ']' || c == '}') {
+            --depth;
+        }
+    }
+    return "the value of '" + key + "' is nested " + std::to_string(deepest) +
+           " levels deep, and a save may hold at most " + std::to_string(kMaxJsonDepth - 1) +
+           " (the file wraps it in one more object, and a file deeper than " + std::to_string(kMaxJsonDepth) +
+           " levels cannot be read back). Flatten the value: use ids or indexes to refer to other entries instead of "
+           "nesting them.";
+}
+
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
                            const crypto::Key* sealKey) {
+    if (const std::string deep = too_deep_problem(key, valueText); !deep.empty())
+        return make_error("cannot save: " + deep, "Flatten the value.");
     const std::string keyText = Json(key).dump(-1, ' ', false, Json::error_handler_t::replace);
     if (!sealKey) {
         if (!compress) return "{\"key\": " + keyText + ", \"value\": " + valueText + "}\n";
