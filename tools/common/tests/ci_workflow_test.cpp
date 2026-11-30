@@ -585,3 +585,24 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     CHECK(has_text(publish, "id-token: write"));
     CHECK(has_text(publish, "attestations: write"));
 }
+
+// .github/workflows/release.yml: the jobs that read secrets name the environment `release` (docs/design/BUILDING_RELEASE.md,
+// "Account and repository settings"), `package` only on a `v*` tag so that pull request runs stay unsigned and unblocked.
+TEST_CASE("release workflow: every job that reads a secret names the environment release") {
+    std::string release = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "release.yml");
+    std::erase(release, '\r');
+    const std::string package = job_of(release, "package");
+    const std::string publish = job_of(release, "publish");
+    REQUIRE_FALSE(package.empty());
+    REQUIRE_FALSE(publish.empty());
+
+    // At the job's own level (four spaces), not inside a step.
+    CHECK(has_text(publish, "\n    environment: release\n"));
+    CHECK(has_text(publish, "\n    if: startsWith(github.ref, 'refs/tags/v')\n"));
+    CHECK(has_text(package, "\n    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}\n"));
+
+    // No other job reads a secret: a new one that does must name the environment too, and be added here.
+    const std::size_t inJobs = count_of(package, "secrets.") + count_of(publish, "secrets.");
+    CHECK(inJobs > 0);
+    CHECK(count_of(release, "secrets.") == inJobs);
+}

@@ -293,3 +293,38 @@ reuses the plan and the declarations; core never includes render.
   (its D3D12 queue, the file or a request) is only a MESSAGE, since WARP is not a GPU DirectStorage has to serve: the
   cases check the CPU fallback's bytes, and the CI step turns that MESSAGE into a `::warning` on the run, so a green run
   that did not exercise DirectStorage's GPU destinations says so.
+
+## Libraries on Windows
+
+Where Windows looks for the libraries (DLLs) a process loads, so that a DLL of a known name dropped where Windows looks
+first (the current folder, a folder on PATH, next to the executable) is not loaded in place of the real one
+(`fa/core/dll_search.h`, `engine/core/src/dll_search.cpp`).
+
+- **The whole process.** `factoria` (and so the editor, `mcp`, `dap` and every command, which run in it),
+  `FactorIA-Editor.exe` and the player call `fa::restrict_dll_search` first thing in `main` (the launcher makes the same
+  two calls itself, as it links nothing of the engine). `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` makes
+  every load without search flags (a plain `LoadLibrary`: sokol's `opengl32.dll` and `d3dcompiler_47.dll`, the loads of
+  a vendor SDK) and the libraries such a library imports search the executable's folder, the folders added with
+  `AddDllDirectory` (the vendor SDKs' folders, [UPSCALING_VENDORS.md](../UPSCALING_VENDORS.md)) and System32, and no
+  longer the current folder, the Windows folder or PATH. `SetDllDirectoryW(L"")` also takes the current folder out of
+  the classic order, for a load with `LOAD_WITH_ALTERED_SEARCH_PATH` (the Steam plugin's loader), which Windows documents
+  apart from the default set and may still search that way; the
+  programs the process starts inherit that. A refusal (Windows 7 without KB2533623) is one warning on stderr and the
+  run goes on. The calls cannot be undone, so the test runners do not make them, except fa_test_core's case that
+  checks them (`test_dll_search_win32.cpp`), after which the rest of that runner runs restricted.
+- **Libraries of Windows the engine names** come from System32 only: `fa::load_system_library`
+  (`LOAD_LIBRARY_SEARCH_SYSTEM32`, a bare name only) opens `d3dcompiler_47.dll` for the D3D11 shader cache and the D3D12
+  backend, and the same flag is used in place for `vulkan-1.dll`, `xinput1_4.dll` / `xinput9_1_0.dll` and `hid.dll`.
+- **Libraries a game or the user brings** are loaded by their full path with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+  LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, so their own imports are found next to them first: native plugins (a relative path
+  is made absolute first), DirectStorage, the vendor SDKs and an absolute Vulkan `loaderPath`. A plugin that loads
+  another library later by a bare name finds it in the executable's folder (where an export copies the plugin's
+  `windows/` folder) or System32, not next to the plugin's build in the project: it passes a full path for that.
+- **What runs before `main`.** The DLLs in the executable's import table are found by the Windows loader before any code
+  of the program runs, so the calls above do not cover them; nothing is delay-loaded. Those on the system's KnownDLLs
+  list (kernel32, user32, gdi32, advapi32, ole32, shell32, imm32, ws2_32) always come from System32; the others the
+  engine links (`d3d11`, `dxgi`, `d3d12`, `dbghelp`, `winhttp`, `bcrypt`, `iphlpapi`) are searched in the executable's
+  folder first. A DLL of one of those names next to `factoria.exe` or a game's executable is still loaded: whoever can
+  write to that folder can also replace the executable, but a game unpacked into a Downloads folder shares the folder
+  with whatever else was downloaded there. An MSVC build (the release packages) links the C++ runtime statically, so
+  there is no runtime DLL to plant.

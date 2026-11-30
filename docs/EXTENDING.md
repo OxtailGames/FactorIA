@@ -350,7 +350,9 @@ The folder holds one build per platform:
 | Android | `android/`: a Gradle library module (`build.gradle`) with `src/main/jniLibs/<abi>/lib<name>.so` and the Java it calls, or `.aar` / `.jar` files | adds the module to the Gradle project (`plugins/<name>`), or the archives to the app; the APK carries `lib<name>.so` for `arm64-v8a` and `x86_64` |
 
 Libraries the plugin needs go next to it, in the same folder: the template's `CMakeLists.txt` sets the run path to
-the plugin's folder (`$ORIGIN`, `@loader_path`), and Windows looks in the DLL's folder. The Android build (the module,
+the plugin's folder (`$ORIGIN`, `@loader_path`), and Windows looks in the DLL's folder for what the DLL imports (then the
+executable's folder and System32; never the current folder or PATH: a library the plugin loads later by a bare name needs its
+full path: docs/design/ARCHITECTURE_FILES.md, "Libraries on Windows"; repository only, not in the binary). The Android build (the module,
 the NDK build of the library, Java code) and the iOS build (two static libraries) are described in
 [MOBILE.md](mobile/MOBILE_ANDROID.md#native-plugins-on-android).
 

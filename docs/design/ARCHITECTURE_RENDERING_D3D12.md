@@ -158,7 +158,7 @@ holds one of its scopes is open, nor before every queue finished writing its que
 frame's scopes in the order they ran; `timer_forget` drops what is in flight.
 
 **Shaders.** `make_shader` takes shader model 5.x DXBC (`bytecode`, which must start with `DXBC`; DXIL is not taken)
-or HLSL `source`, which it compiles to vs_5_1 / ps_5_1 / cs_5_1 with `D3DCompile` from `d3dcompiler_47.dll`, loaded at
+or HLSL `source`, which it compiles to vs_5_1 / ps_5_1 / cs_5_1 with `D3DCompile` from `d3dcompiler_47.dll` (System32 only), loaded at
 run time, with the flags of the D3D11 path; the compiler's own lines go into the error. Through
 `render::make_shader` (shader_cache.cpp) the engine compiles the stages itself and keeps the DXBC in the disk cache,
 under keys of their own (`d3d12|...`), so the shaders of the generated headers (sokol-shdc's `hlsl5` output) reach

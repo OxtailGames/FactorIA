@@ -156,10 +156,12 @@ private:
 };
 
 #if defined(_WIN32)
-// The library's folder joins the process's user DLL directories, once per folder. Windows searches them only for a load made with
-// LOAD_LIBRARY_SEARCH_USER_DIRS or LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: a provider library that loads another DLL of its own later that
-// way (FSR's backend, XeSS's Intel runtime) finds it next to itself; a plain LoadLibrary of a bare name is not helped, and the engine
-// does not call SetDefaultDllDirectories (it would change the search order of the whole process). UPSCALING_VENDORS.md, check item 5.
+// The library's folder joins the process's user DLL directories, once per folder. Windows searches them for a load made with
+// LOAD_LIBRARY_SEARCH_USER_DIRS or LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, and for every load without search flags (a plain LoadLibrary of a
+// bare name) once the program has called fa::restrict_dll_search (fa/core/dll_search.h; factoria and the player do, first thing): a
+// provider library that loads another DLL of its own later (FSR's backend, XeSS's Intel runtime) finds it next to itself whatever the
+// current folder is. A program that did not call it (a test runner) keeps the classic search for plain loads. UPSCALING_VENDORS.md,
+// check item 5.
 void add_dll_directory(const stdfs::path& folder) {
     static std::mutex mutex;
     static std::set<std::wstring> added;
