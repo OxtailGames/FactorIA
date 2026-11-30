@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "doctest.h"
+#include "fa/core/fs.h"
 #include "trust_prompt_state.h"
 
 using namespace fa::editor;
@@ -74,4 +75,29 @@ TEST_CASE("trust prompt state: a different project at the same path is asked aga
     std::ofstream(trust_prompt_marker_file(t.folder(), key), std::ios::trunc) << R"({"project": "/projects/alpha"})";
     CHECK(trust_prompt_dismissed(t.folder(), key, ""));
     CHECK_FALSE(trust_prompt_dismissed(t.folder(), key, "com.example.one"));
+}
+
+TEST_CASE("trust prompt state: the marker folder is next to the record, absolute, and never inside the project") {
+    TempFolder t;
+    const stdfs::path project = t.dir / "project";
+    const stdfs::path settings = t.dir / "settings";
+    stdfs::create_directories(project);
+    stdfs::create_directories(settings);
+    const std::string proj = fa::fs::path_to_utf8(project);
+
+    const std::string folder = trust_prompt_folder_for(fa::fs::path_to_utf8(settings / "project-trust.json"), proj);
+    CHECK(folder == fa::fs::path_to_utf8(settings / "editor-trust-asked"));
+
+    CHECK(trust_prompt_folder_for("", proj).empty());  // no record file: no folder
+    // A relative record file (FACTORIA_AI_CONFIG with a relative path, no HOME): nothing is read from or written into the
+    // working directory, which may be inside a downloaded project.
+    CHECK(trust_prompt_folder_for("project-trust.json", proj).empty());
+    CHECK(trust_prompt_folder_for("settings/project-trust.json", proj).empty());
+    // A record inside the open project, or in a folder of it, gets no marker folder: the project could ship the answer.
+    CHECK(trust_prompt_folder_for(fa::fs::path_to_utf8(project / "project-trust.json"), proj).empty());
+    CHECK(trust_prompt_folder_for(fa::fs::path_to_utf8(project / "sub" / "project-trust.json"), proj).empty());
+    // A sibling whose name only starts like the project's is not inside it.
+    CHECK_FALSE(trust_prompt_folder_for(fa::fs::path_to_utf8(t.dir / "project2" / "project-trust.json"), proj).empty());
+    // With no project open there is nothing to be inside of.
+    CHECK_FALSE(trust_prompt_folder_for(fa::fs::path_to_utf8(settings / "project-trust.json"), "").empty());
 }

@@ -25,7 +25,7 @@ using at_support::write_file;
 namespace {
 
 struct T4World {
-    std::string root, project, toolsOnly, nothing, fixtureDir, flat, withId, created;
+    std::string root, project, toolsOnly, nothing, fixtureDir, flat, withId, created, opaque;
     int reopens = 0;
 };
 
@@ -341,6 +341,46 @@ void Editor::at_section_T4(AtScript& at) {
     step(2, [this, w] { open_project(w->withId); });
     wait_project(&T4World::withId, "the project with an id to open again");
     step(3, [this] { at_check(!trustShown_ && trust_.inRecord, "a project in the record opens without a question"); });
+
+    // A project without an id whose code cannot all be listed and hashed (a test that imports a module by a name only
+    // running it would tell: the same on every platform and file system): no version can be trusted and no folder can
+    // without an id, so Trust this project is off and the amber text says to add one.
+    step(2, [this, w] {
+        w->opaque = w->root + "/opaque";
+        ScaffoldOptions so;
+        so.name = "Opaque Project";
+        auto made = create_project(w->opaque, "2d-empty", so);
+        at_check(made.ok(), "the project whose code cannot all be hashed was made");
+        if (!made.ok()) return;
+        auto json = parse_json(read_file(w->opaque + "/factoria.json"));
+        if (json.ok()) {
+            Json doc = *json;
+            doc.erase("id");
+            write_file(w->opaque + "/factoria.json", doc.dump(2));
+        }
+        write_file(w->opaque + "/tests/dynamic.test.js",
+                   "const name = 'other';\nconst m = await import('./' + name + '.js');\nexport default {};\n");
+        at_check(project_trust_id(fs::path_from_utf8(w->opaque)).empty(), "...it has no id");
+        open_project(w->opaque);
+    });
+    wait_project(&T4World::opaque, "the project whose code cannot all be hashed to open and its trust check to end");
+    step(3, [this] {
+        at_check(trust_.incomplete && !trust_.needsDecision && !trust_.inRecord && !trustHasId_ && !trustCheckFailed_,
+                 "a project without an id whose code cannot all be hashed is incomplete, with nothing to decide");
+        at_check(trustShown_ && trustAsked_ && at_visible("trust:record") && !at_enabled("trust:record"),
+                 "...so it asks, with Trust this project off");
+        at_check(at_visible("trust:needid") && !at_visible("trust:checkfailed"),
+                 "...and the amber text says what it needs (an id), not that the check failed");
+        at_check(at_visible("trust:later") && at_enabled("trust:later"), "...and Not now still works");
+        ImGuiWindow* win = ImGui::FindWindowByName("Do you trust this project?###projecttrust");
+        at_check(win != nullptr && win->Pos.x >= 0 && win->Pos.y >= 0 &&
+                     win->Pos.x + win->Size.x <= float(sapp_width()) &&
+                     win->Pos.y + win->Size.y <= float(sapp_height()),
+                 "...which fits the editor window");
+    });
+    snap("editor_trust_record_incomplete.png");
+    click("trust:later");
+    step(3, [this] { at_check(!trustShown_ && engine_ != nullptr, "Not now closes it and leaves the project open"); });
 
     // What the editor's New project made (dialogs.cpp calls trust_created_project) is in the record: no question.
     step(2, [this, w] {

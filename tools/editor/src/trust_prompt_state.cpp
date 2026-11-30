@@ -5,10 +5,27 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/json.h"
+#include "fa/tooling/project_trust.h"
 
 namespace fa::editor {
 
 namespace stdfs = std::filesystem;
+
+std::string trust_prompt_folder_for(const std::string& recordFile, const std::string& projectDir) {
+    if (recordFile.empty()) return {};
+    const stdfs::path parent = fs::path_from_utf8(recordFile).parent_path();
+    if (!parent.is_absolute()) return {};  // never relative to the working directory, which may be inside a project
+    if (!projectDir.empty()) {
+        // Both as trust keys (links resolved, case folded where the file system ignores case).
+        const std::string project = project_trust_key(fs::path_from_utf8(projectDir));
+        const std::string here = project_trust_key(parent);
+        if (!project.empty() &&
+            (here == project || (here.size() > project.size() && here.compare(0, project.size(), project) == 0 &&
+                                 here[project.size()] == '/')))
+            return {};
+    }
+    return fs::path_to_utf8(parent / "editor-trust-asked");
+}
 
 std::string trust_prompt_marker_file(const std::string& folder, const std::string& projectKey) {
     if (folder.empty() || projectKey.empty()) return {};
@@ -26,8 +43,8 @@ bool trust_prompt_dismissed(const std::string& folder, const std::string& projec
     auto it = j->find("project");
     if (it == j->end() || !it->is_string() || it->get<std::string>() != projectKey)
         return false;  // a hash clash answers no
-    // Another project downloaded later to the same folder does not inherit the answer: its id is another one. A marker with no
-    // id (written before there was one, or for a project without) answers for a project without an id only.
+    // Another project downloaded later to the same folder does not inherit the answer: its id is another one. A marker
+    // with no id (written before there was one, or for a project without) answers for a project without an id only.
     auto id = j->find("id");
     const std::string kept = id != j->end() && id->is_string() ? id->get<std::string>() : std::string();
     return kept == projectId;
