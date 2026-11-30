@@ -574,6 +574,7 @@ std::vector<double> parse_sizes(const Json& v) {
 }
 
 Json check(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     if (!a.is_object())
         fail("invalid_argument", "assets.check_art expects an object.", "Pass {\"path\": \"assets/hero.png\"}.");
     check_arg_keys(kCommand, a, "", {"path", "paths", "backgrounds", "onScreenPx", "style"});
@@ -622,7 +623,7 @@ Json check(const std::string& projectDir, const Json& a) {
                 if (!stdfs::is_regular_file(project_file(projectDir, rel), ec))
                     arg_error(kCommand, pointer, "'" + rel + "' is not an image of the project",
                               "Use assets.list to see the images, or pass a colour such as \"#203040\".");
-                auto im = load_image(project_file(projectDir, rel));
+                auto im = load_image(project_file(projectDir, rel), limits);
                 if (!im.ok()) arg_error(kCommand, pointer, "'" + rel + "': " + im.error().message, im.error().hint);
                 for (Background& b : image_backgrounds(rel, *im)) add_background(explicitBackgrounds, std::move(b));
             } else {
@@ -649,7 +650,7 @@ Json check(const std::string& projectDir, const Json& a) {
             fail("not_found", "'" + rel + "' does not exist.", "Use assets.list to see the images of the project.");
         Asset asset;
         asset.path = fs::normalize(rel);
-        auto loaded = load_image(file);
+        auto loaded = load_image(file, limits);
         if (!loaded.ok()) fail("invalid_argument", "'" + rel + "': " + loaded.error().message, loaded.error().hint);
         asset.image = std::move(*loaded);
         auto measure = measure_art_file(projectDir, asset.path, &asset.fromCache);
@@ -678,7 +679,7 @@ Json check(const std::string& projectDir, const Json& a) {
                     add_background(asset.backgrounds, {"clear colour of " + u->scene, rgb_of(view->clear)});
                 for (const SceneView::Backdrop& b : view->backdrops) {
                     if (b.texture == asset.path || b.layer > u->layer) continue;
-                    auto im = load_image(project_file(projectDir, b.texture));
+                    auto im = load_image(project_file(projectDir, b.texture), limits);
                     if (!im.ok()) continue;
                     for (Background& bg : image_backgrounds(b.texture + " in " + u->scene, *im))
                         add_background(asset.backgrounds, std::move(bg));

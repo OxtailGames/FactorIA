@@ -13,6 +13,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/core/image_float.h"
+#include "fa/core/import_limits_json.h"
 #include "fa/render/cube_lut.h"
 #include "fa/render/ies.h"
 #include "fa/render/hdri.h"
@@ -97,17 +98,35 @@ Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path) {
     return std::vector<std::uint8_t>(text->begin(), text->end());
 }
 
-Result<Image> load_image(const stdfs::path& file) {
+Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits) {
     auto bytes = read_bytes(file);
     if (!bytes.ok()) return bytes.error();
-    return decode_image(bytes->data(), bytes->size());
+    return decode_image(bytes->data(), bytes->size(), limits, file.filename().string());
+}
+
+ImportLimits project_import_limits(const std::string& projectDir) {
+    ImportLimits limits;
+    const auto text = tooling_detail::read_file(stdfs::path(projectDir) / "factoria.json");
+    if (!text) return limits;
+    auto parsed = parse_json(*text, "factoria.json");
+    if (!parsed.ok() || !parsed->is_object() || !parsed->contains("importLimits"))
+        return limits;  // project.validate says why
+    auto r = import_limits_from_json((*parsed)["importLimits"], limits, "factoria.json");
+    if (!r.ok()) fail("invalid_argument", r.error().message, r.error().hint);
+    return limits;
+}
+
+ImportLimits project_import_limits_or_default(const std::string& projectDir) {
+    try {
+        return project_import_limits(projectDir);
+    } catch (const CommandError&) {
+        return {};
+    }
 }
 
 }  // namespace assets_detail
 
 namespace {
-
-constexpr std::uintmax_t kMaxSourceBytes = std::uintmax_t(512) << 20;
 
 struct Route {
     const char* importer;  // named in the result
@@ -151,7 +170,7 @@ std::string plan_destination(const std::string& arg, const stdfs::path& source, 
     return dest;
 }
 
-stdfs::path resolve_source(const std::string& projectDir, const std::string& arg) {
+stdfs::path resolve_source(const std::string& projectDir, const std::string& arg, const ImportLimits& limits) {
     if (arg.find("://") != std::string::npos)
         fail("invalid_argument", "assets.import reads files on this machine, and '" + arg + "' is a URL.",
              "Download the file first, then import its local path. Pass the page it came from as `sourceUrl` so the "
@@ -162,8 +181,9 @@ stdfs::path resolve_source(const std::string& projectDir, const std::string& arg
         fail("not_found",
              "The file '" + arg + "' does not exist" + (stdfs::is_directory(path, ec) ? " (it is a folder)." : "."),
              "Pass the absolute path of the file, or a path relative to the project folder.");
-    if (stdfs::file_size(path, ec) > kMaxSourceBytes)
-        fail("too_large", "'" + arg + "' is larger than 512 MB.", "Reduce it before importing.");
+    if (const auto size = stdfs::file_size(path, ec); !ec)
+        if (auto fit = check_import_limit(limits, ImportLimit::FileBytes, size, arg); !fit.ok())
+            fail("too_large", fit.error().message, fit.error().hint);
     return path;
 }
 
@@ -175,7 +195,8 @@ Result<ImportOutput> import_copy(const ImportRequest& request) {
     ImportOutput out;
     out.details = Json::object();
     if (assets::kind_of(request.dest) == assets::AssetKind::Texture) {
-        auto image = decode_image(bytes->data(), bytes->size());
+        auto image = decode_image(bytes->data(), bytes->size(), request.limits, request.source.filename().string());
+        if (!image.ok() && is_import_limit_error(image.error())) return image.error();
         if (!image.ok())
             return make_error("'" + request.source.filename().string() +
                                   "' is not an image the engine can read: " + image.error().message,
@@ -279,6 +300,42 @@ Result<std::string> glb_json(const std::vector<std::uint8_t>& b, const std::stri
     return std::string(reinterpret_cast<const char*>(b.data()) + 20, u32(12));
 }
 
+// The counts a glTF file declares against the project's limits, from its JSON alone, before any buffer is read: the
+// arrays of nodes, meshes, materials, images and buffers (maxNodes) and the vertices of every primitive (maxVertices,
+// from the `count` of the POSITION accessor it names).
+Result<void> check_gltf_limits(const Json& doc, const ImportLimits& limits, const std::string& file) {
+    for (const char* key : {"nodes", "meshes", "materials", "images", "buffers"})
+        if (doc.contains(key) && doc[key].is_array())
+            if (auto fit = check_import_limit(limits, ImportLimit::Nodes, doc[key].size(), file,
+                                              std::format("{} {}", doc[key].size(), key));
+                !fit.ok())
+                return fit;
+    if (!doc.contains("meshes") || !doc["meshes"].is_array() || !doc.contains("accessors") ||
+        !doc["accessors"].is_array())
+        return {};
+    const Json& accessors = doc["accessors"];
+    std::uint64_t vertices = 0;
+    for (const Json& mesh : doc["meshes"]) {
+        if (!mesh.is_object() || !mesh.contains("primitives") || !mesh["primitives"].is_array()) continue;
+        for (const Json& prim : mesh["primitives"]) {
+            if (!prim.is_object() || !prim.contains("attributes") || !prim["attributes"].is_object()) continue;
+            const Json& attrs = prim["attributes"];
+            if (!attrs.contains("POSITION") || !attrs["POSITION"].is_number_unsigned()) continue;
+            const std::uint64_t index = attrs["POSITION"].get<std::uint64_t>();
+            if (index >= accessors.size() || !accessors[index].is_object() || !accessors[index].contains("count") ||
+                !accessors[index]["count"].is_number_unsigned())
+                continue;
+            const std::uint64_t count = accessors[index]["count"].get<std::uint64_t>();
+            vertices = count > UINT64_MAX - vertices ? UINT64_MAX : vertices + count;
+            if (auto fit = check_import_limit(limits, ImportLimit::Vertices, vertices, file,
+                                              std::format("{} vertices", vertices));
+                !fit.ok())
+                return fit;
+        }
+    }
+    return {};
+}
+
 // A .gltf (or .glb) with the .bin buffers and images it refers to, which sit next to it (or in subfolders) and are copied along.
 Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<std::uint8_t> bytes,
                                       const std::string& jsonText) {
@@ -290,6 +347,7 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
     if (!doc->is_object() || !doc->contains("asset"))
         return make_error("'" + file + "' is not a glTF file (it has no \"asset\" section).",
                           "Export the model as glTF 2.0 (.gltf or .glb) from your 3D tool.");
+    if (auto fit = check_gltf_limits(*doc, request.limits, file); !fit.ok()) return fit.error();
     ImportOutput out;
     out.files.push_back({request.dest, std::move(bytes)});
     const stdfs::path from = request.source.parent_path();
@@ -321,6 +379,9 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
                 continue;
             }
             if (!seen.insert(norm).second) continue;
+            if (const auto sideSize = stdfs::file_size(from / norm, ec); !ec)
+                if (auto fit = check_import_limit(request.limits, ImportLimit::FileBytes, sideSize, raw); !fit.ok())
+                    return fit.error();
             auto side = read_bytes(from / norm);
             if (!side.ok()) return side.error();
             out.files.push_back({toDir + "/" + norm, std::move(*side)});
@@ -398,8 +459,10 @@ Result<ImportOutput> import_psd(const ImportRequest& request) {
     if (bytes->size() < 4 || std::string_view(reinterpret_cast<const char*>(bytes->data()), 4) != "8BPS")
         return make_error("'" + file + "' is not a Photoshop (.psd) file.",
                           "Large documents (.psb) are not supported: flatten and save a PNG.");
-    auto merged = decode_image(bytes->data(), bytes->size());
-    auto layered = imgedit::read_psd_layers(*bytes, file);
+    auto merged = decode_image(bytes->data(), bytes->size(), request.limits, file);
+    if (!merged.ok() && is_import_limit_error(merged.error())) return merged.error();
+    auto layered = imgedit::read_psd_layers(*bytes, file, request.limits);
+    if (!layered.ok() && is_import_limit_error(layered.error())) return layered.error();
     ImportOutput out;
     if (layered.ok() && !layered->layers.empty()) {
         const imgedit::PsdDocument& psd = *layered;
@@ -676,7 +739,8 @@ std::vector<std::string> default_next_steps(const std::string& path) {
 
 Json import_asset(const std::string& projectDir, const Json& a) {
     const std::string sourceArg = arg_string(a, "source", true);
-    const stdfs::path source = resolve_source(projectDir, sourceArg);
+    const ImportLimits limits = project_import_limits(projectDir);
+    const stdfs::path source = resolve_source(projectDir, sourceArg, limits);
     const std::string ext = to_lower(source.extension().string());
     // A MIDI file becomes a song document (the same as music.import_midi, which has the options).
     if (ext == ".mid" || ext == ".midi") {
@@ -707,6 +771,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     }
     ImportRequest request;
     request.source = source;
+    request.limits = limits;
     request.dest = plan_destination(arg_string(a, "path", false), source, route->second);
     (void)project_write_file(
         projectDir,

@@ -729,3 +729,151 @@ TEST_CASE("assets.import: an .ies lamp profile is checked and copied to assets/l
     CHECK(failed.error.dump().find("broken.ies:") != std::string::npos);
     CHECK_FALSE(p.exists("assets/lights/broken.ies"));
 }
+
+// ---- import limits (fa/core/import_limits.h): the project's "importLimits" reach every importer ----------------------
+
+namespace {
+
+std::string error_text(const CommandResult& r) {
+    return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
+}
+
+bool names(const std::string& text, std::initializer_list<const char*> parts) {
+    for (const char* part : parts)
+        if (text.find(part) == std::string::npos) return false;
+    return true;
+}
+
+void set_limits(AssetsProject& p, const std::string& json) {
+    write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+}
+
+}  // namespace
+
+TEST_CASE("assets.import: a PNG over importLimits names the file, the limit and the setting; raising it imports") {
+    AssetsProject p;
+    Image img;
+    img.width = 20;
+    img.height = 20;
+    img.rgba.assign(20 * 20 * 4, 200);
+    const auto png = encode_png(img);
+    const std::string source = art(p, "tiles.png", std::string(png.begin(), png.end()));
+    set_limits(p, R"({"maxImagePixels": 100})");
+    const CommandResult over = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(
+        names(error_text(over), {"tiles.png", "20 x 20 pixels", "maxImagePixels = 100", "importLimits.maxImagePixels"}),
+        error_text(over));
+    CHECK_FALSE(p.exists("assets/tiles.png"));
+    set_limits(p, R"({"maxImagePixels": 400})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "copy");
+}
+
+TEST_CASE("importLimits of factoria.json reach the readers of the project's pictures, not only assets.import") {
+    AssetsProject p;
+    Image img;
+    img.width = img.height = 20;
+    img.rgba.assign(20 * 20 * 4, 255);
+    std::filesystem::create_directories(p.file("assets"));
+    write_png(p.file("assets/tiles.png"), img);
+    set_limits(p, R"({"maxImagePixels": 100})");
+    // The table is read from the project of the command: a 20 x 20 picture (400 pixels) is over it.
+    for (const char* command : {"assets.check_art", "assets.preview_sheet"}) {
+        const CommandResult over = p.call(command, {{"path", "assets/tiles.png"}});
+        REQUIRE_FALSE(over.ok);
+        CHECK_MESSAGE(names(error_text(over),
+                            {"tiles.png", "20 x 20 pixels", "maxImagePixels = 100", "importLimits.maxImagePixels"}),
+                      command, ": ", error_text(over));
+    }
+    const CommandResult sheet = p.call("assets.contact_sheet", {{"paths", Json::array({"assets/tiles.png"})}});
+    REQUIRE_FALSE(sheet.ok);
+    CHECK_MESSAGE(names(error_text(sheet), {"maxImagePixels = 100"}), error_text(sheet));
+    // Raised, the same picture is read; the default table never refused it.
+    set_limits(p, R"({"maxImagePixels": 400})");
+    CHECK(p.call("assets.check_art", {{"path", "assets/tiles.png"}}).ok);
+    std::filesystem::remove(p.file("factoria.json"));
+    CHECK(p.call("assets.check_art", {{"path", "assets/tiles.png"}}).ok);
+}
+
+TEST_CASE("assets.import: a source file over maxFileBytes is refused before it is read") {
+    AssetsProject p;
+    const std::string source = art(p, "huge.ttf", std::string(2048, 'x'));
+    set_limits(p, R"({"maxFileBytes": 1000})");
+    const CommandResult over = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(names(error_text(over), {"huge.ttf", "maxFileBytes = 1000", "importLimits.maxFileBytes"}),
+                  error_text(over));
+}
+
+TEST_CASE(
+    "assets.import: an invalid importLimits in factoria.json is an error with the pointer, not a silent default") {
+    AssetsProject p;
+    const std::string source = art(p, "a.ttf", "x");
+    set_limits(p, R"({"maxLayer": 5})");
+    const CommandResult bad = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(names(error_text(bad), {"#/importLimits/maxLayer", "maxLayers"}), error_text(bad));
+}
+
+TEST_CASE("assets.import: a glTF with more nodes or vertices than the limit is refused from its JSON") {
+    AssetsProject p;
+    const std::string text =
+        R"({"asset":{"version":"2.0"},"nodes":[{},{},{}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+        R"("accessors":[{"count":5000,"componentType":5126,"type":"VEC3"}]})";
+    const std::string source = art(p, "scene.gltf", text);
+    set_limits(p, R"({"maxNodes": 2})");
+    const CommandResult nodes = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(nodes.ok);
+    CHECK_MESSAGE(names(error_text(nodes), {"scene.gltf", "3 nodes", "maxNodes = 2", "importLimits.maxNodes"}),
+                  error_text(nodes));
+    set_limits(p, R"({"maxVertices": 4000})");
+    const CommandResult vertices = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(vertices.ok);
+    CHECK_MESSAGE(names(error_text(vertices), {"scene.gltf", "5000 vertices", "maxVertices = 4000"}),
+                  error_text(vertices));
+    set_limits(p, R"({"maxVertices": 5000, "maxNodes": 3})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "gltf");
+}
+
+TEST_CASE("assets.import: an OBJ with more vertices than the limit is refused at the line that goes over") {
+    AssetsProject p;
+    const std::string source = art(p, "quad.obj", "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf 1 2 3 4\n");
+    set_limits(p, R"({"maxVertices": 3})");
+    const CommandResult over = p.call("assets.import", {{"source", source}, {"license", "CC0"}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(names(error_text(over), {"quad.obj", "maxVertices = 3", "importLimits.maxVertices"}),
+                  error_text(over));
+    set_limits(p, R"({"maxVertices": 6})");  // 4 positions, 6 vertices once the two triangles have flat normals
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}})["importer"] == "obj");
+}
+
+TEST_CASE("assets.import: an Aseprite file over the layer, frame, cel and decompressed-size limits is refused before "
+          "it allocates") {
+    AssetsProject p;
+    std::vector<Bytes> first = {layer("a"), layer("b"), cel_zlib(0, 0, 0, 8, 8, rgba_block(64, {1, 2, 3, 255}))};
+    std::vector<Bytes> frames = {frame(100, first), frame(100, {cel_linked(0, 0)})};
+    const std::string source = art(p, "hero.aseprite", aseprite(8, 8, 32, frames));
+    set_limits(p, R"({"maxLayers": 1})");
+    const CommandResult frameCount = p.call("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(frameCount.ok);
+    CHECK_MESSAGE(
+        names(error_text(frameCount), {"hero.aseprite", "2 frames", "maxLayers = 1", "importLimits.maxLayers"}),
+        error_text(frameCount));
+    const std::string oneFrame = art(p, "one.aseprite", aseprite(8, 8, 32, {frame(100, first)}));
+    const CommandResult layers = p.call("assets.import", {{"source", oneFrame}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(layers.ok);
+    CHECK_MESSAGE(names(error_text(layers), {"one.aseprite", "2 layers", "maxLayers = 1", "importLimits.maxLayers"}),
+                  error_text(layers));
+    set_limits(p, R"({"maxDecompressedBytes": 100})");  // the 8 x 8 cel inflates to 256 bytes
+    const CommandResult cel = p.call("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(cel.ok);
+    CHECK_MESSAGE(
+        names(error_text(cel), {"hero.aseprite", "maxDecompressedBytes = 100", "importLimits.maxDecompressedBytes"}),
+        error_text(cel));
+    set_limits(p, R"({"maxImagePixels": 100})");  // the sheet of 2 frames of 8 x 8 is 128 pixels
+    const CommandResult sheet = p.call("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}});
+    REQUIRE_FALSE(sheet.ok);
+    CHECK_MESSAGE(names(error_text(sheet), {"2 frames of 8 x 8 pixels", "maxImagePixels = 100"}), error_text(sheet));
+    set_limits(p, R"({"maxLayers": 2, "maxDecompressedBytes": 256, "maxImagePixels": 128})");
+    CHECK(p.ok("assets.import", {{"source", source}, {"license", "CC0"}, {"flat", true}})["importer"] == "aseprite");
+}

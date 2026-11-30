@@ -21,6 +21,7 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/model_uv.h"
@@ -52,6 +53,8 @@ struct ImportRequest {
     std::string dest;    // project-relative path of files[0] (the folder of the sidecars)
     int columns = 0;     // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
     bool flat = false;   // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    ImportLimits
+        limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
 };
 
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
@@ -356,7 +359,14 @@ void require_usable_manifest(const std::string& projectDir);
 // A file name that is safe in a path, a glTF uri and a JSON key on every OS: "My Hero (2)" -> "My_Hero__2_".
 std::string safe_file_name(const std::string& name, const char* fallback);
 Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path);
-// The pixels of an image file, or the error that says why they cannot be read.
-Result<Image> load_image(const stdfs::path& file);
+// The pixels of an image file, or the error that says why they cannot be read. An image over `limits` is refused from its
+// header, before the pixels are allocated; the error names the file's name.
+Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits = {});
+// The "importLimits" of the project's factoria.json (the defaults when the project has none or no factoria.json). A value that
+// is not valid throws a CommandError that says where, so an import never runs with limits the user did not mean.
+ImportLimits project_import_limits(const std::string& projectDir);
+// The same, for a check that reports and goes on: an invalid "importLimits" gives the defaults here (project.validate
+// names the problem; the commands that import refuse it).
+ImportLimits project_import_limits_or_default(const std::string& projectDir);
 
 }  // namespace fa::assets_detail

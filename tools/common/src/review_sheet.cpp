@@ -708,7 +708,7 @@ bool declared_size(const std::vector<std::uint8_t>& d, bool tgaExtension, std::u
     return false;
 }
 
-Rendered render_image(const stdfs::path& file) {
+Rendered render_image(const stdfs::path& file, const ImportLimits& limits) {
     std::error_code ec;
     const std::uintmax_t bytes = stdfs::file_size(fs::os_path(file), ec);
     if (!ec && bytes > kMaxImageBytes)
@@ -726,7 +726,7 @@ Rendered render_image(const stdfs::path& file) {
         if (w * h > kMaxImagePixels)  // 64-bit: both are at most 2^32
             return failed_tile(std::format("the picture is {}x{}; the most a review reads is {} million pixels", w, h,
                                            kMaxImagePixels / 1'000'000));
-        loaded = decode_image(data->data(), data->size());
+        loaded = decode_image(data->data(), data->size(), limits, file.filename().string());
     }  // the file's bytes are freed before the pixels are counted
     if (!loaded.ok()) return failed_tile(loaded.error().message);
     Rendered r;
@@ -1243,6 +1243,7 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
     Reserved guard{projectDir, reserved.value.value("id", std::string())};
     const std::string id = guard.id;
 
+    const ImportLimits importLimits = project_import_limits(projectDir);
     std::vector<Rendered> rendered(req.items.size());
     std::vector<std::string> warnings;
     // Each picture is fitted into its thumbnail right after it is drawn and the original dropped: a sheet of 48 big pictures must not hold
@@ -1257,7 +1258,7 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
     for (std::size_t i = 0; i < req.items.size(); ++i) {
         const Item& item = req.items[i];
         if (item.type == "image")
-            rendered[i] = render_image(project_file(projectDir, item.source));
+            rendered[i] = render_image(project_file(projectDir, item.source), importLimits);
         else if (item.type == "vector")
             rendered[i] = render_vector(project_file(projectDir, item.source), layout.thumb);
         else

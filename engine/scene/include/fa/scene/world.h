@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/reflect.h"
@@ -296,6 +297,10 @@ public:
     const FeelState& feel() const { return feel_; }
     // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
     // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
+    // The project's importLimits (factoria.json), set by the runtime: the readers that decode a project picture on their own
+    // (terrain heightmaps, holes and splat maps) refuse a file over them (fa/core/import_limits.h).
+    const ImportLimits& import_limits() const { return importLimits_; }
+    void set_import_limits(const ImportLimits& limits) { importLimits_ = limits; }
     InterpState& interp() { return interp_; }
     const InterpState& interp() const { return interp_; }
     // The pose `e` has now is a jump, not a move: the next draw shows it where it is instead of blending from where it was.
@@ -447,6 +452,7 @@ private:
     Rng rng_;
     FeelState feel_;
     InterpState interp_;
+    ImportLimits importLimits_;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;
     UiTooltipSettings tooltipSettings_;

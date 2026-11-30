@@ -17,6 +17,11 @@ namespace {
 struct Bad {
     std::string message;
 };
+// A size over a project import limit (fa/core/import_limits.h): read_psd_layers returns it as it is, so the importer says
+// which setting raises it instead of falling back to the merged image.
+struct LimitHit {
+    Error error;
+};
 
 class Reader {
 public:
@@ -89,8 +94,9 @@ struct Record {
     // layer mask
     bool hasMask = false, maskDisabled = false, maskInvert = false;
     int mTop = 0, mLeft = 0, mBottom = 0, mRight = 0, maskDefault = 0;
-    int width() const { return std::max(0, right - left); }
-    int height() const { return std::max(0, bottom - top); }
+    // 64-bit: the four edges are whatever a hostile file wrote, and right - left can overflow an int.
+    std::int64_t width() const { return std::max<std::int64_t>(0, std::int64_t(right) - left); }
+    std::int64_t height() const { return std::max<std::int64_t>(0, std::int64_t(bottom) - top); }
 };
 
 std::string utf16be_to_utf8(const std::uint8_t* p, std::size_t chars) {
@@ -125,7 +131,7 @@ std::string utf16be_to_utf8(const std::uint8_t* p, std::size_t chars) {
 
 // One channel's samples, reduced to 8 bit. `data` starts at the compression code.
 std::vector<std::uint8_t> decode_channel(const std::uint8_t* data, std::size_t len, int w, int h, int depth,
-                                         const std::string& what) {
+                                         const std::string& what, const ImportLimits& limits, const std::string& file) {
     if (w <= 0 || h <= 0) return {};
     if (len < 2) throw Bad{what + ": the channel has no data"};
     const int comp = (data[0] << 8) | data[1];
@@ -162,7 +168,9 @@ std::vector<std::uint8_t> decode_channel(const std::uint8_t* data, std::size_t l
             at = end;
         }
     } else if (comp == 2 || comp == 3) {
-        auto z = zlib_decompress(std::string_view(reinterpret_cast<const char*>(d), n), total);
+        auto z = zlib_decompress(std::string_view(reinterpret_cast<const char*>(d), n), total, limits,
+                                 file + " (" + what + ")");
+        if (!z.ok() && is_import_limit_error(z.error())) throw LimitHit{z.error()};
         if (!z.ok()) throw Bad{what + ": zip data does not decompress (" + z.error().message + ")"};
         if (z->size() < total) throw Bad{what + ": zip data is shorter than the layer"};
         raw.assign(z->begin(), z->begin() + std::ptrdiff_t(total));
@@ -228,7 +236,8 @@ const char* blend_from_key(const std::string& key, std::vector<std::string>& war
 
 }  // namespace
 
-Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file) {
+Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file,
+                                    const ImportLimits& limits) {
     try {
         Reader r(bytes);
         if (r.tag() != "8BPS") return make_error("'" + file + "' is not a Photoshop file.", "");
@@ -255,8 +264,8 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
                                           : mode == 9 ? "Lab"
                                                       : "other"),
                               "In Photoshop use Image > Mode > RGB Color and save again.");
-        if (width <= 0 || height <= 0 || width > 30000 || height > 30000)
-            return make_error("'" + file + "' has an invalid size.", "");
+        if (width <= 0 || height <= 0) return make_error("'" + file + "' has an invalid size.", "");
+        if (auto fit = check_image_size(limits, width, height, file); !fit.ok()) return fit.error();
         r.skip(r.u32());  // colour mode data
         r.skip(r.u32());  // image resources
         const std::size_t miscLen = r.u32();
@@ -293,6 +302,10 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
         int count = r.i16();
         if (count == 0) return doc;
         if (count < 0) count = -count;
+        if (auto fit = check_import_limit(limits, ImportLimit::Layers, std::uint64_t(count), file,
+                                          std::format("{} layers", count));
+            !fit.ok())
+            return fit.error();
         std::vector<Record> recs;
         for (int i = 0; i < count; ++i) {
             Record rec;
@@ -373,23 +386,39 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
             const Record& rec = recs[i];
             std::map<int, std::vector<std::uint8_t>> planes;
             std::map<int, std::pair<int, int>> sizes;
+            // The layer's own size against the limits BEFORE any allocation sized by it (a record with no channels still
+            // gets its picture below), and small enough for an int whatever the limits are.
+            if (rec.divider == 0 && rec.width() > 0 && rec.height() > 0) {
+                if (auto fit = check_image_size(limits, rec.width(), rec.height(),
+                                                std::format("{} (layer '{}')", file, rec.name));
+                    !fit.ok())
+                    throw LimitHit{fit.error()};
+                if (rec.width() > (1 << 28) || rec.height() > (1 << 28))
+                    throw Bad{std::format("layer '{}' is too large", rec.name)};
+            }
             for (const ChannelInfo& ci : rec.channels) {
                 const std::size_t start = r.pos();
                 const bool isMask = ci.id == -2 || ci.id == -3;
-                const int w = isMask ? std::max(0, rec.mRight - rec.mLeft) : rec.width();
-                const int h = isMask ? std::max(0, rec.mBottom - rec.mTop) : rec.height();
+                const std::int64_t w64 =
+                    isMask ? std::max<std::int64_t>(0, std::int64_t(rec.mRight) - rec.mLeft) : rec.width();
+                const std::int64_t h64 =
+                    isMask ? std::max<std::int64_t>(0, std::int64_t(rec.mBottom) - rec.mTop) : rec.height();
                 if (ci.length > r.size() - std::min(r.size(), start))
                     throw Bad{std::format("channel data of layer '{}' runs past the file", rec.name)};
-                if (std::int64_t(w) * h > 200'000'000) throw Bad{std::format("layer '{}' is too large", rec.name)};
+                if (auto fit = check_image_size(limits, w64, h64, std::format("{} (layer '{}')", file, rec.name));
+                    !fit.ok())
+                    throw LimitHit{fit.error()};
+                if (w64 > (1 << 28) || h64 > (1 << 28)) throw Bad{std::format("layer '{}' is too large", rec.name)};
+                const int w = int(w64), h = int(h64);
                 if (ci.id >= -1 && ci.id <= 2 && rec.divider == 0)
-                    planes[ci.id] =
-                        decode_channel(r.ptr(ci.length), ci.length, w, h, depth, "layer '" + rec.name + "'");
+                    planes[ci.id] = decode_channel(r.ptr(ci.length), ci.length, w, h, depth, "layer '" + rec.name + "'",
+                                                   limits, file);
                 else if (ci.id == -2 && rec.divider == 0 && rec.hasMask)
-                    planes[-2] =
-                        decode_channel(r.ptr(ci.length), ci.length, w, h, depth, "mask of layer '" + rec.name + "'");
+                    planes[-2] = decode_channel(r.ptr(ci.length), ci.length, w, h, depth,
+                                                "mask of layer '" + rec.name + "'", limits, file);
                 r.seek(start + ci.length);
             }
-            const int w = rec.width(), h = rec.height();
+            const int w = int(rec.width()), h = int(rec.height());
             if (rec.divider != 0 || w == 0 || h == 0) continue;
             Image img;
             img.width = w;
@@ -498,6 +527,8 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
         }
         doc.layers = std::move(stack[0].children);
         return doc;
+    } catch (const LimitHit& hit) {
+        return hit.error;
     } catch (const Bad& b) {
         return make_error("Cannot read the layers of '" + file + "': " + b.message + ".",
                           "The merged image can still be imported.");

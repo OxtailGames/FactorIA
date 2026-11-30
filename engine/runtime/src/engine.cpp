@@ -270,6 +270,8 @@ void Engine::Impl::apply_project_settings() {
     fixedDt = 1.0 / std::max(1.0, project.fixedHz);
     world.interp().enabled = project.renderInterpolation;  // fa/scene/interpolation.h
     world.interp().snapDistance = project.renderInterpolationSnapDistance;
+    world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
+    if (renderer) renderer->set_import_limits(project.importLimits);
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
     if (cfg.forceTouch) input.set_force_touch(true);
@@ -1326,6 +1328,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         } else {
             if (config.shaderCompiler)
                 I.renderer->set_shader_compiler(config.shaderCompiler);  // before any scene loads
+            I.renderer->set_import_limits(I.project.importLimits);       // before any texture or model loads
             I.renderer->set_ui_scale(I.world.ui_scale());  // the project's, applied before the renderer existed
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same

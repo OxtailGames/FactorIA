@@ -63,11 +63,11 @@ bool is_reserved_name(const std::string& name) {
 }
 
 // A layer people made: has it anything drawn on it? (A blank paint layer, the one the first bake adds, has not.)
-bool layer_has_content(const std::string& projectDir, const Json& layer) {
+bool layer_has_content(const std::string& projectDir, const Json& layer, const ImportLimits& limits) {
     const std::string kind = layer.is_object() ? layer.value("kind", std::string()) : std::string();
     if (kind == "pixels" || kind == "provider") {
         if (!layer.contains("source") || !layer["source"].is_string()) return false;
-        auto img = load_image(project_file(projectDir, layer["source"].get<std::string>()).string());
+        auto img = load_image(project_file(projectDir, layer["source"].get<std::string>()).string(), limits);
         if (!img.ok()) return true;  // cannot tell: assume it matters
         for (std::size_t i = 3; i < img->rgba.size(); i += 4)
             if (img->rgba[i] != 0) return true;
@@ -167,12 +167,13 @@ void apply_texture(MeshData& mesh, const ModelDoc& doc, const std::string& png) 
 Result<TextureBake> bake_model_texture(const std::string& projectDir, const ModelDoc& doc, const ModelBuild& build,
                                        const std::string& output, const std::string& previousLayout) {
     TextureBake out;
+    const ImportLimits limits = assets_detail::project_import_limits(projectDir);
     const ModelTexturing& T = *doc.texturing;
     ModelTextureInput in;
     in.mesh = &build.data;
     in.settings = &T;
     for (const auto& [name, m] : doc.materialTexturing) in.mappings.emplace_back(name, m);
-    in.images = [](const std::string& path) -> Result<Image> { return load_image(path); };
+    in.images = [limits](const std::string& path) -> Result<Image> { return load_image(path, limits); };
     if (build.uv) in.uvTextureSize = build.uv->textureSize;
     if (doc.uv) in.uvPadding = doc.uv->padding;
     auto baked = bake_model_textures(in);
@@ -267,7 +268,7 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
         if (layoutMoved || oldW != L.size || oldH != L.size)
             for (const Json& l : layers)
                 if (l.is_object() && !is_reserved_name(l.value("name", std::string())) &&
-                    layer_has_content(projectDir, l))
+                    layer_has_content(projectDir, l, limits))
                     painted = true;
         if (oldW != L.size || oldH != L.size) {
             json["width"] = L.size;

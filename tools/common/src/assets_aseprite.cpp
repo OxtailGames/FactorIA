@@ -22,7 +22,6 @@ namespace fa::assets_detail {
 
 namespace {
 
-constexpr std::size_t kMaxSheetPixels = std::size_t(1) << 27;  // 512 MB of RGBA
 constexpr int kLayerGroup = 1, kLayerTilemap = 2;
 constexpr int kLayerVisible = 1, kLayerBackground = 8, kLayerReference = 64;
 
@@ -112,6 +111,11 @@ struct Ase {
     std::vector<Frame> frames;
     std::vector<Tag> tags;
     int tilemapCels = 0;
+    // What the project allows (fa/core/import_limits.h), the file's name for errors, and the limit error a cel hit: the
+    // cel reader answers with a text, and parse() returns this one as it is instead of "not a valid Aseprite file".
+    ImportLimits limits;
+    std::string file;
+    std::optional<Error> limitError;
 };
 
 const char* blend_name(int mode) {
@@ -225,9 +229,17 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     const std::size_t bytesPerPixel = std::size_t(ase.depth / 8);
     const std::size_t expected = std::size_t(cel.width) * std::size_t(cel.height) * bytesPerPixel;
     if (c.overrun()) return "a cel chunk is cut short";
-    // A cel bigger than the largest sheet is no sprite (and 65535 x 65535 px of RGBA is 16 GB to allocate before a byte is read).
-    if (expected > kMaxSheetPixels * 4)
-        return std::format("{}: the cel is {}x{} px, too large", where, cel.width, cel.height);
+    // A cel bigger than the limits is refused before a byte is allocated (65535 x 65535 px of RGBA is 16 GB), and so is a
+    // compressed cel that claims more than a deflate stream of its size can hold.
+    {
+        const std::string name = std::format("{} ({})", ase.file, where);
+        Result<void> fit = check_image_size(ase.limits, cel.width, cel.height, name);
+        if (fit.ok()) fit = check_inflate_size(ase.limits, expected, type == 2 ? c.remaining() : expected, name);
+        if (!fit.ok()) {
+            ase.limitError = fit.error();
+            return fit.error().message;
+        }
+    }
     if (type == 0) {
         const std::uint8_t* raw = c.take(expected);
         if (!raw) return std::format("{}: the pixel data is cut short", where);
@@ -258,9 +270,11 @@ void read_tags_chunk(Cursor& c, Ase& ase) {
     }
 }
 
-Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& file) {
+Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& file, const ImportLimits& limits) {
     Cursor c(bytes.data(), bytes.size());
     Ase ase;
+    ase.limits = limits;
+    ase.file = file;
     c.skip(4);  // file size
     if (c.u16() != 0xA5E0)
         return bad(file, "it does not start with the Aseprite signature (is it really an .aseprite file?)");
@@ -277,10 +291,18 @@ Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& fil
     if (ase.depth != 32 && ase.depth != 16 && ase.depth != 8)
         return bad(file, std::format("color depth {} is not 32 (RGBA), 16 (grayscale) or 8 (indexed)", ase.depth));
     if (ase.width == 0 || ase.height == 0 || frameCount == 0) return bad(file, "the sprite has no pixels or no frames");
-    if (std::size_t(ase.width) * std::size_t(ase.height) * std::size_t(frameCount) > kMaxSheetPixels)
-        return make_error(std::format("'{}' has {} frames of {}x{} px: the sprite sheet would be too large.", file,
-                                      frameCount, ase.width, ase.height),
-                          "Import a smaller sprite, or export the frames you need from Aseprite as a PNG sheet.");
+    if (auto fit = check_image_size(limits, ase.width, ase.height, file); !fit.ok()) return fit.error();
+    if (auto fit = check_import_limit(limits, ImportLimit::Layers, std::uint64_t(frameCount), file,
+                                      std::format("{} frames", frameCount));
+        !fit.ok())
+        return fit.error();
+    // The frames are laid out in ONE sprite sheet picture, so all of them together are one picture's pixels.
+    if (auto fit = check_import_limit(
+            limits, ImportLimit::ImagePixels,
+            std::uint64_t(ase.width) * std::uint64_t(ase.height) * std::uint64_t(frameCount), file,
+            std::format("{} frames of {} x {} pixels (the sprite sheet)", frameCount, ase.width, ase.height));
+        !fit.ok())
+        return fit.error();
 
     std::vector<int> lastAtLevel;
     ase.frames.resize(std::size_t(frameCount));
@@ -312,7 +334,12 @@ Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& fil
                 case 0x2019: read_palette_chunk(body, ase); break;
                 default: break;  // color profile, user data, slices, tilesets...: not needed for the sheet
             }
-            if (!problem.empty()) return bad(file, problem);
+            if (!problem.empty()) return ase.limitError ? *ase.limitError : bad(file, problem);
+            if (type == 0x2004)
+                if (auto fit = check_import_limit(limits, ImportLimit::Layers, ase.layers.size(), file,
+                                                  std::format("{} layers", ase.layers.size()));
+                    !fit.ok())
+                    return fit.error();
             if (body.overrun() && type != 0x2005)
                 return bad(file, std::format("a chunk (type 0x{:04x}) of frame {} is cut short", type, f));
             c.seek(chunkStart + chunkBytes);
@@ -801,7 +828,7 @@ Result<ImportOutput> import_flat_sheet(const Ase& ase, const ImportRequest& requ
 
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request) {
     const std::string file = request.source.filename().string();
-    auto parsed = parse(bytes, file);
+    auto parsed = parse(bytes, file, request.limits);
     if (!parsed.ok()) return parsed.error();
     return request.flat ? import_flat_sheet(*parsed, request) : import_document(*parsed, request, file);
 }

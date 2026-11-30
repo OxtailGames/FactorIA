@@ -214,6 +214,7 @@ Frames cut_frames(const std::string& rel, const Image& img, bool all) {
 }
 
 Json contact_sheet_command(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     if (!a.is_object())
         fail("invalid_argument", "assets.contact_sheet expects an object.",
              "Pass {\"paths\": [\"assets/hero.png\", \"assets/enemy.png\"]}.");
@@ -335,7 +336,7 @@ Json contact_sheet_command(const std::string& projectDir, const Json& a) {
             labels.push_back(base_name(rel));
             info = "model";
         } else {
-            auto loaded = load_image(project_file(projectDir, rel));
+            auto loaded = load_image(project_file(projectDir, rel), limits);
             if (!loaded.ok()) fail("invalid_argument", "'" + rel + "': " + loaded.error().message, loaded.error().hint);
             Frames frames = cut_frames(rel, *loaded, allFrames);
             for (std::size_t i = 0; i < frames.frames.size(); ++i) {

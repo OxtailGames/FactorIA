@@ -161,6 +161,7 @@ double reference_height(const std::string& projectDir, const std::string& ref, s
 }
 
 Json model_import_clean_command(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     check_arg_keys("model.import_clean", a, "",
                    {"source",         "out",          "overwrite",     "upAxis",   "weldDistance",
                     "removeFloating", "minPieceSize", "origin",        "height",   "reference",
@@ -335,7 +336,7 @@ Json model_import_clean_command(const std::string& projectDir, const Json& a) {
     if (o.remesh) {
         for (const MeshSubmesh& sm : gm.data.submeshes) {
             if (sm.material.texture.empty() || images.count(sm.material.name)) continue;
-            auto img = load_image(sm.material.texture);
+            auto img = load_image(stdfs::path(sm.material.texture), limits);
             if (img.ok() && !img->empty())
                 images.emplace(sm.material.name, std::move(*img));
             else
