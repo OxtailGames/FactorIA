@@ -501,7 +501,8 @@ sparse count) and the total vertices placed by all the mesh nodes against `maxVe
 with its JSON pointer. The models the engine loads when the game runs (mesh geometry, surface, skeleton, physics shapes,
 animation, particles, occlusion, the model `mesh` node) use the World's or the renderer's table. Each cache keeps the limits its
 entry was read under, so a change of the table takes effect without a restart: a model read under generous limits is read again
-(and refused) after they are lowered, and one that was refused loads after they are raised. Collider shapes, an Animator's skeleton,
+(and refused) after they are lowered, and one that was refused loads after they are raised. The renderer's own loaded meshes and
+textures are the exception: they stay on the GPU when a limit is lowered (see below). Collider shapes, an Animator's skeleton,
 a particle emitter's mesh and the occluders notice the change on their next step; a collider or skeleton that was refused
 stays refused only while the limits stay as they were. The `bones2d` sprite outlines and the script's
 `render.textureFromPNG` use the project's table too. There is no OBJ loader in the engine, only the importer reads OBJ.
@@ -528,8 +529,9 @@ A texture or model the renderer refused because of a limit shows the missing-tex
 renderer's table changes (`Renderer::set_import_limits`, called when the project's `factoria.json` is read again), the next frame
 that asks for it reads it again with the new table: raised enough, it loads in place (the pointers things hold stay valid), and
 under the same table it is refused again with one new error. A texture or model that already loaded is not taken back when a limit is
-lowered: it stays on the GPU until its file reloads or the game restarts. A refusal that has nothing to do with limits (a missing or
-damaged file) is not tried again by a change of the table, only by a reload of the file.
+lowered: it stays on the GPU until its file reloads or the game restarts. A texture packed into an atlas (`assets.json` `packed`) follows its atlas: when the atlas was
+refused by a limit, the pictures packed into it are refused too and load again, with the atlas, after the limit is raised. A refusal
+that has nothing to do with limits (a missing or damaged file) is not tried again by a change of the table, only by a reload of the file.
 
 ## Checks
 

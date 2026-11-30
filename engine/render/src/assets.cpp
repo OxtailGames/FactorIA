@@ -530,9 +530,11 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
 }  // namespace
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
-                 std::string& error, const ImportLimits& limits) {
+                 std::string& error, const ImportLimits& limits, bool* limitRefusal) {
+    if (limitRefusal) *limitRefusal = false;
     if (auto fit = gltf_check_limits(bytes, size, path, limits);
         !fit) {  // the counts the file declares, before cgltf reads them
+        if (limitRefusal) *limitRefusal = is_import_limit_error(fit.error());  // before the hint joins the message
         error = fit.error().message + " " + fit.error().hint;
         return false;
     }
@@ -607,7 +609,7 @@ class MeshLoader {
 public:
     MeshLoader(Assets& assets) : assets_(assets) {}
 
-    bool load(const std::string& path, MeshAsset& out, std::string& error) {
+    bool load(const std::string& path, MeshAsset& out, std::string& error, bool& limitRefusal) {
         AssetLoadScope trace("mesh",
                              path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
         auto bytes = fs::read_bytes(path);
@@ -616,7 +618,8 @@ public:
             return false;
         }
         PreparedMesh prepared;
-        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error, assets_.import_limits())) return false;
+        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error, assets_.import_limits(), &limitRefusal))
+            return false;
         upload(path, prepared, out);
         return true;
     }
@@ -1207,12 +1210,13 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex) {
 
 // Uploads a KTX2 file in the best format the GPU samples. Falls back to RGBA8 when the driver rejects a compressed one.
 bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name,
-                         std::string& error, std::string& hint) {
+                         std::string& error, std::string& hint, bool& limitRefusal) {
     for (bool compressed : {true, false}) {
         auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed, importLimits_, name);
         if (!tex) {
             error = tex.error().message;
-            if (is_import_limit_error(tex.error())) hint = tex.error().hint;
+            limitRefusal = is_import_limit_error(tex.error());
+            if (limitRefusal) hint = tex.error().hint;
             return false;
         }
         if (upload_transcoded(t, *tex)) return true;
@@ -1482,9 +1486,9 @@ std::string Assets::missing_hint(const std::string& path, std::string_view ext) 
 }
 
 void Assets::note_failure(const std::string& kind, const std::string& path, const std::string& message,
-                          const std::string& hint) {
+                          const std::string& hint, bool limitRefusal) {
     if (failure_logged(kind, path)) return;
-    failures_.push_back({kind, path, message, hint, limitsGen_});
+    failures_.push_back({kind, path, message, hint, limitsGen_, limitRefusal});
     const bool hinted =
         hint.empty() || message.find(hint) != std::string::npos;  // a shader diagnostic carries its hints
     FA_ERROR("render", "{}{}", message, hinted ? std::string() : " Hint: " + hint);
@@ -1494,11 +1498,7 @@ bool Assets::retry_limit_refusal(const char* kind, const std::string& path) {
     for (auto f = failures_.begin(); f != failures_.end(); ++f) {
         if (f->kind != kind || f->path != path) continue;
         if (f->limitsGen == limitsGen_) return false;  // refused under the limits that are in force now
-        const std::string text =
-            f->message + " " + f->hint;  // a model's message carries the hint, a texture's has its own
-        if (text.find(" is over the import limit ") == std::string::npos ||
-            text.find("Raise \"importLimits.") == std::string::npos)
-            return false;  // missing, damaged or unknown: not a matter of limits
+        if (!f->limitRefusal) return false;            // missing, damaged or unknown: not a matter of limits
         failures_.erase(f);
         return true;
     }
@@ -1525,8 +1525,8 @@ TextureAsset* Assets::load_texture(const std::string& path) {
                         failures_.end());
         return &t;
     };
-    auto failed = [&](const std::string& message, const std::string& hint) -> TextureAsset* {
-        note_failure("texture", path, message, hint);  // one error per path, even across reloads
+    auto failed = [&](const std::string& message, const std::string& hint, bool limitRefusal = false) -> TextureAsset* {
+        note_failure("texture", path, message, hint, limitRefusal);  // one error per path, even across reloads
         use_placeholder(t);
         return &t;
     };
@@ -1534,10 +1534,20 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     // An export packed this texture into an atlas (assets.json `packed`): borrow the atlas's GPU image.
     if (const assets::PackedTexture packed = assets::packed_texture(path); !packed.atlas.empty()) {
         TextureAsset* atlas = texture(packed.atlas);
-        if (atlas->placeholder)
+        if (atlas->placeholder) {
+            // An atlas refused by an import limit loads once the limits are raised, and so do its pictures.
+            bool atlasRefused = false;
+            std::string atlasKey = fs::normalize(packed.atlas);
+            if (atlasKey.empty()) atlasKey = packed.atlas;
+            for (const Failure& f : failures_)
+                if (f.kind == "texture" && f.path == atlasKey) atlasRefused = f.limitRefusal;
             return failed(std::format("texture '{}' is packed into the atlas '{}', which could not be loaded", path,
                                       packed.atlas),
-                          "Export the project again.");
+                          atlasRefused ? "Raise the import limit that refused the atlas (see its error), or export the "
+                                         "project again."
+                                       : "Export the project again.",
+                          atlasRefused);
+        }
         t.atlas = atlas;
         t.atlasX = packed.x;
         t.atlasY = packed.y;
@@ -1554,18 +1564,20 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     if (fs::exists(twin)) {
         std::string error, hint;
+        bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, twin, error, hint)) return loaded();
+        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal)) return loaded();
         return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
-                      hint.empty() ? "Export the project again." : hint);
+                      hint.empty() ? "Export the project again." : hint, limitRefusal);
     }
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");
     }
     auto img = load_image(path, importLimits_);
     if (!img)
-        return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint);
+        return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint,
+                      is_import_limit_error(img.error()));
     upload_texture(t, *img, true);
     return loaded();
 }
@@ -1690,13 +1702,13 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     meshSources_[name] = name;
     std::string path = fs::normalize(name);
     std::string error;
-    bool ok = false;
+    bool ok = false, limitRefusal = false;
     if (!fs::exists(path)) {
         error = "mesh " + missing_hint(path, ext);
     } else {
         MeshLoader loader(*this);
         MeshAsset tmp;
-        ok = loader.load(path, tmp, error);
+        ok = loader.load(path, tmp, error, limitRefusal);
         if (ok) {
             m.parts = std::move(tmp.parts);
             m.bmin = tmp.bmin;
@@ -1706,7 +1718,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         }
     }
     if (!ok) {
-        note_failure("mesh", name, error, "");
+        note_failure("mesh", name, error, "", limitRefusal);
         m.placeholder = true;
         m.parts = placeholderMesh_->parts;
         m.bmin = placeholderMesh_->bmin;

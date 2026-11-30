@@ -772,3 +772,78 @@ TEST_CASE(
     g.render(w3);
     CHECK(has_failure(g, "assets/il_missing.png"));  // only a reload of the file brings it back
 }
+
+TEST_CASE("textures: a picture packed into an atlas that a limit refused loads once the limit is raised") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    AtlasFixture atlas;  // the atlas is 64 x 32, the pictures in it 8 x 8 and smaller
+    ScopedManifest manifest(AtlasFixture::manifest());
+    ImportLimits tiny;
+    tiny.maxImageSide = 32;
+    g.renderer.set_import_limits(tiny);
+    g.renderer.clear_asset_cache();
+    World w;
+    single_sprite(w, "assets/pk_a.png");
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/atlases/g.png"));  // the atlas is over maxImageSide
+    CHECK(has_failure(g, "assets/pk_a.png"));       // so is the picture packed in it
+    CHECK_FALSE(texture_entry(g, "assets/pk_a.png").is_object());
+
+    // Raised: the atlas loads again, and the picture borrows its GPU image in the same run.
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/atlases/g.png"));
+    CHECK_FALSE(has_failure(g, "assets/pk_a.png"));
+    const Json entry = texture_entry(g, "assets/pk_a.png");
+    REQUIRE(entry.is_object());
+    CHECK(entry["atlas"] == "assets/atlases/g.png");
+    CHECK(entry["width"] == 8);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE(
+    "meshes: a model refused by an import limit loads in place once the limit is raised, a damaged one is not tried "
+    "again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    put_file("assets/lim_tri.gltf", triangle_gltf());
+    put_file("assets/lim_bad.gltf", "this is not a glTF file");
+    ImportLimits tiny;
+    tiny.maxVertices = 2;  // the model has 3
+    g.renderer.set_import_limits(tiny);
+    World w;
+    Entity cam = make(w, "cam", {0, 0, 3});
+    w.add<Camera>(cam).clearColor = Color::hex(0x202830);
+    Entity tri = make(w, "tri");
+    w.add<MeshRenderer>(tri).mesh = "assets/lim_tri.gltf";
+    Entity bad = make(w, "bad", {2, 0, 0});
+    w.add<MeshRenderer>(bad).mesh = "assets/lim_bad.gltf";
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/lim_tri.gltf"));  // refused: the checker is drawn
+    CHECK(has_failure(g, "assets/lim_bad.gltf"));
+    auto has_mesh = [&](const std::string& path) {
+        const Json report = g.renderer.asset_report();
+        for (const Json& m : report["meshes"])
+            if (m["mesh"] == path) return true;
+        return false;
+    };
+    CHECK_FALSE(has_mesh("assets/lim_tri.gltf"));
+
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/lim_tri.gltf"));
+    CHECK(has_mesh("assets/lim_tri.gltf"));        // raised: read again by the frame that asks for it
+    CHECK(has_failure(g, "assets/lim_bad.gltf"));  // not a matter of limits: only a reload of the file brings it back
+    CHECK_FALSE(has_mesh("assets/lim_bad.gltf"));
+    remove_file("assets/lim_tri.gltf");
+    remove_file("assets/lim_bad.gltf");
+    g.renderer.clear_asset_cache();
+}
