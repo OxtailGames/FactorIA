@@ -133,7 +133,7 @@ ImportLimits project_import_limits(const stdfs::path& projectDir) {
 }
 
 ImportLimits project_import_limits_or_default(const std::string& projectDir) {
-    return project_import_limits_or_default(stdfs::path(projectDir));
+    return project_import_limits_or_default(fs::path_from_utf8(projectDir));
 }
 
 ImportLimits project_import_limits_or_default(const stdfs::path& projectDir) {

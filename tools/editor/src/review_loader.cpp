@@ -194,9 +194,11 @@ void ReviewLoader::run() {
 
 ImportLimits ReviewLoader::limits_of(const std::string& projectDir) {
     if (projectDir.empty()) return {};
-    // A big grid asks for hundreds of thumbnails: factoria.json is parsed once and again only when its time or size changes (a stat per
-    // picture; file times step ~15 ms on Windows, so the size is compared too).
-    const stdfs::path json = fs::os_path(stdfs::path(projectDir) / "factoria.json");
+    // A big grid asks for hundreds of thumbnails: the limits of the last project asked for are kept, and its factoria.json is parsed
+    // again only when the project changes or the file's time or size does (a stat per picture; file times step ~15 ms on Windows, so
+    // the size is compared too). `projectDir` is UTF-8, like every project path of the editor.
+    const stdfs::path dir = fs::path_from_utf8(projectDir);
+    const stdfs::path json = fs::os_path(dir / "factoria.json");
     std::error_code ec;
     const bool exists = stdfs::is_regular_file(json, ec) && !ec;
     stdfs::file_time_type time{};
@@ -210,7 +212,7 @@ ImportLimits ReviewLoader::limits_of(const std::string& projectDir) {
     }
     LimitsCache& c = limitsCache_;
     if (!c.valid || c.projectDir != projectDir || c.exists != exists || c.time != time || c.size != size) {
-        c.limits = import_limits_of_project(stdfs::path(projectDir));
+        c.limits = import_limits_of_project(dir);
         c.projectDir = projectDir;
         c.exists = exists;
         c.time = time;
@@ -243,7 +245,9 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
                 for (ReviewDroppedLine& d : h->dropped) {
                     if (d.status != "moved" || d.to.empty()) continue;
                     std::error_code ec;
-                    if (!stdfs::exists(fs::os_path(stdfs::path(job.projectDir) / fs::path_from_utf8(d.to)), ec) && !ec)
+                    if (!stdfs::exists(fs::os_path(fs::path_from_utf8(job.projectDir) / fs::path_from_utf8(d.to)),
+                                       ec) &&
+                        !ec)
                         d.status = "gone";
                 }
                 out.history.push_back(std::move(*h));

@@ -698,7 +698,7 @@ TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio, o
         // A file name with accents reaches the warning as UTF-8, not mangled through the ANSI code page.
         const auto accented = p.tmp.path / "src" / std::filesystem::path(u8"capçalera ñ.psd");
         write_all(accented, std::string(both.begin(), both.end()));
-        const Json named = p.ok("assets.import", {{"source", accented.string()}});
+        const Json named = p.ok("assets.import", {{"source", fa::fs::path_to_utf8(accented)}});
         CHECK(named["details"]["layersFlattened"] == true);
         CHECK_MESSAGE(has_warning(named, "the layers of '" + fa::fs::path_to_utf8(accented.filename()) + "' together"),
                       named.dump());

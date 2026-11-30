@@ -457,8 +457,8 @@ TEST_CASE(
     CHECK(huge.error().message.find("20000 x 20000") != std::string::npos);
 
     ReviewLoader loader;
-    loader.request_picture(dir.string(), "a", file, 128, true, 7);
-    loader.request_picture(dir.string(), "b", dir / "missing.png", 128, false, 7);
+    loader.request_picture(fa::fs::path_to_utf8(dir), "a", file, 128, true, 7);
+    loader.request_picture(fa::fs::path_to_utf8(dir), "b", dir / "missing.png", 128, false, 7);
     std::vector<ReviewLoaded> got;
     const auto start = std::chrono::steady_clock::now();
     while (got.size() < 2 && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
@@ -511,8 +511,8 @@ TEST_CASE("ReviewLoader: each picture request keeps its own project's importLimi
     };
     ReviewLoader loader;
     // Both waiting together: the project of each request decides, not the project asked last.
-    loader.request_picture(strict.string(), "s", pic, 64, false, 1);
-    loader.request_picture(lax.string(), "l", pic, 64, false, 1);
+    loader.request_picture(fa::fs::path_to_utf8(strict), "s", pic, 64, false, 1);
+    loader.request_picture(fa::fs::path_to_utf8(lax), "l", pic, 64, false, 1);
     auto got = collect(loader, 2);
     REQUIRE(got.size() == 2);
     for (const ReviewLoaded& r : got) {
@@ -528,7 +528,7 @@ TEST_CASE("ReviewLoader: each picture request keeps its own project's importLimi
         std::ofstream f(strict / "factoria.json", std::ios::binary | std::ios::trunc);
         f << R"({"name": "Strict, now with room", "importLimits": {"maxFileBytes": 100000000}})";
     }
-    loader.request_picture(strict.string(), "s2", pic, 64, false, 2);
+    loader.request_picture(fa::fs::path_to_utf8(strict), "s2", pic, 64, false, 2);
     got = collect(loader, 1);
     REQUIRE(got.size() == 1);
     CHECK_MESSAGE(got[0].error.empty(), got[0].error);
