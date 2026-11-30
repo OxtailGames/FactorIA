@@ -122,6 +122,11 @@ function(fa_embed_files target ns header_name)
         DEPENDS ${ARG_FILES} ${FA_ROOT}/cmake/EmbedFiles.cmake
         COMMENT "Embedding ${header_name}"
         VERBATIM)
+    # A custom command whose output is a source of <target> becomes a step of <target>: Ninja then orders it after
+    # everything <target> links, so asking for the header alone (scripts/tidy-changed.sh) built every library below it.
+    # fa_embed_<header_name> owns the command instead (it depends on nothing but the files), and <target> waits for it.
+    add_custom_target(fa_embed_${header_name} DEPENDS ${out_cpp} ${out_h})
+    add_dependencies(${target} fa_embed_${header_name})
     target_sources(${target} PRIVATE ${out_cpp} ${out_h})
     target_include_directories(${target} PRIVATE ${out_dir})
 endfunction()
