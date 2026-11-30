@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -249,13 +250,41 @@ TEST_CASE(
     const std::uint32_t samples = 4400 + 46;
     refused(24, samples + 1, "runs from sample 0 to 4447");  // end past the data
     refused(20, 4401, "runs from sample 4401 to 4400");      // start after end
-    refused(32, samples + 5, "loop points");                 // loop end past the data
+
+    // Junk loop points on a sample that does not loop (real files have them): the font loads and the note renders.
+    std::vector<std::uint8_t> junkLoop = good;
+    put32(junkLoop, shdr.at + 28, samples + 900);   // loop start past the data
+    put32(junkLoop, shdr.at + 32, samples + 5000);  // loop end past the data
+    auto junk = Soundfont::from_memory(junkLoop, "junk_loop.sf2");
+    REQUIRE(junk.ok());
+    std::vector<double> junkLeft, junkRight;
+    REQUIRE(junk->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, junkLeft, junkRight).ok());
+    CHECK(std::any_of(junkLeft.begin(), junkLeft.end(), [](double v) { return v != 0.0; }));
 
     std::vector<std::uint8_t> compressed = good;  // the SoundFont 3 flag on the sample type
     put16(compressed, shdr.at + 44, 0x10 | 1);
     const auto sf3 = Soundfont::from_memory(compressed, "compressed.sf2");
     REQUIRE_FALSE(sf3.ok());
     CHECK(sf3.error().message.find("SoundFont 3") != std::string::npos);
+    CHECK(sf3.error().message.find("damaged") == std::string::npos);  // unsupported, not damaged
+    CHECK(sf3.error().hint.find(".sf3") != std::string::npos);
+
+    std::vector<std::uint8_t> rom = good;  // a ROM sample
+    put16(rom, shdr.at + 44, 0x8000 | 1);
+    const auto romFont = Soundfont::from_memory(rom, "rom.sf2");
+    REQUIRE_FALSE(romFont.ok());
+    CHECK(romFont.error().message.find("ROM sample") != std::string::npos);
+    CHECK(romFont.error().message.find("damaged") == std::string::npos);
+
+    // The sample name goes into the error: a name with control or non-ASCII bytes shows as '?'.
+    std::vector<std::uint8_t> oddName = good;
+    oddName[shdr.at] = 0x01;
+    oddName[shdr.at + 1] = 0xC3;
+    oddName[shdr.at + 2] = 'x';
+    put32(oddName, shdr.at + 24, samples + 1);
+    const auto odd = Soundfont::from_memory(oddName, "odd.sf2");
+    REQUIRE_FALSE(odd.ok());
+    CHECK_MESSAGE(odd.error().message.find("\"??x") != std::string::npos, odd.error().message);
 
     // A sample that ends at the very last sample of the data (no 46 zero samples after it): the note plays to its end.
     std::vector<std::uint8_t> atEnd = good;
@@ -272,7 +301,8 @@ TEST_CASE(
     std::vector<std::uint8_t> offsets = good;
     const Table igen = sf2_table(good, "igen", 4);
     for (std::size_t g = 0; g < igen.count; ++g)
-        if (good[igen.at + g * 4] == 54) {  // reuse the sampleModes slot of the first zone: it becomes endAddrsOffset
+        if (good[igen.at + g * 4] ==
+            54) {  // generator 54 (sampleModes) is reused: operator 1 makes it endAddrsOffset, +30000 samples
             put16(offsets, igen.at + g * 4, 1);
             put16(offsets, igen.at + g * 4 + 2, 30000);
         }
@@ -280,7 +310,11 @@ TEST_CASE(
     REQUIRE(longer.ok());
     left.clear();
     right.clear();
-    CHECK(longer->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+    REQUIRE(longer->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+    // Without a sanitizer this still proves the cut: the render returns, every value is finite and the note sounds (a read past the
+    // data would show as garbage or NaN; only ASan proves there was no read at all).
+    CHECK(std::any_of(left.begin(), left.end(), [](double v) { return v != 0.0; }));
+    CHECK(std::all_of(left.begin(), left.end(), [](double v) { return std::isfinite(v) && std::fabs(v) <= 4.0; }));
 }
 
 TEST_CASE("decode_audio: an Ogg whose setup header is damaged mid-codebook is an error and leaks nothing") {

@@ -10,6 +10,15 @@
 
 namespace fa {
 
+std::string mcp_error_body(const std::string& message, const std::string& hint) {
+    return Json::object(
+               {{"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error",
+                 Json::object({{"code", -32600}, {"message", message}, {"data", Json::object({{"hint", hint}})}})}})
+        .dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
 namespace {
 
 constexpr std::size_t kMaxHeaderLines = 200;
@@ -18,15 +27,6 @@ constexpr std::size_t kMaxHeaderLines = 200;
 std::string shown(const std::string& value) {
     constexpr std::size_t kMax = 100;
     return value.size() <= kMax ? value : value.substr(0, kMax) + "...";
-}
-
-std::string refusal_body(const std::string& message, const std::string& hint) {
-    return Json::object(
-               {{"jsonrpc", "2.0"},
-                {"id", nullptr},
-                {"error",
-                 Json::object({{"code", -32600}, {"message", message}, {"data", Json::object({{"hint", hint}})}})}})
-        .dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
 }  // namespace
@@ -59,6 +59,11 @@ Result<McpRequestHead> parse_mcp_request_head(std::string_view head) {
     for (std::size_t i = 1; i < lines.size(); ++i) {
         const std::string_view line = trim(lines[i]);
         if (line.empty()) continue;
+        if (lines[i][0] == ' ' ||
+            lines[i][0] == '\t')  // obsolete line folding: how a proxy and this parser can read two requests
+            return make_error("Header line " + std::to_string(i + 1) +
+                                  " starts with a space or a tab (obsolete line folding).",
+                              "Write each header on one line, starting at the first column.");
         const std::size_t colon = line.find(':');
         if (colon == std::string_view::npos || colon == 0)
             return make_error("Header line " + std::to_string(i + 1) + " has no \"name: value\" shape.",
@@ -99,7 +104,7 @@ std::optional<McpRefusal> mcp_refuse_web_page(const McpRequestHead& head, std::u
     const std::string portText = std::to_string(port);
     if (head.has("origin")) {
         McpRefusal r;
-        r.body = refusal_body(
+        r.body = mcp_error_body(
             "This MCP endpoint does not take requests from a web page: the request carries an Origin header (\"" +
                 shown(head.header("origin")) + "\").",
             "MCP clients (Claude Code, Codex, curl, scripts) are programs and send no Origin header; leave it out. A "
@@ -113,12 +118,12 @@ std::optional<McpRefusal> mcp_refuse_web_page(const McpRequestHead& head, std::u
             host == "127.0.0.1:" + portText || host == "localhost:" + portText || host == "[::1]:" + portText;
         if (!own) {
             McpRefusal r;
-            r.body = refusal_body("This MCP endpoint answers only to 127.0.0.1:" + portText +
-                                      ", localhost:" + portText + " and [::1]:" + portText +
-                                      ", and the request's Host is \"" + shown(head.header("host")) + "\".",
-                                  "Connect with the URL the editor gave (http://127.0.0.1:" + portText +
-                                      "/mcp/<token>). Another Host name is how a web page that rebound its own name to "
-                                      "127.0.0.1 reaches this computer, so it is refused.");
+            r.body = mcp_error_body(
+                "This MCP endpoint answers only to 127.0.0.1:" + portText + ", localhost:" + portText +
+                    " and [::1]:" + portText + ", and the request's Host is \"" + shown(head.header("host")) + "\".",
+                "Connect with the URL the editor gave (http://127.0.0.1:" + portText +
+                    "/mcp/<token>). Another Host name is how a web page that rebound its own name to "
+                    "127.0.0.1 reaches this computer, so it is refused.");
             return r;
         }
     }

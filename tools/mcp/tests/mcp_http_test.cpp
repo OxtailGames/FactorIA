@@ -762,6 +762,8 @@ TEST_CASE("MCP request head: the parser reads a valid head and refuses a broken 
     CHECK(ok->header("accept") == "a/b");
     CHECK(ok->header("origin").empty());
     CHECK(parse_mcp_request_head("POST /x HTTP/1.1\nHost: h\nX: y")->header("host") == "h");  // bare LF
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nHost: h\r\n folded: y"));         // obsolete line folding
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nHost: h\r\n\tfolded: y"));
     CHECK_FALSE(parse_mcp_request_head(""));
     CHECK_FALSE(parse_mcp_request_head("POST /x"));
     CHECK_FALSE(parse_mcp_request_head("POST  /x HTTP/1.1"));

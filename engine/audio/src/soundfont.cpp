@@ -30,9 +30,11 @@ namespace {
 // it read outside its arrays while loading. This walks the file's RIFF structure the way TinySoundFont does (no padding bytes) and
 // checks every index the loader follows, with the file's length in hand. Returns what is wrong, or "" (also when the file is not a
 // SoundFont or lacks a table: TinySoundFont refuses those itself). `sampleCount` is set to the number of 16-bit samples of the
-// 'smpl' chunk TinySoundFont loads (0 when it finds none).
-std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sampleCount) {
+// 'smpl' chunk TinySoundFont loads (0 when it finds none). `unsupported` is set when the file is fine but holds what the engine does
+// not read (a ROM sample, a compressed SoundFont 3 sample): not a damaged file.
+std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sampleCount, bool& unsupported) {
     sampleCount = 0;
+    unsupported = false;
     const std::uint8_t* d = file.data();
     const std::uint64_t n = file.size();
     auto u16 = [&](std::uint64_t at) { return std::uint32_t(d[at]) | std::uint32_t(d[at + 1]) << 8; };
@@ -162,20 +164,27 @@ std::string sf2_problem(const std::vector<std::uint8_t>& file, std::uint64_t& sa
         if (checked[id]) continue;
         checked[id] = true;
         const std::uint64_t rec = at[8] + id * sizes[8];
-        const std::uint64_t first = u32(rec + 20), last = u32(rec + 24), loopFirst = u32(rec + 28),
-                            loopLast = u32(rec + 32);
+        const std::uint64_t first = u32(rec + 20), last = u32(rec + 24);
+        // Loop points are not checked: files carry junk ones on samples that do not loop, and TinySoundFont plays a loop only when
+        // its start is below its end, with the end cut to the data (fa_tsf_limit_regions).
         const std::uint32_t type = field(8, id, 44);
         std::string name(reinterpret_cast<const char*>(d + rec), 20);
         name.resize(std::strlen(name.c_str()));
+        for (char& c : name)  // 20 bytes of the file go into the error text: printable ASCII only
+            if (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7e) c = '?';
         const std::string who = "sample " + std::to_string(id) + (name.empty() ? "" : " (\"" + name + "\")");
-        if (type & 0x8000) return who + " is a ROM sample (its data is in the sound card, not in the file)";
-        if (type & 0x30) return who + " is compressed (SoundFont 3); the engine reads uncompressed 16-bit samples only";
+        if (type & 0x8000) {
+            unsupported = true;
+            return who +
+                   " is a ROM sample (its data is in the sound card, not in the file), which the engine does not read";
+        }
+        if (type & 0x30) {
+            unsupported = true;
+            return who + " is compressed (SoundFont 3), and the engine reads uncompressed 16-bit samples only";
+        }
         if (first > last || last > sampleCount)
             return who + " runs from sample " + std::to_string(first) + " to " + std::to_string(last) +
                    ", but the file holds " + std::to_string(sampleCount) + " samples of sample data";
-        if (loopFirst > sampleCount || loopLast > sampleCount)
-            return who + " has loop points (" + std::to_string(loopFirst) + " to " + std::to_string(loopLast) +
-                   ") outside the " + std::to_string(sampleCount) + " samples of sample data";
     }
     return {};
 }
@@ -215,11 +224,16 @@ Result<Soundfont> Soundfont::from_memory(const std::vector<std::uint8_t>& bytes,
         return make_error(std::string(label) + ": the SoundFont is " + (bytes.empty() ? "empty" : "too large"),
                           "A SoundFont is a .sf2 file of a few hundred kilobytes to a few hundred megabytes.");
     std::uint64_t sampleCount = 0;
-    if (const std::string why = sf2_problem(bytes, sampleCount); !why.empty())
-        return make_error(
-            std::string(label) + ": the SoundFont is damaged: " + why,
-            "Download the .sf2 file again or export it again from the SoundFont editor. A compressed .sf3 "
-            "must be converted to .sf2 first.");
+    bool unsupported = false;
+    if (const std::string why = sf2_problem(bytes, sampleCount, unsupported); !why.empty()) {
+        if (unsupported)
+            return make_error(
+                std::string(label) + ": the SoundFont uses what the engine does not read: " + why,
+                "Convert the .sf3 file to .sf2 (uncompressed) with a SoundFont editor, or use a SoundFont whose "
+                "samples are inside the file.");
+        return make_error(std::string(label) + ": the SoundFont is damaged: " + why,
+                          "Download the .sf2 file again or export it again from the SoundFont editor.");
+    }
     tsf* font = tsf_load_memory(bytes.data(), int(bytes.size()));
     if (!font)
         return make_error(std::string(label) + ": not a SoundFont 2 file, or it is damaged",
@@ -231,7 +245,7 @@ Result<Soundfont> Soundfont::from_memory(const std::vector<std::uint8_t>& bytes,
     sf.path_ = std::string(label);
     // The zones' address-offset generators and the sample headers add up to the region TinySoundFont plays; whatever sum the
     // file asks for, the region is cut to the sample data (fa_tsf_limit_regions, audio_tsf.c).
-    if (sampleCount == 0 || sampleCount > 0xffffffffu)
+    if (sampleCount == 0)
         return make_error(std::string(label) + ": the SoundFont is damaged: it has no sample data the engine can read",
                           "Download the .sf2 file again or export it again from the SoundFont editor.");
     fa_tsf_limit_regions(font, std::uint32_t(sampleCount));

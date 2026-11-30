@@ -282,6 +282,7 @@ int parse_request_head(std::string_view head, RequestHead& out) {
         if (next == std::string_view::npos) next = head.size();
         const std::string_view h = head.substr(at, next - at);
         at = next + 2;
+        if (!h.empty() && (h[0] == ' ' || h[0] == '\t')) return 400;  // obsolete line folding
         const std::size_t colon = h.find(':');
         if (colon == std::string_view::npos) continue;
         const std::string name = lower(h.substr(0, colon));
@@ -297,6 +298,9 @@ int parse_request_head(std::string_view head, RequestHead& out) {
             if (out.hasHost && out.host != value) return 400;
             out.hasHost = true;
             out.host = std::string(value);
+        } else if (name == "origin") {
+            out.hasOrigin = true;
+            out.origin = std::string(value);
         } else if (name == "cookie") {
             if (!out.cookie.empty()) out.cookie += "; ";
             out.cookie += std::string(value);
@@ -322,6 +326,10 @@ std::optional<std::string> cookie_value(std::string_view cookieHeader, std::stri
 bool host_is_loopback(std::string_view host, int port) {
     const std::string h = lower(host), p = ":" + std::to_string(port);
     return h == "127.0.0.1" + p || h == "localhost" + p || h == "[::1]" + p;
+}
+
+bool origin_is_own(const RequestHead& head) {
+    return !head.hasOrigin || (head.hasHost && lower(head.origin) == "http://" + lower(head.host));
 }
 
 std::string cookie_name(int port) { return "fa_serve_" + std::to_string(port); }
@@ -541,7 +549,7 @@ struct WebServer::Impl {
         if (!headOnly) out += body;
         // Only where the request may not have been read to its end (a bad request, an oversized head or body): the system would answer the
         // unread input of a plain close with an RST that can wipe the answer. A 404 or 405 for a GET/HEAD read in full needs no wait.
-        if (code == 400 || code == 413 || code == 431) lingerAfter() = true;
+        if (code == 400 || code == 403 || code == 413 || code == 431) lingerAfter() = true;
         send_out(s, out);
     }
 
@@ -613,7 +621,12 @@ struct WebServer::Impl {
             return;
         }
         if (access.access == serve_web_detail::Access::NotFound) {
-            respond_text(s, 404, "Not found", headOnly);
+            respond_text(s, 404,
+                         "Not found. Open the address with the token that project.serve_web printed "
+                         "(http://127.0.0.1:" +
+                             std::to_string(listener.port) +
+                             "/<token>/); the browser keeps it in a cookie after that first load.",
+                         headOnly);
             return;
         }
         {
@@ -672,6 +685,13 @@ struct WebServer::Impl {
             return;
         }
         if (what == "log" && req.method == "POST") {
+            if (!serve_web_detail::origin_is_own(
+                    req)) {  // a page on another localhost port is same-site and would carry the cookie
+                respond_text(s, 403,
+                             "Forbidden: this log endpoint accepts only the page this server serves (its Origin is "
+                             "another site or port)");
+                return;
+            }
             accept_phone_log(s, req.body);
             return;
         }
@@ -1333,7 +1353,7 @@ void register_serve_web_commands(CommandRegistry& registry, const std::string& p
         "answers {running:false, state:\"starting\"} while the server starts and exports on a helper thread; "
         "call it again (same arguments) until state is \"ready\" (a start that failed is reported as an "
         "error by that call). Elsewhere (CLI, MCP, session) it waits for the first export. Limits: 8 "
-        "connections answered at a time (32 waiting), requests bounded to 8 KB. Details: docs_read "
+        "connections answered at a time (32 waiting), requests bounded to 32 KB. Details: docs_read "
         "{\"name\":\"exporting\"}, section Web, and MOBILE.md.";
     info.inputSchema = Json::parse(R"({
       "type":"object",

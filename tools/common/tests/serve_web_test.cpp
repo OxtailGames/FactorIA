@@ -384,6 +384,16 @@ TEST_CASE("serve web: the request head parser and the access decision") {
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2", h) == 400);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\nHost: b", h) == 400);
     CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes, 'a'), h) == 431);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes - 100, 'a'), h) ==
+          0);                                                                             // 32 KB fits
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n folded: b", h) == 400);  // obsolete line folding
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n\tfolded: b", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: Localhost:80\r\nOrigin: http://localhost:80", h) == 0);
+    CHECK(sd::origin_is_own(h));
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: localhost:80\r\nOrigin: http://localhost:81", h) == 0);
+    CHECK_FALSE(sd::origin_is_own(h));
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: localhost:80", h) == 0);
+    CHECK(sd::origin_is_own(h));  // no Origin: not a browser's cross-origin request
     CHECK(sd::cookie_value("a=1; b=2;c=3", "b") == "2");
     CHECK(sd::cookie_value("a=1; b=2;c=3", "c") == "3");
     CHECK(sd::cookie_value("a=1", "b") == std::nullopt);
@@ -469,11 +479,11 @@ TEST_CASE("serve web: a path cannot leave the export folder") {
 TEST_CASE("serve web: the request is bounded") {
     Fixture f;
     f.start();
-    // A head over 8 KB.
+    // A head over 32 KB (a browser with the cookies of many localhost ports sends about 8 KB and more).
     // The server answers and then reads what is left of the request (a lingering close), so the client always gets the status and
     // never a reset connection that wipes it (that made this check flaky on Windows and macOS). Repeated: a race shows up in some of them.
     for (int i = 0; i < 10; ++i)
-        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(20000 + 5000 * i, 'a') + "\r\n\r\n")
+        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(40000 + 5000 * i, 'a') + "\r\n\r\n")
                   .status == 431);
     // A log body announced over 16 KB is refused before it is read.
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 100000\r\n\r\n").status == 413);
@@ -482,6 +492,20 @@ TEST_CASE("serve web: the request is bounded") {
           400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 5\r\n\r\nnojson").status == 400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}").status == 400);
+    // A page on another localhost port is same-site (it would carry the Lax cookie): its POST is refused, its own page's is not.
+    {
+        const std::string logBody = R"([{"l":"warn","t":"origin test"}])";
+        const auto post = [&](const std::string& origin) {
+            return raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nHost: " + host_of(f.port) +
+                                   "\r\nOrigin: " + origin + "\r\nContent-Length: " + std::to_string(logBody.size()) +
+                                   "\r\n\r\n" + logBody);
+        };
+        CHECK(post("http://127.0.0.1:1").status == 403);
+        CHECK(post("null").status == 403);
+        CHECK(post("http://" + host_of(f.port)).status == 204);
+    }
+    // The 404 of an address with no token teaches what to open.
+    CHECK(get(f.port, "/").body.find("project.serve_web") != std::string::npos);
     CHECK(raw(f.port, "POST " + f.base + "index.html HTTP/1.1\r\nContent-Length: 0\r\n\r\n").status == 405);
     // A path that is not UTF-8 (MSVC's std::filesystem::path throws on it): a 400, the server keeps answering.
     CHECK(get(f.port, f.base + "%ff").status == 400);
