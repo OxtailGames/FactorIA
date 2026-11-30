@@ -266,8 +266,19 @@ TEST_CASE("examples download: listing the examples of a release") {
     }
 }
 
+namespace {
+// Points the trust record at a file of the case's own (never the user's real one) and puts the default back.
+struct ScratchTrustRecord {
+    explicit ScratchTrustRecord(const stdfs::path& file) { set_project_trust_file_for_test(fs::path_to_utf8(file)); }
+    ~ScratchTrustRecord() { set_project_trust_file_for_test(""); }
+    ScratchTrustRecord(const ScratchTrustRecord&) = delete;
+    ScratchTrustRecord& operator=(const ScratchTrustRecord&) = delete;
+};
+}  // namespace
+
 TEST_CASE("examples download: creating a project from an example") {
-    TempDir src, work;
+    TempDir src, work, recordDir;  // the record is outside `work`: the case lists what is beside the projects
+    ScratchTrustRecord record(recordDir.path / "project-trust.json");
     make_source(src);
     Release rel;
     rel.pack(src.path);

@@ -180,6 +180,8 @@ struct ProjectTrustStatus {
 std::string project_trust_key(const std::filesystem::path& projectDir);
 // The same folder without the case folding: the key of ai-trust.json's extension records (ai::canonical_project_key).
 std::string project_canonical_folder(const std::filesystem::path& projectDir);
+// factoria.json's `id` ("" when the project has none or the file cannot be read): a folder trust needs one.
+std::string project_trust_id(const std::filesystem::path& projectDir);
 
 // The whole picture. `platform` is the platform whose plugin libraries count ("" = this computer, runtime_platform()).
 // Reads the record without writing it. It reads and hashes every gated file each time (no cache): call it when a project

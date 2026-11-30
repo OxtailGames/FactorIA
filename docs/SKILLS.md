@@ -75,7 +75,7 @@ or `project.create`, or an example you downloaded, is recorded), the prompt list
 instructions; `claude-code` and `codex` are not given them as skills of their own (the prompt carries the lines instead);
 `skills.list` and `skills.read` answer `untrustedProject: true` with a `notice`, and `skills.read` fences the content. The engine's
 skills and your own are not affected. A project with nothing to gate (no plugins, tools or wide tests) is NOT in the record just
-for that: a downloaded one stays fenced until you record it with `factoria trust`. A skill folder that is a link out of the project counts as the project's. Record the project and the next run is in the normal form
+for that: a downloaded one stays fenced until you record it (the editor asks once when it opens it, File > Project Trust... asks again, `factoria trust` does it from a terminal). The record trusts a folder or a version of the gated files and does not pin skills, `AGENTS.md` or `CLAUDE.md`: editing them keeps the project trusted, and `factoria trust --forget` takes the trust away. A skill folder that is a link out of the project counts as the project's. Record the project and the next run is in the normal form
 ([details](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-that-is-not-in-your-trust-record-agentsmd-claudemd-and-skills)).
 
 Codex: [Agent Skills](https://developers.openai.com/codex/skills) lists `$CWD/.agents/skills`, the folders up to the repository

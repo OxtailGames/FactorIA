@@ -326,7 +326,14 @@ nothing to gate and runs without asking, but that is not an acceptance: a downlo
   is not sent the prompt again, so it would keep the normal form after the project left the record, for example when a
   `git pull` changed a gated file), and the run starts a new session with the fenced prompt. When a session of the chat
   is dropped this way (not on its first message) the chat says so with an Info line ("starts a fresh session each time
-  ... run `factoria trust`"), so the missing memory has a visible reason and a way out.
+  ... run `factoria trust`"), so the missing memory has a visible reason and a way out. The first message of a chat in such a
+  project says it too, once (one Info line naming `factoria trust` and File > Project Trust...): the later messages of the chat
+  do not repeat it. The editor also asks once when it opens such a project (Trust this project / Not now).
+* **What the record keeps.** An entry trusts a folder (by factoria.json's `id`, whatever changes in it) or a version of the
+  gated files (plugins, tools, tests and what they import). It does not pin `AGENTS.md`, `CLAUDE.md` or the skills, so
+  editing them (yourself, or with a `git pull` of a project you trusted) keeps the project trusted; a project with nothing
+  gated that you recorded by version is trusted at that folder (a gated file added later asks again). `factoria trust
+  --forget`, or Stop trusting in File > Project Trust..., takes the trust away.
 * The record is asked once per run (a check that fails counts as not in the record, with a note in the run's events) and
   asked again after a command that declares it writes the project has run (it may have changed a file the trust covers): the
   prompts built from then on, including a delegated agent's, and `skills.read` use the new answer. The skill folders

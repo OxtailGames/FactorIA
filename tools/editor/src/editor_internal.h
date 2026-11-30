@@ -1016,6 +1016,13 @@ public:
     bool trust_check_pending() const { return trustChecking_; }
     void draw_trust_window();  // trust_dialog.cpp
     void trust_grant(TrustMode mode);
+    // "Not now" of the record question (trust_prompt_state.h): the editor's own folder for it, and the answer for the project of trust_.
+    std::string trust_prompt_folder() const;
+    void trust_prompt_remember(bool dismissed);
+    // Ask about a project that is not in the trust record when it opens (the autotest turns it off outside section T4: its other
+    // sections open projects of their own and a modal would stop them).
+    bool trustRecordAsk_ = true;
+    bool trustHasId_ = false;  // factoria.json has an `id` (read when a check ends): a folder trust is possible
     std::thread trustThread_;
     std::mutex trustMu_;
     std::optional<ProjectTrustStatus> trustResult_;  // under trustMu_: what the worker read

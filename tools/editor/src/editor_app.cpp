@@ -381,6 +381,7 @@ void Editor::on_init() {
             set_project_trust_file_for_test(fs::path_to_utf8(trustFile));
             trustAutoReopen_ =
                 false;  // a reopen the sections did not ask for would break their waits: section T4 turns it on
+            trustRecordAsk_ = false;  // so does the question about a project not in the record: T4 turns it on
 #ifdef _WIN32
             _wputenv_s(L"FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).wstring().c_str());
 #else
