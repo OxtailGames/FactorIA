@@ -1,0 +1,20 @@
+// The baked light probe file of a scene (decode_probe_set): groups, positions, spherical harmonics and validity flags. Every
+// count is checked against the size of the file before anything is allocated. A set that decodes must encode again to a set
+// that decodes.
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "fa/scene/light_probes.h"
+#include "fuzz_support.h"
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+    static const bool once = (fa::fuzz::quiet(), true);
+    (void)once;
+    auto set = fa::decode_probe_set(data, size, "fuzz.probes");
+    if (!set.ok()) return 0;
+    const std::vector<std::uint8_t> again = fa::encode_probe_set(*set);
+    if (!fa::decode_probe_set(again.data(), again.size(), "again.probes").ok())
+        fa::fuzz::fail("a probe set that decoded does not decode again after encode_probe_set");
+    return 0;
+}

@@ -840,6 +840,16 @@ void check_model_files(const std::string& projectDir, std::vector<ValidationIssu
 }
 }  // namespace assets_detail
 
+std::vector<AssetImporterInfo> asset_importers() {
+    std::vector<AssetImporterInfo> list;
+    for (const auto& [ext, route] : routes()) list.push_back({ext, route.importer});
+    list.push_back({".mid", "midi"});
+    list.push_back({".midi", "midi"});
+    std::sort(list.begin(), list.end(),
+              [](const AssetImporterInfo& a, const AssetImporterInfo& b) { return a.extension < b.extension; });
+    return list;
+}
+
 void register_asset_commands(CommandRegistry& registry, const std::string& projectDir) {
     CommandInfo info;
     info.name = "assets.import";
