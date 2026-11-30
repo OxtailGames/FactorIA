@@ -47,6 +47,9 @@ Result<std::string> encode(const std::string& key, const std::string& valueText,
 // "" when a value whose JSON text is `valueText` can be saved under `key`: the file wraps it in one more object, and a file
 // nested deeper than kMaxJsonDepth does not read back. Otherwise a message that teaches (the key, how deep, the limit, the fix).
 std::string too_deep_problem(const std::string& key, const std::string& valueText);
+// The same message for a value nested `howDeep` levels ("300", "more than 255"): storage.set's script side, which stops
+// converting a value at the first level past the limit, says it this way.
+std::string too_deep_message(const std::string& key, const std::string& howDeep);
 struct Decoded {
     std::string key;
     Json value;

@@ -295,6 +295,40 @@
     return v;
   }
 
+  // plain() for a save, without recursion: a value as deep as a save may hold (255 levels) converts in every build (an
+  // unoptimised build's script stack holds about 220 nested calls), and one nested deeper, or one that contains itself,
+  // is refused with the reason before anything changes, instead of "Maximum call stack size exceeded".
+  const SAVE_DEPTH = 255;
+  function plainForSave(api, key, value) {
+    const tooDeep = () => { throw new RangeError(api + ": " + N.storageTooDeep(key) + " Nothing was changed."); };
+    const root = [null];
+    const todo = [value, root, 0, 0];  // groups of four: a value, the container it goes in, its key there, its depth
+    while (todo.length) {
+      const depth = todo.pop(), at = todo.pop(), into = todo.pop();
+      let v = todo.pop();
+      for (let n = 0; isObj(v) && !Array.isArray(v) && !(v instanceof Entity) && !ArrayBuffer.isView(v) &&
+           typeof v.toJSON === "function"; ++n) {
+        if (n >= SAVE_DEPTH) tooDeep();
+        v = v.toJSON();
+      }
+      if (v === undefined) { into[at] = null; continue; }
+      if (v instanceof Entity) { into[at] = v.id; continue; }
+      const arr = Array.isArray(v);
+      if (!arr && ArrayBuffer.isView(v) && !(v instanceof DataView)) { into[at] = Array.from(v); continue; }
+      if (!arr && !isObj(v)) { into[at] = v; continue; }
+      if (depth >= SAVE_DEPTH) tooDeep();
+      const keys = arr ? null : Object.keys(v).filter((k) => v[k] !== undefined && typeof v[k] !== "function");
+      const out = arr ? new Array(v.length) : {};
+      if (!arr) for (const k of keys) out[k] = null;  // the keys keep their order
+      into[at] = out;
+      for (let i = (arr ? v.length : keys.length) - 1; i >= 0; --i) {
+        const k = arr ? i : keys[i];
+        todo.push(v[k], out, k, depth + 1);
+      }
+    }
+    return root[0];
+  }
+
   // ===================================================================================================== components
   const types = N.types();
   const typeByName = new Map();
@@ -2509,11 +2543,11 @@
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
       const [compress, encrypt] = storageOptions("storage.set(key, value, options)", options);
-      N.storageSet(key, plain(value), compress, encrypt);
+      N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt);
     },
     setAsync(key, value, options) {
       const [compress, encrypt] = storageOptions("storage.setAsync(key, value, options)", options);
-      const id = N.storageSetAsync(key, plain(value), compress, encrypt);
+      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt);
       return new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
     },
     size(key) { return N.storageSize(key); },

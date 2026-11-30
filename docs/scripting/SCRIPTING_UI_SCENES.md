@@ -273,7 +273,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
   stale save (a main menu that shows "Continue") is removed without a shell `rm`; the runtime can run headless with `ScriptSystem::set_storage_mode(StorageMode::Memory)`.
   Every file is written atomically (a temporary file, then a rename): a crash during a save leaves the previous file
   intact, and a leftover temporary file is ignored.
-- A value may be nested at most 255 levels deep (arrays and objects inside each other; the file wraps it in one more object and the reader accepts 256): `storage.set` and `storage.setAsync` throw, changing nothing, for a deeper one. Flatten it with ids.
+- A value may be nested at most 255 levels deep (arrays and objects inside each other; the file wraps it in one more object and the reader accepts 256): `storage.set` and `storage.setAsync` throw, changing nothing, for a deeper one, and for one that contains itself. Flatten it with ids.
 - `storage.set(key, value, {compress: true})` stores the value zlib-compressed (the file is `{"key", "z": "zlib", "n",
   "data": <base64>}`): a big, repetitive save takes a fraction of the disk space and `get` returns the same value. Any
   other option throws with a suggestion (`compress` and `encrypt` are the two options). `storage.size(key)` is the number of bytes the key's file takes (the compressed

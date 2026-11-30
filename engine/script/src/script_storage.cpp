@@ -108,9 +108,13 @@ std::string too_deep_problem(const std::string& key, const std::string& valueTex
             --depth;
         }
     }
-    return "the value of '" + key + "' is nested " + std::to_string(deepest) +
-           " levels deep, and a save may hold at most " + std::to_string(kMaxJsonDepth - 1) +
-           " (the file wraps it in one more object, and a file deeper than " + std::to_string(kMaxJsonDepth) +
+    return too_deep_message(key, std::to_string(deepest));
+}
+
+std::string too_deep_message(const std::string& key, const std::string& howDeep) {
+    return "the value of '" + key + "' is nested " + howDeep + " levels deep, and a save may hold at most " +
+           std::to_string(kMaxJsonDepth - 1) + " (the file wraps it in one more object, and a file deeper than " +
+           std::to_string(kMaxJsonDepth) +
            " levels cannot be read back). Flatten the value: use ids or indexes to refer to other entries instead of "
            "nesting them.";
 }

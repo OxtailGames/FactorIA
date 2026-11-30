@@ -2738,10 +2738,22 @@ TEST_CASE("storage.set refuses a value nested so deep that its file could not be
     auto bad = h.scripts.eval("storage.set('deeper', " + nest(256) + ")");
     REQUIRE(!bad.ok());
     CHECK(bad.error().message.find("'deeper'") != std::string::npos);
-    CHECK(bad.error().message.find("256 levels deep") != std::string::npos);
+    CHECK(bad.error().message.find("more than 255 levels deep") != std::string::npos);
     CHECK(bad.error().message.find("at most 255") != std::string::npos);
     CHECK(bad.error().message.find("Flatten") != std::string::npos);
     CHECK(h.scripts.eval("storage.get('deeper') === undefined")->get<bool>());  // nothing changed
+    // A value that contains itself is refused the same way (it used to end in "Maximum call stack size exceeded"),
+    // by setAsync too, and what the conversion keeps (entity ids, typed arrays, toJSON, key order) is what plain() keeps.
+    auto loop = h.scripts.eval("const a = [1]; a.push({b: a}); storage.setAsync('loop', a)");
+    REQUIRE(!loop.ok());
+    CHECK(loop.error().message.find("storage.setAsync(key, value): the value of 'loop' is nested more than 255") !=
+          std::string::npos);
+    CHECK(h.scripts.eval("storage.get('loop') === undefined")->get<bool>());
+    auto kept =
+        h.scripts.eval("storage.set('kept', {z: 1, a: [undefined, new Int16Array([2, 3])], f() {}, u: undefined,"
+                       " d: {toJSON() { return {x: 4}; }}}); JSON.stringify(storage.get('kept'))");
+    REQUIRE(kept.ok());
+    CHECK(kept->get<std::string>() == R"({"z":1,"a":[null,[2,3]],"d":{"x":4}})");
     // What encode writes for the deepest value decodes.
     std::string text(255, '['), close(255, ']');
     const std::string valueText = text + "1" + close;

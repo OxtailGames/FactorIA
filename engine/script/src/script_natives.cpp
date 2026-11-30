@@ -4637,6 +4637,12 @@ NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the a
     I->storageWriter.submit(std::move(job), I->storageMode == StorageMode::Persistent);
     return JS_NewInt32(ctx, id);
 }
+NATIVE(storageTooDeep) {  // (key) -> why a value nested past the save limit is refused (storage.set's script side)
+    std::string key = arg_str(ctx, argc, argv, 0);
+    return JS_NewString(ctx,
+                        storage_files::too_deep_message(key, "more than " + std::to_string(kMaxJsonDepth - 1)).c_str());
+}
+
 NATIVE(storageSize) {  // (key) -> bytes of the key's file, 0 when the key is not stored
     SETUP;
     I->load_storage();
@@ -5786,6 +5792,7 @@ const Reg kRegs[] = {
     R(storageIsEncrypted, 1),
     R(storageSet, 4),
     R(storageSetAsync, 4),
+    R(storageTooDeep, 1),
     R(storageSize, 1),
     R(storageRemove, 1),
     R(storageKeys, 0),
