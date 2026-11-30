@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.39](chang
 
 ## Unreleased
 
+- **Security, video:** a crafted `.mpg` can no longer make a seek read past the end of the file (CVE-2026-130833 in the vendored pl_mpeg, no fixed upstream version): `VideoDecoder::seek` runs the engine's own bounds-checked copy of pl_mpeg's seek, which gives the same pictures on every normal file. A new fuzz target, `video`, replays a normal and a crafted `.mpg` with the tests.
 - **Security policy and vendored libraries:** `SECURITY.md` says how to report a vulnerability in private (GitHub's private vulnerability reporting), what is in scope and that only the latest minor release gets fixes. `external/VERSIONS.md` records for each vendored library the upstream commit and the git tree id of its folder, a test keeps the table and the folders equal, and `scripts/check-vendored.py` lists the folders edited without their row and the vulnerabilities OSV publishes for each library.
 
 ## 0.40.0
