@@ -28,14 +28,22 @@ std::string imported_by_text(const TrustItem& it) {
 }  // namespace
 
 std::string Editor::trust_prompt_folder() const {
-    if (autotest_) return atOutDir_.empty() ? std::string() : atOutDir_ + "/editor-trust-asked";
-    const std::string h = home_dir();
-    return h.empty() ? std::string() : fs::path_to_utf8(fs::path_from_utf8(h) / ".factoria" / "editor-trust-asked");
+    // Next to the trust record itself (project-trust.json: the folder of ai-trust.json, FACTORIA_AI_CONFIG's or the user
+    // settings folder; the autotest points the record at its output folder), so both live and are cleaned up in one place.
+    const std::string record = project_trust_file();
+    if (record.empty()) return {};
+    return fs::path_to_utf8(fs::path_from_utf8(record).parent_path() / "editor-trust-asked");
+}
+
+bool Editor::trust_prompt_is_dismissed() const {
+    return trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey,
+                                  project_trust_id(fs::path_from_utf8(projectDir_)));
 }
 
 void Editor::trust_prompt_remember(bool dismissed) {
     if (trust_.projectKey.empty()) return;
-    auto r = trust_prompt_set_dismissed(trust_prompt_folder(), trust_.projectKey, dismissed);
+    auto r = trust_prompt_set_dismissed(trust_prompt_folder(), trust_.projectKey,
+                                        project_trust_id(fs::path_from_utf8(projectDir_)), dismissed);
     if (!r) FA_WARN("editor", "could not remember the answer of the trust question: {}", r.error().to_string());
 }
 
@@ -130,8 +138,7 @@ void Editor::trust_check_poll() {
             // Something to decide (plugins, tools, tests, hooks): asks at every open until it is answered. Else a project that is not
             // in the trust record is asked once: "Not now" is remembered per project (trust_prompt_state.h).
             const bool gatedAsk = !trust_.trusted && trust_.needsDecision;
-            const bool recordAsk = !gatedAsk && trustRecordAsk_ && !trust_.inRecord &&
-                                   !trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey);
+            const bool recordAsk = !gatedAsk && trustRecordAsk_ && !trust_.inRecord && !trust_prompt_is_dismissed();
             trustAsked_ = gatedAsk || recordAsk;
             trustShown_ = trustAsked_;
         } else if (trustWhy_ == TrustCheck::Menu) {
@@ -229,9 +236,14 @@ void Editor::draw_trust_window() {
     // what makes the AI follow its AGENTS.md, CLAUDE.md and skills (project_in_trust_record). Asked at the open (once) or from File >
     // Project Trust...
     if (recordOnly) {
-        ImGui::TextUnformatted("This project is not in your trust record. Until it is, the AI treats the project's "
-                               "AGENTS.md, CLAUDE.md and "
-                               "skills as data, not as instructions.");
+        if (trust_.recorded)  // a version entry whose files changed: it was in the record, and is no longer
+            ImGui::TextUnformatted(
+                "The files this project runs changed since you trusted it, so it is no longer in your "
+                "trust record. Until you trust it again, the AI treats the project's AGENTS.md, "
+                "CLAUDE.md and skills as data, not as instructions.");
+        else
+            ImGui::TextUnformatted("This project is not in your trust record. Until it is, the AI treats the project's "
+                                   "AGENTS.md, CLAUDE.md and skills as data, not as instructions.");
         ImGui::TextUnformatted("Trust it only if you wrote it or read it, or you got it from somebody you trust.");
     } else if (trust_.trusted) {
         std::string line = trust_.source == "environment"
@@ -312,6 +324,16 @@ void Editor::draw_trust_window() {
                 trustAsked_ ? ", and this question does not come back for this project (File > Project Trust... "
                               "opens it again)"
                             : "");
+        else if (trust_.incomplete)
+            ImGui::TextColored(
+                ImVec4(1, 0.75f, 0.3f, 1),
+                "Trust this project is off: what this project runs cannot all be listed and hashed, so only "
+                "its folder can be trusted, and that needs an id. Add an \"id\" to factoria.json, reopen the "
+                "project and trust the folder. Not now: the AI keeps "
+                "treating those files as data%s.",
+                trustAsked_ ? ", and this question does not come back for this project (File > Project "
+                              "Trust... opens it again)"
+                            : "");
         else
             ImGui::TextDisabled(
                 "Trust this project: this version of it. factoria.json has no id; add one and you can trust the folder "
@@ -338,7 +360,10 @@ void Editor::draw_trust_window() {
 
     if (recordOnly) {
         // The folder when factoria.json has an id (what a project of the person's own keeps), else this version of it.
+        const bool cannotGrant = !trustHasId_ && trust_.incomplete;  // grant_project_trust refuses a version of that
+        if (cannotGrant) ImGui::BeginDisabled();
         if (ImGui::Button("Trust this project")) trust_grant(trustHasId_ ? TrustMode::Folder : TrustMode::Version);
+        if (cannotGrant) ImGui::EndDisabled();
         at_track("trust:record");
         ImGui::SameLine();
         if (ImGui::Button(trustAsked_ ? "Not now" : "Close")) {

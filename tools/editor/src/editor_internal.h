@@ -1018,6 +1018,7 @@ public:
     void trust_grant(TrustMode mode);
     // "Not now" of the record question (trust_prompt_state.h): the editor's own folder for it, and the answer for the project of trust_.
     std::string trust_prompt_folder() const;
+    bool trust_prompt_is_dismissed() const;  // "Not now" is on record for the project of trust_ (and its current id)
     void trust_prompt_remember(bool dismissed);
     // Ask about a project that is not in the trust record when it opens (the autotest turns it off outside section T4: its other
     // sections open projects of their own and a modal would stop them).

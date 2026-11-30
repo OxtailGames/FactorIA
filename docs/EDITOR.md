@@ -122,9 +122,13 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   those is in it), with nothing to review, opens a smaller window, **Do you trust this project?**: it says that until the
   project is trusted the AI treats its `AGENTS.md`, `CLAUDE.md` and skills as data, and offers **Trust this project** and
   **Not now**. Trust this project records the folder when `factoria.json` has an `id`, and this version when it has none (add
-  an `id` and you can trust the folder instead). A project that also has code to review gets the one window above, never two
+  an `id` and you can trust the folder instead; when what the project runs cannot all be listed and hashed, only the folder
+  can be trusted, so without an `id` the button is off and the window says to add one). When the project was in the record
+  as a version and the files it runs changed, the window says that instead of "not in your trust record". A project that
+  also has code to review gets the one window above, never two
   in a row; its Trust this version / folder buttons put the project in the record too. **Not now** is remembered for that
-  project in the editor's own folder (`editor-trust-asked/` next to `editor_recent.json`, one small file per project): the
+  project (`editor-trust-asked/` next to `project-trust.json`, the folder of `ai-trust.json`, one small file per
+  project; it also keeps the project's `id`, so another project downloaded later to the same path is asked again): the
   question does not come back at every open, and the notice in the AI chat that names `factoria trust` stays. File >
   Project Trust... opens the question again, and Trust this project there records it. Nothing trusts a project by itself:
   not the recent-projects list, not opening it, only a click here, `factoria trust` or a project the editor or the CLI made

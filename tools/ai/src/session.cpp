@@ -399,17 +399,23 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
         res.hint = fa::did_you_mean(rc.provider, names);
         return res;
     }
-    if (depth == 0 && opt_.conversation.empty() && !run_in_record()) {
-        // The first message of a chat in a project that is not in the trust record: say once what that means and how to end it (the
-        // later messages of the chat have a conversation, so this line comes once; the CLI's dropped session has its own line).
-        AgentEvent info;
-        info.type = AgentEvent::Type::Info;
-        info.text =
-            "This project is not in your trust record, so its AGENTS.md, CLAUDE.md and skills reach the model as data, "
-            "not instructions. Run `factoria trust` (or File > Project Trust... in the editor) to trust it.";
-        emit(info, depth, role);
-    }
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
+}
+
+void AgentSession::emit_trust_notice(const std::string& role, int depth) {
+    // The first message of a chat in a project that is not in the trust record: say once what that means and how to end
+    // it. Called where a run actually starts (the provider exists), so a first message that fails before (no API key, no
+    // model) says nothing yet and the next one does. The later messages of the chat have a conversation, and the flag
+    // keeps one session to one line. The CLI (`factoria ai ...`) makes a new session per run, so it says it at every
+    // run: each run is a first message there.
+    if (depth != 0 || !opt_.conversation.empty() || trustNoticeShown_ || run_in_record()) return;
+    trustNoticeShown_ = true;
+    AgentEvent info;
+    info.type = AgentEvent::Type::Info;
+    info.text =
+        "This project is not in your trust record, so its AGENTS.md, CLAUDE.md and skills reach the model as data, "
+        "not instructions. Run `factoria trust` (or File > Project Trust... in the editor) to trust it.";
+    emit(info, depth, role);
 }
 
 bool AgentSession::run_in_record() {
@@ -458,6 +464,7 @@ static void add_prompt_skills(PromptContext& pctx, const AiConfig& config, const
 SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& rc, const ProviderConfig& pc,
                                     const std::string& task, int depth) {
     SessionResult res;
+    emit_trust_notice(role, depth);
     // A CLI orchestrator delegates through the FactorIA MCP server it is attached to: ai.run starts the role from ai.json.
     const bool canDelegate =
         depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
@@ -947,6 +954,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
         }
         provider = *made;
     }
+    emit_trust_notice(role, depth);
 
     const bool canDelegate =
         depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
