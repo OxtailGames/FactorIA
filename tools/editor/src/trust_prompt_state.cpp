@@ -55,8 +55,9 @@ Result<void> trust_prompt_set_dismissed(const std::string& folder, const std::st
     const std::string file = trust_prompt_marker_file(folder, projectKey);
     if (file.empty())
         return Error{"The editor has no folder of its own to remember this answer in.",
-                     "Check that the user settings folder can be found (HOME, or APPDATA on Windows) and "
-                     "that FACTORIA_AI_CONFIG, when set, names a file in a folder you can write to."};
+                     "Check that the user settings folder can be found (HOME, or APPDATA on Windows) and that "
+                     "FACTORIA_AI_CONFIG, when set, is an absolute path to a file in a folder you can write to, "
+                     "outside the open project."};
     const stdfs::path path = fs::path_from_utf8(file);
     std::error_code ec;
     if (!dismissed) {

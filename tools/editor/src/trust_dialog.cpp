@@ -40,6 +40,7 @@ bool Editor::trust_prompt_is_dismissed() const {
 
 void Editor::trust_prompt_remember(bool dismissed) {
     if (trust_.projectKey.empty()) return;
+    if (!dismissed && trust_prompt_folder().empty()) return;  // no folder: no answer kept there to forget
     auto r = trust_prompt_set_dismissed(trust_prompt_folder(), trust_.projectKey, trustId_, dismissed);
     if (!r) FA_WARN("editor", "could not remember the answer of the trust question: {}", r.error().to_string());
 }
