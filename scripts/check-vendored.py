@@ -20,7 +20,9 @@ What it does, per row of the "Provenance and integrity" table of external/VERSIO
 Exit status: 0 all trees match (and, with --fail-on-vulns, no vulnerability was found); 1 a tree differs or a row
 and a folder do not match; 2 vulnerabilities found and --fail-on-vulns given; 3 the table could not be read or git
 failed. No network (or OSV unreachable) is reported per library and is not a failure unless --fail-on-vulns is
-given (then the library counts as unchecked and the exit status is 2). --offline skips step 2 altogether.
+given (then the library counts as unchecked and the exit status is 2). When a later page of an answer fails, the
+vulnerabilities of the pages already read are kept, a line says the list may be incomplete, and `incomplete` of the JSON
+names the library (--fail-on-vulns exits 2 for it too). --offline skips step 2 altogether.
 
 Standard library only; run it at every version bump (docs/design/BUILDING_RELEASE.md, "Vendored libraries").
 """
@@ -80,13 +82,24 @@ def worktree_tree_id(root, folder):
 
 
 def osv_query(body, log=None):
-    """All vulnerabilities of one query, following next_page_token until there is none (at most MAX_PAGES pages)."""
+    """All vulnerabilities of one query, following next_page_token until there is none (at most MAX_PAGES pages).
+
+    A request that fails after the first page keeps the vulnerabilities of the pages already read and says (through
+    `log`) that the list may be incomplete; a failing first page raises, as the caller reports "no answer"."""
     vulns = []
-    for page in range(MAX_PAGES):
+    for _ in range(MAX_PAGES):
         req = urllib.request.Request(OSV_URL, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "User-Agent": "factoria-check-vendored"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            answer = json.loads(resp.read().decode())
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                answer = json.loads(resp.read().decode())
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if "page_token" not in body:
+                raise  # the first page: no answer at all
+            if log:
+                log("check-vendored: OSV did not answer a later page (%s); the list of vulnerabilities may be incomplete"
+                    % getattr(e, "reason", e))
+            return vulns
         vulns += answer.get("vulns", [])
         token = answer.get("next_page_token")
         if not token:
@@ -152,7 +165,7 @@ def main():
 
     folders = sorted(d for d in os.listdir(os.path.join(root, "external")) if os.path.isdir(os.path.join(root, "external", d)))
     problems = 0
-    report = {"trees": [], "vulnerabilities": {}, "unchecked": []}
+    report = {"trees": [], "vulnerabilities": {}, "unchecked": [], "incomplete": []}
     names = {r["folder"] for r in rows}
     for f in folders:
         if f not in names:
@@ -185,9 +198,15 @@ def main():
             if not SHA.match(r["commit"]):
                 continue
             found = {}
+            cut = []
+
+            def say_cut(message, folder=r["folder"]):
+                say(message)
+                cut.append(folder)  # a page was missing: the list below may be incomplete
+
             try:
                 for q in queries_for(r):
-                    for v in osv_query(q, say):
+                    for v in osv_query(q, say_cut):
                         found[v["id"]] = v
             except (urllib.error.URLError, OSError, ValueError) as e:
                 reason = getattr(e, "reason", e)
@@ -195,6 +214,8 @@ def main():
                 report["unchecked"].append(r["folder"])
                 continue
             report["vulnerabilities"][r["folder"]] = sorted(found)
+            if cut:
+                report["incomplete"].append(r["folder"])
             if not found:
                 say("no records   %s (%s)" % (r["folder"], r["commit"][:12]))
                 continue
@@ -216,7 +237,7 @@ def main():
     if problems:
         say("\n%d problem%s with external/VERSIONS.md." % (problems, "" if problems == 1 else "s"))
         return 1
-    if args.fail_on_vulns and (vulns_found or report["unchecked"]):
+    if args.fail_on_vulns and (vulns_found or report["unchecked"] or report["incomplete"]):
         return 2
     return 0
 

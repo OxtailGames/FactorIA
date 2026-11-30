@@ -108,6 +108,8 @@ endfunction()
 #                      std::span<const EmbeddedFile> files(); }
 #   Used to bake docs/ and templates/ into the factoria binary so AIs can read
 #   them offline (`factoria docs`, MCP docs tools, `factoria new`).
+#   Creates the target `fa_embed_<header_name>` (the step that writes the two files), so `header_name` must be unique in the
+#   whole CMake tree, not only in one module.
 function(fa_embed_files target ns header_name)
     cmake_parse_arguments(ARG "" "BASE" "FILES" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/embedded)

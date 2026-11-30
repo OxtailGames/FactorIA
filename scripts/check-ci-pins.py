@@ -3,7 +3,7 @@
 
     python3 scripts/check-ci-pins.py [--root <repo>]
 
-Offline, no dependency but Python 3 (it runs in the `lint` job before anything is installed). Two rules:
+Offline, no dependency but Python 3 (it runs in the `lint` job before anything is installed). Three rules:
 
   1. Every `uses:` of .github/workflows/*.yml names its action by the full 40-hex commit and says the release in a
      comment: `uses: actions/checkout@<40 hex>  # v4.4.0`. A tag, a branch or a short SHA can be moved by whoever owns the
@@ -11,6 +11,9 @@ Offline, no dependency but Python 3 (it runs in the `lint` job before anything i
   2. The Android export's Gradle (platforms/android/gradle/wrapper): `distributionSha256Sum` of the wrapper properties and
      the SHA-256 of gradle-wrapper.jar are the ones tools/ci/gradle-wrapper-pins.txt lists for the version and
      type (`-bin` or `-all`) of `distributionUrl` (the hashes Gradle publishes).
+  3. A workflow that clones emsdk (the Emscripten SDK installer) checks out `EMSDK_COMMIT`, a full 40-hex commit named in
+     its `env:` with the emsdk tag in a comment: a clone alone gives the tip of the repository, which anyone with push
+     access to it can move.
 
 The same rules are tested by tools/common/tests/ci_pins_test.cpp. docs/design/BUILDING_CI.md, "Pinned actions and downloads".
 """
@@ -89,7 +92,7 @@ def check_gradle(root):
             props[key.strip()] = value.strip().replace("\\:", ":")
     m = re.search(r"gradle-([0-9][0-9.]*)-(bin|all)\.zip$", props.get("distributionUrl", ""))
     if not m:
-        return problems + [f"{props_file.relative_to(root).as_posix()}: distributionUrl names no gradle-<version>-bin.zip"]
+        return problems + [f"{props_file.relative_to(root).as_posix()}: distributionUrl names no gradle-<version>-bin.zip or gradle-<version>-all.zip"]
     version, kind = m.group(1), m.group(2)
     if (version, kind) not in pins:
         return problems + [
@@ -110,16 +113,35 @@ def check_gradle(root):
     return problems
 
 
+def check_emsdk(root):
+    problems = []
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        lines = [line for line in read_lines(path) if not line.lstrip().startswith("#")]
+        cloned = [n for n, line in enumerate(lines, 1) if "git clone" in line and "emscripten-core/emsdk" in line]
+        if not cloned:
+            continue
+        where = path.relative_to(root).as_posix()
+        if not any(re.match(r"^\s+EMSDK_COMMIT:\s*[0-9a-f]{40}\s*(#.*)?$", line) for line in lines):
+            problems.append(
+                f"{where}: it clones emsdk but has no `EMSDK_COMMIT: <40-hex commit>  # tag <version>` in an `env:`: "
+                "`gh api repos/emscripten-core/emsdk/git/ref/tags/<EMSDK_VERSION>` gives the commit"
+            )
+        if not any(re.search(r"\bcheckout\b.*\$\{?EMSDK_COMMIT\b", line) for line in lines):
+            problems.append(f'{where}: it clones emsdk but never runs `git -C ~/emsdk checkout --detach "$EMSDK_COMMIT"`')
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     root = Path(ap.parse_args().root)
     problems, count = check_uses(root)
     problems += check_gradle(root)
+    problems += check_emsdk(root)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"ok: {count} `uses:` pinned by commit with a version comment; the Gradle wrapper matches its published hashes")
+    print(f"ok: {count} `uses:` pinned by commit with a version comment; the Gradle wrapper matches its published hashes; emsdk is checked out at its commit")
     return 0
 
 
