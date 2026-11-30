@@ -1,4 +1,4 @@
-// Four small readers of text and JSON that other people write, in one target (each is a few hundred lines at most, and they
+// Five small readers of text and JSON that other people write, in one target (each is a few hundred lines at most, and they
 // share the way the input is cut): the world index (parse_world_index), the rig document (parse_rig_doc), a localization table
 // (parse_string_table) and the dates of `--date`, `game.setDate` and the telemetry logs (parse_calendar_date, parse_iso_utc_ms).
 //

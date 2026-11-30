@@ -27,13 +27,15 @@ bool restrict_dll_search(std::string* why) {
                    "): libraries are still searched in the current folder and on PATH";
         return false;
     }
-    // The classic order (LOAD_WITH_ALTERED_SEARCH_PATH loads) without the current folder. Not fatal: the default set above
-    // already covers every load without flags.
+    // The classic order without the current folder (what a LOAD_WITH_ALTERED_SEARCH_PATH load by a library the process
+    // uses would follow; the engine's own loads use explicit flags). Not fatal: the default set above already covers
+    // every load without flags.
     if (!SetDllDirectoryW(L"")) {
         const DWORD error = GetLastError();
         if (why)
             *why = "Windows refused SetDllDirectoryW (error " + std::to_string(error) +
-                   "): a load with LOAD_WITH_ALTERED_SEARCH_PATH still searches the current folder";
+                   "): the classic search order, which a library loaded with LOAD_WITH_ALTERED_SEARCH_PATH follows, "
+                   "still includes the current folder";
         return false;
     }
     return true;

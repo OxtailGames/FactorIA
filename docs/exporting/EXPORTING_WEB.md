@@ -182,7 +182,9 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
 
 - **Where.** `127.0.0.1` (this computer only) unless `lan` is true, then every network interface; always a random port, and a
   random 128-bit token in the path: `http://<address>:<port>/<token>/`. Any request without the token (or its cookie, below),
-  and any request for a file that is not in the build, gets the same `404`. With `lan`, `urls` has one address per private IPv4 address of this
+  and any request for a file that is not in the build, gets the same `404`; the `404` of a request with no token and no cookie
+  says which address to open (`http://127.0.0.1:<port>/<token>/`, or with `lan` the first private address of this computer
+  instead of `127.0.0.1`). With `lan`, `urls` has one address per private IPv4 address of this
   computer (the first is `lanUrl`) and the warnings say so when there is none.
 - **The token becomes a cookie.** Opening the address (`GET /<token>/`, what a browser or a QR code does) answers `302` to `/` with
   a session cookie that carries the token (`fa_serve_<port>=<token>; Path=/; HttpOnly; SameSite=Lax`, no `Expires`: it ends
@@ -197,6 +199,10 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   is refused with `403` before the token is looked at (a web page that rebound its own name to `127.0.0.1` sends its own name);
   a request with no `Host` at all, which a browser never sends, is let through. With `lan` the devices use this computer's
   address, so `Host` is not checked.
+  The log endpoint (`POST __fa/log`) is stricter: a request whose `Origin` is not the page this server serves (`http://` plus the
+  request's own `Host`) is refused with `403`, with or without `lan`, because a page on another local port is same-site and would
+  carry the cookie. A page behind an https tunnel or a reverse proxy is refused by design: the server speaks plain http on
+  loopback or the LAN.
 - **Plain http on the network.** With `lan: true` the server is on every interface and speaks plain http: anyone on the same
   network (a shared Wi-Fi, a hotel or a school network, a cafe) can read the whole build (the game's files and scripts), the
   token in the address and the cookie, and then open the page too. A home network or your own hotspot is fine; on a network you
@@ -212,9 +218,9 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   token, decoded once, and refused (404) when what is left has a `.` or `..` segment or a file name starting with a dot, a
   backslash, a control character, a drive colon or an empty segment (so `//etc/passwd`, `%2e%2e`, `%5c` and `%2f..` are all
   refused; a name that is not valid UTF-8 is a 400, and a Windows device name such as `CON`, `NUL`, `COM1` or `LPT1`, with or without an
-  extension, is refused on every system), and only a regular file inside the build folder is sent. A request head is at most 8 KB (431), a log body 16 KB (413), 8 connections
+  extension, is refused on every system), and only a regular file inside the build folder is sent. A request head is at most 32 KB (431), a log body 16 KB (413), 8 connections
   are answered at a time and 32 wait (more are closed), and a connection that sends nothing for 5 seconds is closed. Requests
-  are answered on the server's own threads: the editor's UI thread never waits for them. A 400, 413 or 431 answer is followed by a
+  are answered on the server's own threads: the editor's UI thread never waits for them. A 400, 403, 413 or 431 answer is followed by a
   short lingering close (the server finishes sending, then reads what is left of the request for up to half a second), so the client
   reads the status instead of a reset connection. The token comes from the operating system's random generator and is compared
   in constant time. In the editor `project.serve_web` never waits either: it answers `state: "starting"` while a helper thread

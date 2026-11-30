@@ -609,8 +609,9 @@ struct WebServer::Impl {
             respond_text(s, 405, "Method not allowed", false, "Allow: GET, HEAD, POST\r\n");
             return;
         }
-        // The token (in the path, or in the cookie the address hands out) is the only door in: everything else is the same
-        // 404, so nothing tells a guess from a miss. A Host that is not this computer's own is refused first (without lan).
+        // The token (in the path, or in the cookie the address hands out) is the only door in: everything else is the
+        // same 404, so nothing tells a guess from a miss. A Host that is not this computer's own is refused first
+        // (without lan).
         const serve_web_detail::AccessDecision access =
             serve_web_detail::decide_access(req, token, static_cast<int>(listener.port), opts.lan);
         if (access.access == serve_web_detail::Access::Forbidden) {
@@ -621,10 +622,12 @@ struct WebServer::Impl {
             return;
         }
         if (access.access == serve_web_detail::Access::NotFound) {
+            // The address to open is the one this server is reachable at: 127.0.0.1 alone, or with `lan` the first private
+            // network address of this computer (the lanUrl that project.serve_web printed), 127.0.0.1 when it has none.
+            const std::string host = opts.lan && !lanIps.empty() ? lanIps.front() : std::string("127.0.0.1");
             respond_text(s, 404,
-                         "Not found. Open the address with the token that project.serve_web printed "
-                         "(http://127.0.0.1:" +
-                             std::to_string(listener.port) +
+                         "Not found. Open the address with the token that project.serve_web printed (http://" + host +
+                             ":" + std::to_string(listener.port) +
                              "/<token>/); the browser keeps it in a cookie after that first load.",
                          headOnly);
             return;

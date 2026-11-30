@@ -618,13 +618,16 @@ TEST_CASE("release workflow: every job that reads a secret names the environment
     CHECK(has_text(publish, "\n    if: startsWith(github.ref, 'refs/tags/v')\n"));
     CHECK(has_text(package, "\n    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}\n"));
 
-    // No other job reads a secret: a new one that does must name the environment too, and be added here. Only the
-    // expressions `${{ secrets.NAME }}` count (not the comments that say "secrets."), and the token GitHub gives every run
-    // (`secrets.GITHUB_TOKEN`) is no secret of the environment.
+    // No other job reads a secret: a new one that does must name the environment too, and be added here. The
+    // expressions `${{ secrets.NAME }}` (with or without the spaces), `secrets[...]` and `secrets: inherit` count (not the
+    // comments that say "secrets."), and the token GitHub gives every run (`secrets.GITHUB_TOKEN`) is no secret of the
+    // environment.
     std::size_t inJobs = 0;
     for (const std::string& name : job_names(release)) {
         const std::string job = job_of(release, name);
-        const std::size_t reads = count_of(job, "${{ secrets.") - count_of(job, "${{ secrets.GITHUB_TOKEN");
+        const std::size_t reads = count_of(job, "${{ secrets.") + count_of(job, "${{secrets.") +
+                                  count_of(job, "secrets[") + count_of(job, "secrets: inherit") -
+                                  count_of(job, "${{ secrets.GITHUB_TOKEN") - count_of(job, "${{secrets.GITHUB_TOKEN");
         if (reads == 0) continue;
         INFO("job `"
              << name << "` reads " << reads

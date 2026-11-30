@@ -251,15 +251,29 @@ TEST_CASE(
     refused(24, samples + 1, "runs from sample 0 to 4447");  // end past the data
     refused(20, 4401, "runs from sample 4401 to 4400");      // start after end
 
-    // Junk loop points on a sample that does not loop (real files have them): the font loads and the note renders.
-    std::vector<std::uint8_t> junkLoop = good;
-    put32(junkLoop, shdr.at + 28, samples + 900);   // loop start past the data
-    put32(junkLoop, shdr.at + 32, samples + 5000);  // loop end past the data
-    auto junk = Soundfont::from_memory(junkLoop, "junk_loop.sf2");
-    REQUIRE(junk.ok());
-    std::vector<double> junkLeft, junkRight;
-    REQUIRE(junk->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, junkLeft, junkRight).ok());
-    CHECK(std::any_of(junkLeft.begin(), junkLeft.end(), [](double v) { return v != 0.0; }));
+    // Loop points the files carry, junk or not: the font loads and the note renders. The note is held for 60000 samples of a
+    // sample 4400 long, so a font that loops (generator 54, sampleModes, = 1: continuous loop; the tiny font has it, and the
+    // variants set it again so they do not depend on that) goes round the loop many times, and under ASan/UBSan the render
+    // exercises the loop path where it runs, not only the one-shot path.
+    const Table igenAll = sf2_table(good, "igen", 4);
+    auto renders_with_loop = [&](std::uint32_t loopStart, std::uint32_t loopEnd, const char* name) {
+        CAPTURE(name);
+        std::vector<std::uint8_t> bytes = good;
+        for (std::size_t g = 0; g < igenAll.count; ++g)
+            if (good[igenAll.at + g * 4] == 54) put16(bytes, igenAll.at + g * 4 + 2, 1);  // sampleModes: loop
+        put32(bytes, shdr.at + 28, loopStart);
+        put32(bytes, shdr.at + 32, loopEnd);
+        auto font = Soundfont::from_memory(bytes, name);
+        REQUIRE(font.ok());
+        std::vector<double> l, r;
+        REQUIRE(font->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, l, r).ok());
+        CHECK(std::any_of(l.begin(), l.end(), [](double v) { return v != 0.0; }));
+        CHECK(std::all_of(l.begin(), l.end(), [](double v) { return std::isfinite(v) && std::fabs(v) <= 4.0; }));
+    };
+    renders_with_loop(samples + 900, samples + 5000, "junk_loop.sf2");  // both points past the data: no loop plays
+    renders_with_loop(0, samples, "loop_to_end.sf2");                   // loop end == the sample count of the data
+    renders_with_loop(100, samples + 5000, "loop_cut.sf2");             // a real loop start, its end cut to the data
+    renders_with_loop(4300, 4400, "loop_inside.sf2");                   // a loop well inside the sample
 
     std::vector<std::uint8_t> compressed = good;  // the SoundFont 3 flag on the sample type
     put16(compressed, shdr.at + 44, 0x10 | 1);
@@ -301,8 +315,8 @@ TEST_CASE(
     std::vector<std::uint8_t> offsets = good;
     const Table igen = sf2_table(good, "igen", 4);
     for (std::size_t g = 0; g < igen.count; ++g)
-        if (good[igen.at + g * 4] ==
-            54) {  // generator 54 (sampleModes) is reused: operator 1 makes it endAddrsOffset, +30000 samples
+        if (good[igen.at + g * 4] == 54) {
+            // generator 54 (sampleModes) is reused: operator 1 makes it endAddrsOffset, +30000 samples
             put16(offsets, igen.at + g * 4, 1);
             put16(offsets, igen.at + g * 4 + 2, 30000);
         }
