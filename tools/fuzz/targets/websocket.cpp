@@ -5,6 +5,7 @@
 // Input: byte 0 = flags (bit 0: the session is a server, bit 1: a 96-byte message limit instead of the default), byte 1 =
 // the chunk size seed, the rest is the stream. The rest is also read as handshake text. Property: the events do not depend
 // on how the stream was cut (the header of Session::feed promises "any chunks, even a byte at a time").
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -88,8 +89,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const auto whole = run(role, limit, stream, chunkSeed, true, outWhole);
     const auto chunked = run(role, limit, stream, chunkSeed, false, outChunked);
     if (!same(whole, chunked)) fa::fuzz::fail("the events of a stream depend on how it was cut into chunks");
-    if (role == fa::ws::Role::Server) {  // a server never masks, a client always does: the answers differ in size only
-        (void)outWhole;
-    }
+    if (outWhole != outChunked)
+        fa::fuzz::fail("the bytes a session answers depend on how the stream was cut into chunks");
     return 0;
 }
