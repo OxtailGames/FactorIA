@@ -242,35 +242,57 @@ TEST_CASE("video: a packet with a payload shorter than 6 bytes does not make a s
     CHECK(hostile.info().duration == doctest::Approx(clean->info().duration));
     const std::size_t bytes = std::size_t(clean->info().width) * clean->info().height * 4;
     // Every position, the end included (a seek is aimed under the time it is given, so the packet is in range for several).
-    // pl_mpeg's search starts from where the last one ended, which the extra packets change: a seek may end in another
-    // intra picture, so some seeks of the file with the packets can fail where they do not on the fixture. Those that
-    // succeed show the same picture.
+    // pl_mpeg's search starts from where the last one ended, which the extra packets change: a seek aimed at the last
+    // 0.09 s of the file (where the added packets are) ends in another intra picture or in none, so it fails where the
+    // fixture's does not. The count is what the fixed seek gives (deterministic: the same bytes, the same arithmetic): 112
+    // seeks (0.00 .. 1.11 s) show the same picture as the fixture and the other 9 (1.12 .. 1.20 s) report no picture.
+    // A regression of the fix that fails an earlier seek, or hides a wrong picture, changes this.
+    constexpr int kFirstFailing = 112;
     int shown = 0;
     for (int i = 0; i <= 120; ++i) {
         const double t = i * 0.01;
         CAPTURE(t);
         const bool a = clean->seek(t), b = hostile.seek(t);
         CHECK(a);
+        CHECK(b == (i < kFirstFailing));
         if (!b) continue;
         ++shown;
         CHECK(std::memcmp(hostile.picture(), clean->picture(), bytes) == 0);
     }
-    CHECK(shown >= 100);
+    CHECK(shown == kFirstFailing);
     hostile.advance(2.0);
     CHECK(hostile.ended());
 }
 
 TEST_CASE("video: seeking in a very short file stays inside it") {
-    // The first 300 bytes of a video: whatever opens, seeking and playing it must not leave the 300 bytes (pl_mpeg jumped
-    // to `size - 256`, which is before the start for a file shorter than that).
+    // The first bytes of a video: whatever opens, seeking and playing it must not leave them (pl_mpeg jumped to
+    // `size - 256`, which is before the start for a file shorter than that). The fixture's first picture ends after about
+    // 4 KB, so up to 4000 bytes the file is refused; from 5000 it opens, with the length of what is there.
     auto bytes = fixture_bytes();
-    for (std::size_t n : {16u, 100u, 200u, 255u, 256u, 300u, 1200u, 3000u}) {
+    for (std::size_t n : {16u, 100u, 200u, 255u, 256u, 300u, 1200u, 3000u, 4000u, 5000u, 6000u, 8000u, 30000u}) {
+        CAPTURE(n);
         auto cut =
             std::make_shared<const std::vector<std::uint8_t>>(bytes->begin(), bytes->begin() + std::ptrdiff_t(n));
         auto c = VideoDecoder::open(cut, "cut.mpg");
-        if (!c.ok()) continue;
-        c.value()->seek(0.3);
-        c.value()->advance(1.0);
-        c.value()->seek(0.0);
+        if (n <= 4000) {
+            CHECK_FALSE(c.ok());
+            continue;
+        }
+        REQUIRE_MESSAGE(c.ok(), (c.ok() ? "" : c.error().to_string()));
+        VideoDecoder& v = *c.value();
+        const double dur = v.info().duration;
+        CHECK(dur > 0);
+        CHECK(dur <= 1.2 + 1e-9);
+        CHECK(v.seek(0.3));  // clamped to the file: a short one has no 0.3 s
+        CHECK(v.time() <= dur + 1e-9);
+        REQUIRE(v.picture() != nullptr);
+        v.advance(1.0);
+        CHECK(v.ended());
+        CHECK(v.time() <= dur + 1e-9);
+        CHECK(v.picture() != nullptr);
+        CHECK(v.seek(0.0));
+        CHECK(v.time() == 0);
+        CHECK_FALSE(v.ended());
+        CHECK(v.picture() != nullptr);
     }
 }

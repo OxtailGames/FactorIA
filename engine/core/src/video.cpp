@@ -54,8 +54,9 @@ std::uint64_t count_pictures(std::uint8_t* data, std::size_t size) {
 // whose payload is shorter than 6 bytes (a stream can hold one anywhere, even inside the payload of another packet, since
 // the scan looks for the start code bytes at any offset) wraps the bound to ~2^64 and reads `packet->data[i]` past the end
 // of the file. external/ is not edited, so these three functions are copies of pl_mpeg's (same results on every file it
-// handles) with the bound fixed and the casts of a double to an integer made total (an unusable duration or byte rate gave
-// undefined behaviour there). Everything else the engine calls of pl_mpeg stays pl_mpeg's. When pl_mpeg is updated,
+// handles, except files whose duration is unusable: they seek from the start) with the bound fixed and the casts of a
+// double to an integer made total (an unusable duration or byte rate gave undefined behaviour there). Everything else the
+// engine calls of pl_mpeg stays pl_mpeg's. When pl_mpeg is updated,
 // compare them with the new plm_demux_seek, plm_seek_frame and plm_seek (external/VERSIONS.md says so).
 
 // A double as a 64-bit byte count or offset: NaN is 0 and the rest is clamped (a file never has 10^15 bytes).

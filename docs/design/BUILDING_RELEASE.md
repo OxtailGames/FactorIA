@@ -290,20 +290,23 @@ To check by hand what a release holds: `shasum -a 256 -c SHA256SUMS --ignore-mis
 ### Vendored libraries
 
 `external/VERSIONS.md` has, besides the version table, a "Provenance and integrity" table: one row per folder of
-`external/` with the upstream repository, the full SHA of the upstream commit (the release tag's commit) and the git tree
-id of the folder as committed (`git rev-parse HEAD:external/<folder>`; it does not depend on CRLF settings and changes on
-any edit). A tooling test (`vendored_versions_test.cpp`, case "every folder of external/ has a row in external/VERSIONS.md and every row names a folder") fails when a folder has no row or a row names no folder. An update or
-a patch of a library changes its folder and its row in the same commit.
+`external/` with the upstream repository, the full SHA of the upstream commit (the release tag's commit) and the git
+tree id of the folder as committed (`git rev-parse HEAD:external/<folder>`; it does not depend on CRLF settings and
+changes on any edit). A tooling test (`vendored_versions_test.cpp`, case "every folder of external/ has a row in
+external/VERSIONS.md and every row names a folder") fails when a folder has no row or a row names no folder. An update
+or a patch of a library changes its folder and its row in the same commit.
 
 `python3 -I scripts/check-vendored.py` (standard library only; `--help` says everything) compares each folder's tree id
 with its row (exit 1 on a difference, so a copy edited or updated without its row shows) and asks OSV
 (`https://api.osv.dev/v1/query`) for the vulnerabilities published for the upstream commit, and for the registry package
 of a row that names one, printing id, severity, summary and the versions that fix each. Only library names, versions and
 commit hashes leave the machine. Without a network it says so per library and still checks the trees; `--offline` skips
-OSV (an answer in several pages is followed to its last page), `--json` prints only the JSON document on stdout (the text goes to stderr), `--fail-on-vulns` makes a finding (or a library it could not ask about) exit 2, `--worktree` compares the folders on
-disk instead of the commit. No record in OSV is not proof of safety (OSV matches a commit against the version ranges of its
-records). A finding is judged by what the engine uses of the library: update it, or note in the CHANGELOG why it does not
-apply.
+OSV (an answer in several pages is followed to its last page; if a later page fails, the vulnerabilities already read
+are kept and the report says the list may be incomplete), `--json` prints only the JSON document on stdout (the text
+goes to stderr), `--fail-on-vulns` makes a finding (or a library it could not ask about or read completely) exit 2,
+`--worktree` compares the folders on disk instead of the commit. No record in OSV is not proof of safety (OSV matches a
+commit against the version ranges of its records). A finding is judged by what the engine uses of the library: update
+it, or note in the CHANGELOG why it does not apply.
 
 ### Account and repository settings (checklist for the owner)
 

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "fa/core/hash.h"
+#include "fa/tooling/setup_pins.h"
 #include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
 
@@ -224,4 +225,41 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
     REQUIRE(jar.ok());
     CHECK_MESSAGE(*jar == pins[gradle].second, "gradle-wrapper.jar is not the wrapper jar Gradle "
                                                    << gradle << " publishes (" << pins[gradle].second << ")");
+}
+
+// The Emscripten SDK installer is a git clone: without a checkout it is whatever the tip of emsdk is that day. A workflow
+// that clones it names the commit of the emsdk tag in `EMSDK_COMMIT` and checks it out, and that commit is the one
+// `factoria setup webplayer` downloads (tools/common/src/setup_pins.cpp).
+TEST_CASE("ci pins: a workflow that clones emsdk checks out the pinned commit of its tag") {
+    const SetupPin* pin = find_setup_pin("emsdk");
+    REQUIRE(pin != nullptr);
+    const std::string prefix = "https://github.com/emscripten-core/emsdk/archive/";
+    REQUIRE(pin->url.rfind(prefix, 0) == 0);
+    const std::string expected = pin->url.substr(prefix.size(), 40);
+    const std::regex commitLine(R"(^\s+EMSDK_COMMIT:\s*([0-9a-f]{40})\s*(#.*)?$)");
+    const std::regex checkout(R"(\bcheckout\b.*\$\{?EMSDK_COMMIT\b)");
+    int clones = 0;
+    for (const stdfs::path& file : workflows()) {
+        bool clone = false, hasCommit = false, hasCheckout = false;
+        for (const std::string& line : lines_of(file)) {
+            if (is_comment(line)) continue;
+            std::smatch m;
+            if (line.find("git clone") != std::string::npos && line.find("emscripten-core/emsdk") != std::string::npos)
+                clone = true;
+            if (std::regex_match(line, m, commitLine)) {
+                hasCommit = true;
+                CHECK_MESSAGE(m[1] == expected, file.filename().string()
+                                                    << ": EMSDK_COMMIT is not the commit of the emsdk pin "
+                                                       "in setup_pins.cpp ("
+                                                    << expected << ")");
+            }
+            if (std::regex_search(line, checkout)) hasCheckout = true;
+        }
+        if (!clone) continue;
+        ++clones;
+        CHECK_MESSAGE(hasCommit, file.filename().string()
+                                     << ": it clones emsdk but names no `EMSDK_COMMIT: <40-hex commit>`");
+        CHECK_MESSAGE(hasCheckout, file.filename().string() << ": it clones emsdk but never checks out $EMSDK_COMMIT");
+    }
+    CHECK(clones == 2);  // ci.yml (web) and release.yml (web player)
 }
