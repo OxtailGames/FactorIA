@@ -1,0 +1,67 @@
+# Which fuzz target covers each reader of data other people wrote (tools/fuzz/README.md, "Every reader brings a fuzz target").
+# The test "every reader of the engine has a fuzz target" (tools/common/tests/fuzz_coverage_test.cpp) reads this file:
+#
+#   <reader>  <fuzz target>  [why, when the target is `none`]
+#
+# - `import:<.ext>` is a file extension assets.import accepts (asset_importers() lists them: a new one with no line here fails
+#   the test). Every other reader is named by its entry point, `reader:<function or class>`.
+# - <fuzz target> is the name of tools/fuzz/targets/<name>.cpp, listed with fa_add_fuzz_target in tools/fuzz/CMakeLists.txt.
+#   `none` is only for a format that the engine does not parse itself (an outside program converts it); say which, after it.
+# - Every target file must be named by at least one line. A new reader or target adds ONE line here, in the group it belongs to.
+#
+# ---- assets.import: one line per accepted extension ----
+import:.ase       aseprite
+import:.aseprite  aseprite
+import:.psd       psd
+import:.obj       obj
+import:.fbx       none      FBX2glTF or Blender converts it; the engine reads the glb they write (target gltf)
+import:.gltf      gltf
+import:.glb       gltf
+import:.png       image
+import:.jpg       image
+import:.jpeg      image
+import:.tga       image
+import:.bmp       image
+import:.wav       audio
+import:.ogg       audio
+import:.mp3       audio
+import:.qoa       audio
+import:.ttf       font
+import:.otf       font
+import:.cube      ies_lut
+import:.ies       ies_lut
+import:.hdr       hdr
+import:.mid       midi
+import:.midi      midi
+import:.mpg       video
+import:.mpeg      video
+import:.mp4       none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+import:.m4v       none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+import:.mov       none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+import:.webm      none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+import:.mkv       none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+import:.avi       none      ffmpeg converts it to MPEG-1; the engine reads the .mpg it writes (target video)
+# ---- files and messages that are not importer extensions ----
+reader:parse_json                       json
+reader:validate_json                    json_schema
+reader:load_scene                       scene
+reader:entity_from_json                 prefab
+reader:PackReader::open_memory          pak
+reader:decompress(Codec::GDeflate)      gdeflate
+reader:parse_signature_file             signature
+reader:decode_ktx2                      ktx2
+reader:decode_hdr                       hdr
+reader:parse_skeleton                   gltf
+reader:read_gltf_mesh_bytes             gltf
+reader:Soundfont::from_memory           soundfont
+reader:VideoDecoder                     video
+reader:McpServer::handle_message        mcp_jsonrpc
+reader:read_translation_file            translations
+reader:read_psd_layers                  psd
+reader:SvgDoc::parse                    svg
+reader:rasterize_svg_text               svg
+reader:zip_each_entry                   zip
+reader:parse_ies                        ies_lut
+reader:parse_cube_lut                   ies_lut
+reader:decode_terrain_heightmap         terrain
+reader:decode_probe_set                 probes

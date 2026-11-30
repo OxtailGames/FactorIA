@@ -7,7 +7,11 @@
 #include <memory>
 #include <set>
 
-#include <stb_image.h>  // the zlib decoder; its implementation is compiled into fa_core (image.cpp)
+// miniz, as vendored by the Basis Universal encoder: the zlib decoder of the cels. stb_image's zlib reader loops for ever on some
+// damaged streams (the fuzz target `aseprite` found one), miniz stops at the size it is given.
+#define MINIZ_HEADER_FILE_ONLY
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include <encoder/basisu_miniz.h>
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
@@ -125,13 +129,12 @@ Error bad(const std::string& file, const std::string& what) {
         "fine, export a PNG sprite sheet from Aseprite (File > Export Sprite Sheet) and import the PNG.");
 }
 
+// The `expected` bytes a zlib stream holds, or null when it is damaged or holds a different number of bytes.
 Pixels inflate(const std::uint8_t* data, std::size_t size, std::size_t expected) {
-    int length = 0;
-    char* out = stbi_zlib_decode_malloc_guesssize_headerflag(reinterpret_cast<const char*>(data), int(size),
-                                                             int(expected), &length, 1);
-    if (!out) return nullptr;
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(out, out + length);
-    stbi_image_free(out);
+    auto pixels = std::make_shared<std::vector<std::uint8_t>>(expected);
+    const std::size_t n = buminiz::tinfl_decompress_mem_to_mem(pixels->data(), expected, data, size,
+                                                               buminiz::TINFL_FLAG_PARSE_ZLIB_HEADER);
+    if (n != expected) return nullptr;
     return pixels;
 }
 
@@ -222,6 +225,9 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     const std::size_t bytesPerPixel = std::size_t(ase.depth / 8);
     const std::size_t expected = std::size_t(cel.width) * std::size_t(cel.height) * bytesPerPixel;
     if (c.overrun()) return "a cel chunk is cut short";
+    // A cel bigger than the largest sheet is no sprite (and 65535 x 65535 px of RGBA is 16 GB to allocate before a byte is read).
+    if (expected > kMaxSheetPixels * 4)
+        return std::format("{}: the cel is {}x{} px, too large", where, cel.width, cel.height);
     if (type == 0) {
         const std::uint8_t* raw = c.take(expected);
         if (!raw) return std::format("{}: the pixel data is cut short", where);
@@ -793,13 +799,17 @@ Result<ImportOutput> import_flat_sheet(const Ase& ase, const ImportRequest& requ
 
 }  // namespace
 
-Result<ImportOutput> import_aseprite(const ImportRequest& request) {
+Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request) {
     const std::string file = request.source.filename().string();
-    auto bytes = read_bytes(request.source);
-    if (!bytes.ok()) return bytes.error();
-    auto parsed = parse(*bytes, file);
+    auto parsed = parse(bytes, file);
     if (!parsed.ok()) return parsed.error();
     return request.flat ? import_flat_sheet(*parsed, request) : import_document(*parsed, request, file);
+}
+
+Result<ImportOutput> import_aseprite(const ImportRequest& request) {
+    auto bytes = read_bytes(request.source);
+    if (!bytes.ok()) return bytes.error();
+    return import_aseprite_bytes(*bytes, request);
 }
 
 }  // namespace fa::assets_detail

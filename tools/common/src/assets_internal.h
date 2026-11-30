@@ -55,7 +55,13 @@ struct ImportRequest {
 };
 
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
+// import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
+Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 Result<ImportOutput> import_obj(const ImportRequest& request);
+// The OBJ reader without the file system: `objText` is the OBJ; a `mtllib` line reads `*mtlText` (and looks for no texture)
+// when it is not null, otherwise the .mtl next to request.source. What import_obj runs; the fuzz target `obj` calls it.
+Result<ImportOutput> import_obj_text(const std::string& objText, const ImportRequest& request,
+                                     const std::string* mtlText);
 Result<ImportOutput> import_fbx(const ImportRequest& request);
 Result<ImportOutput> import_video(const ImportRequest& request);
 

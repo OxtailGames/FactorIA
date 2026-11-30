@@ -193,11 +193,10 @@ std::string texture_name(std::string_view line) {
     return i < w.size() ? std::string(trim(line.substr(std::size_t(w[i].data() - line.data())))) : std::string();
 }
 
-void read_mtl(Parser& p, const stdfs::path& mtlFile) {
-    const auto text = tooling_detail::read_file(mtlFile);
-    if (!text) return;
+// `mtlFile` is where the text came from (its folder and the one above hold the textures); empty = look for no texture.
+void parse_mtl(Parser& p, const std::string& text, const stdfs::path& mtlFile) {
     Material* mat = nullptr;
-    for (const std::string& raw : split(*text, '\n', false)) {
+    for (const std::string& raw : split(text, '\n', false)) {
         const std::string_view line = trim(raw);
         const auto w = words(line);
         if (w.empty() || w[0][0] == '#') continue;
@@ -213,6 +212,7 @@ void read_mtl(Parser& p, const stdfs::path& mtlFile) {
             if (number(w[1], v)) mat->color[3] = w[0] == "d" ? v : 1 - v;
         } else if (w[0] == "map_Kd") {
             mat->texture = texture_name(line);
+            if (mtlFile.empty()) continue;
             for (const stdfs::path& dir : {mtlFile.parent_path(), mtlFile.parent_path().parent_path()}) {
                 std::error_code ec;
                 const stdfs::path candidate = dir / stdfs::path(replace_all(mat->texture, "\\", "/"));
@@ -236,6 +236,12 @@ double r6(float v) { return std::round(double(v) * 1e6) / 1e6; }  // JSON number
 Result<ImportOutput> import_obj(const ImportRequest& request) {
     const auto text = tooling_detail::read_file(request.source);
     if (!text) return make_error("cannot read '" + request.source.string() + "'");
+    return import_obj_text(*text, request, nullptr);
+}
+
+Result<ImportOutput> import_obj_text(const std::string& objText, const ImportRequest& request,
+                                     const std::string* mtlText) {
+    const std::string* const text = &objText;
     Parser p;
     p.file = request.source.filename().string();
     p.defaultObject = request.source.stem().string();
@@ -265,6 +271,10 @@ Result<ImportOutput> import_obj(const ImportRequest& request) {
             p.objects.push_back({rest_of(line).empty() ? p.defaultObject : rest_of(line), {}});
         } else if (key == "mtllib") {
             const std::string names = rest_of(line);
+            if (mtlText) {  // the caller holds the library: no file is looked for
+                parse_mtl(p, *mtlText, {});
+                continue;
+            }
             std::vector<std::string> candidates = {names};
             for (const auto& word : words(names)) candidates.emplace_back(word);
             bool found = false;
@@ -272,7 +282,7 @@ Result<ImportOutput> import_obj(const ImportRequest& request) {
                 std::error_code ec;
                 const stdfs::path file = request.source.parent_path() / stdfs::path(replace_all(name, "\\", "/"));
                 if (!name.empty() && stdfs::is_regular_file(file, ec)) {
-                    read_mtl(p, file);
+                    if (const auto mtl = tooling_detail::read_file(file)) parse_mtl(p, *mtl, file);
                     found = true;
                     break;
                 }
