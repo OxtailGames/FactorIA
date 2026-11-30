@@ -154,6 +154,39 @@ TEST_CASE("video: seek shows the picture that covers the time and restarts the a
     CHECK(is_green(centre(*v)));
 }
 
+TEST_CASE("video: a seek to the last pictures lands there, wherever the decoder was") {
+    // engine/core/tests/data/long_gop.mpg: 64x64, 25 fps, 2 s of red (the top 16 rows noise, so it has many packets)
+    // with one intra picture only, and a 440 Hz MP2 tone. Made with
+    //   ffmpeg -f lavfi -i "color=c=red:s=64x64:r=25:d=2,format=yuv420p" -f lavfi -i sine=frequency=440:sample_rate=44100:duration=2
+    //          -filter_complex "[0:v]split[a][b];[b]crop=64:16:0:0,noise=alls=90:allf=t+u:all_seed=7[n];[a][n]overlay=0:0[v]"
+    //          -map "[v]" -map 1:a -c:v mpeg1video -q:v 2 -g 1000 -bf 0 -c:a mp2 -b:a 64k -ac 1 -f mpeg long_gop.mpg
+    // With no intra picture near the end, the seek widens its scan and reaches the end of the file twice at the same
+    // time stamp, a byte rate over no time: it must still land on the last pictures (it scans again from the start of
+    // the file, as pl_mpeg's does). Before that fix every seek here failed.
+    std::ifstream in(FA_VIDEO_LONG_GOP_FIXTURE, std::ios::binary);
+    REQUIRE_MESSAGE(in.good(), "missing fixture " FA_VIDEO_LONG_GOP_FIXTURE);
+    auto bytes = std::make_shared<const std::vector<std::uint8_t>>((std::istreambuf_iterator<char>(in)),
+                                                                   std::istreambuf_iterator<char>());
+    auto open_long = [&] {
+        auto r = VideoDecoder::open(bytes, "long_gop.mpg");
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        return std::move(r.value());
+    };
+    const double dur = open_long()->info().duration;
+    CHECK(dur == doctest::Approx(2.0).epsilon(0.05));
+    for (double from : {0.0, 0.3, 0.6, 1.0, 1.5}) {
+        for (double back : {0.01, 0.05, 0.1, 0.2, 0.5}) {
+            CAPTURE(from);
+            CAPTURE(back);
+            auto v = open_long();
+            if (from > 0) v->advance(from);
+            CHECK(v->seek(dur - back));
+            CHECK(v->time() == doctest::Approx(dur - back));
+            CHECK(is_red(centre(*v)));
+        }
+    }
+}
+
 TEST_CASE("video: the audio follows the video position, one second of it is one second of samples") {
     auto v = open_fixture();
     std::vector<float> out;

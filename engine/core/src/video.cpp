@@ -81,6 +81,16 @@ plm_packet_t* demux_seek(plm_demux_t* self, double seekTime, int type, int force
 
     double curTime = self->last_decoded_pts;
     double scanSpan = 1;
+    // A byte rate over no time at all (two scans that end at the same time stamp, as at the end of a file): pl_mpeg's
+    // conversion of that infinite rate to an integer overflows, and its next jump lands at the start of the file on
+    // every platform, from where the search converges. This copy jumps there on purpose and keeps the last rate.
+    bool fromStart = false;
+    auto rate = [&](double bytes, double seconds) {
+        const double r = bytes / seconds;
+        if (std::isfinite(r)) return to_bytes(r);
+        fromStart = true;
+        return byteRate;
+    };
     seekTime = std::clamp(std::isnan(seekTime) ? 0.0 : seekTime, 0.0, known ? duration : 0.0) + startTime;
 
     for (int retry = 0; retry < 32; ++retry) {
@@ -92,8 +102,9 @@ plm_packet_t* demux_seek(plm_demux_t* self, double seekTime, int type, int force
 
         // Estimate the byte offset and jump to it (inside the file, 256 bytes before its end at the latest).
         const std::int64_t offset = to_bytes((seekTime - curTime - scanSpan) * double(byteRate));
-        std::int64_t seekPos = std::min(curPos + offset, fileSize - 256);
+        std::int64_t seekPos = fromStart ? 0 : std::min(curPos + offset, fileSize - 256);
         seekPos = std::max<std::int64_t>(seekPos, 0);
+        fromStart = false;
         plm_demux_buffer_seek(self, std::size_t(seekPos));
 
         while (plm_buffer_find_start_code(self->buffer, type) != -1) {
@@ -104,7 +115,7 @@ plm_packet_t* demux_seek(plm_demux_t* self, double seekTime, int type, int force
             // A packet outside [seekTime - scanSpan, seekTime] ends the scan and refines the estimate for the next try.
             if (packet->pts > seekTime || packet->pts < seekTime - scanSpan) {
                 foundPacketWithPts = true;
-                byteRate = to_bytes(double(seekPos - curPos) / (packet->pts - curTime));
+                byteRate = rate(double(seekPos - curPos), packet->pts - curTime);
                 curTime = packet->pts;
                 break;
             }
@@ -139,7 +150,7 @@ plm_packet_t* demux_seek(plm_demux_t* self, double seekTime, int type, int force
             seekTime = firstPacketTime;
         } else if (!foundPacketWithPts) {
             // No packet with a time stamp: the end of the file; estimate the byte rate for it.
-            byteRate = to_bytes(double(seekPos - curPos) / (duration - curTime));
+            byteRate = rate(double(seekPos - curPos), duration - curTime);
             curTime = duration;
         }
     }
