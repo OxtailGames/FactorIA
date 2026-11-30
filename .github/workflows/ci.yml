@@ -38,6 +38,15 @@ concurrency:
 permissions:
   contents: read
 
+# Every file a job downloads and runs is pinned here by version and SHA-256, and scripts/ci-fetch.sh stops the job when
+# the file does not match, before it is unpacked or run (docs/design/BUILDING_CI.md, "Downloads in the workflows").
+# To move a pin: change the version and the hash together; the hash is the one the project publishes (the ccache
+# release lists a SHA-256 for each asset: `gh api repos/ccache/ccache/releases/tags/v<version>`).
+env:
+  CCACHE_VERSION: '4.14.1'
+  CCACHE_WINDOWS_URL: https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+  CCACHE_WINDOWS_SHA256: 6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4
+
 jobs:
   # What this change needs: `code` (anything but docs) for the desktop jobs, `mobile` for the iOS and Android ones, `web` for the web export.
   changes:
@@ -48,7 +57,7 @@ jobs:
       mobile: ${{ steps.diff.outputs.mobile }}
       web: ${{ steps.diff.outputs.web }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0  # the base commit of the diff
 
@@ -94,7 +103,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (gh cache delete)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       # Same package list as local development (see scripts/bootstrap-linux.sh).
       - name: Install build dependencies
@@ -131,7 +140,7 @@ jobs:
       # cache on purpose. scripts/check-ci-cache-keys.py (the `lint` job) fails on such a collision.
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-gcc-${{ github.run_id }}
@@ -160,7 +169,7 @@ jobs:
       # skipped, i.e. it started (a step that never ran has the outcome `skipped`; one cancelled while running, `cancelled`).
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-gcc-${{ github.run_id }}
@@ -230,7 +239,7 @@ jobs:
       - name: Restore DXC
         if: ${{ !cancelled() }}
         id: dxc-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.factoria/tools/dxc
           key: dxc-${{ runner.os }}-${{ steps.dxc-pin.outputs.pin }}
@@ -254,7 +263,7 @@ jobs:
 
       - name: Save DXC
         if: ${{ !cancelled() && steps.dxc-install.outcome == 'success' && steps.dxc-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.factoria/tools/dxc
           key: dxc-${{ runner.os }}-${{ steps.dxc-pin.outputs.pin }}
@@ -274,7 +283,7 @@ jobs:
 
       - name: Upload the regenerated ray tracing shader headers
         if: ${{ failure() && steps.rt-headers.outcome == 'failure' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: rt-shader-headers
           path: engine/render/src/shaders/rt/*.rt.h
@@ -283,7 +292,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: linux-test-output
           path: |
@@ -314,7 +323,7 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: |
@@ -323,7 +332,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-asan-${{ github.run_id }}
@@ -346,7 +355,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-asan-${{ github.run_id }}
@@ -377,7 +386,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: linux-asan-test-output-${{ matrix.shard }}
           path: |
@@ -399,7 +408,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: |
@@ -408,7 +417,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-tsan-${{ github.run_id }}
@@ -430,7 +439,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-tsan-${{ github.run_id }}
@@ -451,7 +460,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: linux-tsan-test-output
           path: build/**/Testing/**
@@ -474,12 +483,12 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       # The script mounts ~/.cache/ccache into the container. release.yml reads this cache (key ccache-Linux-sniper-).
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-sniper-${{ github.run_id }}
@@ -493,7 +502,7 @@ jobs:
       # not installed on the host, only in the container, and its own size limit keeps the directory bounded.
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-sniper-${{ github.run_id }}
@@ -522,7 +531,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-linux-x64
           path: player-size/
@@ -536,7 +545,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-linux-x64-vulkan
           path: player-size-vulkan/
@@ -562,22 +571,22 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       # Visual Studio ignores compiler launchers, so MSBuild runs ccache as cl.exe (CLToolPath), one source per call
       # in parallel (UseMultiToolTask). MSBuild reads both from the environment. ccache supports MSVC since 4.13.
       - name: Install ccache
         shell: bash
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ccache.zip" https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~\AppData\Local\ccache  # ccache's default directory on Windows
           key: ccache-${{ runner.os }}-windows-${{ github.run_id }}
@@ -585,7 +594,7 @@ jobs:
 
       - name: Reset the ccache statistics
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" --zero-stats'
+        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --zero-stats'
 
       # M79 (docs/design/ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md, "What CI runs"): the ctest render_d3d12_raytracing runs on
       # the D3D12 Agility SDK runtime, not on the in-box one of Windows Server 2022 (10.0.20348): the NuGet WARP below is built
@@ -596,7 +605,7 @@ jobs:
       # Every shard: it builds fa_test_render_d3d12_rt and ctest_shard.py may put the test on any of the three.
       - name: Restore the NuGet Agility SDK package
         id: agility-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/agility-nupkg
           key: agility-nupkg-${{ runner.os }}-1.620.2-70489669
@@ -613,7 +622,7 @@ jobs:
       # that cancels the round never saves a half-written file.
       - name: Save the NuGet Agility SDK package
         if: ${{ !cancelled() && steps.agility.outcome == 'success' && steps.agility-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/agility-nupkg
           key: agility-nupkg-${{ runner.os }}-1.620.2-70489669
@@ -631,17 +640,17 @@ jobs:
       - name: ccache statistics
         if: ${{ !cancelled() }}
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" --show-stats --verbose'
+        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --show-stats --verbose'
 
       # Trim, save and prune: see the linux job. The shards build the same objects, so only shard 1 does it.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && matrix.shard == 1 && steps.build.outcome == 'success' }}
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" --evict-older-than 7200s'
+        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --evict-older-than 7200s'
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~\AppData\Local\ccache  # ccache's default directory on Windows
           key: ccache-${{ runner.os }}-windows-${{ github.run_id }}
@@ -682,7 +691,7 @@ jobs:
 
       - name: Restore the DirectStorage DLLs
         if: ${{ matrix.shard == 1 }}
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.factoria/tools/directstorage
           key: directstorage-${{ runner.os }}-${{ steps.dstorage-pin.outputs.pin }}
@@ -731,7 +740,7 @@ jobs:
       # Restore and save apart (actions/cache saves only when the whole job passes): the save step below runs `!cancelled()` (a push that cancels the round must not save a half-written file).
       - name: Restore the NuGet WARP package
         id: warp-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/warp-nupkg
           key: warp-nupkg-${{ runner.os }}-1.0.22-afc058f4
@@ -845,7 +854,7 @@ jobs:
       # when a later step fails; nothing there (the OS's WARP was enough) is a warning of the save action, not an error.
       - name: Save the NuGet WARP package
         if: ${{ !cancelled() && steps.warp-tier.outcome != 'skipped' && steps.warp-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/warp-nupkg
           key: warp-nupkg-${{ runner.os }}-1.0.22-afc058f4
@@ -883,7 +892,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: windows-test-output-${{ matrix.shard }}
           path: |
@@ -903,7 +912,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-windows-x64
           path: player-size/
@@ -921,14 +930,14 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install Ninja and ccache
         run: brew install ninja ccache
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-macos-${{ github.run_id }}
@@ -952,7 +961,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-macos-${{ github.run_id }}
@@ -1017,7 +1026,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: macos-test-output
           path: |
@@ -1036,7 +1045,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-macos-arm64
           path: player-size/
@@ -1055,13 +1064,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
 
       - name: Restore ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-gcc-${{ github.run_id }}
@@ -1080,7 +1089,7 @@ jobs:
 
       - name: Upload the numbers
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: bench-linux
           path: bench-results
@@ -1105,7 +1114,7 @@ jobs:
           - { os: windows, ccache: windows, runner: windows-2022, preset: windows-release }
           - { os: macos, ccache: macos, runner: macos-latest, preset: macos-release }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies (linux)
         if: matrix.os == 'linux'
@@ -1117,7 +1126,7 @@ jobs:
 
       - name: Restore ccache
         if: matrix.os != 'windows'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ matrix.os == 'linux' && '~/.cache/ccache' || '~/Library/Caches/ccache' }}
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
@@ -1127,15 +1136,15 @@ jobs:
         if: matrix.os == 'windows'
         shell: bash
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ccache.zip" https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~\AppData\Local\ccache
           key: ccache-${{ runner.os }}-windows-${{ github.run_id }}
@@ -1162,7 +1171,7 @@ jobs:
 
       - name: Upload the baseline
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: bench-baselines-${{ matrix.os }}
           path: bench-baselines
@@ -1189,7 +1198,7 @@ jobs:
           - { os: windows, ccache: windows, runner: windows-2022, preset: windows-release }
           - { os: macos, ccache: macos, runner: macos-latest, preset: macos-release }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies (linux)
         if: matrix.os == 'linux'
@@ -1202,7 +1211,7 @@ jobs:
       # ccache, restored from the test jobs' newest cache and never saved here (see the jobs above for the Windows shim).
       - name: Restore ccache
         if: matrix.os != 'windows'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ matrix.os == 'linux' && '~/.cache/ccache' || '~/Library/Caches/ccache' }}
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
@@ -1212,15 +1221,15 @@ jobs:
         if: matrix.os == 'windows'
         shell: bash
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ccache.zip" https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-4.14.1-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~\AppData\Local\ccache
           key: ccache-${{ runner.os }}-windows-${{ github.run_id }}
@@ -1247,7 +1256,7 @@ jobs:
 
       - name: Upload the entries
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: perf-baselines-${{ matrix.os }}
           path: perf-baselines
@@ -1265,7 +1274,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -1349,7 +1358,7 @@ jobs:
           plutil -lint "$app/Info.plist"
           tar -czf "$RUNNER_TEMP/ios-app.tgz" -C "$(dirname "$app")" factoria_player.app
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ios-app
           path: ${{ runner.temp }}/ios-app.tgz
@@ -1371,7 +1380,7 @@ jobs:
       contents: read
       actions: read  # gh run download: the app of ios-build, from this same run
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       # Not `needs: ios-build`, which would only start the boot after the build. So that a build that ends without an app
       # (a failure, or a cancel when GitHub found no macOS runner for it: 2026-11-04) does not leave this loop spinning
@@ -1410,7 +1419,7 @@ jobs:
 
       - name: Upload simulator logs, screenshot and crash reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ios-smoke
           path: build/ios-smoke
@@ -1432,7 +1441,7 @@ jobs:
     env:
       EMSDK_VERSION: 6.0.10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -1440,7 +1449,7 @@ jobs:
       # The player is built by the Emscripten toolchain, the CLI by the runner's GCC: both through ccache.
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-web-${{ github.run_id }}
@@ -1448,7 +1457,7 @@ jobs:
 
       - name: Restore the Emscripten SDK
         id: emsdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/emsdk
           key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
@@ -1484,7 +1493,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-web-${{ github.run_id }}
@@ -1497,7 +1506,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: ./scripts/ci-prune-caches.sh ccache-${{ runner.os }}-web-
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: '22'  # platforms/web/smoke.mjs needs Node 22 (built-in WebSocket)
 
@@ -1509,7 +1518,7 @@ jobs:
 
       - name: Upload the export and the screenshot on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: web-smoke
           path: |
@@ -1528,7 +1537,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-web-wasm
           path: player-size/
@@ -1545,7 +1554,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install Ninja and ccache
         run: |
@@ -1554,7 +1563,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-android-release-${{ github.run_id }}
@@ -1579,7 +1588,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-android-release-${{ github.run_id }}
@@ -1611,7 +1620,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-android-arm64-v8a
           path: player-size/
@@ -1624,7 +1633,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: player-size-android-arm64-v8a-vulkan
           path: player-size-vulkan/
@@ -1646,14 +1655,14 @@ jobs:
       CCACHE_COMPILERCHECK: content  # sdkmanager unpacks the NDK anew each run, so its compilers' mtime changes
       FA_CI_PLUGINS: /tmp/ci-plugins  # where the game's native plugin lives: "${FA_CI_PLUGINS}/example" in its factoria.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
 
       # AGP 8.13 needs a JDK 17+; the export reads JAVA_HOME (and ANDROID_HOME for the SDK).
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
@@ -1662,7 +1671,7 @@ jobs:
       # not start with another job's (ccache-Linux-android-), or restore-keys would pick that job's cache.
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-apk-${{ github.run_id }}
@@ -1801,7 +1810,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-cli.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-apk-${{ github.run_id }}
@@ -1864,7 +1873,7 @@ jobs:
           grep -q 'factoria.ads.audience' /tmp/apk-manifest.txt
 
       - name: Upload the debug APK for the emulator job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ci-game-debug-apk
           path: /tmp/ci-out/ci-game-android/ci-game-debug.apk
@@ -1885,9 +1894,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: ci-game-debug-apk
           path: apk
@@ -1909,7 +1918,7 @@ jobs:
       # must the one a second Back ends (the last step). "probe quits stored=1" (FA_SMOKE_EXPECT) is the count that handler
       # wrote with storage.setAsync before its process ended, read by the process the relaunch started (a fresh emulator).
       - name: Run the APK in the emulator (smoke test)
-        uses: reactivecircus/android-emulator-runner@v2.38.0
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d  # v2.38.0
         env:
           FA_SMOKE_BACK: probe back=consumed
           FA_SMOKE_QUIT: probe quit n=
@@ -1939,7 +1948,7 @@ jobs:
 
       - name: Upload logcat, screenshot and summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: android-smoke
           path: build/android-smoke
@@ -1962,7 +1971,7 @@ jobs:
     env:
       FA_FUZZ_SECONDS: '60'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -1976,7 +1985,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-fuzz-${{ github.run_id }}
@@ -1999,7 +2008,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-fuzz-${{ github.run_id }}
@@ -2049,7 +2058,7 @@ jobs:
       # copy it into tools/fuzz/corpus/<target>/ (docs/design/BUILDING_TESTS.md, "Fuzzing").
       - name: Upload the inputs that failed
         if: failure() || steps.fuzz.outputs.status == '1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: fuzz-crashes
           path: build/fuzz/fuzz-crashes
@@ -2069,7 +2078,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -2084,7 +2093,7 @@ jobs:
 
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
@@ -2112,7 +2121,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
@@ -2149,7 +2158,7 @@ jobs:
 
       - name: Upload the coverage report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: coverage-report
           path: |
@@ -2174,7 +2183,7 @@ jobs:
       # files this change touches (the base of the pull request, or the commit before a push).
       FORMAT_SCOPE: all
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0  # the merge base of the diff
 
@@ -2182,6 +2191,11 @@ jobs:
       # the GCC job once restored a Clang cache). Seconds, and the first red of a round that renames a cache badly.
       - name: Cache keys do not collide (scripts/check-ci-cache-keys.py)
         run: python3 scripts/check-ci-cache-keys.py
+
+      # Every `uses:` is pinned by its 40-hex commit with the release in a comment, and the Android export's Gradle wrapper
+      # matches the hashes Gradle publishes (docs/design/BUILDING_CI.md, "Pinned actions and downloads").
+      - name: Actions pinned by commit, Gradle wrapper pinned by hash (scripts/check-ci-pins.py)
+        run: python3 scripts/check-ci-pins.py
 
       # The test split of the Windows and ASan jobs gives every test to exactly one shard (a made-up list: no build needed).
       - name: Test shards are disjoint and complete (scripts/ctest_shard.py --self-test)

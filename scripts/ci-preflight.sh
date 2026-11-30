@@ -6,7 +6,7 @@
 #   1. risk scan   the lines the branch adds (git diff BASE...HEAD) checked against a table of risky patterns; prints a
 #                  checklist of file:line + why + what to check. Never fails the run, unless --strict.
 #   2. lint        what the `lint` job of CI runs, so a push never spends a CI round on them: scripts/format.sh --check
-#                  --changed BASE, scripts/check-ci-cache-keys.py, scripts/ctest_shard.py --self-test and
+#                  --changed BASE, scripts/check-ci-cache-keys.py, scripts/check-ci-pins.py, scripts/ctest_shard.py --self-test and
 #                  scripts/tidy-changed.sh BASE (clang-tidy, the slow one: FA_TIDY_JOBS, default half the CPUs). Each is
 #                  its own line of the summary and a failure does not stop the others.
 #   3. test-all    scripts/test-all.sh (Debug build + Debug ctest, Release build + `ctest -L example`).
@@ -270,11 +270,13 @@ if [ $DO_LINT = 1 ] && [ $PLAN = 0 ]; then
     PY="$(command -v python3 || command -v python || true)"
     if [ -n "$PY" ]; then
         run_step lint-cache-keys "$PY" "$ROOT/scripts/check-ci-cache-keys.py"
+        run_step lint-ci-pins "$PY" "$ROOT/scripts/check-ci-pins.py"
         run_step lint-test-shards "$PY" "$ROOT/scripts/ctest_shard.py" --self-test
         run_step lint-player-includes "$PY" "$ROOT/scripts/check-player-includes.py"
     else
         record SKIP "lint-player-includes" 0 "no python3 on this machine"
         record SKIP "lint-cache-keys" 0 "no python3 on this machine"
+        record SKIP "lint-ci-pins" 0 "no python3 on this machine"
         record SKIP "lint-test-shards" 0 "no python3 on this machine"
     fi
     if [ "$HOST" = Windows ]; then

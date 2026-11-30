@@ -1,0 +1,15 @@
+# Dependabot keeps the actions of .github/workflows pinned by commit up to date: one pull request a week that moves every
+# action to its newest release (the commit and the `# vX.Y.Z` comment together), so the owner reviews one bump, not ten.
+# Docs: docs/design/BUILDING_CI.md, "Pinned actions and downloads".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"

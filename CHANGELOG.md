@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.39](chang
 
 ## Unreleased
 
+CI supply chain (M147): every `uses:` of the workflows is pinned by commit with its release in a comment (Dependabot sends one grouped bump a week), the Windows ccache and Inno Setup downloads are checked against a pinned SHA-256 before they run (`scripts/ci-fetch.sh`), the Android export's Gradle wrapper jar is the one Gradle publishes for 8.14.3 (it was the 8.13 jar), and `scripts/check-ci-pins.py` plus a tooling test fail on an unpinned action or a wrapper that does not match.
+
 ## 0.40.0
 
 Security (M145, M146): FactorIA no longer runs a project's code, or follows its text, just because the project was opened. A project's native plugins, wide tools and tests run only once you trust it (`factoria trust`, the editor's trust dialog), for exactly the files hashed or for the folder; an untrusted project's `AGENTS.md`, skills and every text a command returns reach the AI as data in a fence, never as instructions. Every release is signed (`SHA256SUMS` and its Ed25519 signature), and the editor's Update, `factoria setup players` and every `factoria setup` download check their files against a pinned or signed checksum before they touch anything. A release build runs only its own pack. Also the M79 ray tracing polish.
