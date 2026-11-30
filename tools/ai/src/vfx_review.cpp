@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "fa/ai/text_model.h"
+#include "fa/tooling/asset_import.h"
 #include "review_util.h"
 #include "util.h"
 
@@ -187,7 +188,7 @@ void register_vfx_review(CommandRegistry& registry, std::function<Result<AiConfi
         } cleanup{picture, temporary};
         std::vector<std::string> warnings;
         bool shrunk = false;
-        auto img = picture_for_model(stdfs::path(picture), &shrunk);
+        auto img = picture_for_model(stdfs::path(picture), &shrunk, import_limits_of_project(dir));
         if (!img.ok())
             throw CommandError(
                 "film_failed", "The filmstrip picture cannot be sent to the model: " + img.error().message,

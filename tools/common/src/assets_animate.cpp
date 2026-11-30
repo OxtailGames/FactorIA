@@ -516,6 +516,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     }
 
     // ---- draw every frame of every layer ----
+    const ImportLimits svgLimits = project_import_limits(projectDir);
     std::unique_ptr<AnimModule> module;
     if (isModule) {
         AnimModule::Limits limits;
@@ -570,7 +571,7 @@ Json animate(const std::string& projectDir, const Json& a) {
             std::vector<std::string> local;
             Image picture;
             try {
-                picture = rasterize_svg_text(text, frameW, frameH, style, styleStrength, seed, local).image;
+                picture = rasterize_svg_text(text, frameW, frameH, style, styleStrength, seed, local, svgLimits).image;
             } catch (const CommandError& e) {
                 if (e.code != "no_shapes") {
                     fail(e.code.c_str(),

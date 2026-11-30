@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -51,6 +52,8 @@ struct Parser {
     std::string file;            // for messages
     ImportLimits limits;         // the project's (fa/core/import_limits.h)
     std::uint64_t vertices = 0;  // glTF vertices made so far (a corner with its own normal is its own vertex)
+    std::uint64_t corners =
+        0;  // face corners (triangle indices) made so far: a corner that repeats a vertex adds no vertex
     std::vector<Vec> positions, normals, uvs;
     std::vector<Material> materials;
     std::vector<Object> objects;
@@ -177,6 +180,13 @@ Result<void> add_face(Parser& p, const std::vector<std::string_view>& w, int lin
                  : Vec{};
         if (flat) ++p.unique;
         for (const auto* corner : tri) prim.index.push_back(add_vertex(p, prim, *corner, normal, flat));
+        p.corners += 3;
+        // The indices are counted too: a file of one vertex and millions of faces that repeat it makes no new vertex but
+        // still fills a triangle list. They share the limit maxVertices (each of v, vn, vt and the corners is counted on its own).
+        if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, p.corners, p.file,
+                                          std::format("line {}: {} face corners", line, p.corners));
+            !fit.ok())
+            return fit.error();
         if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, p.vertices, p.file,
                                           std::format("line {}: {} vertices", line, p.vertices));
             !fit.ok())
@@ -299,6 +309,8 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
                 std::error_code ec;
                 const stdfs::path file = request.source.parent_path() / stdfs::path(replace_all(name, "\\", "/"));
                 if (!name.empty() && stdfs::is_regular_file(file, ec)) {
+                    // The library is a source file too: over maxFileBytes the import stops, as it does for the OBJ itself.
+                    if (auto fit = check_file_size(file, p.limits); !fit.ok()) return fit.error();
                     if (const auto mtl = tooling_detail::read_file(file)) parse_mtl(p, *mtl, file);
                     found = true;
                     break;
@@ -365,13 +377,20 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
         }
         if (auto it = textureIndex.find(m.textureFile); it != textureIndex.end()) return it->second;
         int index = -1;
-        const auto bytes = tooling_detail::read_file(m.textureFile);
-        auto image = bytes ? decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
-                                          request.limits, m.textureFile.filename().string())
-                           : Result<Image>(make_error("cannot read the file"));
+        // The texture is a source file: over maxFileBytes it is not read (the warning says which setting raises the limit).
+        const Result<void> sizeOk = check_file_size(m.textureFile, request.limits);
+        std::optional<std::string> bytes;
+        if (sizeOk.ok()) bytes = tooling_detail::read_file(m.textureFile);
+        Result<Image> image = make_error("cannot read the file");
+        if (!sizeOk.ok())
+            image = sizeOk.error();
+        else if (bytes)
+            image = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(), request.limits,
+                                 m.textureFile.filename().string());
         if (!image.ok()) {
             out.warnings.push_back(what + " cannot be read (" + image.error().message +
-                                   "): the material keeps its color only.");
+                                   "): the material keeps its color only." +
+                                   (is_import_limit_error(image.error()) ? " " + image.error().hint : std::string()));
         } else {
             const std::string ext = to_lower(m.textureFile.extension().string());
             const bool keep = ext == ".png" || ext == ".jpg" || ext == ".jpeg";

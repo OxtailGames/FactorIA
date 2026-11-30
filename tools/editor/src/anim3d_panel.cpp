@@ -1908,7 +1908,7 @@ void Editor::anim3d_load_sheet(Anim3DUi::Sheet& sheet, const std::string& what, 
         std::error_code ec;
         stdfs::remove(file, ec);
     }
-    auto img = decode_image(bytes.data(), bytes.size());
+    auto img = decode_image(bytes.data(), bytes.size(), import_limits(), "the picture of the command");
     if (!img.ok()) {
         sheet.error = "Cannot read the picture: " + img.error().message;
         return;

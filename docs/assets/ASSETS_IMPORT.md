@@ -433,19 +433,28 @@ any real asset, and the project sets them in `factoria.json`:
 {"importLimits": {"maxImagePixels": 268435456, "maxNodes": 500000}}
 ```
 
-Leave a key out to keep its default. The keys, what each measures and its default:
+Leave a key out to keep its default. Two old bounds are stricter than before: a PSD layer was limited to 200 M pixels and is now
+limited to `maxImagePixels` (2^27, 134 M), and a PSD canvas was limited to 30000 pixels per side and is now limited to 32768 per
+side and `maxImagePixels` in all; a project with PSD files over that raises `maxImagePixels`. The keys, what each measures and its default:
 
 - `maxImageSide` (32768): the longest side of one picture, in pixels (an image, a PSD or Aseprite canvas, a PSD layer).
 - `maxImagePixels` (134217728): width x height of one picture or layer; an RGBA8 copy takes 4 bytes of each (512 MB at the default). An
   Aseprite file's frames become one sprite sheet, so their pixels together count as one picture.
 - `maxLayers` (4096): the layers of a PSD or Aseprite file and the frames of an Aseprite file.
-- `maxNodes` (200000): the nodes, meshes, materials, images and buffers of a glTF or GLB file and the objects of an OBJ file.
-- `maxVertices` (50000000): the vertices of a glTF (the `count` of each POSITION accessor, added up) or of an OBJ file (its `v` lines, and
-  the vertices the faces make).
+- `maxNodes` (200000): each of the counts of a glTF or GLB file (nodes, meshes, materials, images, skins, animations, textures,
+  samplers, scenes, cameras, accessors, buffers and bufferViews), the objects of an OBJ file, and the
+  elements of an SVG file (`vector.*`) or the shapes and paths an SVG draws (`assets.rasterize_svg`).
+- `maxVertices` (50000000): the `count` of each glTF accessor (a sparse one too) and the vertices the mesh nodes of a glTF place
+  in all, of an OBJ file (its `v` lines, its
+  `vn` lines, its `vt` lines and the corners of its faces, each counted on its own, not added together) and the path points of an SVG.
 - `maxDecompressedBytes` (1073741824): the bytes one compressed stream may expand to (a PSD channel, an Aseprite cel). The size a stream
   declares is checked first; one that claims more than 1032 times its own length (the most a deflate stream can expand) is refused
-  whatever this says.
-- `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, and of each buffer or image next to a glTF.
+  whatever this says. The layers of one PSD file, and the cels of one Aseprite file, are also bounded together: their pixels
+  as RGBA8 (4 bytes each) may not add up to more than this (1 GB: 268 M pixels at the default), because each layer is
+  decoded to a picture of its own and the file asks for all of them at once.
+- `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, of a glTF (and the
+  `byteLength` each of its buffers declares, with every `byteOffset` and `byteStride`), and of an OBJ file's `.mtl` and the
+  textures it names. The images next to a glTF are bounded when they are decoded, by `maxImageSide` and `maxImagePixels`.
 
 A file over a limit is refused, nothing is written, and the error says which: for example
 `tiles.png: 40000 x 30000 pixels (1.2 G) is over the import limit maxImagePixels = 134217728 (width x height of one picture or layer, in pixels, 134.2 M).`
@@ -453,16 +462,43 @@ with the hint `Raise "importLimits.maxImagePixels" in factoria.json if the file 
 A value that is not a whole number, or a key that is not in the list, is an error that names its place in `factoria.json`
 (`factoria.json#/importLimits/maxLayer`) and the nearest key. Lowering a limit is a way to refuse hostile files sooner.
 
-The table is the project's everywhere a picture, model or heightmap of it is decoded: `assets.import`, the tools that read the
-project's pictures (`project.validate`, `assets.check_art`, `assets.pack_atlas`, `assets.contact_sheet`, `assets.slice_sheet`,
-`assets.draw_capsules`, `assets.preview_sheet`, `assets.regenerate`, `assets.review_sheet`, the model texture bake and the model
-import), and the engine itself when the game runs (textures and glTF models, terrain heightmaps, holes and splat maps and layer
-pictures, the window icon). A game reads `importLimits` of its own `factoria.json` at start and again when the file changes. There is one table, so a file the importer accepts is read by the game. The readers that decode a picture by themselves
-without a project in reach (the editor's panels, the fuzz targets, the AI providers' replies) keep the defaults.
+The table is the project's everywhere a picture, model, heightmap or vector drawing of it is decoded:
 
-Not part of this table: the sizes a GPU or an option fixes, such as the 16384-pixel side of a repacked sprite sheet, the `size` of an
-SVG rasterization and the width videos are scaled to; and the `.hdr`, `.cube`, `.ies` and video readers, which keep their own
-fixed limits.
+- `assets.import` (pictures, PSD, Aseprite, glTF/GLB, OBJ with its `.mtl` and textures, SVG, heightmaps);
+- the tools that read the project's pictures: `project.validate`, `assets.check_art`, `assets.pack_atlas`,
+  `assets.contact_sheet`, `assets.slice_sheet`, `assets.draw_capsules`, `assets.preview_sheet`, `assets.regenerate`,
+  `assets.review_sheet`, the image documents (`image.*`, tile and frame commands, the rendering of a document's pixel
+  layers and SVG layers), `vector.*` and `assets.rasterize_svg`, `assets.animate`, the export's texture conversion, the
+  icons, the model texture bake and impostors, the model import;
+- the AI tools that read a picture (the reviews, the image providers' replies written to the project);
+- the editor's panels that load a project picture (the viewport's textures, the platform icons, the animation preview), through
+  the open project's table;
+- the terrain commands (`terrain3d.*`: the World's table), and the engine itself when the game runs (textures and glTF
+  models, terrain heightmaps, holes and splat maps and layer pictures, the window icon). A game reads `importLimits` of its
+  own `factoria.json` at start and again when the file changes. There is one table, so a file the importer accepts is read by
+  the game.
+
+A glTF or GLB is checked before it is parsed (`gltf_check_limits`): the file size against `maxFileBytes`; the counts
+listed under `maxNodes`; each `byteLength`, `byteOffset` and `byteStride` against `maxFileBytes`; each accessor `count` (and its
+sparse count) and the total vertices placed by all the mesh nodes against `maxVertices`; the sum of the buffers against
+`maxDecompressedBytes`. A count, offset or size that is not a non-negative integer (`5000.0`, `5000.5`, `-1`) is refused,
+with its JSON pointer. The models the engine loads when the game runs (mesh geometry, surface, skeleton, physics shapes,
+animation, particles, occlusion, the model `mesh` node) use the World's or the renderer's table; they are cached by path, so a
+model loaded before a limit was lowered stays loaded until it reloads. The `bones2d` sprite outlines and the script's
+`render.textureFromPNG` use the project's table too. There is no OBJ loader in the engine, only the importer reads OBJ.
+
+A PSD layer record is checked once, in 64 bits, before its channels; a layer whose stream breaks the ratio of 1032 (the
+deflate bound, which is not one of this table's limits) makes the importer fall back to the merged image of the file, with a
+warning, like any layer that cannot be read; a layer over `maxImagePixels`, `maxImageSide` or `maxDecompressedBytes` is
+refused. The names of the layers and files are put in the error only when there is one.
+
+Not part of this table, with fixed bounds of their own: the `.hdr` reader (its own constants), the `.cube`, `.ies` and video
+readers, MIDI, SoundFont and font files (out of scope: they are not project picture, model or terrain imports), and the save
+files of a game (`storage.*`: a fixed bound, the default 1 GiB, so that lowering `importLimits` for art never makes a player's
+saves unreadable; its error names the key and suggests `storage.remove` or restoring a backup). The readers that decode something without a project in reach
+(the fuzz targets, the replies of an AI provider's edit, the editor's clipboard pictures) keep the defaults. Not counted
+either: the sizes a GPU or an option fixes, such as the 16384-pixel side of a repacked sprite sheet, the `size` of an SVG
+rasterization and the width videos are scaled to. The video decoder takes no limits yet.
 
 ## Checks
 

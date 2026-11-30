@@ -9,6 +9,7 @@
 #include "fa/ai/text_model.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/style_guide.h"
 #include "review_util.h"
 #include "util.h"
@@ -193,6 +194,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
         } else
             user << dump_pretty(styleJson) << "\n";
 
+        const ImportLimits limits = import_limits_of_project(dir);
         std::size_t refCount = 0;
         std::ostringstream refNames;
         for (const std::string& ref : style.guide.references) {
@@ -200,7 +202,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
                 warnings.push_back("Only the first " + std::to_string(kMaxReferences) + " style references were sent.");
                 break;
             }
-            auto img = picture_for_model(resolve(dir, ref), nullptr);
+            auto img = picture_for_model(resolve(dir, ref), nullptr, limits);
             if (!img.ok()) {
                 warnings.push_back("Style reference '" + ref + "' was not sent: " + img.error().message);
                 continue;
@@ -213,7 +215,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
 
         for (const std::string& p : paths) {
             bool shrunk = false;
-            auto img = picture_for_model(resolve(dir, p), &shrunk);
+            auto img = picture_for_model(resolve(dir, p), &shrunk, limits);
             if (!img.ok())
                 throw CommandError("invalid_arguments", "Cannot send '" + p + "' to the model: " + img.error().message,
                                    img.error().hint.empty() ? "Pass pictures the AI accepts (PNG, JPEG, WebP, GIF)."
@@ -225,7 +227,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
         }
         bool annotated = false;
         if (const Json* im = child(check.result, "$image"); im && im->is_object()) {
-            auto img = picture_for_model(stdfs::path(str(*im, "path")), nullptr);
+            auto img = picture_for_model(stdfs::path(str(*im, "path")), nullptr, limits);
             if (img.ok()) {
                 images.push_back(*img);
                 annotated = true;

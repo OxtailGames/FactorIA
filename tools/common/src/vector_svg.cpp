@@ -102,7 +102,8 @@ std::string escape_attr(const std::string& v, char quote) {
 
 class Reader {
 public:
-    Reader(const std::string& text, const std::string& what) : s_(text), what_(what) {
+    Reader(const std::string& text, const std::string& what, const ImportLimits& limits)
+        : s_(text), what_(what), limits_(limits) {
         lineStart_.push_back(0);
         for (std::size_t i = 0; i < s_.size(); ++i)
             if (s_[i] == '\n') lineStart_.push_back(i + 1);
@@ -155,6 +156,10 @@ public:
 
     std::unique_ptr<XNode> element(std::size_t& i, XNode* parent, int depth) {
         if (depth > 200) error(i, "elements are nested more than 200 deep.", "Flatten the document.");
+        if (auto fit = check_import_limit(limits_, ImportLimit::Nodes, ++elements_, what_,
+                                          std::format("{} elements", elements_));
+            !fit.ok())
+            fail("too_large", fit.error().message, fit.error().hint);
         const std::size_t open = i;
         ++i;  // <
         auto n = std::make_unique<XNode>();
@@ -268,6 +273,8 @@ public:
 private:
     const std::string& s_;
     std::string what_;
+    ImportLimits limits_;
+    std::size_t elements_ = 0;
     std::vector<std::size_t> lineStart_;
 };
 
@@ -381,8 +388,8 @@ std::unique_ptr<XNode> make_element(const std::string& name) {
 
 // ---- SvgDoc ----------------------------------------------------------------------------------------------------------
 
-SvgDoc SvgDoc::parse(const std::string& text, const std::string& what) {
-    Reader r(text, what);
+SvgDoc SvgDoc::parse(const std::string& text, const std::string& what, const ImportLimits& limits) {
+    Reader r(text, what, limits);
     SvgDoc d;
     std::size_t i = r.skip_prolog();
     if (i >= text.size())

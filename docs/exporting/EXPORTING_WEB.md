@@ -182,9 +182,9 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
 
 - **Where.** `127.0.0.1` (this computer only) unless `lan` is true, then every network interface; always a random port, and a
   random 128-bit token in the path: `http://<address>:<port>/<token>/`. Any request without the token (or its cookie, below),
-  and any request for a file that is not in the build, gets the same `404`; the `404` of a request with no token and no cookie
-  says which address to open (`http://127.0.0.1:<port>/<token>/`, or with `lan` the first private address of this computer
-  instead of `127.0.0.1`). With `lan`, `urls` has one address per private IPv4 address of this
+  and any request for a file that is not in the build, gets the same status (`404`), and the body of a request with no
+  token and no cookie says which address to open (`http://127.0.0.1:<port>/<token>/`, or with `lan` the first private
+  address of this computer instead of `127.0.0.1`). With `lan`, `urls` has one address per private IPv4 address of this
   computer (the first is `lanUrl`) and the warnings say so when there is none.
 - **The token becomes a cookie.** Opening the address (`GET /<token>/`, what a browser or a QR code does) answers `302` to `/` with
   a session cookie that carries the token (`fa_serve_<port>=<token>; Path=/; HttpOnly; SameSite=Lax`, no `Expires`: it ends

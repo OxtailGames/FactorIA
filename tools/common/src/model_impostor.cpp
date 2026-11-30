@@ -398,6 +398,8 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
 
     // the mesh
     ProjectRootGuard root(projectDir);
+    const ImportLimits limits =
+        project_import_limits(projectDir);  // the textures below are refused over the project's importLimits
     auto gltf = read_gltf_mesh(meshPath);
     if (!gltf.ok()) fail("invalid_argument", gltf.error().message, gltf.error().hint);
     const MeshData& data = gltf->data;
@@ -444,7 +446,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     std::vector<bool> hasEmbedded(gltf->materials.size(), false);
     for (const GltfEmbeddedImage& e : gltf->embedded) {
         if (e.material >= embedded.size()) continue;
-        auto img = decode_image(e.bytes.data(), e.bytes.size());
+        auto img = decode_image(e.bytes.data(), e.bytes.size(), limits, meshPath);
         if (img.ok()) {
             embedded[e.material] = std::move(*img);
             hasEmbedded[e.material] = true;
@@ -459,7 +461,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
         if (!tex.empty()) {
             auto it = loaded.find(tex);
             if (it == loaded.end()) {
-                auto img = load_image(tex);
+                auto img = fa::load_image(tex, limits);  // through the VFS, as before
                 if (!img.ok()) {
                     warnings.push_back("The texture '" + tex + "' could not be read (" + img.error().message +
                                        "); its colour factor is used.");

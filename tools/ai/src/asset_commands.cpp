@@ -19,6 +19,7 @@
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/palette.h"
 #include "fa/tooling/review.h"
 #include "fa/tooling/style_guide.h"
@@ -367,8 +368,12 @@ struct WrittenImage {
     std::string sha256;  // of the PNG file written
 };
 
-WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const AssetResult& made, const std::string& path) {
-    auto decoded = decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size());
+WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const AssetResult& made, const std::string& path,
+                         const ImportLimits& limits) {
+    // The provider's bytes come over the network: decoded under the project's importLimits, so a picture that claims a
+    // size over them is refused from its header, before its pixels are allocated.
+    auto decoded = decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size(), limits,
+                                "the picture of '" + plan.target.provider->name + "'");
     if (!decoded) {
         throw CommandError("bad_output",
                            std::format("The provider '{}' returned data that is not an image: {}",
@@ -419,7 +424,7 @@ Json generate_image_file(const Ctx& ctx, const Json& args, const ImageJob& job) 
     if (!made) fail("generation_failed", made.error());
     guard.commit();
 
-    const WrittenImage written = write_image(job, plan, *made, job.path);
+    const WrittenImage written = write_image(job, plan, *made, job.path, import_limits_of_project(ctx.projectDir()));
     std::vector<std::string> warnings;
     warn_unsent_references(warnings, plan, *made);
     warn_ignored_seed(warnings, request, *made, *target.provider);
@@ -580,6 +585,7 @@ Json generate_image_candidates(const Ctx& ctx, const Json& args, const ImageJob&
                                          {"estimatedCostUsd", kept},
                                          {"costIsEstimate", true}}));
     };
+    const ImportLimits limits = import_limits_of_project(ctx.projectDir());
     for (int i = 0; i < count; ++i) {
         AssetRequest request = plan.request;
         request.seed = static_cast<i64>(static_cast<std::uint64_t>(baseSeed) + static_cast<std::uint64_t>(i));
@@ -605,7 +611,7 @@ Json generate_image_candidates(const Ctx& ctx, const Json& args, const ImageJob&
         Json provenance;
         bool fileWritten = false;
         try {
-            picture = write_image(job, plan, *result, paths[std::size_t(i)]);
+            picture = write_image(job, plan, *result, paths[std::size_t(i)], limits);
             fileWritten = true;
             written.push_back(paths[std::size_t(i)]);
             if (i == 0) {

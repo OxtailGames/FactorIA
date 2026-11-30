@@ -163,7 +163,8 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
     require_usable_manifest(projectDir);
 
     SvgRaster raster = rasterize_svg_text(text, side_arg(a, "width"), side_arg(a, "height"), style, styleStrength,
-                                          std::uint32_t(seedArg) ^ std::uint32_t(seedArg >> 32), warnings);
+                                          std::uint32_t(seedArg) ^ std::uint32_t(seedArg >> 32), warnings,
+                                          project_import_limits(projectDir));
     Image& out = raster.image;
     const int w = out.width, h = out.height;
     const double svgW = raster.svgWidth, svgH = raster.svgHeight;
@@ -247,7 +248,7 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
 }  // namespace
 
 SvgRaster rasterize_svg_text(const std::string& text, int w, int h, const std::string& style, double styleStrength,
-                             std::uint32_t seed, std::vector<std::string>& warnings) {
+                             std::uint32_t seed, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (text.find("<svg") == std::string::npos)
         fail("invalid_svg", "The text has no <svg> element.",
              "Start with <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" "
@@ -262,6 +263,27 @@ SvgRaster rasterize_svg_text(const std::string& text, int w, int h, const std::s
         fail("invalid_svg", "The SVG could not be read, or declares no size.",
              "Give the <svg> element a viewBox (viewBox=\"0 0 100 100\") or width and height, and write well-formed "
              "XML.");
+    // The drawing's size against the project's limits, BEFORE the rasterizer flattens every curve into its edge list: the
+    // shapes and their paths count as nodes (maxNodes), the control points of the paths as vertices (maxVertices).
+    {
+        std::uint64_t nodes = 0, points = 0;
+        for (const NSVGshape* shape = image->shapes; shape; shape = shape->next) {
+            ++nodes;
+            for (const NSVGpath* path = shape->paths; path; path = path->next) {
+                ++nodes;
+                points += std::uint64_t(path->npts);
+            }
+        }
+        const auto refuse = [](const Error& e) { fail("too_large", e.message, e.hint); };
+        if (auto fit = check_import_limit(limits, ImportLimit::Nodes, nodes, "the SVG",
+                                          std::format("{} shapes and paths", nodes));
+            !fit.ok())
+            refuse(fit.error());
+        if (auto fit = check_import_limit(limits, ImportLimit::Vertices, points, "the SVG",
+                                          std::format("{} path points", points));
+            !fit.ok())
+            refuse(fit.error());
+    }
     if (!image->shapes)
         fail("no_shapes", "The SVG has no shape this rasterizer can draw.",
              "Draw with <path>, <rect>, <circle>, <ellipse>, <line>, <polyline> or <polygon>." +

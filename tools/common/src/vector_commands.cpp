@@ -368,7 +368,7 @@ Json run(const std::string& projectDir, const Json& a, const char* cmd, const Js
         if (wantPreview) before = imgedit::render_document_json(projectDir, docFile.json);
     }
 
-    SvgDoc doc = SvgDoc::parse(text, what);
+    SvgDoc doc = SvgDoc::parse(text, what, assets_detail::project_import_limits(projectDir));
     std::vector<std::string> warnings = document_warnings(doc);
     // a shape the panel drew from parameters (data-fa-shape) stops being one when any command changes its outline
     // (a command that rewrites the shape together with its data-fa-args, like vector.shape with replace, keeps it)
@@ -425,8 +425,9 @@ Json run(const std::string& projectDir, const Json& a, const char* cmd, const Js
             const Rect c = doc.canvas();
             const bool wide = c.width() >= c.height();
             std::vector<std::string> renderWarnings;
-            assets_detail::SvgRaster raster = assets_detail::rasterize_svg_text(
-                newText, wide ? previewSize : 0, wide ? 0 : previewSize, "none", 0.0, 0, renderWarnings);
+            assets_detail::SvgRaster raster =
+                assets_detail::rasterize_svg_text(newText, wide ? previewSize : 0, wide ? 0 : previewSize, "none", 0.0,
+                                                  0, renderWarnings, assets_detail::project_import_limits(projectDir));
             for (const std::string& w : renderWarnings)
                 if (std::find(warnings.begin(), warnings.end(), w) == warnings.end()) warnings.push_back(w);
             return assets_detail::image_member(

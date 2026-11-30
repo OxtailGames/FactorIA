@@ -234,7 +234,7 @@ void Editor::at_section_I2(AtScript& at) {
         step(6, [this] {
             const ImageBakeStatus b = image_.model->bake_status();
             at_check(b.state == ImageBakeState::Fresh, "Save baked the PNG (the badge says baked)");
-            auto img = load_image(projectDir_ + "/" + b.output);
+            auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(img.ok(), "...the baked PNG loads: " + b.output);
             if (img.ok()) {
                 const Color dark = img->pixel(16, 8), moved = img->pixel(8, 16), old = img->pixel(8, 8);
@@ -667,7 +667,7 @@ void Editor::at_section_L3(AtScript& at) {
             at_check(current(), "the document is still the one open");
             const ImageBakeStatus b = image_.model->bake_status();
             at_check(b.state == ImageBakeState::Fresh, "Save baked the PNG (the badge says baked)");
-            auto img = load_image(projectDir_ + "/" + b.output);
+            auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(img.ok(), "...the baked PNG loads: " + b.output);
             if (img.ok()) {
                 at_check(img->width >= 16 && img->height >= 16, "...at least the document's size");
@@ -908,7 +908,7 @@ void Editor::at_section_J2(AtScript& at) {
         click_widget("vec:save");
         step(8, [this] {
             const ImageBakeStatus b = image_.model ? image_.model->bake_status() : ImageBakeStatus{};
-            auto img = load_image(projectDir_ + "/" + b.output);
+            auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(!b.output.empty() && img.ok(), "Save baked the document's PNG: " + b.output);
             if (img.ok()) {
                 const Color box = img->pixel(15, 15), circle = img->pixel(50, 46), blank = img->pixel(60, 8);

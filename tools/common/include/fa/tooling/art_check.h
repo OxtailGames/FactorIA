@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/tooling/style_guide.h"
@@ -67,8 +68,11 @@ inline double outline_line_width(const ArtMeasure& m) {
 ArtMeasure measure_art(const Image& img, int cellWidth = 0, int cellHeight = 0);
 
 // The measurement of the project file `rel`, from the cache when the file has not changed. `fromCache` tells which.
-// Writing the cache is best effort. Error: the file is missing or not a picture.
-Result<ArtMeasure> measure_art_file(const std::string& projectDir, const std::string& rel, bool* fromCache = nullptr);
+// Writing the cache is best effort. Error: the file is missing or not a picture. A picture over `limits` (the project's
+// importLimits; nullptr = read them from factoria.json, the defaults when they are invalid) is refused before its pixels are
+// allocated: a caller that measures many files reads the limits once and passes them.
+Result<ArtMeasure> measure_art_file(const std::string& projectDir, const std::string& rel, bool* fromCache = nullptr,
+                                    const ImportLimits* limits = nullptr);
 
 // ---- where the scenes draw a texture ---------------------------------------------------------------------------
 

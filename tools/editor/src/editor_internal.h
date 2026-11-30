@@ -220,6 +220,8 @@ public:
     bool boot(const std::string& dir);                     // immediate (tears down and rebuilds graphics)
     bool has_project() const { return engine_ != nullptr; }
     World& world() { return engine_->world(); }
+    // The project's importLimits (factoria.json), for the panels that decode a project picture; the defaults with no project.
+    ImportLimits import_limits() const { return engine_ ? engine_->world().import_limits() : ImportLimits{}; }
     Engine& engine() { return *engine_; }
     const std::string& project_dir() const { return projectDir_; }
     const std::string& scene_path() const { return scenePath_; }

@@ -9,6 +9,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
 #include "fa/tooling/art_check.h"
+#include "assets_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -313,7 +314,8 @@ std::optional<ArtMeasure> ArtMeasure::from_json(const Json& j) {
     }
 }
 
-Result<ArtMeasure> measure_art_file(const std::string& projectDir, const std::string& rel, bool* fromCache) {
+Result<ArtMeasure> measure_art_file(const std::string& projectDir, const std::string& rel, bool* fromCache,
+                                    const ImportLimits* limits) {
     if (fromCache) *fromCache = false;
     namespace stdfs = std::filesystem;
     const stdfs::path file = stdfs::path(projectDir) / rel;
@@ -340,7 +342,8 @@ Result<ArtMeasure> measure_art_file(const std::string& projectDir, const std::st
             return *m;
         }
     }
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                            limits ? *limits : assets_detail::project_import_limits_or_default(projectDir), rel);
     if (!img) return make_error("'" + rel + "': " + img.error().message, img.error().hint);
     int cw = 0, ch = 0;
     if (sheet) {

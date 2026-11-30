@@ -7,6 +7,7 @@
 #include <filesystem>
 
 #include "asset_test_helpers.h"
+#include "fa/core/compress.h"
 #include "fa/tooling/image_doc.h"
 
 using namespace fa;
@@ -389,14 +390,22 @@ struct PsdTestLayer {
     const char* blend = "norm";
     int opacity = 255;
     bool hidden = false, rle = false;
+    bool zip = false;                // the colour planes are zlib streams (compression code 2)
     int divider = 0;                 // lsct type
     std::vector<std::uint8_t> mask;  // a layer mask over the whole layer rect (empty = none)
     std::string unicodeName;         // luni
     bool noChannels = false;         // a record that lists no channel at all (a hostile file)
 };
 
-Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle) {
+Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle, bool zip = false) {
     Be d;
+    if (zip) {
+        d.u16(2);
+        const std::string z =
+            zlib_compress(std::string_view(reinterpret_cast<const char*>(plane.data()), plane.size()));
+        d.v.insert(d.v.end(), z.begin(), z.end());
+        return d;
+    }
     if (!rle) {
         d.u16(0);
         d.v.insert(d.v.end(), plane.begin(), plane.end());
@@ -432,10 +441,10 @@ std::vector<std::uint8_t> make_psd(int w, int h, const std::vector<PsdTestLayer>
         };
         std::vector<Ch> chs;
         if (!l.r.empty()) {
-            chs.push_back({-1, channel_data(l.a, lw, lh, l.rle)});
-            chs.push_back({0, channel_data(l.r, lw, lh, l.rle)});
-            chs.push_back({1, channel_data(l.g, lw, lh, l.rle)});
-            chs.push_back({2, channel_data(l.b, lw, lh, l.rle)});
+            chs.push_back({-1, channel_data(l.a, lw, lh, l.rle, l.zip)});
+            chs.push_back({0, channel_data(l.r, lw, lh, l.rle, l.zip)});
+            chs.push_back({1, channel_data(l.g, lw, lh, l.rle, l.zip)});
+            chs.push_back({2, channel_data(l.b, lw, lh, l.rle, l.zip)});
         } else {
             for (int id : {-1, 0, 1, 2}) chs.push_back({id, Be().u16(0)});
         }
@@ -638,4 +647,50 @@ TEST_CASE("assets.import: a PSD whose layer, canvas or layer count is over impor
     CHECK_MESSAGE(text(canvas).find("maxImageSide = 3") != std::string::npos, text(canvas));
     limits(R"({"maxLayers": 2, "maxImageSide": 4})");
     CHECK(p.ok("assets.import", {{"source", src}})["importer"] == "psd");
+}
+
+TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio falls back to the merged image, and the "
+          "layers of one file are bounded together") {
+    AssetsProject p;
+    auto limits = [&](const std::string& json) {
+        write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+    };
+    auto text = [](const CommandResult& r) {
+        return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
+    };
+    // A 200 x 200 layer whose zip stream holds 4 samples: 40000 bytes from about a dozen is over the 1032 ratio, so the
+    // layers are given up (a damaged layer, not an import limit) and the merged image of the file is imported.
+    PsdTestLayer liar;
+    liar.name = "liar";
+    liar.bottom = liar.right = 200;
+    liar.zip = true;
+    liar.r = liar.g = liar.b = solid(4, 9);
+    liar.a = solid(4, 255);
+    const auto lying = make_psd(4, 4, {liar});
+    const Json fallback =
+        p.ok("assets.import", {{"source", art(p, "liar.psd", std::string(lying.begin(), lying.end()))}});
+    CHECK(has_warning(fallback, "flattened"));
+    CHECK(fallback["details"]["layersFlattened"] == true);
+
+    // Two honest layers of 8 x 8 (256 bytes of RGBA8 each): each one is under maxDecompressedBytes = 300, together they
+    // are not, and that is refused with the setting (not flattened).
+    PsdTestLayer one;
+    one.name = "one";
+    one.bottom = one.right = 8;
+    one.r = one.g = one.b = solid(64, 9);
+    one.a = solid(64, 255);
+    PsdTestLayer two = one;
+    two.name = "two";
+    const auto both = make_psd(8, 8, {one, two});
+    const std::string src = art(p, "both.psd", std::string(both.begin(), both.end()));
+    limits(R"({"maxDecompressedBytes": 300})");
+    const CommandResult aggregate = p.call("assets.import", {{"source", src}});
+    REQUIRE_FALSE(aggregate.ok);
+    CHECK_MESSAGE(text(aggregate).find("maxDecompressedBytes = 300") != std::string::npos, text(aggregate));
+    CHECK(text(aggregate).find("importLimits.maxDecompressedBytes") != std::string::npos);
+    CHECK(text(aggregate).find("two") != std::string::npos);
+    limits(R"({"maxDecompressedBytes": 512})");
+    const Json fits = p.ok("assets.import", {{"source", src}});
+    CHECK(fits["importer"] == "psd");
+    CHECK_FALSE(has_warning(fits, "flattened"));
 }

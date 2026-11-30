@@ -98,15 +98,27 @@ Result<std::vector<std::uint8_t>> read_bytes(const stdfs::path& path) {
     return std::vector<std::uint8_t>(text->begin(), text->end());
 }
 
+Result<void> check_file_size(const stdfs::path& file, const ImportLimits& limits) {
+    std::error_code ec;
+    const std::uintmax_t size = stdfs::file_size(file, ec);
+    if (ec) return {};
+    return check_import_limit(limits, ImportLimit::FileBytes, std::uint64_t(size), file.filename().string());
+}
+
 Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits) {
+    if (auto fit = check_file_size(file, limits); !fit.ok()) return fit.error();
     auto bytes = read_bytes(file);
     if (!bytes.ok()) return bytes.error();
     return decode_image(bytes->data(), bytes->size(), limits, file.filename().string());
 }
 
 ImportLimits project_import_limits(const std::string& projectDir) {
+    return project_import_limits(stdfs::path(projectDir));
+}
+
+ImportLimits project_import_limits(const stdfs::path& projectDir) {
     ImportLimits limits;
-    const auto text = tooling_detail::read_file(stdfs::path(projectDir) / "factoria.json");
+    const auto text = tooling_detail::read_file(projectDir / "factoria.json");
     if (!text) return limits;
     auto parsed = parse_json(*text, "factoria.json");
     if (!parsed.ok() || !parsed->is_object() || !parsed->contains("importLimits"))
@@ -117,6 +129,10 @@ ImportLimits project_import_limits(const std::string& projectDir) {
 }
 
 ImportLimits project_import_limits_or_default(const std::string& projectDir) {
+    return project_import_limits_or_default(stdfs::path(projectDir));
+}
+
+ImportLimits project_import_limits_or_default(const stdfs::path& projectDir) {
     try {
         return project_import_limits(projectDir);
     } catch (const CommandError&) {
@@ -125,6 +141,14 @@ ImportLimits project_import_limits_or_default(const std::string& projectDir) {
 }
 
 }  // namespace assets_detail
+
+ImportLimits import_limits_of_project(const std::string& projectDir) {
+    return assets_detail::project_import_limits_or_default(projectDir);
+}
+
+ImportLimits import_limits_of_project(const std::filesystem::path& projectDir) {
+    return assets_detail::project_import_limits_or_default(projectDir);
+}
 
 namespace {
 
