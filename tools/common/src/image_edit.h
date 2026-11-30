@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
+
 #include "assets_internal.h"
 #include "fa/core/image.h"
 #include "fa/core/json.h"
@@ -218,6 +220,9 @@ struct PsdDocument {
 };
 // Reads the layer tree of a Photoshop file (8 or 16 bit, RGB or grayscale; raw, RLE and zip channel data). An error says why
 // the layers cannot be read (the importer then falls back to the merged image); a file with no layers gives layerCount 0.
-Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file);
+// A size over `limits` (canvas, a layer, the layer count, a channel's inflated size) is returned as a check_import_limit error,
+// not as a fallback: the importer shows it.
+Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file,
+                                    const ImportLimits& limits = {});
 
 }  // namespace fa::imgedit

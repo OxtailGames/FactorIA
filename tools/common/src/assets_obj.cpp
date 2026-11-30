@@ -48,7 +48,9 @@ struct Vec {
 };
 
 struct Parser {
-    std::string file;  // for messages
+    std::string file;            // for messages
+    ImportLimits limits;         // the project's (fa/core/import_limits.h)
+    std::uint64_t vertices = 0;  // glTF vertices made so far (a corner with its own normal is its own vertex)
     std::vector<Vec> positions, normals, uvs;
     std::vector<Material> materials;
     std::vector<Object> objects;
@@ -145,6 +147,7 @@ std::uint32_t add_vertex(Parser& p, Primitive& prim, const std::array<int, 3>& i
         prim.uv.insert(prim.uv.end(), {0.0f, 0.0f});
     }
     const auto index = std::uint32_t(prim.position.size() / 3 - 1);
+    ++p.vertices;
     prim.lookup.emplace(key, index);
     return index;
 }
@@ -174,6 +177,10 @@ Result<void> add_face(Parser& p, const std::vector<std::string_view>& w, int lin
                  : Vec{};
         if (flat) ++p.unique;
         for (const auto* corner : tri) prim.index.push_back(add_vertex(p, prim, *corner, normal, flat));
+        if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, p.vertices, p.file,
+                                          std::format("line {}: {} vertices", line, p.vertices));
+            !fit.ok())
+            return fit.error();
     }
     return {};
 }
@@ -244,6 +251,7 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
     const std::string* const text = &objText;
     Parser p;
     p.file = request.source.filename().string();
+    p.limits = request.limits;
     p.defaultObject = request.source.stem().string();
     ImportOutput out;
 
@@ -264,10 +272,19 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
             for (std::size_t k = 0; k < std::min<std::size_t>(3, w.size() - 1); ++k)
                 if (!number(w[k + 1], *parts[k]))
                     return line_error(p, lineNo, "'" + std::string(w[k + 1]) + "' is not a number.");
-            (key == "v" ? p.positions : key == "vn" ? p.normals : p.uvs).push_back(value);
+            auto& list = key == "v" ? p.positions : key == "vn" ? p.normals : p.uvs;
+            if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, list.size() + 1, p.file,
+                                              std::format("line {}: {} '{}' lines", lineNo, list.size() + 1, key));
+                !fit.ok())
+                return fit.error();
+            list.push_back(value);
         } else if (key == "f") {
             if (auto r = add_face(p, w, lineNo); !r.ok()) return r.error();
         } else if (key == "o" || key == "g") {
+            if (auto fit = check_import_limit(p.limits, ImportLimit::Nodes, p.objects.size() + 1, p.file,
+                                              std::format("line {}: {} objects", lineNo, p.objects.size() + 1));
+                !fit.ok())
+                return fit.error();
             p.objects.push_back({rest_of(line).empty() ? p.defaultObject : rest_of(line), {}});
         } else if (key == "mtllib") {
             const std::string names = rest_of(line);

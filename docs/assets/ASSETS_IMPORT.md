@@ -423,6 +423,40 @@ opaque color (JPEG noise is tolerated), the background that touches them is clea
 stays. The result has the SpriteAnimator fields (`spriteAnimator`) and the Sprite `texture` to use. Aseprite files need
 no slicing: `assets.import` reads their frames and tags.
 
+### Import limits
+
+Every importer checks the size a file asks for BEFORE it allocates it: a few bytes of a damaged or hostile file can claim a
+60000 x 60000 picture, millions of glTF nodes or a 40 GB deflate stream. All the limits live in one table, with defaults far above
+any real asset, and the project sets them in `factoria.json`:
+
+```json
+{"importLimits": {"maxImagePixels": 268435456, "maxNodes": 500000}}
+```
+
+Leave a key out to keep its default. The keys, what each measures and its default:
+
+- `maxImageSide` (32768): the longest side of one picture, in pixels (an image, a PSD or Aseprite canvas, a PSD layer).
+- `maxImagePixels` (134217728): width x height of one picture or layer; an RGBA8 copy takes 4 bytes of each (512 MB at the default). An
+  Aseprite file's frames become one sprite sheet, so their pixels together count as one picture.
+- `maxLayers` (4096): the layers of a PSD or Aseprite file and the frames of an Aseprite file.
+- `maxNodes` (200000): the nodes, meshes, materials, images and buffers of a glTF or GLB file and the objects of an OBJ file.
+- `maxVertices` (50000000): the vertices of a glTF (the `count` of each POSITION accessor, added up) or of an OBJ file (its `v` lines, and
+  the vertices the faces make).
+- `maxDecompressedBytes` (1073741824): the bytes one compressed stream may expand to (a PSD channel, an Aseprite cel). The size a stream
+  declares is checked first; one that claims more than 1032 times its own length (the most a deflate stream can expand) is refused
+  whatever this says.
+- `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, and of each buffer or image next to a glTF.
+
+A file over a limit is refused, nothing is written, and the error says which: for example
+`tiles.png: 40000 x 30000 pixels (1.2 G) is over the import limit maxImagePixels = 134217728 (width x height of one picture or layer, in pixels, 134.2 M).`
+with the hint `Raise "importLimits.maxImagePixels" in factoria.json if the file is meant to be this large, or make the file smaller.`
+A value that is not a whole number, or a key that is not in the list, is an error that names its place in `factoria.json`
+(`factoria.json#/importLimits/maxLayer`) and the nearest key. Lowering a limit is a way to refuse hostile files sooner.
+
+Not part of this table: the sizes a GPU or an option fixes, such as the 16384-pixel side of a repacked sprite sheet, the `size` of an
+SVG rasterization and the width videos are scaled to; and the `.hdr`, `.cube`, `.ies` and video readers, which keep their own
+fixed limits.
+
 ## Checks
 
 `factoria validate` (`project.validate`) reads the asset files, fast, from their headers, and reports warnings (a game

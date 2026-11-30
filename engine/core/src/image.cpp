@@ -54,7 +54,8 @@ void Image::flip_vertical() {
                          rgba.begin() + std::size_t(height - 1 - y) * stride);
 }
 
-Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
+Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
+                           std::string_view file) {
     if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
@@ -64,14 +65,8 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
     // bytes of PNG header can claim 16384 x 16384 and more) is refused here, not after stb_image has asked for the memory.
     // A BMP header may carry a negative height (rows top-down), hence the absolute values.
     int hw = 0, hh = 0, hcomp = 0;
-    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp) &&
-        std::uint64_t(std::abs(std::int64_t(hw))) * std::uint64_t(std::abs(std::int64_t(hh))) > kMaxImagePixels)
-        return make_error(std::format("Cannot decode image: it is {} x {} pixels, more than the {} million pixels "
-                                      "the engine reads",
-                                      std::abs(std::int64_t(hw)), std::abs(std::int64_t(hh)),
-                                      kMaxImagePixels / 1000000),
-                          "Scale the image down in your image editor (no GPU samples a texture this large) or cut it "
-                          "into several images.");
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_image_size(limits, hw, hh, file); !fit.ok()) return fit.error();
     int w = 0, h = 0, comp = 0;
     unsigned char* px = stbi_load_from_memory(data, int(size), &w, &h, &comp, 4);
     if (!px) {
@@ -95,19 +90,15 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
     return img;
 }
 
-Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size) {
+Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
+                                  std::string_view file) {
     if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Use a 16-bit greyscale PNG. Re-export the file from your image editor.");
     int hw = 0, hh = 0, hcomp = 0;
-    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp) &&
-        std::uint64_t(std::abs(std::int64_t(hw))) * std::uint64_t(std::abs(std::int64_t(hh))) > kMaxImagePixels)
-        return make_error(std::format("Cannot decode image: it is {} x {} pixels, more than the {} million pixels "
-                                      "the engine reads",
-                                      std::abs(std::int64_t(hw)), std::abs(std::int64_t(hh)),
-                                      kMaxImagePixels / 1000000),
-                          "Scale the image down in your image editor.");
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_image_size(limits, hw, hh, file); !fit.ok()) return fit.error();
     const bool sixteen = stbi_is_16_bit_from_memory(data, int(size)) != 0;
     int w = 0, h = 0, comp = 0;
     stbi_us* px = stbi_load_16_from_memory(data, int(size), &w, &h, &comp, 1);
@@ -628,13 +619,21 @@ std::vector<std::uint8_t> encode_png_gray16(const GrayImage16& img) {
     return out;
 }
 
-Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize) {
+Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize, const ImportLimits& limits,
+                                    std::string_view file) {
+    if (expectedSize > 0)
+        if (auto fit = check_inflate_size(limits, expectedSize, stream.size(), file); !fit.ok()) return fit.error();
     int outLen = 0;
     char* p = stbi_zlib_decode_malloc_guesssize_headerflag(
         stream.data(), static_cast<int>(stream.size()),
         static_cast<int>(expectedSize > 0 ? expectedSize : stream.size() * 4 + 64), &outLen, 1);
     if (!p) return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
-    std::string out(p, static_cast<std::size_t>(outLen));
+    const std::size_t produced = static_cast<std::size_t>(outLen);
+    if (auto fit = check_import_limit(limits, ImportLimit::DecompressedBytes, produced, file); !fit.ok()) {
+        STBI_FREE(p);
+        return fit.error();
+    }
+    std::string out(p, produced);
     STBI_FREE(p);
     return out;
 }

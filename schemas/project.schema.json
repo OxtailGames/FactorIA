@@ -647,6 +647,55 @@
         }
       }
     },
+    "importLimits": {
+      "type": "object",
+      "description": "Size limits every asset importer and decoder checks BEFORE it allocates what a file asks for (docs/assets/ASSETS_IMPORT.md, \"Import limits\"). A file over a limit is refused with an error that names the file, the limit and this setting. Leave a key out to keep its default; raise it when a file is meant to be that large, lower it to refuse hostile files earlier.",
+      "additionalProperties": false,
+      "properties": {
+        "maxImageSide": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 32768,
+          "description": "The longest side of one picture, in pixels (a texture, a PSD or Aseprite canvas, a layer)."
+        },
+        "maxImagePixels": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 134217728,
+          "description": "Width x height of one picture or layer, in pixels. An RGBA8 copy takes 4 bytes of each, so the default is 512 MB; a 16384 x 8192 panorama passes."
+        },
+        "maxLayers": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4096,
+          "description": "The layers of a PSD or Aseprite file and the frames of an Aseprite file."
+        },
+        "maxNodes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200000,
+          "description": "The nodes, meshes, materials, images and buffers of a glTF file, and the objects of an OBJ file."
+        },
+        "maxVertices": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50000000,
+          "description": "The vertices of a model: the positions of a glTF or OBJ file."
+        },
+        "maxDecompressedBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1073741824,
+          "description": "The bytes one compressed stream may expand to (a PSD channel, an Aseprite cel, a deflate stream). A stream that claims more than 1032 times its own size is refused whatever this says."
+        },
+        "maxFileBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 536870912,
+          "description": "The bytes of a source file an importer reads (assets.import)."
+        }
+      }
+    },
     "storage": {
       "type": "object",
       "description": "Save storage settings (docs/scripting/SCRIPTING_UI_SCENES.md, \"Encrypted saves\").",
