@@ -289,11 +289,11 @@ TEST_CASE(
     f.start();
     const std::string name = serve_web_detail::cookie_name(f.port);
     const std::string cookie = name + "=" + f.token;
-    // First load: a redirect to / with a session cookie (HttpOnly, SameSite=Strict, Path=/, no Expires), not cached.
+    // First load: a redirect to / with a session cookie (HttpOnly, SameSite=Lax, Path=/, no Expires), not cached.
     Reply first = get(f.port, f.base);
     CHECK(first.status == 302);
     CHECK(first.header("Location") == "/");
-    CHECK(first.header("Set-Cookie") == cookie + "; Path=/; HttpOnly; SameSite=Strict");
+    CHECK(first.header("Set-Cookie") == cookie + "; Path=/; HttpOnly; SameSite=Lax");
     CHECK(first.header("Set-Cookie").find("Expires") == std::string::npos);
     CHECK(first.header("Set-Cookie").find("Max-Age") == std::string::npos);
     CHECK(first.header("Cache-Control") == "no-store");

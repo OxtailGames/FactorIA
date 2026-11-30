@@ -185,7 +185,7 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   and any request for a file that is not in the build, gets the same `404`. With `lan`, `urls` has one address per private IPv4 address of this
   computer (the first is `lanUrl`) and the warnings say so when there is none.
 - **The token becomes a cookie.** Opening the address (`GET /<token>/`, what a browser or a QR code does) answers `302` to `/` with
-  a session cookie that carries the token (`fa_serve_<port>=<token>; Path=/; HttpOnly; SameSite=Strict`, no `Expires`: it ends
+  a session cookie that carries the token (`fa_serve_<port>=<token>; Path=/; HttpOnly; SameSite=Lax`, no `Expires`: it ends
   with the browser), so the token is not in the address bar, the history or a bookmark, and everything the page loads after that
   (its files, the wasm, `__fa/version`, `__fa/log`) uses the cookie. A request with the token in its path is still served as
   before, so `curl` and scripts keep working with `http://<address>:<port>/<token>/index.html`; only the bare address redirects.

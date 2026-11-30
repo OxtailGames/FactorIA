@@ -622,11 +622,12 @@ struct WebServer::Impl {
         }
         if (access.access == serve_web_detail::Access::SetCookie) {
             // The first load: the token goes into a session cookie and out of the address (no Expires: it ends with the
-            // browser; HttpOnly: the page's scripts cannot read it; SameSite=Strict: no other site's request carries it).
+            // browser; HttpOnly: the page's scripts cannot read it; SameSite=Lax: no other site's subresource, fetch or
+            // POST carries it, but a click on a link from another site does, so that first load still works).
             // 302, not 301: a cached redirect would not set the cookie again.
             respond_text(s, 302, "Found", headOnly,
                          "Set-Cookie: " + serve_web_detail::cookie_name(static_cast<int>(listener.port)) + "=" + token +
-                             "; Path=/; HttpOnly; SameSite=Strict\r\nLocation: " + access.location + "\r\n");
+                             "; Path=/; HttpOnly; SameSite=Lax\r\nLocation: " + access.location + "\r\n");
             return;
         }
         const std::string rest = access.servePath.substr(1);
@@ -1320,7 +1321,7 @@ void register_serve_web_commands(CommandRegistry& registry, const std::string& p
         "failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with "
         "category \"phone\" (read it with game.logs or in the editor console). With lan, open the URL on a "
         "phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code." FA_COMMAND_DETAILS
-        "Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Strict) that carries "
+        "Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries "
         "the token from then on, so it is not in the browser's address bar; a request with neither the token nor the "
         "cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. "
         "With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it "

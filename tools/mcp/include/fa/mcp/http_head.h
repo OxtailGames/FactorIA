@@ -14,7 +14,7 @@
 namespace fa {
 
 struct McpRequestHead {
-    std::string method, target, version;  // "POST", "/mcp/<token>", "HTTP/1.1"
+    std::string method, target, version;         // "POST", "/mcp/<token>", "HTTP/1.1"
     std::map<std::string, std::string> headers;  // lower-case names, values trimmed
     // The header's value, "" when absent.
     const std::string& header(const std::string& lowerName) const;

@@ -7,7 +7,7 @@
 //     (http://host:port/<token>/): a request with neither the token in its path nor the cookie below is a 404. The server is
 //     stopped with the process or by stop().
 //   - The address itself (GET /<token>/) answers a redirect to / with the token in a session cookie (HttpOnly,
-//     SameSite=Strict, Path=/, no Expires; its name carries the port, since cookies ignore ports), so the token is not in the
+//     SameSite=Lax, Path=/, no Expires; its name carries the port, since cookies ignore ports), so the token is not in the
 //     browser's address bar, history or bookmarks; everything the page loads afterwards (relative URLs, the reload poll, the
 //     log POST) carries the cookie. A request with the token in its path is still served as before (curl, scripts), the
 //     redirect is only for the address people open. Without `lan` a request whose Host is not 127.0.0.1, localhost or [::1]

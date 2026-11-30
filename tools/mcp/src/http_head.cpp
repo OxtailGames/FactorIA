@@ -21,11 +21,11 @@ std::string shown(const std::string& value) {
 }
 
 std::string refusal_body(const std::string& message, const std::string& hint) {
-    return Json::object({{"jsonrpc", "2.0"},
-                         {"id", nullptr},
-                         {"error", Json::object({{"code", -32600},
-                                                 {"message", message},
-                                                 {"data", Json::object({{"hint", hint}})}})}})
+    return Json::object(
+               {{"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error",
+                 Json::object({{"code", -32600}, {"message", message}, {"data", Json::object({{"hint", hint}})}})}})
         .dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
@@ -45,7 +45,8 @@ Result<McpRequestHead> parse_mcp_request_head(std::string_view head) {
     if (parts.size() != 3 || parts[0].empty() || parts[1].empty() || parts[2].empty())
         return make_error("The request line is not \"METHOD target HTTP/1.1\".",
                           "Send a POST to the endpoint's URL with an HTTP/1.1 client.");
-    if (parts[1][0] != '/') return make_error("The request target does not start with '/'.", "Send the path of the endpoint URL.");
+    if (parts[1][0] != '/')
+        return make_error("The request target does not start with '/'.", "Send the path of the endpoint URL.");
     if (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0")
         return make_error("The HTTP version \"" + shown(parts[2]) + "\" is not HTTP/1.1 or HTTP/1.0.",
                           "Use an HTTP/1.1 client.");
@@ -75,8 +76,7 @@ Result<McpRequestHead> parse_mcp_request_head(std::string_view head) {
         }
         const std::string key = to_lower(name);
         const auto old = out.headers.find(key);
-        if (old != out.headers.end() && old->second != value &&
-            (key == "content-length" || key == "host"))
+        if (old != out.headers.end() && old->second != value && (key == "content-length" || key == "host"))
             return make_error("The request repeats " + key + " with another value.", "Send it once.");
         out.headers[key] = std::string(value);
     }
@@ -102,18 +102,20 @@ std::optional<McpRefusal> mcp_refuse_web_page(const McpRequestHead& head, std::u
         r.body = refusal_body(
             "This MCP endpoint does not take requests from a web page: the request carries an Origin header (\"" +
                 shown(head.header("origin")) + "\").",
-            "MCP clients (Claude Code, Codex, curl, scripts) are programs and send no Origin header; leave it out. A web "
+            "MCP clients (Claude Code, Codex, curl, scripts) are programs and send no Origin header; leave it out. A "
+            "web "
             "page on this computer must not drive the editor, so a browser cannot call this endpoint.");
         return r;
     }
     if (head.has("host")) {
         const std::string host = to_lower(head.header("host"));
-        const bool own = host == "127.0.0.1:" + portText || host == "localhost:" + portText || host == "[::1]:" + portText;
+        const bool own =
+            host == "127.0.0.1:" + portText || host == "localhost:" + portText || host == "[::1]:" + portText;
         if (!own) {
             McpRefusal r;
-            r.body = refusal_body("This MCP endpoint answers only to 127.0.0.1:" + portText + ", localhost:" + portText +
-                                      " and [::1]:" + portText + ", and the request's Host is \"" + shown(head.header("host")) +
-                                      "\".",
+            r.body = refusal_body("This MCP endpoint answers only to 127.0.0.1:" + portText +
+                                      ", localhost:" + portText + " and [::1]:" + portText +
+                                      ", and the request's Host is \"" + shown(head.header("host")) + "\".",
                                   "Connect with the URL the editor gave (http://127.0.0.1:" + portText +
                                       "/mcp/<token>). Another Host name is how a web page that rebound its own name to "
                                       "127.0.0.1 reaches this computer, so it is refused.");
