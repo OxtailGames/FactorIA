@@ -22,7 +22,7 @@ Vec3 core_centre(const Core& c) {
 // itself ("M:models/hero@2x.glb"), so the key is procedural when the part between the prefix and the first '@' is a mesh id.
 bool is_procedural_shape_key(std::string_view key) {
     const std::size_t at = key.find('@');
-    return at != std::string_view::npos && at >= 2 && MeshStore::is_id(std::string(key.substr(2, at - 2)));
+    return at != std::string_view::npos && at >= 2 && MeshStore::is_id(key.substr(2, at - 2));
 }
 }  // namespace
 

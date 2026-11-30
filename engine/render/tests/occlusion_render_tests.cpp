@@ -238,6 +238,12 @@ TEST_CASE(
     std::error_code ec;
     std::filesystem::create_directories(fs::project_root() / "assets", ec);
     REQUIRE(fs::write_text("assets/occ_tri.gltf", triangle_gltf()).ok());
+    struct Remove {
+        ~Remove() {
+            std::error_code e;
+            std::filesystem::remove(fs::project_root() / "assets/occ_tri.gltf", e);
+        }
+    } remove;
     World w;
     const Scene s = make_scene(w, true);
     auto& o = *w.get<Occluder>(s.wall);
@@ -257,5 +263,4 @@ TEST_CASE(
     w.set_import_limits(tiny);
     g.render(w);
     CHECK(g.renderer.stats().occluders == 0);
-    std::filesystem::remove(fs::project_root() / "assets/occ_tri.gltf", ec);
 }
