@@ -458,11 +458,15 @@ side and `maxImagePixels` in all; a project with PSD files over that raises `max
   that raises `maxImagePixels` or `maxImageSide` past it raises `maxDecompressedBytes` with it, or the picture is refused by this
   one. The size a stream declares is checked first; one that claims more than 1032 times its own length (the most a deflate stream
   can expand) is refused whatever this says. The inflater itself stops at the limit, so a stream that expands past what it said, or
-  one that said nothing, is refused when it reaches the limit, not after allocating it. The layers of one PSD file, and the cels
-  of one Aseprite file, are also bounded together: their pixels as RGBA8 (4 bytes each) may not add up to more than this (1 GB:
-  268 M pixels at the default), because each layer is decoded to a picture of its own and the file asks for all of them at once.
+  one that said nothing, is refused when it reaches the limit, not after allocating it. The layers of one PSD file are also bounded
+  together: their pixels as RGBA8 (4 bytes each) may not add up to more than this (1 GB: 268 M pixels at the default), because
+  each layer is decoded to a picture of its own and the file asks for all of them at once. A PSD over it is not refused: the
+  merged image is imported and the warning names `importLimits.maxDecompressedBytes` and the layer where the budget ran out;
+  raise it to import the layers. The cels of one Aseprite file are counted by the bytes they are stored in (an indexed file: 1 byte
+  per pixel; RGBA: 4; grayscale: 2), and the whole file must fit this, because all its cels are decoded at once.
   If the computer runs out of memory before the limit, the error says so and suggests LOWERING this setting.
-- `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, of a glTF (and the
+- `maxFileBytes` (536870912): the bytes of a source file `assets.import` reads, of an SVG source (`assets.rasterize_svg`, `vector.*`,
+  `assets.animate`, the SVG layers of image documents: checked before it is parsed), of a glTF (and the
   `byteLength` each of its buffers declares, with every `byteOffset` and `byteStride`), and of an OBJ file's `.mtl` and the
   textures it names. The images next to a glTF are bounded when they are decoded, by `maxImageSide` and `maxImagePixels`.
 
@@ -485,16 +489,21 @@ The table is the project's everywhere a picture, model, heightmap or vector draw
   the open project's table;
 - the terrain commands (`terrain3d.*`: the World's table), and the engine itself when the game runs (textures and glTF
   models, terrain heightmaps, holes and splat maps and layer pictures, the window icon). A game reads `importLimits` of its
-  own `factoria.json` at start and again when the file changes. There is one table, so a file the importer accepts is read by
-  the game.
+  own `factoria.json` at start and again at the next scene load after the file changed (nothing watches the file while a scene
+  runs). There is one table, so a file the importer accepts is read by the game.
+- the tools that read models or videos: `project.validate`, `anim3d.*`, `assets.contact_sheet`, `assets.preview_in_scene`,
+  `model.import_clean`, `model.bake` and `assets.import` of a video use the project's `importLimits` too.
 
 A glTF or GLB is checked before it is parsed (`gltf_check_limits`): the file size against `maxFileBytes`; the counts
 listed under `maxNodes`; each `byteLength`, `byteOffset` and `byteStride` against `maxFileBytes`; each accessor `count` (and its
 sparse count) and the total vertices placed by all the mesh nodes against `maxVertices`; the sum of the buffers against
 `maxDecompressedBytes`. A count, offset or size that is not a non-negative integer (`5000.0`, `5000.5`, `-1`) is refused,
 with its JSON pointer. The models the engine loads when the game runs (mesh geometry, surface, skeleton, physics shapes,
-animation, particles, occlusion, the model `mesh` node) use the World's or the renderer's table; they are cached by path, so a
-model loaded before a limit was lowered stays loaded until it reloads. The `bones2d` sprite outlines and the script's
+animation, particles, occlusion, the model `mesh` node) use the World's or the renderer's table. Each cache keeps the limits its
+entry was read under, so a change of the table takes effect without a restart: a model read under generous limits is read again
+(and refused) after they are lowered, and one that was refused loads after they are raised. Collider shapes, an Animator's skeleton,
+a particle emitter's mesh and the occluders notice the change on their next step; a collider or skeleton that was refused
+stays refused only while the limits stay as they were. The `bones2d` sprite outlines and the script's
 `render.textureFromPNG` use the project's table too. There is no OBJ loader in the engine, only the importer reads OBJ.
 
 A PSD layer record is checked once, in 64 bits, before its channels; a layer whose stream breaks the ratio of 1032 (the
@@ -502,7 +511,7 @@ deflate bound, which is not one of this table's limits) makes the importer fall 
 warning, like any layer that cannot be read; a layer over `maxImagePixels`, `maxImageSide` or `maxDecompressedBytes` is
 refused. The names of the layers and files are put in the error only when there is one.
 
-Not part of this table, with fixed bounds of their own: the `.hdr` reader (its own constants), the `.cube`, `.ies` and video
+Not part of this table, with fixed bounds of their own: the `.hdr` reader (its own constants), the `.cube` and `.ies`
 readers, MIDI, SoundFont and font files (out of scope: they are not project picture, model or terrain imports), and the save
 files of a game (`storage.*`: a fixed bound, the default 1 GiB, so that lowering `importLimits` for art never makes a player's
 saves unreadable; its error names the key and suggests `storage.remove` or restoring a backup). The readers that decode something without a project in reach
@@ -515,8 +524,12 @@ A video (`Video` component, `.mpg`) is checked when the game opens it: the width
 over a limit does not play, and the log says once, in the "video" category, which limit and the setting that raises it
 (`importLimits.maxImageSide` in `factoria.json`).
 
-A picture that was refused when the game ran stays a placeholder, with its failure, until its asset reloads (a change of the file, or
-the game restarting): raising `importLimits` in `factoria.json` while the game runs does not bring it back by itself.
+A texture or model the renderer refused because of a limit shows the missing-texture checker and keeps its failure. When the
+renderer's table changes (`Renderer::set_import_limits`, called when the project's `factoria.json` is read again), the next frame
+that asks for it reads it again with the new table: raised enough, it loads in place (the pointers things hold stay valid), and
+under the same table it is refused again with one new error. A texture or model that already loaded is not taken back when a limit is
+lowered: it stays on the GPU until its file reloads or the game restarts. A refusal that has nothing to do with limits (a missing or
+damaged file) is not tried again by a change of the table, only by a reload of the file.
 
 ## Checks
 

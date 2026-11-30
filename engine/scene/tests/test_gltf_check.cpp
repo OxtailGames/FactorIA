@@ -20,6 +20,7 @@
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/world.h"
 
 using namespace fa;
 
@@ -396,4 +397,60 @@ TEST_CASE(
     CHECK(load_mesh_geometry(geometry).ok());
     CHECK(load_mesh_surface(surface).ok());
     CHECK(load_skeleton(skeleton).ok());
+}
+
+TEST_CASE("gltf limits: the caches of the run-time loaders follow the limits, in both directions, without a restart") {
+    const std::filesystem::path dir = fs::make_temp_dir_until_exit("fa_gltf_limits_follow").value();
+    const auto glb = make_glb(mesh_doc(3, 3, 8), 36);
+    const std::string geometry = (dir / "g.glb").string(), surface = (dir / "s.glb").string(),
+                      skeleton = (dir / "k.glb").string();
+    for (const std::string& file : {geometry, surface, skeleton})
+        REQUIRE(fs::write_bytes(file, glb.data(), glb.size()).ok());
+    ImportLimits lowered;
+    lowered.maxNodes = 5;
+
+    // Loaded under the defaults, then the limits are lowered: the cached model is not served, it is refused.
+    REQUIRE(load_mesh_geometry(geometry).ok());
+    REQUIRE(load_mesh_surface(surface).ok());
+    REQUIRE(load_skeleton(skeleton).ok());
+    auto g = load_mesh_geometry(geometry, lowered);
+    REQUIRE_FALSE(g.ok());
+    check_refused(g.error(), "g.glb", "maxNodes");
+    auto sf = load_mesh_surface(surface, lowered);
+    REQUIRE_FALSE(sf.ok());
+    check_refused(sf.error(), "s.glb", "maxNodes");
+    auto sk = load_skeleton(skeleton, lowered);
+    REQUIRE_FALSE(sk.ok());
+    check_refused(sk.error(), "k.glb", "maxNodes");
+
+    // Raised again: the same files load.
+    CHECK(load_mesh_geometry(geometry).ok());
+    CHECK(load_mesh_surface(surface).ok());
+    CHECK(load_skeleton(skeleton).ok());
+
+    // Under the same limits the cache still answers with the one object (nothing is read again).
+    auto first = load_mesh_surface(surface);
+    auto second = load_mesh_surface(surface);
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    CHECK(first.value() == second.value());
+
+    // A primitive does not depend on the limits.
+    CHECK(load_mesh_surface("cube", lowered).ok());
+    CHECK(load_mesh_geometry("cube", lowered).ok());
+}
+
+TEST_CASE("World: import_limits_generation counts the changes of the limits, not the writes") {
+    World w;
+    const std::uint64_t start = w.import_limits_generation();
+    w.set_import_limits(ImportLimits{});
+    CHECK(w.import_limits_generation() == start);
+    ImportLimits lowered;
+    lowered.maxNodes = 5;
+    w.set_import_limits(lowered);
+    CHECK(w.import_limits_generation() == start + 1);
+    w.set_import_limits(lowered);
+    CHECK(w.import_limits_generation() == start + 1);
+    w.set_import_limits(ImportLimits{});
+    CHECK(w.import_limits_generation() == start + 2);
 }

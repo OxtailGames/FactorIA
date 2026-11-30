@@ -1484,10 +1484,25 @@ std::string Assets::missing_hint(const std::string& path, std::string_view ext) 
 void Assets::note_failure(const std::string& kind, const std::string& path, const std::string& message,
                           const std::string& hint) {
     if (failure_logged(kind, path)) return;
-    failures_.push_back({kind, path, message, hint});
+    failures_.push_back({kind, path, message, hint, limitsGen_});
     const bool hinted =
         hint.empty() || message.find(hint) != std::string::npos;  // a shader diagnostic carries its hints
     FA_ERROR("render", "{}{}", message, hinted ? std::string() : " Hint: " + hint);
+}
+
+bool Assets::retry_limit_refusal(const char* kind, const std::string& path) {
+    for (auto f = failures_.begin(); f != failures_.end(); ++f) {
+        if (f->kind != kind || f->path != path) continue;
+        if (f->limitsGen == limitsGen_) return false;  // refused under the limits that are in force now
+        const std::string text =
+            f->message + " " + f->hint;  // a model's message carries the hint, a texture's has its own
+        if (text.find(" is over the import limit ") == std::string::npos ||
+            text.find("Raise \"importLimits.") == std::string::npos)
+            return false;  // missing, damaged or unknown: not a matter of limits
+        failures_.erase(f);
+        return true;
+    }
+    return false;
 }
 
 bool Assets::failure_logged(const std::string& kind, const std::string& path) const {
@@ -1619,6 +1634,8 @@ TextureAsset* Assets::texture(const std::string& path) {
     if (key.empty()) key = path;
     auto it = textures_.find(key);
     if (it != textures_.end()) {
+        if (it->second->placeholder && retry_limit_refusal("texture", key))
+            return load_texture(key);  // the limits changed
         if (!it->second->untraced.empty()) report_first_use(*it->second);
         return it->second.get();
     }
@@ -1703,6 +1720,10 @@ MeshAsset* Assets::mesh(const std::string& name) {
     std::string key = name.empty() ? std::string("cube") : name;
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
+        if (it->second->placeholder && retry_limit_refusal("mesh", key)) {  // the limits changed
+            it->second->parts.clear();  // the checker's handles, owned by the placeholder
+            return load_mesh(key);
+        }
         if (!it->second->untraced.empty()) report_first_use(*it->second);
         return it->second.get();
     }

@@ -55,7 +55,8 @@ ParticleEnv make_env(World& world, Entity e, const ParticleEmitter& em, Particle
     if (em.shape == ParticleShape::Mesh && !em.shapeMesh.empty()) {
         // A procedural "mesh:N" is asked every time (the store answers from its cache and notices a mesh.update); the others once.
         const bool procedural = em.shapeMesh.rfind("mesh:", 0) == 0;
-        if (st.meshName != em.shapeMesh || procedural || (!st.mesh && !st.meshWarned)) {
+        if (st.meshName != em.shapeMesh || procedural || (!st.mesh && !st.meshWarned) ||
+            st.meshLimitsGen != world.import_limits_generation()) {
             auto r = load_mesh_surface(world.meshes(), em.shapeMesh, world.import_limits());
             if (r) {
                 st.mesh = *r;
@@ -68,6 +69,7 @@ ParticleEnv make_env(World& world, Entity e, const ParticleEmitter& em, Particle
                 st.meshWarned = true;
             }
             st.meshName = em.shapeMesh;
+            st.meshLimitsGen = world.import_limits_generation();
         }
         env.mesh = st.mesh.get();
     }
