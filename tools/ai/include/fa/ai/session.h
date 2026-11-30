@@ -223,6 +223,8 @@ private:
     // Whether the project is in the trust record, asked once per run (the first time a prompt needs it) and kept until the next run starts or a command that writes the project has run (what it wrote may be covered by the trust; execute_tool asks again). A check
     // that throws (a file it cannot read) counts as "not in the record" and the run says so in an Info event: nothing escapes to the thread.
     bool run_in_record();
+    // The one-line notice of a first message in a project that is not in the record (session.cpp): once per session.
+    void emit_trust_notice(const std::string& role, int depth);
 
     CommandRegistry& registry_;
     AiConfig config_;
@@ -230,8 +232,9 @@ private:
     EventHandler onEvent_;
     ProviderFactory factory_;
     std::optional<bool> runInRecord_;
-    bool trustWarned_ = false;      // the "could not check the trust" note was emitted in this run
-    bool factoryInjected_ = false;  // set_provider_factory was called: the automatic retrospective uses it too (tests)
+    bool trustNoticeShown_ = false;  // the first-message notice was emitted by this session
+    bool trustWarned_ = false;       // the "could not check the trust" note was emitted in this run
+    bool factoryInjected_ = false;   // set_provider_factory was called: the automatic retrospective uses it too (tests)
     const CancelFlag* cancel_ = nullptr;
     std::function<std::string()> cancelCause_;
     std::map<std::string, std::shared_ptr<ChatProvider>> providers_;

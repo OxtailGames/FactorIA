@@ -288,8 +288,7 @@ void Editor::at_section_T4(AtScript& at) {
     click("trust:later");
     step(3, [this, w] {
         at_check(!trustShown_ && engine_ != nullptr, "Not now closes the question and leaves the project open");
-        at_check(trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey),
-                 "...remembered for this project, in the editor's own folder");
+        at_check(trust_prompt_is_dismissed(), "...remembered for this project, in the editor's own folder");
         at_check(!project_in_trust_record(fs::path_from_utf8(w->flat)), "...and the record is untouched");
     });
     step(2, [this, w] { open_project(w->flat); });
@@ -313,8 +312,7 @@ void Editor::at_section_T4(AtScript& at) {
                  "Trust this project records this version");
         at_check(project_in_trust_record(fs::path_from_utf8(w->flat)), "...and the AI reads its files as instructions");
         at_check(!trustShown_, "...and the window closes");
-        at_check(!trust_prompt_dismissed(trust_prompt_folder(), trust_.projectKey),
-                 "...and the Not now answer is cleared");
+        at_check(!trust_prompt_is_dismissed(), "...and the Not now answer is cleared");
     });
 
     // With an id the same button trusts the folder.

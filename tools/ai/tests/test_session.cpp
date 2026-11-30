@@ -625,6 +625,36 @@ TEST_CASE("run: the first message of a chat in a project not in the trust record
     CHECK(notices(true, true) == 0);    // a project in the record: nothing to say
 }
 
+TEST_CASE("run: a first message that fails before the run starts does not use up the trust notice") {
+    TempDir project;
+    CommandRegistry registry = make_registry();
+    auto provider = std::make_shared<FakeProvider>();
+    provider->script = {text_response("Done."), text_response("Again.")};
+    SessionOptions so;
+    so.projectDir = project.str();
+    so.projectInTrustRecord = [] { return false; };
+    AgentSession session(registry, default_config(), so);
+    bool keyMissing = true;  // the first message finds no API key: no provider, no run
+    session.set_provider_factory([&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        if (keyMissing) return Error{"No API key.", "Set it in ai.json."};
+        return std::static_pointer_cast<ChatProvider>(provider);
+    });
+    std::vector<AgentEvent> events;
+    session.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
+    const auto notices = [&] {
+        return std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
+            return e.type == AgentEvent::Type::Info && e.text.find("not in your trust record") != std::string::npos;
+        });
+    };
+    CHECK_FALSE(session.run("hello").ok);
+    CHECK(notices() == 0);  // nothing started: nothing said
+    keyMissing = false;
+    REQUIRE(session.run("hello").ok);
+    CHECK(notices() == 1);  // the run that starts says it
+    REQUIRE(session.run("again").ok);
+    CHECK(notices() == 1);  // and not again in this session
+}
+
 TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     TempDir project;
     CommandRegistry registry = make_registry();

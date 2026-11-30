@@ -16,7 +16,7 @@ std::string trust_prompt_marker_file(const std::string& folder, const std::strin
                             fs::path_from_utf8(sha256_hex(projectKey).substr(0, 32) + ".json"));
 }
 
-bool trust_prompt_dismissed(const std::string& folder, const std::string& projectKey) {
+bool trust_prompt_dismissed(const std::string& folder, const std::string& projectKey, const std::string& projectId) {
     const std::string file = trust_prompt_marker_file(folder, projectKey);
     if (file.empty()) return false;
     std::error_code ec;
@@ -24,22 +24,36 @@ bool trust_prompt_dismissed(const std::string& folder, const std::string& projec
     auto j = load_json_file(file);
     if (!j || !j->is_object()) return false;
     auto it = j->find("project");
-    return it != j->end() && it->is_string() && it->get<std::string>() == projectKey;  // a hash clash answers no
+    if (it == j->end() || !it->is_string() || it->get<std::string>() != projectKey)
+        return false;  // a hash clash answers no
+    // Another project downloaded later to the same folder does not inherit the answer: its id is another one. A marker with no
+    // id (written before there was one, or for a project without) answers for a project without an id only.
+    auto id = j->find("id");
+    const std::string kept = id != j->end() && id->is_string() ? id->get<std::string>() : std::string();
+    return kept == projectId;
 }
 
-Result<void> trust_prompt_set_dismissed(const std::string& folder, const std::string& projectKey, bool dismissed) {
+Result<void> trust_prompt_set_dismissed(const std::string& folder, const std::string& projectKey,
+                                        const std::string& projectId, bool dismissed) {
     const std::string file = trust_prompt_marker_file(folder, projectKey);
-    if (file.empty()) return Error{"The editor has no folder of its own to remember this answer in."};
+    if (file.empty())
+        return Error{"The editor has no folder of its own to remember this answer in.",
+                     "Check that the user settings folder can be found (HOME, or APPDATA on Windows) and "
+                     "that FACTORIA_AI_CONFIG, when set, names a file in a folder you can write to."};
     const stdfs::path path = fs::path_from_utf8(file);
     std::error_code ec;
     if (!dismissed) {
         stdfs::remove(path, ec);
-        if (ec) return Error{"Could not remove " + file + ": " + ec.message()};
+        if (ec)
+            return Error{"Could not remove " + file + ": " + ec.message(),
+                         "Check the permissions of that file and its folder, and that no other program has it open."};
         return {};
     }
     stdfs::create_directories(path.parent_path(), ec);
-    if (ec) return Error{"Could not create " + fs::path_to_utf8(path.parent_path()) + ": " + ec.message()};
-    return save_json_file(file, Json::object({{"project", projectKey}, {"answer", "not now"}}));
+    if (ec)
+        return Error{"Could not create " + fs::path_to_utf8(path.parent_path()) + ": " + ec.message(),
+                     "Check that the folder's parent exists and that you may write there (its permissions, the path)."};
+    return save_json_file(file, Json::object({{"project", projectKey}, {"id", projectId}, {"answer", "not now"}}));
 }
 
 }  // namespace fa::editor
