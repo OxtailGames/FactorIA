@@ -117,7 +117,7 @@ TEST_CASE("ci pins: the Windows ccache and Inno Setup downloads list their hash 
             std::smatch m;
             if (std::regex_match(line, m, sha)) hashes[m[1]] = m[2];
         }
-        CHECK_MESSAGE(hashes.count("CCACHE_WINDOWS") == 1, name << ": no top-level CCACHE_WINDOWS_SHA256");
+        CHECK_MESSAGE(hashes.count("WIN_CCACHE") == 1, name << ": no top-level WIN_CCACHE_SHA256");
         if (std::string(name) == "release.yml")
             CHECK_MESSAGE(hashes.count("INNOSETUP") == 1, name << ": no INNOSETUP_SHA256");
     }

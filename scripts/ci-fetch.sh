@@ -5,7 +5,7 @@
 #
 # The file is written as <output file>.part and renamed only once its hash matched, so a wrong or half-written
 # download is never left under the real name. A mismatch deletes it and stops the job with one line that names the
-# file, the expected and the actual hash (docs/design/BUILDING_CI.md, "Downloads in the workflows"). The hash tool is
+# file, the expected and the actual hash (docs/design/BUILDING_CI.md, "Pinned actions and downloads"). The hash tool is
 # whichever the runner has: sha256sum (Linux, Git Bash on Windows), `shasum -a 256` (macOS) or PowerShell's Get-FileHash.
 # Used by .github/workflows/ci.yml and release.yml (ccache and Inno Setup on Windows); each workflow lists its pinned
 # URL, version and SHA-256 in one `env:` block at its top.

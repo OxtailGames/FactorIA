@@ -278,7 +278,7 @@ What a workflow runs is named by its content, never by a name someone can move.
   gives the object; when its `type` is `tag` (an annotated tag) run `gh api repos/<owner>/<repo>/git/tags/<sha>` and take
   its `object.sha`, the commit; `gh api repos/<owner>/<repo>/commits/<sha>` confirms it exists.
 - **Downloads.** A file a job downloads and then runs or unpacks is listed once, at the top of its workflow (`env:` of
-  `ci.yml` and `release.yml`: `CCACHE_VERSION`, `CCACHE_WINDOWS_URL`, `CCACHE_WINDOWS_SHA256`, and in `release.yml` the
+  `ci.yml` and `release.yml`: `WIN_CCACHE_VERSION`, `WIN_CCACHE_URL`, `WIN_CCACHE_SHA256`, and in `release.yml` the
   `INNOSETUP_*` ones) and fetched with `bash scripts/ci-fetch.sh <url> <sha256> <file>`. The script writes
   `<file>.part`, checks the SHA-256 (`sha256sum`, `shasum -a 256` or `Get-FileHash`, whichever the runner has) and renames
   it only when it matches; otherwise it deletes it and stops the job with `::error::` naming the file, the expected and

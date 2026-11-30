@@ -39,13 +39,13 @@ permissions:
   contents: read
 
 # Every file a job downloads and runs is pinned here by version and SHA-256, and scripts/ci-fetch.sh stops the job when
-# the file does not match, before it is unpacked or run (docs/design/BUILDING_CI.md, "Downloads in the workflows").
+# the file does not match, before it is unpacked or run (docs/design/BUILDING_CI.md, "Pinned actions and downloads").
 # To move a pin: change the version and the hash together; the hash is the one the project publishes (the ccache
 # release lists a SHA-256 for each asset: `gh api repos/ccache/ccache/releases/tags/v<version>`).
 env:
-  CCACHE_VERSION: '4.14.1'
-  CCACHE_WINDOWS_URL: https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
-  CCACHE_WINDOWS_SHA256: 6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4
+  WIN_CCACHE_VERSION: '4.14.1'
+  WIN_CCACHE_URL: https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip
+  WIN_CCACHE_SHA256: 6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4
 
 jobs:
   # What this change needs: `code` (anything but docs) for the desktop jobs, `mobile` for the iOS and Android ones, `web` for the web export.
@@ -578,10 +578,10 @@ jobs:
       - name: Install ccache
         shell: bash
         run: |
-          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
+          bash scripts/ci-fetch.sh "$WIN_CCACHE_URL" "$WIN_CCACHE_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache
@@ -594,7 +594,7 @@ jobs:
 
       - name: Reset the ccache statistics
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --zero-stats'
+        run: '"$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" --zero-stats'
 
       # M79 (docs/design/ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md, "What CI runs"): the ctest render_d3d12_raytracing runs on
       # the D3D12 Agility SDK runtime, not on the in-box one of Windows Server 2022 (10.0.20348): the NuGet WARP below is built
@@ -640,13 +640,13 @@ jobs:
       - name: ccache statistics
         if: ${{ !cancelled() }}
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --show-stats --verbose'
+        run: '"$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" --show-stats --verbose'
 
       # Trim, save and prune: see the linux job. The shards build the same objects, so only shard 1 does it.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && matrix.shard == 1 && steps.build.outcome == 'success' }}
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" --evict-older-than 7200s'
+        run: '"$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" --evict-older-than 7200s'
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -1136,10 +1136,10 @@ jobs:
         if: matrix.os == 'windows'
         shell: bash
         run: |
-          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
+          bash scripts/ci-fetch.sh "$WIN_CCACHE_URL" "$WIN_CCACHE_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
@@ -1221,10 +1221,10 @@ jobs:
         if: matrix.os == 'windows'
         shell: bash
         run: |
-          bash scripts/ci-fetch.sh "$CCACHE_WINDOWS_URL" "$CCACHE_WINDOWS_SHA256" "$RUNNER_TEMP/ccache.zip"
+          bash scripts/ci-fetch.sh "$WIN_CCACHE_URL" "$WIN_CCACHE_SHA256" "$RUNNER_TEMP/ccache.zip"
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
-          cp "$RUNNER_TEMP/ccache-$CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
+          cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
           { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
