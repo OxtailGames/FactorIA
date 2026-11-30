@@ -1235,8 +1235,14 @@ public:
     // on disk and reload() forgets it). Null for an empty path; never null otherwise (check `ok`). No GPU object: the renderer uploads it.
     const ProbeBakeAsset* probe_bake(const std::string& manifestPath);
     // The project's importLimits: every picture and model this loads is refused over them (set by the renderer from the
-    // project, before any scene loads).
-    void set_import_limits(const ImportLimits& limits) { importLimits_ = limits; }
+    // project, before any scene loads). When they change, a texture or model that was refused by a limit (it shows the
+    // checker) is read again the next time something asks for it, on the thread that draws: raising a limit brings it back
+    // without a restart. One that already loaded stays loaded until its file is reloaded.
+    void set_import_limits(const ImportLimits& limits) {
+        if (limits == importLimits_) return;
+        importLimits_ = limits;
+        ++limitsGen_;
+    }
     const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
     // M74 (Sprite.normalFrom): the normal map made from the picture of `path` (`fromHeight` false: its silhouette and brightness, see
@@ -1396,7 +1402,11 @@ private:
     friend class MeshLoader;
     struct Failure {
         std::string kind, path, message, hint;
+        std::uint64_t limitsGen = 0;  // limitsGen_ when it was noted
     };
+    // True (and the record of the failure is dropped, so a new refusal is logged once) when `path` failed as `kind` because it was over
+    // an import limit, under limits that are not the current ones: the caller loads it again.
+    bool retry_limit_refusal(const char* kind, const std::string& path);
     TextureAsset* load_texture(const std::string& path);
     void destroy_texture(TextureAsset& t);
     void upload_texture(TextureAsset& t, const Image& img, bool mips);
@@ -1440,6 +1450,7 @@ private:
 
     Gpu& gpu_;
     ImportLimits importLimits_;
+    std::uint64_t limitsGen_ = 0;  // counts the changes of importLimits_
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> textures_;
     std::unordered_map<std::string, std::unique_ptr<LutAsset>> luts_;
     void destroy_lut(LutAsset& l);

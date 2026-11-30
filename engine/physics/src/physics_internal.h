@@ -786,6 +786,7 @@ private:
 
     // ---- shapes of meshes, shared by every collider of the same mesh
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
+    std::uint64_t shapesLimitsGen_ = 0;  // World::import_limits_generation() the shapes of glTF files were read under
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, std::string& problem);
     void prune_procedural_shapes(
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated

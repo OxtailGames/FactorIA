@@ -107,9 +107,9 @@ struct SkeletonAsset {
     int find_node(std::string_view name) const;
 };
 
-// Reads the skeleton data of a .gltf/.glb (project-relative path). The result is cached per path, file size and modification
-// time, so every animator on the same model shares it (so a file read once under a limit stays read when the project's limits are
-// lowered later in the same run); a file written again within the clock step of its last write (and
+// Reads the skeleton data of a .gltf/.glb (project-relative path). The result is cached per path, file size, modification
+// time and `limits`, so every animator on the same model shares it; under other limits (the project's were raised or lowered) the
+// file is read again, and refused when it is over them. A file written again within the clock step of its last write (and
 // cached in the two seconds after it) is told apart by its content hash.
 Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path, const ImportLimits& limits = {});
 // Same, from bytes already in memory (tests, generated data). The file may reference only embedded buffers. Both refuse a

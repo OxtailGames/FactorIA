@@ -210,15 +210,26 @@ Result<std::vector<std::string>> gltf_material_names(const std::string& path, co
 }
 
 Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh, const ImportLimits& limits) {
-    static std::map<std::string, std::shared_ptr<const MeshGeometry>> cache;
+    // The limits a model was read under are kept with it: under other limits the entry is not served (the model is read again, and is refused
+    // when it is over the new ones). A primitive does not depend on them.
+    struct Entry {
+        std::shared_ptr<const MeshGeometry> geometry;
+        ImportLimits limits;
+        bool primitive = false;
+    };
+    static std::map<std::string, Entry> cache;
     if (mesh.empty())
         return make_error("a convex or mesh collider has no `mesh`",
                           std::string("Set Collider3D.mesh to a primitive name (") + kPrimitiveHint +
                               ") or a .gltf/.glb path, usually the same value as the entity's MeshRenderer.mesh.");
     const std::string key = mesh_key(mesh);
-    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    if (auto it = cache.find(key); it != cache.end()) {
+        if (it->second.primitive || it->second.limits == limits) return it->second.geometry;
+        cache.erase(it);  // read under other limits: never served, also when the new read fails
+    }
     Result<std::shared_ptr<const MeshGeometry>> out = std::shared_ptr<const MeshGeometry>();
-    if (is_primitive_mesh(mesh)) {
+    const bool primitive = is_primitive_mesh(mesh);
+    if (primitive) {
         auto g = std::make_shared<MeshGeometry>();
         build_primitive_geometry(key, *g);
         finish_bounds(*g);
@@ -235,7 +246,7 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
         }
         out = load_gltf_geometry(mesh, limits);
     }
-    if (out) cache[key] = out.value();
+    if (out) cache[key] = Entry{out.value(), limits, primitive};
     return out;
 }
 

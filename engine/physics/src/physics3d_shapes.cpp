@@ -343,6 +343,12 @@ bool Physics3D::ray_body(const Body& b, Vec3 origin, Vec3 dir, float maxT, float
 // the bodies using the mesh pick it up; prune_procedural_shapes() drops the ones nobody can ask for any more.
 std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh,
                                                        std::string& problem) {
+    if (shapesLimitsGen_ != world.import_limits_generation()) {
+        // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
+        // on them), so they are made again, and a model over the new limits is refused.
+        std::erase_if(shapes_, [](const auto& kv) { return kv.first.find('@') == std::string::npos; });
+        shapesLimitsGen_ = world.import_limits_generation();
+    }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
     std::shared_ptr<const MeshGeometry> geometry;
     if (MeshStore::is_id(mesh)) {

@@ -666,8 +666,8 @@ Result<std::string> zlib_decompress(std::string_view stream, std::size_t expecte
                                  file.empty() ? std::string("the compressed data") : std::string(file), cap),
                      "Close other programs, or lower \"importLimits.maxDecompressedBytes\" in factoria.json so a file "
                      "this large is refused before it uses that much memory."};
-    } catch (
-        const std::length_error&) {  // the string cannot hold what the limit allows (a 32-bit size_t, the web build)
+    } catch (const std::length_error&) {
+        // The string cannot hold what the limit allows (a 32-bit size_t, the web build).
         return Error{
             std::format("{}: this compressed data unpacks to more bytes than one buffer of this build can hold",
                         file.empty() ? std::string("the compressed data") : std::string(file)),

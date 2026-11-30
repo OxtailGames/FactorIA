@@ -308,14 +308,18 @@ bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullpt
         return false;
     };
     if (path.empty()) return fail("no model: add a MeshRenderer whose `mesh` is a .gltf/.glb file, or set `model`");
-    if (path == a.rt.skeletonPath && a.rt.skeleton) {
+    const bool sameLimits =
+        a.rt.skeletonLimitsGen == w.import_limits_generation();  // the project's importLimits did not change since
+    if (path == a.rt.skeletonPath && a.rt.skeleton && sameLimits) {
         sync_extra_clips(w, e, a);
         return true;
     }
-    if (path == a.rt.skeletonPath && !a.rt.skeleton) return fail("the model '" + path + "' could not be loaded");
+    if (path == a.rt.skeletonPath && !a.rt.skeleton && sameLimits)
+        return fail("the model '" + path + "' could not be loaded");
     if (!ends_with(path, ".gltf") && !ends_with(path, ".glb"))
         return fail("'" + path + "' is not a .gltf/.glb file (a built-in shape has no skeleton)");
     a.rt.skeletonPath = path;
+    a.rt.skeletonLimitsGen = w.import_limits_generation();
     a.rt.skeleton = nullptr;
     a.rt.extraClips.clear();
     a.rt.extraClipsBuilt = false;

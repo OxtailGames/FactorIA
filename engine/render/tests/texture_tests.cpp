@@ -725,3 +725,50 @@ TEST_CASE(
     const std::vector<std::uint8_t> etc1s = read_fixture("etc1s_16x16.ktx2");
     CHECK(decode_ktx2(etc1s.data(), etc1s.size()).ok());
 }
+
+TEST_CASE(
+    "textures: a picture refused by an import limit loads once the limit is raised, and one that loaded stays loaded") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    put_png("assets/il_late.png", pattern(48, 48, 1));
+    put_png("assets/il_early.png", pattern(48, 48, 2));
+    ImportLimits tiny;
+    tiny.maxImageSide = 32;
+    g.renderer.set_import_limits(tiny);
+    World w;
+    single_sprite(w, "assets/il_late.png");
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/il_late.png"));  // refused: the checker is drawn
+    CHECK_FALSE(texture_entry(g, "assets/il_late.png").is_object());
+
+    // Raised: the next frame that asks for it reads it again, without a reload of the file and without a restart.
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/il_late.png"));
+    const Json entry = texture_entry(g, "assets/il_late.png");
+    REQUIRE(entry.is_object());
+    CHECK(entry["width"] == 48);
+
+    // Lowered again: what loaded stays loaded (a GPU image is not taken back); a picture asked for now is refused.
+    g.renderer.set_import_limits(tiny);
+    g.render(w);
+    CHECK(texture_entry(g, "assets/il_late.png").is_object());
+    World w2;
+    single_sprite(w2, "assets/il_early.png");
+    for (int i = 0; i < 2; ++i) g.render(w2);
+    CHECK(has_failure(g, "assets/il_early.png"));
+
+    // A refusal that is not about limits (a missing file) is not tried again when the limits change.
+    World w3;
+    single_sprite(w3, "assets/il_missing.png");
+    g.render(w3);
+    CHECK(has_failure(g, "assets/il_missing.png"));
+    put_png("assets/il_missing.png", pattern(8, 8, 3));
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w3);
+    CHECK(has_failure(g, "assets/il_missing.png"));  // only a reload of the file brings it back
+}

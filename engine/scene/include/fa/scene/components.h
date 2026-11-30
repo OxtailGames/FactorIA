@@ -1315,9 +1315,11 @@ private:
 struct AnimatorRuntime {
     std::shared_ptr<const SkeletonAsset> skeleton;
     std::string skeletonPath;  // the model `skeleton` was loaded from
-    bool started = false;      // the first update ran (initial clip / state entered)
-    bool warned = false;       // a problem was already logged (once per animator)
-    std::string activeClip;    // clip the animator is playing (its `clip` field differing means a script changed it)
+    std::uint64_t skeletonLimitsGen =
+        0;                   // World::import_limits_generation() it was loaded under: read again when it differs
+    bool started = false;    // the first update ran (initial clip / state entered)
+    bool warned = false;     // a problem was already logged (once per animator)
+    std::string activeClip;  // clip the animator is playing (its `clip` field differing means a script changed it)
     int clipIndex = -1;
     float prevTime =
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)

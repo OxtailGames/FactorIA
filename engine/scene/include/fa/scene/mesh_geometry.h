@@ -25,7 +25,8 @@ struct MeshGeometry {
 // Anything else is a project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives
 // only), read through fa::fs. Results are cached by name. Errors name the mesh, list the primitives and suggest a
 // close one. A model over `limits` (the project's importLimits, fa/core/import_limits.h) is refused with the teaching message of
-// check_import_limit; a model cached under earlier limits stays cached.
+// check_import_limit. A model is cached with the limits it was read under: asked again under other limits (the project's were
+// raised or lowered) it is read again, so one that was refused loads once they are raised and one over the lowered ones is refused.
 Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh,
                                                                const ImportLimits& limits = {});
 

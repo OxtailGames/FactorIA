@@ -520,6 +520,27 @@ TEST_CASE("3d shapes: a glTF mesh collider loads, raycasts and reports its trian
     CHECK(s.physics.problems3d().empty());
 }
 
+TEST_CASE("3d shapes: a glTF collider follows the project's import limits when they are lowered and raised") {
+    RampProject project(2, 2, 4.0f, 4.0f, 10.0f);  // 9 vertices
+    Sim s;
+    add_gltf_ramp(s.world);
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());  // read under the defaults
+
+    ImportLimits lowered;
+    lowered.maxVertices = 4;
+    s.world.set_import_limits(lowered);
+    s.physics.sync(s.world);
+    auto problems = s.physics.problems3d();
+    REQUIRE(problems.size() == 1);  // the cached shape is not served: the model is refused
+    CHECK(problems[0].find("maxVertices") != std::string::npos);
+
+    s.world.set_import_limits(ImportLimits{});
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());  // raised: it loads, in the same run
+    CHECK(s.physics.debug_state(s.world)[0]["shapes"][0]["triangles"].get<int>() == 8);
+}
+
 // ------------------------------------------------- character controller ----
 
 namespace {

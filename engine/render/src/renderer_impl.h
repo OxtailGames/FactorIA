@@ -600,6 +600,7 @@ struct Renderer::Impl {
     };
     static constexpr std::uint64_t kOccluderRetryFrames = 600;
     std::map<std::string, OccluderMeshFailure> occluderMeshErrors;
+    std::uint64_t occluderLimitsGen = 0;  // World::import_limits_generation() the failures above were made under
     struct OcclusionShown {
         struct Box {
             std::array<Vec3, 8> corners;  // world space; bit 0 = x, 1 = y, 2 = z of the corner
