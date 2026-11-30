@@ -219,5 +219,20 @@ function(fa_allow_duplicate_libraries target)
     endif()
 endfunction()
 
+# Windows (MSVC and clang-cl): the libraries in an executable's import table are found by the Windows loader before main()
+# runs, so fa::restrict_dll_search (fa/core/dll_search.h) comes too late for them, and those not on the system's KnownDLLs
+# list (d3d11, dxgi, d3d12, dbghelp, winhttp, bcrypt, iphlpapi) would be looked for in the executable's folder first.
+# /DEPENDENTLOADFLAG:0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32) makes the loader take every import of the executable, and its plain
+# LoadLibrary calls, from System32 only. Only for an executable that imports nothing but libraries of Windows: what a program
+# ships next to itself (plugins, vendor SDKs, WARP, the Agility SDK) is loaded at run time by its full path, never imported.
+# MinGW's GNU ld has no equivalent (the switch is MSVC link.exe's and lld-link's), so a MinGW build keeps the
+# executable's-folder-first lookup of those imports; restrict_dll_search still covers everything loaded after main().
+# docs/design/ARCHITECTURE_FILES.md, "Libraries on Windows".
+function(fa_system32_only_imports target)
+    if(MSVC)
+        target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+    endif()
+endfunction()
+
 # fa_check_not_linked() lives in FactoriaChecks.cmake (it needs no compiler, so a test can configure with it alone).
 include("${CMAKE_CURRENT_LIST_DIR}/FactoriaChecks.cmake")

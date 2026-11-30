@@ -13,6 +13,7 @@ endif()
 
 add_executable(factoria ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 target_link_libraries(factoria PRIVATE fa_cli fa_warnings)
+fa_system32_only_imports(factoria)  # Windows MSVC: the import table comes from System32 only (cmake/FactoriaHelpers.cmake)
 
 # Windows: the FactorIA icon and name (version resource) in factoria.exe and FactorIA-Editor.exe (windows/factoria.rc).
 # CMake compiles .rc files with rc.exe (MSVC) or windres (MinGW); the include directories are where both look for the
@@ -35,6 +36,7 @@ if(WIN32 AND TARGET fa_editor)
     target_include_directories(factoria_editor_launcher PRIVATE ${fa_cli_rc_includes})
     set_target_properties(factoria_editor_launcher PROPERTIES OUTPUT_NAME FactorIA-Editor)
     target_link_libraries(factoria_editor_launcher PRIVATE fa_warnings)
+    fa_system32_only_imports(factoria_editor_launcher)
     if(MINGW)
         target_link_options(factoria_editor_launcher PRIVATE -municode)
     endif()

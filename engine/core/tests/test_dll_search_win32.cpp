@@ -86,7 +86,8 @@ TEST_CASE("a DLL in the current folder is not loaded by its bare name once the s
         full.make_preferred();
         HMODULE byPath =
             LoadLibraryExW(full.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        CHECK_MESSAGE(byPath != nullptr, "Windows error " << GetLastError());
+        const DWORD byPathError = GetLastError();  // before anything else can change it
+        CHECK_MESSAGE(byPath != nullptr, "Windows error " << byPathError);
         if (byPath) FreeLibrary(byPath);
     }
 

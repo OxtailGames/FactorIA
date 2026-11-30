@@ -128,6 +128,7 @@ else()
         # starts it, and every run writes log.txt). main() stays the entry point: MSVC has to be told, MinGW's startup
         # code calls main() by itself.
         set_target_properties(factoria_player PROPERTIES WIN32_EXECUTABLE ON)
+        fa_system32_only_imports(factoria_player)  # MSVC: the import table comes from System32 only (cmake/FactoriaHelpers.cmake)
         if(MSVC)
             target_link_options(factoria_player PRIVATE /ENTRY:mainCRTStartup)
         endif()

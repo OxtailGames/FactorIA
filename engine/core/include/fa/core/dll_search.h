@@ -16,6 +16,7 @@ namespace fa {
 // itself). The libraries in the executable's import table were found before main ran (see the doc section above).
 // Returns false and says which call Windows refused, with its error number: when the first one is refused the search stays
 // the classic one; when only the second is, the classic order of LOAD_WITH_ALTERED_SEARCH_PATH keeps the current folder.
+// (Windows 10 and later, the only systems the engine starts on, do not refuse them; the warning is for an odd system.)
 // Elsewhere: returns true and does nothing.
 bool restrict_dll_search(std::string* why = nullptr);
 

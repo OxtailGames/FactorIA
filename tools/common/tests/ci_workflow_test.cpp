@@ -58,6 +58,23 @@ std::string job_of(const std::string& yaml, const std::string& name) {
     return yaml.substr(at, end - at);
 }
 
+// The names of the jobs under `jobs:` (the keys indented by exactly two spaces), in file order.
+std::vector<std::string> job_names(const std::string& yaml) {
+    std::vector<std::string> names;
+    const std::size_t at = yaml.find("\njobs:\n");
+    if (at == std::string::npos) return names;
+    std::size_t i = at + 7;
+    while (i < yaml.size()) {
+        std::size_t nl = yaml.find('\n', i);
+        if (nl == std::string::npos) nl = yaml.size();
+        if (nl > i + 3 && yaml[i] == ' ' && yaml[i + 1] == ' ' && yaml[i + 2] != ' ' && yaml[i + 2] != '#' &&
+            yaml[nl - 1] == ':')
+            names.push_back(yaml.substr(i + 2, nl - 1 - (i + 2)));
+        i = nl + 1;
+    }
+    return names;
+}
+
 // A game folder (only factoria.json matters here) and the options to write its workflow as the release build 0.1.6 would.
 struct Game {
     testing::TempDir tmp;
@@ -601,8 +618,20 @@ TEST_CASE("release workflow: every job that reads a secret names the environment
     CHECK(has_text(publish, "\n    if: startsWith(github.ref, 'refs/tags/v')\n"));
     CHECK(has_text(package, "\n    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}\n"));
 
-    // No other job reads a secret: a new one that does must name the environment too, and be added here.
-    const std::size_t inJobs = count_of(package, "secrets.") + count_of(publish, "secrets.");
+    // No other job reads a secret: a new one that does must name the environment too, and be added here. Only the
+    // expressions `${{ secrets.NAME }}` count (not the comments that say "secrets."), and the token GitHub gives every run
+    // (`secrets.GITHUB_TOKEN`) is no secret of the environment.
+    std::size_t inJobs = 0;
+    for (const std::string& name : job_names(release)) {
+        const std::string job = job_of(release, name);
+        const std::size_t reads = count_of(job, "${{ secrets.") - count_of(job, "${{ secrets.GITHUB_TOKEN");
+        if (reads == 0) continue;
+        INFO("job `"
+             << name << "` reads " << reads
+             << " secret(s) but is not `package` or `publish`: it must name `environment: release` (a `v*` tag only), "
+                "and be added to this test");
+        CHECK((name == "package" || name == "publish"));
+        inJobs += reads;
+    }
     CHECK(inJobs > 0);
-    CHECK(count_of(release, "secrets.") == inJobs);
 }
