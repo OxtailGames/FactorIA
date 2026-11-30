@@ -11,9 +11,9 @@ Offline, no dependency but Python 3 (it runs in the `lint` job before anything i
   2. The Android export's Gradle (platforms/android/gradle/wrapper): `distributionSha256Sum` of the wrapper properties and
      the SHA-256 of gradle-wrapper.jar are the ones tools/ci/gradle-wrapper-pins.txt lists for the version and
      type (`-bin` or `-all`) of `distributionUrl` (the hashes Gradle publishes).
-  3. A workflow that clones emsdk (the Emscripten SDK installer) checks out `EMSDK_COMMIT`, a full 40-hex commit named in
-     its `env:` with the emsdk tag in a comment: a clone alone gives the tip of the repository, which anyone with push
-     access to it can move.
+  3. A workflow that gets emsdk (the Emscripten SDK installer; any `git clone`, `fetch` or `pull` of it) fetches or
+     checks out `EMSDK_COMMIT`, a full 40-hex commit named in its `env:` with the emsdk tag in a comment: a plain clone
+     gives the tip of the repository, which anyone with push access to it can move.
 
 The same rules are tested by tools/common/tests/ci_pins_test.cpp. docs/design/BUILDING_CI.md, "Pinned actions and downloads".
 """
@@ -92,7 +92,10 @@ def check_gradle(root):
             props[key.strip()] = value.strip().replace("\\:", ":")
     m = re.search(r"gradle-([0-9][0-9.]*)-(bin|all)\.zip$", props.get("distributionUrl", ""))
     if not m:
-        return problems + [f"{props_file.relative_to(root).as_posix()}: distributionUrl names no gradle-<version>-bin.zip or gradle-<version>-all.zip"]
+        return problems + [
+            f"{props_file.relative_to(root).as_posix()}: distributionUrl names no gradle-<version>-bin.zip "
+            "or gradle-<version>-all.zip"
+        ]
     version, kind = m.group(1), m.group(2)
     if (version, kind) not in pins:
         return problems + [
@@ -117,17 +120,23 @@ def check_emsdk(root):
     problems = []
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         lines = [line for line in read_lines(path) if not line.lstrip().startswith("#")]
-        cloned = [n for n, line in enumerate(lines, 1) if "git clone" in line and "emscripten-core/emsdk" in line]
-        if not cloned:
+        # Any way to get emsdk: a clone or a fetch of emscripten-core/emsdk (the SDK installer is a git repository).
+        gets = [n for n, line in enumerate(lines, 1)
+                if re.search(r"\bgit\b.*\b(clone|fetch|pull)\b", line) and "emscripten-core/emsdk" in line]
+        if not gets:
             continue
         where = path.relative_to(root).as_posix()
         if not any(re.match(r"^\s+EMSDK_COMMIT:\s*[0-9a-f]{40}\s*(#.*)?$", line) for line in lines):
             problems.append(
-                f"{where}: it clones emsdk but has no `EMSDK_COMMIT: <40-hex commit>  # tag <version>` in an `env:`: "
+                f"{where}: it gets emsdk but has no `EMSDK_COMMIT: <40-hex commit>  # tag <version>` in an `env:`: "
                 "`gh api repos/emscripten-core/emsdk/git/ref/tags/<EMSDK_VERSION>` gives the commit"
             )
-        if not any(re.search(r"\bcheckout\b.*\$\{?EMSDK_COMMIT\b", line) for line in lines):
-            problems.append(f'{where}: it clones emsdk but never runs `git -C ~/emsdk checkout --detach "$EMSDK_COMMIT"`')
+        # The pinned commit is what is fetched (`fetch --depth 1 <url> "$EMSDK_COMMIT"`) or what is checked out.
+        if not any(re.search(r"\b(fetch|checkout)\b.*\$\{?EMSDK_COMMIT\b", line) for line in lines):
+            problems.append(
+                f"{where}: it gets emsdk but never fetches or checks out the commit: "
+                '`git -C ~/emsdk fetch --depth 1 https://github.com/emscripten-core/emsdk "$EMSDK_COMMIT"`'
+            )
     return problems
 
 
@@ -141,7 +150,10 @@ def main():
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"ok: {count} `uses:` pinned by commit with a version comment; the Gradle wrapper matches its published hashes; emsdk is checked out at its commit")
+    print(
+        f"ok: {count} `uses:` pinned by commit with a version comment; "
+        "the Gradle wrapper matches its published hashes; emsdk is fetched at its commit"
+    )
     return 0
 
 

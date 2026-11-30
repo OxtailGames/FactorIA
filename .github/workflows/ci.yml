@@ -1466,8 +1466,9 @@ jobs:
       - name: Install the Emscripten SDK
         if: steps.emsdk-cache.outputs.cache-hit != 'true'
         run: |
-          git clone https://github.com/emscripten-core/emsdk ~/emsdk
-          git -C ~/emsdk checkout --detach "$EMSDK_COMMIT"
+          git init ~/emsdk
+          git -C ~/emsdk fetch --depth 1 https://github.com/emscripten-core/emsdk "$EMSDK_COMMIT"
+          git -C ~/emsdk checkout --detach FETCH_HEAD
           ~/emsdk/emsdk install "$EMSDK_VERSION"
           ~/emsdk/emsdk activate "$EMSDK_VERSION"
 
