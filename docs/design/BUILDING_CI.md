@@ -295,9 +295,9 @@ What a workflow runs is named by its content, never by a name someone can move.
   downloads are checked against the table of `fa/tooling/setup.h`. The test refuses a `curl`, `wget`,
   `Invoke-WebRequest` or `choco install` in a workflow (the WARP download is the one named exception), and it runs
   `ci-fetch.sh` on a `file://` URL: right hash keeps the file, wrong hash leaves neither the file nor its `.part`. The
-  Emscripten SDK is pinned by commit, not by hash: the workflows clone emsdk and check out `EMSDK_COMMIT` (the commit of
+  Emscripten SDK is pinned by commit, not by hash: the workflows `git init` it and fetch only `EMSDK_COMMIT` (`fetch --depth 1`, then check out `FETCH_HEAD`; the commit of
   the emsdk tag named like `EMSDK_VERSION`, the same one `factoria setup webplayer` downloads; `check-ci-pins.py` and
-  the test fail on an emsdk clone without that checkout), then `emsdk install` the version of `EMSDK_VERSION`, and the
+  the test fail on any clone or fetch of emsdk that names no such commit), then `emsdk install` the version of `EMSDK_VERSION`, and the
   cache key holds both. Not hashed: what `emsdk install` itself downloads (the toolchain, with emsdk's own checks), the
   `apt-get` and `brew` packages of the runner images, the Android SDK packages that `sdkmanager` installs
   (`ndk;27.2.12479018`, `cmake;3.31.6`, `build-tools;35.0.0`, `platforms;android-36` in `ci.yml` and `release.yml`:

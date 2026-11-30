@@ -227,24 +227,26 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
                                                    << gradle << " publishes (" << pins[gradle].second << ")");
 }
 
-// The Emscripten SDK installer is a git clone: without a checkout it is whatever the tip of emsdk is that day. A workflow
-// that clones it names the commit of the emsdk tag in `EMSDK_COMMIT` and checks it out, and that commit is the one
+// The Emscripten SDK installer is a git repository: a plain clone is whatever the tip of emsdk is that day. A workflow
+// that gets it (clone or fetch) names the commit of the emsdk tag in `EMSDK_COMMIT` and fetches or checks out only that, and that commit is the one
 // `factoria setup webplayer` downloads (tools/common/src/setup_pins.cpp).
-TEST_CASE("ci pins: a workflow that clones emsdk checks out the pinned commit of its tag") {
+TEST_CASE("ci pins: a workflow that gets emsdk fetches the pinned commit of its tag") {
     const SetupPin* pin = find_setup_pin("emsdk");
+    INFO("the emsdk pin of tools/common/src/setup_pins.cpp was not found for any host/arch");
     REQUIRE(pin != nullptr);
     const std::string prefix = "https://github.com/emscripten-core/emsdk/archive/";
     REQUIRE(pin->url.rfind(prefix, 0) == 0);
     const std::string expected = pin->url.substr(prefix.size(), 40);
     const std::regex commitLine(R"(^\s+EMSDK_COMMIT:\s*([0-9a-f]{40})\s*(#.*)?$)");
-    const std::regex checkout(R"(\bcheckout\b.*\$\{?EMSDK_COMMIT\b)");
+    const std::regex checkout(R"(\b(fetch|checkout)\b.*\$\{?EMSDK_COMMIT\b)");
+    const std::regex getsEmsdk(R"(\bgit\b.*\b(clone|fetch|pull)\b)");
     int clones = 0;
     for (const stdfs::path& file : workflows()) {
         bool clone = false, hasCommit = false, hasCheckout = false;
         for (const std::string& line : lines_of(file)) {
             if (is_comment(line)) continue;
             std::smatch m;
-            if (line.find("git clone") != std::string::npos && line.find("emscripten-core/emsdk") != std::string::npos)
+            if (std::regex_search(line, getsEmsdk) && line.find("emscripten-core/emsdk") != std::string::npos)
                 clone = true;
             if (std::regex_match(line, m, commitLine)) {
                 hasCommit = true;
@@ -258,8 +260,9 @@ TEST_CASE("ci pins: a workflow that clones emsdk checks out the pinned commit of
         if (!clone) continue;
         ++clones;
         CHECK_MESSAGE(hasCommit, file.filename().string()
-                                     << ": it clones emsdk but names no `EMSDK_COMMIT: <40-hex commit>`");
-        CHECK_MESSAGE(hasCheckout, file.filename().string() << ": it clones emsdk but never checks out $EMSDK_COMMIT");
+                                     << ": it gets emsdk but names no `EMSDK_COMMIT: <40-hex commit>`");
+        CHECK_MESSAGE(hasCheckout, file.filename().string()
+                                       << ": it gets emsdk but never fetches or checks out $EMSDK_COMMIT");
     }
     CHECK(clones == 2);  // ci.yml (web) and release.yml (web player)
 }

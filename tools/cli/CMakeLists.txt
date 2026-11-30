@@ -133,6 +133,13 @@ if(FA_BUILD_TESTS)
             COMMAND ${Python3_EXECUTABLE} -I ${FA_ROOT}/scripts/player-size.py self-test
             WORKING_DIRECTORY ${FA_ROOT})
         set_tests_properties(player_size_script PROPERTIES TIMEOUT 120 LABELS "size")
+
+        # scripts/check-vendored.py, OSV paging offline: page 2 fails, page 1's vulnerabilities stay, `incomplete` is in the JSON
+        # and --fail-on-vulns exits 2.
+        add_test(NAME check_vendored_paging
+            COMMAND ${Python3_EXECUTABLE} -I ${FA_ROOT}/tools/common/tests/check_vendored_test.py
+            WORKING_DIRECTORY ${FA_ROOT})
+        set_tests_properties(check_vendored_paging PROPERTIES TIMEOUT 60)
     endif()
 
     # scripts/agent-cost.sh against a fake engine and a fake CLI (no model, no quota): the wall-clock cap and TERM end the

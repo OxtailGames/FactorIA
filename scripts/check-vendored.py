@@ -88,8 +88,9 @@ def osv_query(body, log=None):
     `log`) that the list may be incomplete; a failing first page raises, as the caller reports "no answer"."""
     vulns = []
     for _ in range(MAX_PAGES):
-        req = urllib.request.Request(OSV_URL, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Content-Type": "application/json", "User-Agent": "factoria-check-vendored"})
+        req = urllib.request.Request(
+            OSV_URL, data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": "factoria-check-vendored"})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 answer = json.loads(resp.read().decode())
