@@ -11,7 +11,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 
 - [The world and reflection](ARCHITECTURE_CORE.md): World, entities, components, the hierarchy cache, Reflection.
 - [Commands](ARCHITECTURE_COMMANDS.md): the command (tool) system, capabilities.
-- [Files and block codecs](ARCHITECTURE_FILES.md): `fa::fs`, the file rules, block codecs.
+- [Files and block codecs](ARCHITECTURE_FILES.md): `fa::fs`, the file rules, block codecs, where Windows looks for libraries.
 - [Game loop, jobs and loading](ARCHITECTURE_THREADS.md): the game loop, jobs and threads, systems that run as jobs, background loading.
 - [Rendering](ARCHITECTURE_RENDERING.md): coordinates and units, rendering, start-up order and the shader cache, textures, bounds (the PostProcess stack and the big worlds have their own pages below).
 - [Rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md): the renderer's side of M75: occlusion culling on the CPU and the GPU (depth pyramid), the floating origin, terrain, levels of detail.

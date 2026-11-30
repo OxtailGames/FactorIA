@@ -339,11 +339,21 @@ void* native_handle(const char* name) {
 bool load(Loaded& p, FaPluginInitFn init, std::string& error) {
     if (!init) {
 #if defined(_WIN32)
-        // LOAD_WITH_ALTERED_SEARCH_PATH: the libraries the plugin needs are found next to it (its SDK's DLLs).
-        HMODULE h =
-            LoadLibraryExW(fs::path_from_utf8(p.library).wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        // The libraries the plugin imports are found next to it (its SDK's DLLs), then in the game's folder, the folders
+        // added with AddDllDirectory and System32; never in the current folder or on PATH (fa/core/dll_search.h).
+        // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs a full path with backslashes (a '/' fails with error 87).
+        std::error_code ec;
+        stdfs::path file = fs::path_from_utf8(p.library);
+        if (file.is_relative()) {
+            stdfs::path full = stdfs::absolute(file, ec);
+            if (!ec) file = std::move(full);
+        }
+        file.make_preferred();
+        constexpr DWORD kFlags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+        HMODULE h = LoadLibraryExW(file.c_str(), nullptr, kFlags);
         if (!h) {
-            error = "cannot load " + p.library + ": " + std::system_category().message(int(GetLastError())) +
+            const DWORD code = GetLastError();  // before the message below allocates
+            error = "cannot load " + p.library + ": " + std::system_category().message(int(code)) +
                     ". It must be a 64-bit DLL, and the DLLs it needs must be next to it";
             return false;
         }

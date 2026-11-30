@@ -315,6 +315,11 @@ jobs:
     name: Package (${{ matrix.os }})
     needs: [mobile-android, mobile-ios, web-player]
     runs-on: ${{ matrix.runner }}
+    # The signing secrets live in the environment `release` (required reviewer: the owner; deployment tags `v*`), so only a
+    # `v*` tag push names it and waits for the owner's approval, once per leg. A pull request or "Run workflow" run names no
+    # environment (the expression gives ''), gets none of those secrets and builds unsigned packages, as the signing
+    # scripts do without their secrets. docs/design/BUILDING_RELEASE.md, "Account and repository settings".
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
     # macos-universal builds two architectures per compile, which ccache skips, so it always builds cold: with M75 its
     # Build step alone went past 60 min (v0.35.1, cancelled), and windows-x64 took 57 min. Room for both plus the tests.
     timeout-minutes: 150
@@ -834,6 +839,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: package
     runs-on: ubuntu-24.04
+    # FA_RELEASE_SIGNING_KEY is a secret of this environment: the job waits for the owner's approval (see `package`).
+    environment: release
     permissions:
       contents: write
       id-token: write  # the build provenance attestation is signed with the job's OIDC token
@@ -870,7 +877,7 @@ jobs:
           FA_RELEASE_SIGNING_KEY: ${{ secrets.FA_RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$FA_RELEASE_SIGNING_KEY" ]; then
-            echo "::error::the secret FA_RELEASE_SIGNING_KEY is not set in this repository: a release is never published without a signed SHA256SUMS (docs/design/BUILDING_RELEASE.md, 'Signing the release checksums')"
+            echo "::error::the secret FA_RELEASE_SIGNING_KEY is not set in the environment release (nor in the repository): a release is never published without a signed SHA256SUMS (docs/design/BUILDING_RELEASE.md, 'Signing the release checksums')"
             exit 1
           fi
           # RELEASE_VERSION holds this release's tag. It is made before the list, so the signed list names it like every other

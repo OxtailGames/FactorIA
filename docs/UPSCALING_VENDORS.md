@@ -251,10 +251,12 @@ right picture, which a D3D12 and a Vulkan run with the SDK on an AMD GPU and on 
 
 What the loader does for every vendor library (FSR's loader, `libxess.dll`, Streamline): once a library has loaded, its folder is
 added to the process's user DLL directories (`AddDllDirectory`, once per folder; if the call fails the engine warns with the Windows
-error number). Windows searches those directories only for a load that asks for them (`LOAD_LIBRARY_SEARCH_USER_DIRS` or
-`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`): a DLL the vendor library loads later that way (the upscaler DLL next to FSR's loader) is found
-whatever the current folder is, while a plain `LoadLibrary` of a bare name is not helped (the engine does not change the search order
-of the whole process); whether each SDK's loads find their neighbours is item 5 of the check list below. A library that fails to
+error number). Windows searches those directories for a load that asks for them (`LOAD_LIBRARY_SEARCH_USER_DIRS` or
+`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`), and `factoria`, the editor and the player also set them, with the executable's folder and
+System32, as the search of every plain `LoadLibrary` of a bare name (`SetDefaultDllDirectories`, first thing in `main`: no library
+is searched in the current folder or on PATH; docs/design/ARCHITECTURE_FILES.md, "Libraries on Windows", repository only, not in the binary). So a
+DLL the vendor library loads later by its bare name (the upscaler DLL next to FSR's loader) is found next to it whatever the current
+folder is; whether each SDK's loads find their neighbours is item 5 of the check list below. A library that fails to
 load names the Windows error number of that load (`GetLastError`, read before anything else can change it). The label of the
 mode in `render.supports` and the menus is "FSR 3.1+" (the library may offer a newer one), and a debug-level log line says which
 versions `ffxQuery` listed. The text of the last FidelityFX message is cleared before each dispatch,
@@ -278,8 +280,10 @@ write the result next to the item:
 4. **FSR, dynamic resolution**: with `dynamicResolution` on, the render size going up and down makes no new context (the log shows
    no hitch of a GPU wait per step in the frame times; the flag is set while the dynamic resolution is enabled, not per step).
 5. **FSR and XeSS, DLL search**: the game run from another current folder, and from a folder with accents in its path, still
-   finds the loader's neighbour DLLs (if not, the SDK loads them with a plain `LoadLibrary`, which `AddDllDirectory` does not
-   reach: the fix is `SetDllDirectoryW` around the load), an exported game with the DLLs next to the executable too.
+   finds the loader's neighbour DLLs, an exported game with the DLLs next to the executable too. A plain `LoadLibrary` of a bare
+   name searches the folders `AddDllDirectory` added (the process's default search, `fa::restrict_dll_search`), so if a
+   neighbour is still not found the SDK looks for it some other way (a path relative to the current folder, a registry key, a
+   load with its own search flags): write down which, and load that DLL by its full path before the SDK asks for it.
 6. **XeSS, Vulkan**: the device is made with the instance and device extensions and features `xessVKGet...` named (the Vulkan
    device was made with them: check with the validation layer or the driver's device report), `render.supports` `xess` is true,
    and the first frame draws. A GPU without one of the extensions says so in the reason.
