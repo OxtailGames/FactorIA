@@ -309,8 +309,8 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   longer the current folder, the Windows folder or PATH. `SetDllDirectoryW(L"")` also takes the current folder out of
   the classic order, for a load with `LOAD_WITH_ALTERED_SEARCH_PATH` (the Steam plugin's loader), which Windows documents
   apart from the default set and may still search that way; the
-  programs the process starts inherit that. A refusal (Windows 7 without KB2533623) is one warning on stderr and the
-  run goes on. The calls cannot be undone, so the test runners do not make them, except fa_test_core's case that
+  programs the process starts inherit that. A refusal (not expected on Windows 10 and later, which the engine needs: the
+  calls are made on every such system) is one warning on stderr and the run goes on. The calls cannot be undone, so the test runners do not make them, except fa_test_core's case that
   checks them (`test_dll_search_win32.cpp`), after which the rest of that runner runs restricted.
 - **Libraries of Windows the engine names** come from System32 only: `fa::load_system_library`
   (`LOAD_LIBRARY_SEARCH_SYSTEM32`, a bare name only) opens `d3dcompiler_47.dll` for the D3D11 shader cache and the D3D12
@@ -319,12 +319,21 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, so their own imports are found next to them first: native plugins (a relative path
   is made absolute first), DirectStorage, the vendor SDKs and an absolute Vulkan `loaderPath`. A plugin that loads
   another library later by a bare name finds it in the executable's folder (where an export copies the plugin's
-  `windows/` folder) or System32, not next to the plugin's build in the project: it passes a full path for that.
+  `windows/` folder) or System32, not next to the plugin's build in the project: it passes a full path for that. To make
+  the common case work, the engine adds the plugin's own folder with `AddDllDirectory` once the plugin has loaded (once
+  per folder, as for the vendor SDKs; the cookie is never given back because a plugin is never unloaded), so a bare-name
+  `LoadLibrary("sdk.dll")` finds the SDK next to the plugin. The Steam plugin's own loader (`steam_loader.cpp`) and the
+  D3D12 ray-tracing test's WARP load by full path with the same two flags (the Steam plugin's bare-name fallback uses
+  `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`); nothing loads with `LOAD_WITH_ALTERED_SEARCH_PATH` any more.
 - **What runs before `main`.** The DLLs in the executable's import table are found by the Windows loader before any code
   of the program runs, so the calls above do not cover them; nothing is delay-loaded. Those on the system's KnownDLLs
   list (kernel32, user32, gdi32, advapi32, ole32, shell32, imm32, ws2_32) always come from System32; the others the
-  engine links (`d3d11`, `dxgi`, `d3d12`, `dbghelp`, `winhttp`, `bcrypt`, `iphlpapi`) are searched in the executable's
-  folder first. A DLL of one of those names next to `factoria.exe` or a game's executable is still loaded: whoever can
-  write to that folder can also replace the executable, but a game unpacked into a Downloads folder shares the folder
-  with whatever else was downloaded there. An MSVC build (the release packages) links the C++ runtime statically, so
-  there is no runtime DLL to plant.
+  engine links (`d3d11`, `dxgi`, `d3d12`, `dbghelp`, `winhttp`, `bcrypt`, `iphlpapi`) would be searched in the executable's
+  folder first, where a game unpacked into a Downloads folder shares the folder with whatever else was downloaded. So an
+  MSVC build links `factoria.exe`, the player and `FactorIA-Editor.exe` with `/DEPENDENTLOADFLAG:0x800`
+  (`LOAD_LIBRARY_SEARCH_SYSTEM32`, `fa_system32_only_imports` in `cmake/FactoriaHelpers.cmake`): their imports, and the
+  plain `LoadLibrary` calls of the executable, come from System32 only. That is safe because the executables import
+  nothing but Windows' own libraries: whatever a game ships next to itself (plugins, vendor SDKs, DirectStorage, WARP,
+  the Agility SDK's `D3D12Core.dll`) is opened at run time by its full path, never imported. A MinGW build (CI's
+  cross-build) cannot do this: GNU ld has no equivalent of the switch, so there a DLL named like one of those imports next
+  to the executable is still loaded. An MSVC build links the C++ runtime statically, so there is no runtime DLL to plant.

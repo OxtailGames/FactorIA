@@ -9,6 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <string>
 #include <system_error>
 
 #include "fa/core/fs.h"
@@ -18,6 +20,8 @@
 #include "plugin_backend.h"
 
 #if defined(_WIN32)
+#include <cwctype>
+
 #include <windows.h>
 #elif !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
@@ -334,6 +338,32 @@ void* native_handle(const char* name) {
     return nullptr;
 }
 
+#if defined(_WIN32)
+// The plugin's own folder joins the process's user DLL directories, once per folder (as the vendor SDKs' folders do,
+// render_upscale_vendor.cpp): a plugin that later loads its SDK by a bare name (LoadLibrary("sdk.dll")) finds it next to
+// itself, where the template's CMake copies it, instead of failing now that the current folder and PATH are not searched
+// (fa/core/dll_search.h). The cookie AddDllDirectory returns is dropped: a plugin is never unloaded (see Loaded), so
+// the folder stays listed for the life of the process, as it must.
+void add_plugin_dll_directory(const stdfs::path& folder) {
+    static std::mutex mutex;
+    static std::set<std::wstring> added;
+    if (folder.empty()) return;
+    // Windows paths are not case-sensitive: the key is the folder in lower case.
+    std::wstring key = folder.native();
+    std::transform(key.begin(), key.end(), key.begin(), [](wchar_t c) { return wchar_t(::towlower(c)); });
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!added.insert(std::move(key)).second) return;
+    if (!AddDllDirectory(folder.c_str())) {
+        const DWORD code = GetLastError();  // before anything that allocates can change it
+        FA_WARN(
+            "plugin",
+            "could not add {} to the DLL search list (Windows error {}): a library the plugin loads later by a bare "
+            "name may not be found there; load it by its full path",
+            fs::path_to_utf8(folder), std::to_string(code));
+    }
+}
+#endif
+
 // Opens the library (or takes the static entry point) and runs the entry point. Returns false when the library could
 // not be opened, which is not cached: the next engine tries again (a plugin built in the meantime).
 bool load(Loaded& p, FaPluginInitFn init, std::string& error) {
@@ -357,6 +387,7 @@ bool load(Loaded& p, FaPluginInitFn init, std::string& error) {
                     ". It must be a 64-bit DLL, and the DLLs it needs must be next to it";
             return false;
         }
+        add_plugin_dll_directory(file.parent_path());
         init = reinterpret_cast<FaPluginInitFn>(reinterpret_cast<void*>(GetProcAddress(h, "fa_plugin_init")));
 #elif defined(__EMSCRIPTEN__)
         // A browser cannot load a native library at run time: there is no dlopen for a plugin's .so or .dll.
