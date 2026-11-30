@@ -96,10 +96,6 @@ void ReviewLoader::push(Job job) {
 }
 
 void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen) {
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        projectDir_ = projectDir;
-    }
     Job j;
     j.kind = ReviewLoaded::Kind::List;
     j.gen = gen;
@@ -108,10 +104,6 @@ void ReviewLoader::request_list(const std::string& projectDir, std::uint64_t gen
 }
 
 void ReviewLoader::request_sheet(const std::string& projectDir, const std::string& sheet, std::uint64_t gen) {
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        projectDir_ = projectDir;
-    }
     Job j;
     j.kind = ReviewLoaded::Kind::Sheet;
     j.gen = gen;
@@ -120,20 +112,16 @@ void ReviewLoader::request_sheet(const std::string& projectDir, const std::strin
     push(std::move(j));
 }
 
-void ReviewLoader::request_picture(const std::string& key, const stdfs::path& file, int maxSide, bool projectFile,
-                                   std::uint64_t gen) {
+void ReviewLoader::request_picture(const std::string& projectDir, const std::string& key, const stdfs::path& file,
+                                   int maxSide, bool projectFile, std::uint64_t gen) {
     Job j;
     j.kind = ReviewLoaded::Kind::Picture;
+    j.projectDir = projectDir;
     j.gen = gen;
     j.key = key;
     j.file = file;
     j.maxSide = maxSide;
     j.projectFile = projectFile;
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        j.projectDir =
-            projectDir_;  // the project of the last list or sheet asked: its importLimits apply to the picture
-    }
     push(std::move(j));
 }
 
@@ -204,6 +192,34 @@ void ReviewLoader::run() {
     }
 }
 
+ImportLimits ReviewLoader::limits_of(const std::string& projectDir) {
+    if (projectDir.empty()) return {};
+    // A big grid asks for hundreds of thumbnails: factoria.json is parsed once and again only when its time or size changes (a stat per
+    // picture; file times step ~15 ms on Windows, so the size is compared too).
+    const stdfs::path json = fs::os_path(stdfs::path(projectDir) / "factoria.json");
+    std::error_code ec;
+    const bool exists = stdfs::is_regular_file(json, ec) && !ec;
+    stdfs::file_time_type time{};
+    std::uintmax_t size = 0;
+    if (exists) {
+        time = stdfs::last_write_time(json, ec);
+        if (ec) time = {};
+        ec.clear();
+        size = stdfs::file_size(json, ec);
+        if (ec) size = 0;
+    }
+    LimitsCache& c = limitsCache_;
+    if (!c.valid || c.projectDir != projectDir || c.exists != exists || c.time != time || c.size != size) {
+        c.limits = import_limits_of_project(stdfs::path(projectDir));
+        c.projectDir = projectDir;
+        c.exists = exists;
+        c.time = time;
+        c.size = size;
+        c.valid = true;
+    }
+    return c.limits;
+}
+
 ReviewLoaded ReviewLoader::work(const Job& job) {
     ReviewLoaded out;
     out.kind = job.kind;
@@ -246,9 +262,8 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
         }
         case ReviewLoaded::Kind::Picture: {
             out.key = job.key;
-            // The project's limits are read here, on the reader thread: factoria.json is a small file but not the UI thread's to read.
-            const ImportLimits limits =
-                job.projectDir.empty() ? ImportLimits{} : import_limits_of_project(stdfs::path(job.projectDir));
+            // The limits of the project the request named, read here on the reader thread (cached per project).
+            const ImportLimits limits = limits_of(job.projectDir);
             Result<Image> img = review_read_picture(job.file, job.maxSide, limits);
             readingProjectFile_.store(false);
             if (!img.ok())

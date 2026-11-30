@@ -8,6 +8,7 @@
 
 #include "asset_test_helpers.h"
 #include "fa/core/compress.h"
+#include "fa/core/fs.h"
 #include "fa/tooling/image_doc.h"
 
 using namespace fa;
@@ -590,7 +591,8 @@ TEST_CASE("assets.import: a PSD with layers becomes an image document") {
         }
     const Json fb =
         p.ok("assets.import", {{"source", art(p, "damaged.psd", std::string(damaged.begin(), damaged.end()))}});
-    CHECK(has_warning(fb, "flattened"));
+    CHECK(has_warning(fb, "Layers were flattened: cannot read the layers of 'damaged.psd'"));
+    CHECK(has_warning(fb, "so its merged image was imported without them."));
     CHECK(fb["details"]["layersFlattened"] == true);
 }
 
@@ -686,6 +688,21 @@ TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio, o
     CHECK_MESSAGE(has_warning(aggregate, "importLimits.maxDecompressedBytes"), aggregate.dump());
     CHECK(has_warning(aggregate, "maxDecompressedBytes = 300"));
     CHECK(has_warning(aggregate, "layer 'two'"));
+    // One sentence: the file, the bytes and the limit, what was imported, and how to raise the setting; nothing said twice.
+    CHECK(has_warning(aggregate, "the layers of 'both.psd' together need at least"));
+    CHECK(has_warning(aggregate, "so its merged image was imported without them."));
+    CHECK(has_warning(aggregate, "raise importLimits.maxDecompressedBytes in factoria.json"));
+    CHECK_FALSE(has_warning(aggregate, "can still be imported"));
+    CHECK_FALSE(has_warning(aggregate, "Cannot read the layers"));
+    {
+        // A file name with accents reaches the warning as UTF-8, not mangled through the ANSI code page.
+        const auto accented = p.tmp.path / "src" / std::filesystem::path(u8"capçalera ñ.psd");
+        write_all(accented, std::string(both.begin(), both.end()));
+        const Json named = p.ok("assets.import", {{"source", accented.string()}});
+        CHECK(named["details"]["layersFlattened"] == true);
+        CHECK_MESSAGE(has_warning(named, "the layers of '" + fa::fs::path_to_utf8(accented.filename()) + "' together"),
+                      named.dump());
+    }
     limits(R"({"maxDecompressedBytes": 512})");
     const Json fits = p.ok("assets.import", {{"source", src}, {"overwrite", true}});
     CHECK(fits["importer"] == "psd");

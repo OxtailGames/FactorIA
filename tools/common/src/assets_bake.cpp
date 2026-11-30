@@ -934,12 +934,13 @@ Json bake_in_child(const std::string& projectDir, const Json& args) {
              "baking needs a second device; the factoria executable could not be located to run it in a child process.",
              "Run it from a terminal: factoria call assets.bake_sheet '{...}'.");
     ProcessOptions po;
-    po.argv = {exe.string(), "call", "--project", projectDir, "--no-graphics", "--json", kCommand, args.dump()};
+    po.argv = {fs::path_to_utf8(exe), "call",   "--project", projectDir,
+               "--no-graphics",       "--json", kCommand,    args.dump()};
     po.workingDir = projectDir;
     po.timeoutSeconds = 900;
     auto run = run_process(po);
     if (!run.ok())
-        fail("failed", "Cannot start " + exe.string() + " to bake in a child process: " + run.error().message,
+        fail("failed", "Cannot start " + fs::path_to_utf8(exe) + " to bake in a child process: " + run.error().message,
              run.error().hint);
     auto out = parse_json(run->stdoutText, "<assets.bake_sheet in a child process>");
     if (!out.ok()) {

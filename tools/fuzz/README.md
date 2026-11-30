@@ -16,18 +16,27 @@ looking for crashes, hangs, runaway memory and undefined behaviour. Full instruc
 
 Targets: `json` (parse_json), `json_schema` (validate_json and the schema helpers), `scene` (load_scene), `prefab`
 (entity_from_json), `pak` (PackReader::open_memory), `gdeflate` (decompress of Codec::GDeflate; the first three bytes
-are the size to decode to), `zlib` (zlib_decompress; the first three bytes pick the output cap and the size hint), `mcp_jsonrpc` (McpServer::handle_message, read-only capabilities, an
-empty project), `mcp_http` (the MCP endpoint's request head: parse_mcp_request_head, Origin/Host refusal,
-the token compare), `serve_web_http` (project.serve_web's request head, cookie and access decision), `translations` (read_csv, read_xliff), and the decoders of project files: `image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr),
-`ktx2` (ktx2_size, decode_ktx2), `gltf` (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory),
-`audio` (decode_audio; the first byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and
-`soundfont` (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), and the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `obj` (import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text), `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus `ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap; first byte 0 .r16, else .png) `probes` (decode_probe_set and a re-encode), `websocket` (Session::feed as client and server, the input cut into
-chunks it picks, plus the handshake parsers), `sealed_blob` (open_blob, the key readers, a seal and open round trip),
-`script_storage` (storage_files::decode, plain, zlib and sealed, and an encode/decode round trip), `blob_cache`
-(BlobCache::load of a .facache, encode then load), `gamepad_mapping` (parse_gamepad_mapping(s), GamepadMappingDb,
-GamepadMapper), `hid_reports` (the DualShock 4, DualSense and Switch Pro report decoders), `audio_docs` (parse_song,
-parse_sfx, parse_audio_doc, parse_audio_step), `text_formats` (parse_world_index, parse_rig_doc, parse_string_table, parse_calendar_date, parse_iso_utc_ms; byte 0 picks the reader) and `signature` (parse_signature_file, ed25519_check, verify_detached). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/` (ASan is
-not); `.github/workflows/fuzz-weekly.yml` is the long run.
+are the size to decode to), `zlib` (zlib_decompress; the first three bytes pick the output cap and the size hint),
+`mcp_jsonrpc` (McpServer::handle_message, read-only capabilities, an empty project), `mcp_http` (the MCP endpoint's
+request head: parse_mcp_request_head, Origin/Host refusal, the token compare), `serve_web_http` (project.serve_web's
+request head, cookie and access decision), `translations` (read_csv, read_xliff), and the decoders of project files:
+`image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr), `ktx2` (ktx2_size, decode_ktx2), `gltf`
+(parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
+byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
+(Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), and
+the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `obj`
+(import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text),
+`zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
+`ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap;
+first byte 0 .r16, else .png) `probes` (decode_probe_set and a re-encode), `websocket` (Session::feed as client and
+server, the input cut into chunks it picks, plus the handshake parsers), `sealed_blob` (open_blob, the key readers, a
+seal and open round trip), `script_storage` (storage_files::decode, plain, zlib and sealed, and an encode/decode round
+trip), `blob_cache` (BlobCache::load of a .facache, encode then load), `gamepad_mapping` (parse_gamepad_mapping(s),
+GamepadMappingDb, GamepadMapper), `hid_reports` (the DualShock 4, DualSense and Switch Pro report decoders),
+`audio_docs` (parse_song, parse_sfx, parse_audio_doc, parse_audio_step), `text_formats` (parse_world_index,
+parse_rig_doc, parse_string_table, parse_calendar_date, parse_iso_utc_ms; byte 0 picks the reader) and `signature`
+(parse_signature_file, ed25519_check, verify_detached). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/`
+(ASan is not); `.github/workflows/fuzz-weekly.yml` is the long run.
 
 Two builds, one source:
 

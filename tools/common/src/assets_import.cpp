@@ -113,7 +113,7 @@ Result<Image> load_image(const stdfs::path& file, const ImportLimits& limits) {
     if (auto fit = check_file_size(file, limits); !fit.ok()) return fit.error();
     auto bytes = read_bytes(file);
     if (!bytes.ok()) return bytes.error();
-    return decode_image(bytes->data(), bytes->size(), limits, file.filename().string());
+    return decode_image(bytes->data(), bytes->size(), limits, fs::path_to_utf8(file.filename()));
 }
 
 ImportLimits project_import_limits(const std::string& projectDir) {
@@ -178,7 +178,7 @@ std::string default_folder(const std::string& outExt) {
 // The project-relative path the asset lands at.
 std::string plan_destination(const std::string& arg, const stdfs::path& source, const Route& route) {
     const std::string srcExt = to_lower(source.extension().string());
-    const std::string name = safe_file_name(source.stem().string(), "asset") + route.outExt;
+    const std::string name = safe_file_name(fs::path_to_utf8(source.stem()), "asset") + route.outExt;
     std::string dest = default_folder(route.outExt) + name;
     if (!arg.empty()) {
         auto norm = fs::normalize_checked(arg);
@@ -546,7 +546,8 @@ Result<ImportOutput> import_psd(const ImportRequest& request) {
     out.files.push_back({request.dest, encode_png(*merged)});
     out.details = Json::object({{"width", merged->width}, {"height", merged->height}, {"layersFlattened", true}});
     if (!layered.ok())
-        out.warnings.push_back("Layers were flattened: " + layered.error().message + " " + layered.error().hint);
+        out.warnings.push_back(layered.error().message + " " +
+                               layered.error().hint);  // already one sentence, with how to fix it
     else
         out.warnings.push_back("The file has no layers, so the PNG is its merged image.");
     return out;
@@ -621,8 +622,8 @@ std::string suggest_model_uri(const stdfs::path& root, const std::string& modelD
     for (stdfs::recursive_directory_iterator it(root / "assets", stdfs::directory_options::skip_permission_denied, ec),
          end;
          !ec && it != end; it.increment(ec))
-        if (it->is_regular_file(ec) && to_lower(it->path().filename().string()) == lower)
-            found.push_back(stdfs::relative(it->path(), root, ec).generic_string());
+        if (it->is_regular_file(ec) && to_lower(fs::path_to_utf8(it->path().filename())) == lower)
+            found.push_back(fs::path_to_utf8(stdfs::relative(it->path(), root, ec)));
     if (found.empty()) return "";
     const std::string wanted = res.path.empty() ? join(res.rest, "/") : res.path;
     std::sort(found.begin(), found.end(), [&](const std::string& x, const std::string& y) {
@@ -684,8 +685,8 @@ void check_model_files_impl(const std::string& projectDir, std::vector<Validatio
                     message = "This model refers to the " + what + " '" + raw + "', and '" + res.path +
                               "' does not exist: it draws untextured or fails to load.";
                 }
-                const std::string suggestion =
-                    suggest_model_uri(root, where, res, stdfs::path(uri_decode(raw)).filename().string());
+                const std::string suggestion = suggest_model_uri(
+                    root, where, res, fs::path_to_utf8(stdfs::path(fs::path_from_utf8(uri_decode(raw))).filename()));
                 const std::string hint = suggestion + "Copy the file there (assets.import of the model copies the "
                                                       "files its uris point at), or edit the uri in the model.";
                 errors.push_back({rel, std::string("/") + key + "/" + std::to_string(i) + "/uri", message, hint});

@@ -303,7 +303,7 @@ Json animate(const std::string& projectDir, const Json& a) {
         }
     } else {
         ClipSpec spec;
-        spec.name = stdfs::path(rel).stem().string();
+        spec.name = fs::path_to_utf8(stdfs::path(rel).stem());
         if (spec.name.empty()) spec.name = "clip";
         int frames = int_arg(a, "frames", "", 1, kMaxFrames, 0, "The number of frames of the animation.");
         if (frames == 0) {

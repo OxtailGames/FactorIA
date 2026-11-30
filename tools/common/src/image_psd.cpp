@@ -16,6 +16,9 @@ namespace {
 
 struct Bad {
     std::string message;
+    // Set when `message` is already the whole sentence of the importer's warning (the layers are over a budget): `hint` then says how to
+    // raise it. Empty for a damaged file, whose message is only the reason.
+    std::string hint;
 };
 // A size over a project import limit (fa/core/import_limits.h): read_psd_layers returns it as it is, so the importer says
 // which setting raises it instead of falling back to the merged image.
@@ -400,11 +403,12 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
             if (layerBytes > limits.maxDecompressedBytes) {
                 // Not a refusal: the merged image of the file is still there, so the importer falls back to it and says
                 // why. The error is a plain one (not is_import_limit_error), whose text names the setting.
-                throw Bad{
-                    std::format("the layers' pixels up to layer '{}' are {} bytes together, over the import limit "
-                                "importLimits.maxDecompressedBytes = {} (the bytes a file may unpack to); raise "
-                                "importLimits.maxDecompressedBytes in factoria.json to import the layers",
-                                rec.name, layerBytes, limits.maxDecompressedBytes)};
+                throw Bad{std::format(
+                              "Layers were flattened: the layers of '{}' together need at least {} bytes (counted up "
+                              "to layer '{}'), over "
+                              "importLimits.maxDecompressedBytes = {}, so its merged image was imported without them.",
+                              file, layerBytes, rec.name, limits.maxDecompressedBytes),
+                          "To import the layers, raise importLimits.maxDecompressedBytes in factoria.json."};
             }
         }
 
@@ -555,8 +559,10 @@ Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, cons
     } catch (const LimitHit& hit) {
         return hit.error;
     } catch (const Bad& b) {
-        return make_error("Cannot read the layers of '" + file + "': " + b.message + ".",
-                          "The merged image can still be imported.");
+        if (!b.hint.empty()) return make_error(b.message, b.hint);
+        return make_error("Layers were flattened: cannot read the layers of '" + file + "' (" + b.message +
+                              "), so its merged image was imported without them.",
+                          "Save the file again from the program that made it to keep its layers.");
     }
 }
 

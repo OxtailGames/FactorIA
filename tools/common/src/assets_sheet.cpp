@@ -423,8 +423,9 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
     // Where the sheet is: the image itself, or a new PNG when the pixels changed (or `out` asks for one).
     std::string target = *path;
     if (changed || a.contains("out")) {
-        const std::string defaultOut =
-            (stdfs::path(*path).parent_path() / (stdfs::path(*path).stem().string() + "_sheet.png")).generic_string();
+        const stdfs::path sheetPath = fs::path_from_utf8(*path);
+        const std::string defaultOut = fs::path_to_utf8(
+            sheetPath.parent_path() / fs::path_from_utf8(fs::path_to_utf8(sheetPath.stem()) + "_sheet.png"));
         auto out = fs::normalize_checked(tooling_detail::arg_string(a, "out", false, defaultOut));
         if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
             fail("invalid_argument", "`out` must be a project-relative .png path.",

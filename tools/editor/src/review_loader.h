@@ -55,9 +55,11 @@ public:
     void request_list(const std::string& projectDir, std::uint64_t gen);
     void request_sheet(const std::string& projectDir, const std::string& sheet, std::uint64_t gen);
     // `projectFile`: the picture is a candidate's own file (the Compare view's source pictures), which a pick may move: while one is
-    // open, reading_project_file() is true (Windows cannot move a file another thread holds open).
-    void request_picture(const std::string& key, const std::filesystem::path& file, int maxSide, bool projectFile,
-                         std::uint64_t gen);
+    // open, reading_project_file() is true (Windows cannot move a file another thread holds open). `projectDir`: the project whose
+    // importLimits apply to the picture, named by the request itself so a thumbnail still waiting when the project changes keeps its own
+    // project's limits (the reader parses factoria.json once per project and again only when the file changes).
+    void request_picture(const std::string& projectDir, const std::string& key, const std::filesystem::path& file,
+                         int maxSide, bool projectFile, std::uint64_t gen);
     void drop_pictures();  // forgets the pictures still waiting (the window moved to another sheet)
     // Forgets only the candidates' own files still waiting (a pick is about to move them) and returns their keys: the window forgets
     // those slots too, so they do not say "Loading..." forever, and asks for them again once the pick is over.
@@ -79,21 +81,30 @@ private:
     void push(Job job);
     void run();
     ReviewLoaded work(const Job& job);
+    ImportLimits limits_of(const std::string& projectDir);  // reader thread only
 
     mutable std::mutex mu_;
     std::condition_variable cv_;
     std::deque<Job> jobs_;
-    std::string projectDir_;  // the project of the last list or sheet request (guarded by mu_)
     std::vector<ReviewLoaded> done_;
     std::thread thread_;
     bool stopping_ = false;
     bool working_ = false;
     std::atomic<bool> readingProjectFile_{false};
+    // The reader thread's cache of the project's importLimits (only work() touches it, so it needs no lock; stop() joins the thread
+    // before another one starts).
+    struct LimitsCache {
+        std::string projectDir;
+        std::filesystem::file_time_type time{};
+        std::uintmax_t size = 0;
+        bool exists = false;
+        ImportLimits limits;
+        bool valid = false;
+    } limitsCache_;
 };
 
 // Reads and decodes one picture for the window: refuses what is too big before allocating it, shrinks it to `maxSide`. `limits`: the
 // project's importLimits (a picture over them is refused with the setting that raises it).
-
 Result<Image> review_read_picture(const std::filesystem::path& file, int maxSide, const ImportLimits& limits = {});
 
 }  // namespace fa::editor

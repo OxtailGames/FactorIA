@@ -252,7 +252,7 @@ double r6(float v) { return std::round(double(v) * 1e6) / 1e6; }  // JSON number
 
 Result<ImportOutput> import_obj(const ImportRequest& request) {
     const auto text = tooling_detail::read_file(request.source);
-    if (!text) return make_error("cannot read '" + request.source.string() + "'");
+    if (!text) return make_error("cannot read '" + fs::path_to_utf8(request.source) + "'");
     return import_obj_text(*text, request, nullptr);
 }
 
@@ -260,9 +260,9 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
                                      const std::string* mtlText) {
     const std::string* const text = &objText;
     Parser p;
-    p.file = request.source.filename().string();
+    p.file = fs::path_to_utf8(request.source.filename());
     p.limits = request.limits;
-    p.defaultObject = request.source.stem().string();
+    p.defaultObject = fs::path_to_utf8(request.source.stem());
     ImportOutput out;
 
     // ---- OBJ ----
@@ -386,7 +386,7 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
             image = sizeOk.error();
         else if (bytes)
             image = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(), request.limits,
-                                 m.textureFile.filename().string());
+                                 fs::path_to_utf8(m.textureFile.filename()));
         if (!image.ok()) {
             out.warnings.push_back(what + " cannot be read (" + image.error().message +
                                    "): the material keeps its color only." +
@@ -394,7 +394,7 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
         } else {
             const std::string ext = to_lower(m.textureFile.extension().string());
             const bool keep = ext == ".png" || ext == ".jpg" || ext == ".jpeg";
-            const std::string stem = safe_file_name(m.textureFile.stem().string(), "texture");
+            const std::string stem = safe_file_name(fs::path_to_utf8(m.textureFile.stem()), "texture");
             std::string name = stem + (keep ? ext : ".png");
             for (int n = 2; !usedNames.insert(name).second; ++n)
                 name = stem + "_" + std::to_string(n) + (keep ? ext : ".png");
