@@ -44,6 +44,9 @@ Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& k
 // operating system's random source fails.
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
                            const crypto::Key* sealKey = nullptr);
+// "" when a value whose JSON text is `valueText` can be saved under `key`: the file wraps it in one more object, and a file
+// nested deeper than kMaxJsonDepth does not read back. Otherwise a message that teaches (the key, how deep, the limit, the fix).
+std::string too_deep_problem(const std::string& key, const std::string& valueText);
 struct Decoded {
     std::string key;
     Json value;

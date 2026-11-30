@@ -4586,7 +4586,12 @@ NATIVE(storageSet) {  // (key, value, compress?, encrypt?)
         crypto::secure_zero(k.value());
     }
     I->storage_drain();  // an earlier setAsync of this key must not land after this write
-    I->storage[key] = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    if (const std::string deep =
+            storage_files::too_deep_problem(key, value.dump(-1, ' ', false, Json::error_handler_t::replace));
+        !deep.empty())
+        return throw_err(ctx, "storage.set(key, value): " + deep + " Nothing was changed.");
+    I->storage[key] = std::move(value);
     I->storageMeta[key] = {compress, -1, encrypt};
     if (I->storageMode == StorageMode::Persistent) {
         std::string encodeError;
@@ -4614,7 +4619,12 @@ NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the a
         job.sealKey = storage_files::KeyBox(new crypto::Key(k.value()));
         crypto::secure_zero(k.value());
     }
-    I->storage[key] = I->to_json(argc > 1 ? argv[1] : JS_NULL);  // reads see it at once; the file follows
+    Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    if (const std::string deep =
+            storage_files::too_deep_problem(key, value.dump(-1, ' ', false, Json::error_handler_t::replace));
+        !deep.empty())
+        return throw_err(ctx, "storage.setAsync(key, value): " + deep + " Nothing was changed.");
+    I->storage[key] = std::move(value);  // reads see it at once; the file follows
     I->storageMeta[key] = {compress, -1, encrypt};
     job.id = I->nextStorageJob++;
     job.key = key;

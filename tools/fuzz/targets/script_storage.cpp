@@ -29,6 +29,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::string valueText = fa::Json(text).dump(-1, ' ', false, fa::Json::error_handler_t::replace);
     if (auto parsed = fa::parse_json(text); parsed)
         valueText = parsed->dump(-1, ' ', false, fa::Json::error_handler_t::replace);
+    // A value too deep to save is refused (storage.set throws): the property is that nothing is written that cannot be read.
+    if (!fa::storage_files::too_deep_problem("slot1", valueText).empty()) {
+        if (fa::storage_files::encode("slot1", valueText, false, nullptr))
+            fa::fuzz::fail("encode wrote a value that is too deep");
+        return 0;
+    }
     const bool compress = (data[0] & 2) != 0;
     std::optional<fa::crypto::Key> sealKey;
     if (withKey) {

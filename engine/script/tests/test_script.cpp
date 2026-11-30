@@ -2690,3 +2690,32 @@ TEST_CASE("Camera.showTags / hideTags: a script assigns a whole array, tags adde
     CHECK_FALSE(CameraMask::of(h.w, cam).draws(h.w, page));
     CHECK(h.scripts.errors().empty());
 }
+
+TEST_CASE("storage.set refuses a value nested so deep that its file could not be read back") {
+    TestHost h("storage_depth");
+    REQUIRE(h.start());
+    auto nest = [](int n) {
+        return "(() => { let v = 1; for (let i = 0; i < " + std::to_string(n) + "; ++i) v = [v]; return v; })()";
+    };
+    // The file wraps the value in one more object: 255 levels is the most that reads back.
+    auto saved = h.scripts.eval("storage.set('deep', " + nest(255) + ")");
+    if (!saved.ok()) MESSAGE(saved.error().message);
+    REQUIRE(saved.ok());
+    CHECK(h.scripts.eval("storage.get('deep') !== undefined")->get<bool>());
+    auto bad = h.scripts.eval("storage.set('deeper', " + nest(256) + ")");
+    REQUIRE(!bad.ok());
+    CHECK(bad.error().message.find("'deeper'") != std::string::npos);
+    CHECK(bad.error().message.find("256 levels deep") != std::string::npos);
+    CHECK(bad.error().message.find("at most 255") != std::string::npos);
+    CHECK(bad.error().message.find("Flatten") != std::string::npos);
+    CHECK(h.scripts.eval("storage.get('deeper') === undefined")->get<bool>());  // nothing changed
+    // What encode writes for the deepest value decodes.
+    std::string text(255, '['), close(255, ']');
+    const std::string valueText = text + "1" + close;
+    auto file = fa::storage_files::encode("deep", valueText, false);
+    REQUIRE(file.ok());
+    fa::storage_files::Decoded back;
+    std::string problem;
+    CHECK(fa::storage_files::decode(file.value(), back, problem));
+    CHECK(!fa::storage_files::encode("deep", "[" + valueText + "]", false).ok());
+}
