@@ -227,7 +227,7 @@ struct VideoDecoder::Impl {
 VideoDecoder::~VideoDecoder() = default;
 
 Result<std::unique_ptr<VideoDecoder>> VideoDecoder::open(std::shared_ptr<const std::vector<std::uint8_t>> bytes,
-                                                         std::string_view name) {
+                                                         std::string_view name, const ImportLimits& limits) {
     const std::string label(name);
     const std::string convert = "the engine plays MPEG-1 video with MP2 audio in an .mpg; convert any other video with "
                                 "`factoria call assets.import "
@@ -256,6 +256,9 @@ Result<std::unique_ptr<VideoDecoder>> VideoDecoder::open(std::shared_ptr<const s
         return Error{"Video '" + label + "' has an unusable picture size or frame rate (" + std::to_string(in.width) +
                          "x" + std::to_string(in.height) + ", " + std::to_string(in.fps) + " fps).",
                      "keep videos between 1x1 and 8192x8192 pixels"};
+    // The header decides the size of our RGBA picture and of every picture decoded from here on: refuse it against the
+    // project's limits before either exists. (pl_mpeg allocated its own frames when it read the header; its sides are 12 bits.)
+    if (auto fit = check_image_size(limits, in.width, in.height, label); !fit.ok()) return fit.error();
     const std::uint64_t pictures = count_pictures(const_cast<std::uint8_t*>(im.bytes->data()), im.bytes->size());
     if (pictures == 0) return Error{"Video '" + label + "' has no pictures in its video stream.", convert};
     in.duration = double(pictures) / in.fps;

@@ -310,13 +310,17 @@ struct TranscodedTexture {
 // Picks the best format this GPU samples: ASTC 4x4 (mobile GPUs), BC7 (desktop), ETC2 RGBA8 (every GLES3 device), else
 // RGBA8. `allowCompressed` false goes straight to RGBA8. The environment variable FA_TEXTURE_FORMAT (astc, bc7, etc2 or
 // rgba8) narrows the choice to that one format, to test a path on a GPU that would pick another.
+// `limits`: the project's importLimits (sides, pixels, and the bytes of all the levels together are checked from the header,
+// before anything is allocated); `file`: the name the user knows the texture by, for those errors.
 Result<TranscodedTexture> transcode_ktx2(gpu::Device& device, const std::uint8_t* data, std::size_t size,
-                                         bool allowCompressed);
+                                         bool allowCompressed, const ImportLimits& limits = {},
+                                         std::string_view file = {});
 // The format transcode_ktx2 picks with compression allowed (asks the GPU: main thread), and the transcode to a format
 // chosen before (any thread: what a background decode job runs). A format that is not a block format, or a size that
 // is not a multiple of 4, gives RGBA8.
 gpu::PixelFormat ktx2_target_format(gpu::Device& device);
-Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format);
+Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format,
+                                            const ImportLimits& limits = {}, std::string_view file = {});
 const char* texture_format_name(
     gpu::PixelFormat
         format);  // "RGBA8", "BC7", "ASTC_4x4", "ETC2_RGBA8", the sRGB twins ("SRGB8A8", "BC7_SRGB", ...), "RGBA16F", "R11G11B10"
@@ -444,9 +448,10 @@ struct LayerTextureRefs {
 // (1, 2). Nothing is dropped silently: a texture that is not packed (the clear coat's normal map, the sheen colour, the specular
 // colour and the direction of the anisotropy texture: there is no channel for them), one that cannot be read, and a set that is
 // larger than kMaxLayerPackPixels, are named in `warnings` with `what` (file and material) and what is used instead.
+// `limits`: the project's importLimits for the pictures it reads (a picture over them is named in `warnings` with the setting).
 int pack_layer_textures(LayerTextureRefs& refs, const std::string& what, const std::string& compositeName,
                         PreparedTextureRef& occlusion, PreparedTextureRef& metalRough,
-                        std::vector<std::string>& warnings);
+                        std::vector<std::string>& warnings, const ImportLimits& limits = {});
 inline constexpr std::uint64_t kMaxLayerPackPixels = std::uint64_t(4096) * 4096;  // pixels of one packed map
 
 struct PreparedPart {
@@ -1396,7 +1401,8 @@ private:
     void destroy_texture(TextureAsset& t);
     void upload_texture(TextureAsset& t, const Image& img, bool mips);
     void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain);
-    bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string& error);
+    bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name, std::string& error,
+                     std::string& hint);
     bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex);
     void report_first_use(TextureAsset& t);
     void report_first_use(MeshAsset& m);

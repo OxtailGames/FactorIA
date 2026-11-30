@@ -63,12 +63,13 @@ bool d3d_compile_stage(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>&
     static PD3DCompile compile =
         dll ? reinterpret_cast<PD3DCompile>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
     if (!compile) {
+        // One sentence per literal, so the formatter never cuts a phrase ("Windows N or KN edition") in two.
         error = dll ? "d3dcompiler_47.dll has no D3DCompile"
-                    : loadError +
-                          " (hint: d3dcompiler_47.dll is part of Windows 10 and later, in System32; a copy next to the "
-                          "program is not used. Run Windows Update, or `sfc /scannow` to repair the system files; a "
-                          "Windows N or "
-                          "KN edition needs the Media Feature Pack, and Server Core a Windows Update)";
+                    : loadError + " (hint: d3dcompiler_47.dll is part of Windows 10 and later, in System32; "
+                                  "a copy next to the program is not used. "
+                                  "Run Windows Update, or `sfc /scannow` to repair the system files; "
+                                  "a Windows N or KN edition needs the Media Feature Pack, "
+                                  "and Server Core a Windows Update)";
         return false;
     }
     ID3DBlob* code = nullptr;

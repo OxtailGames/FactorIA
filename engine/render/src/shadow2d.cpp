@@ -334,7 +334,7 @@ struct Builder {
 
 // The alpha channel of a texture file, kept while it is used (budget: 32 MB of planes).
 const ContourCache::Alpha& alpha_plane(ContourCache& c, const TextureAsset& tex, const std::string& key,
-                                       std::string& problem) {
+                                       std::string& problem, const ImportLimits& limits) {
     // `problem` is the reason the pixels cannot be read, kept in the cached plane so a later region of the same texture
     // reports it too.
     auto it = c.planes.find(key);
@@ -353,8 +353,9 @@ const ContourCache::Alpha& alpha_plane(ContourCache& c, const TextureAsset& tex,
                               tex.height);
     } else if (!fs::exists(tex.path)) {
         problem = "the texture has no image file to read (a render target or a generated texture)";
-    } else if (auto img = load_image(tex.path); !img) {
+    } else if (auto img = load_image(tex.path, limits); !img) {
         problem = img.error().message;
+        if (is_import_limit_error(img.error())) problem += " " + img.error().hint;
     } else {
         plane.w = img->width;
         plane.h = img->height;
@@ -385,6 +386,7 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
     out.segs.clear();
     out.bodies.clear();
     ++cache.tick;  // one per gather pass (one per camera of a frame that asks for shadows), never per frame
+    const ImportLimits& limits = f.assets ? f.assets->import_limits() : world.import_limits();
     bool over = false;
     world.each<ShadowCaster2D>([&](Entity e, ShadowCaster2D& caster) {
         const ShadowCaster2D& sc = caster;
@@ -464,7 +466,7 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
                     if (it == cache.contours.end() && rw > 0 && rh > 0) {
                         ContourCache::Entry entry;
                         std::string problem;
-                        const ContourCache::Alpha& plane = alpha_plane(cache, *tex, planeKey, problem);
+                        const ContourCache::Alpha& plane = alpha_plane(cache, *tex, planeKey, problem, limits);
                         if (plane.ok && rx + rw <= plane.w && ry + rh <= plane.h) {
                             std::vector<std::uint8_t> crop(std::size_t(rw) * std::size_t(rh));
                             for (int y = 0; y < rh; ++y)

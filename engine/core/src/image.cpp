@@ -27,6 +27,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
+#include "compress_internal.h"
 #include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 
@@ -55,6 +56,25 @@ void Image::flip_vertical() {
                          rgba.begin() + std::size_t(height - 1 - y) * stride);
 }
 
+namespace {
+
+// What the header of a picture asks for, before stb_image allocates it: the sides and the pixels, then the bytes the decoder
+// holds (its own channels at their depth, and the RGBA8 it converts to: the larger) against maxDecompressedBytes. 64-bit.
+Result<void> check_picture(const ImportLimits& limits, int width, int height, int channels, bool sixteenBit,
+                           std::string_view file) {
+    if (auto fit = check_image_size(limits, width, height, file); !fit.ok()) return fit;
+    const std::uint64_t w = std::uint64_t(width < 0 ? -std::int64_t(width) : width);
+    const std::uint64_t h = std::uint64_t(height < 0 ? -std::int64_t(height) : height);
+    const std::uint64_t perPixel =
+        std::max<std::uint64_t>(4, std::uint64_t(std::max(channels, 1)) * (sixteenBit ? 2 : 1));
+    const std::uint64_t pixels = w * h;  // within maxImagePixels, which is at most 2^53 (import_limits_from_json)
+    const std::uint64_t bytes = pixels > UINT64_MAX / perPixel ? UINT64_MAX : pixels * perPixel;
+    return check_import_limit(limits, ImportLimit::DecompressedBytes, bytes, file,
+                              std::format("{} x {} pixels unpacked", w, h));
+}
+
+}  // namespace
+
 Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
                            std::string_view file) {
     if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
@@ -67,7 +87,9 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const Imp
     // A BMP header may carry a negative height (rows top-down), hence the absolute values.
     int hw = 0, hh = 0, hcomp = 0;
     if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
-        if (auto fit = check_image_size(limits, hw, hh, file); !fit.ok()) return fit.error();
+        if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
     int w = 0, h = 0, comp = 0;
     unsigned char* px = stbi_load_from_memory(data, int(size), &w, &h, &comp, 4);
     if (!px) {
@@ -99,7 +121,9 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
                           "Use a 16-bit greyscale PNG. Re-export the file from your image editor.");
     int hw = 0, hh = 0, hcomp = 0;
     if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
-        if (auto fit = check_image_size(limits, hw, hh, file); !fit.ok()) return fit.error();
+        if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
     const bool sixteen = stbi_is_16_bit_from_memory(data, int(size)) != 0;
     int w = 0, h = 0, comp = 0;
     stbi_us* px = stbi_load_16_from_memory(data, int(size), &w, &h, &comp, 1);
@@ -625,19 +649,18 @@ Result<std::string> zlib_decompress(std::string_view stream, std::size_t expecte
                                     std::string_view file) {
     if (expectedSize > 0)
         if (auto fit = check_inflate_size(limits, expectedSize, stream.size(), file); !fit.ok()) return fit.error();
-    int outLen = 0;
-    char* p = stbi_zlib_decode_malloc_guesssize_headerflag(
-        stream.data(), static_cast<int>(stream.size()),
-        static_cast<int>(expectedSize > 0 ? expectedSize : stream.size() * 4 + 64), &outLen, 1);
-    if (!p) return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
-    const std::size_t produced = static_cast<std::size_t>(outLen);
-    if (auto fit = check_import_limit(limits, ImportLimit::DecompressedBytes, produced, file); !fit.ok()) {
-        STBI_FREE(p);
-        return fit.error();
+    // The inflater stops at the limit whether or not the size is known: a stream that goes on is refused when it reaches
+    // the limit, not after the buffer has grown to what it asks for. The expected size is only the first allocation.
+    const std::uint64_t cap = limits.maxDecompressedBytes;
+    std::string out;
+    switch (codec::inflate_zlib_capped(stream, cap, expectedSize > 0 ? expectedSize : stream.size() * 4 + 64, out)) {
+        case codec::InflateStatus::Ok: return out;
+        case codec::InflateStatus::OverCap:
+            return import_limit_reached(limits, ImportLimit::DecompressedBytes, file,
+                                        std::format("a stream that expands to more than {} bytes", cap));
+        case codec::InflateStatus::Damaged: break;
     }
-    std::string out(p, produced);
-    STBI_FREE(p);
-    return out;
+    return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
 }
 
 }  // namespace fa

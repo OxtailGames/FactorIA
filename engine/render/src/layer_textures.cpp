@@ -85,6 +85,8 @@ Image compose(const Channel (&ch)[4], int w, int h) {
 
 // The decoded pictures of this material's textures, by name (a texture used for two things is decoded once).
 struct Sources {
+    explicit Sources(const ImportLimits& l) : limits(l) {}
+    const ImportLimits& limits;  // the project's importLimits for every picture read here
     std::map<std::string, std::shared_ptr<Image>> decoded;
     std::map<std::string, std::string> failed;  // name -> why
 
@@ -123,14 +125,15 @@ struct Sources {
             } else if (std::uint64_t(size->width) * std::uint64_t(size->height) > kMaxLayerPackPixels) {
                 error = std::format("it is {} x {} pixels, over the {} x {} limit of a packed map", size->width,
                                     size->height, 4096, 4096);
-            } else if (auto img = decode_image(bytes->data(), bytes->size()); img) {
+            } else if (auto img = decode_image(bytes->data(), bytes->size(), limits, r.path); img) {
                 *image = std::move(*img);
             } else {
                 error = img.error().message;
+                if (is_import_limit_error(img.error())) error += " " + img.error().hint;
             }
         } else if (auto twin = fs::read_bytes(r.path + kTextureTwinExtension); twin) {
             // An export replaces the picture by its GPU twin: read the twin as RGBA8.
-            auto tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8);
+            auto tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8, limits, r.path);
             if (tex && !tex->levels.empty() && tex->width > 0 && tex->height > 0 &&
                 tex->levels[0].size() == std::size_t(tex->width) * std::size_t(tex->height) * 4 &&
                 std::uint64_t(tex->width) * std::uint64_t(tex->height) <= kMaxLayerPackPixels) {
@@ -139,6 +142,7 @@ struct Sources {
                 image->rgba = std::move(tex->levels[0]);
             } else {
                 error = tex ? "its GPU twin cannot be read as RGBA8 here" : tex.error().message;
+                if (!tex && is_import_limit_error(tex.error())) error += " " + tex.error().hint;
             }
         } else {
             error = bytes.error().message;
@@ -157,7 +161,7 @@ struct Sources {
 
 int pack_layer_textures(LayerTextureRefs& refs, const std::string& what, const std::string& compositeName,
                         PreparedTextureRef& occlusion, PreparedTextureRef& metalRough,
-                        std::vector<std::string>& warnings) {
+                        std::vector<std::string>& warnings, const ImportLimits& limits) {
     using Kind = PreparedTextureRef::Kind;
     // What is never packed: said first, with what is used instead.
     auto unused = [&](const PreparedTextureRef& r, const char* name, const char* instead) {
@@ -170,7 +174,7 @@ int pack_layer_textures(LayerTextureRefs& refs, const std::string& what, const s
     unused(refs.sheenColor, "sheenColorTexture", "sheenColorFactor is used for the whole surface");
     unused(refs.specularColor, "specularColorTexture", "specularColorFactor is used for the whole surface");
 
-    Sources src;
+    Sources src(limits);
     std::string label, why;
     // The picture of an extension texture; a texture that cannot be read is named and its factor alone is used.
     auto get = [&](const PreparedTextureRef& r, const char* name) -> const Image* {

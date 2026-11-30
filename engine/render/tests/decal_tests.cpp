@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -16,6 +17,9 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/fs.h"
+#include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/jobs.h"
 
 #include "decal_atlas.h"
@@ -529,4 +533,43 @@ TEST_CASE(
     CHECK(literal == float(kDecalMaxLod));
     // A bilinear tap at level L reaches 1.5 * 2^L pixels of level 0.
     CHECK(1.5f * std::ldexp(1.0f, kDecalMaxLod) <= float(kDecalGutter));
+}
+
+TEST_CASE(
+    "project_decal_source: a texture over the project's import limits is refused with the setting that raises it") {
+    const std::filesystem::path dir = fa::fs::make_temp_dir("fa_test_decal_limits").value();
+    Image img;
+    img.width = 64;
+    img.height = 48;
+    img.rgba.assign(std::size_t(64) * 48 * 4, 200);
+    const auto png = encode_png(img);
+    const std::string file = fa::fs::path_to_utf8(dir / "wide.png");
+    REQUIRE(fa::fs::write_bytes(file, png.data(), png.size()).ok());
+
+    const DecalSource defaults = project_decal_source();
+    const auto fine = defaults.load(file);
+    REQUIRE(fine.ok());
+    CHECK(fine->width == 64);
+
+    ImportLimits side;
+    side.maxImageSide = 32;
+    const auto bySide = project_decal_source(side).load(file);
+    REQUIRE_FALSE(bySide.ok());
+    CHECK(is_import_limit_error(bySide.error()));
+    CHECK(bySide.error().hint.find("importLimits.maxImageSide") != std::string::npos);
+    CHECK(bySide.error().message.find("wide.png") != std::string::npos);
+
+    ImportLimits pixels;
+    pixels.maxImagePixels = 64 * 48 - 1;
+    const auto byPixels = project_decal_source(pixels).load(file);
+    REQUIRE_FALSE(byPixels.ok());
+    CHECK(byPixels.error().hint.find("importLimits.maxImagePixels") != std::string::npos);
+
+    // The atlas lists the texture as failed and its warning carries the hint.
+    const DecalAtlasImage atlas = build_decal_atlas({file}, project_decal_source(pixels), 1024);
+    REQUIRE(atlas.failed.size() == 1);
+    CHECK(atlas.failed[0].find("importLimits.maxImagePixels") != std::string::npos);
+
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

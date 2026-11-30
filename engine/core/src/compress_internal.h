@@ -10,6 +10,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/compress.h"
@@ -110,5 +111,12 @@ Result<void> gdeflate_decompress(std::span<const std::uint8_t> block, std::span<
 // One tile (the bytes between two entries of the tile table) into out (1..65536 bytes). Returns how many bytes of the
 // tile were read: all of them for a tile this encoder wrote (a test checks it). For tests and test vectors.
 Result<std::size_t> gdeflate_decode_tile(std::span<const std::uint8_t> tile, std::span<std::uint8_t> out);
+
+// ---- zlib with an output cap (inflate_capped.cpp) -----------------------------------------------------------------
+enum class InflateStatus { Ok, Damaged, OverCap };
+// The bytes of a zlib stream into `out`, never more than `cap` of them (OverCap the moment the stream would write the next one;
+// `out` then holds a part and the caller drops it). `sizeHint` only sizes the first allocation, which is also capped.
+// Damaged: a bad header, code or distance, or an input that ends before the last block. The Adler-32 is not checked.
+InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out);
 
 }  // namespace fa::codec

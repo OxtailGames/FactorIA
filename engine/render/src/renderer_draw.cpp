@@ -1833,7 +1833,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
     lightAtlas.end_requests();
     if (!pendingAtlas.empty()) {
         const bool atlasOk = lightAtlas.sync(
-            gpu.device(), [](const LightAtlasKey& k) { return load_light_atlas_source(k); },
+            gpu.device(),
+            [limits = assets->import_limits()](const LightAtlasKey& k) { return load_light_atlas_source(k, limits); },
             [](const LightAtlasKey&, const std::string& message, const std::string& hint) {
                 FA_WARN("render", "{}. Hint: {}", message, hint);
             });
