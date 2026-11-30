@@ -450,7 +450,7 @@ side and `maxImagePixels` in all; a project with PSD files over that raises `max
   in all, of an OBJ file (its `v` lines, its
   `vn` lines, its `vt` lines and the corners of its faces, each counted on its own, not added together) and the path points of an SVG.
 - `maxDecompressedBytes` (1073741824): the bytes one compressed stream, or one picture, may expand to: a PSD channel, an Aseprite
-  cel, any stream `zlib_decompress` inflates (PSD channels, save files; a script or tool that calls it passes its own limits) and
+  cel, any stream `zlib_decompress` inflates (PSD channels; a script or tool that calls it passes its own limits; a save file passes its own fixed limits) and
   a picture after it is decoded. For a picture the bytes it holds are counted from its header before any pixel exists (a PNG, JPEG
   or other picture the engine decodes, whose deflate stream is therefore bounded by the picture's size): width x height x the larger of 4
   (the RGBA8 copy the engine converts it to) and its own channels at their depth, so a 16-bit RGBA picture counts 8 bytes a pixel
