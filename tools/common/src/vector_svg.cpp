@@ -156,7 +156,8 @@ public:
 
     std::unique_ptr<XNode> element(std::size_t& i, XNode* parent, int depth) {
         if (depth > 200) error(i, "elements are nested more than 200 deep.", "Flatten the document.");
-        if (auto fit = check_import_limit(limits_, ImportLimit::Nodes, ++elements_, what_,
+        ++elements_;
+        if (auto fit = check_import_limit(limits_, ImportLimit::Nodes, elements_, what_,
                                           std::format("{} elements", elements_));
             !fit.ok())
             fail("too_large", fit.error().message, fit.error().hint);
