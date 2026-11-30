@@ -69,11 +69,12 @@ struct Field {
     bool bounded;
 };
 
-Result<void> check_array(const Json& root, const char* array, std::initializer_list<Field> fields, std::string_view path,
-                         const ImportLimits& limits) {
+Result<void> check_array(const Json& root, const char* array, std::initializer_list<Field> fields,
+                         std::string_view path, const ImportLimits& limits) {
     auto it = root.find(array);
     if (it == root.end() || !it->is_array()) return {};
-    if (auto r = check_import_limit(limits, ImportLimit::Nodes, it->size(), path, std::format("{} {}", it->size(), array));
+    if (auto r =
+            check_import_limit(limits, ImportLimit::Nodes, it->size(), path, std::format("{} {}", it->size(), array));
         !r.ok())
         return r;
     for (std::size_t i = 0; i < it->size(); ++i) {
@@ -83,7 +84,8 @@ Result<void> check_array(const Json& root, const char* array, std::initializer_l
             if (!v.ok()) return v.error();
             if (!v->has_value()) continue;
             if (f.bounded)
-                if (auto r = check_import_limit(limits, f.limit, **v, path, std::format("{}/{} = {}", pointer, f.key, **v));
+                if (auto r =
+                        check_import_limit(limits, f.limit, **v, path, std::format("{}/{} = {}", pointer, f.key, **v));
                     !r.ok())
                     return r;
         }
@@ -103,8 +105,8 @@ Result<void> gltf_check_limits(const std::uint8_t* bytes, std::size_t size, std:
     if (!root.is_object()) return {};  // cgltf refuses what is not a glTF, with its own message
 
     // The arrays of the file, each against maxNodes, and the whole-number fields inside them.
-    for (const char* array : {"nodes", "meshes", "materials", "images", "skins", "animations", "textures", "samplers",
-                              "scenes", "cameras"})
+    for (const char* array :
+         {"nodes", "meshes", "materials", "images", "skins", "animations", "textures", "samplers", "scenes", "cameras"})
         if (auto r = check_array(root, array, {}, path, limits); !r.ok()) return r;
     // The buffers: byteLength a whole number, and (for a buffer that is a file or the GLB chunk) bounded by maxFileBytes, all together
     // by maxDecompressedBytes. A base64 data URI buffer is left to gltf_check_buffer_sizes, which compares its declared size with
@@ -120,7 +122,8 @@ Result<void> gltf_check_limits(const std::uint8_t* bytes, std::size_t size, std:
             auto length = whole(buffer, "byteLength", std::format("/buffers/{}", i), path);
             if (!length.ok()) return length.error();
             const Json* uri = member(buffer, "uri");
-            if (!length->has_value() || (uri && uri->is_string() && uri->get<std::string>().rfind("data:", 0) == 0)) continue;
+            if (!length->has_value() || (uri && uri->is_string() && uri->get<std::string>().rfind("data:", 0) == 0))
+                continue;
             if (auto r = check_import_limit(limits, ImportLimit::FileBytes, **length, path,
                                             std::format("/buffers/{}/byteLength = {}", i, **length));
                 !r.ok())
@@ -140,8 +143,8 @@ Result<void> gltf_check_limits(const std::uint8_t* bytes, std::size_t size, std:
         !r.ok())
         return r;
     if (auto r = check_array(root, "accessors",
-                             {{"count", ImportLimit::Vertices, true}, {"byteOffset", ImportLimit::FileBytes, true}}, path,
-                             limits);
+                             {{"count", ImportLimit::Vertices, true}, {"byteOffset", ImportLimit::FileBytes, true}},
+                             path, limits);
         !r.ok())
         return r;
     // The sparse blocks of the accessors hold counts and offsets too.
