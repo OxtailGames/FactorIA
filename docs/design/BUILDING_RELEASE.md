@@ -53,6 +53,9 @@ FactorIA renders into an offscreen target, so the tests can run without a window
    section as its notes; without the section it fails before publishing.
    The same workflow runs, without publishing, on a pull request that changes it and on "Run workflow".
 
+3. At every version bump run `python3 -I scripts/check-vendored.py` (see "Vendored libraries" below) and read its report
+   before the tag.
+
 A release holds these files (the header of `release.yml` says the same):
 
 | File | What it is | How CI checks it |
@@ -283,6 +286,49 @@ build since this feature carries both `release-1` and `release-2`.
 
 To check by hand what a release holds: `shasum -a 256 -c SHA256SUMS --ignore-missing`, and the signature as
 `docs/GETTING_STARTED.md` describes.
+
+### Vendored libraries
+
+`external/VERSIONS.md` has, besides the version table, a "Provenance and integrity" table: one row per folder of
+`external/` with the upstream repository, the full SHA of the upstream commit (the release tag's commit) and the git tree
+id of the folder as committed (`git rev-parse HEAD:external/<folder>`; it does not depend on CRLF settings and changes on
+any edit). A tooling test (`vendored_versions_test.cpp`) fails when a folder has no row or a row names no folder. An update or
+a patch of a library changes its folder and its row in the same commit.
+
+`python3 -I scripts/check-vendored.py` (standard library only; `--help` says everything) compares each folder's tree id
+with its row (exit 1 on a difference, so a copy edited or updated without its row shows) and asks OSV
+(`https://api.osv.dev/v1/query`) for the vulnerabilities published for the upstream commit, and for the registry package
+of a row that names one, printing id, severity, summary and the versions that fix each. Only library names, versions and
+commit hashes leave the machine. Without a network it says so per library and still checks the trees; `--offline` skips
+OSV, `--fail-on-vulns` makes a finding (or a library it could not ask about) exit 2, `--worktree` compares the folders on
+disk instead of the commit. No record in OSV is not proof of safety (OSV matches a commit against the version ranges of its
+records). A finding is judged by what the engine uses of the library: update it, or note in the CHANGELOG why it does not
+apply.
+
+### Account and repository settings (checklist for the owner)
+
+These live in GitHub's settings, not in a file, so nothing in the repository enforces them: the owner turns them on and
+ticks them here. None of it is done by a script or an agent.
+
+| Setting | Where | Why |
+|---|---|---|
+| Tag ruleset for `v*` | Repository Settings > Rules > Rulesets > New tag ruleset, target `v*`: restrict creations to the owner, block updates and deletions | A release is a tag the release workflow publishes and the editor's updater trusts; a moved or deleted tag would republish or hide one |
+| Branch rules on `main` | Settings > Rules > Rulesets > New branch ruleset on `main`: pull request required, the `CI result` check required, no force push, no deletion, and no bypass list (so it binds administrators) | Nothing reaches `main` unreviewed by CI, not even by an administrator's slip |
+| Dependabot alerts and security updates | Settings > Advanced Security (Code security) > Dependabot alerts, Dependabot security updates | GitHub tells us when an action or a package we use has a published advisory and proposes the update |
+| Require actions pinned to a full-length commit SHA | Settings > Actions > General > Policies > "Require actions to be pinned to a full-length commit SHA" | A workflow cannot run an action by a movable tag or branch. Switch it on only once every workflow pins its actions by SHA (this milestone does it); on before that, every run fails |
+| Private vulnerability reporting | Settings > Advanced Security > Private vulnerability reporting: Enable | It is the channel `SECURITY.md` names; without it the "Report a vulnerability" button does not exist |
+| Two-factor sign-in on the owner's account | Account Settings > Password and authentication (a passkey or security key preferred) | The account can push tags and holds the release secrets; a stolen password alone must not be enough |
+| A deployment environment with a required approval around the release secrets | Settings > Environments > New environment `release`: required reviewer the owner, deployment branches and tags limited to `v*`; move the secrets named below into the environment | Secrets of the repository reach any workflow run that names them; secrets of an environment reach only a job that names it, and only after the owner approves the run |
+
+The jobs that read secrets in `.github/workflows/release.yml`: `publish` ("Publish GitHub Release", step "Sign the
+checksums of the release") reads `FA_RELEASE_SIGNING_KEY`, the Ed25519 key that signs `SHA256SUMS`; and the steps of
+`package` that sign the packages read `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD`, `APPLE_CERT_P12_BASE64`,
+`APPLE_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. For the approval to protect them the
+workflow needs `environment: release` on the job `publish` (and on `package`, which then asks for approval once per
+operating system leg; the signing step can also move into a job of its own that has the environment), and the secrets
+moved from the repository into that environment. Until then the environment does nothing, because a job without an
+`environment:` key never asks for it. A pull request that only changes the workflow runs `package` without the tag, so
+decide whether it should wait for the approval too.
 
 ## Player size budgets
 

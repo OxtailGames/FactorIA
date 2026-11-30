@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.39](chang
 
 ## Unreleased
 
+- **Security policy and vendored libraries:** `SECURITY.md` says how to report a vulnerability in private (GitHub's private vulnerability reporting), what is in scope and that only the latest minor release gets fixes. `external/VERSIONS.md` records for each vendored library the upstream commit and the git tree id of its folder, a test keeps the table and the folders equal, and `scripts/check-vendored.py` lists the folders edited without their row and the vulnerabilities OSV publishes for each library.
+
 ## 0.40.0
 
 Security (M145, M146): FactorIA no longer runs a project's code, or follows its text, just because the project was opened. A project's native plugins, wide tools and tests run only once you trust it (`factoria trust`, the editor's trust dialog), for exactly the files hashed or for the folder; an untrusted project's `AGENTS.md`, skills and every text a command returns reach the AI as data in a fence, never as instructions. Every release is signed (`SHA256SUMS` and its Ed25519 signature), and the editor's Update, `factoria setup players` and every `factoria setup` download check their files against a pinned or signed checksum before they touch anything. A release build runs only its own pack. Also the M79 ray tracing polish.

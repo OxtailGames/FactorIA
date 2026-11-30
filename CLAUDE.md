@@ -155,6 +155,8 @@ progress.
   note with it (a test compares both with CMakeLists.txt), replace every
   `"unreleased"` in tools/common/api_since.json with it and regenerate the docs and typings (docs/design/ARCHITECTURE_CORE.md,
   "Versions"). The user sees it in the window title and at the right end of the editor's menu bar.
+  Also run `python3 -I scripts/check-vendored.py` (vendored trees against `external/VERSIONS.md`, published
+  vulnerabilities from OSV; docs/design/BUILDING_RELEASE.md, "Vendored libraries") and read what it reports.
 - Before the push: `scripts/ci-preflight.sh --lint-only` (the risk scan and what CI's `lint` job runs: format,
   clang-tidy on the changed sources, the CI cache keys and test split; minutes, no build), the Debug build of every
   target, the full Debug `ctest` and the example games' tests (`scripts/agent-build.sh build/agent-main --test

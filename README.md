@@ -208,5 +208,7 @@ commercial, as long as the copyright notice and the license travel with the engi
   notice; the downloads ship them as `THIRD_PARTY_NOTICES.txt`.
 - **The name.** The license covers the code, not the FactorIA name or logo. Say that your game is "made with FactorIA";
   a modified or redistributed engine must not present itself as FactorIA, or as endorsed by it, without permission.
+- **Security.** Report a vulnerability in private, through the repository's Security tab; [SECURITY.md](SECURITY.md)
+  says what is in scope and which versions get fixes.
 - **Conduct.** Issues, pull requests, discussions and the feedback server follow the
   [code of conduct](CODE_OF_CONDUCT.md).
