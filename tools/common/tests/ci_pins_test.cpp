@@ -5,6 +5,8 @@
 // the network or GitHub.
 #include <doctest.h>
 
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -15,13 +17,15 @@
 
 #include "fa/core/hash.h"
 #include "fa_test_paths.h"  // FA_REPO_ROOT
+#include "test_helpers.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
 
 namespace {
 
-// The lines of a text file; a Windows checkout has CRLF and git may add a BOM-less LF-only file the other way: both read alike.
+// The lines of a text file without their line ends: a checkout on Windows has CRLF, one on Linux or macOS has LF, and both
+// read the same.
 std::vector<std::string> lines_of(const stdfs::path& path) {
     std::ifstream in(path, std::ios::binary);
     std::stringstream ss;
@@ -82,6 +86,8 @@ TEST_CASE("ci pins: every action of every workflow is pinned by its commit, with
 }
 
 TEST_CASE("ci pins: a workflow downloads no program without scripts/ci-fetch.sh checking its SHA-256") {
+    const std::regex webRequest(R"((^|[^A-Za-z0-9_-])(Invoke-WebRequest|iwr|Invoke-RestMethod|irm)([^A-Za-z0-9_-]|$))");
+    bool warpExempt = false;
     for (const stdfs::path& file : workflows()) {
         int number = 0;
         for (const std::string& line : lines_of(file)) {
@@ -97,16 +103,77 @@ TEST_CASE("ci pins: a workflow downloads no program without scripts/ci-fetch.sh 
                 line.find("choco install") == std::string::npos,
                 where << ": a package manager installs a file nobody checked: download the pinned installer with "
                          "scripts/ci-fetch.sh");
+            if (!std::regex_search(line, webRequest)) continue;
+            // The one exception: the WARP package of ci.yml, written to warp.nupkg.part and renamed only once its own
+            // WARP_SHA256 check (a few lines below it) passed.
+            const bool warp =
+                file.filename() == "ci.yml" && line.find("Invoke-WebRequest $url -OutFile $part") != std::string::npos;
+            CHECK_MESSAGE(
+                warp,
+                where << ": download with `bash scripts/ci-fetch.sh <url> <sha256> <file>`, which checks the hash");
+            warpExempt = warpExempt || warp;
         }
     }
-    const std::string script = [] {
-        std::string all;
-        for (const std::string& l : lines_of(stdfs::path(FA_REPO_ROOT) / "scripts" / "ci-fetch.sh")) all += l + "\n";
-        return all;
-    }();
-    CHECK(script.find("is not the pinned file: expected SHA-256") != std::string::npos);
-    CHECK(script.find("mv \"$part\" \"$out\"") !=
-          std::string::npos);  // the real name only exists once the hash matched
+    CHECK(warpExempt);  // the exception still exists: when the WARP step changes, this test says so
+    int warpChecks = 0;
+    for (const std::string& line : lines_of(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "ci.yml"))
+        if (!is_comment(line) && line.find("$hash -ne $env:WARP_SHA256") != std::string::npos) ++warpChecks;
+    CHECK(warpChecks == 1);
+}
+
+// scripts/ci-fetch.sh run for real on a file:// URL (bash and curl are on every host that runs this suite except a Windows one
+// without Git Bash on the PATH of the test: there the workflows themselves are the test).
+TEST_CASE("ci pins: ci-fetch.sh keeps a file only when its SHA-256 matches") {
+#ifdef _WIN32
+    MESSAGE("skipped on Windows: the script runs in Git Bash on the runner, which the CI of the Windows job exercises");
+#else
+    testing::TempDir tmp;
+    // A folder with a space and names with a backslash and a quote: `sha256sum <name>` prints a leading backslash before the
+    // hash when the name holds a backslash (a Windows runner's temp folder does).
+    const stdfs::path dir = stdfs::path(tmp.str()) / "dir with space";
+    const stdfs::path source = dir / "source.bin";
+    const std::string payload = "pinned bytes\n";
+    testing::write_all(source, payload);
+    const std::string good = sha256_hex(payload);
+    const std::string script = (stdfs::path(FA_REPO_ROOT) / "scripts" / "ci-fetch.sh").string();
+    std::string url = "file://" + source.string();
+    for (std::size_t at = url.find(' '); at != std::string::npos; at = url.find(' ', at)) url.replace(at, 1, "%20");
+    const stdfs::path out = dir / "out\\dir" / "it's a file.zip";
+    const stdfs::path part = stdfs::path(out.string() + ".part");
+    stdfs::create_directories(out.parent_path());
+
+    auto quoted = [](const std::string& text) {  // one shell word, a quote inside it included
+        std::string q = "'";
+        for (char c : text) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
+        return q + "'";
+    };
+    auto run = [&](const std::string& hash) {
+        const std::string cmd = "bash " + quoted(script) + " " + quoted(url) + " " + quoted(hash) + " " +
+                                quoted(out.string()) + " > /dev/null 2>&1";
+        return std::system(cmd.c_str());
+    };
+
+    CHECK(run(good) == 0);
+    REQUIRE(stdfs::exists(out));
+    CHECK(testing::read_all(out) == payload);
+    CHECK_FALSE(stdfs::exists(part));
+
+    // The hash may be written in capitals.
+    stdfs::remove(out);
+    std::string upper = good;
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    CHECK(run(upper) == 0);
+    CHECK(stdfs::exists(out));
+
+    // A wrong hash: the job fails, the real name is not left behind (not even an older file) and neither is the .part.
+    CHECK(run(std::string(64, '0')) != 0);
+    CHECK_FALSE(stdfs::exists(out));
+    CHECK_FALSE(stdfs::exists(part));
+
+    // Something that is not a hash is refused before anything is downloaded.
+    CHECK(run("abc") != 0);
+    CHECK_FALSE(stdfs::exists(out));
+#endif
 }
 
 TEST_CASE("ci pins: the Windows ccache and Inno Setup downloads list their hash once per workflow") {
@@ -127,11 +194,11 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
     const stdfs::path root(FA_REPO_ROOT);
     const stdfs::path wrapper = root / "platforms" / "android" / "gradle" / "wrapper";
 
-    std::map<std::string, std::pair<std::string, std::string>> pins;  // version -> {bin zip, wrapper jar}
-    const std::regex pin(R"(^(\d[\d.]*)\s+([0-9a-f]{64})\s+([0-9a-f]{64})\s*$)");
+    std::map<std::string, std::pair<std::string, std::string>> pins;  // "<version>-<type>" -> {zip, wrapper jar}
+    const std::regex pin(R"(^(\d[\d.]*)\s+(bin|all)\s+([0-9a-f]{64})\s+([0-9a-f]{64})\s*$)");
     for (const std::string& line : lines_of(root / "tools" / "ci" / "gradle-wrapper-pins.txt")) {
         std::smatch m;
-        if (std::regex_match(line, m, pin)) pins[m[1]] = {m[2], m[3]};
+        if (std::regex_match(line, m, pin)) pins[std::string(m[1]) + "-" + std::string(m[2])] = {m[3], m[4]};
     }
     REQUIRE_FALSE(pins.empty());
 
@@ -146,12 +213,13 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
     }
     std::smatch m;
     const std::string url = props["distributionUrl"];
-    REQUIRE_MESSAGE(std::regex_search(url, m, std::regex(R"(gradle-(\d[\d.]*)-(?:bin|all)\.zip$)")), url);
-    const std::string gradle = m[1];
-    REQUIRE_MESSAGE(pins.count(gradle) == 1, "tools/ci/gradle-wrapper-pins.txt has no line for Gradle " << gradle);
+    REQUIRE_MESSAGE(std::regex_search(url, m, std::regex(R"(gradle-(\d[\d.]*)-(bin|all)\.zip$)")), url);
+    const std::string gradle = std::string(m[1]) + "-" + std::string(m[2]);  // as the zip is named: 8.14.3-bin
+    REQUIRE_MESSAGE(pins.count(gradle) == 1,
+                    "tools/ci/gradle-wrapper-pins.txt has no line for gradle-" << gradle << ".zip");
 
     CHECK_MESSAGE(props["distributionSha256Sum"] == pins[gradle].first,
-                  "distributionSha256Sum is not the published hash of gradle-" << gradle << "-bin.zip");
+                  "distributionSha256Sum is not the published hash of gradle-" << gradle << ".zip");
     auto jar = sha256_file_hex(wrapper / "gradle-wrapper.jar");
     REQUIRE(jar.ok());
     CHECK_MESSAGE(*jar == pins[gradle].second, "gradle-wrapper.jar is not the wrapper jar Gradle "

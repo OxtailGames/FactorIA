@@ -25,17 +25,22 @@ if ! printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
     exit 2
 fi
 
+# The file is read from stdin, never named on the command line: `sha256sum <name>` puts a backslash in front of the hash
+# when the name holds one (a Windows runner's $RUNNER_TEMP is D:\a\_temp), and `shasum` prints the name after the hash.
 sha256_of() {
     if command -v sha256sum > /dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
+        sha256sum < "$1" | cut -d' ' -f1
     elif command -v shasum > /dev/null 2>&1; then
-        shasum -a 256 "$1" | cut -d' ' -f1
+        shasum -a 256 < "$1" | cut -d' ' -f1
     else
-        powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '$1').Hash.ToLower()" | tr -d '\r'
+        # The path travels in the environment, so a quote in it cannot end the PowerShell string.
+        FA_FETCH_FILE="$1" powershell -NoProfile -Command \
+            '(Get-FileHash -Algorithm SHA256 -LiteralPath $env:FA_FETCH_FILE).Hash.ToLower()' | tr -d '\r'
     fi
 }
 
 part="$out.part"
+trap 'rm -f "$part"' EXIT  # a failed download or a wrong hash leaves no .part
 rm -f "$part" "$out"
 curl -fsSL --retry 3 --retry-delay 5 -o "$part" "$url"
 actual="$(sha256_of "$part")"

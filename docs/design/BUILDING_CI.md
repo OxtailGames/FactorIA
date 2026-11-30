@@ -274,7 +274,7 @@ What a workflow runs is named by its content, never by a name someone can move.
   one commit. `scripts/check-ci-pins.py` (the `lint` job and `ci-preflight.sh --lint-only`) and the test
   `ci_pins_test.cpp` fail on any `uses:` that is a tag, a branch or a short SHA, or has no version comment; `./` actions
   and `docker://` images are not checked. `.github/dependabot.yml` opens ONE grouped pull request a week with every
-  newer release (the commit and the comment move together). By hand: `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`
+  newer minor or patch release (the commit and the comment move together); a new major is its own pull request. By hand: `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`
   gives the object; when its `type` is `tag` (an annotated tag) run `gh api repos/<owner>/<repo>/git/tags/<sha>` and take
   its `object.sha`, the commit; `gh api repos/<owner>/<repo>/commits/<sha>` confirms it exists.
 - **Downloads.** A file a job downloads and then runs or unpacks is listed once, at the top of its workflow (`env:` of
@@ -287,13 +287,21 @@ What a workflow runs is named by its content, never by a name someone can move.
   `innosetup-<version>.exe.issig` beside the installer (GitHub release `is-<version with _>` of `jrsoftware/issrc`). To
   move a pin, change the version, the URL and the hash together. The Windows installer is run only after the check, with
   `/VERYSILENT`. The WARP package keeps its own hash check (`WARP_SHA256` in `ci.yml`), and the tools `factoria setup`
-  downloads are checked against the table of `fa/tooling/setup.h`. The test refuses a `curl`, `wget` or `choco install` in a workflow.
+  downloads are checked against the table of `fa/tooling/setup.h`. The test refuses a `curl`, `wget`, `Invoke-WebRequest` or `choco install` in a workflow (the WARP
+  download is the one named exception), and it runs `ci-fetch.sh` on a `file://` URL: right hash keeps the file, wrong
+  hash leaves neither the file nor its `.part`.
   Not hashed: the Emscripten SDK (`git clone` of emsdk, then `emsdk install` of the version of `EMSDK_VERSION`, cached by
-  that version), the `apt-get` and `brew` packages of the runner images, and the Gradle distribution of a CI build, which
-  the wrapper checks itself (next item).
+  that version), the `apt-get` and `brew` packages of the runner images, the Android SDK packages that `sdkmanager`
+  installs (`ndk;27.2.12479018`, `cmake;3.31.6`, `build-tools;35.0.0`, `platforms;android-36` in `ci.yml` and
+  `release.yml`: pinned by version, and `sdkmanager` checks the checksum its own repository manifest lists), the
+  `clang-format` and `clang-tidy` wheels of `scripts/lint-tools.sh` (pinned by version in that file and installed by `pip`
+  from PyPI, which checks the hash its index lists but not one recorded here: the per-platform wheels and their
+  dependencies would need a `--require-hashes` list for every OS and Python), and the Gradle distribution of a CI build,
+  which the wrapper checks itself (next item).
 - **Gradle.** `platforms/android/gradle/wrapper/gradle-wrapper.properties` has `distributionSha256Sum`, which the wrapper
   checks against the distribution it downloads, and the wrapper jar is the one Gradle publishes for that version:
-  `tools/ci/gradle-wrapper-pins.txt` records both hashes (`gradle-<v>-bin.zip.sha256` and `gradle-<v>-wrapper.jar.sha256`
+  `tools/ci/gradle-wrapper-pins.txt` records both hashes for the version and type (`-bin` or `-all`) that
+  `distributionUrl` names (`gradle-<v>-<type>.zip.sha256` and `gradle-<v>-wrapper.jar.sha256`
   of `services.gradle.org/distributions`), and the check and the test compare the files with it, offline. The exporter
   copies this folder into every exported Android project, so an exported project has the same pinned wrapper. To move to
   another Gradle, take the jar from the `gradle/gradle` repository at tag `v<version>`

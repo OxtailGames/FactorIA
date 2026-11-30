@@ -3,11 +3,12 @@
 # project runs). The checks are scripts/check-ci-pins.py (scripts/ci-preflight.sh --lint-only, CI's lint job) and the test
 # "gradle wrapper: ..." of tools/common/tests/ci_pins_test.cpp.
 #
-# A line per version: <version> <SHA-256 of gradle-<version>-bin.zip> <SHA-256 of gradle-wrapper.jar>. The two hashes are the
-# ones Gradle publishes, never computed from a download:
-#   curl -fsSL https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256
+# A line per version and distribution type: <version> <bin|all> <SHA-256 of gradle-<version>-<type>.zip> <SHA-256 of
+# gradle-wrapper.jar>. The two hashes are the ones Gradle publishes, never computed from a download (the type is the one
+# distributionUrl names):
+#   curl -fsSL https://services.gradle.org/distributions/gradle-<version>-<type>.zip.sha256
 #   curl -fsSL https://services.gradle.org/distributions/gradle-<version>-wrapper.jar.sha256
 # To move to a new Gradle: take the jar from the gradle/gradle repository at tag v<version>
 # (gradle/wrapper/gradle-wrapper.jar), put the new line here, set distributionUrl and distributionSha256Sum in
 # platforms/android/gradle/wrapper/gradle-wrapper.properties, and run the two checks above.
-8.14.3 bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531 7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172
+8.14.3 bin bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531 7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172

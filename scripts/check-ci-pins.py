@@ -9,8 +9,8 @@ Offline, no dependency but Python 3 (it runs in the `lint` job before anything i
      comment: `uses: actions/checkout@<40 hex>  # v4.4.0`. A tag, a branch or a short SHA can be moved by whoever owns the
      action; a commit cannot. Local actions (`./...`) and `docker://` images are not checked.
   2. The Android export's Gradle (platforms/android/gradle/wrapper): `distributionSha256Sum` of the wrapper properties and
-     the SHA-256 of gradle-wrapper.jar are the ones tools/ci/gradle-wrapper-pins.txt lists for the version of
-     `distributionUrl` (the hashes Gradle publishes).
+     the SHA-256 of gradle-wrapper.jar are the ones tools/ci/gradle-wrapper-pins.txt lists for the version and
+     type (`-bin` or `-all`) of `distributionUrl` (the hashes Gradle publishes).
 
 The same rules are tested by tools/common/tests/ci_pins_test.cpp. docs/design/BUILDING_CI.md, "Pinned actions and downloads".
 """
@@ -75,26 +75,31 @@ def check_gradle(root):
         line = line.strip()
         if line and not line.startswith("#"):
             parts = line.split()
-            if len(parts) != 3:
-                problems.append(f"{pins_file.relative_to(root).as_posix()}: `{line}` is not `<version> <bin zip sha256> <wrapper jar sha256>`")
+            if len(parts) != 4 or parts[1] not in ("bin", "all"):
+                problems.append(
+                    f"{pins_file.relative_to(root).as_posix()}: `{line}` is not "
+                    "`<version> <bin|all> <distribution zip sha256> <wrapper jar sha256>`"
+                )
             else:
-                pins[parts[0]] = parts[1:]
+                pins[(parts[0], parts[1])] = parts[2:]
     props = {}
     for line in read_lines(props_file):
         if "=" in line and not line.lstrip().startswith("#"):
             key, value = line.split("=", 1)
             props[key.strip()] = value.strip().replace("\\:", ":")
-    m = re.search(r"gradle-([0-9][0-9.]*)-(?:bin|all)\.zip$", props.get("distributionUrl", ""))
+    m = re.search(r"gradle-([0-9][0-9.]*)-(bin|all)\.zip$", props.get("distributionUrl", ""))
     if not m:
         return problems + [f"{props_file.relative_to(root).as_posix()}: distributionUrl names no gradle-<version>-bin.zip"]
-    version = m.group(1)
-    if version not in pins:
-        return problems + [f"tools/ci/gradle-wrapper-pins.txt: no line for Gradle {version} (distributionUrl of the wrapper)"]
-    dist_sha, jar_sha = pins[version]
+    version, kind = m.group(1), m.group(2)
+    if (version, kind) not in pins:
+        return problems + [
+            f"tools/ci/gradle-wrapper-pins.txt: no line for gradle-{version}-{kind}.zip (distributionUrl of the wrapper)"
+        ]
+    dist_sha, jar_sha = pins[(version, kind)]
     if props.get("distributionSha256Sum", "").lower() != dist_sha:
         problems.append(
             f"{props_file.relative_to(root).as_posix()}: distributionSha256Sum is not the published hash of "
-            f"gradle-{version}-bin.zip ({dist_sha})"
+            f"gradle-{version}-{kind}.zip ({dist_sha})"
         )
     actual = hashlib.sha256(jar_file.read_bytes()).hexdigest()
     if actual != jar_sha:
