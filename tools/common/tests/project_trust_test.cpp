@@ -336,6 +336,84 @@ TEST_CASE("project trust: folder mode stays trusted whatever changes") {
     }
 }
 
+TEST_CASE("project trust: project_in_trust_record is true only for a project the person accepted") {
+    Trust t;
+    // nothing to gate, nobody recorded it: trusted to run (nothing runs), but not in the record
+    const stdfs::path plain = t.project("plain");
+    CHECK(project_trusted(plain));
+    CHECK_FALSE(project_in_trust_record(plain));
+    CHECK(project_trust_status(plain).source == "nothing to gate");
+    CHECK_FALSE(project_trust_status(plain).inRecord);
+    CHECK_FALSE(project_in_trust_record(t.work.path / "no-such-folder"));
+    // a flat project (no id in factoria.json): only a version entry can record it
+    const stdfs::path flat = t.work.path / "flat";
+    write_text(flat / "factoria.json", R"({"format":"factoria.project/1","name":"Flat"})");
+    CHECK_FALSE(project_in_trust_record(flat));
+    CHECK_FALSE(grant_project_trust(flat, TrustMode::Folder).ok());
+    CHECK_FALSE(project_in_trust_record(flat));
+    REQUIRE(grant_project_trust(flat, TrustMode::Version).ok());
+    CHECK(project_in_trust_record(flat));
+    CHECK(project_trust_status(flat).inRecord);
+    CHECK(project_trusted(flat));
+    // a version entry stops holding when a gated file is added: the person accepted other files
+    write_text(flat / "tools/new.js", "export default { name: 'a.b' };\n");
+    CHECK_FALSE(project_in_trust_record(flat));
+    REQUIRE(forget_project_trust(flat).ok());
+    // a folder entry holds whatever changes while the id is the same
+    REQUIRE(grant_project_trust(plain, TrustMode::Folder).ok());
+    CHECK(project_in_trust_record(plain));
+    write_text(plain / "tools/later.js", kWideTool);
+    CHECK(project_in_trust_record(plain));
+    CHECK(project_trust_status(plain).inRecord);
+    // another project put in the same place (a new id) is not the one that was accepted
+    write_text(plain / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.other","name":"Other"})");
+    CHECK_FALSE(project_in_trust_record(plain));
+    REQUIRE(forget_project_trust(plain).ok());
+    // a project with nothing to gate whose folder entry has another id: trusted to run, not in the record
+    const stdfs::path moved = t.project("moved");
+    REQUIRE(grant_project_trust(moved, TrustMode::Folder).ok());
+    write_text(moved / "factoria.json", R"({"format":"factoria.project/1","id":"com.test.moved","name":"Moved"})");
+    CHECK(project_trusted(moved));
+    CHECK_FALSE(project_in_trust_record(moved));
+    // FACTORIA_TRUSTED_PROJECTS, where the command line honours it
+    const stdfs::path named = t.project("named");
+    CHECK_FALSE(project_in_trust_record(named));
+    {
+        const HonourEnv cli;
+        put_env("FACTORIA_TRUSTED_PROJECTS", fs::path_to_utf8(named));
+        CHECK(project_in_trust_record(named));
+        CHECK_FALSE(project_in_trust_record(plain));
+        put_env("FACTORIA_TRUSTED_PROJECTS", "");
+    }
+    {
+        const DropGuard drop;  // a program that does not read it (mcp, the editor)
+        put_env("FACTORIA_TRUSTED_PROJECTS", fs::path_to_utf8(named));
+        CHECK_FALSE(project_in_trust_record(named));
+        put_env("FACTORIA_TRUSTED_PROJECTS", "");
+    }
+}
+
+TEST_CASE("project trust: project.create and the example download record what they made; a project made inside an "
+          "unrecorded one is not recorded") {
+    Trust t;
+    const stdfs::path made = t.work.path / "made";
+    REQUIRE(create_project(fs::path_to_utf8(made), "2d-empty", {}).ok());
+    CHECK_FALSE(project_in_trust_record(made));  // create_project alone is not a person's act
+    CHECK(trust_project_created_by_command(made));
+    CHECK(project_in_trust_record(made));
+    // a plain downloaded project with nothing to gate: a project made inside it is not recorded
+    const stdfs::path outer = t.project("outer");
+    CHECK(project_trusted(outer));
+    const stdfs::path inner = outer / "inner";
+    REQUIRE(create_project(fs::path_to_utf8(inner), "2d-empty", {}).ok());
+    CHECK_FALSE(trust_project_created_by_command(inner));
+    CHECK_FALSE(project_in_trust_record(inner));
+    // once the person records the outer one, it is
+    REQUIRE(grant_project_trust(outer, TrustMode::Folder).ok());
+    CHECK(trust_project_created_by_command(inner));
+    CHECK(project_in_trust_record(inner));
+}
+
 TEST_CASE("project trust: a stale review is refused, so one accepts exactly what was shown") {
     Trust t;
     const stdfs::path dir = t.project("game", R"({"demo":{"path":"plugins/demo"}})");

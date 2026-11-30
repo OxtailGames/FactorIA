@@ -17,7 +17,8 @@ void register_project_trust_commands(CommandRegistry& registry, const std::strin
     info.summary =
         "Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it.";
     info.description =
-        "Returns {trusted, mode (\"version\" | \"folder\"), recorded, source (\"record\" | \"environment\" | "
+        "Returns {trusted, mode (\"version\" | \"folder\"), recorded, inRecord (the person accepted it: false for "
+        "\"nothing to gate\" that nobody recorded), source (\"record\" | \"environment\" | "
         "\"nothing to gate\" | \"none\"), when, projectKey, needsDecision, incomplete, items[], changes[], howToTrust, "
         "problems[]}. `items` lists what a person must accept: the plugins section of factoria.json, each plugin's "
         "native library (with its path, `outsideProject` for an absolute path or a ${NAME}), every tools/**/*.js the "

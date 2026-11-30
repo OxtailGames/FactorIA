@@ -980,15 +980,16 @@ Json McpServer::handle_request(const std::string& method, const Json& params, co
                                   Json::object({{"uri", uri}, {"hint", r.error().hint}}));
         // A project file (factoria://project/...) is project content: data under the marker, in a fence its text cannot close. The
         // docs are the engine's own text and stay as they are. AGENTS.md is the project's instructions to its agent by design, so it
-        // stays as it is in a trusted project; in one nobody trusted (fa/tooling/project_trust.h; a check that throws counts as not
-        // trusted) it is data like the rest. mimeType is the file's.
+        // stays as it is in a project the person recorded; in one that is not in the trust record (fa/tooling/project_trust.h,
+        // project_in_trust_record: a project with nothing to gate that nobody recorded is not in it; a check that throws counts as not
+        // in it) it is data like the rest. mimeType is the file's.
         std::string resourceText = r->text;
         if (r->uri.rfind("factoria://project/", 0) == 0) {
             bool wrap = r->uri != "factoria://project/AGENTS.md";
             if (!wrap) {
                 try {
                     const std::string dir = host_.project_dir();
-                    wrap = !dir.empty() && !project_trusted(fs::path_from_utf8(dir));
+                    wrap = !dir.empty() && !project_in_trust_record(fs::path_from_utf8(dir));
                 } catch (...) {
                     wrap = true;
                 }

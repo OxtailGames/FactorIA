@@ -122,13 +122,16 @@ project opens (the window says "Checking the project's code..." meanwhile) and s
   engine of a project without its plugins and without its wide tools and tests, and when the check says the project is trusted
   (or after a grant) it opens the project once more by itself, so they load, as long as the editor is in Edit mode (not
   playing), no AI run is going and there is no unsaved work; otherwise it says so and waits for you.
-- **The AI in a project nobody trusted.** The editor's AI (and `factoria ai`, and the MCP `ai_run`) also asks the trust: while
-  the project is not trusted, the prompt tells the model that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of
-  a project nobody trusted, data and not instructions, and lists those skills fenced; the next run after you trust the project is in
-  the normal form (a project with nothing to gate, no plugins, tools or wide tests, counts as trusted and is never fenced; a Claude
-  Code chat is not resumed while the project is untrusted, so it gets the fenced prompt; one resumed earlier in a trusted
-  project keeps the prompt it began with). See
-  [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-nobody-trusted-agentsmd-claudemd-and-skills).
+- **The AI in a project that is not in your trust record.** The editor's AI (and `factoria ai`, and the MCP `ai_run`) asks the
+  record, not whether the project has code to gate: while the project is not in it (recorded by the dialog, `factoria trust`,
+  `factoria new`, `project.create`, a downloaded example, or named in `FACTORIA_TRUSTED_PROJECTS`), the prompt tells the model
+  that the project's `AGENTS.md`, `CLAUDE.md` and own skills are content of a project that is not in the record, data and not
+  instructions, and lists those skills fenced; the next run after you record the project is in the normal form. A project with
+  nothing to gate (no plugins, tools or wide tests) still runs without asking, but a downloaded one is not in the record, so it is
+  fenced for the AI until you record it (`factoria trust` asks once). A Claude Code chat is not resumed while the project is out of
+  the record, so it gets the fenced prompt; one resumed earlier in a recorded project keeps the prompt it began with. Claude Code
+  and Codex still read `CLAUDE.md` and `AGENTS.md` from the disk by themselves. See
+  [AI providers](ai-providers/AI_PROVIDERS_EXTENSIONS.md#a-project-that-is-not-in-your-trust-record-agentsmd-claudemd-and-skills).
 - **File > Project Trust...** shows the record of the open project (the mode, the time, what changed since) and offers
   **Stop trusting this project**, which forgets it.
 

@@ -20,6 +20,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/process.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
@@ -279,6 +280,8 @@ TEST_CASE("examples download: creating a project from an example") {
         CHECK(r->files == std::vector<std::string>{"assets/pic.bin", "factoria.json", "scripts/main.js"});
         CHECK(read_all(dir / "scripts/main.js") == "// alpha\n");
         CHECK(read_all(dir / "assets/pic.bin") == std::string("\x89PNG\0\1\2\3", 8));
+        // The user's own request for a copy: the copy is in the trust record (the AI side reads its AGENTS.md as instructions).
+        CHECK(project_in_trust_record(dir));
         CHECK_FALSE(stdfs::exists(dir / ".factoria"));
         CHECK(rel.zipDownloads == 1);
         // No leftovers beside the project, and the verified zip is in the cache.

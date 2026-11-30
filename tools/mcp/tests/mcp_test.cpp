@@ -21,6 +21,7 @@
 #include "fa/mcp/stdio.h"
 #include "fa/mcp/transport.h"
 #include "fa/tooling/feedback_share.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "fa/core/command.h"
 #include "fa/core/deprecation.h"
@@ -1588,12 +1589,27 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
     const std::string text = proj["result"]["contents"][0]["text"].get<std::string>();
     CHECK(proj["result"]["contents"][0]["mimeType"] == "application/json");
     CHECK(text.rfind(fa::project_content_marker() + "\n" + std::string(5, '`') + "\n", 0) == 0);
-    // AGENTS.md is the project's instructions to its agent in a trusted project: it is not data.
+    // AGENTS.md is the project's instructions to its agent only in a project the person recorded (M145.5): this one has nothing to
+    // gate, so it is trusted to run, but nobody recorded it, and the file is data under the marker, in a fence. The record is the
+    // test's own file, outside the project folder.
+    TempDir recordDir;
+    fa::set_project_trust_file_for_test(fa::fs::path_to_utf8(recordDir.path / "project-trust.json"));
+    struct RestoreRecord {
+        ~RestoreRecord() { fa::set_project_trust_file_for_test(""); }
+    } restoreRecord;
     std::ofstream(f.tmp.path / "AGENTS.md") << "Use fs_read first.";
+    CHECK(fa::project_trusted(f.tmp.path));
+    CHECK_FALSE(fa::project_in_trust_record(f.tmp.path));
+    const Json notRecorded = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
+    REQUIRE(notRecorded.contains("result"));
+    CHECK(notRecorded["result"]["contents"][0]["text"].get<std::string>().rfind(
+              fa::project_content_marker() + "\n```\nUse fs_read first.", 0) == 0);
+    // Once the person records it, the same file is plain.
+    REQUIRE(fa::grant_project_trust(f.tmp.path, fa::TrustMode::Version).ok());
     const Json agents = f.rpc("resources/read", {{"uri", "factoria://project/AGENTS.md"}});
     REQUIRE(agents.contains("result"));
     CHECK(agents["result"]["contents"][0]["text"] == "Use fs_read first.");
-    // A project nobody trusted (a tool nobody approved): the same file is data under the marker, in a fence. A new file is seen by the
+    // A recorded project with a tool nobody approved: the same file is data under the marker, in a fence. A new file is seen by the
     // walk of the project, not by a file time, and the facts cache keeps only files whose times are over 2 s old: a file written
     // just now is never a stale entry, so the coarse file times of Windows cannot make this pass or fail by chance.
     {

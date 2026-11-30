@@ -316,9 +316,9 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     images_.clear();
     imagePaths_.clear();
     SessionResult r;
-    runTrusted_.reset();
+    runInRecord_.reset();
     trustWarned_ = false;
-    const ScopedRunProjectTrust runTrust(run_trusted());
+    const ScopedRunProjectTrust runTrust(run_in_record());
     for (const auto& path : imageFiles) {
         auto img = load_image_data(path);
         if (!img) {
@@ -402,21 +402,21 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
     return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
 }
 
-bool AgentSession::run_trusted() {
-    if (runTrusted_) return *runTrusted_;
+bool AgentSession::run_in_record() {
+    if (runInRecord_) return *runInRecord_;
     // No project: nothing to distrust.
     bool trusted = false;
     try {
-        trusted = opt_.projectTrusted
-                      ? opt_.projectTrusted()
-                      : (opt_.projectDir.empty() || fa::project_trusted(fa::fs::path_from_utf8(opt_.projectDir)));
+        trusted = opt_.projectInTrustRecord ? opt_.projectInTrustRecord()
+                                            : (opt_.projectDir.empty() ||
+                                               fa::project_in_trust_record(fa::fs::path_from_utf8(opt_.projectDir)));
     } catch (const std::exception& e) {
         if (!trustWarned_) {  // once per run, however often the answer is asked again
             trustWarned_ = true;
             AgentEvent info;
             info.type = AgentEvent::Type::Info;
-            info.text = std::string("Could not check whether the project is trusted (") + e.what() +
-                        "); treating it as not trusted for this run.";
+            info.text = std::string("Could not check whether the project is in the trust record (") + e.what() +
+                        "); treating it as not in the record for this run.";
             emit(info, 0, opt_.role);
         }
     } catch (...) {
@@ -424,18 +424,19 @@ bool AgentSession::run_trusted() {
             trustWarned_ = true;
             AgentEvent info;
             info.type = AgentEvent::Type::Info;
-            info.text = "Could not check whether the project is trusted; treating it as not trusted for this run.";
+            info.text = "Could not check whether the project is in the trust record; treating it as not in the record "
+                        "for this run.";
             emit(info, 0, opt_.role);
         }
     }
-    runTrusted_ = trusted;
+    runInRecord_ = trusted;
     return trusted;
 }
 
 // The skills this role is offered, for its system prompt (docs/SKILLS.md). `native`: the CLI lists them itself.
 static void add_prompt_skills(PromptContext& pctx, const AiConfig& config, const SessionOptions& opt,
-                              const std::string& role, bool native, bool projectTrusted) {
-    pctx.projectTrusted = projectTrusted;
+                              const std::string& role, bool native, bool projectInTrustRecord) {
+    pctx.projectInTrustRecord = projectInTrustRecord;
     SkillsContext sctx;
     sctx.projectDir = opt.projectDir;
     sctx.env = opt.env;
@@ -495,22 +496,23 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     // Claude Code lists the skills itself. Codex also finds them (.agents/skills of the project), but the prompt keeps its lines: a
     // Codex that does not scan that folder (an older one) still knows the names and reads them with skills_read.
     add_prompt_skills(pctx, config_, opt_, role, extPlan.support.skills && pc.kind == ProviderKind::ClaudeCode,
-                      run_trusted());
+                      run_in_record());
     const std::string fullPrompt = build_system_prompt(pctx) + "\n\n# Task\n" + task;
     // A follow-up message continues the CLI's session: the system prompt is already part of it, so only the task is sent.
-    // A project nobody trusted never continues a session: a resumed one does not get the prompt again, so it would keep the normal form
-    // it began with (the project may have lost its trust since: a pull changed a gated file).
-    const bool canResume = depth == 0 && pctx.projectTrusted && cli_supports_resume(pc);
+    // A project that is not in the trust record never continues a session: a resumed one does not get the prompt again, so it would keep
+    // the normal form it began with (the project may have left the record since: a pull changed a gated file).
+    const bool canResume = depth == 0 && pctx.projectInTrustRecord && cli_supports_resume(pc);
     const Conversation& prev = opt_.conversation;
-    if (depth == 0 && !pctx.projectTrusted && cli_supports_resume(pc) && !prev.cliSessionId.empty() &&
+    if (depth == 0 && !pctx.projectInTrustRecord && cli_supports_resume(pc) && !prev.cliSessionId.empty() &&
         prev.key == pc.name) {
         // A session of this chat is dropped: the chat would look forgetful for no visible reason, so say why and what ends it. (Not on the
         // first message of a chat: nothing is lost yet.)
         AgentEvent info;
         info.type = AgentEvent::Type::Info;
-        info.text = "This project is not trusted, so " + pc.name +
-                    " starts a fresh session each time and does not remember earlier messages. Run `factoria trust` "
-                    "(or File > Project Trust... in the editor) to let it continue one session.";
+        info.text = "This project is not in your trust record, so " + pc.name +
+                    " starts a fresh session each time and does not remember earlier messages, and its AGENTS.md, "
+                    "CLAUDE.md and skills reach the model as data, not instructions. Run `factoria trust` (or "
+                    "File > Project Trust... in the editor) to let it continue one session.";
         emit(info, depth, role);
     }
     const bool resuming = canResume && !prev.cliSessionId.empty() && prev.key == pc.name;
@@ -537,8 +539,8 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     req.pluginDirs = extPlan.pluginDirs;
     req.skillDirs = extPlan.skillDirs;
     req.skillDirs.insert(req.skillDirs.end(), extPlan.implicitSkillDirs.begin(), extPlan.implicitSkillDirs.end());
-    if (!pctx.projectTrusted) {
-        // A project nobody trusted: its own skills are not handed to the CLI as skills of its own (Claude Code's plugin, Codex's
+    if (!pctx.projectInTrustRecord) {
+        // A project that is not in the trust record: its own skills are not handed to the CLI as skills of its own (Claude Code's plugin, Codex's
         // .agents/skills); the prompt lists them fenced as data instead.
         req.skillDirs.erase(std::remove_if(req.skillDirs.begin(), req.skillDirs.end(),
                                            [&](const std::string& d) {
@@ -810,8 +812,8 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
     // declared nothing, which would ask again after almost every call.
     if (const CommandInfo* written = registry_.info(it->second);
         written && written->capabilitiesDeclared && written->capabilities.has(Capability::WriteProject)) {
-        runTrusted_.reset();
-        ScopedRunProjectTrust::update(run_trusted());
+        runInRecord_.reset();
+        ScopedRunProjectTrust::update(run_in_record());
     }
     if (!cr.ok) {
         // A command the model has not seen the definition of (listed in the catalog, not offered in full): the schema comes
@@ -993,7 +995,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     planOptions.catalog = opt_.toolCatalog;
     const ToolPlan plan = plan_tools(registry_, planOptions);
     pctx.toolCatalog = plan.catalogText;
-    add_prompt_skills(pctx, config_, opt_, role, false, run_trusted());
+    add_prompt_skills(pctx, config_, opt_, role, false, run_in_record());
     req.system = build_system_prompt(pctx);
     req.tools = plan.tools;
     if (!toolServers.empty()) {

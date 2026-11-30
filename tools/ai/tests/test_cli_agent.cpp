@@ -926,6 +926,7 @@ TEST_CASE(
     auto run = [&](const std::string& task, const Conversation& conv, const std::vector<std::string>& images = {}) {
         SessionOptions so;
         so.projectDir = dir.str();
+        so.projectInTrustRecord = [] { return true; };  // a recorded project: a session is resumed only in one
         so.conversation = conv;
         AgentSession s(registry, cfg, so);
         s.set_event_handler([&](const AgentEvent& e) { events.push_back(e); });
