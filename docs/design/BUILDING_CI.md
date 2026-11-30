@@ -28,8 +28,10 @@ Windows (Git Bash). To change a version, edit that file.
 constructor mistakes, redundant expressions, `std::move` of a const...), no style or modernizing checks, and every hit is
 an error. `scripts/tidy-changed.sh <base> [build-dir]` runs them over the first-party `.cpp` files changed against the
 base, with the `compile_commands.json` of a CMake configure (`build/tidy`, configured on first use). The headers a
-build writes are made first, and their custom commands belong to library targets, so Ninja builds those libraries too:
-seconds with a warm compiler cache, about twenty minutes on a CI runner without one. Files that only a commit of `.git-blame-ignore-revs` changed (a repository-wide reformat) are
+build writes are made first, by themselves: each embedded-files command (`fa_embed_files` in
+`cmake/FactoriaHelpers.cmake`) belongs to its own `fa_embed_<name>` target, which the library waits for, so asking for
+a header builds no library (nine steps, no compiler run, a few seconds; a command that belongs to the library it feeds
+makes Ninja build everything that library links first, about 970 steps). Files that only a commit of `.git-blame-ignore-revs` changed (a repository-wide reformat) are
 left out. A false positive: rewrite the line or end it with `// NOLINT(<check>)` and a reason.
 
 Both scripts exit 0 when clean, 1 when they found something (files to format, a tidy diagnostic) and 2 when the tool
