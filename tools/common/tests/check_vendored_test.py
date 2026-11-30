@@ -89,7 +89,8 @@ def main():
         # A complete answer without vulnerabilities: nothing incomplete, exit 0 even with --fail-on-vulns.
         status, out, err, _ = run(module, root, [{"vulns": []}], ["--json", "--fail-on-vulns"])
         report = json.loads(out)
-        assert status == 0 and report["incomplete"] == [] and report["vulnerabilities"] == {"libx": []}, (status, report)
+        assert status == 0 and report["incomplete"] == [], (status, report)
+        assert report["vulnerabilities"] == {"libx": []}, (status, report)
 
         # A failing first page is "no answer", not a partial list.
         status, out, err, _ = run(module, root, [urllib.error.URLError("down")], ["--json", "--fail-on-vulns"])

@@ -228,12 +228,11 @@ TEST_CASE("gradle wrapper: the properties and the jar match the hashes Gradle pu
 }
 
 // The Emscripten SDK installer is a git repository: a plain clone is whatever the tip of emsdk is that day. A workflow
-// that gets it (clone or fetch) names the commit of the emsdk tag in `EMSDK_COMMIT` and fetches or checks out only that, and that commit is the one
-// `factoria setup webplayer` downloads (tools/common/src/setup_pins.cpp).
+// that gets it (clone or fetch) names the commit of the emsdk tag in `EMSDK_COMMIT` and fetches or checks out only that,
+// and that commit is the one `factoria setup webplayer` downloads (tools/common/src/setup_pins.cpp).
 TEST_CASE("ci pins: a workflow that gets emsdk fetches the pinned commit of its tag") {
     const SetupPin* pin = find_setup_pin("emsdk");
-    INFO("the emsdk pin of tools/common/src/setup_pins.cpp was not found for any host/arch");
-    REQUIRE(pin != nullptr);
+    REQUIRE_MESSAGE(pin != nullptr, "the emsdk pin of tools/common/src/setup_pins.cpp was not found for any host/arch");
     const std::string prefix = "https://github.com/emscripten-core/emsdk/archive/";
     REQUIRE(pin->url.rfind(prefix, 0) == 0);
     const std::string expected = pin->url.substr(prefix.size(), 40);
