@@ -323,6 +323,8 @@ bool terrain_height_at(const World& world, Entity terrain, float worldX, float w
 
 // The heights of every Terrain of a World, by entity. Loaded the first time something asks (a missing or wrong file is reported
 // once with the entity and the fix, and the terrain then draws and collides with nothing, until its `heightmap` changes).
+// The pictures it decodes are read under World::import_limits(), which only the main thread writes: a job that reads a terrain
+// file in the background takes a copy of the limits when it is launched (the renderer does).
 class TerrainStore {
 public:
     struct Entry {

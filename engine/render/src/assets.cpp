@@ -499,9 +499,9 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
 // own skin; a skin with more than kMaxSkinJoints joints is not drawn skinned, so the part stays in bind pose.
 void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>& skeleton, int node, int primitive,
-                  PreparedPart& part, std::vector<std::string>& warnings) {
+                  PreparedPart& part, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (!skeleton) {
-        auto r = load_skeleton(path);
+        auto r = load_skeleton(path, limits);
         if (!r) return;
         skeleton = *r;
     }
@@ -531,6 +531,11 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
                  std::string& error, const ImportLimits& limits) {
+    if (auto fit = gltf_check_limits(bytes, size, path, limits);
+        !fit) {  // the counts the file declares, before cgltf reads them
+        error = fit.error().message + " " + fit.error().hint;
+        return false;
+    }
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -585,7 +590,7 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
             if (!read_primitive(prim, world, normalMat, part.verts, part.idx, part.uv1, part.color1)) continue;
             compute_bounds(part.verts, part.material.bmin, part.material.bmax);
             prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings, limits);
-            prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings);
+            prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings, limits);
             out.bmin = min(out.bmin, part.material.bmin);
             out.bmax = max(out.bmax, part.material.bmax);
             out.parts.push_back(std::move(part));

@@ -356,7 +356,7 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         geometry = world.meshes().geometry(mesh);
     } else {
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
-        auto loaded = load_mesh_geometry(mesh);
+        auto loaded = load_mesh_geometry(mesh, world.import_limits());
         if (!loaded) {
             problem = loaded.error().to_string();
             return nullptr;

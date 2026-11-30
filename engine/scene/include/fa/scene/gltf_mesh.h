@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/types.h"
 #include "fa/scene/mesh_store.h"
 
@@ -36,10 +37,12 @@ struct GltfMesh {
     std::size_t meshNodes = 0;  // nodes that carried a mesh
 };
 
-// `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong.
-Result<GltfMesh> read_gltf_mesh(const std::string& path);
+// `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong. A file over `limits` (the
+// project's importLimits, fa/core/import_limits.h) is refused with the teaching message of check_import_limit.
+Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits = {});
 // The same on a file already in memory (a .glb, or a .gltf whose buffers are embedded; an external .bin is looked up through fa::fs
 // next to `path`, which names the file in the errors and is not read). The fuzz target `gltf` and tests call it.
-Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path);
+Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
+                                      const ImportLimits& limits = {});
 
 }  // namespace fa

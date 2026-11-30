@@ -10,6 +10,7 @@
 
 #include "test_host.h"
 #include "../src/script_storage.h"
+#include "fa/core/compress.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -870,6 +871,38 @@ TEST_CASE("storage: an encrypted value is sealed on disk, round-trips (with and 
     CHECK(slurp_file(dir / "gold.json").find("\"value\"") != std::string::npos);
     CHECK(ev_err(h, "storage.set('a', 1, {encrpyt: true})").find("did you mean 'encrypt'") != std::string::npos);
     CHECK(ev_err(h, "storage.set('a', 1, {encrypt: 'yes'})").find("true or false") != std::string::npos);
+}
+
+TEST_CASE("storage: a save whose compressed value claims too much says so about the save, not about importLimits") {
+    const std::string z = zlib_compress("{\"gold\": 5}");
+    const std::string data = base64_encode(z.data(), z.size());
+    auto read = [&](const std::string& n) {
+        storage_files::Decoded d;
+        std::string problem;
+        const std::string text = "{\"key\": \"slot9\", \"z\": \"zlib\", " + (n.empty() ? "" : "\"n\": " + n + ", ") +
+                                 "\"data\": \"" + data + "\"}";
+        const bool ok = storage_files::decode(text, d, problem);
+        return std::make_pair(ok, problem);
+    };
+    CHECK(read("12").first);
+    CHECK(read("").first);
+    // 5 GB claimed: over what a save may hold. Never "raise importLimits in factoria.json": a save is not a project import.
+    for (const std::string& n :
+         {std::string("5000000000"), std::string("100000")}) {  // too big; more than 1032 x its data
+        const auto [ok, problem] = read(n);
+        INFO(problem);
+        CHECK_FALSE(ok);
+        CHECK(problem.find("'slot9'") != std::string::npos);
+        CHECK(problem.find("storage.remove") != std::string::npos);
+        CHECK(problem.find("importLimits") == std::string::npos);
+        CHECK(problem.find("factoria.json") == std::string::npos);
+    }
+    // Damaged data (cut short) names the key too.
+    storage_files::Decoded d;
+    std::string problem;
+    CHECK_FALSE(storage_files::decode("{\"key\": \"slot9\", \"z\": \"zlib\", \"data\": \"AAAAAAAA\"}", d, problem));
+    CHECK(problem.find("'slot9'") != std::string::npos);
+    CHECK(problem.find("importLimits") == std::string::npos);
 }
 
 TEST_CASE("storage: a value that fails authentication is kept aside like a damaged file") {

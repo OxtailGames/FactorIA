@@ -141,8 +141,8 @@ std::vector<AppIconImage> load_window_icon(const std::string& projectDir, const 
     }
     auto decoded = decode_image(bytes->data(), bytes->size(), limits, rel);
     if (!decoded.ok()) {
-        FA_WARN("engine", "window icon: cannot decode '{}': {} (use a PNG or JPG; the window keeps the default icon)",
-                rel, decoded.error().message);
+        FA_WARN("engine", "window icon: cannot decode '{}': {}{} (use a PNG or JPG; the window keeps the default icon)",
+                rel, decoded.error().message, decoded.error().hint.empty() ? "" : " " + decoded.error().hint);
         return out;
     }
     const int side = std::max(decoded->width, decoded->height);

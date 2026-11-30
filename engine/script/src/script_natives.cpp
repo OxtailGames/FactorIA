@@ -1897,7 +1897,7 @@ NATIVE(renderFromPng) {  // (base64 text) -> [id, width, height, false]; render.
             ctx,
             "render.textureFromPNG(png): the text is not Base64 (or is empty). Pass what texture.toPNG() returned, "
             "for example render.textureFromPNG(storage.get(\"slot1.png\"))");
-    auto img = decode_image(bytes.data(), bytes.size());
+    auto img = decode_image(bytes.data(), bytes.size(), W.import_limits());  // the project's importLimits
     if (!img.ok())
         return throw_err(ctx, "render.textureFromPNG(png): the bytes are not an image: " + img.error().message +
                                   (img.error().hint.empty() ? "" : " " + img.error().hint));

@@ -67,7 +67,7 @@ bool Renderer::Impl::occlude_meshes(World& world, Frame& fr, bool z01, std::vect
             }
             if (failed == occluderMeshErrors.end()) {
                 std::string error;
-                p.src.mesh = mesh_geometry_for(world.meshes(), meshName, &error);
+                p.src.mesh = mesh_geometry_for(world.meshes(), meshName, &error, world.import_limits());
                 if (!p.src.mesh)
                     failed =
                         occluderMeshErrors.insert_or_assign(meshName, OccluderMeshFailure{error, frameSerial}).first;

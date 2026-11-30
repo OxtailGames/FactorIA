@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -181,6 +182,8 @@ struct ModelEvalOptions {
     // Called for every enabled node that reaches its operation, with the mesh the operation receives (the merged children of a group or
     // modifier, or the mesh a primitive made) and its place in the tree. model.select uses it to try a query on the mesh at a node.
     std::function<void(const ModelNode& node, const ModelMesh& input, const ModelEditContext& context)> probe;
+    // The project's importLimits (fa/core/import_limits.h) for the glTF files a `mesh` node reads. The tools fill it from factoria.json.
+    ImportLimits importLimits;
 };
 
 // One submesh of the result: a part with a material.

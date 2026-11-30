@@ -250,8 +250,10 @@ std::vector<std::string> SkeletonAsset::clip_names() const {
     return out;
 }
 
-Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView) {
+Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
+                                     const ImportLimits& limits) {
     const std::string path(pathView);
+    if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -471,7 +473,7 @@ bool within_racy_window(std::int64_t mtime) {
 }
 }  // namespace
 
-Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view pathView) {
+Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view pathView, const ImportLimits& limits) {
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
@@ -501,7 +503,7 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
         }
         return cachedRacy;
     }
-    auto parsed = parse_skeleton(*bytes, path);
+    auto parsed = parse_skeleton(*bytes, path, limits);
     if (!parsed) return parsed.error();
     if (!parsed->clips.empty() && parsed->skinVertices.empty()) {
         std::string names;

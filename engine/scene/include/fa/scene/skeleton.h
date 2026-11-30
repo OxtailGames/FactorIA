@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -107,10 +108,13 @@ struct SkeletonAsset {
 };
 
 // Reads the skeleton data of a .gltf/.glb (project-relative path). The result is cached per path, file size and modification
-// time, so every animator on the same model shares it; a file written again within the clock step of its last write (and
+// time, so every animator on the same model shares it (so a file read once under a limit stays read when the project's limits are
+// lowered later in the same run); a file written again within the clock step of its last write (and
 // cached in the two seconds after it) is told apart by its content hash.
-Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path);
-// Same, from bytes already in memory (tests, generated data). The file may reference only embedded buffers.
-Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathForErrors);
+Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path, const ImportLimits& limits = {});
+// Same, from bytes already in memory (tests, generated data). The file may reference only embedded buffers. Both refuse a
+// file over `limits` (the project's importLimits, fa/core/import_limits.h) with the teaching message of check_import_limit.
+Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathForErrors,
+                                     const ImportLimits& limits = {});
 
 }  // namespace fa

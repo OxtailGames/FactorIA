@@ -4,10 +4,12 @@
 
 #include <cgltf.h>
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/types.h"
 #include "fa/scene/material_layers.h"
 
@@ -15,6 +17,18 @@ namespace fa {
 
 // Points opts.file.read / release at fa::fs. Call before cgltf_parse / cgltf_load_buffers.
 void gltf_use_fs(cgltf_options& opts);
+
+// The project's import limits (fa/core/import_limits.h) against what the file says about itself, read from its JSON text BEFORE
+// cgltf_parse allocates anything for it: the file size (maxFileBytes), the number of nodes, meshes, materials, images, skins,
+// animations, textures, samplers, scenes, cameras, accessors, buffers and buffer views (maxNodes each), every buffer's and buffer
+// view's byteLength, byteOffset and byteStride (maxFileBytes), every accessor's count (maxVertices), the bytes of all buffers
+// together (maxDecompressedBytes) and the vertices of all the nodes that use a mesh (maxVertices; a mesh shared by many nodes counts
+// once per node, as the readers build a copy per node). A count, offset or size that is not a whole number of 0 or more
+// ("count": 5000.0, 5000.5, -1) is refused with its JSON pointer: cgltf would truncate or wrap it. The error is the one of
+// check_import_limit (its hint names importLimits.<name>). A file whose JSON this cannot read passes: cgltf_parse says why not.
+// Every reader of a glTF calls it first, with the limits of the project (a default ImportLimits = the defaults).
+Result<void> gltf_check_limits(const std::uint8_t* bytes, std::size_t size, std::string_view path,
+                               const ImportLimits& limits);
 
 // Refuses a glTF whose base64 data URI buffer declares more bytes than its payload can decode to (cgltf allocates the
 // declared byteLength before decoding, so a few KB of file could ask for any size). Error: the file, /buffers/N, declared

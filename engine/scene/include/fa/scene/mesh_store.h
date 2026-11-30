@@ -136,7 +136,7 @@ private:
 // The geometry of any MeshRenderer.mesh value for picking and colliders: a procedural id through `store`, else
 // load_mesh_geometry (primitive or glTF). nullptr when it cannot be had; `error` (optional) gets why.
 std::shared_ptr<const MeshGeometry> mesh_geometry_for(MeshStore& store, const std::string& mesh,
-                                                      std::string* error = nullptr);
+                                                      std::string* error = nullptr, const ImportLimits& limits = {});
 
 // The nearest hit of the ray origin + t * dir (t >= 0, `dir` need not be unit length) with the triangles of `g`, both faces
 // (Moeller-Trumbore): the editor's picking of a procedural mesh. False when it misses; `t` is then left alone.
