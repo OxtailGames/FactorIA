@@ -203,7 +203,8 @@ stdfs::path resolve_source(const std::string& projectDir, const std::string& arg
         fail("invalid_argument", "assets.import reads files on this machine, and '" + arg + "' is a URL.",
              "Download the file first, then import its local path. Pass the page it came from as `sourceUrl` so the "
              "credits keep it.");
-    stdfs::path path = stdfs::path(arg).is_absolute() ? stdfs::path(arg) : project_file(projectDir, arg);
+    const stdfs::path given = fs::path_from_utf8(arg);  // UTF-8 text: a plain stdfs::path reads it as ANSI on Windows
+    stdfs::path path = given.is_absolute() ? given : project_file(projectDir, arg);
     std::error_code ec;
     if (!stdfs::is_regular_file(path, ec))
         fail("not_found",
