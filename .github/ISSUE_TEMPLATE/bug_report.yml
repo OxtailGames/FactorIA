@@ -1,0 +1,133 @@
+name: Bug report
+description: Something in the engine, the editor, the CLI, the MCP server or an exported game does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The fields below are what it takes to reproduce a bug without asking you again.
+        A security problem goes to the private report instead (Security tab, SECURITY.md).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues and this is not there yet.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I removed API keys, tokens, passwords and personal data from everything I paste below.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: FactorIA version
+      description: The output of `factoria --version` (the editor shows it in the window title and at the right of the menu bar).
+      placeholder: "factoria 0.42.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Editor
+        - CLI (`factoria` command)
+        - MCP server or an AI agent driving FactorIA
+        - Export or build of a game
+        - Exported game on Windows
+        - Exported game on macOS
+        - Exported game on Linux
+        - Exported game on Android
+        - Exported game on iOS
+        - Exported game on the web
+        - Installation, setup or update
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and device
+      description: Of the machine where it fails (and of the phone, for a mobile game). Include the version and the CPU.
+      placeholder: "macOS 27.2, MacBook Air M5 / Windows 11 24H2, Ryzen 7 / Pixel 8, Android 16"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and graphics driver
+      description: For anything visual or a crash at start. Windows - dxdiag; Linux - `glxinfo -B` or `vulkaninfo --summary`.
+      placeholder: "NVIDIA RTX 4070, driver 566.36"
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Graphics backend
+      options:
+        - I don't know
+        - Metal
+        - Direct3D 11
+        - Direct3D 12
+        - Vulkan
+        - OpenGL / OpenGL ES
+        - WebGL 2
+        - WebGPU
+        - Headless (EGL / --no-graphics)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw. A screenshot or a short video helps for anything visual.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        The shortest steps from a new project (`factoria new`) or from one of the example games, if you can.
+        Commands, editor clicks, or the command / tool call an AI made, with its arguments.
+      placeholder: |
+        1. factoria new demo --template 2d-platformer
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error message, output and logs
+      description: |
+        Paste the full error text (FactorIA errors say the file, the JSON pointer and a hint: keep all of it).
+        CLI - the whole output, with `--json` if the command takes it. Editor - the Console panel.
+        Exported game - `log.txt` and the `crashes` folder from the game's save folder (docs/FINISHING.md).
+        An AI-driven session - the failing command or tool call and its JSON result; for provider or key problems, `factoria ai doctor`.
+      render: shell
+  - type: textarea
+    id: project
+    attributes:
+      label: Project files
+      description: |
+        The files involved (scene, prefab, script, factoria.json, assets.json), or attach a zip of a small project that
+        shows the bug. Check that it holds nothing private.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Did it work in an earlier version (which one)? A workaround you found? Other engines that do this right?

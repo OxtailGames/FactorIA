@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/OxtailGames/FactorIA/security/advisories/new
+    about: Report it in private (SECURITY.md). Never in a public issue.
+  - name: Documentation
+    url: https://github.com/OxtailGames/FactorIA/tree/main/docs
+    about: The manual is also inside the binary (`factoria docs`, `factoria docs ai-guide`). Check it before asking.
