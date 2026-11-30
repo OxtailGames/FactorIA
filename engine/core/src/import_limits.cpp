@@ -26,7 +26,8 @@ const ImportLimitInfo kTable[] = {
     {ImportLimit::Nodes, "maxNodes", "the nodes, meshes, materials, images and buffers of a model file", false,
      &ImportLimits::maxNodes},
     {ImportLimit::Vertices, "maxVertices", "the vertices of a model", false, &ImportLimits::maxVertices},
-    {ImportLimit::DecompressedBytes, "maxDecompressedBytes", "the bytes one compressed stream expands to", true,
+    {ImportLimit::DecompressedBytes, "maxDecompressedBytes",
+     "the bytes a compressed stream, a decoded picture or a transcoded texture level takes", true,
      &ImportLimits::maxDecompressedBytes},
     {ImportLimit::FileBytes, "maxFileBytes", "the bytes of a source file an importer reads", true,
      &ImportLimits::maxFileBytes},
@@ -56,24 +57,39 @@ std::uint64_t import_limit_value(const ImportLimits& limits, ImportLimit which) 
     return limits.*(import_limit_info(which).field);
 }
 
+namespace {
+
+// The one phrasing of every import-limit error: `what` is what was measured, already worded (and with its short form when it
+// has one); the limit's own short form follows the limit.
+Error limit_error(const ImportLimitInfo& info, std::uint64_t limit, const std::string& what, std::string_view file) {
+    const std::string brief = short_form(limit, info.bytes);
+    const std::string shown =
+        brief == std::to_string(limit) ? std::to_string(limit) : std::to_string(limit) + " (" + brief + ")";
+    return make_error(
+        std::format("{}: {} is over the import limit {} = {} ({}).",
+                    file.empty() ? std::string("the file") : std::string(file), what, info.name, shown, info.measures),
+        std::format("Raise \"importLimits.{}\" in factoria.json if the file is meant to be this large, or "
+                    "make the file smaller.",
+                    info.name));
+}
+
+}  // namespace
+
 Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked,
                                 std::string_view file, std::string_view detail) {
     const ImportLimitInfo& info = import_limit_info(which);
     const std::uint64_t limit = limits.*(info.field);
     if (asked <= limit) return {};
     // "40000 x 30000 pixels (1.2 G)": the short form follows only where it says something the number does not.
-    auto with_short = [&](std::string text, std::uint64_t value) {
-        const std::string brief = short_form(value, info.bytes);
-        return brief == std::to_string(value) ? text : text + " (" + brief + ")";
-    };
-    const std::string what = with_short(detail.empty() ? std::to_string(asked) : std::string(detail), asked);
-    return make_error(
-        std::format("{}: {} is over the import limit {} = {} ({}).",
-                    file.empty() ? std::string("the file") : std::string(file), what, info.name,
-                    with_short(std::to_string(limit), limit), info.measures),
-        std::format("Raise \"importLimits.{}\" in factoria.json if the file is meant to be this large, or "
-                    "make the file smaller.",
-                    info.name));
+    const std::string brief = short_form(asked, info.bytes);
+    const std::string text = detail.empty() ? std::to_string(asked) : std::string(detail);
+    return limit_error(info, limit, brief == std::to_string(asked) ? text : text + " (" + brief + ")", file);
+}
+
+Error import_limit_reached(const ImportLimits& limits, ImportLimit which, std::string_view file,
+                           std::string_view what) {
+    const ImportLimitInfo& info = import_limit_info(which);
+    return limit_error(info, limits.*(info.field), std::string(what), file);
 }
 
 bool is_import_limit_error(const Error& error) {

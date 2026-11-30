@@ -114,8 +114,9 @@ struct LightAtlasSource {
     IesProfile ies;
     std::string error, hint;  // when !ok: what is wrong and how to fix it (the renderer logs it once)
 };
-// Reads and decodes a cookie image (any texture format of the project) or parses an .ies file through fa::fs.
-LightAtlasSource load_light_atlas_source(const LightAtlasKey& key);
+// Reads and decodes a cookie image (any texture format of the project) or parses an .ies file through fa::fs. A cookie over
+// `limits` (the project's importLimits) is refused from its header, with the setting that raises the limit in `hint`.
+LightAtlasSource load_light_atlas_source(const LightAtlasKey& key, const ImportLimits& limits = {});
 
 class LightAtlas {
 public:

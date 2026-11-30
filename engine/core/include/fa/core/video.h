@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/types.h"
 
 namespace fa {
@@ -30,9 +31,10 @@ public:
 
     // Opens an .mpg held in memory (`name` is only for messages). The error says what is wrong with the file; a file
     // that is not MPEG-1 video in an MPEG program stream (an .mp4, say) fails with the ffmpeg command that converts it.
-    // The first picture is decoded, so picture() works at once.
+    // The first picture is decoded, so picture() works at once. The picture size the header claims is checked against
+    // `limits` (maxImageSide, maxImagePixels; fa/core/import_limits.h) before this decoder allocates its RGBA buffer.
     static Result<std::unique_ptr<VideoDecoder>> open(std::shared_ptr<const std::vector<std::uint8_t>> bytes,
-                                                      std::string_view name);
+                                                      std::string_view name, const ImportLimits& limits = {});
 
     const VideoInfo& info() const { return info_; }
 

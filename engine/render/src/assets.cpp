@@ -446,7 +446,7 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
             e.occlusion = part.occlusion;
             e.metalRough = part.metalRough;
             e.packed = pack_layer_textures(refs, what, std::format("<gltf-layers:{}:{}>", path, mat - data->materials),
-                                           e.occlusion, e.metalRough, warnings);
+                                           e.occlusion, e.metalRough, warnings, limits);
         }
         it = cache.byMaterial.emplace(mat, std::move(e)).first;
     }
@@ -1201,11 +1201,13 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex) {
 }
 
 // Uploads a KTX2 file in the best format the GPU samples. Falls back to RGBA8 when the driver rejects a compressed one.
-bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string& error) {
+bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name,
+                         std::string& error, std::string& hint) {
     for (bool compressed : {true, false}) {
-        auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed);
+        auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed, importLimits_, name);
         if (!tex) {
             error = tex.error().message;
+            if (is_import_limit_error(tex.error())) hint = tex.error().hint;
             return false;
         }
         if (upload_transcoded(t, *tex)) return true;
@@ -1224,7 +1226,7 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     p.key = key;
     p.file = file;
     if (fs::extension(file) == kTextureTwinExtension) {
-        auto tex = transcode_ktx2_as(data, size, ktx2Format);
+        auto tex = transcode_ktx2_as(data, size, ktx2Format, limits, key);
         if (!tex) return tex.error();
         p.ktx2 = true;
         p.transcoded = std::move(*tex);
@@ -1310,13 +1312,14 @@ TextureAsset* Assets::make_texture(const std::string& name, const Image& img, bo
 // Reads the source of a generated normal map and uploads the map into g.tex (made when missing, replaced in place otherwise, so the
 // pointers the 2D items hold stay valid). A source that cannot be read leaves g.tex null and logs the reason once.
 void Assets::make_generated_normal(const std::string& key, GeneratedNormal& g) {
-    auto img = project_decal_source().load(g.source);
+    auto img = project_decal_source(importLimits_).load(g.source);
     if (!img || img->empty()) {
         // (A map that was made before stays as it was: the 2D items hold its pointer.)
         note_failure("normal-from", key,
                      std::format("the normal map of '{}' cannot be generated: {}", g.source,
                                  img ? std::string("the image is empty") : img.error().message),
-                     g.fromHeight
+                     (!img && is_import_limit_error(img.error())) ? img.error().hint
+                     : g.fromHeight
                          ? "Set Sprite.heightMap to an existing grey image, or use normalFrom \"sprite\" or \"file\"."
                          : "Set Sprite.texture to an existing image, or use normalFrom \"file\" with a normalMap.");
         return;
@@ -1530,11 +1533,12 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     if (fs::exists(twin)) {
-        std::string error;
+        std::string error, hint;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, error)) return loaded();
-        return failed(std::format("texture '{}' could not be loaded: {}", twin, error), "Export the project again.");
+        if (bytes && upload_ktx2(t, *bytes, twin, error, hint)) return loaded();
+        return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
+                      hint.empty() ? "Export the project again." : hint);
     }
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");

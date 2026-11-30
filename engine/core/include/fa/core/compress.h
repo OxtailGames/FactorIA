@@ -39,8 +39,10 @@ namespace fa {
 std::string zlib_compress(std::string_view data);
 // The bytes of a zlib stream. `expectedSize` is a hint for the buffer (0 when unknown). An error names what is wrong
 // (a truncated or damaged stream). A known `expectedSize` that is over limits.maxDecompressedBytes, or more than a deflate
-// stream of that length can hold, is refused before the buffer exists; an unknown one (0) is refused when the stream turns
-// out bigger than the limit (the inflater has no cap of its own). `file` names the file in that error.
+// stream of that length can hold, is refused before the buffer exists. The inflater itself stops at
+// limits.maxDecompressedBytes, so a stream that is bigger than it said, or one whose size is unknown (0), is refused the
+// moment it reaches the limit, never after it has allocated what it asks for. `file` names the file in that error. The
+// Adler-32 at the end of the stream is not checked.
 Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize = 0,
                                     const ImportLimits& limits = {}, std::string_view file = {});
 

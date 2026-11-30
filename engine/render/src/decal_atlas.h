@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/types.h"
 
 namespace fa::render {
@@ -64,8 +65,9 @@ struct DecalSource {
     std::function<Result<ImageSize>(const std::string&)> size;
     std::function<Result<Image>(const std::string&)> load;
 };
-// The source that reads the project's files (the texture file, its .ktx2 twin, or the atlas an export packed it into).
-DecalSource project_decal_source();
+// The source that reads the project's files (the texture file, its .ktx2 twin, or the atlas an export packed it into). A file
+// over `limits` (the project's importLimits) is refused before its pixels are allocated.
+DecalSource project_decal_source(const ImportLimits& limits = {});
 
 struct DecalAtlasImage {
     DecalAtlasLayout layout;

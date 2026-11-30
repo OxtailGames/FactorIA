@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <mutex>
+#include <string>
+#include <string_view>
 
 #include <transcoder/basisu_transcoder.h>
 
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 #include "fa/render/ktx2.h"
 #include "gpu/device.h"
@@ -119,11 +123,13 @@ gpu::PixelFormat ktx2_target_format(gpu::Device& device) {
 }
 
 Result<TranscodedTexture> transcode_ktx2(gpu::Device& device, const std::uint8_t* data, std::size_t size,
-                                         bool allowCompressed) {
-    return transcode_ktx2_as(data, size, allowCompressed ? ktx2_target_format(device) : gpu::PixelFormat::Rgba8);
+                                         bool allowCompressed, const ImportLimits& limits, std::string_view file) {
+    return transcode_ktx2_as(data, size, allowCompressed ? ktx2_target_format(device) : gpu::PixelFormat::Rgba8, limits,
+                             file);
 }
 
-Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format) {
+Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format,
+                                            const ImportLimits& limits, std::string_view file) {
     static std::once_flag once;
     std::call_once(once, [] { basist::basisu_transcoder_init(); });
 
@@ -135,15 +141,47 @@ Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_
                           "Set the texture's `compression` in assets.json to uastc or etc1s and export again.");
     if (ktx.get_faces() != 1 || ktx.get_layers() > 1)
         return make_error("the KTX2 file is not a single 2D texture", "Export the project again.");
-    // The header's sizes decide how much memory the transcode asks for: refuse what no texture of this engine is before it.
+    // The header's sizes decide how much memory the transcode asks for: refuse what the project's import limits do not allow
+    // (the sides, the pixels, then the bytes of every level together) before anything is allocated, all in 64 bits. The level
+    // count of a picture of this size is fixed by its sides, so a header with more is damaged whatever the limits say.
+    const std::string name = file.empty() ? std::string("the KTX2 file") : std::string(file);
     const std::uint64_t width = ktx.get_width(), height = ktx.get_height();
-    if (width == 0 || height == 0 || width > std::uint64_t(kMaxImageSide) || height > std::uint64_t(kMaxImageSide) ||
-        width * height > kMaxImagePixels || ktx.get_levels() > 16)
-        return make_error("the KTX2 file claims " + std::to_string(width) + " x " + std::to_string(height) +
-                              " pixels and " + std::to_string(ktx.get_levels()) + " mip levels, beyond the " +
-                              std::to_string(kMaxImageSide) + " x " + std::to_string(kMaxImageSide) +
-                              " and 16 levels the engine reads",
+    if (width == 0 || height == 0)
+        return make_error(name + ": the KTX2 header claims a picture of " + std::to_string(width) + " x " +
+                              std::to_string(height) + " pixels",
                           "Export the project again: `factoria export` writes these files.");
+    if (auto fit = check_image_size(limits, std::int64_t(width), std::int64_t(height), name); !fit.ok())
+        return fit.error();
+    std::uint32_t sideBits = 0;
+    for (std::uint64_t side = std::max(width, height); side > 0; side >>= 1) ++sideBits;
+    if (ktx.get_levels() == 0 || ktx.get_levels() > sideBits)
+        return make_error(name + ": the KTX2 header claims " + std::to_string(ktx.get_levels()) +
+                              " mip levels for a picture of " + std::to_string(width) + " x " + std::to_string(height) +
+                              " pixels, which has at most " + std::to_string(sideBits),
+                          "The file is damaged. Export the project again: `factoria export` writes these files.");
+    // D3D11 and WebGPU create block-compressed textures only when the size is a multiple of the block, so any other size
+    // is transcoded to RGBA8 (the export leaves such textures as PNG: tools/common/src/export_textures.cpp).
+    const bool blockAligned = ktx.get_width() % 4 == 0 && ktx.get_height() % 4 == 0;
+    const TranscodeTarget* target = nullptr;
+    if (blockAligned)
+        for (const TranscodeTarget& t : kTargets)
+            if (t.format == format) target = &t;
+    const auto blockFormat = target ? target->basis : basist::transcoder_texture_format::cTFRGBA32;
+    const std::uint64_t unitBytes = basist::basis_get_bytes_per_block_or_pixel(blockFormat);
+    std::uint64_t total = 0;
+    for (std::uint32_t level = 0; level < ktx.get_levels(); ++level) {
+        // A block target holds 4 x 4 pixels per unit, RGBA8 one pixel.
+        const std::uint64_t w = std::max<std::uint64_t>(width >> level, 1),
+                            h = std::max<std::uint64_t>(height >> level, 1);
+        const std::uint64_t units = target ? ((w + 3) / 4) * ((h + 3) / 4) : w * h;
+        total += units *
+                 unitBytes;  // at most 2^30 pixels (maxImagePixels' ceiling x 16 bytes) per level: no wrap in 64 bits
+        if (auto fit = check_import_limit(
+                limits, ImportLimit::DecompressedBytes, total, name,
+                std::format("{} mip levels of {} x {} pixels transcoded", ktx.get_levels(), width, height));
+            !fit.ok())
+            return fit.error();
+    }
     // Without a supercompression scheme a level's stored and uncompressed lengths are the same number (KTX2 spec, "Level Index");
     // the transcoder only asserts it, so a file that disagrees is refused here (the fuzz target `ktx2` found one).
     if (size >= 80 && readle32(data + 44) == 0) {
@@ -161,13 +199,6 @@ Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_
                           "Export the project again: `factoria export` writes these files.");
     if (!ktx.start_transcoding()) return make_error("the KTX2 file is damaged", "Export the project again.");
 
-    // D3D11 and WebGPU create block-compressed textures only when the size is a multiple of the block, so any other size
-    // is transcoded to RGBA8 (the export leaves such textures as PNG: tools/common/src/export_textures.cpp).
-    const bool blockAligned = ktx.get_width() % 4 == 0 && ktx.get_height() % 4 == 0;
-    const TranscodeTarget* target = nullptr;
-    if (blockAligned)
-        for (const TranscodeTarget& t : kTargets)
-            if (t.format == format) target = &t;
     TranscodedTexture out;
     out.width = int(ktx.get_width());
     out.height = int(ktx.get_height());
@@ -177,7 +208,6 @@ Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_
         if (!ktx.get_image_level_info(info, level, 0, 0))
             return make_error("the KTX2 file is damaged", "Export the project again.");
         const std::uint32_t units = target ? info.m_total_blocks : info.m_orig_width * info.m_orig_height;
-        const auto blockFormat = target ? target->basis : basist::transcoder_texture_format::cTFRGBA32;
         std::vector<std::uint8_t> bytes(std::size_t(units) * basist::basis_get_bytes_per_block_or_pixel(blockFormat));
         if (!ktx.transcode_image_level(level, 0, 0, bytes.data(), units, blockFormat))
             return make_error("mip level " + std::to_string(level) + " of the KTX2 file cannot be transcoded",
@@ -191,8 +221,9 @@ Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_
 
 namespace fa {
 
-Result<Image> decode_ktx2(const std::uint8_t* data, std::size_t size) {
-    auto tex = render::transcode_ktx2_as(data, size, gpu::PixelFormat::Rgba8);
+Result<Image> decode_ktx2(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
+                          std::string_view file) {
+    auto tex = render::transcode_ktx2_as(data, size, gpu::PixelFormat::Rgba8, limits, file);
     if (!tex) return tex.error();
     if (tex->levels.empty() || tex->levels.front().size() != std::size_t(tex->width) * std::size_t(tex->height) * 4)
         return make_error("the KTX2 file has no base level",

@@ -20,7 +20,10 @@
 namespace fa {
 
 struct ImportLimits {
-    // Longest side, in pixels, of a picture (a texture, a PSD or Aseprite canvas, a layer).
+    // Longest side, in pixels, of a picture (a texture, a PSD or Aseprite canvas, a layer, a video frame, a KTX2 level 0).
+    // 32768 is ABOVE what a GPU takes for a texture (16384 on most): a picture
+    // between the two is imported, but the graphics device refuses to create a texture over its own limit (it logs the
+    // size) and that texture is not drawn. Lower this to 16384 to refuse such pictures at import instead.
     std::uint64_t maxImageSide = 32768;
     // Width x height of one picture or layer (RGBA8 is 4 bytes of each: the default is 512 MB). 16384 x 8192 passes.
     std::uint64_t maxImagePixels = std::uint64_t(1) << 27;
@@ -30,7 +33,10 @@ struct ImportLimits {
     std::uint64_t maxNodes = 200000;
     // Vertices of a model: the positions of a glTF file or of an OBJ file.
     std::uint64_t maxVertices = 50000000;
-    // Bytes one compressed stream may expand to (zlib in a PSD or an Aseprite cel, a PNG, a KTX2 level).
+    // Bytes a file may unpack to, checked before they are allocated: a zlib stream (zlib_decompress: a PSD channel, a
+    // compressed storage value; the inflater stops at the limit, so a stream of unknown size is cut there; an Aseprite cel
+    // is checked against its declared size), a decoded picture (decode_image: width x height x channels x bytes per channel,
+    // never less than RGBA8, from the header) and the transcoded mip levels of a KTX2 texture together.
     std::uint64_t maxDecompressedBytes = std::uint64_t(1) << 30;
     // Bytes of a source file an importer reads.
     std::uint64_t maxFileBytes = std::uint64_t(512) << 20;
@@ -59,6 +65,10 @@ std::uint64_t import_limit_value(const ImportLimits& limits, ImportLimit which);
 // pixels"; empty = just the number. `file` is the name the user knows the file by.
 Result<void> check_import_limit(const ImportLimits& limits, ImportLimit which, std::uint64_t asked,
                                 std::string_view file, std::string_view detail = {});
+
+// The same error for a measure that stopped short: a decoder that quits at the limit has not seen the whole size, so `what`
+// is its own wording ("more than 1073741824 bytes of output"). The message is "<file>: <what> is over the import limit ...".
+Error import_limit_reached(const ImportLimits& limits, ImportLimit which, std::string_view file, std::string_view what);
 
 // True for an error check_import_limit made: a caller that wraps decoder errors keeps these as they are.
 bool is_import_limit_error(const Error& error);

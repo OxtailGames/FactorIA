@@ -11,6 +11,7 @@
 #include <transcoder/basisu_transcoder.h>
 
 #include "fa/core/asset_manifest.h"
+#include "fa/core/import_limits.h"
 #include "fa/render/ktx2.h"
 #include "fa/scene/bounds.h"
 
@@ -667,6 +668,43 @@ TEST_CASE("decode_ktx2: a damaged, truncated or lying file is an error, never a 
     const auto unequal = decode_ktx2(uneven.data(), uneven.size());
     REQUIRE_FALSE(unequal.ok());
     CHECK(unequal.error().message.find("mip level 0") != std::string::npos);
+}
+
+TEST_CASE("decode_ktx2: the project's import limits refuse a header over them, naming the file and the setting") {
+    const std::vector<std::uint8_t> good = read_fixture("uastc_12x8.ktx2");  // 12 x 8 pixels
+    REQUIRE(decode_ktx2(good.data(), good.size()).ok());
+    ImportLimits limits;
+    limits.maxImageSide = 8;
+    auto side = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(side.ok());
+    CHECK(side.error().message.find("art/wall.ktx2") != std::string::npos);
+    CHECK(side.error().message.find("12 x 8 pixels") != std::string::npos);
+    CHECK(side.error().message.find("maxImageSide = 8") != std::string::npos);
+    CHECK(side.error().hint.find("importLimits.maxImageSide") != std::string::npos);
+    CHECK(is_import_limit_error(side.error()));
+
+    limits = ImportLimits{};
+    limits.maxImagePixels = 95;  // 12 x 8 = 96
+    auto pixels = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(pixels.ok());
+    CHECK(pixels.error().message.find("maxImagePixels = 95") != std::string::npos);
+
+    // The bytes of the transcoded levels together: 12 x 8 RGBA8 is 384 bytes before the smaller levels.
+    limits = ImportLimits{};
+    limits.maxDecompressedBytes = 300;
+    auto bytes = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(bytes.ok());
+    CHECK(bytes.error().message.find("maxDecompressedBytes = 300") != std::string::npos);
+    CHECK(bytes.error().message.find("mip levels") != std::string::npos);
+    limits.maxDecompressedBytes = std::uint64_t(1) << 20;
+    CHECK(decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2").ok());
+
+    // A header with more mip levels than a picture of its size can have is damaged, whatever the limits say.
+    std::vector<std::uint8_t> manyLevels = good;
+    manyLevels[40] = 20;  // levelCount
+    const auto damaged = decode_ktx2(manyLevels.data(), manyLevels.size());
+    REQUIRE_FALSE(damaged.ok());
+    CHECK_FALSE(is_import_limit_error(damaged.error()));
 }
 
 TEST_CASE(

@@ -1,6 +1,8 @@
 #include <doctest.h>
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "fa/core/compress.h"
 #include "fa/core/image.h"
@@ -107,4 +109,90 @@ TEST_CASE("decode_image: a lowered limit refuses from the header, naming the fil
     CHECK(has(both(r.error()), "importLimits.maxImagePixels"));
     limits.maxImagePixels = 400;
     CHECK(decode_image(png.data(), png.size(), limits, "assets/tiles.png").ok());
+}
+
+TEST_CASE("decode_image: the bytes a picture unpacks to count against maxDecompressedBytes, from the header") {
+    Image img;
+    img.width = 20;
+    img.height = 20;
+    img.rgba.assign(20 * 20 * 4, 255);
+    const auto png = encode_png(img);
+    ImportLimits limits;
+    CHECK(decode_image(png.data(), png.size(), limits, "a.png").ok());
+    limits.maxDecompressedBytes = 1599;  // 20 x 20 x 4 = 1600
+    const auto r = decode_image(png.data(), png.size(), limits, "a.png");
+    REQUIRE_FALSE(r.ok());
+    CHECK(has(both(r.error()), "maxDecompressedBytes = 1599"));
+    CHECK(has(both(r.error()), "a.png"));
+    CHECK(is_import_limit_error(r.error()));
+    limits.maxDecompressedBytes = 1600;
+    CHECK(decode_image(png.data(), png.size(), limits, "a.png").ok());
+}
+
+TEST_CASE("zlib_decompress: a stream of unknown size stops at maxDecompressedBytes instead of growing to its size") {
+    // 8 MB of zeros deflate to under 256 KB (stb's compressor is no zlib -9): a decoder that allocates what the stream turns out to ask for would hold 8 MB.
+    const std::string z = zlib_compress(std::string(std::size_t(8) << 20, '\0'));
+    REQUIRE(z.size() < (std::size_t(256) << 10));
+    ImportLimits limits;
+    limits.maxDecompressedBytes = 100000;
+    const auto cut = zlib_decompress(z, 0, limits, "layer.psd");
+    REQUIRE_FALSE(cut.ok());
+    CHECK(has(both(cut.error()), "layer.psd"));
+    CHECK(has(both(cut.error()), "maxDecompressedBytes = 100000"));
+    CHECK(has(cut.error().message, "more than 100000 bytes"));
+    CHECK(is_import_limit_error(cut.error()));
+    // The same stream with a wrong (smaller) size hint is cut at the limit too, not at the hint.
+    CHECK_FALSE(zlib_decompress(z, 1000, limits, "layer.psd").ok());
+    // Exactly at the limit passes; one byte under does not.
+    const std::string text(5000, 'x');
+    const std::string zt = zlib_compress(text);
+    limits.maxDecompressedBytes = 5000;
+    const auto exact = zlib_decompress(zt, 0, limits, "t");
+    REQUIRE(exact.ok());
+    CHECK(exact.value() == text);
+    limits.maxDecompressedBytes = 4999;
+    CHECK_FALSE(zlib_decompress(zt, 0, limits, "t").ok());
+    // The default limit lets a normal stream through whatever its size.
+    CHECK(zlib_decompress(z, 0, ImportLimits{}, "x").ok());
+}
+
+TEST_CASE("zlib_decompress: reads dynamic and stored deflate blocks written by zlib, and refuses damaged streams") {
+    // zlib.compress(text, 9) of Python: a dynamic-Huffman block (BTYPE 2).
+    std::string text;
+    for (int i = 0; i < 40; ++i) text += "line " + std::to_string(i) + ": the value is " + std::to_string(i * i) + "\n";
+    const char* hex = "78da65923b0ec3300c43f79ec247b0247f7b9b0e011a20e8d2cff9dbc262066a65228b7ce2b13fb694afe975dfd2e776"
+                      "bcb7b43f53be1c7f594896252bc965c946f25c72e147dad22be95a97de4837ffbff3567f7f90dedcce247db87be1b092"
+                      "1137e455cc706429be452cc4735f12824f4f22213ab24b0b5030c3f175600f033085b71950e282cca080813283523013"
+                      "ce3e7c8f3283aaee4d9941ed9e47994103036506ed9c6106fddcc30cfae92dd400798c194c30306630c1cd420f32605b"
+                      "2842c6852c34417056aba172e0602d7c42818c4188a175366253e1905148fdf5fb0bf6083434";
+    std::string dynamic;
+    for (const char* c = hex; *c; c += 2) dynamic.push_back(char(std::stoi(std::string(c, 2), nullptr, 16)));
+    const auto back = zlib_decompress(dynamic);
+    REQUIRE(back.ok());
+    CHECK(back.value() == text);
+    // Every cut is an error, never a crash or an over-read.
+    for (std::size_t cut = 0; cut + 4 < dynamic.size(); cut += 3)
+        CHECK_FALSE(zlib_decompress(std::string_view(dynamic).substr(0, cut)).ok());
+    // A stored block (zlib level 0).
+    const unsigned char stored[] = {0x78, 0x01, 0x01, 0x13, 0x00, 0xec, 0xff, 0x73, 0x74, 0x6f,
+                                    0x72, 0x65, 0x64, 0x20, 0x62, 0x6c, 0x6f, 0x63, 0x6b, 0x20,
+                                    0x62, 0x79, 0x74, 0x65, 0x73, 0x21, 0x4a, 0x3a, 0x07, 0x25};
+    const auto s = zlib_decompress(std::string_view(reinterpret_cast<const char*>(stored), sizeof(stored)));
+    REQUIRE(s.ok());
+    CHECK(s.value() == "stored block bytes!");
+    // A damaged length complement, a distance before the start of the output, and a bad header.
+    std::string bad(reinterpret_cast<const char*>(stored), sizeof(stored));
+    bad[5] = 0;
+    CHECK_FALSE(zlib_decompress(bad).ok());
+    CHECK_FALSE(zlib_decompress(std::string("\x79\x9c\x03\x00", 4)).ok());  // method 9, not deflate
+    // Random bytes behind a valid header never crash.
+    std::uint32_t seed = 12345;
+    for (int round = 0; round < 200; ++round) {
+        std::string junk = "\x78\x9c";
+        for (int i = 0; i < 64; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            junk.push_back(char(seed >> 24));
+        }
+        (void)zlib_decompress(junk);
+    }
 }

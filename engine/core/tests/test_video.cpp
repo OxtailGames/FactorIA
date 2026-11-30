@@ -329,3 +329,21 @@ TEST_CASE("video: seeking in a very short file stays inside it") {
         CHECK(v.picture() != nullptr);
     }
 }
+
+TEST_CASE("video: a picture size over the project's import limits is refused before the picture buffer exists") {
+    ImportLimits limits;
+    limits.maxImageSide = 32;  // the fixture is 64 x 64
+    auto r = VideoDecoder::open(fixture_bytes(), "colors.mpg", limits);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("colors.mpg") != std::string::npos);
+    CHECK(r.error().message.find("64 x 64 pixels") != std::string::npos);
+    CHECK(r.error().message.find("maxImageSide = 32") != std::string::npos);
+    CHECK(r.error().hint.find("importLimits.maxImageSide") != std::string::npos);
+    limits.maxImageSide = 64;
+    limits.maxImagePixels = 4095;  // 64 x 64 = 4096
+    r = VideoDecoder::open(fixture_bytes(), "colors.mpg", limits);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("maxImagePixels = 4095") != std::string::npos);
+    limits.maxImagePixels = 4096;
+    CHECK(VideoDecoder::open(fixture_bytes(), "colors.mpg", limits).ok());
+}

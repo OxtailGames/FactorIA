@@ -22,9 +22,10 @@ struct Image {
     void flip_vertical();
 };
 
-// The largest image the engine decodes: kMaxImagePixels in all (a 16384 x 8192 panorama passes; the RGBA8 copy of the
+// The default size limits of the decoders: kMaxImagePixels in all (a 16384 x 8192 panorama passes; the RGBA8 copy of the
 // limit is 512 MB). A file whose header claims more is refused with an error before any pixel memory is allocated, so a
-// corrupt or hostile header cannot ask for gigabytes. kMaxImageSide is the longest side of a GPU texture (KTX2 files).
+// corrupt or hostile header cannot ask for gigabytes. A project raises or lowers them (ImportLimits, fa/core/import_limits.h);
+// kMaxImageSide is the longest side of a GPU texture, what the float images (image_float.h) still read.
 inline constexpr int kMaxImageSide = 16384;
 inline constexpr std::uint64_t kMaxImagePixels = std::uint64_t(1) << 27;
 
