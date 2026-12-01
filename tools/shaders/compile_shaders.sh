@@ -63,7 +63,7 @@ if [ -z "$SHDC" ]; then
         URL="https://raw.githubusercontent.com/floooh/sokol-tools-bin/$SHDC_COMMIT/bin/$DIR/$EXE"
         echo "sokol-shdc not found at $SHDC; fetching $URL ..." >&2
         mkdir -p "$(dirname "$SHDC")"
-        curl -fL --retry 3 -o "$SHDC.part" "$URL"
+        curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o "$SHDC.part" "$URL"
         want="SHDC_SHA256_$DIR"
         if [ "$(sha256_of "$SHDC.part")" != "${!want}" ]; then
             rm -f "$SHDC.part"

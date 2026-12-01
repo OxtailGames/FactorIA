@@ -34,7 +34,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 fetch() {  # url sha256 file
-    curl -fsSL --retry 3 -o "$3" "$1"
+    # --retry-all-errors: GitHub release assets sometimes answer a non-standard 5xx (error: 618) that --retry alone skips.
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$3" "$1"
     echo "$2  $3" | sha256sum -c --quiet - || { echo "error: $1 does not match the pinned SHA-256" >&2; exit 1; }
 }
 fetch "$appimagetool_url" "$appimagetool_sha256" "$work/appimagetool"
