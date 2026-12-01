@@ -57,7 +57,7 @@ jobs:
       mobile: ${{ steps.diff.outputs.mobile }}
       web: ${{ steps.diff.outputs.web }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # the base commit of the diff
 
@@ -103,7 +103,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (gh cache delete)
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Same package list as local development (see scripts/bootstrap-linux.sh).
       - name: Install build dependencies
@@ -323,7 +323,7 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: |
@@ -408,7 +408,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: |
@@ -483,7 +483,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # The script mounts ~/.cache/ccache into the container. release.yml reads this cache (key ccache-Linux-sniper-).
       - name: Restore ccache
@@ -571,7 +571,7 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Visual Studio ignores compiler launchers, so MSBuild runs ccache as cl.exe (CLToolPath), one source per call
       # in parallel (UseMultiToolTask). MSBuild reads both from the environment. ccache supports MSVC since 4.13.
@@ -930,7 +930,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Ninja and ccache
         run: brew install ninja ccache
@@ -1064,7 +1064,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -1114,7 +1114,7 @@ jobs:
           - { os: windows, ccache: windows, runner: windows-2022, preset: windows-release }
           - { os: macos, ccache: macos, runner: macos-latest, preset: macos-release }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies (linux)
         if: matrix.os == 'linux'
@@ -1198,7 +1198,7 @@ jobs:
           - { os: windows, ccache: windows, runner: windows-2022, preset: windows-release }
           - { os: macos, ccache: macos, runner: macos-latest, preset: macos-release }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies (linux)
         if: matrix.os == 'linux'
@@ -1274,7 +1274,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -1380,7 +1380,7 @@ jobs:
       contents: read
       actions: read  # gh run download: the app of ios-build, from this same run
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Not `needs: ios-build`, which would only start the boot after the build. So that a build that ends without an app
       # (a failure, or a cancel when GitHub found no macOS runner for it: 2026-11-04) does not leave this loop spinning
@@ -1442,7 +1442,7 @@ jobs:
       EMSDK_VERSION: 6.0.10
       EMSDK_COMMIT: a2b92777574c2feda07994cd4f1079a3dfc151f8  # tag 6.0.10 of emscripten-core/emsdk
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -1557,7 +1557,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Ninja and ccache
         run: |
@@ -1658,7 +1658,7 @@ jobs:
       CCACHE_COMPILERCHECK: content  # sdkmanager unpacks the NDK anew each run, so its compilers' mtime changes
       FA_CI_PLUGINS: /tmp/ci-plugins  # where the game's native plugin lives: "${FA_CI_PLUGINS}/example" in its factoria.json
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -1897,7 +1897,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
@@ -1974,7 +1974,7 @@ jobs:
     env:
       FA_FUZZ_SECONDS: '60'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -2081,7 +2081,7 @@ jobs:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies
         run: ./scripts/bootstrap-linux.sh
@@ -2187,7 +2187,7 @@ jobs:
       # files this change touches (the base of the pull request, or the commit before a push).
       FORMAT_SCOPE: all
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # the merge base of the diff
 

@@ -96,7 +96,7 @@ jobs:
           - abi: x86_64
             preset: android-x86_64
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Ninja and ccache
         run: |
@@ -192,7 +192,7 @@ jobs:
             preset: ios-simulator
             archs: "arm64;x86_64"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Configure (${{ matrix.preset }}, ${{ matrix.archs }})
         run: cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_ARCHITECTURES="${{ matrix.archs }}"
@@ -250,7 +250,7 @@ jobs:
       EMSDK_VERSION: 6.0.10
       EMSDK_COMMIT: a2b92777574c2feda07994cd4f1079a3dfc151f8  # tag 6.0.10 of emscripten-core/emsdk
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Ninja and ccache
         run: |
@@ -356,7 +356,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
@@ -875,7 +875,7 @@ jobs:
       - name: Keep the old macOS package name for older editors
         run: cp dist/FactorIA-macos-universal.tar.gz dist/FactorIA-macos-arm64.tar.gz
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           path: src
           sparse-checkout: |
@@ -960,7 +960,7 @@ jobs:
       - name: Keep the old macOS package name for older editors
         run: cp dist/FactorIA-macos-universal.tar.gz dist/FactorIA-macos-arm64.tar.gz
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           path: src
           sparse-checkout: scripts/release-sign.sh
