@@ -51,7 +51,9 @@ FactorIA renders into an offscreen target, so the tests can run without a window
    (one file per minor version, patches inside) and the index line at the top of `CHANGELOG.md` links it.
 2. `.github/workflows/release.yml` builds and smoke-tests the packages and publishes them as a GitHub Release with that
    section as its notes; without the section it fails before publishing.
-   The same workflow runs, without publishing, on a pull request that changes it and on "Run workflow".
+   The same workflow runs, without publishing, on a pull request that changes it (or `scripts/release-sign.sh`) and on
+   "Run workflow". A pull request run also signs and verifies its packages' checksums with a throwaway key (job
+   `sign-check`, see "Signing the release checksums").
 
 3. At every version bump run `python3 -I scripts/check-vendored.py` (see "Vendored libraries" below) and read its report
    before the tag.
@@ -240,14 +242,30 @@ deployment rule and its required reviewer stop that run).
 
 Every release carries `SHA256SUMS` (the SHA-256 of every other file of the release, the `sha256sum` format, names only)
 and `SHA256SUMS.sig` (its 78-byte Ed25519 signature, the `FASG` file of `fa/core/crypto.h`), and GitHub attests the build
-provenance of every file. The `publish` job of `release.yml` makes all three, in this order: it writes `RELEASE_VERSION`
-(the tag, `v0.40.0`: a file of the release like any other, so the list names it), writes the list over
-`dist/`, signs it with the `factoria` of the release's own `FactorIA-linux-x64.tar.gz` (`crypto.sign_file` with
-`keyEnv: FA_RELEASE_SIGNING_KEY`), verifies the signature with the public key of the repository (`crypto.verify_file`, the
-same key `docs/GETTING_STARTED.md` prints), runs `actions/attest-build-provenance` (pinned by commit; permissions
-`id-token: write` and `attestations: write` in that job only) and creates the release. A tag without the secret fails
-the job before anything is published: there is no unsigned release. The workflow runs on a pull request that changes it
-too, but `publish` runs only for a `v*` tag, so no pull request ever sees the key.
+provenance of every file. The `publish` job of `release.yml` makes all three, in this order: it installs the shared
+libraries the signing `factoria` needs, writes `RELEASE_VERSION` (the tag, `v0.40.0`: a file of the release like any
+other, so the list names it), writes the list over `dist/`, signs it with the `factoria` of the release's own
+`FactorIA-linux-x64.tar.gz` (`crypto.sign_file` with `keyEnv: FA_RELEASE_SIGNING_KEY`), verifies the signature with the
+public key of the repository (`crypto.verify_file`, the same key `docs/GETTING_STARTED.md` prints) and every file against
+the list, runs `actions/attest-build-provenance` (pinned by commit; permissions `id-token: write` and
+`attestations: write` in that job only) and creates the release. A tag without the secret fails the job before anything
+is published: there is no unsigned release.
+
+All of that but the attestation is `scripts/release-sign.sh` (`prepare`, `sums`, `sign`, `verify`, `throwaway`). The
+signing `factoria` is the Linux package's program: it links X11, OpenGL, EGL and ALSA dynamically, and the Ubuntu runner
+of `publish` has none of them by default (the runs of v0.40.0, v0.41.0 and v0.42.0 stopped at `libEGL.so.1: cannot open
+shared object file`, so those three tags published no release). `prepare` runs `ldd`, installs with apt the packages of the
+libraries it reports missing (a table in the script maps each soname to its Ubuntu package) and, when something is still
+missing, fails with an `::error::` that lists the `not found` lines; a library the table does not know is named, and the
+table gets one more line.
+
+`publish` runs only for a `v*` tag, so no pull request ever sees the key. The job `sign-check` is its pull request twin: it
+runs on a pull request (after `package`, on a clean Ubuntu runner, over the artifacts that run built) and calls the same
+script with a key pair made in the job (`crypto.keygen`, written to the runner's temp folder). It signs, verifies, then
+checks that a key that did not sign and a list changed after signing are refused. It names no secret and no environment,
+and it never creates a release or an attestation. So a change that would break the signing on the day of a release (the
+libraries, the command, the list) fails the pull request that makes it, as long as that pull request touches
+`release.yml` or `scripts/release-sign.sh`.
 
 The editor's update and `factoria setup players` download `SHA256SUMS`, `SHA256SUMS.sig` and `RELEASE_VERSION`, call
 `verify_release_manifest` (`fa/tooling/release_keys.h`), `check_release_version` and then `check_release_digest`
