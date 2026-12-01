@@ -6,15 +6,18 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 
 ## Unreleased
 
+## 0.42.0
+
+Hardening (M151): every reader of project files, network bytes and device reports has a fuzz target, and the weekly run covers them all; the pixels, layers, nodes, vertices and decompressed bytes a file may ask for come from one table, `importLimits` in `factoria.json`, which reaches the importers, the tools, the editor and the engine's run-time loaders, and whose changes the engine's caches follow; the editor's MCP endpoint and `project.serve_web` refuse requests from web pages and rebound host names; on Windows the editor, the CLI and every player load libraries only from their own folder, the vendor SDK folders and System32; and a release's signing secrets wait for the owner's approval.
+
 - **Deep script recursion throws instead of crashing.** A script runtime's call stack limit now fits the stack of the
   thread that runs it, so an unbounded recursion throws a `RangeError` the script can catch on every platform: before,
   it could run the native stack out and end the process on Windows, Android, iOS and the web. On Windows the editor,
   the CLI and the players reserve 8 MB of stack for the main thread, as on Linux and macOS, so scripts recurse as deep
   on every desktop.
 
-## 0.42.0
-
-Hardening (M151): every reader of project files, network bytes and device reports has a fuzz target, and the weekly run covers them all; the pixels, layers, nodes, vertices and decompressed bytes a file may ask for come from one table, `importLimits` in `factoria.json`, which reaches the importers, the tools, the editor and the engine's run-time loaders, and whose changes the engine's caches follow; the editor's MCP endpoint and `project.serve_web` refuse requests from web pages and rebound host names; on Windows the editor, the CLI and every player load libraries only from their own folder, the vendor SDK folders and System32; and a release's signing secrets wait for the owner's approval.
+- **A script stopped for taking too long says where:** the "script took too long" error now carries the stack the script
+  was stopped at (the loop, or the line that called a slow engine function), in the log and in the error list.
 
 - **Save slots, nesting limit:** `storage.set` and `storage.setAsync` refuse a value nested more than 255 levels deep, with an error that names the key and the depth and says to flatten it (a value that contains itself gets the same error, instead of "Maximum call stack size exceeded"; the conversion does not recurse, so the 255 levels fit in a Debug build's script stack too). Before, the file (the value inside one more object) went over the 256-level limit of the JSON reader and could not be read back. Found by the new `script_storage` fuzz target.
 
