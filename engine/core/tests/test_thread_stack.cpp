@@ -1,6 +1,7 @@
 // fa/core/thread_stack.h: the calling thread's stack left, and a recursion budget that fits it.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "fa/core/thread_stack.h"
@@ -66,17 +67,23 @@ TEST_CASE("fit_stack_budget: what is wanted, or less on a stack that cannot hold
 #endif
     if (!ran) return;
     CHECK(left > 900 * 1024);
-    CHECK(left <= (1024 + 64) * 1024);  // macOS hands a thread a few pages more than it asked for
-    CHECK(budget < 2 * 1024 * 1024);
+    // What the thread really has can be more than it asked for (macOS adds a few pages; glibc may reuse the larger stack
+    // of a thread that ended), so the budget is checked against `left`: the reserve below it, at most what was wanted.
+    CHECK(budget <= 2 * 1024 * 1024);
     CHECK(budget + kDefaultStackReserve <= left + 4096);
-    CHECK(budget > 512 * 1024);
+    CHECK(budget + 4096 >= std::min<std::size_t>(2 * 1024 * 1024, left - kDefaultStackReserve));
     // A thread smaller than twice the reserve gets half of what it has.
     REQUIRE(run_on_thread_with_stack(256 * 1024, [&] {
         smallLeft = thread_stack_left();
         smallBudget = fit_stack_budget(2 * 1024 * 1024);
     }));
-    CHECK(smallLeft > 0);
-    CHECK(smallLeft <= (256 + 64) * 1024);
-    CHECK(smallBudget <= smallLeft / 2 + 4096);
-    CHECK(smallBudget >= smallLeft / 2 - 4096);
+    CHECK(smallLeft > 200 * 1024);
+    // glibc may hand the new thread a cached stack of a thread that ended (up to four times the size asked for), so the
+    // budget is checked against what the thread really has, not against what was asked.
+    if (smallLeft < 2 * kDefaultStackReserve) {
+        CHECK(smallBudget <= smallLeft / 2 + 4096);
+        CHECK(smallBudget >= smallLeft / 2 - 4096);
+    } else {
+        CHECK(smallBudget + kDefaultStackReserve <= smallLeft + 4096);
+    }
 }
