@@ -206,6 +206,11 @@ size_t ScriptSystem::Impl::push_guard(const std::string& label, double seconds) 
     return depth;
 }
 
+void ScriptSystem::Impl::credit_engine_cpu(double seconds) {
+    if (seconds <= 0) return;
+    for (GuardFrame& g : guards) g.cpuDeadline += seconds;
+}
+
 void ScriptSystem::Impl::pop_guard(size_t depth) {
     if (guards.size() > depth) guards.erase(guards.begin() + static_cast<std::ptrdiff_t>(depth), guards.end());
 }

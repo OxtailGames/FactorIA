@@ -313,7 +313,9 @@ test files with `factoria test <project> tests/saves.test.js "tests/ui*.test.js"
 - Callbacks using more than 2 s of CPU time are aborted ("script took too long") and the
   behaviour is disabled until its file is reloaded. A timer, tween or `world.on`
   listener stopped this way ends alone; the scripts after it run. The error's stack is where the script was when it was
-  stopped: the loop, or the line that called into the engine function that used the time. Exceptions are recorded once
+  stopped: the loop, or the line that called into the engine function that used the time. The frame the engine draws
+  for `render.captureTexture` or `game.screenshot` (which loads the scene's assets the first time and, on a software
+  renderer, compiles its shaders) is not counted as the script's time; the wall-clock cap still applies. Exceptions are recorded once
   per (file, line, message) with a hint; the behaviour keeps running.
   **A cut callback makes the run invalid**, because the rest of the callback was skipped at a point that depends on how fast
   the machine is, so no replay or hash taken from the run can be trusted. It is never silent: the engine logs an error

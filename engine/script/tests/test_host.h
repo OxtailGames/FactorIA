@@ -1,5 +1,7 @@
 // Minimal ScriptHost for tests: owns world/input/audio/physics/commands, no renderer, no fa_runtime.
 #pragma once
+
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 
@@ -150,7 +152,14 @@ struct TestHost : ScriptHost {
     double fixed_dt() const override { return fdt; }
     void request_scene_change(std::string_view p) override { pendingScene = std::string(p); }
     void request_quit() override { quitRequested = true; }
+    // CPU seconds screenshot() spins for before it fails, as an engine that draws the frame on the script's thread would.
+    double screenshotCpuSeconds = 0;
     bool screenshot(std::string_view, std::string* e) override {
+        if (screenshotCpuSeconds > 0) {
+            const std::clock_t end = std::clock() + std::clock_t(screenshotCpuSeconds * CLOCKS_PER_SEC);
+            volatile unsigned spin = 0;
+            while (std::clock() < end) spin = spin + 1;
+        }
         if (e) *e = "no renderer";
         return false;
     }

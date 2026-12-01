@@ -17,7 +17,9 @@ Hardening (M151): every reader of project files, network bytes and device report
   on every desktop.
 
 - **A script stopped for taking too long says where:** the "script took too long" error now carries the stack the script
-  was stopped at (the loop, or the line that called a slow engine function), in the log and in the error list.
+  was stopped at (the loop, or the line that called a slow engine function), in the log and in the error list. The
+  frame the engine draws for `render.captureTexture` or `game.screenshot` no longer counts as the script's time: an
+  autosave that captured a thumbnail on the first frame of a scene could be cut on a software renderer.
 
 - **Save slots, nesting limit:** `storage.set` and `storage.setAsync` refuse a value nested more than 255 levels deep, with an error that names the key and the depth and says to flatten it (a value that contains itself gets the same error, instead of "Maximum call stack size exceeded"; the conversion does not recurse, so the 255 levels fit in a Debug build's script stack too). Before, the file (the value inside one more object) went over the 256-level limit of the JSON reader and could not be read back. Found by the new `script_storage` fuzz target.
 

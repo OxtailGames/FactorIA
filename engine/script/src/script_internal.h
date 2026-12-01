@@ -288,6 +288,11 @@ struct ScriptSystem::Impl {
     // "(> 5 s of CPU time)" or "(> 40 s on the clock)" for the guard that ran out last.
     std::string limit_text(double seconds) const;
     static double thread_cpu_seconds();
+    // The engine did `seconds` of CPU work on a script's behalf (drawing the frame render.captureTexture or a screenshot
+    // reads, which loads the scene's assets and, on a software renderer, compiles its shaders on this thread): every open
+    // guard's CPU limit moves by that much, so the script is charged for its own work only. The wall-clock cap is not
+    // moved, so a script that captures in an endless loop is still stopped.
+    void credit_engine_cpu(double seconds);
 
     // ---- modules
     std::map<std::string, int> versions;                     // project path -> reload counter (0 = pristine)
