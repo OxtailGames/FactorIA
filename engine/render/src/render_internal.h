@@ -310,13 +310,17 @@ struct TranscodedTexture {
 // Picks the best format this GPU samples: ASTC 4x4 (mobile GPUs), BC7 (desktop), ETC2 RGBA8 (every GLES3 device), else
 // RGBA8. `allowCompressed` false goes straight to RGBA8. The environment variable FA_TEXTURE_FORMAT (astc, bc7, etc2 or
 // rgba8) narrows the choice to that one format, to test a path on a GPU that would pick another.
+// `limits`: the project's importLimits (sides, pixels, and the bytes of all the levels together are checked from the header,
+// before anything is allocated); `file`: the name the user knows the texture by, for those errors.
 Result<TranscodedTexture> transcode_ktx2(gpu::Device& device, const std::uint8_t* data, std::size_t size,
-                                         bool allowCompressed);
+                                         bool allowCompressed, const ImportLimits& limits = {},
+                                         std::string_view file = {});
 // The format transcode_ktx2 picks with compression allowed (asks the GPU: main thread), and the transcode to a format
 // chosen before (any thread: what a background decode job runs). A format that is not a block format, or a size that
 // is not a multiple of 4, gives RGBA8.
 gpu::PixelFormat ktx2_target_format(gpu::Device& device);
-Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format);
+Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format,
+                                            const ImportLimits& limits = {}, std::string_view file = {});
 const char* texture_format_name(
     gpu::PixelFormat
         format);  // "RGBA8", "BC7", "ASTC_4x4", "ETC2_RGBA8", the sRGB twins ("SRGB8A8", "BC7_SRGB", ...), "RGBA16F", "R11G11B10"
@@ -444,9 +448,10 @@ struct LayerTextureRefs {
 // (1, 2). Nothing is dropped silently: a texture that is not packed (the clear coat's normal map, the sheen colour, the specular
 // colour and the direction of the anisotropy texture: there is no channel for them), one that cannot be read, and a set that is
 // larger than kMaxLayerPackPixels, are named in `warnings` with `what` (file and material) and what is used instead.
+// `limits`: the project's importLimits for the pictures it reads (a picture over them is named in `warnings` with the setting).
 int pack_layer_textures(LayerTextureRefs& refs, const std::string& what, const std::string& compositeName,
                         PreparedTextureRef& occlusion, PreparedTextureRef& metalRough,
-                        std::vector<std::string>& warnings);
+                        std::vector<std::string>& warnings, const ImportLimits& limits = {});
 inline constexpr std::uint64_t kMaxLayerPackPixels = std::uint64_t(4096) * 4096;  // pixels of one packed map
 
 struct PreparedPart {
@@ -465,12 +470,15 @@ struct PreparedMesh {
     std::vector<std::string> warnings;  // logged when it is uploaded, on the main thread
 };
 // glTF bytes -> a prepared mesh (any thread; reads the model's buffers through fa::fs). False + `error` when unusable.
+// `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h). `limitRefusal`, when
+// given, is set true when the model was refused by one of them (is_import_limit_error), false otherwise.
 bool decode_gltf(const std::string& path, const std::uint8_t* data, std::size_t size, PreparedMesh& out,
-                 std::string& error);
+                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr);
 // A texture file's bytes -> a prepared texture (any thread). `ktx2Format`: ktx2_target_format() of the main thread. `srgbMips`: the
 // texture will be made as an sRGB image (a linear scene, Gpu::texture_format of the main thread): its mips average in linear light.
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,
-                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips = false);
+                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips = false,
+                                            const ImportLimits& limits = {});
 
 // Fonts ---------------------------------------------------------------------
 struct GlyphInfo {
@@ -1227,6 +1235,16 @@ public:
     // The baked probe of a *.probe.json manifest, loaded on first use and cached (a failed one too, with `error`, until the file changes
     // on disk and reload() forgets it). Null for an empty path; never null otherwise (check `ok`). No GPU object: the renderer uploads it.
     const ProbeBakeAsset* probe_bake(const std::string& manifestPath);
+    // The project's importLimits: every picture and model this loads is refused over them (set by the renderer from the
+    // project, before any scene loads). When they change, a texture or model that was refused by a limit (it shows the
+    // checker) is read again the next time something asks for it, on the thread that draws: raising a limit brings it back
+    // without a restart. One that already loaded stays loaded until its file is reloaded.
+    void set_import_limits(const ImportLimits& limits) {
+        if (limits == importLimits_) return;
+        importLimits_ = limits;
+        ++limitsGen_;
+    }
+    const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
     // M74 (Sprite.normalFrom): the normal map made from the picture of `path` (`fromHeight` false: its silhouette and brightness, see
     // normal_map_from_sprite) or from the grey image `path` read as a height field (normal_map_from_height_image), at `strength`.
@@ -1336,8 +1354,10 @@ public:
     Json report() const;
     std::size_t texture_bytes() const;  // GPU memory of the loaded textures (packed ones are counted in their atlas)
     // Used by fonts for font-file failures.
+    // `limitRefusal`: the file was refused by an import limit (fa::is_import_limit_error of the error the caller still
+    // has): it is tried again when the limits change.
     void note_failure(const std::string& kind, const std::string& path, const std::string& message,
-                      const std::string& hint);
+                      const std::string& hint, bool limitRefusal = false);
     bool failure_logged(const std::string& kind, const std::string& path) const;
     int texture_count() const { return int(textures_.size()); }
 
@@ -1385,12 +1405,18 @@ private:
     friend class MeshLoader;
     struct Failure {
         std::string kind, path, message, hint;
+        std::uint64_t limitsGen = 0;  // limitsGen_ when it was noted
+        bool limitRefusal = false;    // refused by an import limit (fa::is_import_limit_error), not damaged or missing
     };
+    // True (and the record of the failure is dropped, so a new refusal is logged once) when `path` failed as `kind` because it was over
+    // an import limit, under limits that are not the current ones: the caller loads it again.
+    bool retry_limit_refusal(const char* kind, const std::string& path);
     TextureAsset* load_texture(const std::string& path);
     void destroy_texture(TextureAsset& t);
     void upload_texture(TextureAsset& t, const Image& img, bool mips);
     void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain);
-    bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string& error);
+    bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name, std::string& error,
+                     std::string& hint, bool& limitRefusal);
     bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex);
     void report_first_use(TextureAsset& t);
     void report_first_use(MeshAsset& m);
@@ -1427,6 +1453,8 @@ private:
     std::string missing_hint(const std::string& path, std::string_view ext) const;
 
     Gpu& gpu_;
+    ImportLimits importLimits_;
+    std::uint64_t limitsGen_ = 0;  // counts the changes of importLimits_
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> textures_;
     std::unordered_map<std::string, std::unique_ptr<LutAsset>> luts_;
     void destroy_lut(LutAsset& l);

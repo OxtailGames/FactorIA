@@ -7,6 +7,8 @@
 #include <filesystem>
 
 #include "asset_test_helpers.h"
+#include "fa/core/compress.h"
+#include "fa/core/fs.h"
 #include "fa/tooling/image_doc.h"
 
 using namespace fa;
@@ -389,13 +391,22 @@ struct PsdTestLayer {
     const char* blend = "norm";
     int opacity = 255;
     bool hidden = false, rle = false;
+    bool zip = false;                // the colour planes are zlib streams (compression code 2)
     int divider = 0;                 // lsct type
     std::vector<std::uint8_t> mask;  // a layer mask over the whole layer rect (empty = none)
     std::string unicodeName;         // luni
+    bool noChannels = false;         // a record that lists no channel at all (a hostile file)
 };
 
-Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle) {
+Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle, bool zip = false) {
     Be d;
+    if (zip) {
+        d.u16(2);
+        const std::string z =
+            zlib_compress(std::string_view(reinterpret_cast<const char*>(plane.data()), plane.size()));
+        d.v.insert(d.v.end(), z.begin(), z.end());
+        return d;
+    }
     if (!rle) {
         d.u16(0);
         d.v.insert(d.v.end(), plane.begin(), plane.end());
@@ -424,21 +435,22 @@ Be channel_data(const std::vector<std::uint8_t>& plane, int w, int h, bool rle) 
 std::vector<std::uint8_t> make_psd(int w, int h, const std::vector<PsdTestLayer>& layers) {
     Be records, data;
     for (const PsdTestLayer& l : layers) {
-        const int lw = l.right - l.left, lh = l.bottom - l.top;
+        const int lw = int(std::int64_t(l.right) - l.left), lh = int(std::int64_t(l.bottom) - l.top);
         struct Ch {
             int id;
             Be bytes;
         };
         std::vector<Ch> chs;
         if (!l.r.empty()) {
-            chs.push_back({-1, channel_data(l.a, lw, lh, l.rle)});
-            chs.push_back({0, channel_data(l.r, lw, lh, l.rle)});
-            chs.push_back({1, channel_data(l.g, lw, lh, l.rle)});
-            chs.push_back({2, channel_data(l.b, lw, lh, l.rle)});
+            chs.push_back({-1, channel_data(l.a, lw, lh, l.rle, l.zip)});
+            chs.push_back({0, channel_data(l.r, lw, lh, l.rle, l.zip)});
+            chs.push_back({1, channel_data(l.g, lw, lh, l.rle, l.zip)});
+            chs.push_back({2, channel_data(l.b, lw, lh, l.rle, l.zip)});
         } else {
             for (int id : {-1, 0, 1, 2}) chs.push_back({id, Be().u16(0)});
         }
         if (!l.mask.empty()) chs.push_back({-2, channel_data(l.mask, lw, lh, false)});
+        if (l.noChannels) chs.clear();
         records.u32(unsigned(l.top))
             .u32(unsigned(l.left))
             .u32(unsigned(l.bottom))
@@ -579,6 +591,138 @@ TEST_CASE("assets.import: a PSD with layers becomes an image document") {
         }
     const Json fb =
         p.ok("assets.import", {{"source", art(p, "damaged.psd", std::string(damaged.begin(), damaged.end()))}});
-    CHECK(has_warning(fb, "flattened"));
+    CHECK(has_warning(fb, "Layers were flattened: cannot read the layers of 'damaged.psd'"));
+    CHECK(has_warning(fb, "so its merged image was imported without them."));
     CHECK(fb["details"]["layersFlattened"] == true);
+}
+
+TEST_CASE("assets.import: a PSD whose layer, canvas or layer count is over importLimits is refused with the setting "
+          "that raises it") {
+    AssetsProject p;
+    auto limits = [&](const std::string& json) {
+        write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+    };
+    auto text = [](const CommandResult& r) {
+        return r.error["message"].get<std::string>() + " | " + r.error.value("hint", std::string());
+    };
+    // A record with no channel and a 30000 x 30000 rectangle: the picture it would get is 3.6 GB.
+    PsdTestLayer hostile;
+    hostile.name = "huge";
+    hostile.bottom = hostile.right = 30000;
+    hostile.noChannels = true;
+    const auto bad = make_psd(4, 4, {hostile});
+    const CommandResult refused =
+        p.call("assets.import", {{"source", art(p, "hostile.psd", std::string(bad.begin(), bad.end()))}});
+    REQUIRE_FALSE(refused.ok);
+    CHECK_MESSAGE(text(refused).find("maxImagePixels") != std::string::npos, text(refused));
+    CHECK(text(refused).find("importLimits.maxImagePixels") != std::string::npos);
+    CHECK(text(refused).find("huge") != std::string::npos);
+    // The edges can overflow an int: still a refusal, not a crash.
+    PsdTestLayer wrap = hostile;
+    wrap.left = -2000000000;
+    wrap.right = 2000000000;
+    wrap.top = -2000000000;
+    wrap.bottom = 2000000000;
+    const auto wrapped = make_psd(4, 4, {wrap});
+    CHECK_FALSE(
+        p.call("assets.import", {{"source", art(p, "wrap.psd", std::string(wrapped.begin(), wrapped.end()))}}).ok);
+
+    PsdTestLayer small;
+    small.name = "small";
+    small.bottom = small.right = 2;
+    small.r = solid(4, 9);
+    small.g = solid(4, 9);
+    small.b = solid(4, 9);
+    small.a = solid(4, 255);
+    PsdTestLayer second = small;
+    second.name = "second";
+    const auto fine = make_psd(4, 4, {small, second});
+    const std::string src = art(p, "fine.psd", std::string(fine.begin(), fine.end()));
+    limits(R"({"maxLayers": 1})");
+    const CommandResult layers = p.call("assets.import", {{"source", src}});
+    REQUIRE_FALSE(layers.ok);
+    CHECK_MESSAGE(text(layers).find("2 layers") != std::string::npos, text(layers));
+    CHECK(text(layers).find("importLimits.maxLayers") != std::string::npos);
+    limits(R"({"maxImageSide": 3})");  // the canvas is 4 x 4
+    const CommandResult canvas = p.call("assets.import", {{"source", src}});
+    REQUIRE_FALSE(canvas.ok);
+    CHECK_MESSAGE(text(canvas).find("maxImageSide = 3") != std::string::npos, text(canvas));
+    limits(R"({"maxLayers": 2, "maxImageSide": 4})");
+    CHECK(p.ok("assets.import", {{"source", src}})["importer"] == "psd");
+}
+
+TEST_CASE("assets.import: a PSD layer that claims more than the deflate ratio, or layers that are too many bytes "
+          "together, fall back to the merged image") {
+    AssetsProject p;
+    auto limits = [&](const std::string& json) {
+        write_all(p.file("factoria.json"), "{\"name\": \"Limits\", \"importLimits\": " + json + "}");
+    };
+    // A 200 x 200 layer whose zip stream holds 4 samples: 40000 bytes from about a dozen is over the 1032 ratio, so the
+    // layers are given up (a damaged layer, not an import limit) and the merged image of the file is imported.
+    PsdTestLayer liar;
+    liar.name = "liar";
+    liar.bottom = liar.right = 200;
+    liar.zip = true;
+    liar.r = liar.g = liar.b = solid(4, 9);
+    liar.a = solid(4, 255);
+    const auto lying = make_psd(4, 4, {liar});
+    const Json fallback =
+        p.ok("assets.import", {{"source", art(p, "liar.psd", std::string(lying.begin(), lying.end()))}});
+    CHECK(has_warning(fallback, "flattened"));
+    CHECK(fallback["details"]["layersFlattened"] == true);
+
+    // Two honest layers of 8 x 8 (256 bytes of RGBA8 each): each one is under maxDecompressedBytes = 300, together they
+    // are not. A big file is not refused for that: its merged image is imported, and the warning names the setting.
+    PsdTestLayer one;
+    one.name = "one";
+    one.bottom = one.right = 8;
+    one.r = one.g = one.b = solid(64, 9);
+    one.a = solid(64, 255);
+    PsdTestLayer two = one;
+    two.name = "two";
+    const auto both = make_psd(8, 8, {one, two});
+    const std::string src = art(p, "both.psd", std::string(both.begin(), both.end()));
+    limits(R"({"maxDecompressedBytes": 300})");
+    const Json aggregate = p.ok("assets.import", {{"source", src}});
+    CHECK(aggregate["details"]["layersFlattened"] == true);
+    CHECK_MESSAGE(has_warning(aggregate, "importLimits.maxDecompressedBytes"), aggregate.dump());
+    CHECK(has_warning(aggregate, "maxDecompressedBytes = 300"));
+    CHECK(has_warning(aggregate, "layer 'two'"));
+    // One sentence: the file, the bytes and the limit, what was imported, and how to raise the setting; nothing said twice.
+    CHECK(has_warning(aggregate, "the layers of 'both.psd' together need at least"));
+    CHECK(has_warning(aggregate, "so its merged image was imported without them."));
+    CHECK(has_warning(aggregate, "raise importLimits.maxDecompressedBytes in factoria.json"));
+    CHECK_FALSE(has_warning(aggregate, "can still be imported"));
+    CHECK_FALSE(has_warning(aggregate, "Cannot read the layers"));
+    {
+        // A file name with accents reaches the warning as UTF-8, not mangled through the ANSI code page.
+        const auto accented = p.tmp.path / "src" / std::filesystem::path(u8"capçalera ñ.psd");
+        write_all(accented, std::string(both.begin(), both.end()));
+        const Json named = p.ok("assets.import", {{"source", fa::fs::path_to_utf8(accented)}});
+        CHECK(named["details"]["layersFlattened"] == true);
+        CHECK_MESSAGE(has_warning(named, "the layers of '" + fa::fs::path_to_utf8(accented.filename()) + "' together"),
+                      named.dump());
+    }
+    limits(R"({"maxDecompressedBytes": 512})");
+    const Json fits = p.ok("assets.import", {{"source", src}, {"overwrite", true}});
+    CHECK(fits["importer"] == "psd");
+    CHECK_FALSE(has_warning(fits, "flattened"));
+}
+
+TEST_CASE("image.layer.add_provider: a picture over the project's importLimits keeps the message and the hint of the "
+          "limit, and a missing file says it cannot be read") {
+    AssetsProject p;
+    make_scene(p);
+    write_png(p.file("assets/art/big.png"), make_image(20, 20, {1, 2, 3, 255}));
+    write_all(p.file("factoria.json"), R"({"name": "Limits", "importLimits": {"maxImagePixels": 100}})");
+    const Json prov = {{"provider", "openai"}, {"prompt", "a key"}};
+    const CommandResult over =
+        p.call("image.layer.add_provider", {{"path", kDoc}, {"source", "assets/art/big.png"}, {"provenance", prov}});
+    REQUIRE_FALSE(over.ok);
+    CHECK_MESSAGE(error_of(over).find("importLimits.maxImagePixels") != std::string::npos, error_of(over));
+    CHECK_MESSAGE(error_of(over).find("big.png") != std::string::npos, error_of(over));
+    const CommandResult missing =
+        p.call("image.layer.add_provider", {{"path", kDoc}, {"source", "assets/art/none.png"}, {"provenance", prov}});
+    REQUIRE_FALSE(missing.ok);
+    CHECK_MESSAGE(error_of(missing).find("cannot be read") != std::string::npos, error_of(missing));
 }

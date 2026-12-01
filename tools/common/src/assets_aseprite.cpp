@@ -3,13 +3,17 @@
 // File format: https://github.com/aseprite/aseprite/blob/main/docs/ase-file-specs.md
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <set>
-
-#include <stb_image.h>  // the zlib decoder; its implementation is compiled into fa_core (image.cpp)
+#include <string>
+#include <utility>
 
 #include "assets_internal.h"
+#include "fa/core/compress.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/pixel_art.h"
 #include "util.h"
@@ -18,7 +22,6 @@ namespace fa::assets_detail {
 
 namespace {
 
-constexpr std::size_t kMaxSheetPixels = std::size_t(1) << 27;  // 512 MB of RGBA
 constexpr int kLayerGroup = 1, kLayerTilemap = 2;
 constexpr int kLayerVisible = 1, kLayerBackground = 8, kLayerReference = 64;
 
@@ -82,7 +85,17 @@ struct Layer {
     float opacity = 1;     // its own opacity times the groups'
 };
 
-using Pixels = std::shared_ptr<const std::vector<std::uint8_t>>;  // as stored in the file: depth/8 bytes per pixel
+// The bytes of a cel as stored in the file (depth/8 bytes per pixel). Held in the std::string the inflater returns, so a cel's pixels
+// exist once in memory, not once as the string and once as a copy.
+struct PixelData {
+    std::string bytes;
+    std::size_t size() const { return bytes.size(); }
+    const std::uint8_t* data() const { return reinterpret_cast<const std::uint8_t*>(bytes.data()); }
+    const std::uint8_t* begin() const { return data(); }
+    const std::uint8_t* end() const { return data() + bytes.size(); }
+    std::uint8_t operator[](std::size_t i) const { return static_cast<std::uint8_t>(bytes[i]); }
+};
+using Pixels = std::shared_ptr<const PixelData>;
 
 struct Cel {
     int layer = 0, x = 0, y = 0, z = 0;
@@ -108,6 +121,15 @@ struct Ase {
     std::vector<Frame> frames;
     std::vector<Tag> tags;
     int tilemapCels = 0;
+    // What the project allows (fa/core/import_limits.h), the file's name for errors, and the limit error a cel hit: the
+    // cel reader answers with a text, and parse() returns this one as it is instead of "not a valid Aseprite file".
+    ImportLimits limits;
+    std::string file;
+    std::optional<Error> limitError;
+    // The pixels of the cels read so far, as stored (1, 2 or 4 bytes each by the color depth: an indexed file counts a
+    // quarter of an RGBA one; a linked cel shares its pixels and adds nothing): the cels TOGETHER stay under
+    // maxDecompressedBytes, so thousands of cels each under the per-cel limits cannot add up to GB.
+    std::uint64_t celBytes = 0;
 };
 
 const char* blend_name(int mode) {
@@ -125,13 +147,17 @@ Error bad(const std::string& file, const std::string& what) {
         "fine, export a PNG sprite sheet from Aseprite (File > Export Sprite Sheet) and import the PNG.");
 }
 
+// The `expected` bytes a zlib stream holds, or null when it is damaged or holds a different number of bytes. The engine's
+// capped inflater stops at `expected` bytes (a stream that goes on is cut there, never unpacked to the end), so a cel that
+// lies about its size costs what it said, not what it holds. Nothing is inflated for 0 bytes: a cel with no pixels has none.
 Pixels inflate(const std::uint8_t* data, std::size_t size, std::size_t expected) {
-    int length = 0;
-    char* out = stbi_zlib_decode_malloc_guesssize_headerflag(reinterpret_cast<const char*>(data), int(size),
-                                                             int(expected), &length, 1);
-    if (!out) return nullptr;
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(out, out + length);
-    stbi_image_free(out);
+    if (expected == 0) return std::make_shared<PixelData>();
+    ImportLimits cap;
+    cap.maxDecompressedBytes = expected;
+    auto unpacked = zlib_decompress(std::string_view(reinterpret_cast<const char*>(data), size), expected, cap);
+    if (!unpacked.ok() || unpacked->size() != expected) return nullptr;
+    auto pixels = std::make_shared<PixelData>();
+    pixels->bytes = std::move(*unpacked);  // the decompressed string is the storage: no second copy of the cel
     return pixels;
 }
 
@@ -219,13 +245,40 @@ std::string read_cel_chunk(Cursor& c, Ase& ase, int frameIndex) {
     if (type != 0 && type != 2) return std::format("{}: unknown cel type {}", where, type);
     cel.width = int(c.u16());
     cel.height = int(c.u16());
-    const std::size_t bytesPerPixel = std::size_t(ase.depth / 8);
-    const std::size_t expected = std::size_t(cel.width) * std::size_t(cel.height) * bytesPerPixel;
+    const std::uint64_t bytesPerPixel = std::uint64_t(ase.depth / 8);
+    // 64-bit: 65535 x 65535 x 4 bytes does not fit a 32-bit size_t (wasm32); it is narrowed after the limits.
+    const std::uint64_t expected64 = std::uint64_t(cel.width) * std::uint64_t(cel.height) * bytesPerPixel;
     if (c.overrun()) return "a cel chunk is cut short";
+    // A cel bigger than the limits is refused before a byte is allocated (65535 x 65535 px of RGBA is 16 GB), and so is a
+    // compressed cel that claims more than a deflate stream of its size can hold.
+    // The label of an error is built only for the cel that fails, not for every cel of the file.
+    {
+        ase.celBytes += expected64;  // under 2^34 a cel
+        const auto fits = [&](const std::string& name) {
+            Result<void> fit = check_image_size(ase.limits, cel.width, cel.height, name);
+            if (fit.ok())
+                fit = check_inflate_size(ase.limits, expected64, type == 2 ? c.remaining() : expected64, name);
+            if (fit.ok())
+                fit = check_import_limit(ase.limits, ImportLimit::DecompressedBytes, ase.celBytes, name,
+                                         std::format("the cels' pixels up to here ({} bytes)", ase.celBytes));
+            return fit;
+        };
+        if (!fits(ase.file).ok()) {
+            const Result<void> fit = fits(std::format("{} ({})", ase.file, where));
+            ase.limitError = fit.error();
+            return fit.error().message;
+        }
+    }
+    // Under maxDecompressedBytes, which a project may raise past what a 32-bit size_t (wasm32) holds.
+    if (expected64 > std::numeric_limits<std::size_t>::max())
+        return std::format("{}: the cel is {} bytes, more than this build can hold in memory", where, expected64);
+    const std::size_t expected = std::size_t(expected64);
     if (type == 0) {
         const std::uint8_t* raw = c.take(expected);
         if (!raw) return std::format("{}: the pixel data is cut short", where);
-        cel.pixels = std::make_shared<std::vector<std::uint8_t>>(raw, raw + expected);
+        auto pixels = std::make_shared<PixelData>();
+        pixels->bytes.assign(reinterpret_cast<const char*>(raw), expected);
+        cel.pixels = std::move(pixels);
     } else {
         const std::size_t size = c.remaining();
         const std::uint8_t* z = c.take(size);
@@ -252,9 +305,11 @@ void read_tags_chunk(Cursor& c, Ase& ase) {
     }
 }
 
-Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& file) {
+Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& file, const ImportLimits& limits) {
     Cursor c(bytes.data(), bytes.size());
     Ase ase;
+    ase.limits = limits;
+    ase.file = file;
     c.skip(4);  // file size
     if (c.u16() != 0xA5E0)
         return bad(file, "it does not start with the Aseprite signature (is it really an .aseprite file?)");
@@ -271,10 +326,18 @@ Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& fil
     if (ase.depth != 32 && ase.depth != 16 && ase.depth != 8)
         return bad(file, std::format("color depth {} is not 32 (RGBA), 16 (grayscale) or 8 (indexed)", ase.depth));
     if (ase.width == 0 || ase.height == 0 || frameCount == 0) return bad(file, "the sprite has no pixels or no frames");
-    if (std::size_t(ase.width) * std::size_t(ase.height) * std::size_t(frameCount) > kMaxSheetPixels)
-        return make_error(std::format("'{}' has {} frames of {}x{} px: the sprite sheet would be too large.", file,
-                                      frameCount, ase.width, ase.height),
-                          "Import a smaller sprite, or export the frames you need from Aseprite as a PNG sheet.");
+    if (auto fit = check_image_size(limits, ase.width, ase.height, file); !fit.ok()) return fit.error();
+    if (auto fit = check_import_limit(limits, ImportLimit::Layers, std::uint64_t(frameCount), file,
+                                      std::format("{} frames", frameCount));
+        !fit.ok())
+        return fit.error();
+    // The frames are laid out in ONE sprite sheet picture, so all of them together are one picture's pixels.
+    if (auto fit = check_import_limit(
+            limits, ImportLimit::ImagePixels,
+            std::uint64_t(ase.width) * std::uint64_t(ase.height) * std::uint64_t(frameCount), file,
+            std::format("{} frames of {} x {} pixels (the sprite sheet)", frameCount, ase.width, ase.height));
+        !fit.ok())
+        return fit.error();
 
     std::vector<int> lastAtLevel;
     ase.frames.resize(std::size_t(frameCount));
@@ -306,7 +369,12 @@ Result<Ase> parse(const std::vector<std::uint8_t>& bytes, const std::string& fil
                 case 0x2019: read_palette_chunk(body, ase); break;
                 default: break;  // color profile, user data, slices, tilesets...: not needed for the sheet
             }
-            if (!problem.empty()) return bad(file, problem);
+            if (!problem.empty()) return ase.limitError ? *ase.limitError : bad(file, problem);
+            if (type == 0x2004)
+                if (auto fit = check_import_limit(limits, ImportLimit::Layers, ase.layers.size(), file,
+                                                  std::format("{} layers", ase.layers.size()));
+                    !fit.ok())
+                    return fit.error();
             if (body.overrun() && type != 0x2005)
                 return bad(file, std::format("a chunk (type 0x{:04x}) of frame {} is cut short", type, f));
             c.seek(chunkStart + chunkBytes);
@@ -793,13 +861,17 @@ Result<ImportOutput> import_flat_sheet(const Ase& ase, const ImportRequest& requ
 
 }  // namespace
 
-Result<ImportOutput> import_aseprite(const ImportRequest& request) {
-    const std::string file = request.source.filename().string();
-    auto bytes = read_bytes(request.source);
-    if (!bytes.ok()) return bytes.error();
-    auto parsed = parse(*bytes, file);
+Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request) {
+    const std::string file = fs::path_to_utf8(request.source.filename());
+    auto parsed = parse(bytes, file, request.limits);
     if (!parsed.ok()) return parsed.error();
     return request.flat ? import_flat_sheet(*parsed, request) : import_document(*parsed, request, file);
+}
+
+Result<ImportOutput> import_aseprite(const ImportRequest& request) {
+    auto bytes = read_bytes(request.source);
+    if (!bytes.ok()) return bytes.error();
+    return import_aseprite_bytes(*bytes, request);
 }
 
 }  // namespace fa::assets_detail

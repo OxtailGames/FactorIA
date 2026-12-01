@@ -78,7 +78,21 @@ stdfs::path plugin_directory() {
 // Opens `file` (a full path, or the bare file name for the system's search); `why` says what failed.
 Handle open_library(const stdfs::path& file, bool fullPath, std::string& why) {
 #if defined(_WIN32)
-    HMODULE h = LoadLibraryExW(file.c_str(), nullptr, fullPath ? LOAD_WITH_ALTERED_SEARCH_PATH : 0);
+    // A full path loads with its own folder first, then the executable's folder, the folders added with AddDllDirectory
+    // and System32; the bare name only from the last three: never the current folder or PATH (DLL planting). The
+    // flag needs an absolute path with backslashes (a '/' fails with error 87).
+    DWORD flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    stdfs::path target = file;
+    if (fullPath) {
+        std::error_code ec;
+        if (target.is_relative()) {
+            stdfs::path full = stdfs::absolute(target, ec);
+            if (!ec) target = std::move(full);
+        }
+        target.make_preferred();
+        flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+    }
+    HMODULE h = LoadLibraryExW(target.c_str(), nullptr, flags);
     if (!h) why = std::system_category().message(static_cast<int>(GetLastError()));
     return h;
 #else

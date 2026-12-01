@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/reflect.h"
@@ -294,6 +295,20 @@ public:
     // reduce motion / reduced effects choices. clear() drops the effects and keeps the choices.
     FeelState& feel() { return feel_; }
     const FeelState& feel() const { return feel_; }
+    // The project's importLimits (factoria.json), set by the runtime: the readers that decode a project picture or a model on their
+    // own (terrain heightmaps, holes and splat maps, bone outlines, run-time glTF colliders, surfaces and skeletons) refuse a
+    // file over them (fa/core/import_limits.h). Written on the main thread only (the runtime, when it reads or reloads factoria.json);
+    // a background job that decodes a file takes a COPY of the limits when it is launched, never a reference to this member.
+    // `import_limits_generation` counts the changes of the limits (setting the same values again is not one): a cache of something read
+    // under the limits (a collider shape, a skeleton, a particle mesh, an occluder) keeps the generation it was made under and reads the
+    // file again when it differs, so a model refused under low limits loads once they are raised and the other way round.
+    const ImportLimits& import_limits() const { return importLimits_; }
+    std::uint64_t import_limits_generation() const { return importLimitsGeneration_; }
+    void set_import_limits(const ImportLimits& limits) {
+        if (limits == importLimits_) return;
+        importLimits_ = limits;
+        ++importLimitsGeneration_;
+    }
     // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
     // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
     InterpState& interp() { return interp_; }
@@ -447,6 +462,8 @@ private:
     Rng rng_;
     FeelState feel_;
     InterpState interp_;
+    ImportLimits importLimits_;
+    std::uint64_t importLimitsGeneration_ = 0;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;
     UiTooltipSettings tooltipSettings_;

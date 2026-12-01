@@ -1,5 +1,7 @@
 // Loading font files (built-in or from the project) and decoding UTF-8 text.
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <format>
 
 #include "embedded_fonts.h"
@@ -27,6 +29,41 @@ FontFace::~FontFace() {
     if (hbFont) hb_font_destroy(hbFont);
     if (hbFace) hb_face_destroy(hbFace);
     if (blob) hb_blob_destroy(blob);
+}
+
+namespace {
+// floor(-v * scale) as an int: a huge scale or coordinate must not make the float-to-int conversion undefined.
+int floor_clamped(float v, float scale) {
+    constexpr float kLimit = float(1 << 24);
+    return int(std::clamp(std::floor(-v * scale), -kLimit, kLimit));
+}
+}  // namespace
+
+void FontFace::bitmap_box(int stbGlyph, float scale, float shiftX, int& x0, int& y0, int& x1, int& y1) const {
+    stbtt_GetGlyphBitmapBoxSubpixel(&info, stbGlyph, scale, scale, shiftX, 0.0f, &x0, &y0, &x1, &y1);
+    if (y0 != 0 || x1 <= x0 || y1 <= y0) return;  // at another row stb_truetype clamps what rises above the bitmap
+    stbtt_vertex* vertices = nullptr;
+    const int count = stbtt_GetGlyphShape(&info, stbGlyph, &vertices);
+    int top = 0;
+    for (int i = 0; i < count; ++i) {
+        const stbtt_vertex& v = vertices[i];
+        top = std::min(top, floor_clamped(float(v.y), scale));
+        if (v.type == STBTT_vcurve || v.type == STBTT_vcubic) top = std::min(top, floor_clamped(float(v.cy), scale));
+        if (v.type == STBTT_vcubic) top = std::min(top, floor_clamped(float(v.cy1), scale));
+    }
+    if (vertices) stbtt_FreeShape(&info, vertices);
+    y0 = top;
+}
+
+void FontFace::draw_glyph(unsigned char* out, int w, int h, int stride, float scale, float shiftX, int stbGlyph) const {
+    if (w <= 0 || h <= 0) return;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bitmap_box(stbGlyph, scale, shiftX, x0, y0, x1, y1);
+    stbtt_vertex* vertices = nullptr;
+    const int count = stbtt_GetGlyphShape(&info, stbGlyph, &vertices);
+    stbtt__bitmap bitmap{w, h, stride, out};
+    stbtt_Rasterize(&bitmap, 0.35f, vertices, count, scale, scale, shiftX, 0.0f, x0, y0, 1, info.userdata);
+    if (vertices) stbtt_FreeShape(&info, vertices);
 }
 
 bool FontFace::has_glyph(std::uint32_t cp) const {

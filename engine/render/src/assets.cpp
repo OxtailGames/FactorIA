@@ -347,11 +347,12 @@ bool read_primitive(const cgltf_primitive& prim, const Mat4& world, const Mat4& 
     return !idx.empty();
 }
 
-PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir) {
+PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir, const ImportLimits& limits) {
     PreparedTextureRef r;
     if (img.buffer_view) {
         const auto* base = static_cast<const std::uint8_t*>(img.buffer_view->buffer->data);
-        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size);
+        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size, limits,
+                                    img.name ? img.name : "<gltf-embedded>");
         std::string name = std::format("<gltf-embedded:{}>", img.name ? img.name : "image");
         if (!decoded) {
             r.kind = PreparedTextureRef::Kind::Missing;
@@ -371,7 +372,7 @@ PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir) {
             auto comma = uri.find(',');
             if (comma != std::string::npos) {
                 auto raw = base64_decode(std::string_view(uri).substr(comma + 1));
-                auto decoded = decode_image(raw.data(), raw.size());
+                auto decoded = decode_image(raw.data(), raw.size(), limits, "<gltf-data-uri>");
                 if (decoded) {
                     r.kind = PreparedTextureRef::Kind::Image;
                     r.name = "<gltf-data-uri>";
@@ -405,7 +406,8 @@ struct LayerCache {
 // The five layer extensions of `mat`: their factors, and their textures packed into the occlusion and metallic-roughness maps
 // of `part` (pack_layer_textures). Reads the extension once per material; later parts copy the result.
 void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std::string& path, const std::string& dir,
-                    PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings) {
+                    PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings,
+                    const ImportLimits& limits) {
     auto it = cache.byMaterial.find(mat);
     if (it == cache.byMaterial.end()) {
         LayerCache::Entry e;
@@ -414,7 +416,7 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
         read_material_layers(*mat, what, e.layers, warnings);
         LayerTextureRefs refs;
         auto ref = [&](const cgltf_texture_view& v, PreparedTextureRef& out) {
-            if (v.texture && v.texture->image) out = image_ref(*v.texture->image, dir);
+            if (v.texture && v.texture->image) out = image_ref(*v.texture->image, dir, limits);
         };
         if (mat->has_clearcoat) {
             ref(mat->clearcoat.clearcoat_texture, refs.clearcoat);
@@ -444,7 +446,7 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
             e.occlusion = part.occlusion;
             e.metalRough = part.metalRough;
             e.packed = pack_layer_textures(refs, what, std::format("<gltf-layers:{}:{}>", path, mat - data->materials),
-                                           e.occlusion, e.metalRough, warnings);
+                                           e.occlusion, e.metalRough, warnings, limits);
         }
         it = cache.byMaterial.emplace(mat, std::move(e)).first;
     }
@@ -456,8 +458,8 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
 }
 
 void prepare_material(const cgltf_material* mat, const cgltf_data* data, const std::string& path,
-                      const std::string& dir, PreparedPart& part, LayerCache& cache,
-                      std::vector<std::string>& warnings) {
+                      const std::string& dir, PreparedPart& part, LayerCache& cache, std::vector<std::string>& warnings,
+                      const ImportLimits& limits) {
     if (!mat) return;
     SubMesh& sm = part.material;
     if (mat->name) sm.materialName = mat->name;
@@ -468,38 +470,38 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
         sm.baseColor = Color{pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2],
                              pbr.base_color_factor[3]};
         const cgltf_texture* tex = pbr.base_color_texture.texture;
-        if (tex && tex->image) part.base = image_ref(*tex->image, dir);
+        if (tex && tex->image) part.base = image_ref(*tex->image, dir, limits);
         sm.hasPbr = true;
         sm.metallic = pbr.metallic_factor;
         sm.roughness = pbr.roughness_factor;
         const cgltf_texture* mr = pbr.metallic_roughness_texture.texture;
-        if (mr && mr->image) part.metalRough = image_ref(*mr->image, dir);
+        if (mr && mr->image) part.metalRough = image_ref(*mr->image, dir, limits);
     }
     const cgltf_texture* nt = mat->normal_texture.texture;
     if (nt && nt->image) {
-        part.normal = image_ref(*nt->image, dir);
+        part.normal = image_ref(*nt->image, dir, limits);
         sm.normalScale = mat->normal_texture.scale;
     }
     const cgltf_texture* ot = mat->occlusion_texture.texture;
     if (ot && ot->image) {
-        part.occlusion = image_ref(*ot->image, dir);
+        part.occlusion = image_ref(*ot->image, dir, limits);
         sm.occlusionStrength = mat->occlusion_texture.scale;
     }
     const cgltf_texture* et = mat->emissive_texture.texture;
-    if (et && et->image) part.emissive = image_ref(*et->image, dir);
+    if (et && et->image) part.emissive = image_ref(*et->image, dir, limits);
     float strength = mat->has_emissive_strength ? mat->emissive_strength.emissive_strength : 1.0f;
     sm.emissiveFactor = Color{mat->emissive_factor[0] * strength, mat->emissive_factor[1] * strength,
                               mat->emissive_factor[2] * strength, 1.0f};
     if (mat->has_clearcoat || mat->has_sheen || mat->has_anisotropy || mat->has_specular || mat->has_ior)
-        prepare_layers(mat, data, path, dir, part, cache, warnings);
+        prepare_layers(mat, data, path, dir, part, cache, warnings, limits);
 }
 
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
 // own skin; a skin with more than kMaxSkinJoints joints is not drawn skinned, so the part stays in bind pose.
 void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>& skeleton, int node, int primitive,
-                  PreparedPart& part, std::vector<std::string>& warnings) {
+                  PreparedPart& part, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (!skeleton) {
-        auto r = load_skeleton(path);
+        auto r = load_skeleton(path, limits);
         if (!r) return;
         skeleton = *r;
     }
@@ -528,7 +530,14 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
 }  // namespace
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
-                 std::string& error) {
+                 std::string& error, const ImportLimits& limits, bool* limitRefusal) {
+    if (limitRefusal) *limitRefusal = false;
+    if (auto fit = gltf_check_limits(bytes, size, path, limits);
+        !fit) {  // the counts the file declares, before cgltf reads them
+        if (limitRefusal) *limitRefusal = is_import_limit_error(fit.error());  // before the hint joins the message
+        error = fit.error().message + " " + fit.error().hint;
+        return false;
+    }
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -582,8 +591,8 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
             PreparedPart part;
             if (!read_primitive(prim, world, normalMat, part.verts, part.idx, part.uv1, part.color1)) continue;
             compute_bounds(part.verts, part.material.bmin, part.material.bmax);
-            prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings);
-            prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings);
+            prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings, limits);
+            prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings, limits);
             out.bmin = min(out.bmin, part.material.bmin);
             out.bmax = max(out.bmax, part.material.bmax);
             out.parts.push_back(std::move(part));
@@ -600,7 +609,7 @@ class MeshLoader {
 public:
     MeshLoader(Assets& assets) : assets_(assets) {}
 
-    bool load(const std::string& path, MeshAsset& out, std::string& error) {
+    bool load(const std::string& path, MeshAsset& out, std::string& error, bool& limitRefusal) {
         AssetLoadScope trace("mesh",
                              path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
         auto bytes = fs::read_bytes(path);
@@ -609,7 +618,8 @@ public:
             return false;
         }
         PreparedMesh prepared;
-        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error)) return false;
+        if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error, assets_.import_limits(), &limitRefusal))
+            return false;
         upload(path, prepared, out);
         return true;
     }
@@ -1199,11 +1209,14 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex) {
 }
 
 // Uploads a KTX2 file in the best format the GPU samples. Falls back to RGBA8 when the driver rejects a compressed one.
-bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string& error) {
+bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name,
+                         std::string& error, std::string& hint, bool& limitRefusal) {
     for (bool compressed : {true, false}) {
-        auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed);
+        auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed, importLimits_, name);
         if (!tex) {
             error = tex.error().message;
+            limitRefusal = is_import_limit_error(tex.error());
+            if (limitRefusal) hint = tex.error().hint;
             return false;
         }
         if (upload_transcoded(t, *tex)) return true;
@@ -1214,20 +1227,21 @@ bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file,
 }
 
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,
-                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips) {
+                                            std::size_t size, gpu::PixelFormat ktx2Format, bool srgbMips,
+                                            const ImportLimits& limits) {
     AssetLoadScope trace("texture", key);  // the decode time (the read was the IO thread's); free without a load trace
     trace.set_bytes(size);
     PreparedTexture p;
     p.key = key;
     p.file = file;
     if (fs::extension(file) == kTextureTwinExtension) {
-        auto tex = transcode_ktx2_as(data, size, ktx2Format);
+        auto tex = transcode_ktx2_as(data, size, ktx2Format, limits, key);
         if (!tex) return tex.error();
         p.ktx2 = true;
         p.transcoded = std::move(*tex);
         return p;
     }
-    auto img = decode_image(data, size);
+    auto img = decode_image(data, size, limits, key);
     if (!img) return img.error();
     p.chain = mip_chain(*img, srgbMips);
     p.srgbMips = srgbMips;
@@ -1307,13 +1321,14 @@ TextureAsset* Assets::make_texture(const std::string& name, const Image& img, bo
 // Reads the source of a generated normal map and uploads the map into g.tex (made when missing, replaced in place otherwise, so the
 // pointers the 2D items hold stay valid). A source that cannot be read leaves g.tex null and logs the reason once.
 void Assets::make_generated_normal(const std::string& key, GeneratedNormal& g) {
-    auto img = project_decal_source().load(g.source);
+    auto img = project_decal_source(importLimits_).load(g.source);
     if (!img || img->empty()) {
         // (A map that was made before stays as it was: the 2D items hold its pointer.)
         note_failure("normal-from", key,
                      std::format("the normal map of '{}' cannot be generated: {}", g.source,
                                  img ? std::string("the image is empty") : img.error().message),
-                     g.fromHeight
+                     (!img && is_import_limit_error(img.error())) ? img.error().hint
+                     : g.fromHeight
                          ? "Set Sprite.heightMap to an existing grey image, or use normalFrom \"sprite\" or \"file\"."
                          : "Set Sprite.texture to an existing image, or use normalFrom \"file\" with a normalMap.");
         return;
@@ -1471,12 +1486,23 @@ std::string Assets::missing_hint(const std::string& path, std::string_view ext) 
 }
 
 void Assets::note_failure(const std::string& kind, const std::string& path, const std::string& message,
-                          const std::string& hint) {
+                          const std::string& hint, bool limitRefusal) {
     if (failure_logged(kind, path)) return;
-    failures_.push_back({kind, path, message, hint});
+    failures_.push_back({kind, path, message, hint, limitsGen_, limitRefusal});
     const bool hinted =
         hint.empty() || message.find(hint) != std::string::npos;  // a shader diagnostic carries its hints
     FA_ERROR("render", "{}{}", message, hinted ? std::string() : " Hint: " + hint);
+}
+
+bool Assets::retry_limit_refusal(const char* kind, const std::string& path) {
+    for (auto f = failures_.begin(); f != failures_.end(); ++f) {
+        if (f->kind != kind || f->path != path) continue;
+        if (f->limitsGen == limitsGen_) return false;  // refused under the limits that are in force now
+        if (!f->limitRefusal) return false;            // missing, damaged or unknown: not a matter of limits
+        failures_.erase(f);
+        return true;
+    }
+    return false;
 }
 
 bool Assets::failure_logged(const std::string& kind, const std::string& path) const {
@@ -1499,8 +1525,8 @@ TextureAsset* Assets::load_texture(const std::string& path) {
                         failures_.end());
         return &t;
     };
-    auto failed = [&](const std::string& message, const std::string& hint) -> TextureAsset* {
-        note_failure("texture", path, message, hint);  // one error per path, even across reloads
+    auto failed = [&](const std::string& message, const std::string& hint, bool limitRefusal = false) -> TextureAsset* {
+        note_failure("texture", path, message, hint, limitRefusal);  // one error per path, even across reloads
         use_placeholder(t);
         return &t;
     };
@@ -1508,10 +1534,20 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     // An export packed this texture into an atlas (assets.json `packed`): borrow the atlas's GPU image.
     if (const assets::PackedTexture packed = assets::packed_texture(path); !packed.atlas.empty()) {
         TextureAsset* atlas = texture(packed.atlas);
-        if (atlas->placeholder)
+        if (atlas->placeholder) {
+            // An atlas refused by an import limit loads once the limits are raised, and so do its pictures.
+            bool atlasRefused = false;
+            std::string atlasKey = fs::normalize(packed.atlas);
+            if (atlasKey.empty()) atlasKey = packed.atlas;
+            for (const Failure& f : failures_)
+                if (f.kind == "texture" && f.path == atlasKey) atlasRefused = f.limitRefusal;
             return failed(std::format("texture '{}' is packed into the atlas '{}', which could not be loaded", path,
                                       packed.atlas),
-                          "Export the project again.");
+                          atlasRefused ? "Raise the import limit that refused the atlas (see its error), or export the "
+                                         "project again."
+                                       : "Export the project again.",
+                          atlasRefused);
+        }
         t.atlas = atlas;
         t.atlasX = packed.x;
         t.atlasY = packed.y;
@@ -1527,18 +1563,21 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     if (fs::exists(twin)) {
-        std::string error;
+        std::string error, hint;
+        bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, error)) return loaded();
-        return failed(std::format("texture '{}' could not be loaded: {}", twin, error), "Export the project again.");
+        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal)) return loaded();
+        return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
+                      hint.empty() ? "Export the project again." : hint, limitRefusal);
     }
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");
     }
-    auto img = load_image(path);
+    auto img = load_image(path, importLimits_);
     if (!img)
-        return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint);
+        return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint,
+                      is_import_limit_error(img.error()));
     upload_texture(t, *img, true);
     return loaded();
 }
@@ -1607,6 +1646,8 @@ TextureAsset* Assets::texture(const std::string& path) {
     if (key.empty()) key = path;
     auto it = textures_.find(key);
     if (it != textures_.end()) {
+        if (it->second->placeholder && retry_limit_refusal("texture", key))
+            return load_texture(key);  // the limits changed
         if (!it->second->untraced.empty()) report_first_use(*it->second);
         return it->second.get();
     }
@@ -1661,13 +1702,13 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     meshSources_[name] = name;
     std::string path = fs::normalize(name);
     std::string error;
-    bool ok = false;
+    bool ok = false, limitRefusal = false;
     if (!fs::exists(path)) {
         error = "mesh " + missing_hint(path, ext);
     } else {
         MeshLoader loader(*this);
         MeshAsset tmp;
-        ok = loader.load(path, tmp, error);
+        ok = loader.load(path, tmp, error, limitRefusal);
         if (ok) {
             m.parts = std::move(tmp.parts);
             m.bmin = tmp.bmin;
@@ -1677,7 +1718,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         }
     }
     if (!ok) {
-        note_failure("mesh", name, error, "");
+        note_failure("mesh", name, error, "", limitRefusal);
         m.placeholder = true;
         m.parts = placeholderMesh_->parts;
         m.bmin = placeholderMesh_->bmin;
@@ -1691,6 +1732,10 @@ MeshAsset* Assets::mesh(const std::string& name) {
     std::string key = name.empty() ? std::string("cube") : name;
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
+        if (it->second->placeholder && retry_limit_refusal("mesh", key)) {  // the limits changed
+            it->second->parts.clear();  // the checker's handles, owned by the placeholder
+            return load_mesh(key);
+        }
         if (!it->second->untraced.empty()) report_first_use(*it->second);
         return it->second.get();
     }

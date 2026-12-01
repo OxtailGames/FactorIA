@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+#include "fa/core/dll_search.h"
 #include "fa/core/engine_version.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -43,7 +44,8 @@ bool engine_caches_here() {
 }
 
 #if defined(SOKOL_D3D11)
-// D3DCompile is loaded from d3dcompiler_47.dll (no import library, no header of the compiler needed).
+// D3DCompile is loaded from d3dcompiler_47.dll (no import library, no header of the compiler needed), from System32 only
+// (fa/core/dll_search.h): a copy next to the game or in the current folder is never used.
 using PD3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
                                      UINT, UINT, ID3DBlob**, ID3DBlob**);
 // The flags the engine compiles with: the ones sokol_gfx uses for D3D11 when shader_debugging is off, plus
@@ -56,11 +58,18 @@ constexpr UINT kCompileFlags =
 constexpr const char* kCompileFlagsText = "column_major+O3+flow";
 
 bool d3d_compile_stage(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>& out, std::string& error) {
-    static HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
+    static std::string loadError;
+    static HMODULE dll = static_cast<HMODULE>(load_system_library("d3dcompiler_47.dll", &loadError));
     static PD3DCompile compile =
         dll ? reinterpret_cast<PD3DCompile>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
     if (!compile) {
-        error = "d3dcompiler_47.dll could not be loaded";
+        // One sentence per literal, so the formatter never cuts a phrase ("Windows N or KN edition") in two.
+        error = dll ? "d3dcompiler_47.dll has no D3DCompile"
+                    : loadError + " (hint: d3dcompiler_47.dll is part of Windows 10 and later, in System32; "
+                                  "a copy next to the program is not used. "
+                                  "Run Windows Update, or `sfc /scannow` to repair the system files; "
+                                  "a Windows N or KN edition needs the Media Feature Pack, "
+                                  "and Server Core a Windows Update)";
         return false;
     }
     ID3DBlob* code = nullptr;

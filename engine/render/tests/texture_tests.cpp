@@ -11,6 +11,7 @@
 #include <transcoder/basisu_transcoder.h>
 
 #include "fa/core/asset_manifest.h"
+#include "fa/core/import_limits.h"
 #include "fa/render/ktx2.h"
 #include "fa/scene/bounds.h"
 
@@ -669,6 +670,43 @@ TEST_CASE("decode_ktx2: a damaged, truncated or lying file is an error, never a 
     CHECK(unequal.error().message.find("mip level 0") != std::string::npos);
 }
 
+TEST_CASE("decode_ktx2: the project's import limits refuse a header over them, naming the file and the setting") {
+    const std::vector<std::uint8_t> good = read_fixture("uastc_12x8.ktx2");  // 12 x 8 pixels
+    REQUIRE(decode_ktx2(good.data(), good.size()).ok());
+    ImportLimits limits;
+    limits.maxImageSide = 8;
+    auto side = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(side.ok());
+    CHECK(side.error().message.find("art/wall.ktx2") != std::string::npos);
+    CHECK(side.error().message.find("12 x 8 pixels") != std::string::npos);
+    CHECK(side.error().message.find("maxImageSide = 8") != std::string::npos);
+    CHECK(side.error().hint.find("importLimits.maxImageSide") != std::string::npos);
+    CHECK(is_import_limit_error(side.error()));
+
+    limits = ImportLimits{};
+    limits.maxImagePixels = 95;  // 12 x 8 = 96
+    auto pixels = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(pixels.ok());
+    CHECK(pixels.error().message.find("maxImagePixels = 95") != std::string::npos);
+
+    // The bytes of the transcoded levels together: 12 x 8 RGBA8 is 384 bytes before the smaller levels.
+    limits = ImportLimits{};
+    limits.maxDecompressedBytes = 300;
+    auto bytes = decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2");
+    REQUIRE_FALSE(bytes.ok());
+    CHECK(bytes.error().message.find("maxDecompressedBytes = 300") != std::string::npos);
+    CHECK(bytes.error().message.find("mip levels") != std::string::npos);
+    limits.maxDecompressedBytes = std::uint64_t(1) << 20;
+    CHECK(decode_ktx2(good.data(), good.size(), limits, "art/wall.ktx2").ok());
+
+    // A header with more mip levels than a picture of its size can have is damaged, whatever the limits say.
+    std::vector<std::uint8_t> manyLevels = good;
+    manyLevels[40] = 20;  // levelCount
+    const auto damaged = decode_ktx2(manyLevels.data(), manyLevels.size());
+    REQUIRE_FALSE(damaged.ok());
+    CHECK_FALSE(is_import_limit_error(damaged.error()));
+}
+
 TEST_CASE(
     "decode_ktx2: an ETC1S Huffman table that would read past its tree is refused before the transcoder uses it") {
     // The weekly fuzz run's input: the endpoints stream of the ETC1S global data holds a Huffman table with one symbol whose
@@ -686,4 +724,126 @@ TEST_CASE(
     // The tables of a real ETC1S file pass the same check.
     const std::vector<std::uint8_t> etc1s = read_fixture("etc1s_16x16.ktx2");
     CHECK(decode_ktx2(etc1s.data(), etc1s.size()).ok());
+}
+
+TEST_CASE(
+    "textures: a picture refused by an import limit loads once the limit is raised, and one that loaded stays loaded") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    put_png("assets/il_late.png", pattern(48, 48, 1));
+    put_png("assets/il_early.png", pattern(48, 48, 2));
+    ImportLimits tiny;
+    tiny.maxImageSide = 32;
+    g.renderer.set_import_limits(tiny);
+    World w;
+    single_sprite(w, "assets/il_late.png");
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/il_late.png"));  // refused: the checker is drawn
+    CHECK_FALSE(texture_entry(g, "assets/il_late.png").is_object());
+
+    // Raised: the next frame that asks for it reads it again, without a reload of the file and without a restart.
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/il_late.png"));
+    const Json entry = texture_entry(g, "assets/il_late.png");
+    REQUIRE(entry.is_object());
+    CHECK(entry["width"] == 48);
+
+    // Lowered again: what loaded stays loaded (a GPU image is not taken back); a picture asked for now is refused.
+    g.renderer.set_import_limits(tiny);
+    g.render(w);
+    CHECK(texture_entry(g, "assets/il_late.png").is_object());
+    World w2;
+    single_sprite(w2, "assets/il_early.png");
+    for (int i = 0; i < 2; ++i) g.render(w2);
+    CHECK(has_failure(g, "assets/il_early.png"));
+
+    // A refusal that is not about limits (a missing file) is not tried again when the limits change.
+    World w3;
+    single_sprite(w3, "assets/il_missing.png");
+    g.render(w3);
+    CHECK(has_failure(g, "assets/il_missing.png"));
+    put_png("assets/il_missing.png", pattern(8, 8, 3));
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w3);
+    CHECK(has_failure(g, "assets/il_missing.png"));  // only a reload of the file brings it back
+}
+
+TEST_CASE("textures: a picture packed into an atlas that a limit refused loads once the limit is raised") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    AtlasFixture atlas;  // the atlas is 64 x 32, the pictures in it 8 x 8 and smaller
+    ScopedManifest manifest(AtlasFixture::manifest());
+    ImportLimits tiny;
+    tiny.maxImageSide = 32;
+    g.renderer.set_import_limits(tiny);
+    g.renderer.clear_asset_cache();
+    World w;
+    single_sprite(w, "assets/pk_a.png");
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/atlases/g.png"));  // the atlas is over maxImageSide
+    CHECK(has_failure(g, "assets/pk_a.png"));       // so is the picture packed in it
+    CHECK_FALSE(texture_entry(g, "assets/pk_a.png").is_object());
+
+    // Raised: the atlas loads again, and the picture borrows its GPU image in the same run.
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/atlases/g.png"));
+    CHECK_FALSE(has_failure(g, "assets/pk_a.png"));
+    const Json entry = texture_entry(g, "assets/pk_a.png");
+    REQUIRE(entry.is_object());
+    CHECK(entry["atlas"] == "assets/atlases/g.png");
+    CHECK(entry["width"] == 8);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE(
+    "meshes: a model refused by an import limit loads in place once the limit is raised, a damaged one is not tried "
+    "again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Gfx& g;
+        ~Restore() { g.renderer.set_import_limits(ImportLimits{}); }
+    } restore{g};
+    put_file("assets/lim_tri.gltf", triangle_gltf());
+    put_file("assets/lim_bad.gltf", "this is not a glTF file");
+    ImportLimits tiny;
+    tiny.maxVertices = 2;  // the model has 3
+    g.renderer.set_import_limits(tiny);
+    World w;
+    Entity cam = make(w, "cam", {0, 0, 3});
+    w.add<Camera>(cam).clearColor = Color::hex(0x202830);
+    Entity tri = make(w, "tri");
+    w.add<MeshRenderer>(tri).mesh = "assets/lim_tri.gltf";
+    Entity bad = make(w, "bad", {2, 0, 0});
+    w.add<MeshRenderer>(bad).mesh = "assets/lim_bad.gltf";
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(has_failure(g, "assets/lim_tri.gltf"));  // refused: the checker is drawn
+    CHECK(has_failure(g, "assets/lim_bad.gltf"));
+    auto has_mesh = [&](const std::string& path) {
+        const Json report = g.renderer.asset_report();
+        for (const Json& m : report["meshes"])
+            if (m["mesh"] == path) return true;
+        return false;
+    };
+    CHECK_FALSE(has_mesh("assets/lim_tri.gltf"));
+
+    g.renderer.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK_FALSE(has_failure(g, "assets/lim_tri.gltf"));
+    CHECK(has_mesh("assets/lim_tri.gltf"));        // raised: read again by the frame that asks for it
+    CHECK(has_failure(g, "assets/lim_bad.gltf"));  // not a matter of limits: only a reload of the file brings it back
+    CHECK_FALSE(has_mesh("assets/lim_bad.gltf"));
+    remove_file("assets/lim_tri.gltf");
+    remove_file("assets/lim_bad.gltf");
+    g.renderer.clear_asset_cache();
 }

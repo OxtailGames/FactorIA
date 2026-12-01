@@ -1,5 +1,7 @@
-// Private header of the block codecs (compress_blocks.cpp, lz4_codec.cpp, zstd_decode.cpp, zstd_encode.cpp,
-// gdeflate_codec.cpp, xxh64.cpp).
+// Private header of the codecs under fa/core/compress.h: the block codecs of game.pak (compress_blocks.cpp, lz4_codec.cpp,
+// zstd_decode.cpp, zstd_encode.cpp, gdeflate_codec.cpp, xxh64.cpp, and pack.cpp, which reads and writes the blocks) and the
+// zlib inflater with an output cap (inflate_capped.cpp), which zlib_decompress in image.cpp calls. The tests of the codecs include it
+// too (tests/test_compress_blocks.cpp, tests/test_gdeflate.cpp). Nothing outside engine/core sees it.
 // Everything here is pure: no global state, no floats in any decision, explicit little-endian loads and stores, and
 // size arithmetic in 64 bits (the web build has a 32-bit size_t).
 #pragma once
@@ -10,6 +12,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/compress.h"
@@ -110,5 +113,12 @@ Result<void> gdeflate_decompress(std::span<const std::uint8_t> block, std::span<
 // One tile (the bytes between two entries of the tile table) into out (1..65536 bytes). Returns how many bytes of the
 // tile were read: all of them for a tile this encoder wrote (a test checks it). For tests and test vectors.
 Result<std::size_t> gdeflate_decode_tile(std::span<const std::uint8_t> tile, std::span<std::uint8_t> out);
+
+// ---- zlib with an output cap (inflate_capped.cpp) -----------------------------------------------------------------
+enum class InflateStatus { Ok, Damaged, OverCap };
+// The bytes of a zlib stream into `out`, never more than `cap` of them (OverCap the moment the stream would write the next one;
+// `out` then holds a part and the caller drops it). `sizeHint` only sizes the first allocation, which is also capped.
+// Damaged: a bad header, code or distance, or an input that ends before the last block. The Adler-32 is not checked.
+InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out);
 
 }  // namespace fa::codec

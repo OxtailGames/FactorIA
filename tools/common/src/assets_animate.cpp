@@ -186,6 +186,8 @@ Json animate(const std::string& projectDir, const Json& a) {
              "{\"path\":\"assets/art/coin_spin.png\",\"source\":\"art/"
              "coin_spin.anim.js\",\"frames\":8,\"fps\":10,\"frameWidth\":64,\"frameHeight\":64}");
 
+    const ImportLimits svgLimits =
+        project_import_limits(projectDir);  // read once: the source, the palette and the frames
     // ---- the source ----
     std::string sourceRel, svgText;
     bool isModule = false;
@@ -205,6 +207,7 @@ Json animate(const std::string& projectDir, const Json& a) {
         if (ext == ".js" || ext == ".mjs") {
             isModule = true;
         } else if (ext == ".svg") {
+            require_source_size(project_file(projectDir, sourceRel), svgLimits);
             auto data = tooling_detail::read_file(project_file(projectDir, sourceRel));
             if (!data)
                 fail("not_found", "Cannot read '" + sourceRel + "'.",
@@ -300,7 +303,7 @@ Json animate(const std::string& projectDir, const Json& a) {
         }
     } else {
         ClipSpec spec;
-        spec.name = stdfs::path(rel).stem().string();
+        spec.name = fs::path_to_utf8(stdfs::path(rel).stem());
         if (spec.name.empty()) spec.name = "clip";
         int frames = int_arg(a, "frames", "", 1, kMaxFrames, 0, "The number of frames of the animation.");
         if (frames == 0) {
@@ -367,7 +370,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     std::vector<std::string> inputs;
     if (a.contains("palette") && !a["palette"].is_null()) {
         ProjectRootGuard root(projectDir);
-        auto loaded = load_palette(a["palette"]);
+        auto loaded = load_palette(a["palette"], svgLimits);
         if (!loaded.ok()) arg_error(kCommand, "/palette", loaded.error().message, loaded.error().hint);
         palette = std::move(*loaded);
         if (a["palette"].is_string()) {
@@ -570,7 +573,7 @@ Json animate(const std::string& projectDir, const Json& a) {
             std::vector<std::string> local;
             Image picture;
             try {
-                picture = rasterize_svg_text(text, frameW, frameH, style, styleStrength, seed, local).image;
+                picture = rasterize_svg_text(text, frameW, frameH, style, styleStrength, seed, local, svgLimits).image;
             } catch (const CommandError& e) {
                 if (e.code != "no_shapes") {
                     fail(e.code.c_str(),

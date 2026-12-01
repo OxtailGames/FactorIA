@@ -5,7 +5,9 @@
 #if defined(FA_VULKAN_BACKEND)
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #if defined(_WIN32)
@@ -46,20 +48,30 @@ std::wstring widen(const std::string& utf8) {
 void* open_one(const std::string& path, std::string& why) {
     std::wstring w = widen(path);
     // A bare name (vulkan-1.dll) only from System32, where the loader is installed, never from the current or the
-    // game's directory (DLL planting); an absolute path from its own directory (its dependencies next to it) and the
-    // default ones. A relative path with a directory keeps the classic search (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
-    // refuses it).
+    // game's directory (DLL planting); a path with a folder from its own directory (its dependencies next to it) and
+    // the default ones. A relative one is made absolute first (against the current folder, as the user wrote it):
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR refuses it, and without a flag the load would search the current folder.
     auto slash = [](wchar_t c) { return c == L'\\' || c == L'/'; };
     const bool bare = w.find_first_of(L"\\/:") == std::wstring::npos;
-    const bool absolute = w.size() > 2 && ((w[1] == L':' && slash(w[2])) || (slash(w[0]) && slash(w[1])));
+    bool absolute = w.size() > 2 && ((w[1] == L':' && slash(w[2])) || (slash(w[0]) && slash(w[1])));
+    if (!bare && !absolute) {
+        std::error_code ec;
+        const std::filesystem::path full = std::filesystem::absolute(std::filesystem::path(w), ec);
+        if (!ec && full.is_absolute()) {
+            w = full.native();
+            absolute = true;
+        }
+    }
     // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR takes backslashes only: an absolute path with '/' fails with
     // ERROR_INVALID_PARAMETER (87).
     if (absolute) std::replace(w.begin(), w.end(), L'/', L'\\');
-    const DWORD flags = bare       ? LOAD_LIBRARY_SEARCH_SYSTEM32
-                        : absolute ? LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
-                                   : 0;
-    HMODULE m = w.empty() ? nullptr : LoadLibraryExW(w.c_str(), nullptr, flags);
-    if (!m) why = "Windows error " + std::to_string(GetLastError());
+    // A relative path that could not be made absolute is refused: no fallback reads the current folder.
+    const DWORD flags =
+        bare ? LOAD_LIBRARY_SEARCH_SYSTEM32 : LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+    HMODULE m = (w.empty() || !(bare || absolute)) ? nullptr : LoadLibraryExW(w.c_str(), nullptr, flags);
+    if (!m)
+        why = (!w.empty() && !(bare || absolute)) ? "the path is relative and could not be made absolute"
+                                                  : "Windows error " + std::to_string(GetLastError());
     return reinterpret_cast<void*>(m);
 }
 

@@ -324,6 +324,7 @@ Shot take_shot(const std::string& projectDir, const Spec& spec, const Screen& sc
 }
 
 Json preview(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     const Spec spec = parse_spec(a);
     ProjectRootGuard root(projectDir);
     std::error_code ec;
@@ -345,7 +346,7 @@ Json preview(const std::string& projectDir, const Json& a) {
     std::vector<std::string> warnings;
     Json asset = Json::object({{"path", spec.path}, {"kind", isModel ? "model" : "sprite"}});
     if (isModel) {
-        auto geometry = load_mesh_geometry(spec.path);
+        auto geometry = load_mesh_geometry(spec.path, limits);
         if (!geometry.ok())
             fail("invalid_argument", "'" + spec.path + "' cannot be read as a model: " + geometry.error().message,
                  geometry.error().hint);
@@ -358,7 +359,7 @@ Json preview(const std::string& projectDir, const Json& a) {
         assetSize = {float(modelExtent), float(modelExtent)};
         asset["size"] = Json::array({extent.x * scale, extent.y * scale, extent.z * scale});
     } else {
-        auto loaded = load_image(project_file(projectDir, spec.path));
+        auto loaded = load_image(project_file(projectDir, spec.path), limits);
         if (!loaded.ok())
             fail("invalid_argument", "'" + spec.path + "': " + loaded.error().message, loaded.error().hint);
         double w = loaded->width, h = loaded->height;

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 
@@ -22,15 +23,21 @@ struct MeshSurface {
 };
 
 // The surface of `mesh`: a primitive name ("cube", "sphere", "plane", "cylinder", "capsule", "cone", "quad") or a
-// project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only). Cached by name.
-// Errors name the mesh and say what to use instead.
-Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh);
+// project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only).
+// Cached by name for the rest of the process, together with the limits the model was read under: asked again under other
+// limits it is read again (so a model refused under low limits loads once they are raised, and one over the lowered limits is
+// refused, also when it loaded before); under the same limits it stays cached even if the file changes. A failed or refused
+// load is not cached, so the next call reads it again. The cache has no lock: call from the main thread.
+// Errors name the mesh and say what to use instead. A model over `limits` (the project's importLimits) is refused with
+// the teaching message of check_import_limit.
+Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh, const ImportLimits& limits = {});
 
 class MeshStore;
 // The same for a mesh of a World: a procedural id ("mesh:N") is read from `store` (MeshStore::surface: the current triangles and uvs,
 // rebuilt only after a mesh.update), anything else goes through load_mesh_surface(mesh). The pointer through a render target calls this
 // every frame, so a page that bends every frame is hit-tested against the shape it is drawn with.
-Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(MeshStore& store, const std::string& mesh);
+Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(MeshStore& store, const std::string& mesh,
+                                                             const ImportLimits& limits = {});
 
 // Where a ray meets a surface.
 struct SurfaceHit {

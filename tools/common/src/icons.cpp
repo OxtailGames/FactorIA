@@ -6,6 +6,7 @@
 
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "assets_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -97,11 +98,14 @@ Result<Image> load_icon_image(const std::string& projectDir, const std::string& 
     auto bytes = tooling_detail::read_file(full);
     if (!bytes)
         return make_error(where(pointer) + ": cannot read '" + relPath + "'", "Check that the file is readable.");
-    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                            assets_detail::project_import_limits_or_default(stdfs::path(projectDir)), relPath);
     if (!img.ok())
-        return make_error(
-            where(pointer) + ": cannot use '" + relPath + "' as an icon: " + img.error().message,
-            "Use a PNG or JPG image (square, 1024x1024 recommended); re-export it from your image editor.");
+        return make_error(where(pointer) + ": cannot use '" + relPath + "' as an icon: " + img.error().message,
+                          is_import_limit_error(img.error())
+                              ? img.error().hint
+                              : "Use a PNG or JPG image (square, 1024x1024 recommended); re-export it from your image "
+                                "editor.");
     Image result = std::move(*img);
     const std::string size = std::to_string(result.width) + "x" + std::to_string(result.height);
     if (warnings) {

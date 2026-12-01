@@ -7,6 +7,7 @@
 
 #include "fa/authoring/authoring.h"
 #include "fa/cli/cli.h"
+#include "fa/core/dll_search.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/project_trust.h"
 
@@ -38,6 +39,9 @@ static void put_self_on_path(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
+    // Windows: before anything can load a library (the editor, mcp and every command run in this process), no library is
+    // searched in the current folder or on PATH (fa/core/dll_search.h). A refusal is said once and the run goes on.
+    if (std::string why; !fa::restrict_dll_search(&why)) std::cerr << "warning: " << why << "\n";
     // The command line reads FACTORIA_TRUSTED_PROJECTS (CI); cli_main drops it again for mcp, dap and the editor. Tests
     // that call cli_main in their own process never set this, so they do not read the variable.
     fa::set_trusted_projects_env_honoured(true);

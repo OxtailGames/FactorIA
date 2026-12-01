@@ -250,8 +250,10 @@ std::vector<std::string> SkeletonAsset::clip_names() const {
     return out;
 }
 
-Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView) {
+Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
+                                     const ImportLimits& limits) {
     const std::string path(pathView);
+    if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;
@@ -460,6 +462,8 @@ struct CacheEntry {
     std::int64_t size = -1;
     bool racy = false;        // cached too soon after the file was written: compare the content, not the time
     std::string contentHash;  // sha256 of the bytes, only kept while racy
+    ImportLimits
+        limits;  // the limits it was read under: under other limits it is read again (and refused when it is over them)
     std::shared_ptr<const SkeletonAsset> asset;
 };
 std::map<std::string, CacheEntry>& cache() {
@@ -471,7 +475,7 @@ bool within_racy_window(std::int64_t mtime) {
 }
 }  // namespace
 
-Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view pathView) {
+Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view pathView, const ImportLimits& limits) {
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
@@ -480,7 +484,8 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
     {
         std::lock_guard lock(g_cacheMutex);
         auto it = cache().find(path);
-        if (it != cache().end() && it->second.mtime == mtime && it->second.size == size) {
+        if (it != cache().end() && it->second.mtime == mtime && it->second.size == size &&
+            it->second.limits == limits) {
             if (!it->second.racy) return it->second.asset;
             cachedRacy = it->second.asset;
             racyHash = it->second.contentHash;
@@ -501,8 +506,12 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
         }
         return cachedRacy;
     }
-    auto parsed = parse_skeleton(*bytes, path);
-    if (!parsed) return parsed.error();
+    auto parsed = parse_skeleton(*bytes, path, limits);
+    if (!parsed) {
+        std::lock_guard lock(g_cacheMutex);  // an entry read under other limits is not served either: forget it
+        if (auto it = cache().find(path); it != cache().end() && !(it->second.limits == limits)) cache().erase(it);
+        return parsed.error();
+    }
     if (!parsed->clips.empty() && parsed->skinVertices.empty()) {
         std::string names;
         for (const AnimClip& c : parsed->clips) names += (names.empty() ? "" : ", ") + c.name;
@@ -513,7 +522,7 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
     }
     auto asset = std::make_shared<const SkeletonAsset>(std::move(*parsed));
     std::lock_guard lock(g_cacheMutex);
-    cache()[path] = CacheEntry{mtime, size, racy, racy ? std::move(hash) : std::string(), asset};
+    cache()[path] = CacheEntry{mtime, size, racy, racy ? std::move(hash) : std::string(), limits, asset};
     return asset;
 }
 

@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -219,6 +220,115 @@ TEST_CASE("Soundfont::from_memory: a pdta table that appears twice is refused (T
     const auto font = Soundfont::from_memory(bytes, "duplicate.sf2");
     REQUIRE_FALSE(font.ok());
     CHECK(font.error().message.find("appears twice") != std::string::npos);
+}
+
+TEST_CASE(
+    "Soundfont::from_memory: a sample header that points past the sample data is refused; one that ends at the last "
+    "sample plays without reading past it") {
+    // The weekly fuzz run's input: a sample header whose end is far past the 4446 samples of the file. TinySoundFont cut the
+    // region to the data, and its interpolation then read the sample after the last one.
+    const auto fuzz = Soundfont::from_memory(corpus_bytes("soundfont", "sample_header_past_data.sf2"), "fuzz.sf2");
+    REQUIRE_FALSE(fuzz.ok());
+    CHECK_MESSAGE(fuzz.error().message.find("fuzz.sf2") != std::string::npos, fuzz.error().message);
+    CHECK_MESSAGE(fuzz.error().message.find("sample 0") != std::string::npos, fuzz.error().message);
+    CHECK_MESSAGE(fuzz.error().message.find("4446 samples") != std::string::npos, fuzz.error().message);
+
+    const std::vector<std::uint8_t> good = fa::testing::tiny_sf2();
+    const Table shdr = sf2_table(good, "shdr", 46);
+    auto put32 = [](std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+        put16(b, at, v & 0xFFFF);
+        put16(b, at + 2, v >> 16);
+    };
+    auto refused = [&](std::size_t field, std::uint32_t value, const char* why) {
+        std::vector<std::uint8_t> bad = good;
+        put32(bad, shdr.at + field, value);
+        const auto font = Soundfont::from_memory(bad, "bad.sf2");
+        REQUIRE_FALSE(font.ok());
+        CHECK_MESSAGE(font.error().message.find(why) != std::string::npos, font.error().message);
+        CHECK_FALSE(font.error().hint.empty());
+    };
+    const std::uint32_t samples = 4400 + 46;
+    refused(24, samples + 1, "runs from sample 0 to 4447");  // end past the data
+    refused(20, 4401, "runs from sample 4401 to 4400");      // start after end
+
+    // Loop points the files carry, junk or not: the font loads and the note renders. The note is held for 60000 samples of a
+    // sample 4400 long, so a font that loops (generator 54, sampleModes, = 1: continuous loop; the tiny font has it, and the
+    // variants set it again so they do not depend on that) goes round the loop many times, and under ASan/UBSan the render
+    // exercises the loop path where it runs, not only the one-shot path.
+    const Table igenAll = sf2_table(good, "igen", 4);
+    auto renders_with_loop = [&](std::uint32_t loopStart, std::uint32_t loopEnd, const char* name) {
+        CAPTURE(name);
+        std::vector<std::uint8_t> bytes = good;
+        for (std::size_t g = 0; g < igenAll.count; ++g)
+            if (good[igenAll.at + g * 4] == 54) put16(bytes, igenAll.at + g * 4 + 2, 1);  // sampleModes: loop
+        put32(bytes, shdr.at + 28, loopStart);
+        put32(bytes, shdr.at + 32, loopEnd);
+        auto font = Soundfont::from_memory(bytes, name);
+        REQUIRE(font.ok());
+        std::vector<double> l, r;
+        REQUIRE(font->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, l, r).ok());
+        CHECK(std::any_of(l.begin(), l.end(), [](double v) { return v != 0.0; }));
+        CHECK(std::all_of(l.begin(), l.end(), [](double v) { return std::isfinite(v) && std::fabs(v) <= 4.0; }));
+    };
+    renders_with_loop(samples + 900, samples + 5000, "junk_loop.sf2");  // both points past the data: no loop plays
+    renders_with_loop(0, samples, "loop_to_end.sf2");                   // loop end == the sample count of the data
+    renders_with_loop(100, samples + 5000, "loop_cut.sf2");             // a real loop start, its end cut to the data
+    renders_with_loop(4300, 4400, "loop_inside.sf2");                   // a loop well inside the sample
+
+    std::vector<std::uint8_t> compressed = good;  // the SoundFont 3 flag on the sample type
+    put16(compressed, shdr.at + 44, 0x10 | 1);
+    const auto sf3 = Soundfont::from_memory(compressed, "compressed.sf2");
+    REQUIRE_FALSE(sf3.ok());
+    CHECK(sf3.error().message.find("SoundFont 3") != std::string::npos);
+    CHECK(sf3.error().message.find("damaged") == std::string::npos);  // unsupported, not damaged
+    CHECK(sf3.error().hint.find(".sf3") != std::string::npos);
+
+    std::vector<std::uint8_t> rom = good;  // a ROM sample
+    put16(rom, shdr.at + 44, 0x8000 | 1);
+    const auto romFont = Soundfont::from_memory(rom, "rom.sf2");
+    REQUIRE_FALSE(romFont.ok());
+    CHECK(romFont.error().message.find("ROM sample") != std::string::npos);
+    CHECK(romFont.error().message.find("damaged") == std::string::npos);
+
+    // The sample name goes into the error: a name with control or non-ASCII bytes shows as '?'.
+    std::vector<std::uint8_t> oddName = good;
+    oddName[shdr.at] = 0x01;
+    oddName[shdr.at + 1] = 0xC3;
+    oddName[shdr.at + 2] = 'x';
+    put32(oddName, shdr.at + 24, samples + 1);
+    const auto odd = Soundfont::from_memory(oddName, "odd.sf2");
+    REQUIRE_FALSE(odd.ok());
+    CHECK_MESSAGE(odd.error().message.find("\"??x") != std::string::npos, odd.error().message);
+
+    // A sample that ends at the very last sample of the data (no 46 zero samples after it): the note plays to its end.
+    std::vector<std::uint8_t> atEnd = good;
+    put32(atEnd, shdr.at + 24, samples);
+    put32(atEnd, shdr.at + 32, samples);
+    auto font = Soundfont::from_memory(atEnd, "at_end.sf2");
+    REQUIRE(font.ok());
+    std::vector<double> left, right;
+    REQUIRE(font->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+    CHECK(std::any_of(left.begin(), left.end(), [](double v) { return v != 0.0; }));
+
+    // Address-offset generators that sum to more than the data hold (the instrument zone adds 100000 to the end): the region is
+    // cut to the data instead of read past it.
+    std::vector<std::uint8_t> offsets = good;
+    const Table igen = sf2_table(good, "igen", 4);
+    for (std::size_t g = 0; g < igen.count; ++g)
+        if (good[igen.at + g * 4] == 54) {
+            // generator 54 (sampleModes) is reused: operator 1 makes it endAddrsOffset, +30000 samples
+            put16(offsets, igen.at + g * 4, 1);
+            put16(offsets, igen.at + g * 4 + 2, 30000);
+        }
+    auto longer = Soundfont::from_memory(offsets, "offsets.sf2");
+    REQUIRE(longer.ok());
+    left.clear();
+    right.clear();
+    REQUIRE(longer->render(0, 44100, {SoundfontNote{0, 60000, 69, 0.8f}}, 66000, left, right).ok());
+    // Without a sanitizer this still proves the cut: the render returns, every value is finite and the note sounds (a read past the
+    // data would show as garbage or NaN; only ASan proves there was no read at all).
+    CHECK(std::any_of(left.begin(), left.end(), [](double v) { return v != 0.0; }));
+    CHECK(std::all_of(left.begin(), left.end(), [](double v) { return std::isfinite(v) && std::fabs(v) <= 4.0; }));
 }
 
 TEST_CASE("decode_audio: an Ogg whose setup header is damaged mid-codebook is an error and leaks nothing") {

@@ -45,6 +45,8 @@ struct Ctx {
     std::vector<std::string> warnings;
     std::optional<StyleGuide> styleGuide;  // read from assets.json the first time an operation asks
     int frame = 0;                         // the frame being drawn: pixels and indexed layers show their cel of it
+    std::optional<ImportLimits>
+        limits;  // the project's importLimits, read from factoria.json the first time a picture is read
 
     const StyleGuide& style() {
         if (!styleGuide) styleGuide = projectDir.empty() ? StyleGuide{} : load_style_guide(projectDir).guide;
@@ -68,6 +70,13 @@ struct Ctx {
             (doc.file.empty() ? std::string("image document") : doc.file) + " " + pointer + ": " + message, hint};
     }
 
+    // The project's importLimits, read from factoria.json the first time a picture or an SVG needs them.
+    const ImportLimits& import_limits() {
+        if (!limits)
+            limits = projectDir.empty() ? ImportLimits{} : assets_detail::project_import_limits_or_default(projectDir);
+        return *limits;
+    }
+
     const Image& image(const std::string& pointer, const std::string& rel) {
         auto it = images.find(rel);
         if (it != images.end()) return it->second;
@@ -77,7 +86,7 @@ struct Ctx {
         }
         auto path = resolve_project_path(projectDir, rel);
         if (!path.ok()) fail(pointer, path.error().message, path.error().hint);
-        auto img = assets_detail::load_image(*path);
+        auto img = assets_detail::load_image(*path, import_limits());
         if (!img.ok())
             fail(pointer, "Cannot read the picture '" + rel + "': " + img.error().message,
                  img.error().hint.empty() ? "Check that the file exists and is a PNG." : img.error().hint);
@@ -246,6 +255,13 @@ Raster render_content(Ctx& ctx, const ImageLayer& layer, const ImageCelView& cel
             std::string text = layer.svg;
             if (!layer.source.empty()) {
                 auto path = resolve_project_path(ctx.projectDir, layer.source);
+                if (path.ok()) {
+                    try {
+                        assets_detail::require_source_size(*path, ctx.import_limits());
+                    } catch (const CommandError& e) {
+                        ctx.fail(layer.pointer + "/source", e.what(), e.hint);
+                    }
+                }
                 auto data = path.ok() ? tooling_detail::read_file(*path) : std::nullopt;
                 if (!data)
                     ctx.fail(layer.pointer + "/source", "Cannot read '" + layer.source + "'.",
@@ -256,7 +272,9 @@ Raster render_content(Ctx& ctx, const ImageLayer& layer, const ImageCelView& cel
             int w = layer.width, h = layer.height;
             if (w == 0 && h == 0) w = cw, h = ch;
             try {
-                return from_image(assets_detail::rasterize_svg_text(text, w, h, "none", 0.0, 0, ctx.warnings).image);
+                return from_image(
+                    assets_detail::rasterize_svg_text(text, w, h, "none", 0.0, 0, ctx.warnings, ctx.import_limits())
+                        .image);
             } catch (const CommandError& e) {
                 ctx.fail(layer.pointer + (layer.source.empty() ? "/svg" : "/source"), e.what(), e.hint);
             }

@@ -64,6 +64,13 @@ export default class Busy extends Behaviour {
     h.step_frames(10);
     for (const ScriptError& e : h.scripts.errors()) MESSAGE(e.to_string());
     CHECK(count_errors(h.scripts, "took too long") == 1);
+    // The error's stack says where the script was when it was stopped: the line of the loop.
+    int located = 0;
+    for (const ScriptError& e : h.scripts.errors())
+        if (e.message.find("took too long") != std::string::npos &&
+            e.stack.find("scripts/stuck.js:4") != std::string::npos)
+            ++located;
+    CHECK(located == 1);
     auto frames = h.scripts.eval("frames");
     REQUIRE(frames.ok());
     CHECK(frames->get<int>() == 10);
@@ -309,4 +316,31 @@ test("a test that steps a frame while 105 behaviours spin", () => {
     CHECK(rep.cases[1].message.size() < 3000);
     CHECK(h.scripts.watchdog_cut_count() > before);
     CHECK(h.scripts.watchdog_cuts().size() == 100);
+}
+
+TEST_CASE("watchdog: the frame the engine draws for a script (a screenshot, render.captureTexture) is not the script's "
+          "time") {
+    TestHost h("watchdog_engine_draw", Json::object());
+    // Longer than the listener's 2 s limit: an engine drawing a scene's first frame on a software renderer can take that.
+    h.screenshotCpuSeconds = 2.3;
+    h.file("tests/draw.test.js", R"(
+import { test, expect, game } from "factoria:test";
+import { world } from "factoria";
+test("a listener that takes a screenshot and then works a little is not cut", () => {
+  globalThis.after = 0;
+  world.on("shot", () => {
+    try { game.screenshot(".factoria/shot.png"); } catch (e) {}
+    for (let i = 0; i < 200000; i++) globalThis.after++;
+  });
+  world.emit("shot", {});
+  game.step(1);  // events reach their listeners at the end of the frame
+  expect(globalThis.after).toBe(200000);
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/draw.test.js"});
+    MESSAGE(rep.summary());
+    for (const ScriptError& e : h.scripts.errors()) MESSAGE(e.to_string());
+    CHECK(rep.ok());
+    CHECK(count_errors(h.scripts, "took too long") == 0);
 }

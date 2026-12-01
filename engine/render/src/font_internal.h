@@ -48,6 +48,13 @@ struct FontFace {
         if (glyph >= std::uint32_t(info.numGlyphs)) return 0;
         return glyph < unsafeGlyphs.size() && unsafeGlyphs[glyph] ? 0 : int(glyph);
     }
+
+    // The pixel box stb_truetype draws `stbGlyph` in (stbtt_GetGlyphBitmapBoxSubpixel), taller upwards when the outline rises above
+    // the box the glyph header declares: a header is only a claim, and stb_truetype asserts on an edge that is above the bitmap when
+    // the bitmap starts at row 0 (it clamps it at any other row). `shiftX` is the sub-pixel offset.
+    void bitmap_box(int stbGlyph, float scale, float shiftX, int& x0, int& y0, int& x1, int& y1) const;
+    // Draws `stbGlyph` into a bitmap `w` x `h` whose box came from bitmap_box (stbtt_MakeGlyphBitmapSubpixel with that box).
+    void draw_glyph(unsigned char* out, int w, int h, int stride, float scale, float shiftX, int stbGlyph) const;
 };
 
 // What check_font_bytes found: `problem` is set when the whole file is unusable.

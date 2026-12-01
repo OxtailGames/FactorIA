@@ -471,9 +471,9 @@ void write_ramp_gltf(const std::filesystem::path& dir, int nx, int nz, float len
 
 struct RampProject {
     std::filesystem::path dir, oldRoot;
-    explicit RampProject(int nx, int nz, float length, float width, float slopeDeg) {
+    explicit RampProject(int nx, int nz, float length, float width, float slopeDeg, const char* nameSuffix = "") {
         static int counter = 0;
-        gRampName = "ramp" + std::to_string(++counter) + ".gltf";
+        gRampName = "ramp" + std::to_string(++counter) + nameSuffix + ".gltf";
         oldRoot = fs::project_root();
         dir = fs::make_temp_dir("fa_test_ramp").value();
         fs::set_project_root(dir);
@@ -518,6 +518,49 @@ TEST_CASE("3d shapes: a glTF mesh collider loads, raycasts and reports its trian
     CHECK(hit->point.y == doctest::Approx(6.0f * std::tan(20.0f * kPiF / 180.0f)).epsilon(0.003));
     CHECK(hit->normal.y == doctest::Approx(std::cos(20.0f * kPiF / 180.0f)).epsilon(0.003));
     CHECK(s.physics.problems3d().empty());
+}
+
+TEST_CASE("3d shapes: a glTF collider follows the project's import limits when they are lowered and raised") {
+    RampProject project(2, 2, 4.0f, 4.0f, 10.0f);  // 9 vertices
+    Sim s;
+    add_gltf_ramp(s.world);
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());  // read under the defaults
+
+    ImportLimits lowered;
+    lowered.maxVertices = 4;
+    s.world.set_import_limits(lowered);
+    s.physics.sync(s.world);
+    auto problems = s.physics.problems3d();
+    REQUIRE(problems.size() == 1);  // the cached shape is not served: the model is refused
+    CHECK(problems[0].find("maxVertices") != std::string::npos);
+
+    s.world.set_import_limits(ImportLimits{});
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());  // raised: it loads, in the same run
+    CHECK(s.physics.debug_state(s.world)[0]["shapes"][0]["triangles"].get<int>() == 8);
+}
+
+TEST_CASE("3d shapes: a glTF collider whose path holds an '@' follows the import limits too") {
+    RampProject project(2, 2, 4.0f, 4.0f, 10.0f, "@2x");  // "ramp<n>@2x.gltf": not a procedural mesh's "mesh:3@7"
+    REQUIRE(gRampName.find('@') != std::string::npos);
+    Sim s;
+    add_gltf_ramp(s.world);
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());  // read under the defaults
+
+    ImportLimits lowered;
+    lowered.maxVertices = 4;
+    s.world.set_import_limits(lowered);
+    s.physics.sync(s.world);
+    auto problems = s.physics.problems3d();
+    REQUIRE(problems.size() == 1);  // the cached shape is purged with the others: the model is refused
+    CHECK(problems[0].find("maxVertices") != std::string::npos);
+
+    s.world.set_import_limits(ImportLimits{});
+    s.physics.sync(s.world);
+    CHECK(s.physics.problems3d().empty());
+    CHECK(s.physics.debug_state(s.world)[0]["shapes"][0]["triangles"].get<int>() == 8);
 }
 
 // ------------------------------------------------- character controller ----

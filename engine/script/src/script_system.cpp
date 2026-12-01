@@ -33,6 +33,7 @@
 #include "fa/ui/ui.h"
 #include "debugger_internal.h"
 #include "script_internal.h"
+#include "script_stack.h"
 
 namespace fa {
 
@@ -203,6 +204,11 @@ size_t ScriptSystem::Impl::push_guard(const std::string& label, double seconds) 
                       std::chrono::steady_clock::now() +
                           std::chrono::microseconds(static_cast<long long>(seconds * wallCapFactor * 1e6))});
     return depth;
+}
+
+void ScriptSystem::Impl::credit_engine_cpu(double seconds) {
+    if (seconds <= 0) return;
+    for (GuardFrame& g : guards) g.cpuDeadline += seconds;
 }
 
 void ScriptSystem::Impl::pop_guard(size_t depth) {
@@ -382,10 +388,13 @@ void ScriptSystem::Impl::run_jobs() {
             }
             if (timedOut) {  // a JS guard inside the job ran out (an async world.on listener)
                 timedOut = false;
-                JS_FreeValue(ctx, JS_GetException(ctx));
+                JSValue exc = JS_GetException(ctx);
+                std::string stack = cut_stack(exc);
+                JS_FreeValue(ctx, exc);
                 record_cut(timedOutLabel, "", limit_text(timedOutSeconds));
                 ScriptError e;
                 e.message = std::format("script took too long ({}) in {}", limit_text(timedOutSeconds), timedOutLabel);
+                e.stack = std::move(stack);  // where it was stopped; the message stays one per label
                 record_error(std::move(e), "promise job");
                 continue;
             }
@@ -584,6 +593,15 @@ bool ScriptSystem::Impl::heap_near_cap() const {
     return cap > 0 && static_cast<double>(mu.malloc_size) >= cap * 0.9;
 }
 
+// Where the watchdog stopped a script: the stack of the exception it raised, so the error points at the loop (or at the
+// call into the engine that took the time, which is the frame the cut lands in once it returns). Empty without a stack.
+std::string ScriptSystem::Impl::cut_stack(JSValueConst exc) {
+    if (!JS_IsObject(exc)) return {};
+    std::string rawStack = get_str_prop(ctx, exc, "stack");
+    if (debugger) rawStack = debugger->impl().map_stack(rawStack);
+    return strip_versions(rawStack);
+}
+
 ScriptError ScriptSystem::Impl::error_from_exception(JSValueConst exc, const std::string& entityId,
                                                      const std::string& where) {
     ScriptError e;
@@ -699,6 +717,7 @@ JSValue ScriptSystem::Impl::call(const std::string& label, const std::string& en
             timedOut = false;
             lastCallTimedOut = true;
             JSValue exc = JS_GetException(ctx);
+            std::string stack = cut_stack(exc);
             JS_FreeValue(ctx, exc);
             if (debug_session_ended()) return JS_UNDEFINED;  // stopped by terminate, not slow
             ScriptError e;
@@ -707,6 +726,7 @@ JSValue ScriptSystem::Impl::call(const std::string& label, const std::string& en
             record_cut(inner ? timedOutLabel : label, "", limit_text(inner ? timedOutSeconds : limit));
             e.message = std::format("script took too long ({}) in {}", limit_text(inner ? timedOutSeconds : limit),
                                     inner ? timedOutLabel : label);
+            e.stack = std::move(stack);  // where it was stopped; the message stays one per label
             e.file = label;
             e.entityId = entityId;
             // Use the behaviour's file when the label is "path#method".
@@ -1238,7 +1258,7 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     // In 64 bits and saturated: a 32-bit size_t (the web build) cannot hold more than 4095 MB.
     const std::uint64_t memoryBytes = static_cast<std::uint64_t>(memoryLimitMB * 1024.0 * 1024.0);
     JS_SetMemoryLimit(rt, static_cast<size_t>(std::min<std::uint64_t>(memoryBytes, SIZE_MAX)));
-    JS_SetMaxStackSize(rt, size_t(2) * 1024 * 1024);
+    JS_SetMaxStackSize(rt, script_stack_budget());  // this thread runs the runtime; JS_NewRuntime took its stack top
     JS_SetInterruptHandler(rt, interrupt_cb, this);
     JS_SetModuleLoaderFunc(rt, normalize_cb, loader_cb, this);
     JS_SetHostPromiseRejectionTracker(rt, rejection_cb, this);

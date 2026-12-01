@@ -605,6 +605,11 @@ public:
     // Expand support: with ScaleMode::Expand the orthographic camera keeps the design height fixed (or the
     // design width when the target is taller than the design aspect). present() also records its mode.
     void set_scale_mode(ScaleMode mode);
+    // The project's importLimits (factoria.json): every texture and model the renderer loads from here on is refused over them
+    // with the message of fa/core/import_limits.h. The runtime sets it from the project before any scene loads, and again when
+    // factoria.json is read again (every scene load). A change brings back a texture or model that was refused by a limit (the
+    // next request reads it again); one that already loaded stays loaded until its file is reloaded.
+    void set_import_limits(const ImportLimits& limits);
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.
     void present(const GfxSwapchain& swapchain, int framebufferWidth, int framebufferHeight, ScaleMode mode);

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 
+#include "fa/core/import_limits.h"
 #include "renderer_test_access.h"
 
 using namespace fa;
@@ -228,4 +229,38 @@ TEST_CASE(
     g.render(w);
     CHECK(g.renderer.stats().meshesOccluded == 0);
     (void)s;
+}
+
+TEST_CASE(
+    "occlusion on a GPU: a mesh occluder refused by an import limit is read again as soon as the limit is raised") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::error_code ec;
+    std::filesystem::create_directories(fs::project_root() / "assets", ec);
+    REQUIRE(fs::write_text("assets/occ_tri.gltf", triangle_gltf()).ok());
+    struct Remove {
+        ~Remove() {
+            std::error_code e;
+            std::filesystem::remove(fs::project_root() / "assets/occ_tri.gltf", e);
+        }
+    } remove;
+    World w;
+    const Scene s = make_scene(w, true);
+    auto& o = *w.get<Occluder>(s.wall);
+    o.shape = OccluderShape::Mesh;
+    o.mesh = "assets/occ_tri.gltf";
+    ImportLimits tiny;
+    tiny.maxVertices = 2;  // the model has 3
+    w.set_import_limits(tiny);
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(g.renderer.stats().occluders == 0);  // refused; the refusal is remembered for 600 frames
+
+    w.set_import_limits(ImportLimits{});
+    g.render(w);
+    CHECK(g.renderer.stats().occluders == 1);  // raised: not 600 frames later
+
+    // And lowered again: the model read under the larger limits is not served.
+    w.set_import_limits(tiny);
+    g.render(w);
+    CHECK(g.renderer.stats().occluders == 0);
 }

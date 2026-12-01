@@ -130,8 +130,9 @@ Json model_scene(const std::string& rel, const MeshGeometry& geometry) {
 // Draws every model of `rels` once in one engine; the pictures have straight alpha (transparent around the model).
 std::vector<Image> render_models(const std::string& projectDir, const std::vector<std::string>& rels) {
     std::vector<Json> scenes;
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
     for (const std::string& rel : rels) {
-        auto geometry = load_mesh_geometry(rel);
+        auto geometry = load_mesh_geometry(rel, limits);
         if (!geometry.ok())
             fail("invalid_argument", "'" + rel + "' cannot be read as a model: " + geometry.error().message,
                  geometry.error().hint);
@@ -214,6 +215,7 @@ Frames cut_frames(const std::string& rel, const Image& img, bool all) {
 }
 
 Json contact_sheet_command(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     if (!a.is_object())
         fail("invalid_argument", "assets.contact_sheet expects an object.",
              "Pass {\"paths\": [\"assets/hero.png\", \"assets/enemy.png\"]}.");
@@ -335,7 +337,7 @@ Json contact_sheet_command(const std::string& projectDir, const Json& a) {
             labels.push_back(base_name(rel));
             info = "model";
         } else {
-            auto loaded = load_image(project_file(projectDir, rel));
+            auto loaded = load_image(project_file(projectDir, rel), limits);
             if (!loaded.ok()) fail("invalid_argument", "'" + rel + "': " + loaded.error().message, loaded.error().hint);
             Frames frames = cut_frames(rel, *loaded, allFrames);
             for (std::size_t i = 0; i < frames.frames.size(); ++i) {

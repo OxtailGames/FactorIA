@@ -14,6 +14,7 @@
 #endif
 
 #include "fa/core/fs.h"
+#include "fa/core/import_limits_json.h"
 #include "fa/core/i18n.h"
 #include "fa/core/strings.h"
 #include "fa/script/script_budget.h"
@@ -173,6 +174,10 @@ Json ProjectSettings::to_json() const {
         j["world"].erase("floatingOrigin");
         if (j["world"].empty()) j.erase("world");
     }
+    if (importLimits != ImportLimits{})
+        j["importLimits"] = import_limits_to_json(importLimits);
+    else
+        j.erase("importLimits");
     Json input = j.contains("input") && j["input"].is_object() ? j["input"] : Json::object();
     input["actions"] = inputActions;
     input["deadzone"] = inputDeadzone;
@@ -780,6 +785,8 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             FA_TRY(read_floating_origin(*fo, s.floatingOrigin));
         }
     }
+    if (auto it = j.find("importLimits"); it != j.end() && !it->is_null())
+        FA_TRY(import_limits_from_json(*it, s.importLimits, kProjectFileName));
     if (auto it = j.find("storage"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/storage", "an object like {\"encryptionSecret\": \"...\"}", *it);
         std::string secret;
@@ -1507,6 +1514,55 @@ constexpr const char* kSchemaText =
               "description": "What is measured from the origin: \"camera\" (the active 3D camera) or \"entity:<id>\" (the entity with that id, e.g. \"entity:player\"). Default \"camera\"."
             }
           }
+        }
+      }
+    },
+    "importLimits": {
+      "type": "object",
+      "description": "Size limits every asset importer and decoder checks BEFORE it allocates what a file asks for (docs/assets/ASSETS_IMPORT.md, \"Import limits\"). A file over a limit is refused with an error that names the file, the limit and this setting. Leave a key out to keep its default; raise it when a file is meant to be that large, lower it to refuse hostile files earlier.",
+      "additionalProperties": false,
+      "properties": {
+        "maxImageSide": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 32768,
+          "description": "The longest side of one picture, in pixels (a texture, a PSD or Aseprite canvas, a layer, a video frame, a KTX2 texture). The default 32768 is above what a GPU takes for a texture (16384 on most): a picture between the two imports, but the graphics device refuses to create a texture over its own limit (it logs the size) and that texture is not drawn. Lower this to 16384 to refuse such pictures at import."
+        },
+        "maxImagePixels": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 134217728,
+          "description": "Width x height of one picture or layer, in pixels. An RGBA8 copy takes 4 bytes of each, so the default is 512 MB; a 16384 x 8192 panorama passes."
+        },
+        "maxLayers": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4096,
+          "description": "The layers of a PSD or Aseprite file and the frames of an Aseprite file."
+        },
+        "maxNodes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200000,
+          "description": "The nodes, meshes, materials, images and buffers of a glTF file, and the objects of an OBJ file."
+        },
+        "maxVertices": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50000000,
+          "description": "The vertices of a model: the positions of a glTF or OBJ file."
+        },
+        "maxDecompressedBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1073741824,
+          "description": "The bytes a file may unpack to: a zlib stream (a PSD channel, a compressed storage value; the inflater stops at the limit, so a stream of unknown size is cut there; an Aseprite cel is checked against its declared size), a decoded picture (width x height x channels x bytes per channel, never less than RGBA8, read from the header) and the transcoded mip levels of a KTX2 texture together. A stream that claims more than 1032 times its own size is refused whatever this says."
+        },
+        "maxFileBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 536870912,
+          "description": "The bytes of a source file an importer reads (assets.import)."
         }
       }
     },

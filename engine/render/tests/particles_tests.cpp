@@ -1,10 +1,17 @@
 // M64.1 particles through the renderer: gradients and curves, emission shapes, trails, collision, pixel mode, budgets.
 // The simulation itself is tested without a GPU in engine/scene/tests/test_particles.cpp.
 #include "test_util.h"
+#include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
+#include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/scene/particles.h"
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <string>
+#include <system_error>
 #include <vector>
 
 using namespace fa;
@@ -300,4 +307,153 @@ TEST_CASE("particles: 10000 particles with trails (the first 512 trailed) draw, 
     run(w3);
     const Image e = run(w3);
     CHECK(diff_images(a, e, 1.0f / 255.0f).meanError > d.meanError);
+}
+
+namespace {
+
+// The lit pixels of `img` and how many of them are none of `palette`.
+struct PaletteCount {
+    int lit = 0, off = 0;
+};
+PaletteCount count_palette(const Image& img, const std::vector<Color>& palette) {
+    PaletteCount n;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color c = img.pixel(x, y);
+            if (c.r + c.g + c.b < 0.01f) continue;  // the clear colour
+            ++n.lit;
+            bool inPalette = false;
+            for (const Color& pc : palette) inPalette = inPalette || near_colour(c, pc);
+            if (!inPalette) ++n.off;
+        }
+    return n;
+}
+
+// The project's limits and the files a test wrote, put back when the test ends.
+struct ScopedProjectFiles {
+    std::vector<std::string> files;
+    ~ScopedProjectFiles() {
+        gfx().renderer.set_import_limits(ImportLimits{});
+        std::error_code ec;
+        for (const std::string& f : files) std::filesystem::remove(fs::project_root() / f, ec);
+    }
+};
+
+Image solid_picture(int side, std::uint8_t grey) {
+    Image img;
+    img.width = img.height = side;
+    img.rgba.assign(std::size_t(side) * std::size_t(side) * 4, grey);
+    return img;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "particles: the pixel-mode palette image honours the project's import limits, and a refused read is not kept") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    CleanEmitters clean;
+    ScopedProjectFiles files;
+    // assets.json names a 4 x 1 picture of three colours as the style palette.
+    Image pal;
+    pal.width = 4;
+    pal.height = 1;
+    pal.rgba = {0x20, 0x40, 0x60, 255, 0xe0, 0xa0, 0x20, 255, 0xf0, 0xf0, 0xe0, 255, 0xf0, 0xf0, 0xe0, 255};
+    REQUIRE(save_png(pal, "assets/style_palette_limits.png").ok());
+    files.files.push_back("assets/style_palette_limits.png");
+    REQUIRE(
+        fs::write_text(assets::kManifestFile, R"({"format":1,"style":{"palette":"assets/style_palette_limits.png"}})")
+            .ok());
+    files.files.push_back(assets::kManifestFile);
+    const std::vector<Color> palette = {Color::hex(0x204060), Color::hex(0xe0a020), Color::hex(0xf0f0e0)};
+
+    World w;
+    camera(w);
+    Entity e = make(w, "fire", {0, -20, 0});
+    auto& p = w.add<ParticleEmitter>(e);
+    p.rate = 0;
+    p.burst = 60;
+    p.seed = 3;
+    p.lifetime = 4.0f;
+    p.lifetimeVariance = 0;
+    p.speed = 30;
+    p.spread = 40;
+    p.gravity = {0, 20, 0};
+    p.startSize = 9;
+    p.endSize = 9;
+    p.pixelMode = true;
+    p.pixelSize = 3;
+    p.colorGradient = Json::parse(R"([[0, "#ffffff"], [1, "#101030"]])");  // none of these is in the palette
+    auto run = [&](int frames) {
+        Image img;
+        for (int i = 0; i < frames; ++i) img = g.render(w, 1.0f / 60.0f);
+        return img;
+    };
+
+    // The picture is 4 pixels and the limit allows 2: the palette cannot be read, so the particles use the four levels
+    // per channel that a project with no palette gets.
+    ImportLimits tiny;
+    tiny.maxImagePixels = 2;
+    g.renderer.set_import_limits(tiny);
+    PaletteCount refused = count_palette(run(20), palette);
+    CHECK(refused.lit > 100);
+    CHECK(refused.off > refused.lit * 9 / 10);
+
+    // The limit is raised, the file and the manifest are the same: the palette is read now (the refusal was not kept).
+    g.renderer.set_import_limits(ImportLimits{});
+    PaletteCount read = count_palette(run(3), palette);
+    CHECK(read.lit > 100);
+    CHECK(read.off == 0);
+
+    // And lowered again: the palette read under the larger limits does not outlive them.
+    g.renderer.set_import_limits(tiny);
+    refused = count_palette(run(3), palette);
+    CHECK(refused.off > refused.lit * 9 / 10);
+}
+
+TEST_CASE("particles: a particle texture over the project's import limits is refused with the setting that raises it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    CleanEmitters clean;
+    ScopedProjectFiles files;
+    REQUIRE(save_png(solid_picture(8, 255), "assets/particle_limits.png").ok());  // 64 pixels
+    files.files.push_back("assets/particle_limits.png");
+
+    World w;
+    camera(w);
+    Entity e = make(w, "puff", {0, -20, 0});
+    auto& p = w.add<ParticleEmitter>(e);
+    p.rate = 0;
+    p.burst = 10;
+    p.seed = 5;
+    p.lifetime = 4.0f;
+    p.speed = 20;
+    p.startSize = 12;
+    p.endSize = 12;
+    p.texture = "assets/particle_limits.png";
+
+    ImportLimits tiny;
+    tiny.maxImagePixels = 16;
+    g.renderer.set_import_limits(tiny);
+    for (int i = 0; i < 3; ++i) g.render(w, 1.0f / 60.0f);
+    bool refused = false;
+    const Json before = g.renderer.asset_report();  // a local: a range-for over a member of a temporary dangles
+    for (const Json& f : before["failures"])
+        if (f["path"] == "assets/particle_limits.png") {
+            refused = true;
+            const std::string both = f["message"].get<std::string>() + " " + f["hint"].get<std::string>();
+            CHECK(both.find("importLimits.maxImagePixels") != std::string::npos);
+        }
+    CHECK(refused);
+
+    // A raised limit and an emptied cache load it: nothing about the refusal outlives the cache.
+    g.renderer.set_import_limits(ImportLimits{});
+    g.renderer.clear_asset_cache();
+    for (int i = 0; i < 3; ++i) g.render(w, 1.0f / 60.0f);
+    const Json after = g.renderer.asset_report();
+    for (const Json& f : after["failures"]) CHECK(f["path"] != "assets/particle_limits.png");
+    bool loaded = false;
+    for (const Json& t : after["textures"])
+        if (t["path"] == "assets/particle_limits.png") loaded = true;
+    CHECK(loaded);
 }

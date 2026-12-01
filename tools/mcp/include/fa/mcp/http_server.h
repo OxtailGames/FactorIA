@@ -10,8 +10,9 @@
 // instead: the notifications the handler sends (MCP notifications/progress, which keep a client from timing the call
 // out) are written to it as they come, a comment line every 15 s keeps the connection alive, and the reply closes it.
 // GET and DELETE get 405: there is no server stream and no session. Only 127.0.0.1 is bound and only the path
-// holding a random token is served (404 elsewhere), so other programs and web pages on the machine cannot drive the
-// engine.
+// holding a random token is served (404 elsewhere, compared in constant time), and a request with an Origin header or a Host
+// that is not this endpoint's own loopback address and port is refused with 403 (fa/mcp/http_head.h), so other programs and web
+// pages on the machine cannot drive the engine. A head that is not HTTP gets 400 with a JSON-RPC error.
 //
 // Bounded: at most McpHttpOptions::maxConnections connections are served at once, each on a thread of its own, plus one
 // spare: a client still gets in when every connection is taken (a notifications/cancelled for a call that runs). When

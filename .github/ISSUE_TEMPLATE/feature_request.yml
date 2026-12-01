@@ -1,0 +1,75 @@
+name: Feature request
+description: Something a game needs that FactorIA cannot do yet, or does in a way that gets in the way.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask for what your game needs, even if it seems niche: FactorIA aims to cover every kind of game.
+        Check the manual first (`factoria docs`, or docs/ in this repository): the feature may exist under another name.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues and the docs and did not find it.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: FactorIA version
+      description: The output of `factoria --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: game
+    attributes:
+      label: What you are making
+      description: The game or tool, its genre and look, and the platforms it ships on.
+      placeholder: "A 3D racing game for Windows and Android, low-poly, split-screen multiplayer."
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you cannot do today
+      description: The goal, and where you got stuck (the command, component or script API you tried, and its error).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would solve it
+      description: How you would like to use it - a component and its fields, a script call, a command, an editor panel.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do meanwhile
+      description: Your workaround, and what it costs (time, code each game has to write, performance).
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who uses it
+      multiple: true
+      options:
+        - I, by hand in the editor
+        - I, from scripts in my game
+        - An AI agent working through the CLI or MCP
+        - The players of my game
+  - type: dropdown
+    id: blocking
+    attributes:
+      label: How much it blocks you
+      options:
+        - It blocks the game (cannot ship without it)
+        - It costs a lot of work every time
+        - Nice to have
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: References (another engine's feature, a paper, a video), sketches, sizes or budgets that matter.

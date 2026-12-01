@@ -31,6 +31,7 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/mcp/http_head.h"
 #include "fa/mcp/http_server.h"
 #include "fa/mcp/server.h"
 #include "fa/tooling/net.h"
@@ -278,7 +279,10 @@ std::string path_of(const std::string& url) { return url.substr(url.find("/mcp/"
 // A raw client, for what an HTTP library hides: a connection that stays silent, a body that is never sent.
 struct RawClient {
     net::Socket s = net::kNoSocket;
+    // The port of the client made last: post() names it in the Host header, like every HTTP client does (the endpoint checks it).
+    static inline std::uint16_t hostPort = 0;
     explicit RawClient(std::uint16_t port) {
+        hostPort = port;
         s = net::connect_loopback(port);
         if (s != net::kNoSocket) net::set_io_timeouts(s, 30000, 30000);  // 30 s: far above any answer here
     }
@@ -333,8 +337,8 @@ struct RawClient {
                           : "a receive error, reset or timeout, system error code " + std::to_string(endedCode);
     }
     static std::string post(const std::string& path, const std::string& body, bool close = true) {
-        return "POST " + path +
-               " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nAccept: application/json\r\n" +
+        return "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(hostPort) +
+               "\r\nContent-Type: application/json\r\nAccept: application/json\r\n" +
                std::string(close ? "Connection: close\r\n" : "") + "Content-Length: " + std::to_string(body.size()) +
                "\r\n\r\n" + body;
     }
@@ -721,5 +725,132 @@ TEST_CASE("MCP over loopback HTTP: a cancel on another connection stops the requ
     CHECK(plainReply.find("HTTP/1.1 204") == 0);
     CHECK(plainReply.find("Content-Length") == std::string::npos);
     CHECK(sawCancel);
+    server.stop();
+}
+
+// ---- A web page cannot drive the endpoint: Origin, Host and the token compare --------------------------------------------
+
+namespace {
+
+// A POST with the headers given as they are (no Host or Origin of its own), to the endpoint's path.
+std::string post_with(const std::string& path, const std::string& headers) {
+    return "POST " + path + " HTTP/1.1\r\n" + headers +
+           "Content-Type: application/json\r\nContent-Length: " + std::to_string(std::string(kPing).size()) +
+           "\r\nConnection: close\r\n\r\n" + kPing;
+}
+
+std::string ask(const std::string& url, const std::string& headers, const std::string& path = "") {
+    RawClient c(port_of(url));
+    REQUIRE(c.send(post_with(path.empty() ? path_of(url) : path, headers)));
+    return c.read_all();
+}
+
+Json error_of(const std::string& reply) {
+    const auto body = reply.find("\r\n\r\n");
+    REQUIRE(body != std::string::npos);
+    return Json::parse(reply.substr(body + 4));
+}
+
+}  // namespace
+
+TEST_CASE("MCP request head: the parser reads a valid head and refuses a broken one") {
+    auto ok = parse_mcp_request_head("POST /mcp/abc HTTP/1.1\r\nHost: 127.0.0.1:1\r\nContent-Length: 5\r\nAccept: a/b");
+    REQUIRE(ok);
+    CHECK(ok->method == "POST");
+    CHECK(ok->target == "/mcp/abc");
+    CHECK(ok->header("content-length") == "5");
+    CHECK(ok->header("accept") == "a/b");
+    CHECK(ok->header("origin").empty());
+    CHECK(parse_mcp_request_head("POST /x HTTP/1.1\nHost: h\nX: y")->header("host") == "h");  // bare LF
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nHost: h\r\n folded: y"));         // obsolete line folding
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nHost: h\r\n\tfolded: y"));
+    CHECK_FALSE(parse_mcp_request_head(""));
+    CHECK_FALSE(parse_mcp_request_head("POST /x"));
+    CHECK_FALSE(parse_mcp_request_head("POST  /x HTTP/1.1"));
+    CHECK_FALSE(parse_mcp_request_head("POST x HTTP/1.1"));
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/2"));
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nno colon here"));
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nBad Name: v"));
+    CHECK_FALSE(parse_mcp_request_head(std::string("POST /x HTTP/1.1\r\nA: b") + '\0' + "c"));
+    CHECK_FALSE(parse_mcp_request_head("POST /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2"));
+    CHECK(parse_mcp_request_head("POST /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1"));
+    CHECK(parse_mcp_content_length("0") == 0);
+    CHECK(parse_mcp_content_length("1234") == 1234);
+    CHECK_FALSE(parse_mcp_content_length(""));
+    CHECK_FALSE(parse_mcp_content_length("-1"));
+    CHECK_FALSE(parse_mcp_content_length("12abc"));
+    CHECK_FALSE(parse_mcp_content_length("99999999999999999999"));
+    CHECK(mcp_target_matches("/mcp/abc", "/mcp/abc"));
+    CHECK_FALSE(mcp_target_matches("/mcp/abd", "/mcp/abc"));
+    CHECK_FALSE(mcp_target_matches("/mcp/ab", "/mcp/abc"));
+    CHECK_FALSE(mcp_target_matches("/mcp/abc/", "/mcp/abc"));
+}
+
+TEST_CASE("MCP request head: Origin is refused, Host must be this endpoint's own loopback address with its port") {
+    auto head = [](const std::string& extra) { return *parse_mcp_request_head("POST /x HTTP/1.1\r\n" + extra); };
+    CHECK_FALSE(mcp_refuse_web_page(head("Host: 127.0.0.1:4000"), 4000));
+    CHECK_FALSE(mcp_refuse_web_page(head("Host: localhost:4000"), 4000));
+    CHECK_FALSE(mcp_refuse_web_page(head("Host: LocalHost:4000"), 4000));
+    CHECK_FALSE(mcp_refuse_web_page(head("Host: [::1]:4000"), 4000));
+    CHECK_FALSE(mcp_refuse_web_page(head("Accept: a/b"), 4000));  // no Host (a script): a browser always sends one
+    for (const char* bad :
+         {"Host: 127.0.0.1", "Host: 127.0.0.1:4001", "Host: evil.example:4000", "Host: localhost.evil:4000",
+          "Host: 127.0.0.1:4000.evil", "Host: 0.0.0.0:4000", "Host: 192.168.1.5:4000", "Host: "}) {
+        INFO(bad);
+        const auto r = mcp_refuse_web_page(head(bad), 4000);
+        REQUIRE(r);
+        CHECK(r->status == 403);
+        CHECK(Json::parse(r->body)["error"]["data"]["hint"].get<std::string>().find("127.0.0.1:4000") !=
+              std::string::npos);
+    }
+    const auto origin = mcp_refuse_web_page(head("Host: 127.0.0.1:4000\r\nOrigin: https://evil.example"), 4000);
+    REQUIRE(origin);
+    CHECK(origin->status == 403);
+    const Json error = Json::parse(origin->body);
+    CHECK(error["error"]["message"].get<std::string>().find("https://evil.example") != std::string::npos);
+    CHECK(error["error"]["data"]["hint"].get<std::string>().find("send no Origin") != std::string::npos);
+    CHECK(mcp_refuse_web_page(head("Origin: null"), 4000));
+    CHECK(mcp_refuse_web_page(head("Origin: "), 4000));
+}
+
+TEST_CASE(
+    "MCP over loopback HTTP: a request with an Origin or another Host is 403, the token and a good Host still work") {
+    CommandRegistry registry;
+    McpHttpServer server;
+    auto started = server.start(
+        [&registry](std::string_view m, const McpHttpServer::Notify&) {
+            SimpleMcpHost host(registry, ".");
+            return McpServer(host).handle_message(m);
+        },
+        McpHttpOptions{});
+    REQUIRE(started);
+    const std::string port = std::to_string(port_of(*started));
+    const std::string good = "Host: 127.0.0.1:" + port + "\r\n";
+    CHECK(ask(*started, good).find("HTTP/1.1 200") == 0);
+    CHECK(ask(*started, "Host: localhost:" + port + "\r\n").find("HTTP/1.1 200") == 0);
+    CHECK(ask(*started, "Host: [::1]:" + port + "\r\n").find("HTTP/1.1 200") == 0);
+    const std::string origin = ask(*started, good + "Origin: http://evil.example\r\n");
+    CHECK(origin.find("HTTP/1.1 403") == 0);
+    CHECK(error_of(origin)["error"]["data"]["hint"].get<std::string>().find("no Origin header") != std::string::npos);
+    const std::string badHost = ask(*started, "Host: evil.example:" + port + "\r\n");
+    CHECK(badHost.find("HTTP/1.1 403") == 0);
+    CHECK(error_of(badHost)["error"]["message"].get<std::string>().find("evil.example") != std::string::npos);
+    CHECK(ask(*started, "Host: 127.0.0.1\r\n").find("HTTP/1.1 403") == 0);  // the port is checked
+    // A wrong token is the same 404 as before (also with a refused-looking head: the page check comes first, so a browser
+    // learns nothing about the token from the status), a token of the right length that differs in the last character too.
+    std::string wrong = path_of(*started);
+    wrong.back() = wrong.back() == '0' ? '1' : '0';
+    CHECK(ask(*started, good, wrong).find("HTTP/1.1 404") == 0);
+    CHECK(ask(*started, good, path_of(*started) + "x").find("HTTP/1.1 404") == 0);
+    CHECK(ask(*started, good + "Origin: http://evil.example\r\n", wrong).find("HTTP/1.1 403") == 0);
+    // A bad head and a bad Content-Length are 400 with a JSON-RPC error that says what is wrong.
+    RawClient c(port_of(*started));
+    REQUIRE(c.send("POST " + path_of(*started) + " HTTP/1.1\r\n" + good + "Content-Length: 12abc\r\n\r\n"));
+    const std::string bad = c.read_all();
+    CHECK(bad.find("HTTP/1.1 400") == 0);
+    CHECK(error_of(bad)["error"]["message"].get<std::string>().find("Content-Length") != std::string::npos);
+    RawClient d(port_of(*started));
+    REQUIRE(d.send("POST " + path_of(*started) + " HTTP/1.1\r\nno colon\r\n\r\n"));
+    CHECK(d.read_all().find("HTTP/1.1 400") == 0);
     server.stop();
 }

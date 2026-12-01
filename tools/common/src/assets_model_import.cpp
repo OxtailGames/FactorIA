@@ -154,13 +154,14 @@ double reference_height(const std::string& projectDir, const std::string& ref, s
                  build.error().hint);
         return double(build->stats.bmax.y - build->stats.bmin.y);
     }
-    auto read = read_gltf_mesh(*norm);
+    auto read = read_gltf_mesh(*norm, project_import_limits(projectDir));
     if (!read.ok())
         fail("failed", "model.import_clean: `reference` " + *norm + ": " + read.error().message, read.error().hint);
     return double(read->data.bmax.y - read->data.bmin.y);
 }
 
 Json model_import_clean_command(const std::string& projectDir, const Json& a) {
+    const ImportLimits limits = project_import_limits(projectDir);
     check_arg_keys("model.import_clean", a, "",
                    {"source",         "out",          "overwrite",     "upAxis",   "weldDistance",
                     "removeFloating", "minPieceSize", "origin",        "height",   "reference",
@@ -305,7 +306,7 @@ Json model_import_clean_command(const std::string& projectDir, const Json& a) {
         source = gltfRel;
     }
     // ---- read ----
-    auto read = read_gltf_mesh(source);
+    auto read = read_gltf_mesh(source, limits);
     if (!read.ok())
         fail("failed", "model.import_clean: " + read.error().message,
              read.error().hint.empty() ? "Re-export the model as .glb." : read.error().hint);
@@ -335,7 +336,7 @@ Json model_import_clean_command(const std::string& projectDir, const Json& a) {
     if (o.remesh) {
         for (const MeshSubmesh& sm : gm.data.submeshes) {
             if (sm.material.texture.empty() || images.count(sm.material.name)) continue;
-            auto img = load_image(sm.material.texture);
+            auto img = load_image(stdfs::path(sm.material.texture), limits);
             if (img.ok() && !img->empty())
                 images.emplace(sm.material.name, std::move(*img));
             else

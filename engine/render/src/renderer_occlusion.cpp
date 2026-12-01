@@ -60,6 +60,11 @@ bool Renderer::Impl::occlude_meshes(World& world, Frame& fr, bool z01, std::vect
             }
             // A mesh that failed to load is not read from disk again every frame: the failure is remembered by name for kOccluderRetryFrames frames.
             // It is tried again after kOccluderRetryFrames frames (counted in frames, not time: the same on every machine).
+            if (occluderLimitsGen !=
+                world.import_limits_generation()) {  // the project's limits changed: a refused model is tried again
+                occluderMeshErrors.clear();
+                occluderLimitsGen = world.import_limits_generation();
+            }
             auto failed = occluderMeshErrors.find(meshName);
             if (failed != occluderMeshErrors.end() && frameSerial - failed->second.frame >= kOccluderRetryFrames) {
                 occluderMeshErrors.erase(failed);
@@ -67,7 +72,7 @@ bool Renderer::Impl::occlude_meshes(World& world, Frame& fr, bool z01, std::vect
             }
             if (failed == occluderMeshErrors.end()) {
                 std::string error;
-                p.src.mesh = mesh_geometry_for(world.meshes(), meshName, &error);
+                p.src.mesh = mesh_geometry_for(world.meshes(), meshName, &error, world.import_limits());
                 if (!p.src.mesh)
                     failed =
                         occluderMeshErrors.insert_or_assign(meshName, OccluderMeshFailure{error, frameSerial}).first;

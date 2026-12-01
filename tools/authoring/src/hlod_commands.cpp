@@ -68,11 +68,11 @@ Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
     }
     const std::string low = lower(mesh);
     if (ends_with(low, ".glb") || ends_with(low, ".gltf")) {
-        auto g = read_gltf_mesh(mesh);
+        auto g = read_gltf_mesh(mesh, w.import_limits());
         if (!g.ok()) return g.error();
         return std::move(g.value().data);
     }
-    auto geo = load_mesh_geometry(mesh);
+    auto geo = load_mesh_geometry(mesh, w.import_limits());
     if (!geo.ok()) return geo.error();
     MeshInput in;
     in.hasIndices = true;

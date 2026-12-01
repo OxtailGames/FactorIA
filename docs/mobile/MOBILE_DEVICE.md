@@ -228,7 +228,9 @@ The quickest way to see the game on a phone is the editor's File > Play on Phone
 
 1. Press **Start**. The editor exports the web build (the first time takes a few seconds; the web player must be installed:
    `factoria setup players --platforms web`) and serves it on this computer's local network, on a random port, under a random
-   token in the address.
+   token in the address. The server speaks plain http, so on a network you do not trust (a shared Wi-Fi) anyone on it can read
+   the build and the token: use your own Wi-Fi or hotspot, and stop the server when you are done. The first load of the address
+   redirects and hands the token to the phone's browser as a session cookie (docs/EXPORTING.md, "Serving the web build").
 2. Point the phone's camera at the **QR code** (drawn by the engine) and open the link, or type the address shown under it
    (**Copy address** copies it). With several network addresses the window has a menu to pick which one the code shows.
 3. Change a script or an asset in the editor: the build is exported again and the phone's page reloads by itself. What the

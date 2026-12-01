@@ -457,8 +457,8 @@ TEST_CASE(
     CHECK(huge.error().message.find("20000 x 20000") != std::string::npos);
 
     ReviewLoader loader;
-    loader.request_picture("a", file, 128, true, 7);
-    loader.request_picture("b", dir / "missing.png", 128, false, 7);
+    loader.request_picture(fa::fs::path_to_utf8(dir), "a", file, 128, true, 7);
+    loader.request_picture(fa::fs::path_to_utf8(dir), "b", dir / "missing.png", 128, false, 7);
     std::vector<ReviewLoaded> got;
     const auto start = std::chrono::steady_clock::now();
     while (got.size() < 2 && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
@@ -482,6 +482,59 @@ TEST_CASE(
     CHECK_FALSE(loader.busy());
     std::error_code ec;
     stdfs::remove_all(dir.parent_path(), ec);
+}
+
+TEST_CASE("ReviewLoader: each picture request keeps its own project's importLimits, and factoria.json is read again "
+          "when it changes") {
+    const stdfs::path root = fs::make_temp_dir("fa_review_limits").value();
+    const stdfs::path strict = root / "strict", lax = root / "lax";
+    stdfs::create_directories(strict);
+    stdfs::create_directories(lax);
+    const stdfs::path pic = root / "pic.png";
+    write_png(pic, 64, 64);
+    {
+        std::ofstream f(strict / "factoria.json", std::ios::binary);
+        f << R"({"name": "Strict", "importLimits": {"maxFileBytes": 20}})";
+    }
+    {
+        std::ofstream f(lax / "factoria.json", std::ios::binary);
+        f << R"({"name": "Lax"})";
+    }
+    const auto collect = [](ReviewLoader& loader, std::size_t n) {
+        std::vector<ReviewLoaded> got;
+        const auto start = std::chrono::steady_clock::now();
+        while (got.size() < n && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
+            for (ReviewLoaded& r : loader.take()) got.push_back(std::move(r));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return got;
+    };
+    ReviewLoader loader;
+    // Both waiting together: the project of each request decides, not the project asked last.
+    loader.request_picture(fa::fs::path_to_utf8(strict), "s", pic, 64, false, 1);
+    loader.request_picture(fa::fs::path_to_utf8(lax), "l", pic, 64, false, 1);
+    auto got = collect(loader, 2);
+    REQUIRE(got.size() == 2);
+    for (const ReviewLoaded& r : got) {
+        if (r.key == "s") {
+            CHECK_FALSE(r.error.empty());
+            CHECK(r.error.find("maxFileBytes") != std::string::npos);
+        } else {
+            CHECK(r.error.empty());
+        }
+    }
+    // The strict project raises its limit (a longer file: the size changes whatever the file time steps are).
+    {
+        std::ofstream f(strict / "factoria.json", std::ios::binary | std::ios::trunc);
+        f << R"({"name": "Strict, now with room", "importLimits": {"maxFileBytes": 100000000}})";
+    }
+    loader.request_picture(fa::fs::path_to_utf8(strict), "s2", pic, 64, false, 2);
+    got = collect(loader, 1);
+    REQUIRE(got.size() == 1);
+    CHECK_MESSAGE(got[0].error.empty(), got[0].error);
+    loader.stop();
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
 }
 
 TEST_CASE("child_command_outcome and ChildCommandJob: a result, a command error, garbage, a cancel, no factoria") {

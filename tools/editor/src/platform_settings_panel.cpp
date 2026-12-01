@@ -886,7 +886,7 @@ const TextureEntry* Editor::icon_preview(const std::string& relPath) {
                 fa::fs::ReadStream in(full, std::ios::binary);
                 const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
                                                       std::istreambuf_iterator<char>());
-                auto img = decode_image(bytes.data(), bytes.size());
+                auto img = decode_image(bytes.data(), bytes.size(), import_limits(), rel);
                 if (img.ok() && !img->empty()) {
                     const int longSide = std::max(img->width, img->height);
                     Image small = longSide > 256 ? resize_image(*img, std::max(1, img->width * 256 / longSide),

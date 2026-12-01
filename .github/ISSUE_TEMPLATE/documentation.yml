@@ -1,0 +1,38 @@
+name: Documentation
+description: A page of the manual is wrong, out of date, unclear or missing.
+labels: [documentation]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: FactorIA version
+      description: The output of `factoria --version`.
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page and heading
+      description: The file under docs/ (or the `factoria docs` topic) and the heading.
+      placeholder: "docs/exporting/EXPORTING_WEB.md, \"Serving the web build\""
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong
+      options:
+        - It says something the engine does not do
+        - It is out of date
+        - It is unclear or hard to follow
+        - Something is missing
+        - A command, field or error message is not documented
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Quote the text, say what happens instead, and suggest the right text if you know it.
+    validations:
+      required: true

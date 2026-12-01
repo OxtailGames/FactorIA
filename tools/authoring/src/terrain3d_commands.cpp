@@ -1029,7 +1029,8 @@ Json do_create(Engine::Impl& I, const Json& a) {
     Json out = Json::object();
     if (a.contains("heightmap")) {
         const std::string hm = a["heightmap"].get<std::string>();
-        auto load = load_terrain_heightmap(hm);
+        auto load =
+            load_terrain_heightmap(hm, I.world.import_limits());  // the project's importLimits (set by the runtime)
         if (!load) throw CommandError("invalid_argument", load.error().message + " (at /heightmap)", load.error().hint);
         terrain["heightmap"] = hm;
         terrain["heightOffset"] = baseHeight;

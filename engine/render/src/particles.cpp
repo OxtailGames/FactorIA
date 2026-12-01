@@ -26,24 +26,26 @@ namespace {
 // The project palette (assets.json style.palette: a list of colours, or an image whose colours are the palette). Rebuilt when the manifest
 // is read again or, for an image, when the image file changes; shared so a frame that holds it is not affected by a rebuild. The cache has a
 // lock: gather runs on the render thread but nothing says every renderer does.
-std::shared_ptr<const std::vector<Color>> style_palette() {
+std::shared_ptr<const std::vector<Color>> style_palette(const ImportLimits& limits) {
     struct Cache {
         std::mutex mutex;
         std::uint64_t version = 0;
         bool have = false;
         std::string image;  // the palette image of the manifest, "" when the palette is a list
         std::int64_t imageTime = -1;
-        std::string warned;  // "image|time" of the last unreadable image, so it is logged once
+        std::string warned;   // "image|time" of the last unreadable image, so it is logged once
+        ImportLimits limits;  // the limits the palette image was read with: another set reads it again
         std::shared_ptr<const std::vector<Color>> colors;
     };
     static Cache* cache = new Cache();  // intentionally leaked, like the emitter states
     std::lock_guard lock(cache->mutex);
     const std::uint64_t version = assets::manifest_version();
-    if (cache->have && cache->version == version &&
+    if (cache->have && cache->version == version && cache->limits == limits &&
         (cache->image.empty() || fs::modified_time(cache->image) == cache->imageTime))
         return cache->colors;
     cache->have = true;
     cache->version = version;
+    cache->limits = limits;
     cache->image.clear();
     cache->imageTime = -1;
     auto colors = std::make_shared<std::vector<Color>>();
@@ -56,7 +58,7 @@ std::shared_ptr<const std::vector<Color>> style_palette() {
     } else if (src.is_string()) {
         cache->image = src.get<std::string>();
         cache->imageTime = fs::modified_time(cache->image);
-        auto img = load_image(cache->image);
+        auto img = load_image(cache->image, limits);
         if (img) {
             for (std::size_t i = 0; i + 3 < img->rgba.size() && colors->size() < 256; i += 4) {
                 if (img->rgba[i + 3] < 128) continue;
@@ -73,7 +75,8 @@ std::shared_ptr<const std::vector<Color>> style_palette() {
                         "assets.json style.palette is the image '{}', which cannot be read, so pixel-mode particles "
                         "without their own "
                         "palette use four levels per colour channel: {}",
-                        cache->image, img.error().to_string());
+                        cache->image,
+                        img.error().to_string());  // to_string() carries the hint, the importLimits setting included
             }
         }
     }
@@ -407,7 +410,7 @@ void Scene2D::gather_particles(World& world, Frame& f) {
             if (sim.live(g) <= 0) continue;
             if (!c.texture.empty() && !c.pixelMode) item.groupTex[std::size_t(g)] = f.assets->texture(c.texture);
             if (c.pixelMode && !(c.palette.is_array() && !c.palette.empty()) && !frameStylePalette)
-                frameStylePalette = style_palette();
+                frameStylePalette = style_palette(f.assets->import_limits());
         }
         item.slotIndex = e.index;
         if (sl.state == State::Todo) {

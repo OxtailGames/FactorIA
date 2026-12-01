@@ -24,10 +24,14 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <new>
+#include <stdexcept>
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
+#include "compress_internal.h"
 
 namespace fa {
 
@@ -54,7 +58,27 @@ void Image::flip_vertical() {
                          rgba.begin() + std::size_t(height - 1 - y) * stride);
 }
 
-Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
+namespace {
+
+// What the header of a picture asks for, before stb_image allocates it: the sides and the pixels, then the bytes the decoder
+// holds (its own channels at their depth, and the RGBA8 it converts to: the larger) against maxDecompressedBytes. 64-bit.
+Result<void> check_picture(const ImportLimits& limits, int width, int height, int channels, bool sixteenBit,
+                           std::string_view file) {
+    if (auto fit = check_image_size(limits, width, height, file); !fit.ok()) return fit;
+    const std::uint64_t w = std::uint64_t(width < 0 ? -std::int64_t(width) : width);
+    const std::uint64_t h = std::uint64_t(height < 0 ? -std::int64_t(height) : height);
+    const std::uint64_t perPixel =
+        std::max<std::uint64_t>(4, std::uint64_t(std::max(channels, 1)) * (sixteenBit ? 2 : 1));
+    const std::uint64_t pixels = w * h;  // within maxImagePixels, which is at most 2^53 (import_limits_from_json)
+    const std::uint64_t bytes = pixels > UINT64_MAX / perPixel ? UINT64_MAX : pixels * perPixel;
+    return check_import_limit(limits, ImportLimit::DecompressedBytes, bytes, file,
+                              std::format("{} x {} pixels unpacked", w, h));
+}
+
+}  // namespace
+
+Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
+                           std::string_view file) {
     if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
@@ -64,14 +88,10 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
     // bytes of PNG header can claim 16384 x 16384 and more) is refused here, not after stb_image has asked for the memory.
     // A BMP header may carry a negative height (rows top-down), hence the absolute values.
     int hw = 0, hh = 0, hcomp = 0;
-    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp) &&
-        std::uint64_t(std::abs(std::int64_t(hw))) * std::uint64_t(std::abs(std::int64_t(hh))) > kMaxImagePixels)
-        return make_error(std::format("Cannot decode image: it is {} x {} pixels, more than the {} million pixels "
-                                      "the engine reads",
-                                      std::abs(std::int64_t(hw)), std::abs(std::int64_t(hh)),
-                                      kMaxImagePixels / 1000000),
-                          "Scale the image down in your image editor (no GPU samples a texture this large) or cut it "
-                          "into several images.");
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
     int w = 0, h = 0, comp = 0;
     unsigned char* px = stbi_load_from_memory(data, int(size), &w, &h, &comp, 4);
     if (!px) {
@@ -95,19 +115,17 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size) {
     return img;
 }
 
-Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size) {
+Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, const ImportLimits& limits,
+                                  std::string_view file) {
     if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Use a 16-bit greyscale PNG. Re-export the file from your image editor.");
     int hw = 0, hh = 0, hcomp = 0;
-    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp) &&
-        std::uint64_t(std::abs(std::int64_t(hw))) * std::uint64_t(std::abs(std::int64_t(hh))) > kMaxImagePixels)
-        return make_error(std::format("Cannot decode image: it is {} x {} pixels, more than the {} million pixels "
-                                      "the engine reads",
-                                      std::abs(std::int64_t(hw)), std::abs(std::int64_t(hh)),
-                                      kMaxImagePixels / 1000000),
-                          "Scale the image down in your image editor.");
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
     const bool sixteen = stbi_is_16_bit_from_memory(data, int(size)) != 0;
     int w = 0, h = 0, comp = 0;
     stbi_us* px = stbi_load_16_from_memory(data, int(size), &w, &h, &comp, 1);
@@ -132,10 +150,11 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size) {
     return img;
 }
 
-Result<Image> load_image(std::string_view path) {
+Result<Image> load_image(std::string_view path, const ImportLimits& limits) {
     auto bytes = fs::read_bytes(path);
     if (!bytes) return bytes.error();
-    auto img = decode_image(bytes->data(), bytes->size());
+    auto img = decode_image(bytes->data(), bytes->size(), limits, std::string(path));
+    if (!img && is_import_limit_error(img.error())) return img.error();  // it names the file already
     if (!img) return make_error("'" + std::string(path) + "': " + img.error().message, img.error().hint);
     return img;
 }
@@ -576,6 +595,9 @@ void simulate_color_vision(Image& img, ColorSimulation mode) {
 namespace fa {
 
 std::string zlib_compress(std::string_view data) {
+    // stb's compressor writes no block at all for an empty input (its stored-block fallback loops over the input), which is
+    // not a stream: the zlib stream of nothing is a header, one empty final fixed block and an Adler-32 of 1.
+    if (data.empty()) return std::string("\x78\x9c\x03\x00\x00\x00\x00\x01", 8);
     int outLen = 0;
     unsigned char* z = stbi_zlib_compress(reinterpret_cast<unsigned char*>(const_cast<char*>(data.data())),
                                           static_cast<int>(data.size()), &outLen, 8);
@@ -628,15 +650,37 @@ std::vector<std::uint8_t> encode_png_gray16(const GrayImage16& img) {
     return out;
 }
 
-Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize) {
-    int outLen = 0;
-    char* p = stbi_zlib_decode_malloc_guesssize_headerflag(
-        stream.data(), static_cast<int>(stream.size()),
-        static_cast<int>(expectedSize > 0 ? expectedSize : stream.size() * 4 + 64), &outLen, 1);
-    if (!p) return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
-    std::string out(p, static_cast<std::size_t>(outLen));
-    STBI_FREE(p);
-    return out;
+Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize, const ImportLimits& limits,
+                                    std::string_view file) {
+    if (expectedSize > 0)
+        if (auto fit = check_inflate_size(limits, expectedSize, stream.size(), file); !fit.ok()) return fit.error();
+    // The inflater stops at the limit whether or not the size is known: a stream that goes on is refused when it reaches
+    // the limit, not after the buffer has grown to what it asks for. The expected size is only the first allocation.
+    const std::uint64_t cap = limits.maxDecompressedBytes;
+    std::string out;
+    codec::InflateStatus status = codec::InflateStatus::Damaged;
+    try {
+        status = codec::inflate_zlib_capped(stream, cap, expectedSize > 0 ? expectedSize : stream.size() * 4 + 64, out);
+    } catch (const std::bad_alloc&) {
+        return Error{std::format("{}: the computer has no memory left for the {} bytes this compressed data unpacks to",
+                                 file.empty() ? std::string("the compressed data") : std::string(file), cap),
+                     "Close other programs, or lower \"importLimits.maxDecompressedBytes\" in factoria.json so a file "
+                     "this large is refused before it uses that much memory."};
+    } catch (const std::length_error&) {
+        // The string cannot hold what the limit allows (a 32-bit size_t, the web build).
+        return Error{
+            std::format("{}: this compressed data unpacks to more bytes than one buffer of this build can hold",
+                        file.empty() ? std::string("the compressed data") : std::string(file)),
+            "Lower \"importLimits.maxDecompressedBytes\" in factoria.json to a value below 2 GiB."};
+    }
+    switch (status) {
+        case codec::InflateStatus::Ok: return out;
+        case codec::InflateStatus::OverCap:
+            return import_limit_reached(limits, ImportLimit::DecompressedBytes, file,
+                                        std::format("a stream that expands to more than {} bytes", cap));
+        case codec::InflateStatus::Damaged: break;
+    }
+    return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
 }
 
 }  // namespace fa

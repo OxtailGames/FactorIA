@@ -95,8 +95,21 @@ Reply raw(int port, const std::string& request) {
     return r;
 }
 
-Reply get(int port, const std::string& path) {
-    return raw(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+// The Host a browser on this computer sends (the server answers only to its own name and port without lan).
+std::string host_of(int port) { return "localhost:" + std::to_string(port); }
+
+Reply get(int port, const std::string& path, const std::string& extraHeaders = "") {
+    return raw(port, "GET " + path + " HTTP/1.1\r\nHost: " + host_of(port) + "\r\n" + extraHeaders + "\r\n");
+}
+
+// What a browser does with the address /<token>/: the answer is a redirect that sets the cookie, then the page at the
+// redirect's Location, with the cookie. Returns the page's answer (or the first one when it is not a redirect).
+Reply get_page(int port, const std::string& address) {
+    Reply first = get(port, address);
+    if (first.status != 302) return first;
+    std::string cookie = first.header("Set-Cookie");
+    cookie = cookie.substr(0, cookie.find(';'));
+    return get(port, first.header("Location"), "Cookie: " + cookie + "\r\n");
 }
 
 // The token of a status url: http://127.0.0.1:<port>/<token>/
@@ -226,7 +239,7 @@ TEST_CASE("serve web: the first export is served under a random token and nothin
     // The export folder is below the project's build/ and the real export folder is untouched.
     CHECK(f.st.outputDir.find("build/serve-web/") != std::string::npos);
 
-    Reply page = get(f.port, f.base);
+    Reply page = get_page(f.port, f.base);
     REQUIRE(page.status == 200);
     CHECK(page.header("Content-Type") == "text/html; charset=utf-8");
     CHECK(page.body.find("window.__faServe={version:1}") != std::string::npos);
@@ -245,13 +258,14 @@ TEST_CASE("serve web: the first export is served under a random token and nothin
     CHECK(pak.status == 200);
     CHECK(pak.header("Content-Type") == "application/octet-stream");
     CHECK(pak.body.size() > 0);
-    Reply head = raw(f.port, "HEAD " + f.base + "factoria_player.wasm HTTP/1.1\r\nHost: x\r\n\r\n");
+    Reply head =
+        raw(f.port, "HEAD " + f.base + "factoria_player.wasm HTTP/1.1\r\nHost: " + host_of(f.port) + "\r\n\r\n");
     CHECK(head.status == 200);
     CHECK(head.header("Content-Length") == "1008");
     CHECK(head.body.empty());
     CHECK(get(f.port, f.base + "missing.png").status == 404);
-    CHECK(get(f.port, "/" + f.token).status == 301);  // without the closing slash the page's relative URLs would break
-    CHECK(get(f.port, "/" + f.token).header("Location") == f.base);
+    CHECK(get(f.port, "/" + f.token).status == 302);  // without the closing slash the page's relative URLs would break
+    CHECK(get(f.port, "/" + f.token).header("Location") == "/");
 
     // No token, a wrong token, a prefix of the token, the token with something appended: the same 404.
     CHECK(get(f.port, "/").status == 404);
@@ -267,6 +281,154 @@ TEST_CASE("serve web: the first export is served under a random token and nothin
     CHECK(raw(f.port, "DELETE " + f.base + " HTTP/1.1\r\n\r\n").status == 405);
     CHECK(raw(f.port, "GET HTTP/1.1\r\n\r\n").status == 400);
     CHECK(raw(f.port, "GET " + f.base + " SMTP/1.0\r\n\r\n").status == 400);
+}
+
+TEST_CASE(
+    "serve web: the address hands the token over as a cookie and everything the page loads then uses the cookie") {
+    Fixture f;
+    f.start();
+    const std::string name = serve_web_detail::cookie_name(f.port);
+    const std::string cookie = name + "=" + f.token;
+    // First load: a redirect to / with a session cookie (HttpOnly, SameSite=Lax, Path=/, no Expires), not cached.
+    Reply first = get(f.port, f.base);
+    CHECK(first.status == 302);
+    CHECK(first.header("Location") == "/");
+    CHECK(first.header("Set-Cookie") == cookie + "; Path=/; HttpOnly; SameSite=Lax");
+    CHECK(first.header("Set-Cookie").find("Expires") == std::string::npos);
+    CHECK(first.header("Set-Cookie").find("Max-Age") == std::string::npos);
+    CHECK(first.header("Cache-Control") == "no-store");
+    CHECK(first.body.find(f.token) == std::string::npos);
+    CHECK(get(f.port, f.base + "?x=1").header("Location") == "/?x=1");
+    Reply headFirst = raw(f.port, "HEAD " + f.base + " HTTP/1.1\r\nHost: " + host_of(f.port) + "\r\n\r\n");
+    CHECK(headFirst.status == 302);
+    // Later requests, with only the cookie: the page, its files, the reload poll and the log POST; the client script
+    // does not need the token in its address.
+    const std::string with = "Cookie: " + cookie + "\r\n";
+    Reply page = get(f.port, "/", with);
+    CHECK(page.status == 200);
+    CHECK(page.body.find("__fa/client.js") != std::string::npos);
+    CHECK(get(f.port, "/factoria_player.wasm", with).body == fake_wasm());
+    CHECK(get(f.port, "/__fa/client.js", with).status == 200);
+    CHECK(Json::parse(get(f.port, "/__fa/version", with).body)["state"].get<std::string>() == "ready");
+    const std::string body = R"([{"l":"warn","t":"cookie log"}])";
+    CHECK(raw(f.port, "POST /__fa/log HTTP/1.1\r\nHost: " + host_of(f.port) + "\r\n" + with +
+                          "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body)
+              .status == 204);
+    CHECK(get(f.port, "/missing.png", with).status == 404);
+    // The cookie among others, in any order, and the token still works in the path next to it.
+    CHECK(get(f.port, "/", "Cookie: a=b; " + cookie + "; c=d\r\n").status == 200);
+    CHECK(get(f.port, f.base + "__fa/version", with).status == 200);
+    // Without the cookie, or with a wrong, a short, a longer or another server's cookie: the same 404.
+    CHECK(get(f.port, "/").status == 404);
+    CHECK(get(f.port, "/", "Cookie: " + name + "=" + std::string(32, '0') + "\r\n").status == 404);
+    CHECK(get(f.port, "/", "Cookie: " + name + "=" + f.token.substr(0, 31) + "\r\n").status == 404);
+    CHECK(get(f.port, "/", "Cookie: " + name + "=" + f.token + "x\r\n").status == 404);
+    CHECK(get(f.port, "/", "Cookie: " + name + "=\r\n").status == 404);
+    CHECK(get(f.port, "/", "Cookie: fa_serve_1=" + f.token + "\r\n").status == 404);
+    CHECK(get(f.port, "/", "Cookie: " + f.token + "\r\n").status == 404);
+    CHECK(get(f.port, "/__fa/version", "Cookie: " + name + "=nope\r\n").status == 404);
+    // Browsers follow it: the page that comes back is the whole flow.
+    CHECK(get_page(f.port, f.base).status == 200);
+}
+
+TEST_CASE("serve web: without lan a Host that is not this computer's own is a 403; with lan any Host is served") {
+    Fixture f;
+    f.start();
+    const std::string port = std::to_string(f.port);
+    auto with_host = [&](const std::string& host) {
+        return raw(f.port, "GET " + f.base + "__fa/version HTTP/1.1\r\nHost: " + host + "\r\n\r\n");
+    };
+    CHECK(with_host("127.0.0.1:" + port).status == 200);
+    CHECK(with_host("localhost:" + port).status == 200);
+    CHECK(with_host("LOCALHOST:" + port).status == 200);
+    CHECK(with_host("[::1]:" + port).status == 200);
+    CHECK(raw(f.port, "GET " + f.base + "__fa/version HTTP/1.1\r\n\r\n").status == 200);  // no Host: not a browser
+    for (const std::string& bad :
+         {std::string("evil.example:") + port, std::string("127.0.0.1"), std::string("localhost"),
+          std::string("127.0.0.1:") + std::to_string(f.port + 1), std::string("192.168.1.5:") + port,
+          std::string("localhost.evil.example:") + port, std::string("")}) {
+        INFO(bad);
+        Reply r = with_host(bad);
+        CHECK(r.status == 403);
+        CHECK(r.body.find("127.0.0.1") != std::string::npos);
+        CHECK(r.body.find(f.token) == std::string::npos);
+    }
+    // The 403 comes before the token: a wrong token and a bad Host are told apart by nothing a page could use.
+    CHECK(raw(f.port, "GET /nope/ HTTP/1.1\r\nHost: evil.example:" + port + "\r\n\r\n").status == 403);
+    f.server.stop();
+
+    Fixture lan;
+    lan.start(true);
+    CHECK(raw(lan.port,
+              "GET " + lan.base + "__fa/version HTTP/1.1\r\nHost: 192.168.1.5:" + std::to_string(lan.port) + "\r\n\r\n")
+              .status == 200);
+    CHECK(raw(lan.port, "GET " + lan.base + " HTTP/1.1\r\nHost: phone.local\r\n\r\n").status == 302);
+}
+
+TEST_CASE("serve web: the request head parser and the access decision") {
+    namespace sd = serve_web_detail;
+    const std::string token(32, 'a');
+    sd::RequestHead h;
+    CHECK(sd::parse_request_head("GET /a/b?c=d HTTP/1.1\r\nHost: Localhost:80\r\nCookie: x=1\r\nCookie: y=2", h) == 0);
+    CHECK(h.method == "GET");
+    CHECK(h.path == "/a/b");
+    CHECK(h.query == "c=d");
+    CHECK(h.host == "Localhost:80");
+    CHECK(h.cookie == "x=1; y=2");
+    CHECK(sd::parse_request_head("POST /x HTTP/1.1\r\nContent-Length: 12", h) == 0);
+    CHECK(h.contentLength == 12);
+    CHECK(sd::parse_request_head("GET", h) == 400);
+    CHECK(sd::parse_request_head("GET x HTTP/1.1", h) == 400);
+    CHECK(sd::parse_request_head("GET /x SMTP/1.0", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nContent-Length: abc", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\nHost: b", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes, 'a'), h) == 431);
+    // 32 KB fits
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nX: " + std::string(sd::kMaxHeadBytes - 100, 'a'), h) == 0);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n folded: b", h) == 400);  // obsolete line folding
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: a\r\n\tfolded: b", h) == 400);
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: Localhost:80\r\nOrigin: http://localhost:80", h) == 0);
+    CHECK(sd::origin_is_own(h));
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: localhost:80\r\nOrigin: http://localhost:81", h) == 0);
+    CHECK_FALSE(sd::origin_is_own(h));
+    CHECK(sd::parse_request_head("GET /x HTTP/1.1\r\nHost: localhost:80", h) == 0);
+    CHECK(sd::origin_is_own(h));  // no Origin: not a browser's cross-origin request
+    CHECK(sd::cookie_value("a=1; b=2;c=3", "b") == "2");
+    CHECK(sd::cookie_value("a=1; b=2;c=3", "c") == "3");
+    CHECK(sd::cookie_value("a=1", "b") == std::nullopt);
+    CHECK(sd::cookie_value("", "b") == std::nullopt);
+    CHECK(sd::cookie_value("ab=1", "b") == std::nullopt);
+    CHECK(sd::cookie_value("b=1; b=2", "b") == "1");
+    CHECK(sd::host_is_loopback("127.0.0.1:99", 99));
+    CHECK_FALSE(sd::host_is_loopback("127.0.0.1:99", 98));
+    CHECK_FALSE(sd::host_is_loopback("127.0.0.1", 99));
+    CHECK_FALSE(sd::host_is_loopback("127.0.0.1:099", 99));
+
+    auto decide = [&](const std::string& head, bool lan = false) {
+        sd::RequestHead r;
+        REQUIRE(sd::parse_request_head(head, r) == 0);
+        return sd::decide_access(r, token, 4000, lan);
+    };
+    CHECK(decide("GET /" + token + "/ HTTP/1.1").access == sd::Access::SetCookie);
+    CHECK(decide("GET /" + token + " HTTP/1.1").location == "/");
+    CHECK(decide("GET /" + token + "/?a=b HTTP/1.1").location == "/?a=b");
+    // a control character is not copied into a header
+    CHECK(decide("GET /" + token + "/?a=b\x01 HTTP/1.1").location == "/");
+    const auto inPath = decide("GET /" + token + "/x/y.js HTTP/1.1");
+    CHECK(inPath.access == sd::Access::Serve);
+    CHECK(inPath.servePath == "/x/y.js");
+    // only a GET/HEAD navigation is redirected
+    CHECK(decide("POST /" + token + "/ HTTP/1.1").access == sd::Access::Serve);
+    CHECK(decide("GET /" + token + "x/ HTTP/1.1").access == sd::Access::NotFound);
+    CHECK(decide("GET /" + token.substr(1) + "/ HTTP/1.1").access == sd::Access::NotFound);
+    CHECK(decide("GET / HTTP/1.1").access == sd::Access::NotFound);
+    CHECK(decide("GET /a.js HTTP/1.1\r\nCookie: fa_serve_4000=" + token).servePath == "/a.js");
+    CHECK(decide("GET /a.js HTTP/1.1\r\nCookie: fa_serve_4000=" + token + "b").access == sd::Access::NotFound);
+    CHECK(decide("GET /a.js HTTP/1.1\r\nHost: evil:4000\r\nCookie: fa_serve_4000=" + token).access ==
+          sd::Access::Forbidden);
+    CHECK(decide("GET /a.js HTTP/1.1\r\nHost: evil:4000\r\nCookie: fa_serve_4000=" + token, true).access ==
+          sd::Access::Serve);
 }
 
 TEST_CASE("serve web: a path cannot leave the export folder") {
@@ -309,17 +471,20 @@ TEST_CASE("serve web: a path cannot leave the export folder") {
     // An absolute-form request target and a target without the leading slash are not paths below the token either.
     CHECK(raw(f.port, "GET http://127.0.0.1/" + f.token + "/ HTTP/1.1\r\n\r\n").status == 400);
     CHECK(raw(f.port, "GET " + f.token + "/ HTTP/1.1\r\n\r\n").status == 400);
-    CHECK(raw(f.port, "GET " + f.base + "../../factoria.json HTTP/1.1\r\nHost: x\r\n\r\n").status == 404);
+    CHECK(
+        raw(f.port, "GET " + f.base + "../../factoria.json HTTP/1.1\r\nHost: " + host_of(f.port) + "\r\n\r\n").status ==
+        404);
 }
 
 TEST_CASE("serve web: the request is bounded") {
     Fixture f;
     f.start();
-    // A head over 8 KB.
-    // The server answers and then reads what is left of the request (a lingering close), so the client always gets the status and
-    // never a reset connection that wipes it (that made this check flaky on Windows and macOS). Repeated: a race shows up in some of them.
+    // A head over 32 KB (a browser with the cookies of many localhost ports sends about 8 KB and more). Only a little
+    // over the limit (33-40 KB): the server answers and then reads what is left of the request (a lingering close, up to
+    // half a second), so the client always gets the status and never a reset connection that wipes it; a much longer head
+    // could outlast that read on a loaded machine. Repeated: a race shows up in some of them.
     for (int i = 0; i < 10; ++i)
-        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(20000 + 5000 * i, 'a') + "\r\n\r\n")
+        CHECK(raw(f.port, "GET " + f.base + " HTTP/1.1\r\nX-Pad: " + std::string(33000 + 800 * i, 'a') + "\r\n\r\n")
                   .status == 431);
     // A log body announced over 16 KB is refused before it is read.
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 100000\r\n\r\n").status == 413);
@@ -328,18 +493,33 @@ TEST_CASE("serve web: the request is bounded") {
           400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 5\r\n\r\nnojson").status == 400);
     CHECK(raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}").status == 400);
+    // A page on another localhost port is same-site (it would carry the Lax cookie): its POST is refused, its own
+    // page's is not.
+    {
+        const std::string logBody = R"([{"l":"warn","t":"origin test"}])";
+        const auto post = [&](const std::string& origin) {
+            return raw(f.port, "POST " + f.base + "__fa/log HTTP/1.1\r\nHost: " + host_of(f.port) +
+                                   "\r\nOrigin: " + origin + "\r\nContent-Length: " + std::to_string(logBody.size()) +
+                                   "\r\n\r\n" + logBody);
+        };
+        CHECK(post("http://127.0.0.1:1").status == 403);
+        CHECK(post("null").status == 403);
+        CHECK(post("http://" + host_of(f.port)).status == 204);
+    }
+    // The 404 of an address with no token teaches what to open.
+    CHECK(get(f.port, "/").body.find("project.serve_web") != std::string::npos);
     CHECK(raw(f.port, "POST " + f.base + "index.html HTTP/1.1\r\nContent-Length: 0\r\n\r\n").status == 405);
     // A path that is not UTF-8 (MSVC's std::filesystem::path throws on it): a 400, the server keeps answering.
     CHECK(get(f.port, f.base + "%ff").status == 400);
     CHECK(get(f.port, f.base + "a%c0%afb").status == 400);
-    CHECK(get(f.port, f.base).status == 200);
+    CHECK(get_page(f.port, f.base).status == 200);
     // Windows device names are not files, whatever the system the server runs on.
     for (const char* name : {"CON", "nul.txt", "com1", "LPT1.png", "aux", "a/prn"})
         CHECK_MESSAGE(get(f.port, f.base + name).status == 404, name);
     // Idle connections hold a worker each, but fewer than the pool: a request is still answered.
     std::vector<net::Socket> idle;
     for (int i = 0; i < 4; ++i) idle.push_back(net::connect_loopback(static_cast<std::uint16_t>(f.port)));
-    CHECK(get(f.port, f.base).status == 200);
+    CHECK(get_page(f.port, f.base).status == 200);
     for (net::Socket s : idle) net::close_socket(s);
 }
 
@@ -390,7 +570,7 @@ TEST_CASE("serve web: a page that sends fields of the wrong type cannot crash or
     }
     CHECK(post(R"({"l":"log","t":"not an array"})").status == 400);
     CHECK(f.server.status().phoneLogLines == before);  // none of them had a text
-    CHECK(get(f.port, f.base).status == 200);          // and the server is still there
+    CHECK(get_page(f.port, f.base).status == 200);     // and the server is still there
     // A good line after the bad ones is still taken, and a line break in it cannot forge a second log line.
     const auto seq = recent_logs(1, LogLevel::Trace).empty() ? 0 : recent_logs(1, LogLevel::Trace).back().seq;
     CHECK(post(R"([{"l":5,"t":"first\nFAKE second line"}])").status == 204);
@@ -460,9 +640,9 @@ TEST_CASE("serve web: a changed file exports again and the version moves, which 
     REQUIRE(wait_for([&] { return f.server.status().state == "ready"; }));
     auto j2 = Json::parse(get(f.port, f.base + "__fa/version").body);
     CHECK(j2["version"].get<int>() >= 2);
-    CHECK(
-        get(f.port, f.base).body.find("window.__faServe={version:" + std::to_string(j2["version"].get<int>()) + "}") !=
-        std::string::npos);
+    CHECK(get_page(f.port, f.base)
+              .body.find("window.__faServe={version:" + std::to_string(j2["version"].get<int>()) + "}") !=
+          std::string::npos);
     CHECK(get(f.port, f.base + "factoria_player.wasm").status ==
           200);  // the other folder serves just as well after the switch
 
@@ -508,7 +688,15 @@ TEST_CASE("serve web: lan listens on every interface and lists the private addre
     }
     if (f.st.lanUrls.empty())
         CHECK_FALSE(f.st.warnings.empty());  // it says so instead of showing a URL that cannot work
-    CHECK(get(f.port, f.base).status == 200);
+    CHECK(get_page(f.port, f.base).status == 200);
+    // The 404 of an address with no token names the address this server is reachable at: the LAN one, not 127.0.0.1.
+    const std::string slashToken = "/" + f.token + "/";
+    const std::string reachable = f.st.lanUrls.empty()
+                                      ? "http://127.0.0.1:" + std::to_string(f.port)
+                                      : f.st.lanUrls.front().substr(0, f.st.lanUrls.front().find(slashToken));
+    const auto miss = get(f.port, "/");
+    CHECK(miss.status == 404);
+    CHECK_MESSAGE(miss.body.find(reachable + "/<token>/") != std::string::npos, miss.body);
     auto j = f.st.to_json();
     CHECK(j["lan"].get<bool>());
     CHECK(j.contains("urls"));
@@ -740,7 +928,7 @@ TEST_CASE("serve web: a project and a player under folders with accents are serv
     ServeWebStatus st = server.wait_ready();
     REQUIRE_MESSAGE(st.state == "ready", std::string(st.error + " " + st.hint));
     const std::string base = "/" + token_of(st) + "/";
-    CHECK(get(st.port, base).status == 200);
+    CHECK(get_page(st.port, base).status == 200);
     CHECK(get(st.port, base + "game.pak").status == 200);
     CHECK(get(st.port, base + "factoria_player.wasm").status == 200);
     // The fingerprint reads the files of the project and of the player by their native names: a change under the accented folders

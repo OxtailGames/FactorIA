@@ -10,6 +10,7 @@
 
 #include "test_host.h"
 #include "../src/script_storage.h"
+#include "fa/core/compress.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -870,6 +871,38 @@ TEST_CASE("storage: an encrypted value is sealed on disk, round-trips (with and 
     CHECK(slurp_file(dir / "gold.json").find("\"value\"") != std::string::npos);
     CHECK(ev_err(h, "storage.set('a', 1, {encrpyt: true})").find("did you mean 'encrypt'") != std::string::npos);
     CHECK(ev_err(h, "storage.set('a', 1, {encrypt: 'yes'})").find("true or false") != std::string::npos);
+}
+
+TEST_CASE("storage: a save whose compressed value claims too much says so about the save, not about importLimits") {
+    const std::string z = zlib_compress("{\"gold\": 5}");
+    const std::string data = base64_encode(z.data(), z.size());
+    auto read = [&](const std::string& n) {
+        storage_files::Decoded d;
+        std::string problem;
+        const std::string text = "{\"key\": \"slot9\", \"z\": \"zlib\", " + (n.empty() ? "" : "\"n\": " + n + ", ") +
+                                 "\"data\": \"" + data + "\"}";
+        const bool ok = storage_files::decode(text, d, problem);
+        return std::make_pair(ok, problem);
+    };
+    CHECK(read("12").first);
+    CHECK(read("").first);
+    // 5 GB claimed: over what a save may hold. Never "raise importLimits in factoria.json": a save is not a project import.
+    for (const std::string& n :
+         {std::string("5000000000"), std::string("100000")}) {  // too big; more than 1032 x its data
+        const auto [ok, problem] = read(n);
+        INFO(problem);
+        CHECK_FALSE(ok);
+        CHECK(problem.find("'slot9'") != std::string::npos);
+        CHECK(problem.find("storage.remove") != std::string::npos);
+        CHECK(problem.find("importLimits") == std::string::npos);
+        CHECK(problem.find("factoria.json") == std::string::npos);
+    }
+    // Damaged data (cut short) names the key too.
+    storage_files::Decoded d;
+    std::string problem;
+    CHECK_FALSE(storage_files::decode("{\"key\": \"slot9\", \"z\": \"zlib\", \"data\": \"AAAAAAAA\"}", d, problem));
+    CHECK(problem.find("'slot9'") != std::string::npos);
+    CHECK(problem.find("importLimits") == std::string::npos);
 }
 
 TEST_CASE("storage: a value that fails authentication is kept aside like a damaged file") {
@@ -2689,4 +2722,45 @@ TEST_CASE("Camera.showTags / hideTags: a script assigns a whole array, tags adde
     ev("world.find('page').addTag('ui')");
     CHECK_FALSE(CameraMask::of(h.w, cam).draws(h.w, page));
     CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("storage.set refuses a value nested so deep that its file could not be read back") {
+    TestHost h("storage_depth");
+    REQUIRE(h.start());
+    auto nest = [](int n) {
+        return "(() => { let v = 1; for (let i = 0; i < " + std::to_string(n) + "; ++i) v = [v]; return v; })()";
+    };
+    // The file wraps the value in one more object: 255 levels is the most that reads back.
+    auto saved = h.scripts.eval("storage.set('deep', " + nest(255) + ")");
+    if (!saved.ok()) MESSAGE(saved.error().message);
+    REQUIRE(saved.ok());
+    CHECK(h.scripts.eval("storage.get('deep') !== undefined")->get<bool>());
+    auto bad = h.scripts.eval("storage.set('deeper', " + nest(256) + ")");
+    REQUIRE(!bad.ok());
+    CHECK(bad.error().message.find("'deeper'") != std::string::npos);
+    CHECK(bad.error().message.find("more than 255 levels deep") != std::string::npos);
+    CHECK(bad.error().message.find("at most 255") != std::string::npos);
+    CHECK(bad.error().message.find("Flatten") != std::string::npos);
+    CHECK(h.scripts.eval("storage.get('deeper') === undefined")->get<bool>());  // nothing changed
+    // A value that contains itself is refused the same way (it used to end in "Maximum call stack size exceeded"),
+    // by setAsync too, and what the conversion keeps (entity ids, typed arrays, toJSON, key order) is what plain() keeps.
+    auto loop = h.scripts.eval("const a = [1]; a.push({b: a}); storage.setAsync('loop', a)");
+    REQUIRE(!loop.ok());
+    CHECK(loop.error().message.find("storage.setAsync(key, value): the value of 'loop' is nested more than 255") !=
+          std::string::npos);
+    CHECK(h.scripts.eval("storage.get('loop') === undefined")->get<bool>());
+    auto kept =
+        h.scripts.eval("storage.set('kept', {z: 1, a: [undefined, new Int16Array([2, 3])], f() {}, u: undefined,"
+                       " d: {toJSON() { return {x: 4}; }}}); JSON.stringify(storage.get('kept'))");
+    REQUIRE(kept.ok());
+    CHECK(kept->get<std::string>() == R"({"z":1,"a":[null,[2,3]],"d":{"x":4}})");
+    // What encode writes for the deepest value decodes.
+    std::string text(255, '['), close(255, ']');
+    const std::string valueText = text + "1" + close;
+    auto file = fa::storage_files::encode("deep", valueText, false);
+    REQUIRE(file.ok());
+    fa::storage_files::Decoded back;
+    std::string problem;
+    CHECK(fa::storage_files::decode(file.value(), back, problem));
+    CHECK(!fa::storage_files::encode("deep", "[" + valueText + "]", false).ok());
 }

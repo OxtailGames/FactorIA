@@ -175,19 +175,30 @@ every race of the run and fails the test with its exit code.
 
 ## Fuzzing
 
-`tools/fuzz/` holds the fuzz targets: each feeds arbitrary bytes to one reader of data other people wrote, and the contract
-is that every input is a result or an error, never a crash, a hang, runaway memory or undefined behaviour. The targets are
-`json` (`parse_json`), `json_schema` (`validate_json` and the schema helpers), `scene` (`load_scene`), `prefab`
-(`entity_from_json`), `pak` (`PackReader::open_memory`, the reader of `game.pak`), `gdeflate` (`decompress` and
-`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `mcp_jsonrpc` (`McpServer::handle_message`
-with the read-only capabilities of `factoria mcp --read-only`, over an empty temporary project), `translations`
-(`read_csv`, `read_xliff`), `signature` (`parse_signature_file`, `ed25519_check` and `verify_detached` on a key, a signature and a message of any bytes) and the decoders of the files a project brings: `image` (`decode_image` and `image_size`:
-PNG, JPG, TGA, BMP, GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode of Basis Universal UASTC and ETC1S),
-`gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font` (`rasterize_text` with a TrueType font
-in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`, `.mp3` or `.qoa`), `midi` (`parse_midi`
-and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note) and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
+`tools/fuzz/` holds the fuzz targets: each feeds arbitrary bytes to one reader of data other people wrote, and the
+contract is that every input is a result or an error, never a crash, a hang, runaway memory or undefined behaviour. The
+targets are `json` (`parse_json`), `json_schema` (`validate_json` and the schema helpers), `scene` (`load_scene`),
+`prefab` (`entity_from_json`), `pak` (`PackReader::open_memory`, the reader of `game.pak`), `gdeflate` (`decompress` and
+`decompress_into` of `Codec::GDeflate`, the stream of a pack's gdeflate blocks, and its round trip), `zlib`
+(`zlib_decompress` with an output cap and a size hint, and a round trip), `mcp_jsonrpc` (`McpServer::handle_message`
+with the read-only capabilities of `factoria mcp --read-only`, over an empty temporary project), `mcp_http` (the MCP
+endpoint's request head: `parse_mcp_request_head`, the `Origin`/`Host` refusal and the token compare), `serve_web_http`
+(`project.serve_web`'s request head, session cookie and access decision), `translations` (`read_csv`, `read_xliff`),
+`signature` (`parse_signature_file`, `ed25519_check` and `verify_detached` on a key, a signature and a message of any
+bytes) and the decoders of the files a project brings: `image` (`decode_image` and `image_size`: PNG, JPG, TGA, BMP,
+GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode
+of Basis Universal UASTC and ETC1S), `gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font`
+(`rasterize_text` with a TrueType font in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`,
+`.mp3` or `.qoa`), `midi` (`parse_midi` and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note)
+and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`,
+`aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`),
+`probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`,
+`hid_reports`, `audio_docs` and `text_formats` (`parse_world_index`, `parse_rig_doc`, `parse_string_table`,
+`parse_calendar_date`, `parse_iso_utc_ms`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
 `extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t)`, and a corpus folder of small seed files in
 `tools/fuzz/corpus/<name>/`.
+
+**Every reader brings a fuzz target.** `tools/fuzz/readers.txt` maps each reader (every extension of `assets.import`, and the other file and message parsers by entry point) to its target, and the tooling test `fuzz_coverage_test.cpp` fails, with the file to add and where to list it, for an importer with no line, a line naming a target that does not exist or is not in `tools/fuzz/CMakeLists.txt`, and a target no line names (tools/fuzz/README.md, "Every reader brings a fuzz target").
 
 **Every desktop build with `FA_BUILD_TESTS` replays the corpus.** Without `FA_FUZZ` (every desktop compiler and platform, MSVC included; not Android, iOS or the web) each target is linked
 with a small `main()` (`tools/fuzz/replay_main.cpp`) and registered as a ctest `fuzz_<name>` with the label `fuzz`: it runs
@@ -232,8 +243,12 @@ refuses the whole font for table offsets, glyph offsets and `cmap` segments outs
 the engine does not read, a font with no glyphs and a glyph 0 that is itself unsafe. A format 4 `cmap` search header is
 not required to equal the specification (a few system fonts, such as Shree714.ttc, write other values): the check runs
 stb_truetype's binary search on it and refuses it only when the entries it can reach lie outside the subtable, and a
-`head` table with 0 units per em (stb_truetype divides by it and gets an infinite scale) is refused. What is wrong with
-one glyph does not condemn the font: a glyph that includes itself or nests more than 32 levels, composite glyphs placed
+`head` table with 0 units per em (stb_truetype divides by it and gets an infinite scale) is refused. A table listed at
+offset 0 is a missing table, as in `stbtt__find_table` (a `maxp` at offset 0 would otherwise make stb_truetype count 65535
+glyphs over a short `loca`). A glyph whose header box ends at the baseline over an outline that rises above it is drawn
+through `FontFace::bitmap_box` and `draw_glyph`, which grow the box to the outline, because stb_truetype asserts on it
+when its rows start at 0. What is wrong with one
+glyph does not condemn the font: a glyph that includes itself or nests more than 32 levels, composite glyphs placed
 by matching points, contours that do not end at rising points, a last contour of a single point off the curve, or a
 composite that draws more than 20000 glyphs is listed as unsafe, `FontFace::stb_glyph` hands stb_truetype glyph 0 (the
 `.notdef` box) in its place, and everything else in the font still loads. The `CFF ` table of an `.otf` with PostScript
@@ -257,8 +272,11 @@ damage), the codebooks of its setup header are walked the way stb_vorbis reads t
 than 4 million entries or lookup values in all are refused, because stb_vorbis multiplies entries by dimensions in an
 int and its bit reader returns zeros past the packet), and `sf2_problem` follows the index chains of a SoundFont
 (preset, instrument and sample numbers, zone and generator ranges) before TinySoundFont, which trusts them, reads it; it
-also refuses the RIFF shapes TinySoundFont reads differently from a SoundFont (a `LIST` + `sfbk` or bare `sfbk` head, a
-`RIFF` or `LIST` size smaller than its 4-byte id, a list nested in `pdta` or `sdta`), whose checks it would otherwise
+also refuses a sample header whose range its sample data cannot serve (its loop points are not checked: real files carry junk
+ones, and TinySoundFont cuts the loop end), and a compressed (SF3) or ROM sample, which it reports as unsupported, not damaged;
+`fa_tsf_limit_regions` cuts the regions TinySoundFont builds to the data; it also refuses the RIFF shapes TinySoundFont reads
+differently from a SoundFont (a `LIST` + `sfbk` or bare `sfbk` head, a `RIFF` or `LIST` size smaller than its 4-byte id, a list
+nested in `pdta` or `sdta`), whose checks it would otherwise
 skip. What stays inside `external/` and is only fuzzed: the charstrings of a CFF font (stb_truetype's interpreter
 runs on the INDEX entries the check proved lie inside the table, with an operand stack of 48 and 10 nested subroutines,
 so it has no way out of them; a hint mask that runs past its charstring entry makes `stbtt__buf_skip` assert in a build
@@ -266,8 +284,8 @@ with assertions and is clamped to the entry without them, so it is memory-safe e
 RelWithDebInfo, which defines `NDEBUG`, so the fuzzer does not stop on it, and the Debug `linux-asan` job only replays
 the corpus and runs the unit tests, none of which has such a charstring; no charstring walker checks it), the Basis
 transcoder's own parsing after the header, level and Huffman table checks, dr_wav, dr_mp3, qoa, stb_vorbis beyond the
-comment header and the codebooks (floors, residues, mappings, modes), TinySoundFont once its tables check out (sample
-ranges are not checked) and the cgltf parser itself (`gltf_check` validates accessors, not the JSON parse). The sanitizer build silences UBSan (not ASan) inside
+comment header and the codebooks (floors, residues, mappings, modes), TinySoundFont once its tables and sample ranges check out
+and the cgltf parser itself (`gltf_check` validates accessors, not the JSON parse). The sanitizer build silences UBSan (not ASan) inside
 `external/` through `tools/fuzz/ubsan_ignorelist.txt`, which `cmake/FactoriaFuzz.cmake` gives the compiler
 (`-fsanitize-ignorelist`; a runtime `UBSAN_OPTIONS=suppressions` does not work with `-fno-sanitize-recover`), so a
 benign wrap-around or shift in their code does not stop a run; an out-of-bounds access there still does, and is then

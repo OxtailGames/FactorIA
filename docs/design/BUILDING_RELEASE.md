@@ -168,8 +168,10 @@ game as its own asset, plus one manifest. The pieces and where they live:
 
 ### Code signing
 
-Both are optional and each one is on only while its repository secrets exist (Settings > Secrets and variables >
-Actions): without them the signing step prints a notice (`::notice`) and the packages come out unsigned.
+Both are optional and each one is on only while its secrets exist (secrets of the environment `release`, Settings >
+Environments > release, which only a `v*` tag run of the `package` job reaches; repository secrets until the owner moves
+them, see "Account and repository settings" below): without them the signing step prints a notice (`::notice`) and the
+packages come out unsigned, as they do in every pull request and "Run workflow" run once the secrets are moved.
 `scripts/sign-windows.sh` and `scripts/sign-macos.sh` do the work and can be read for the exact commands.
 
 State on 2026-11-09 (`gh secret list`, and the logs of the v0.19.0 release run): the five Apple secrets below are set
@@ -227,9 +229,12 @@ the editor are not quarantined and never show the prompt.
   from `README.md` and `docs/GETTING_STARTED.md` (and the translation of the latter).
 - Games exported from the download copy the signed `factoria_player` (see [EXPORTING.md](../EXPORTING.md)).
 
-Pull requests from forks never receive the secrets. A pull request from a branch of this repository does, and the
-workflow runs on the ones that change `release.yml`: review those like any change that can read the secrets (a GitHub
-Environment with required reviewers is the stricter option).
+Pull requests from forks never receive the secrets. A pull request from a branch of this repository receives the
+repository's secrets, and the workflow runs on the ones that change `release.yml`; the secrets of the environment
+`release` reach only a job that names it, which `package` does only on a `v*` tag push and `publish` runs only then, so
+once the secrets live in the environment no pull request run sees them. Still review a pull request that changes
+`release.yml` like any change that can read the secrets: it could name the environment itself (the environment's `v*`
+deployment rule and its required reviewer stop that run).
 
 ### Signing the release checksums
 
@@ -261,14 +266,14 @@ never signed and the check skips them.
 
 | What | Where |
 |---|---|
-| `FA_RELEASE_SIGNING_KEY` | Repository secret: the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
+| `FA_RELEASE_SIGNING_KEY` | Secret of the environment `release` (a repository secret until the owner moves it): the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY --env release < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
 | Public keys | `tools/common/src/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Check your download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
 | The next key | `release-2`'s private key is not a GitHub secret: the maintainers keep it offline (a password manager or a hardware token, with a second copy). It has never signed anything. |
 
 **Rotating the key** (the current one leaked, was lost, or is retired): a build accepts only the keys it carries, and every
 build since this feature carries both `release-1` and `release-2`.
 
-1. Put the private key of `release-2` in the secret (`gh secret set FA_RELEASE_SIGNING_KEY < release-2.key` from the
+1. Put the private key of `release-2` in the secret (`gh secret set FA_RELEASE_SIGNING_KEY --env release < release-2.key` from the
    offline copy) and tag the next release: it is signed by `release-2`, and every build with this feature accepts it.
    `release.yml`'s verify step (`"publicKey":"..."`) must name the key that signs, so change it in the same pull request,
    together with the key text in `docs/GETTING_STARTED.md`; `ci_workflow_test.cpp` fails until they match
@@ -321,17 +326,31 @@ ticks them here. None of it is done by a script or an agent.
 | Require actions pinned to a full-length commit SHA | Settings > Actions > General > Policies > "Require actions to be pinned to a full-length commit SHA" | A workflow cannot run an action by a movable tag or branch. Switch it on only once every workflow pins its actions by SHA (this milestone does it); on before that, every run fails |
 | Private vulnerability reporting | Settings > Advanced Security > Private vulnerability reporting: Enable | It is the channel `SECURITY.md` names; without it the "Report a vulnerability" button does not exist |
 | Two-factor sign-in on the owner's account | Account Settings > Password and authentication (a passkey or security key preferred) | The account can push tags and holds the release secrets; a stolen password alone must not be enough |
-| A deployment environment with a required approval around the release secrets | Settings > Environments > New environment `release`: required reviewer the owner, deployment branches and tags limited to `v*`; move the secrets named below into the environment | Secrets of the repository reach any workflow run that names them; secrets of an environment reach only a job that names it, and only after the owner approves the run |
+| A deployment environment with a required approval around the release secrets | Settings > Environments > New environment `release`: required reviewer the owner, "Deployment branches and tags" set to selected ones with the tag rule `v*` (no branch); then move the secrets named below into the environment (steps below) | Secrets of the repository reach any workflow run that names them; secrets of an environment reach only a job that names it, and only after the owner approves the run |
 
-The jobs that read secrets in `.github/workflows/release.yml`: `publish` ("Publish GitHub Release", step "Sign the
-checksums of the release") reads `FA_RELEASE_SIGNING_KEY`, the Ed25519 key that signs `SHA256SUMS`; and the steps of
-`package` that sign the packages read `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD`, `APPLE_CERT_P12_BASE64`,
-`APPLE_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. For the approval to protect them the
-workflow needs `environment: release` on the job `publish` (and on `package`, which then asks for approval once per
-operating system leg; the signing step can also move into a job of its own that has the environment), and the secrets
-moved from the repository into that environment. Until then the environment does nothing, because a job without an
-`environment:` key never asks for it. A pull request that only changes the workflow runs `package` without the tag, so
-decide whether it should wait for the approval too.
+The jobs that read secrets in `.github/workflows/release.yml`, and both name the environment `release`:
+
+- `publish` ("Publish GitHub Release", step "Sign the checksums of the release") reads `FA_RELEASE_SIGNING_KEY`, the
+  Ed25519 key that signs `SHA256SUMS`. It runs only for a `v*` tag and has `environment: release`.
+- The steps of `package` that sign the packages read `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD` (the
+  executables and the installer), and `APPLE_CERT_P12_BASE64`, `APPLE_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and
+  `APPLE_APP_PASSWORD`. Its key is `environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}`: a
+  `v*` tag push names the environment and asks for the owner's approval once per operating system leg (three), while
+  a pull request or "Run workflow" on a branch names none (an empty name is no environment), so it runs at once, gets
+  none of the environment's secrets and builds unsigned packages, as before.
+
+A job that names an environment the repository does not have creates it with no rules, so create `release` with its
+rules before the first tag after this change. Then, once the change is on `main`:
+
+1. Re-enter each secret in the environment (Settings > Environments > release > Add environment secret, or
+   `gh secret set <NAME> --env release`): `FA_RELEASE_SIGNING_KEY` (from the offline key file, see "Signing the release
+   checksums"), the five `APPLE_*` secrets, and the two `WINDOWS_CERT_*` ones when the Windows certificate exists. A
+   secret's value cannot be read back from the repository: enter it from its source.
+2. Delete the repository copies (Settings > Secrets and variables > Actions, or `gh secret delete <NAME>`). An
+   environment secret wins over a repository secret of the same name, so until they are deleted the job still works,
+   but a pull request run still receives the repository copies.
+3. Check with the next tag: the run waits at `package` for the approval, the macOS (and Windows, with its certificate)
+   packages are signed, and `publish` asks again and signs `SHA256SUMS`.
 
 ## Player size budgets
 

@@ -192,3 +192,14 @@ TEST_CASE("assets.contact_sheet: a .glb is drawn as a thumbnail (needs a GPU)") 
         if (pic.rgba[i] < 250 && pic.rgba[i] > 20 && pic.rgba[i + 1] < 250) ++dark;
     CHECK(dark > 200);
 }
+
+TEST_CASE("assets.contact_sheet: a model over the project's importLimits is refused with the setting that raises it") {
+    AssetsProject p;
+    // the pyramid has 5 vertices; the file has its own name, because a model read under other limits stays cached by name
+    write_all(p.file("assets/limits_pyramid.glb"), pyramid_glb());
+    write_all(p.file("factoria.json"), R"({"name": "Limits", "importLimits": {"maxVertices": 4}})");
+    const CommandResult r = p.call("assets.contact_sheet", Json{{"paths", Json::array({"assets/limits_pyramid.glb"})}});
+    REQUIRE_FALSE(r.ok);
+    CHECK_MESSAGE(message(r).find("importLimits.maxVertices") != std::string::npos, message(r));
+    CHECK_MESSAGE(message(r).find("limits_pyramid.glb") != std::string::npos, message(r));
+}

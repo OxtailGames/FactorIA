@@ -63,7 +63,7 @@ std::vector<std::string> video_warnings(const VideoInfo& i, std::uintmax_t bytes
 }  // namespace
 
 Result<ImportOutput> import_video(const ImportRequest& request) {
-    const std::string file = request.source.filename().string();
+    const std::string file = fs::path_to_utf8(request.source.filename());
     const std::string ext = to_lower(request.source.extension().string());
     const bool alreadyMpeg = ext == ".mpg" || ext == ".mpeg";
 
@@ -118,7 +118,7 @@ Result<ImportOutput> import_video(const ImportRequest& request) {
                             "-loglevel",
                             "error",
                             "-i",
-                            request.source.string(),
+                            fs::path_to_utf8(request.source),
                             "-map",
                             "0:v:0",
                             "-map",
@@ -132,7 +132,7 @@ Result<ImportOutput> import_video(const ImportRequest& request) {
             if (forceRate) options.argv.insert(options.argv.end(), {"-r", "30"});
             options.argv.insert(options.argv.end(),
                                 {"-c:v", "mpeg1video", "-q:v", "4", "-g", "30", "-bf", "0", "-c:a", "mp2", "-b:a",
-                                 "128k", "-ar", "44100", "-ac", "2", "-f", "mpeg", out.string()});
+                                 "128k", "-ar", "44100", "-ac", "2", "-f", "mpeg", fs::path_to_utf8(out)});
             options.timeoutSeconds = 600;
             auto r = run_process(options);
             std::error_code ec;
@@ -162,7 +162,8 @@ Result<ImportOutput> import_video(const ImportRequest& request) {
     auto bytes = read_bytes(result);
     if (!bytes.ok()) return bytes.error();
     auto shared = std::make_shared<const std::vector<std::uint8_t>>(*bytes);
-    auto decoder = VideoDecoder::open(shared, file);
+    // The picture size the header claims is checked against the project's importLimits before the decoder allocates its buffer.
+    auto decoder = VideoDecoder::open(shared, file, request.limits);
     if (!decoder.ok()) return make_error(decoder.error().message, decoder.error().hint);
     const VideoInfo info = (*decoder)->info();
 

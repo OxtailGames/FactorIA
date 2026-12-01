@@ -12,6 +12,7 @@ namespace fa::editor {
 namespace {
 
 AppIconImage decode(std::string_view path, std::string_view data) {
+    // The default import limits: these are the editor's own embedded icons, not an asset of any project.
     auto image = decode_image(reinterpret_cast<const std::uint8_t*>(data.data()), data.size());
     if (!image) {
         FA_WARN("editor", "icon {}: {}", path, image.error().to_string());  // the platform's default icon instead

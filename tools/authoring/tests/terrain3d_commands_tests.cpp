@@ -649,3 +649,20 @@ TEST_CASE(
     p.ok("terrain.redo", R"({"entity":"g"})");
     CHECK(fields().second >= 1u);
 }
+
+TEST_CASE("terrain.create: a heightmap over the World's import limits is refused with the setting that raises it") {
+    Project p;
+    p.ok("terrain.create", R"({"name":"ground","size":[64,64],"resolution":65})");  // writes a 65 x 65 map
+    ImportLimits lowered = p.e.world().import_limits();
+    lowered.maxImagePixels = 1000;  // the map has 4225 samples
+    p.e.world().set_import_limits(lowered);
+    const std::string refused =
+        p.refused("terrain.create", R"({"name":"copy","heightmap":"assets/terrain/ground.height.png","size":[10,10]})");
+    CHECK_MESSAGE(contains(refused, "maxImagePixels = 1000"), refused);
+    CHECK(contains(refused, "importLimits.maxImagePixels"));
+    CHECK_FALSE(p.e.world().find("copy"));
+    lowered.maxImagePixels = 5000;
+    p.e.world().set_import_limits(lowered);
+    CHECK(p.ok("terrain.create",
+               R"({"name":"copy","heightmap":"assets/terrain/ground.height.png","size":[10,10]})")["imported"] == true);
+}

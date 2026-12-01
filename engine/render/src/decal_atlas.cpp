@@ -6,6 +6,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
 #include "fa/render/ktx2.h"
 
 namespace fa::render {
@@ -174,22 +175,23 @@ DecalAtlasLayout layout_decal_atlas(std::vector<DecalTexture> textures, int maxS
 
 namespace {
 
-Result<Image> load_one(const std::string& file) {
+Result<Image> load_one(const std::string& file, const ImportLimits& limits) {
     if (fs::extension(file) == kTextureTwinExtension) {
         auto bytes = fs::read_bytes(file);
         if (!bytes) return bytes.error();
-        return decode_ktx2(bytes->data(), bytes->size());
+        return decode_ktx2(bytes->data(), bytes->size(), limits, file);
     }
-    return load_image(file);
+    return load_image(file, limits);
 }
 
-Result<Image> load_project_image(const std::string& pathIn) {
+Result<Image> load_project_image(const std::string& pathIn, const ImportLimits& limits) {
     std::string path = fs::normalize(pathIn);
     if (path.empty()) path = pathIn;
     // The order of Assets::load_texture: the atlas an export packed it into, then the compressed twin, then the file.
     if (const assets::PackedTexture packed = assets::packed_texture(path); !packed.atlas.empty()) {
         auto atlas = load_one(fs::exists(packed.atlas + kTextureTwinExtension) ? packed.atlas + kTextureTwinExtension
-                                                                               : packed.atlas);
+                                                                               : packed.atlas,
+                              limits);
         if (!atlas) return atlas.error();
         if (packed.x < 0 || packed.y < 0 || packed.w < 1 || packed.h < 1 || packed.x + packed.w > atlas->width ||
             packed.y + packed.h > atlas->height)
@@ -207,19 +209,34 @@ Result<Image> load_project_image(const std::string& pathIn) {
         return out;
     }
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
-    if (fs::exists(twin)) return load_one(twin);
+    if (fs::exists(twin)) return load_one(twin, limits);
     if (!fs::exists(path)) return make_error("file not found: " + path);
-    return load_image(path);
+    return load_image(path, limits);
 }
 
 }  // namespace
 
-DecalSource project_decal_source() {
+DecalSource project_decal_source(const ImportLimits& limits) {
     DecalSource s;
     s.size = [](const std::string& path) { return texture_size(path); };
-    s.load = [](const std::string& path) { return load_project_image(path); };
+    s.load = [limits](const std::string& path) { return load_project_image(path, limits); };
     return s;
 }
+
+namespace {
+
+// Why a texture could not be read, as the warning says it. An import-limit error carries the setting that raises it in its hint,
+// and the warning's own hint ("check the path") would hide it: the two are joined.
+std::string failure_text(const Error& error) {
+    auto without_period = [](std::string text) {
+        while (!text.empty() && text.back() == '.') text.pop_back();
+        return text;
+    };
+    if (!is_import_limit_error(error)) return error.message;
+    return without_period(error.message) + ". " + without_period(error.hint);
+}
+
+}  // namespace
 
 DecalAtlasImage build_decal_atlas(const std::vector<std::string>& paths, const DecalSource& source, int maxSide) {
     DecalAtlasImage out;
@@ -253,7 +270,8 @@ DecalAtlasImage build_decal_atlas(const std::vector<std::string>& paths, const D
             tile =
                 (loaded->width == t.w && loaded->height == t.h) ? std::move(*loaded) : resize_image(*loaded, t.w, t.h);
         } else {
-            out.failed.push_back(t.path + ": " + (loaded ? std::string("the image is empty") : loaded.error().message));
+            out.failed.push_back(t.path + ": " +
+                                 (loaded ? std::string("the image is empty") : failure_text(loaded.error())));
         }
         if (tile.width != t.w || tile.height != t.h) {  // unreadable: transparent, with the flat normal
             tile.width = t.w;

@@ -117,7 +117,11 @@ class Mock {
 public:
     explicit Mock(const stdfs::path& file) {
 #if defined(_WIN32)
-        HMODULE h = LoadLibraryExW(file.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        // By absolute path with the flags the engine's loads use (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs backslashes).
+        stdfs::path full = stdfs::absolute(file);
+        full.make_preferred();
+        HMODULE h =
+            LoadLibraryExW(full.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         control_ =
             h ? reinterpret_cast<Control>(reinterpret_cast<void*>(GetProcAddress(h, "MockSteam_Control"))) : nullptr;
 #else

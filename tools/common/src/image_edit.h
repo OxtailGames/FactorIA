@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
+
 #include "assets_internal.h"
 #include "fa/core/image.h"
 #include "fa/core/json.h"
@@ -77,8 +79,10 @@ std::string index_path_string(const std::vector<int>& path);
 // A name for a new layer that no layer of the document uses: "pixels", then "pixels 2", ...
 std::string unique_layer_name(const Json& doc, const std::string& base);
 
-// A PNG of the project as a picture (nullopt when it is missing or does not decode), and a picture written as a PNG of the project.
-std::optional<Image> read_png_file(const std::string& projectDir, const std::string& rel);
+// A picture of the project (a PNG), read under `limits` (the project's importLimits: project_import_limits_or_default, read once by the
+// command and passed to every picture it reads). The error says why it cannot be read: a file that is missing, one that does not decode,
+// or one over a limit (is_import_limit_error: its hint names the setting that raises it). And a picture written as a PNG of the project.
+Result<Image> read_project_picture(const std::string& projectDir, const std::string& rel, const ImportLimits& limits);
 void write_png_file(const std::string& projectDir, const std::string& rel, const Image& img);
 
 // ---- results ------------------------------------------------------------------------------------------------------
@@ -218,6 +222,9 @@ struct PsdDocument {
 };
 // Reads the layer tree of a Photoshop file (8 or 16 bit, RGB or grayscale; raw, RLE and zip channel data). An error says why
 // the layers cannot be read (the importer then falls back to the merged image); a file with no layers gives layerCount 0.
-Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file);
+// A size over `limits` (canvas, a layer, the layer count, a channel's inflated size) is returned as a check_import_limit error,
+// not as a fallback: the importer shows it.
+Result<PsdDocument> read_psd_layers(const std::vector<std::uint8_t>& bytes, const std::string& file,
+                                    const ImportLimits& limits = {});
 
 }  // namespace fa::imgedit

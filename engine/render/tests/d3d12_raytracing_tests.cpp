@@ -289,7 +289,14 @@ WarpLoad load_nuget_warp() {
         out.defeated = !same;
         return out;
     }
-    if (!LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
+    // By full path with backslashes (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR refuses anything else, error 87); a folder from a
+    // bash `export` may have slashes or be relative.
+    std::error_code absoluteEc;
+    std::filesystem::path loadPath = std::filesystem::absolute(dll, absoluteEc);
+    if (absoluteEc) loadPath = dll;
+    loadPath.make_preferred();
+    if (!LoadLibraryExW(loadPath.c_str(), nullptr,
+                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) {
         out.what = "FA_WARP_DIR has no loadable d3d10warp.dll (error " + std::to_string(GetLastError()) +
                    "): the system's WARP";
         return out;

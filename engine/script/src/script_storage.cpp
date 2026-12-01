@@ -5,6 +5,7 @@
 
 #include "fa/core/compress.h"
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 
 namespace fa::storage_files {
@@ -88,8 +89,40 @@ Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& k
     return k;
 }
 
+std::string too_deep_problem(const std::string& key, const std::string& valueText) {
+    if (json_nesting_overflow(valueText, kMaxJsonDepth - 1) < 0) return {};
+    int depth = 0, deepest = 0;
+    bool inString = false;
+    for (std::size_t i = 0; i < valueText.size(); ++i) {
+        const char c = valueText[i];
+        if (inString) {
+            if (c == '\\')
+                ++i;
+            else if (c == '"')
+                inString = false;
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '[' || c == '{') {
+            deepest = std::max(deepest, ++depth);
+        } else if (c == ']' || c == '}') {
+            --depth;
+        }
+    }
+    return too_deep_message(key, std::to_string(deepest));
+}
+
+std::string too_deep_message(const std::string& key, const std::string& howDeep) {
+    return "the value of '" + key + "' is nested " + howDeep + " levels deep, and a save may hold at most " +
+           std::to_string(kMaxJsonDepth - 1) + " (the file wraps it in one more object, and a file deeper than " +
+           std::to_string(kMaxJsonDepth) +
+           " levels cannot be read back). Flatten the value: use ids or indexes to refer to other entries instead of "
+           "nesting them.";
+}
+
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
                            const crypto::Key* sealKey) {
+    if (const std::string deep = too_deep_problem(key, valueText); !deep.empty())
+        return make_error("cannot save: " + deep, "Flatten the value.");
     const std::string keyText = Json(key).dump(-1, ' ', false, Json::error_handler_t::replace);
     if (!sealKey) {
         if (!compress) return "{\"key\": " + keyText + ", \"value\": " + valueText + "}\n";
@@ -173,9 +206,27 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
         // make a big allocation, so a sealed value lets the decoder grow its buffer from the (authenticated) body.
         const std::size_t n =
             !encrypted && j.contains("n") && j["n"].is_number_unsigned() ? j["n"].get<std::size_t>() : 0;
-        auto z = zlib_decompress(body, n);
+        // A save is not a project import: its size bound is a FIXED one (the default maxDecompressedBytes, 1 GiB; a save is
+        // JSON text of a game's state, never near it), not the project's importLimits. A project that lowers importLimits
+        // for its art must not stop reading its players' saves, and a message that said "raise importLimits in
+        // factoria.json" would send a player's problem to the developer's settings. So the error names the save key.
+        static const ImportLimits kSaveLimits;
+        const auto tooBig = [&](const std::string& what) {
+            return "the compressed value of '" + out.key + "' " + what +
+                   ", which no valid save is (a save holds at most " +
+                   std::to_string(kSaveLimits.maxDecompressedBytes) +
+                   " bytes, and compressed data cannot expand more than 1032 times): the file is damaged or was edited "
+                   "by hand. Remove this key (storage.remove) or restore a backup of the file";
+        };
+        if (n > 0 && !check_inflate_size(kSaveLimits, n, body.size(), out.key).ok()) {
+            problem = tooBig("claims to expand to " + std::to_string(n) + " bytes");
+            return false;
+        }
+        auto z = zlib_decompress(body, n, kSaveLimits, out.key);
         if (!z) {
-            problem = z.error().message;
+            problem = is_import_limit_error(z.error())
+                          ? tooBig("expands to more than that")
+                          : "the compressed value of '" + out.key + "' is damaged or cut short";
             return false;
         }
         plain = std::move(z.value());

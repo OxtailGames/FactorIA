@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "vector.h"
 
 namespace fa::vec {
@@ -44,7 +45,8 @@ struct XNode {
 class SvgDoc {
 public:
     // Reads the text. Throws CommandError ("invalid_svg", line and column, how to fix) when it is not well-formed XML with an <svg> root.
-    static SvgDoc parse(const std::string& text, const std::string& what);
+    // More elements than `limits.maxNodes` (the project's importLimits) is a "too_large" error, before the rest is read.
+    static SvgDoc parse(const std::string& text, const std::string& what, const ImportLimits& limits = {});
     std::string write() const;
 
     XNode* root() const { return root_.get(); }

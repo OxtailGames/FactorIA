@@ -144,7 +144,7 @@ const ReviewTextureSlot& Editor::review_texture(const std::string& key, const st
     auto [it, added] = review_.textures.try_emplace(key);
     ReviewTextureSlot& slot = it->second;
     slot.usedFrame = uiFrame_;
-    if (added) reviewLoader_.request_picture(key, file, maxSide, projectFile, review_.sheetGen);
+    if (added) reviewLoader_.request_picture(projectDir_, key, file, maxSide, projectFile, review_.sheetGen);
     return slot;
 }
 

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "quickjs.h"
+#include "script_stack.h"
 
 namespace fa {
 namespace {
@@ -49,8 +50,7 @@ Result<std::vector<std::uint8_t>> compile_script_bytecode(std::string_view sourc
     JSRuntime* rt = JS_NewRuntime();
     if (!rt)
         return make_error("Cannot compile '" + std::string(moduleName) + "': the JavaScript runtime did not start");
-    JS_SetMaxStackSize(rt, size_t(2) * 1024 *
-                               1024);  // the game's runtime has the same, so nothing compiles here that cannot there
+    JS_SetMaxStackSize(rt, script_stack_budget());  // the game's runtime has the same limit
     JS_SetModuleLoaderFunc(rt, nullptr, stub_module_loader, nullptr);
     JSContext* ctx = JS_NewContext(rt);
     auto done = [&](Result<std::vector<std::uint8_t>> r) {

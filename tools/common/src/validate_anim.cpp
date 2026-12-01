@@ -196,14 +196,14 @@ std::string animator_model(const World& world, Entity e, const Animator& an) {
 // name bones the model has.
 void check_bone_clips(const std::string& file, const World& world, Entity e, const Animator& an,
                       const std::string& model, const Json&, const std::map<std::string, std::string>& pointers,
-                      std::set<std::string>& named, const std::vector<std::string>& existing,
-                      ValidationReport& report) {
+                      std::set<std::string>& named, const std::vector<std::string>& existing, ValidationReport& report,
+                      const ImportLimits& limits) {
     auto at = pointers.find(world.id_of(e));
     const std::string entityPointer = at == pointers.end() ? std::string() : at->second;
     const std::string who = "'" + world.id_of(e) + "'";
     std::shared_ptr<const SkeletonAsset> skeleton;
     if (fs::exists(model)) {
-        auto sk = load_skeleton(model);
+        auto sk = load_skeleton(model, limits);
         if (sk.ok()) skeleton = *sk;
     }
     for (auto it = an.clips.begin(); it != an.clips.end(); ++it) {
@@ -244,7 +244,7 @@ void check_bone_clips(const std::string& file, const World& world, Entity e, con
 }  // namespace
 
 void check_animator_clips(const std::string& file, const World& world, const Json& source, std::set<std::string>& named,
-                          ValidationReport& report) {
+                          ValidationReport& report, const ImportLimits& limits) {
     std::map<std::string, std::string> pointers;
     if (source.is_object()) {
         if (source.contains("entities") && source["entities"].is_array()) {
@@ -260,7 +260,7 @@ void check_animator_clips(const std::string& file, const World& world, const Jso
         const Animator* an = world.get<Animator>(e);
         if (!an || !an->clips.is_object() || an->clips.empty()) continue;
         if (const std::string model = animator_model(world, e, *an); !model.empty()) {
-            check_bone_clips(file, world, e, *an, model, source, pointers, named, existing, report);
+            check_bone_clips(file, world, e, *an, model, source, pointers, named, existing, report, limits);
             continue;
         }
         if (const MeshRenderer* mr = world.get<MeshRenderer>(e); mr && !mr->mesh.empty())
@@ -309,7 +309,8 @@ void check_animator_clips(const std::string& file, const World& world, const Jso
     }
 }
 
-void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report) {
+void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                const ImportLimits& limits) {
     std::map<std::string, std::string> pointers;
     if (source.is_object()) {
         if (source.contains("entities") && source["entities"].is_array()) {
@@ -335,7 +336,7 @@ void check_ik3d(const std::string& file, const World& world, const Json& source,
         }
         std::shared_ptr<const SkeletonAsset> skeleton;
         if (fs::exists(model)) {
-            auto sk = load_skeleton(model);
+            auto sk = load_skeleton(model, limits);
             if (sk.ok()) skeleton = *sk;
         }
         const Rig3D rig = skeleton ? make_rig3d(*skeleton, 0) : Rig3D{};

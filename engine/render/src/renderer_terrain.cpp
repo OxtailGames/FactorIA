@@ -970,18 +970,18 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
         job.stale = false;
         ++layerLoads_;
         const bool srgbMips = albedo && fmt != gpu::PixelFormat::Rgba8;
-        job.handle = jobs::submit("render.terrain_layers",
-                                  [build, copy = std::move(copy), kindName = std::string(name), srgbMips] {
-                                      auto imgs = load_terrain_layer_images(copy, kindName);
-                                      if (!imgs) {
-                                          build->error = imgs.error().message;
-                                          build->hint = imgs.error().hint;
-                                      } else {
-                                          build->problems = imgs->problems;
-                                          pack_picture_levels(*imgs, srgbMips, *build);
-                                      }
-                                      build->ran = true;
-                                  });
+        job.handle = jobs::submit("render.terrain_layers", [build, copy = std::move(copy), kindName = std::string(name),
+                                                            srgbMips, limits = v.world->import_limits()] {
+            auto imgs = load_terrain_layer_images(copy, kindName, limits);
+            if (!imgs) {
+                build->error = imgs.error().message;
+                build->hint = imgs.error().hint;
+            } else {
+                build->problems = imgs->problems;
+                pack_picture_levels(*imgs, srgbMips, *build);
+            }
+            build->ran = true;
+        });
         if (job.handle.done()) adopt();  // no workers: it ran inside submit()
     }
 }

@@ -291,7 +291,7 @@ std::vector<std::uint16_t> assemble_light_atlas(const LightAtlasLayout& layout,
     return atlas;
 }
 
-LightAtlasSource load_light_atlas_source(const LightAtlasKey& key) {
+LightAtlasSource load_light_atlas_source(const LightAtlasKey& key, const ImportLimits& limits) {
     LightAtlasSource s;
     const bool isCookie = key.kind != LightAtlasKind::Ies;
     const char* what = isCookie ? "light cookie" : "IES profile";
@@ -346,7 +346,7 @@ LightAtlasSource load_light_atlas_source(const LightAtlasKey& key) {
             "A cookie is drawn into a 254 x 254 tile of the light atlas: resize the texture to 512 or 1024 pixels.";
         return s;
     }
-    auto img = decode_image(bytes->data(), bytes->size());
+    auto img = decode_image(bytes->data(), bytes->size(), limits, key.path);
     if (!img) {
         s.error = std::format("light cookie '{}' could not be decoded: {}", key.path, img.error().message);
         s.hint = img.error().hint;

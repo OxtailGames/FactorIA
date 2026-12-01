@@ -903,7 +903,8 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
         if (!bytes)
             arg_error(cmd, "/png", "cannot read '" + a["png"].get<std::string>() + "'.",
                       "Give the project-relative path of an existing PNG (or JPG/BMP/TGA).");
-        auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+        auto img = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(),
+                                assets_detail::project_import_limits(projectDir), a["png"].get<std::string>());
         if (!img.ok())
             arg_error(cmd, "/png",
                       "'" + a["png"].get<std::string>() + "' is not a readable picture: " + img.error().message,

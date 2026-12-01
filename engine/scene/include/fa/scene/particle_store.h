@@ -33,6 +33,8 @@ struct ParticleEmitterState {
     std::shared_ptr<const MeshSurface> mesh;
     std::string meshName;
     bool meshWarned = false;
+    std::uint64_t meshLimitsGen =
+        0;  // World::import_limits_generation() `mesh` was read under: read again when it differs
     // Pixel mode: the palette of each group (ParticleEmitter.palette of the emitter, or of its sub-emitter), parsed from `src`.
     // Only the renderer reads it (own_palette); it lives here because the state is per emitter.
     struct GroupPalette {

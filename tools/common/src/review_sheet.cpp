@@ -561,15 +561,17 @@ struct Rendered {
     Image picture;  // straight-alpha RGBA of any size; fitted into the thumbnail area later
     bool ok = true;
     std::string error;              // why the thumbnail failed (ok == false)
+    std::string hint;               // how to fix it, kept for an import-limit error (the setting that raises the limit)
     std::string info;               // the line under the thumbnail: facts separated by ", "
     Json numbers = Json::object();  // the same facts for a program
     std::vector<std::string> warnings;
 };
 
-Rendered failed_tile(std::string why) {
+Rendered failed_tile(std::string why, std::string hint = {}) {
     Rendered r;
     r.ok = false;
     r.error = std::move(why);
+    r.hint = std::move(hint);
     r.info = "failed";
     return r;
 }
@@ -708,7 +710,7 @@ bool declared_size(const std::vector<std::uint8_t>& d, bool tgaExtension, std::u
     return false;
 }
 
-Rendered render_image(const stdfs::path& file) {
+Rendered render_image(const stdfs::path& file, const ImportLimits& limits) {
     std::error_code ec;
     const std::uintmax_t bytes = stdfs::file_size(fs::os_path(file), ec);
     if (!ec && bytes > kMaxImageBytes)
@@ -726,9 +728,10 @@ Rendered render_image(const stdfs::path& file) {
         if (w * h > kMaxImagePixels)  // 64-bit: both are at most 2^32
             return failed_tile(std::format("the picture is {}x{}; the most a review reads is {} million pixels", w, h,
                                            kMaxImagePixels / 1'000'000));
-        loaded = decode_image(data->data(), data->size());
+        loaded = decode_image(data->data(), data->size(), limits, file.filename().string());
     }  // the file's bytes are freed before the pixels are counted
-    if (!loaded.ok()) return failed_tile(loaded.error().message);
+    if (!loaded.ok())
+        return failed_tile(loaded.error().message, is_import_limit_error(loaded.error()) ? loaded.error().hint : "");
     Rendered r;
     const Image& img = *loaded;
     std::unordered_set<std::uint32_t> colors;
@@ -757,7 +760,7 @@ Rendered render_image(const stdfs::path& file) {
     return r;
 }
 
-Rendered render_vector(const stdfs::path& file, int area) {
+Rendered render_vector(const stdfs::path& file, int area, const ImportLimits& limits) {
     std::error_code ec;
     const std::uintmax_t bytes = stdfs::file_size(fs::os_path(file), ec);
     if (!ec && bytes > kMaxSvgBytes)
@@ -769,7 +772,7 @@ Rendered render_vector(const stdfs::path& file, int area) {
     Rendered r;
     try {
         std::vector<std::string> warnings;
-        SvgRaster raster = rasterize_svg_text(text, area, area, "none", 0.0, 0, warnings);
+        SvgRaster raster = rasterize_svg_text(text, area, area, "none", 0.0, 0, warnings, limits);
         r.picture = std::move(raster.image);
         r.warnings = std::move(warnings);
         // The shapes and colors are counted from the text of the file: a quick measure, not a parse.
@@ -1051,7 +1054,7 @@ Rendered render_prefab(GpuSession& session, const Item& item) {
         Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
         const std::string ext = to_lower(fs::extension(mesh->mesh));
         if (ext == ".glb" || ext == ".gltf") {
-            auto geometry = load_mesh_geometry(mesh->mesh);
+            auto geometry = load_mesh_geometry(mesh->mesh, world.import_limits());
             if (!geometry.ok()) continue;
             lo = (*geometry)->bmin;
             hi = (*geometry)->bmax;
@@ -1129,8 +1132,10 @@ Rendered render_vfx(GpuSession& session, const std::string& projectDir, const st
                          "Leave the scene, prefab and vfx items out.");
         return failed_tile(film.error.value("message", std::string("vfx.filmstrip failed")));
     }
-    auto loaded = load_image(fs::os_path(strip.file));
-    if (!loaded.ok()) return failed_tile("the film strip could not be read: " + loaded.error().message);
+    auto loaded = load_image(fs::os_path(strip.file), project_import_limits_or_default(projectDir));
+    if (!loaded.ok())
+        return failed_tile("the film strip could not be read: " + loaded.error().message,
+                           is_import_limit_error(loaded.error()) ? loaded.error().hint : "");
     const Json& fr = film.result;
     const int columns = fr.value("columns", 3), tw = fr.value("tileWidth", 0), th = fr.value("tileHeight", 0);
     const SheetLayout layout = sheet_layout(3, columns, tw, th);
@@ -1243,6 +1248,7 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
     Reserved guard{projectDir, reserved.value.value("id", std::string())};
     const std::string id = guard.id;
 
+    const ImportLimits importLimits = project_import_limits(projectDir);
     std::vector<Rendered> rendered(req.items.size());
     std::vector<std::string> warnings;
     // Each picture is fitted into its thumbnail right after it is drawn and the original dropped: a sheet of 48 big pictures must not hold
@@ -1257,9 +1263,9 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
     for (std::size_t i = 0; i < req.items.size(); ++i) {
         const Item& item = req.items[i];
         if (item.type == "image")
-            rendered[i] = render_image(project_file(projectDir, item.source));
+            rendered[i] = render_image(project_file(projectDir, item.source), importLimits);
         else if (item.type == "vector")
-            rendered[i] = render_vector(project_file(projectDir, item.source), layout.thumb);
+            rendered[i] = render_vector(project_file(projectDir, item.source), layout.thumb, importLimits);
         else
             continue;
         shrink(rendered[i]);
@@ -1328,14 +1334,16 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
     for (std::size_t i = 0; i < rendered.size(); ++i) {
         for (const std::string& w : rendered[i].warnings) warnings.push_back(w);
         if (!rendered[i].ok)
-            warnings.push_back(std::format("Item {} ('{}') could not be drawn and cannot be picked: {}", req.items[i].n,
-                                           req.items[i].label, rendered[i].error));
+            warnings.push_back(std::format("Item {} ('{}') could not be drawn and cannot be picked: {}{}",
+                                           req.items[i].n, req.items[i].label, rendered[i].error,
+                                           rendered[i].hint.empty() ? "" : " " + rendered[i].hint));
     }
     if (std::none_of(rendered.begin(), rendered.end(), [](const Rendered& r) { return r.ok; }))
-        fail(
-            "failed",
-            "None of the " + std::to_string(rendered.size()) + " items could be drawn: " + rendered.front().error,
-            "Nothing was written. Fix the first problem (the others are likely the same) and call review.sheet again.");
+        fail("failed",
+             "None of the " + std::to_string(rendered.size()) + " items could be drawn: " + rendered.front().error,
+             (rendered.front().hint.empty() ? std::string() : rendered.front().hint + " ") +
+                 "Nothing was written. Fix the first problem (the others are likely the same) and call review.sheet "
+                 "again.");
 
     const std::string title = req.label.empty() ? "Pick one: say its number" : req.label;
     Composed composed = compose(layout, req.items, rendered, title, id);
@@ -1351,7 +1359,10 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
                                {"source", item.source},
                                {"candidate", item.candidate},
                                {"ok", r.ok}});
-        if (!r.ok) j["error"] = r.error;
+        if (!r.ok) {
+            j["error"] = r.error;
+            if (!r.hint.empty()) j["hint"] = r.hint;
+        }
         j["info"] = r.info;
         j["numbers"] = r.numbers;
         j["thumb"] = std::format("thumbs/{:02d}.png", item.n);

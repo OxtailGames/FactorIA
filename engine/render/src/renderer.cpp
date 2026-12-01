@@ -1739,6 +1739,10 @@ void Renderer::update(World& world) {
     im.updated = true;
 }
 
+void Renderer::set_import_limits(const ImportLimits& limits) {
+    if (impl_ && impl_->assets) impl_->assets->set_import_limits(limits);
+}
+
 void Renderer::set_scale_mode(ScaleMode mode) {
     if (impl_) impl_->scaleMode = mode;
 }
@@ -2427,10 +2431,11 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
                 return background_read(fs::exists(twin) ? twin : key);
             };
-            w.decode = [path, format, srgbMips](IoFile& f) {
+            w.decode = [path, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);
                 const std::string key = packed.atlas.empty() ? path : packed.atlas;
-                auto p = render::decode_texture_file(key, f.path, f.view.data(), f.view.size(), format, srgbMips);
+                auto p =
+                    render::decode_texture_file(key, f.path, f.view.data(), f.view.size(), format, srgbMips, limits);
                 if (!p) return background_failure(p.error().message, p.error().hint);
                 IoResult r;
                 r.ok = true;
@@ -2441,13 +2446,13 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
         }
         case BackgroundKind::Model:
             w.read = [path] { return background_read(path); };
-            w.decode = [path](IoFile& f) {
+            w.decode = [path, limits = impl_->assets->import_limits()](IoFile& f) {
                 AssetLoadScope trace("mesh",
                                      path);  // the decode time (the read was the IO thread's); free without a trace
                 trace.set_bytes(f.view.size());
                 auto p = std::make_shared<PreparedMesh>();
                 std::string error;
-                if (!render::decode_gltf(path, f.view.data(), f.view.size(), *p, error))
+                if (!render::decode_gltf(path, f.view.data(), f.view.size(), *p, error, limits))
                     return background_failure("mesh " + error);
                 IoResult r;
                 r.ok = true;

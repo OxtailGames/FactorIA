@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
+#include "fa/tooling/asset_import.h"
 
 namespace fa::editor {
 
@@ -502,11 +503,11 @@ Image shrink_image(const Image& src, int maxSide) {
 constexpr int kMaxImageSide = 1568;
 constexpr std::size_t kMaxSentImageBytes = 3500u << 10;
 
-Result<std::string> fit_for_ai(const stdfs::path& dir, const std::string& name) {
+Result<std::string> fit_for_ai(const stdfs::path& dir, const std::string& name, const ImportLimits& limits) {
     fa::fs::ReadStream in(dir / utf8_path(name), std::ios::binary);
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    auto img = decode_image(bytes.data(), bytes.size());
+    auto img = decode_image(bytes.data(), bytes.size(), limits, name);
     if (!img || (std::max(img->width, img->height) <= kMaxImageSide && bytes.size() <= kMaxSentImageBytes)) return name;
     Image small = shrink_image(*img, kMaxImageSide);
     std::vector<std::uint8_t> png = encode_png(small);
@@ -537,7 +538,7 @@ Result<ChatAttachment> attach_file(const std::string& projectDir, const std::str
         return make_error("Cannot copy '" + source + "' into the project: " + ec.message(),
                           "Is the project folder writable? The copy goes to " + std::string(kAttachmentsRel) + "/.");
     }
-    auto fitted = fit_for_ai(dir, name);
+    auto fitted = fit_for_ai(dir, name, import_limits_of_project(utf8_path(projectDir)));
     if (!fitted) return fitted.error();
     return ChatAttachment{std::string(kAttachmentsRel) + "/" + *fitted, *fitted};
 }
@@ -556,7 +557,7 @@ Result<ChatAttachment> attach_bytes(const std::string& projectDir, const std::st
                           "Is the project folder writable?");
     }
     out.close();
-    auto fitted = fit_for_ai(dir, name);
+    auto fitted = fit_for_ai(dir, name, import_limits_of_project(utf8_path(projectDir)));
     if (!fitted) return fitted.error();
     return ChatAttachment{std::string(kAttachmentsRel) + "/" + *fitted, *fitted};
 }
@@ -663,7 +664,9 @@ Image image_from_dib(const std::uint8_t* d, std::size_t size) {
         bmp[10 + i] = std::uint8_t((14 + pixels) >> (8 * i));
     }
     std::copy(d, d + size, bmp.begin() + 14);
-    auto img = decode_image(bmp.data(), bmp.size());  // 32-bit bitmaps whose alpha bytes are all 0 come out opaque
+    // The default import limits: this is a picture on the system clipboard, not a file of a project, and the size was bounded above
+    // (16384 a side, the bytes the clipboard really holds). 32-bit bitmaps whose alpha bytes are all 0 come out opaque.
+    auto img = decode_image(bmp.data(), bmp.size());
     return img ? std::move(*img) : Image{};
 }
 

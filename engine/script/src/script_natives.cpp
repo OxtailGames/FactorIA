@@ -1769,7 +1769,10 @@ NATIVE(renderCapture) {  // (width, height, stretch) -> [id, width, height, plac
     if (Renderer* r = I->host->renderer(); r && r->initialized()) {
         std::string err;
         Image full;
-        if (!I->host->capture_frame(full, &err)) return throw_err(ctx, "render.captureTexture: " + err);
+        const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
+        const bool captured = I->host->capture_frame(full, &err);
+        I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+        if (!captured) return throw_err(ctx, "render.captureTexture: " + err);
         img = arg_bool(ctx, argc, argv, 2) ? resize_image(full, w, h) : cover_image(full, w, h);
     } else {  // no graphics (headless run, test without a GPU): a flat picture of the size asked, so the game's code runs on
         placeholder = true;
@@ -1897,7 +1900,7 @@ NATIVE(renderFromPng) {  // (base64 text) -> [id, width, height, false]; render.
             ctx,
             "render.textureFromPNG(png): the text is not Base64 (or is empty). Pass what texture.toPNG() returned, "
             "for example render.textureFromPNG(storage.get(\"slot1.png\"))");
-    auto img = decode_image(bytes.data(), bytes.size());
+    auto img = decode_image(bytes.data(), bytes.size(), W.import_limits());  // the project's importLimits
     if (!img.ok())
         return throw_err(ctx, "render.textureFromPNG(png): the bytes are not an image: " + img.error().message +
                                   (img.error().hint.empty() ? "" : " " + img.error().hint));
@@ -4586,7 +4589,12 @@ NATIVE(storageSet) {  // (key, value, compress?, encrypt?)
         crypto::secure_zero(k.value());
     }
     I->storage_drain();  // an earlier setAsync of this key must not land after this write
-    I->storage[key] = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    if (const std::string deep =
+            storage_files::too_deep_problem(key, value.dump(-1, ' ', false, Json::error_handler_t::replace));
+        !deep.empty())
+        return throw_err(ctx, "storage.set(key, value): " + deep + " Nothing was changed.");
+    I->storage[key] = std::move(value);
     I->storageMeta[key] = {compress, -1, encrypt};
     if (I->storageMode == StorageMode::Persistent) {
         std::string encodeError;
@@ -4614,7 +4622,12 @@ NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the a
         job.sealKey = storage_files::KeyBox(new crypto::Key(k.value()));
         crypto::secure_zero(k.value());
     }
-    I->storage[key] = I->to_json(argc > 1 ? argv[1] : JS_NULL);  // reads see it at once; the file follows
+    Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
+    if (const std::string deep =
+            storage_files::too_deep_problem(key, value.dump(-1, ' ', false, Json::error_handler_t::replace));
+        !deep.empty())
+        return throw_err(ctx, "storage.setAsync(key, value): " + deep + " Nothing was changed.");
+    I->storage[key] = std::move(value);  // reads see it at once; the file follows
     I->storageMeta[key] = {compress, -1, encrypt};
     job.id = I->nextStorageJob++;
     job.key = key;
@@ -4627,6 +4640,12 @@ NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the a
     I->storageWriter.submit(std::move(job), I->storageMode == StorageMode::Persistent);
     return JS_NewInt32(ctx, id);
 }
+NATIVE(storageTooDeep) {  // (key) -> why a value nested past the save limit is refused (storage.set's script side)
+    std::string key = arg_str(ctx, argc, argv, 0);
+    return JS_NewString(ctx,
+                        storage_files::too_deep_message(key, "more than " + std::to_string(kMaxJsonDepth - 1)).c_str());
+}
+
 NATIVE(storageSize) {  // (key) -> bytes of the key's file, 0 when the key is not stored
     SETUP;
     I->load_storage();
@@ -5442,8 +5461,11 @@ NATIVE(testScreenshot) {
         }
         if (!ok) return JS_NewString(ctx, (refused->first + " " + why + " " + refused->second).c_str());
     }
-    if (!I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err))
-        return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
+    const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
+    const bool shot =
+        I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err);
+    I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+    if (!shot) return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
     return JS_NewString(ctx, "");
 }
 
@@ -5776,6 +5798,7 @@ const Reg kRegs[] = {
     R(storageIsEncrypted, 1),
     R(storageSet, 4),
     R(storageSetAsync, 4),
+    R(storageTooDeep, 1),
     R(storageSize, 1),
     R(storageRemove, 1),
     R(storageKeys, 0),

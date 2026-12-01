@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -48,7 +49,11 @@ struct Vec {
 };
 
 struct Parser {
-    std::string file;  // for messages
+    std::string file;            // for messages
+    ImportLimits limits;         // the project's (fa/core/import_limits.h)
+    std::uint64_t vertices = 0;  // glTF vertices made so far (a corner with its own normal is its own vertex)
+    std::uint64_t corners =
+        0;  // face corners (triangle indices) made so far: a corner that repeats a vertex adds no vertex
     std::vector<Vec> positions, normals, uvs;
     std::vector<Material> materials;
     std::vector<Object> objects;
@@ -145,6 +150,7 @@ std::uint32_t add_vertex(Parser& p, Primitive& prim, const std::array<int, 3>& i
         prim.uv.insert(prim.uv.end(), {0.0f, 0.0f});
     }
     const auto index = std::uint32_t(prim.position.size() / 3 - 1);
+    ++p.vertices;
     prim.lookup.emplace(key, index);
     return index;
 }
@@ -174,6 +180,17 @@ Result<void> add_face(Parser& p, const std::vector<std::string_view>& w, int lin
                  : Vec{};
         if (flat) ++p.unique;
         for (const auto* corner : tri) prim.index.push_back(add_vertex(p, prim, *corner, normal, flat));
+        p.corners += 3;
+        // The indices are counted too: a file of one vertex and millions of faces that repeat it makes no new vertex but
+        // still fills a triangle list. They share the limit maxVertices (each of v, vn, vt and the corners is counted on its own).
+        if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, p.corners, p.file,
+                                          std::format("line {}: {} face corners", line, p.corners));
+            !fit.ok())
+            return fit.error();
+        if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, p.vertices, p.file,
+                                          std::format("line {}: {} vertices", line, p.vertices));
+            !fit.ok())
+            return fit.error();
     }
     return {};
 }
@@ -193,11 +210,10 @@ std::string texture_name(std::string_view line) {
     return i < w.size() ? std::string(trim(line.substr(std::size_t(w[i].data() - line.data())))) : std::string();
 }
 
-void read_mtl(Parser& p, const stdfs::path& mtlFile) {
-    const auto text = tooling_detail::read_file(mtlFile);
-    if (!text) return;
+// `mtlFile` is where the text came from (its folder and the one above hold the textures); empty = look for no texture.
+void parse_mtl(Parser& p, const std::string& text, const stdfs::path& mtlFile) {
     Material* mat = nullptr;
-    for (const std::string& raw : split(*text, '\n', false)) {
+    for (const std::string& raw : split(text, '\n', false)) {
         const std::string_view line = trim(raw);
         const auto w = words(line);
         if (w.empty() || w[0][0] == '#') continue;
@@ -213,6 +229,7 @@ void read_mtl(Parser& p, const stdfs::path& mtlFile) {
             if (number(w[1], v)) mat->color[3] = w[0] == "d" ? v : 1 - v;
         } else if (w[0] == "map_Kd") {
             mat->texture = texture_name(line);
+            if (mtlFile.empty()) continue;
             for (const stdfs::path& dir : {mtlFile.parent_path(), mtlFile.parent_path().parent_path()}) {
                 std::error_code ec;
                 const stdfs::path candidate = dir / stdfs::path(replace_all(mat->texture, "\\", "/"));
@@ -235,10 +252,17 @@ double r6(float v) { return std::round(double(v) * 1e6) / 1e6; }  // JSON number
 
 Result<ImportOutput> import_obj(const ImportRequest& request) {
     const auto text = tooling_detail::read_file(request.source);
-    if (!text) return make_error("cannot read '" + request.source.string() + "'");
+    if (!text) return make_error("cannot read '" + fs::path_to_utf8(request.source) + "'");
+    return import_obj_text(*text, request, nullptr);
+}
+
+Result<ImportOutput> import_obj_text(const std::string& objText, const ImportRequest& request,
+                                     const std::string* mtlText) {
+    const std::string* const text = &objText;
     Parser p;
-    p.file = request.source.filename().string();
-    p.defaultObject = request.source.stem().string();
+    p.file = fs::path_to_utf8(request.source.filename());
+    p.limits = request.limits;
+    p.defaultObject = fs::path_to_utf8(request.source.stem());
     ImportOutput out;
 
     // ---- OBJ ----
@@ -258,13 +282,26 @@ Result<ImportOutput> import_obj(const ImportRequest& request) {
             for (std::size_t k = 0; k < std::min<std::size_t>(3, w.size() - 1); ++k)
                 if (!number(w[k + 1], *parts[k]))
                     return line_error(p, lineNo, "'" + std::string(w[k + 1]) + "' is not a number.");
-            (key == "v" ? p.positions : key == "vn" ? p.normals : p.uvs).push_back(value);
+            auto& list = key == "v" ? p.positions : key == "vn" ? p.normals : p.uvs;
+            if (auto fit = check_import_limit(p.limits, ImportLimit::Vertices, list.size() + 1, p.file,
+                                              std::format("line {}: {} '{}' lines", lineNo, list.size() + 1, key));
+                !fit.ok())
+                return fit.error();
+            list.push_back(value);
         } else if (key == "f") {
             if (auto r = add_face(p, w, lineNo); !r.ok()) return r.error();
         } else if (key == "o" || key == "g") {
+            if (auto fit = check_import_limit(p.limits, ImportLimit::Nodes, p.objects.size() + 1, p.file,
+                                              std::format("line {}: {} objects", lineNo, p.objects.size() + 1));
+                !fit.ok())
+                return fit.error();
             p.objects.push_back({rest_of(line).empty() ? p.defaultObject : rest_of(line), {}});
         } else if (key == "mtllib") {
             const std::string names = rest_of(line);
+            if (mtlText) {  // the caller holds the library: no file is looked for
+                parse_mtl(p, *mtlText, {});
+                continue;
+            }
             std::vector<std::string> candidates = {names};
             for (const auto& word : words(names)) candidates.emplace_back(word);
             bool found = false;
@@ -272,7 +309,9 @@ Result<ImportOutput> import_obj(const ImportRequest& request) {
                 std::error_code ec;
                 const stdfs::path file = request.source.parent_path() / stdfs::path(replace_all(name, "\\", "/"));
                 if (!name.empty() && stdfs::is_regular_file(file, ec)) {
-                    read_mtl(p, file);
+                    // The library is a source file too: over maxFileBytes the import stops, as it does for the OBJ itself.
+                    if (auto fit = check_file_size(file, p.limits); !fit.ok()) return fit.error();
+                    if (const auto mtl = tooling_detail::read_file(file)) parse_mtl(p, *mtl, file);
                     found = true;
                     break;
                 }
@@ -338,16 +377,24 @@ Result<ImportOutput> import_obj(const ImportRequest& request) {
         }
         if (auto it = textureIndex.find(m.textureFile); it != textureIndex.end()) return it->second;
         int index = -1;
-        const auto bytes = tooling_detail::read_file(m.textureFile);
-        auto image = bytes ? decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size())
-                           : Result<Image>(make_error("cannot read the file"));
+        // The texture is a source file: over maxFileBytes it is not read (the warning says which setting raises the limit).
+        const Result<void> sizeOk = check_file_size(m.textureFile, request.limits);
+        std::optional<std::string> bytes;
+        if (sizeOk.ok()) bytes = tooling_detail::read_file(m.textureFile);
+        Result<Image> image = make_error("cannot read the file");
+        if (!sizeOk.ok())
+            image = sizeOk.error();
+        else if (bytes)
+            image = decode_image(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(), request.limits,
+                                 fs::path_to_utf8(m.textureFile.filename()));
         if (!image.ok()) {
             out.warnings.push_back(what + " cannot be read (" + image.error().message +
-                                   "): the material keeps its color only.");
+                                   "): the material keeps its color only." +
+                                   (is_import_limit_error(image.error()) ? " " + image.error().hint : std::string()));
         } else {
             const std::string ext = to_lower(m.textureFile.extension().string());
             const bool keep = ext == ".png" || ext == ".jpg" || ext == ".jpeg";
-            const std::string stem = safe_file_name(m.textureFile.stem().string(), "texture");
+            const std::string stem = safe_file_name(fs::path_to_utf8(m.textureFile.stem()), "texture");
             std::string name = stem + (keep ? ext : ".png");
             for (int n = 2; !usedNames.insert(name).second; ++n)
                 name = stem + "_" + std::to_string(n) + (keep ? ext : ".png");

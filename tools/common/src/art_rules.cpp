@@ -8,6 +8,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/art_check.h"
+#include "assets_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -338,11 +339,12 @@ void check_art_style(const std::string& projectDir, const std::set<std::string>&
         tooling_detail::ProjectRootScope root(projectDir);
         return assets::manifest();
     }();
+    const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
     for (const std::string& rel : textures) {
         if (style.ignores(rel)) continue;
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::path(projectDir) / rel, ec)) continue;
-        auto measure = measure_art_file(projectDir, rel);
+        auto measure = measure_art_file(projectDir, rel, nullptr, &limits);
         if (!measure) continue;
         std::string roleSource;
         const std::string role = style_role_of(manifest, style, rel, &roleSource);

@@ -46,7 +46,7 @@ stdfs::path source_file(const std::string& projectDir, const std::string& arg, c
 Json import_midi_file(const std::string& projectDir, const stdfs::path& source, const std::string& sourceLabel,
                       const Json& a, const std::string& outRel) {
     const std::string out =
-        outRel.empty() ? "assets/music/" + safe_file_name(source.stem().string(), "song") + kSuffix : outRel;
+        outRel.empty() ? "assets/music/" + safe_file_name(fs::path_to_utf8(source.stem()), "song") + kSuffix : outRel;
     const std::string rel = song_path(out, "out");
     const bool overwrite = tooling_detail::arg_bool(a, "overwrite", false);
     std::error_code ec;
@@ -67,7 +67,7 @@ Json import_midi_file(const std::string& projectDir, const stdfs::path& source, 
                  : file.error().hint);
 
     MidiImportOptions options;
-    options.source = source.filename().string();
+    options.source = fs::path_to_utf8(source.filename());
     options.quantize = tooling_detail::arg_string(a, "quantize", false, "off");
     options.soundfont = tooling_detail::arg_string(a, "soundfont", false);
     options.loopWhole = tooling_detail::arg_bool(a, "loop", false);

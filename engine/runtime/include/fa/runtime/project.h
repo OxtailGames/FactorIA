@@ -32,6 +32,7 @@
 
 #include "fa/core/build_info.h"
 #include "fa/core/jobs.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/ui_tooltip.h"
@@ -162,6 +163,9 @@ struct ProjectSettings {
     // same.
     bool renderAsyncCompute = true;
     bool renderMultiThreadRecording = true;
+    // "importLimits": {"maxImagePixels", "maxLayers", ...} (docs/assets/ASSETS_IMPORT.md, "Import limits"): the size limits the importers and decoders check
+    // before they allocate. The defaults are the ImportLimits defaults; the tools pass these to the importers.
+    ImportLimits importLimits;
     FloatingOriginSettings floatingOrigin;  // "world": {"floatingOrigin": {"enabled", "threshold", "step", "anchor"}}
     Json inputActions = Json::object();
     Json inputSchemes = Json::

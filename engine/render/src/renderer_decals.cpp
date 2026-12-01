@@ -59,8 +59,8 @@ bool Renderer::Impl::ensure_decal_atlas(const std::vector<std::string>& pathsIn,
     }
     while (wanted.size() > render::kMaxDecalTextures) wanted.erase(std::prev(wanted.end()));
     const std::vector<std::string> list(wanted.begin(), wanted.end());
-    render::DecalAtlasImage built =
-        render::build_decal_atlas(list, render::project_decal_source(), decal_max_side(gpu.device()));
+    render::DecalAtlasImage built = render::build_decal_atlas(
+        list, render::project_decal_source(assets->import_limits()), decal_max_side(gpu.device()));
     // What went wrong, once for each text.
     for (const std::string& why : built.failed)
         if (warnedDecalTextures.insert(why).second)

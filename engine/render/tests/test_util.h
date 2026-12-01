@@ -166,6 +166,18 @@ inline std::vector<std::string> unqualified_floats(const std::string& src) {
     return bad;
 }
 
+// A glTF text of one triangle (3 vertices, 3 indices, the buffer inline): a model the import limit maxVertices can refuse
+// with a value of 2 and that the defaults read.
+inline std::string triangle_gltf() {
+    return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+           R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+           R"("buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,)"
+           R"(AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],)"
+           R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],)"
+           R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+           R"("min":[0,0,0],"max":[1,1,0]}]})";
+}
+
 inline Entity make(World& w, const char* name, Vec3 pos = {}) {
     Entity e = w.create(name);
     w.get<Transform>(e)->position = pos;

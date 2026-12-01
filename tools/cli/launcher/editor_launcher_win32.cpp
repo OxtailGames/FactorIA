@@ -6,6 +6,11 @@
 #include <string>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
+    // Libraries loaded from here on come from this folder or System32, never from the current folder or PATH (what
+    // fa::restrict_dll_search does; this launcher links nothing of the engine), and factoria.exe does the same for itself.
+    // A refusal changes nothing that matters here: the launcher loads no library of its own.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    SetDllDirectoryW(L"");
     wchar_t self[MAX_PATH * 4];
     std::wstring exe(self, GetModuleFileNameW(nullptr, self, MAX_PATH * 4));
     exe = exe.substr(0, exe.find_last_of(L"\\/") + 1) + L"factoria.exe";

@@ -20,6 +20,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/core/thread_stack.h"
 #include "util.h"
 
 #if defined(__APPLE__)
@@ -297,6 +298,7 @@ struct AnimModule::Impl {
         if (allocated <= limits.memoryBytes)
             outOfMemory = false;  // the module caught the error and let go of the memory
         JS_UpdateStackTop(rt);
+        JS_SetMaxStackSize(rt, fit_stack_budget(limits.stackBytes));  // within the stack of the thread that runs it
     }
 
     static std::string get_string(JSContext* ctx, JSValueConst obj, const char* prop) {

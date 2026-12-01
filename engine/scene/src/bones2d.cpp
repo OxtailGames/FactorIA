@@ -273,12 +273,13 @@ OutlineCache& outline_cache() {
     return cache;
 }
 
-std::shared_ptr<const AlphaPlane> alpha_plane(OutlineCache& c, const std::string& path) {
+std::shared_ptr<const AlphaPlane> alpha_plane(OutlineCache& c, const std::string& path, const ImportLimits& limits) {
     if (auto it = c.planes.find(path); it != c.planes.end()) return it->second;
     auto plane = std::make_shared<AlphaPlane>();
-    auto img = load_image(path);
+    auto img = load_image(path, limits);
     if (!img.ok()) {
         plane->problem = "the texture '" + path + "' could not be read as an image file (" + img.error().message +
+                         (img.error().hint.empty() ? "" : " " + img.error().hint) +
                          "); an outline needs the picture itself (png, jpg, tga or bmp in the project)";
     } else {
         plane->w = img->width;
@@ -314,7 +315,8 @@ void skin_outline_dimensions(const SkinBox& box, int detail, int& columns, int& 
     }
 }
 
-std::shared_ptr<const OutlineGrid> sprite_outline_grid(const std::string& texture, Rect region, int columns, int rows) {
+std::shared_ptr<const OutlineGrid> sprite_outline_grid(const std::string& texture, Rect region, int columns, int rows,
+                                                       const ImportLimits& limits) {
     columns = std::max(columns, 1);
     rows = std::max(rows, 1);
     auto full = [&](bool traced, std::string problem) {
@@ -332,7 +334,7 @@ std::shared_ptr<const OutlineGrid> sprite_outline_grid(const std::string& textur
     const std::string key =
         grid_key(texture, int(region.x), int(region.y), int(region.w), int(region.h), columns, rows);
     if (auto it = cache.grids.find(key); it != cache.grids.end()) return it->second;
-    const std::shared_ptr<const AlphaPlane> plane = alpha_plane(cache, texture);
+    const std::shared_ptr<const AlphaPlane> plane = alpha_plane(cache, texture, limits);
     std::shared_ptr<const OutlineGrid> result;
     if (plane->w <= 0 || plane->h <= 0) {
         result = full(false, plane->problem);
@@ -487,7 +489,7 @@ bool setup_skin(const World& w, Entity e, const Sprite& s, const SkinBox& box, S
     if (!skin) return false;
     if (skin->outline) {
         skin_outline_dimensions(box, skin->outlineDetail, out.columns, out.rows);
-        out.outline = sprite_outline_grid(s.texture, s.region, out.columns, out.rows);
+        out.outline = sprite_outline_grid(s.texture, s.region, out.columns, out.rows, w.import_limits());
         if (!out.outline->traced)
             out.problem = "SpriteSkin.outline on '" + label_of(w, e) + "': " + out.outline->problem +
                           ". The full grid is drawn instead.";

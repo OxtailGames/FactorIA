@@ -165,11 +165,12 @@ void check_recipes(const std::string& projectDir, std::vector<ValidationIssue>& 
 
 void check_sprite_textures(const std::string& projectDir, const std::set<std::string>& textures,
                            std::vector<ValidationIssue>& warnings) {
+    const ImportLimits limits = project_import_limits_or_default(projectDir);
     for (const std::string& rel : textures) {
         const stdfs::path file = stdfs::path(projectDir) / rel;
         std::error_code ec;
         if (!stdfs::is_regular_file(file, ec)) continue;  // a missing file is reported as a missing asset
-        auto image = load_image(file);
+        auto image = load_image(file, limits);
         if (!image.ok()) continue;
         const auto& px = image->rgba;
         bool visible = false, varied = false;

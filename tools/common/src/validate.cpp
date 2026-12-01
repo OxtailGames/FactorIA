@@ -69,6 +69,7 @@ struct PropsCheck {
 
 struct Ctx {
     std::string dir;
+    ImportLimits importLimits;  // the project's, for the pictures the checks decode
     std::vector<PropsCheck> propChecks;
     std::set<std::string> spriteTextures;  // what Sprites draw, for the asset checks
     std::set<std::string>
@@ -281,7 +282,7 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
             std::ifstream in(stdfs::path(c.dir) / path, std::ios::binary);
             auto bytes = std::make_shared<const std::vector<std::uint8_t>>((std::istreambuf_iterator<char>(in)),
                                                                            std::istreambuf_iterator<char>());
-            auto decoder = VideoDecoder::open(bytes, path);
+            auto decoder = VideoDecoder::open(bytes, path, c.importLimits);
             seen = c.videoProblems.emplace(path, decoder.ok() ? Error{} : decoder.error()).first;
         }
         if (!seen->second.message.empty())
@@ -383,7 +384,7 @@ void check_tilemap_tileset(Ctx& c, const std::string& file, const std::string& p
     const std::string path = fields["tileset"].get<std::string>();
     if (path.empty() || !stdfs::exists(stdfs::path(c.dir) / path))
         return;  // a missing file is reported as a missing asset
-    auto img = load_image(path);
+    auto img = load_image(path, c.importLimits);
     if (!img.ok()) return;
     Tilemap tm;
     if (fields.contains("tileSize") && fields["tileSize"].is_array() && fields["tileSize"].size() == 2 &&
@@ -502,7 +503,7 @@ void check_material_colors(Ctx& c, const std::string& file, const std::string& p
         return;
     }
     if (!stdfs::exists(stdfs::path(c.dir) / mesh)) return;  // reported as a missing asset
-    auto names = gltf_material_names(mesh);
+    auto names = gltf_material_names(mesh, c.importLimits);
     if (!names.ok()) return;  // the model itself is not valid; the mesh asset check and the renderer say why
     for (auto it = colors.begin(); it != colors.end(); ++it) {
         if (std::find(names->begin(), names->end(), it.key()) != names->end()) continue;
@@ -1430,6 +1431,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     Ctx c;
     std::error_code ec;
     c.dir = stdfs::absolute(projectDir, ec).lexically_normal().string();
+    c.importLimits = assets_detail::project_import_limits_or_default(projectDir);
     if (!c.dir.empty() && (c.dir.back() == '/' || c.dir.back() == '\\')) c.dir.pop_back();
     if (!stdfs::is_directory(c.dir, ec)) {
         c.error("", "", "Project directory '" + projectDir + "' does not exist.",
@@ -1493,8 +1495,8 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             auto parsed = parse_json(*text, rel);
             if (!parsed.ok()) continue;  // load_scene_file already reported it
             const Json& j = parsed.value();
-            validate_detail::check_animator_clips(rel, world, j, namedClips, c.report);
-            validate_detail::check_ik3d(rel, world, j, c.report);
+            validate_detail::check_animator_clips(rel, world, j, namedClips, c.report, c.importLimits);
+            validate_detail::check_ik3d(rel, world, j, c.report, c.importLimits);
             if (j.is_object() && j.contains("settings"))
                 check_component_assets(c, rel, "/settings", "SceneSettings", j["settings"]);
             // Entries and roots are matched by position: a scene where an entry is not an object, or whose entries and roots
@@ -1539,8 +1541,9 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                     if (!v.effect.empty()) c.vfxEffects.insert(v.effect);
                 });
                 if (c.artRules) collect_art_use(prefabWorld, rel, c.artUse);
-                validate_detail::check_animator_clips(rel, prefabWorld, parsed.value(), namedClips, c.report);
-                validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report);
+                validate_detail::check_animator_clips(rel, prefabWorld, parsed.value(), namedClips, c.report,
+                                                      c.importLimits);
+                validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
                 if (!prefabShapes.empty() && !prefabRoot.is_null() && pj.is_object() && pj.contains("entity") &&

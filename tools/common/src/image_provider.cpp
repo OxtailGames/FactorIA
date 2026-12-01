@@ -150,10 +150,12 @@ Json image_layer_add_provider(const std::string& projectDir, const Json& a) {
     if (!ends_with(source, ".png"))
         arg_error(cmd, "/source", "'" + source + "' is not a PNG.",
                   "`source` is a PNG of the project that the provider made, e.g. 'assets/art/hero.layers/sky.png'.");
-    auto png = read_png_file(projectDir, source);
-    if (!png)
-        arg_error(cmd, "/source", "'" + source + "' cannot be read as a PNG.",
-                  "Write the provider's picture there first (image.inpaint and image.generate_layer do).");
+    auto png = read_project_picture(projectDir, source, assets_detail::project_import_limits_or_default(projectDir));
+    if (!png.ok())
+        arg_error(cmd, "/source", "'" + source + "' cannot be read as a picture: " + png.error().message,
+                  is_import_limit_error(png.error())
+                      ? png.error().hint
+                      : "Write the provider's picture there first (image.inpaint and image.generate_layer do).");
     Json prov = a.contains("provenance") ? a["provenance"] : Json::object();
     if (!prov.is_object())
         arg_error(

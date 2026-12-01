@@ -29,6 +29,7 @@
 
 #include "fa/core/build_info.h"
 #include "fa/core/crash.h"
+#include "fa/core/dll_search.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
@@ -381,7 +382,12 @@ void print_usage() {
 
 int main(int argc, char** argv) {
 #if defined(_WIN32)
+    // Before anything can load a library: none is searched in the current folder or on PATH (fa/core/dll_search.h). A
+    // refusal is said on stderr and the game goes on (it is not worth a message box).
+    std::string dllSearchWhy;
+    const bool dllSearchRestricted = fa::restrict_dll_search(&dllSearchWhy);
     attach_parent_console();
+    if (!dllSearchRestricted) std::fprintf(stderr, "warning: %s\n", dllSearchWhy.c_str());
 #endif
     std::string projectArg, scene;
     bool fullscreen = false;

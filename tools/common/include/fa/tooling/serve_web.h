@@ -4,15 +4,25 @@
 //   - The game is exported as a web build into <project>/build/serve-web/{a,b} (two folders: the page is served from one while
 //     the next export is written into the other, then the server switches). The project's own export folder is not touched.
 //   - Localhost (127.0.0.1) unless `lan`; always a random port and a random token in the URL path
-//     (http://host:port/<token>/): a request without the token is a 404. The server is stopped with the process or by stop().
+//     (http://host:port/<token>/): a request with neither the token in its path nor the cookie below is a 404. The
+//     server is stopped with the process or by stop().
+//   - The address itself (GET /<token>/) answers a redirect to / with the token in a session cookie (HttpOnly,
+//     SameSite=Lax, Path=/, no Expires; its name carries the port, since cookies ignore ports), so the token is not in
+//     the browser's address bar, history or bookmarks; everything the page loads afterwards (relative URLs, the reload
+//     poll, the log POST) carries the cookie. A request with the token in its path is still served as before (curl,
+//     scripts), the redirect is only for the address people open. Without `lan` a request whose Host is not 127.0.0.1,
+//     localhost or [::1] with this port is a 403 (a web page that rebound its own name to 127.0.0.1 sends its own
+//     name). With `lan` the traffic is plain HTTP: anyone on the same network can read the build and the token.
 //   - A thread watches the project: when a script, scene, asset or factoria.json changes, the game is exported again (after the
 //     files stopped changing) and the page reloads itself. The page polls <token>/__fa/version once a second.
 //   - The page sends what the game logs (console.log/warn/error, uncaught errors) back with POST <token>/__fa/log; the lines
 //     land in the log (category "phone") and so in the editor console.
-//   - Bounded: head 8 KB, log body 16 KB, 600 phone log lines a minute, 8 connections served at a time and 32 waiting, then new ones are closed; a connection
-//     that sends nothing is closed after 5 s. Only files below the export folder are served, by a strict path check.
+//   - Bounded: head 32 KB, log body 16 KB, 600 phone log lines a minute, 8 connections served at a time and 32 waiting,
+//     then new ones are closed; a connection that sends nothing is closed after 5 s. Only files below the export folder
+//     are served, by a strict path check.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -123,6 +133,52 @@ std::string mime_type(std::string_view fileName);
 std::optional<std::string> safe_relative_path(std::string_view urlPath, bool* badEncoding = nullptr);
 bool is_valid_utf8(std::string_view s);
 bool is_reserved_device_name(std::string_view segment);
+
+// ---- the request head and who may read what, as pure functions (the fuzz target `serve_web_http` and the tests) ----
+
+// The request line and the headers (a browser sends the cookies of every localhost port).
+constexpr std::size_t kMaxHeadBytes = 32 * 1024;
+
+struct RequestHead {
+    std::string method, target, path, query;  // target = path ['?' query]
+    std::string host;                         // the Host header, "" when absent
+    bool hasHost = false;
+    std::string origin;  // the Origin header, "" when absent
+    bool hasOrigin = false;
+    std::string cookie;             // the Cookie headers, joined with "; "
+    std::size_t contentLength = 0;  // 0 when absent
+};
+// Parses what comes before the empty line (without it): "METHOD SP /target SP HTTP/1.x" and the header lines. 0 when it
+// is a request, else the status to answer: 431 (over kMaxHeadBytes), 400 (not a request line, a target that does not
+// start with '/', a Content-Length that is not up to 9 digits, a Host or Content-Length repeated with another value, a
+// header line that starts with a space or a tab).
+int parse_request_head(std::string_view head, RequestHead& out);
+// The value of cookie `name` in a Cookie header ("a=1; b=2"), the first one, or nullopt.
+std::optional<std::string> cookie_value(std::string_view cookieHeader, std::string_view name);
+// A Host header that names this computer on this server's port: "127.0.0.1:<port>", "localhost:<port>" or
+// "[::1]:<port>" (case-insensitive).
+bool host_is_loopback(std::string_view host, int port);
+// An Origin header that is absent, or is this server's own page ("http://" + the Host header, case-insensitive). A page
+// on another localhost port is same-site, so its POST would carry the cookie: the log endpoint refuses it. An https
+// page (a tunnel or a reverse proxy in front of this server) is refused too, by design: the server speaks plain http on
+// loopback or the LAN, so the Origin of a page it serves is never https.
+bool origin_is_own(const RequestHead& head);
+// The name of the cookie that carries the token of the server on `port`.
+std::string cookie_name(int port);
+
+enum class Access {
+    NotFound,   // neither the token nor its cookie: the same 404 for everything
+    Forbidden,  // without `lan`, a Host that is not this computer's own address (403)
+    Serve,      // answer `servePath` (starts with '/', below the token or at the root for the cookie)
+    SetCookie   // GET/HEAD of the address itself (/<token> or /<token>/): Set-Cookie + redirect to `location`
+};
+struct AccessDecision {
+    Access access = Access::NotFound;
+    std::string servePath;  // Serve
+    std::string location;   // SetCookie: "/" plus the request's query when it is plain ASCII
+};
+// Who may read what. The token (in the path or in the cookie cookie_name(port)) is compared in constant time.
+AccessDecision decide_access(const RequestHead& head, std::string_view token, int port, bool lan);
 }  // namespace serve_web_detail
 
 }  // namespace fa

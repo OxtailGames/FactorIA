@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/dll_search.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/log.h"
@@ -63,13 +64,18 @@ constexpr UINT kCompileFlags = D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR | D3DCOMPILE_
 
 bool compile_hlsl(const ShaderFunction& fn, const char* target, const char* stage, std::vector<std::uint8_t>& out,
                   std::string& error) {
-    static HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
+    // From System32 only (fa/core/dll_search.h): Windows 10 and later ship it there; a copy next to the program is not used.
+    static std::string loadError;
+    static HMODULE dll = static_cast<HMODULE>(load_system_library("d3dcompiler_47.dll", &loadError));
     static PD3DCompile compile =
         dll ? reinterpret_cast<PD3DCompile>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
     if (!compile) {
-        error = std::string("the ") + stage +
-                " stage is HLSL source and d3dcompiler_47.dll, which compiles it, could not be loaded (hint: give the "
-                "stage as DXBC bytecode, or put the Windows SDK's d3dcompiler_47.dll next to the program)";
+        error = std::string("the ") + stage + " stage is HLSL source and the compiler could not be used (" +
+                (dll ? std::string("d3dcompiler_47.dll has no D3DCompile") : loadError) +
+                "; hint: give the stage as DXBC bytecode; "
+                "d3dcompiler_47.dll is part of Windows 10 and later, in System32; "
+                "a Windows N or KN edition needs the Media Feature Pack, "
+                "and Server Core a Windows Update)";
         return false;
     }
     const char* entry = fn.entry && *fn.entry ? fn.entry : "main";

@@ -138,19 +138,21 @@ Result<ImportOutput> import_fbx(const ImportRequest& request) {
         stdfs::remove(glb, ec);
         return false;
     };
-    if (!converters.fbx2gltf.empty() && run(converters.fbx2gltf, {"--binary", "--input", request.source.string(),
-                                                                  "--output", (work / "model").string()}))
+    if (!converters.fbx2gltf.empty() &&
+        run(converters.fbx2gltf,
+            {"--binary", "--input", fs::path_to_utf8(request.source), "--output", fs::path_to_utf8(work / "model")}))
         used = "FBX2glTF";
     if (used.empty() && !converters.blender.empty()) {
         const stdfs::path script = work / "convert.py";
         if (!tooling_detail::write_file(script, kBlenderScript))
-            return make_error("cannot write a temporary file in " + work.string());
-        if (run(converters.blender, {"-b", "--factory-startup", "--python-exit-code", "1", "--python", script.string(),
-                                     "--", request.source.string(), glb.string()}))
+            return make_error("cannot write a temporary file in " + fs::path_to_utf8(work));
+        if (run(converters.blender,
+                {"-b", "--factory-startup", "--python-exit-code", "1", "--python", fs::path_to_utf8(script), "--",
+                 fs::path_to_utf8(request.source), fs::path_to_utf8(glb)}))
             used = "Blender";
     }
     if (used.empty())
-        return make_error("Converting '" + request.source.filename().string() + "' failed: " + failure,
+        return make_error("Converting '" + fs::path_to_utf8(request.source.filename()) + "' failed: " + failure,
                           "Open the FBX in Blender (File > Import > FBX) to see whether it loads, and export it as "
                           ".glb from there; then import the .glb.");
 

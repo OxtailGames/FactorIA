@@ -312,7 +312,10 @@ test files with `factoria test <project> tests/saves.test.js "tests/ui*.test.js"
   script sees the C library's. A script needs nothing to opt in.
 - Callbacks using more than 2 s of CPU time are aborted ("script took too long") and the
   behaviour is disabled until its file is reloaded. A timer, tween or `world.on`
-  listener stopped this way ends alone; the scripts after it run. Exceptions are recorded once
+  listener stopped this way ends alone; the scripts after it run. The error's stack is where the script was when it was
+  stopped: the loop, or the line that called into the engine function that used the time. The frame the engine draws
+  for `render.captureTexture` or `game.screenshot` (which loads the scene's assets the first time and, on a software
+  renderer, compiles its shaders) is not counted as the script's time; the wall-clock cap still applies. Exceptions are recorded once
   per (file, line, message) with a hint; the behaviour keeps running.
   **A cut callback makes the run invalid**, because the rest of the callback was skipped at a point that depends on how fast
   the machine is, so no replay or hash taken from the run can be trusted. It is never silent: the engine logs an error
@@ -327,6 +330,10 @@ test files with `factoria test <project> tests/saves.test.js "tests/ui*.test.js"
   Long before the watchdog, `runtime.scriptFrameBudgetMs` (default 8 ms of script time per frame) logs a `script.budget` warning
   naming the slowest callbacks and marks the frame in the profile; `runtime.scriptMemoryMB` (default 768) is the heap cap,
   and both can be set per platform (docs/PERFORMANCE.md, "Script budgets").
+  Calls nest until they use 2 MB of stack; one deeper throws a `RangeError` ("Maximum call stack size exceeded") the script
+  can catch, never a crash. A thread with a smaller stack (the app thread on Android and iOS, the web build's 2 MB stack)
+  gets less, so recursion that goes thousands of calls deep may throw there and not on a desktop: write it as a loop
+  with an explicit stack of work.
 - `world.on(name, fn)` listeners get `(data, source)`; `this.on(name, fn)` is the
   same. All listeners/timers are dropped when a scene loads.
 - Unknown input actions, keys, components and fields throw errors with

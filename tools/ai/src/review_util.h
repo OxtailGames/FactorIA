@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "fa/ai/text_model.h"
+#include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
 #include "fa/core/strings.h"
 
 namespace fa::ai::review {
@@ -31,13 +33,15 @@ inline std::filesystem::path resolve(const std::string& projectDir, const std::s
 }
 
 // A picture as the model gets it: the file itself, shrunk (PNG) when it is large.
-inline Result<ImageData> picture_for_model(const std::filesystem::path& file, bool* shrunk) {
+// `limits`: the project's importLimits (import_limits_of_project): a picture over them is sent as it is, not decoded to shrink it.
+inline Result<ImageData> picture_for_model(const std::filesystem::path& file, bool* shrunk,
+                                           const ImportLimits& limits = {}) {
     auto data = load_image_data(file.string());
     if (!data.ok()) return data.error();
     std::error_code ec;
     if (std::filesystem::file_size(file, ec) <= kBigPicture) return data;
     const std::vector<unsigned char> bytes = fa::base64_decode(data->base64);
-    auto img = decode_image(bytes.data(), bytes.size());
+    auto img = decode_image(bytes.data(), bytes.size(), limits, fa::fs::path_to_utf8(file.filename()));
     if (!img.ok() || std::max(img->width, img->height) <= kLongSide) return data;
     const double k = double(kLongSide) / double(std::max(img->width, img->height));
     const Image small = resize_image(*img, std::max(1, int(img->width * k)), std::max(1, int(img->height * k)));

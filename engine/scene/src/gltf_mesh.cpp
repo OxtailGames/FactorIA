@@ -48,7 +48,7 @@ struct Group {
 
 }  // namespace
 
-Result<GltfMesh> read_gltf_mesh(const std::string& path) {
+Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits) {
     const std::string lower = to_lower(path);
     if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf"))
         return make_error(
@@ -58,10 +58,12 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path) {
     if (!bytes)
         return make_error(std::format("cannot read '{}': {}", path, bytes.error().message),
                           "Give a project-relative path to a file that exists, e.g. \"assets/models/robot.glb\".");
-    return read_gltf_mesh_bytes(*bytes, path);
+    return read_gltf_mesh_bytes(*bytes, path, limits);
 }
 
-Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path) {
+Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
+                                      const ImportLimits& limits) {
+    if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
     cgltf_options opts{};
     gltf_use_fs(opts);
     cgltf_data* data = nullptr;

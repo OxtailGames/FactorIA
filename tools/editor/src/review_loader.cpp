@@ -5,19 +5,25 @@
 #include <system_error>
 
 #include "fa/core/fs.h"
+#include "fa/tooling/asset_import.h"
 #include "fa/tooling/review.h"
 
 namespace fa::editor {
 
 namespace stdfs = std::filesystem;
 
-Result<Image> review_read_picture(const stdfs::path& file, int maxSide) {
+Result<Image> review_read_picture(const stdfs::path& file, int maxSide, const ImportLimits& limits) {
     std::error_code ec;
     const std::uintmax_t bytes = stdfs::file_size(fs::os_path(file), ec);
     if (ec)
         return Error{"Cannot read " + fs::path_to_utf8(file) + ": " + ec.message(),
                      "The file was moved or deleted; press Refresh."};
     if (bytes == 0) return Error{fs::path_to_utf8(file) + " is empty.", "Make the sheet again."};
+    // The project's importLimits come first: a project that lowers one is refused with the setting, whatever the window's own caps say.
+    if (auto fit =
+            check_import_limit(limits, ImportLimit::FileBytes, std::uint64_t(bytes), fs::path_to_utf8(file.filename()));
+        !fit.ok())
+        return fit.error();
     std::vector<std::uint8_t> data;
     {
         // ReadStream: under the Windows file rules a pick that tries to move this file while it is open fails like on Windows.
@@ -58,9 +64,10 @@ Result<Image> review_read_picture(const stdfs::path& file, int maxSide) {
                              std::to_string(size->height) + " pixels, more than the Review window shows.",
                          "The Compare view shows the thumbnail instead; open a picture this big in the Image panel."};
     }
-    Result<Image> img = decode_image(data.data(), data.size());
+    Result<Image> img = decode_image(data.data(), data.size(), limits, fs::path_to_utf8(file.filename()));
     data.clear();
     data.shrink_to_fit();
+    if (!img.ok() && is_import_limit_error(img.error())) return img.error();
     if (!img.ok())
         return Error{"Cannot decode " + fs::path_to_utf8(file) + ": " + img.error().message, img.error().hint};
     int w = 0, h = 0;
@@ -105,10 +112,11 @@ void ReviewLoader::request_sheet(const std::string& projectDir, const std::strin
     push(std::move(j));
 }
 
-void ReviewLoader::request_picture(const std::string& key, const stdfs::path& file, int maxSide, bool projectFile,
-                                   std::uint64_t gen) {
+void ReviewLoader::request_picture(const std::string& projectDir, const std::string& key, const stdfs::path& file,
+                                   int maxSide, bool projectFile, std::uint64_t gen) {
     Job j;
     j.kind = ReviewLoaded::Kind::Picture;
+    j.projectDir = projectDir;
     j.gen = gen;
     j.key = key;
     j.file = file;
@@ -184,6 +192,36 @@ void ReviewLoader::run() {
     }
 }
 
+ImportLimits ReviewLoader::limits_of(const std::string& projectDir) {
+    if (projectDir.empty()) return {};
+    // A big grid asks for hundreds of thumbnails: the limits of the last project asked for are kept, and its factoria.json is parsed
+    // again only when the project changes or the file's time or size does (a stat per picture; file times step ~15 ms on Windows, so
+    // the size is compared too). `projectDir` is UTF-8, like every project path of the editor.
+    const stdfs::path dir = fs::path_from_utf8(projectDir);
+    const stdfs::path json = fs::os_path(dir / "factoria.json");
+    std::error_code ec;
+    const bool exists = stdfs::is_regular_file(json, ec) && !ec;
+    stdfs::file_time_type time{};
+    std::uintmax_t size = 0;
+    if (exists) {
+        time = stdfs::last_write_time(json, ec);
+        if (ec) time = {};
+        ec.clear();
+        size = stdfs::file_size(json, ec);
+        if (ec) size = 0;
+    }
+    LimitsCache& c = limitsCache_;
+    if (!c.valid || c.projectDir != projectDir || c.exists != exists || c.time != time || c.size != size) {
+        c.limits = import_limits_of_project(dir);
+        c.projectDir = projectDir;
+        c.exists = exists;
+        c.time = time;
+        c.size = size;
+        c.valid = true;
+    }
+    return c.limits;
+}
+
 ReviewLoaded ReviewLoader::work(const Job& job) {
     ReviewLoaded out;
     out.kind = job.kind;
@@ -207,7 +245,9 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
                 for (ReviewDroppedLine& d : h->dropped) {
                     if (d.status != "moved" || d.to.empty()) continue;
                     std::error_code ec;
-                    if (!stdfs::exists(fs::os_path(stdfs::path(job.projectDir) / fs::path_from_utf8(d.to)), ec) && !ec)
+                    if (!stdfs::exists(fs::os_path(fs::path_from_utf8(job.projectDir) / fs::path_from_utf8(d.to)),
+                                       ec) &&
+                        !ec)
                         d.status = "gone";
                 }
                 out.history.push_back(std::move(*h));
@@ -226,7 +266,9 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
         }
         case ReviewLoaded::Kind::Picture: {
             out.key = job.key;
-            Result<Image> img = review_read_picture(job.file, job.maxSide);
+            // The limits of the project the request named, read here on the reader thread (cached per project).
+            const ImportLimits limits = limits_of(job.projectDir);
+            Result<Image> img = review_read_picture(job.file, job.maxSide, limits);
             readingProjectFile_.store(false);
             if (!img.ok())
                 out.error = img.error().message;
