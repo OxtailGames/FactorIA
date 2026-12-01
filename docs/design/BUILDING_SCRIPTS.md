@@ -212,7 +212,15 @@ this checkout at `/src`):
 | `check` | SDK | `objdump -T` on both programs: fails when one imports a glibc, `GLIBCXX`, `CXXABI` or `GCC_` symbol version newer than the sniper runtime defines (read from the container's own `libc.so.6`, `libstdc++.so.6` and `libgcc_s.so.1`, which are the runtime's), and says which symbols and how to fix it. In GitHub Actions the message is an `::error::` annotation. |
 | `smoke` | sniper **runtime** (`.../sniper/platform`: the image games run in, with no compilers and nothing installed) | `ldd` finds every library, `factoria_player --version`, `factoria version` (the same version and build), `factoria new --template 2d-empty` and `factoria run --headless --frames 1` with a screenshot (EGL surfaceless on Mesa's llvmpipe). |
 
-The first run pulls two images (the SDK is about 1.2 GB). The tag is pinned (`SNIPER_TAG` in the script), so a build is
+The first run pulls two images (the SDK is about 1.2 GB). A pull that fails or hangs does not end the build: each pull is
+cut off after `FA_SNIPER_PULL_TIMEOUT` seconds (default 600) and tried `FA_SNIPER_PULL_TRIES` times (default 3); when the
+registry still fails (CI saw `TLS handshake timeout`, and a pull silent for more than 12 minutes), the script builds the
+same image locally from the files Valve publishes at `https://repo.steampowered.com/steamrt-images-sniper/snapshots/<tag>/`
+(the sysroot tarball and its `...-sysroot.Dockerfile`, which are what the registry image is made of): both files are
+checked against the SHA-256 pinned in the script and against the snapshot's `SHA256SUMS` (for another tag, against the
+`SHA256SUMS` alone), then `docker build` (or `podman build`) tags the result with the registry name, so the steps below
+do not change. The pins move with the tag. `FA_SNIPER_FROM_MIRROR=1` takes that path without trying the registry, to test
+it; `FA_SNIPER_MIRROR` names another folder of snapshots. The tag is pinned (`SNIPER_TAG` in the script), so a build is
 reproducible; Valve publishes a new one about monthly (the tags are listed at
 `https://gitlab.steamos.cloud/steamrt/sniper/sdk`). To upgrade: change the tag, run `all`, and fix what it reports.
 `FA_SNIPER_TAG=latest ./scripts/build-sniper.sh` tries the newest without editing the script. Inside a sniper

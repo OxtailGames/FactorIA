@@ -549,32 +549,43 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
         return publish.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
     };
 
-    const std::string sign = step_with("crypto.sign_file");
-    const std::string verify = step_with("crypto.verify_file");
+    const std::string prepare = step_with("release-sign.sh prepare");
+    const std::string sign = step_with("release-sign.sh sums");
+    const std::string verify = step_with("release-sign.sh verify");
     const std::string attest = step_with("actions/attest-build-provenance");
     const std::string create = step_with("gh release create");
+    // The work is in scripts/release-sign.sh (the job `sign-check` runs the same file on a pull request).
+    std::string script = testing::read_all(stdfs::path(FA_REPO_ROOT) / "scripts" / "release-sign.sh");
+    std::erase(script, '\r');
 
     // The list: every file of dist, sorted, names only, written before it is signed; the signature is a file of the release.
-    CHECK(has_text(sign, "sha256sum"));
-    CHECK(has_text(sign, "LC_ALL=C sort"));
-    CHECK(has_text(sign, "> SHA256SUMS"));
-    CHECK(has_text(sign, "dist/SHA256SUMS"));
+    CHECK(has_text(script, "sha256sum"));
+    CHECK(has_text(script, "LC_ALL=C sort"));
+    CHECK(has_text(script, "\"$dist/SHA256SUMS\""));
     // RELEASE_VERSION (the tag) is written into dist before the list is made, so the signed list names it.
-    CHECK(has_text(sign, "> dist/RELEASE_VERSION"));
-    CHECK(has_text(sign, "\"$GITHUB_REF_NAME\""));
-    CHECK(sign.find("> dist/RELEASE_VERSION") < sign.find("> SHA256SUMS"));
-    CHECK(has_text(sign, "grep -q '  RELEASE_VERSION$' SHA256SUMS"));
-    CHECK(has_text(sign, "\"keyEnv\":\"FA_RELEASE_SIGNING_KEY\""));
-    CHECK(has_text(sign, "FactorIA-linux-x64.tar.gz"));       // the factoria that signs is the release's own
+    CHECK(has_text(script, "> \"$dist/RELEASE_VERSION\""));
+    CHECK(has_text(sign, "sums dist \"$GITHUB_REF_NAME\""));
+    CHECK(script.find("> \"$dist/RELEASE_VERSION\"") < script.find("LC_ALL=C sort"));
+    CHECK(has_text(script, "grep -q '  RELEASE_VERSION$'"));
+    CHECK(has_text(script, "'{file: $file, keyEnv: $keyEnv}'"));
+    CHECK(has_text(sign, "sign dist \"$RUNNER_TEMP/signer\" --key-env FA_RELEASE_SIGNING_KEY"));
+    CHECK(sign.find(" sums ") < sign.find(" sign "));
+    CHECK(has_text(script, "FactorIA-linux-x64.tar.gz"));     // the factoria that signs is the release's own
     CHECK(has_text(sign, "-z \"$FA_RELEASE_SIGNING_KEY\""));  // no secret: the step fails, it never publishes unsigned
     CHECK(has_text(sign, "exit 1"));
-    CHECK(has_text(verify, "dist/SHA256SUMS"));
-    CHECK(has_text(verify, "sha256sum -c SHA256SUMS"));
+    // The signing factoria is dynamically linked: the libraries `ldd` misses are installed first, and listed when they stay.
+    CHECK(has_text(script, "ldd"));
+    CHECK(has_text(script, "not found"));
+    CHECK(has_text(script, "apt-get install"));
+    CHECK(has_text(script, "::error::"));
+    CHECK(has_text(verify, "dist"));
+    CHECK(has_text(script, "sha256sum -c SHA256SUMS"));
     CHECK(has_text(create, "dist/*"));
 
     // Order: sums and signature, then the check, then the attestation, then the release.
-    const std::size_t signAt = publish.find(sign), verifyAt = publish.find(verify), attestAt = publish.find(attest),
-                      createAt = publish.find(create);
+    const std::size_t prepareAt = publish.find(prepare), signAt = publish.find(sign), verifyAt = publish.find(verify),
+                      attestAt = publish.find(attest), createAt = publish.find(create);
+    CHECK(prepareAt < signAt);
     CHECK(signAt < verifyAt);
     CHECK(verifyAt < attestAt);
     CHECK(attestAt < createAt);
@@ -587,12 +598,15 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     CHECK_FALSE(has_text(publish, "echo $FA_RELEASE_SIGNING_KEY"));
     CHECK_FALSE(has_text(publish, "env | "));
     CHECK_FALSE(has_text(publish, "printenv"));
+    CHECK_FALSE(has_text(prepare, "FA_RELEASE_SIGNING_KEY"));  // the apt install runs without the key
     CHECK_FALSE(has_text(verify, "FA_RELEASE_SIGNING_KEY"));
     CHECK_FALSE(has_text(create, "FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(script, "set -x"));
+    CHECK_FALSE(has_text(script, "echo \"$FA_RELEASE_SIGNING_KEY"));
     CHECK_FALSE(has_text(attest, "FA_RELEASE_SIGNING_KEY"));
 
     // The self-check uses the public key the build has compiled in (and the docs print: release_keys_test.cpp).
-    CHECK(has_text(verify, "\"publicKey\":\"" + std::string(release_key_infos()[0].publicKeyHex) + "\""));
+    CHECK(has_text(verify, " " + std::string(release_key_infos()[0].publicKeyHex) + "\n"));
 
     // Provenance: pinned by the full commit, with the version in a comment, and the permissions the job needs for it.
     CHECK(std::regex_search(attest,
@@ -601,6 +615,28 @@ TEST_CASE("release workflow: publish signs the checksums, verifies them and atte
     CHECK(has_text(publish, "contents: write"));
     CHECK(has_text(publish, "id-token: write"));
     CHECK(has_text(publish, "attestations: write"));
+}
+
+// .github/workflows/release.yml, job `sign-check`: the pull request run of the signing path. It must never see the real key,
+// the environment `release` or a release.
+TEST_CASE("release workflow: sign-check runs the signing path on pull requests with a throwaway key only") {
+    std::string release = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / "release.yml");
+    std::erase(release, '\r');
+    const std::string job = job_of(release, "sign-check");
+    REQUIRE_FALSE(job.empty());
+    CHECK(has_text(job, "\n    if: github.event_name == 'pull_request'\n"));
+    CHECK(has_text(job, "\n    needs: package\n"));
+    CHECK(has_text(job, "release-sign.sh prepare"));
+    CHECK(has_text(job, "sign=\"src/scripts/release-sign.sh\""));
+    CHECK(has_text(job, "\"$sign\" throwaway"));
+    CHECK(has_text(job, "--key-file"));
+    CHECK(has_text(job, "\"$sign\" verify"));
+    CHECK_FALSE(has_text(job, "environment:"));
+    CHECK_FALSE(has_text(job, "secrets."));
+    CHECK_FALSE(has_text(job, "FA_RELEASE_SIGNING_KEY"));
+    CHECK_FALSE(has_text(job, "gh release"));
+    CHECK_FALSE(has_text(job, "contents: write"));
+    CHECK_FALSE(has_text(job, "attest"));
 }
 
 // .github/workflows/release.yml: the jobs that read secrets name the environment `release` (docs/design/BUILDING_RELEASE.md,

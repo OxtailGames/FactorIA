@@ -37,7 +37,7 @@ fetch() {  # <dir in sokol-tools-bin> <file name>: downloads bin/<dir>/<file> to
         sed -n "s/^ *{\"[a-z]*\", \"[a-z0-9]*\", \"$1\", \"\([0-9a-f]\{64\}\)\"},\$/\1/p")"
     [[ -n "$sha" && "$sha" != *$'\n'* ]] || fail "no single kSetupSokolShdcBinaries row for bin/$1 in $header"
     mkdir -p "$work/$1"
-    curl -fsSL --retry 3 -o "$file" "https://raw.githubusercontent.com/floooh/sokol-tools-bin/$commit/bin/$1/$2"
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$file" "https://raw.githubusercontent.com/floooh/sokol-tools-bin/$commit/bin/$1/$2"
     got="$(sha256_of "$file")"
     [[ "$got" == "$sha" ]] || fail "bin/$1/$2 of sokol-tools-bin $commit is not the pinned file (SHA-256 $got, setup.h pins $sha)"
 }

@@ -4,7 +4,8 @@
 #
 # A `v*` tag publishes the packages as a GitHub Release; "Run workflow" (workflow_dispatch) keeps them as workflow
 # artifacts, and so does a pull request that changes this file. Each package is smoke-tested from a folder outside the
-# checkout before it is uploaded.
+# checkout before it is uploaded. A pull request run also signs and verifies the checksums of its packages with a
+# throwaway key (job `sign-check`: the path of `publish`, which only a tag runs, without the secret or a release).
 #
 # Updates: the packages are built with FA_UPDATE_REPO set to this repository, so their editor offers each newer
 # release when it opens, with the release notes (the version's section of CHANGELOG.md), and installs it in place
@@ -55,6 +56,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - 'scripts/release-sign.sh'
       - 'examples/examples.json'
       - 'tools/common/src/examples.cpp'
       - 'tools/common/src/examples_download.cpp'
@@ -727,8 +729,23 @@ jobs:
             if [[ -d "$sdk/$d" ]]; then sudo mv "$sdk/$d" "$sdk/$d.away"; fi
           done
           "$fa" new "$tmp/ga" --template 2d-platformer --name "Smoke Game" --id dev.factoria.smoke
-          env -u ANDROID_NDK -u ANDROID_NDK_HOME -u ANDROID_NDK_ROOT -u ANDROID_NDK_LATEST_HOME \
-            "$fa" export "$tmp/ga" --platform android --out "$tmp/export-android" --json | tee "$tmp/android-report.json"
+          # Gradle downloads its plugins and libraries (plugins.gradle.org, Maven Central, Google's Maven): a network failure
+          # there (once: "Could not resolve com.google.code.findbugs:jsr305:3.0.2") says nothing about the package. The
+          # export runs once more when its output names a failed download; any other failure ends the step at once.
+          for attempt in 1 2; do
+            rm -rf "$tmp/export-android"
+            status=0
+            env -u ANDROID_NDK -u ANDROID_NDK_HOME -u ANDROID_NDK_ROOT -u ANDROID_NDK_LATEST_HOME \
+              "$fa" export "$tmp/ga" --platform android --out "$tmp/export-android" --json > "$tmp/android-report.json" 2> "$tmp/android-export.err" || status=$?
+            cat "$tmp/android-report.json"
+            cat "$tmp/android-export.err" >&2
+            [[ "$status" == 0 ]] && break
+            if [[ "$attempt" == 1 ]] && grep -Eiqs 'could not (resolve|get|head|download)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code 5|sslhandshake' "$tmp/android-report.json" "$tmp/android-export.err"; then
+              echo "::warning::the Android export could not download a Gradle dependency; running it once more"
+              continue
+            fi
+            exit "$status"
+          done
           grep -Eq '"mode": *"prebuilt"' "$tmp/android-report.json"
           proj="$tmp/export-android/smoke-game-android"
           if grep -q externalNativeBuild "$proj/app/build.gradle"; then echo "::error::the prebuilt build.gradle still builds native code"; exit 1; fi
@@ -861,17 +878,26 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           path: src
-          sparse-checkout: CHANGELOG.md
+          sparse-checkout: |
+            CHANGELOG.md
+            scripts/release-sign.sh
           sparse-checkout-cone-mode: false
 
       # SHA256SUMS lists every file of the release (the `sha256sum` format, names only, sorted) and SHA256SUMS.sig is its
       # Ed25519 signature (the 78-byte FASG file of fa/core/crypto.h) made with the release key. The editor's update and
       # `factoria setup players` download both and refuse a package the signed list does not name or does not match
-      # (fa/tooling/release_keys.h). The factoria that signs is the one of the linux-x64 package of this very release; the
-      # key reaches only this step, as the secret FA_RELEASE_SIGNING_KEY (the 64 hex characters `crypto.keygen` writes), and
-      # nothing here prints it. Then the signature is verified in the same job with the public key of docs/GETTING_STARTED.md
-      # (the current key of fa/tooling/release_keys.cpp; a test keeps the three equal). A tag without the secret cannot
-      # publish an unsigned release.
+      # (fa/tooling/release_keys.h). The factoria that signs is the one of the linux-x64 package of this very release; it
+      # is a dynamically linked program (X11, OpenGL, EGL, ALSA) and this runner has none of those libraries by default
+      # (the v0.40.0 to v0.42.0 runs died on `libEGL.so.1: cannot open shared object file`), so `prepare` installs exactly
+      # the ones `ldd` reports missing, and says which are still missing when apt cannot. All of it is
+      # scripts/release-sign.sh, which the job `sign-check` below runs on every pull request with a throwaway key.
+      - name: Install the libraries of the factoria that signs
+        run: src/scripts/release-sign.sh prepare dist "$RUNNER_TEMP/signer"
+
+      # The release key reaches only this step, as an environment variable of the step (the 64 hex characters `crypto.keygen`
+      # writes), and nothing here prints it. A tag without the secret cannot publish an unsigned release. RELEASE_VERSION holds this
+      # release's tag and is made before the list, so the signed list names it like every other file (no rollback: the
+      # updater and `factoria setup players` require it to equal the tag they asked for).
       - name: Sign the checksums of the release
         env:
           FA_RELEASE_SIGNING_KEY: ${{ secrets.FA_RELEASE_SIGNING_KEY }}
@@ -880,30 +906,15 @@ jobs:
             echo "::error::the secret FA_RELEASE_SIGNING_KEY is not set in the environment release (nor in the repository): a release is never published without a signed SHA256SUMS (docs/design/BUILDING_RELEASE.md, 'Signing the release checksums')"
             exit 1
           fi
-          # RELEASE_VERSION holds this release's tag. It is made before the list, so the signed list names it like every other
-          # file: whoever serves old signed files under a newer tag (a rollback) is told by it. The updater and
-          # `factoria setup players` require it to equal the tag they asked for.
-          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::the tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH: the updater could not place this release"
-            exit 1
-          fi
-          printf '%s\n' "$GITHUB_REF_NAME" > dist/RELEASE_VERSION
-          (cd dist && find . -maxdepth 1 -type f -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > SHA256SUMS
-          test -s SHA256SUMS
-          grep -q '  RELEASE_VERSION$' SHA256SUMS
-          mv SHA256SUMS dist/SHA256SUMS
-          cat dist/SHA256SUMS
-          signer="$RUNNER_TEMP/signer"
-          mkdir -p "$signer"
-          tar -xzf dist/FactorIA-linux-x64.tar.gz -C "$signer"
-          "$signer/FactorIA/factoria" call crypto.sign_file '{"file":"dist/SHA256SUMS","keyEnv":"FA_RELEASE_SIGNING_KEY"}'
+          src/scripts/release-sign.sh sums dist "$GITHUB_REF_NAME"
+          src/scripts/release-sign.sh sign dist "$RUNNER_TEMP/signer" --key-env FA_RELEASE_SIGNING_KEY
 
+      # Verified in the same job with the public key of docs/GETTING_STARTED.md (the current key of
+      # fa/tooling/release_keys.cpp; a test keeps the three equal), then every file against the list.
       - name: Verify the signature of the checksums
         run: |
-          signer="$RUNNER_TEMP/signer"
-          "$signer/FactorIA/factoria" call crypto.verify_file '{"file":"dist/SHA256SUMS","publicKey":"d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e"}'
-          rm -rf "$signer"
-          (cd dist && sha256sum -c SHA256SUMS)
+          src/scripts/release-sign.sh verify dist "$RUNNER_TEMP/signer" d443b5fd7c2899e51526fcc4d8bc4374186d1517a82feecd04a1fe733d0fe06e
+          rm -rf "$RUNNER_TEMP/signer"
 
       # Build provenance (a signed statement, kept by GitHub, that these files were built by this workflow from this commit):
       # `gh attestation verify <file> --repo OxtailGames/FactorIA`. Pinned by commit, as every action that gets a write token
@@ -925,3 +936,55 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "FactorIA $GITHUB_REF_NAME" --notes-file notes.md
+
+  # The pull request run of `publish`'s signing path (docs/design/BUILDING_RELEASE.md, "Signing the release checksums"):
+  # `publish` runs only for a tag, so a break in it (a library the signing factoria needs, a changed command) used to show
+  # up on the day of a release. Here the same scripts/release-sign.sh runs on a clean runner over the packages this run
+  # built, with a key pair made in the job (`crypto.keygen`) that exists only here: it names no secret and no environment,
+  # publishes nothing and creates no release. It also checks that a list changed after signing, and a key that did not sign
+  # it, are refused.
+  sign-check:
+    name: Sign and verify the checksums (throwaway key)
+    if: github.event_name == 'pull_request'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: FactorIA-*
+          path: dist
+          merge-multiple: true
+
+      # The same copy `publish` makes, so the list has the same names.
+      - name: Keep the old macOS package name for older editors
+        run: cp dist/FactorIA-macos-universal.tar.gz dist/FactorIA-macos-arm64.tar.gz
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          path: src
+          sparse-checkout: scripts/release-sign.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Install the libraries of the factoria that signs
+        run: src/scripts/release-sign.sh prepare dist "$RUNNER_TEMP/signer"
+
+      - name: Sign and verify with a throwaway key
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          sign="src/scripts/release-sign.sh"
+          signer="$RUNNER_TEMP/signer"
+          "$sign" sums dist v0.0.0
+          public="$("$sign" throwaway "$signer" "$RUNNER_TEMP/throwaway.key")"
+          echo "throwaway public key: $public"
+          "$sign" sign dist "$signer" --key-file "$RUNNER_TEMP/throwaway.key"
+          "$sign" verify dist "$signer" "$public"
+          # Another key does not verify it.
+          other="$("$sign" throwaway "$signer" "$RUNNER_TEMP/other.key")"
+          if "$sign" verify dist "$signer" "$other" > /dev/null 2>&1; then fail "a signature verified with a key that did not make it"; fi
+          # A list changed after it was signed does not verify either.
+          cp dist/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS.signed"
+          echo "tampered" >> dist/SHA256SUMS
+          if "$sign" verify dist "$signer" "$public" > /dev/null 2>&1; then fail "a changed SHA256SUMS verified"; fi
+          cp "$RUNNER_TEMP/SHA256SUMS.signed" dist/SHA256SUMS
+          "$sign" verify dist "$signer" "$public"

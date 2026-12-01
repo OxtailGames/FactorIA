@@ -291,7 +291,9 @@ What a workflow runs is named by its content, never by a name someone can move.
   (`gh api repos/ccache/ccache/releases/tags/v<version>`), Inno Setup publishes it in the signed
   `innosetup-<version>.exe.issig` beside the installer (GitHub release `is-<version with _>` of `jrsoftware/issrc`). To
   move a pin, change the version, the URL and the hash together. The Windows installer is run only after the check, with
-  `/VERYSILENT`. The WARP package keeps its own hash check (`WARP_SHA256` in `ci.yml`), and the tools `factoria setup`
+  `/VERYSILENT`. The downloads of the CI and release scripts (`ci-fetch.sh`, `package-appimage.sh`, `bundle-sokol-shdc.sh`,
+  `compile_shaders.sh`) call `curl --retry 5 --retry-delay 5 --retry-all-errors`: GitHub's release assets sometimes answer
+  a status curl does not count as transient (`error: 618`), which plain `--retry` gives up on. The WARP package keeps its own hash check (`WARP_SHA256` in `ci.yml`), and the tools `factoria setup`
   downloads are checked against the table of `fa/tooling/setup.h`. The test refuses a `curl`, `wget`,
   `Invoke-WebRequest` or `choco install` in a workflow (the WARP download is the one named exception), and it runs
   `ci-fetch.sh` on a `file://` URL: right hash keeps the file, wrong hash leaves neither the file nor its `.part`. The

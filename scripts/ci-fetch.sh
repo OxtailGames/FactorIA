@@ -42,7 +42,9 @@ sha256_of() {
 part="$out.part"
 trap 'rm -f "$part"' EXIT  # a failed download or a wrong hash leaves no .part
 rm -f "$part" "$out"
-curl -fsSL --retry 3 --retry-delay 5 -o "$part" "$url"
+# GitHub release assets sometimes answer a non-standard 5xx (curl: (22) ... error: 618) that --retry alone does not retry;
+# --retry-all-errors does (curl 7.71 and newer: Ubuntu 22.04 and later, macOS, Git for Windows).
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$part" "$url"
 actual="$(sha256_of "$part")"
 if [ "$actual" != "$expected" ]; then
     rm -f "$part"
