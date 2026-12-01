@@ -26,7 +26,7 @@
 set -euo pipefail
 
 die() {
-    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::error::$*"; else echo "error: $*" >&2; fi
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::error::$*" >&2; else echo "error: $*" >&2; fi
     exit 1
 }
 
@@ -128,6 +128,7 @@ cmd_sums() {
     test -s "$list"
     grep -q '  RELEASE_VERSION$' "$list"
     mv "$list" "$dist/SHA256SUMS"
+    chmod 644 "$dist/SHA256SUMS"  # mktemp made it 0600
     cat "$dist/SHA256SUMS"
 }
 

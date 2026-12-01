@@ -740,7 +740,7 @@ jobs:
             cat "$tmp/android-report.json"
             cat "$tmp/android-export.err" >&2
             [[ "$status" == 0 ]] && break
-            if [[ "$attempt" == 1 ]] && cat "$tmp/android-report.json" "$tmp/android-export.err" | grep -Eiq 'could not (resolve|get|head|download)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code 5|sslhandshake'; then
+            if [[ "$attempt" == 1 ]] && grep -Eiqs 'could not (resolve|get|head|download)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code 5|sslhandshake' "$tmp/android-report.json" "$tmp/android-export.err"; then
               echo "::warning::the Android export could not download a Gradle dependency; running it once more"
               continue
             fi
@@ -948,6 +948,7 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: package
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:

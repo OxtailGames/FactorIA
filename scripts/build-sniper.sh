@@ -206,7 +206,7 @@ pull_image() {
     if command -v timeout > /dev/null; then cap=(timeout -k 30 "$limit"); fi
     for ((attempt = 1; attempt <= tries; attempt++)); do
         echo "==> $engine pull $image (try $attempt of $tries, at most ${limit}s)"
-        if "${cap[@]}" "$engine" pull "$image"; then return 0; fi
+        if ${cap[@]+"${cap[@]}"} "$engine" pull "$image"; then return 0; fi
         echo "warning: '$engine pull $image' failed or timed out (try $attempt of $tries)" >&2
         if [[ "$attempt" -lt "$tries" ]]; then sleep $((attempt * 15)); fi
     done

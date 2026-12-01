@@ -63,7 +63,10 @@ if [ -z "$SHDC" ]; then
         URL="https://raw.githubusercontent.com/floooh/sokol-tools-bin/$SHDC_COMMIT/bin/$DIR/$EXE"
         echo "sokol-shdc not found at $SHDC; fetching $URL ..." >&2
         mkdir -p "$(dirname "$SHDC")"
-        curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o "$SHDC.part" "$URL"
+        # --retry-all-errors (curl 7.71+) also retries the odd statuses plain --retry skips; older curl lacks it.
+        RETRY_ALL=""
+        case "$(curl --help all 2> /dev/null)" in *--retry-all-errors*) RETRY_ALL="--retry-all-errors" ;; esac
+        curl -fL --retry 5 --retry-delay 5 $RETRY_ALL -o "$SHDC.part" "$URL"
         want="SHDC_SHA256_$DIR"
         if [ "$(sha256_of "$SHDC.part")" != "${!want}" ]; then
             rm -f "$SHDC.part"
