@@ -440,6 +440,8 @@ struct ScriptSystem::Impl {
 
     // ================= errors
     ScriptError error_from_exception(JSValueConst exc, const std::string& entityId, const std::string& where);
+    // The stack of the exception the watchdog raised (where the script was when it was stopped), or "".
+    std::string cut_stack(JSValueConst exc);
     // The heap holds 90% of runtime.scriptMemoryMB or more (an uncaught null then means QuickJS ran out of memory).
     bool heap_near_cap() const;
     void record_error(ScriptError e, const std::string& where);

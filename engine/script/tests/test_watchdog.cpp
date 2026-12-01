@@ -64,6 +64,13 @@ export default class Busy extends Behaviour {
     h.step_frames(10);
     for (const ScriptError& e : h.scripts.errors()) MESSAGE(e.to_string());
     CHECK(count_errors(h.scripts, "took too long") == 1);
+    // The error's stack says where the script was when it was stopped: the line of the loop.
+    int located = 0;
+    for (const ScriptError& e : h.scripts.errors())
+        if (e.message.find("took too long") != std::string::npos &&
+            e.stack.find("scripts/stuck.js:4") != std::string::npos)
+            ++located;
+    CHECK(located == 1);
     auto frames = h.scripts.eval("frames");
     REQUIRE(frames.ok());
     CHECK(frames->get<int>() == 10);
