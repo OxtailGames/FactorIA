@@ -135,9 +135,9 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   (paths, sizes, codecs, offsets) is inside the sealed index, so nothing in the file names a path. The key check is
   `HKDF(key, no salt, "FactorIA pack key check")` truncated to 8 bytes and does not depend on the salt: a different key fails
   there (`PackErrorKind::WrongKey`), and an index that does not open with the right key (or a changed salt) is a changed pack
-  (`Tampered`). When the check differs, the reader opens the index once more with the header as THIS key's check would have
+  (`Tampered`). The one case that reads as `WrongKey` is an UNSIGNED encrypted pack whose salt and key check were both changed: the reader cannot tell it from a pack written with another key (a trusted signature, when the game requires one, catches it as `Tampered`). When the check differs, the reader opens the index once more with the header as THIS key's check would have
   written it: if that authenticates, the pack was written with this key and only the check bytes (header 32..39) were changed,
-  so it is `Tampered`, not `WrongKey`. The check reveals nothing the tag does not. A key derivation that fails is an error of
+  so it is `Tampered`, not `WrongKey` (without a trusted signature this is the only guard on the header). The check reveals nothing the tag does not. A key derivation that fails is an error of
   its own, never a check of zeros.
 - **Signing.** The block table holds the SHA-256 of each block's stored bytes (after encryption) instead of the XXH32, and 78
   bytes of detached `FASG` signature (`core/crypto.h`) sit between the index and the footer. The signature covers a domain

@@ -1,6 +1,6 @@
 // The SIGNING half of Ed25519 (RFC 8032, 5.1): turning a private seed into a public key and signing with it.
 //
-// FOR fa_tooling ONLY; NOT AN ENGINE API. Games never sign, so fa/core/crypto.h has verification and nothing else, and
+// FOR fa_tooling (and core's own tests and fuzz targets) ONLY; NOT AN ENGINE API. Games never sign, so fa/core/crypto.h has verification and nothing else, and
 // this header is the one door through which the developer tools (tools/common/src/crypto_sign.cpp) reach the secret-side
 // arithmetic. It lives in a separate object file of fa_core (ed25519_sign.cpp), which nothing in a game references, so the
 // linker leaves it out of a game's binary. Do not include it from engine code; use fa/tooling/crypto_sign.h from tools.

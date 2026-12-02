@@ -714,8 +714,9 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                                          crypto::ByteView(pack->header_.data() + kKeyCheckAt, kKeyCheckSize))) {
             // A key check that differs is a wrong key, or a header that was changed: told apart by the index. The index's
             // AAD holds the header bytes, so it is opened with the header as it would be with THIS key's check; if it
-            // authenticates, the pack was written with this key and only the check bytes were changed (the signature, when
-            // there is one, caught any change of the header before this point). The check is not secret and the probe
+            // authenticates, the pack was written with this key and only the check bytes were changed (a signature
+            // from a trusted signer, when options ask for one or name a trusted key, caught any change of the header before
+            // this point; an unsigned pack, or one whose signer is not trusted, has no such guard). The check is not secret and the probe
             // gives a holder of the wrong key nothing: the index does not open under another key.
             KeyGuard probeKey;
             auto probeDerived =
@@ -725,8 +726,11 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
             crypto::secure_zero(probeDerived.value());
             auto expectedHeader = pack->header_;
             std::copy(check.value().begin(), check.value().end(), expectedHeader.begin() + kKeyCheckAt);
-            if (crypto::aead_open(probeKey.key, make_nonce(kDomainIndex, 0), index_aad(expectedHeader), index).ok())
-                return tampered_pack(name, "its key check was changed");
+            auto probed =
+                crypto::aead_open(probeKey.key, make_nonce(kDomainIndex, 0), index_aad(expectedHeader), index);
+            const bool probeOk = probed.ok();
+            if (probeOk) crypto::secure_zero(probed.value().data(), probed.value().size());
+            if (probeOk) return tampered_pack(name, "its key check was changed");
             return pack_problem(kPackWrongKeyText, name, "its key check does not match",
                                 "This copy of the game was built with another key than the one its files were exported "
                                 "with. Install the game again; a developer exports it again with the project's key.");

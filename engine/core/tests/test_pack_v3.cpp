@@ -652,6 +652,7 @@ Bytes block_aad_of(const Bytes& header, std::uint32_t index, bool raw) {
     return aad;
 }
 
+// KEEP IN SYNC with forge_v3 in tools/fuzz/targets/pak.cpp (the v3_forged_*.bin seeds are inputs of that forger).
 // A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to reach
 // the index parser with an index the writer would never write.
 Bytes forge_pack(Mode mode, const Bytes& data, const Bytes& indexBody) {

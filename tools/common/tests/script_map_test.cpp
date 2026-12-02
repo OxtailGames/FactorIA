@@ -335,12 +335,13 @@ TEST_CASE("script.symbolicate: an oversized trace or map is refused with what to
     auto fine =
         reg.call("script.symbolicate", Json::object({{"map", mapFile}, {"trace", std::string(1024 * 1024, 'x')}}));
     CHECK(fine.ok);
-    // A map file over 64 MB (a sparse-ish file of spaces) is refused before it is read.
+    // A map file over 64 MB (a sparse file) is refused before it is read.
     const std::string hugeFile = tmp.sub("huge.scriptmap.json");
     {
-        std::ofstream out(stdfs::path(hugeFile), std::ios::binary);
-        const std::string chunk(1024 * 1024, ' ');
-        for (int i = 0; i < 65; ++i) out << chunk;
+        {
+            std::ofstream out(stdfs::path(hugeFile), std::ios::binary);
+        }
+        stdfs::resize_file(stdfs::path(hugeFile), 65ull * 1024 * 1024);  // sparse: no 65 MB written
     }
     auto huge = reg.call("script.symbolicate", Json::object({{"map", hugeFile}, {"trace", "x"}}));
     CHECK_FALSE(huge.ok);
@@ -394,4 +395,49 @@ TEST_CASE("script map: a malformed map names the JSON pointer of the fault") {
         R"({"format":"factoria.scriptmap/1","buildId":"0123456789abcdef","modules":[{"file":"a.js","functions":[{"name":"x","line":"3","column":1e30}]}]})");
     REQUIRE(typed.ok());
     CHECK(typed->modules[0].functions[0].line == 0);
+}
+
+TEST_CASE("script.symbolicate: a log of several builds resolves only the frames of the map's build") {
+    ScriptMap map;
+    map.buildId = "0123456789abcdef";
+    ScriptMapModule a;
+    a.file = "scripts/a.js";
+    a.functions = {{"go", "go", 1, 1, 2}};
+    map.modules = {a};
+    const std::string frame = "    at go (<null>:0:1)\n";
+    auto r =
+        symbolicate_trace(map, "script build ffffffffffffffff\n" + frame + "script build 0123456789abcdef\n" + frame);
+    REQUIRE(r.ok());
+    REQUIRE((*r)["frames"].size() == 2);
+    CHECK((*r)["frames"][0]["status"] == "otherBuild");
+    CHECK((*r)["frames"][0].contains("note"));
+    CHECK_FALSE((*r)["frames"][0].contains("file"));
+    CHECK((*r)["frames"][1]["status"] == "resolved");
+    CHECK((*r)["otherBuild"] == 1);
+    CHECK((*r)["resolved"] == 1);
+}
+
+TEST_CASE("script.symbolicate: a single candidate is only probable when the map does not list every function") {
+    ScriptMap map;
+    map.buildId = "0123456789abcdef";
+    ScriptMapModule a, b;
+    a.file = "scripts/a.js";
+    a.functions = {{"go", "go", 1, 1, 2}};
+    b.file = "scripts/b.js";
+    map.modules = {a, b};
+    auto sure = symbolicate_trace(map, "    at go (<null>:0:1)\n");
+    REQUIRE(sure.ok());
+    CHECK((*sure)["frames"][0]["status"] == "resolved");
+    map.modules[1].analysed = false;
+    auto probable = symbolicate_trace(map, "    at go (<null>:0:1)\n");
+    REQUIRE(probable.ok());
+    CHECK((*probable)["frames"][0]["status"] == "probable");
+    CHECK((*probable)["frames"][0].contains("note"));
+    CHECK((*probable)["probable"] == 1);
+    CHECK((*probable)["resolved"] == 0);
+    map.modules[1].analysed = true;
+    map.keptDebugInfo = {"scripts/lazy.js"};
+    auto kept = symbolicate_trace(map, "    at go (<null>:0:1)\n");
+    REQUIRE(kept.ok());
+    CHECK((*kept)["frames"][0]["status"] == "probable");
 }
