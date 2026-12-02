@@ -1,0 +1,307 @@
+// `--release` iOS exports with export.protect: game.pak (encrypted, signed) in place of the game/ folder, the keys of the game as
+// player_slot.bin for the build of the app, and the build phase (platforms/common/patch_player_slot.cmake) that writes them into
+// the linked player before Xcode signs it. The keys come from an injected environment, never the real one.
+#include <doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "fa/core/crypto.h"
+#include "fa/core/fs.h"
+#include "fa/core/pack.h"
+#include "fa/core/player_slot.h"
+#include "fa/core/process.h"
+#include "fa/tooling/export.h"
+#include "fa/tooling/player_slot_patch.h"
+#include "fa/tooling/project_keys.h"
+#include "fa/tooling/scaffold.h"
+#include "fa/tooling/setup.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+const char* kKeyHex = "5555555555555555555555555555555555555555555555555555555555555555";
+const char* kSeedHex = "6666666666666666666666666666666666666666666666666666666666666666";
+
+bool contains(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
+
+struct IosSetup {
+    testing::TempDir tmp;
+    std::string proj;
+    std::map<std::string, std::string> vars;
+    ExportEnvLookup env;
+    explicit IosSetup(bool encrypt = true, std::optional<bool> sign = std::nullopt, bool withProtect = true) {
+        ScaffoldOptions so;
+        so.name = "Pack Test";
+        so.id = "com.example.packtest";
+        proj = tmp.sub("proj");
+        auto r = create_project(proj, "2d-platformer", so);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const stdfs::path file = stdfs::path(proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        if (withProtect) {
+            Json protect = Json::object({{"encrypt", encrypt}});
+            if (sign) protect["sign"] = *sign;
+            (*j)["export"]["protect"] = protect;
+        }
+        testing::write_all(file, j->dump(2));
+        vars["FACTORIA_HOME"] = tmp.sub("fhome");
+        vars["FACTORIA_PACK_KEY"] = kKeyHex;
+        vars["FACTORIA_PACK_SIGNING_SEED"] = kSeedHex;
+        env = [this](const std::string& name) {
+            auto it = vars.find(name);
+            return it == vars.end() ? std::string() : it->second;
+        };
+    }
+    ExportOptions options(bool release) const {
+        ExportOptions o;
+        o.projectDir = proj;
+        o.platform = "ios";
+        o.outDir = tmp.sub("out");
+        const stdfs::path mobile = tmp.sub("download/mobile");
+        for (const char* slice : {"iphoneos", "iphonesimulator"})
+            testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", "fake");
+        o.mobileDir = mobile.string();
+        o.release = release;
+        o.keyEnv = env;
+        return o;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("export ios protect: a release export packs the game, keeps no game/ folder and writes the player slot") {
+    IosSetup s;
+    auto r = export_project(s.options(true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK(stdfs::is_regular_file(root / "game.pak"));
+    CHECK_FALSE(stdfs::exists(root / "game"));
+    CHECK(r->pack == "game.pak");
+    CHECK(r->protect.encrypted);
+    CHECK(r->protect.signedPack);
+    CHECK(r->protect.keyId.size() == 16);
+    for (const std::string& w : r->warnings) CHECK_FALSE(contains(w, "export.protect"));
+
+    // The pack opens with the game's keys and only with them.
+    auto keys = load_project_keys(s.proj, s.env);
+    REQUIRE(keys.ok());
+    CHECK_FALSE(PackReader::open(root / "game.pak").ok());
+    PackOpenOptions good;
+    good.key = *parse_key_hex(kKeyHex, "test");
+    good.trustedKeys.push_back(keys->signing.publicKey);
+    good.requireSignature = true;
+    auto pack = PackReader::open(root / "game.pak", good);
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
+    CHECK((*pack)->read("factoria.json").ok());
+    pack->reset();
+
+    // The slot's content: 120 bytes that read back as a slot with both keys, the pack key behind its mask.
+    const std::string slotBytes = testing::read_all(root / "player_slot.bin");
+    REQUIRE(slotBytes.size() == 120);
+    std::string slot = slotBytes + std::string(kPlayerSlotSize - slotBytes.size(), '\xA5');
+    const std::vector<std::uint8_t> asBytes(slot.begin(), slot.end());
+    auto info = read_player_slot_bytes(asBytes, "player_slot.bin");
+    REQUIRE_MESSAGE(info.ok(), (info.ok() ? "" : info.error().message));
+    CHECK(info->hasPackKey);
+    CHECK(info->hasPublicKey);
+    CHECK(info->keyIdHex == r->protect.keyId);
+    const auto digest = crypto::sha256(crypto::ByteView(good.key->data(), 32));
+    CHECK(info->packKeySha256 == crypto::hex_encode(digest));
+
+    // No file of the export holds the pack key or the signing seed in the clear (raw or as hex): the key is hidden behind the mask
+    // in player_slot.bin, and the seed never leaves the key store.
+    const std::string packKeyRaw(32, '\x55');
+    const std::string seedRaw(32, '\x66');
+    for (const auto& entry : stdfs::recursive_directory_iterator(root)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string data = testing::read_all(entry.path());
+        const std::string name = entry.path().filename().string();
+        CHECK_MESSAGE(!contains(data, packKeyRaw), name);
+        CHECK_MESSAGE(!contains(data, seedRaw), name);
+        CHECK_MESSAGE(!contains(data, kKeyHex), name);
+        CHECK_MESSAGE(!contains(data, kSeedHex), name);
+    }
+}
+
+TEST_CASE("export ios protect: build_ios.sh and the project hand the pack and the slot to the build, not the game folder") {
+    IosSetup s;
+    auto r = export_project(s.options(true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    const std::string script = testing::read_all(root / "build_ios.sh");
+    CHECK(contains(script, "-DFA_GAME_PACK=\"$HERE/game.pak\""));
+    CHECK(contains(script, "-DFA_GAME_PLAYER_SLOT=\"$HERE/player_slot.bin\""));
+    CHECK_FALSE(contains(script, "FA_GAME_PROJECT_DIR"));
+    // The prebuilt project has the build phase: game_pack.cmake runs patch_player_slot.cmake after the link, with the executable
+    // and the slot file.
+    const std::string cmake = testing::read_all(root / "CMakeLists.txt");
+    CHECK(contains(cmake, "cmake/game_pack.cmake"));
+    CHECK(contains(cmake, "fa_ios_add_game_pack(factoria_player)"));
+    CHECK(contains(cmake, "FA_GAME_PACK"));
+    const std::string phase = testing::read_all(root / "cmake" / "game_pack.cmake");
+    CHECK(contains(phase, "add_custom_command(TARGET ${target} POST_BUILD"));
+    CHECK(contains(phase, "-DEXE=$<TARGET_BUNDLE_CONTENT_DIR:${target}>/$<TARGET_FILE_NAME:${target}>"));
+    CHECK(contains(phase, "-DSLOT=${FA_GAME_PLAYER_SLOT}"));
+    CHECK(contains(phase, "patch_player_slot.cmake"));
+    CHECK(contains(phase, "game.pak"));
+    CHECK(stdfs::exists(root / "cmake" / "patch_player_slot.cmake"));
+    // The next steps say where the keys live and when they are written.
+    bool said = false;
+    for (const std::string& step : r->nextSteps)
+        said = said || (contains(step, "player_slot.bin") && contains(step, "BEFORE Xcode signs"));
+    CHECK(said);
+}
+
+TEST_CASE("export ios protect: without protection, or in a development export, the game stays a game/ folder") {
+    {
+        IosSetup s(false, false);  // encrypt and sign both off
+        auto r = export_project(s.options(true));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const stdfs::path root = r->outputDir;
+        CHECK(stdfs::exists(root / "game" / "factoria.json"));
+        CHECK_FALSE(stdfs::exists(root / "game.pak"));
+        CHECK_FALSE(stdfs::exists(root / "player_slot.bin"));
+        const std::string script = testing::read_all(root / "build_ios.sh");
+        CHECK(contains(script, "-DFA_GAME_PROJECT_DIR=\"$HERE/game\""));
+        CHECK_FALSE(contains(script, "FA_GAME_PACK"));
+    }
+    {
+        IosSetup s;  // protect is on, but a development export never encrypts or signs
+        auto r = export_project(s.options(false));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(stdfs::exists(stdfs::path(r->outputDir) / "game" / "factoria.json"));
+        CHECK_FALSE(stdfs::exists(stdfs::path(r->outputDir) / "game.pak"));
+        CHECK_FALSE(r->protect.active());
+    }
+}
+
+#if !defined(_WIN32)
+// The build phase itself, run with the CMake of this machine (dd is part of macOS, where the phase runs) on a stand-in for the
+// linked player: the executable, or the .debug.dylib of a Debug build that the executable only loads.
+namespace {
+
+struct PhaseRun {
+    int exitCode = -1;
+    std::string output;
+};
+
+PhaseRun run_phase(const std::string& cmake, const stdfs::path& script, const stdfs::path& exe, const stdfs::path& slot) {
+    ProcessOptions o;
+    o.argv = {cmake, "-DEXE=" + exe.string(), "-DSLOT=" + slot.string(), "-P", script.string()};
+    o.timeoutSeconds = 60;
+    auto r = run_process(o);
+    PhaseRun out;
+    if (r.ok()) {
+        out.exitCode = r->exitCode;
+        out.output = r->stdoutText + r->stderrText;
+    }
+    return out;
+}
+
+// An unpatched slot in the middle of some bytes: what the linker leaves in an executable.
+std::string player_like(char fill, std::size_t slots) {
+    std::string slot(kPlayerSlotSize, '\xA5');
+    const auto marker = player_slot_marker();
+    for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
+    slot[kPlayerSlotVersionAt] = 1;
+    slot[kPlayerSlotFlagsAt] = 0;
+    std::string out = std::string(1001, fill);  // an odd length: the slot is not at a round offset
+    for (std::size_t i = 0; i < slots; ++i) out += slot + std::string(777, fill);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("export ios protect: the build phase writes the keys into the player's slot and into nothing else") {
+    const std::string cmake = find_cmake();
+    if (cmake.empty()) {
+        MESSAGE("no CMake 3.24 found: the build phase of an iOS export is not run on this machine");
+        return;
+    }
+    IosSetup s;
+    auto r = export_project(s.options(true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    const stdfs::path script = root / "cmake" / "patch_player_slot.cmake";
+    const stdfs::path slotFile = root / "player_slot.bin";
+    const auto reader = [](const stdfs::path& file) {
+        const std::string text = testing::read_all(file);
+        return read_player_slot_bytes(std::vector<std::uint8_t>(text.begin(), text.end()), file.filename().string());
+    };
+
+    SUBCASE("a thin executable, and a universal one with a slot in each slice") {
+        for (const std::size_t slots : {std::size_t(1), std::size_t(2)}) {
+            const stdfs::path exe = s.tmp.sub("app" + std::to_string(slots) + "/factoria_player");
+            const std::string before = player_like('\x11', slots);
+            testing::write_all(exe, before);
+            auto run = run_phase(cmake, script, exe, slotFile);
+            REQUIRE_MESSAGE(run.exitCode == 0, run.output);
+            const std::string after = testing::read_all(exe);
+            REQUIRE(after.size() == before.size());
+            // Only the version, flags, mask, masked key and public key changed: the marker and the reserved bytes are as found.
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < after.size(); ++i) changed += after[i] != before[i];
+            CHECK(changed <= slots * (1 + 96));
+            CHECK(changed > slots * 60);
+            if (slots == 1) {
+                auto info = reader(exe);
+                REQUIRE_MESSAGE(info.ok(), (info.ok() ? "" : info.error().message));
+                CHECK(info->hasPackKey);
+                CHECK(info->hasPublicKey);
+                CHECK(info->keyIdHex == r->protect.keyId);
+            } else {
+                // Each slice's slot holds the keys (the readers take a file with two markers for a fat Mach-O only, so the bytes
+                // are checked here).
+                std::size_t at = 0, found = 0;
+                const std::string marker(reinterpret_cast<const char*>(player_slot_marker().data()), kPlayerSlotMarkerSize);
+                while ((at = after.find(marker, at)) != std::string::npos) {
+                    CHECK((static_cast<unsigned char>(after[at + kPlayerSlotFlagsAt]) & 3) == 3);
+                    CHECK(after.compare(at + kPlayerSlotMaskAt, 96, testing::read_all(slotFile), kPlayerSlotMaskAt, 96) == 0);
+                    ++found;
+                    ++at;
+                }
+                CHECK(found == 2);
+            }
+        }
+    }
+    SUBCASE("a Debug build: the executable is a stub, the code and the slot are in its .debug.dylib") {
+        const stdfs::path exe = s.tmp.sub("debug/factoria_player");
+        testing::write_all(exe, std::string(500, '\x22'));
+        testing::write_all(stdfs::path(exe.string() + ".debug.dylib"), player_like('\x33', 1));
+        auto run = run_phase(cmake, script, exe, slotFile);
+        REQUIRE_MESSAGE(run.exitCode == 0, run.output);
+        auto info = reader(stdfs::path(exe.string() + ".debug.dylib"));
+        REQUIRE_MESSAGE(info.ok(), (info.ok() ? "" : info.error().message));
+        CHECK(info->hasPackKey);
+        CHECK(testing::read_all(exe) == std::string(500, '\x22'));
+    }
+    SUBCASE("a player without a slot is an error that says which libraries to use, and nothing is written") {
+        const stdfs::path exe = s.tmp.sub("old/factoria_player");
+        testing::write_all(exe, std::string(3000, '\x44'));
+        auto run = run_phase(cmake, script, exe, slotFile);
+        CHECK(run.exitCode != 0);
+        CHECK(contains(run.output, "no player slot"));
+        CHECK(testing::read_all(exe) == std::string(3000, '\x44'));
+    }
+    SUBCASE("a missing or damaged slot file is refused before anything is written") {
+        const stdfs::path exe = s.tmp.sub("bad/factoria_player");
+        const std::string before = player_like('\x55', 1);
+        testing::write_all(exe, before);
+        CHECK(run_phase(cmake, script, exe, s.tmp.sub("nowhere.bin")).exitCode != 0);
+        testing::write_all(s.tmp.sub("short.bin"), std::string(50, 'x'));
+        auto run = run_phase(cmake, script, exe, s.tmp.sub("short.bin"));
+        CHECK(run.exitCode != 0);
+        CHECK(contains(run.output, "not a player slot"));
+        CHECK(testing::read_all(exe) == before);
+    }
+}
+#endif

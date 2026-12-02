@@ -799,7 +799,11 @@ Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& pl
 stdfs::path notices_dir(const Project& p, const std::string& platform, const stdfs::path& outRoot) {
     if (platform == "macos") return outRoot / (fs_safe_name(p.name) + ".app") / "Contents" / "Resources";
     if (platform == "android") return outRoot / "app" / "src" / "main" / "assets";
-    if (platform == "ios") return outRoot / "game";
+    if (platform ==
+        "ios") {  // an iOS export with export.protect has game.pak and no game/ folder: the notices sit next to it
+        std::error_code ec;
+        return stdfs::exists(os_path(outRoot / "game.pak"), ec) ? outRoot : outRoot / "game";
+    }
     return outRoot;
 }
 
@@ -1348,16 +1352,18 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
-        // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
-        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
+        // export.protect: desktop, web and iOS (the keys reach the app through its build, export_ios.cpp); an Android export
+        // ships the game as plain files for now.
+        if (platform == "android" && options.release &&
+            (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
             const bool encrypt = p.settings.protect.encrypt_for(true);
             const bool sign = p.settings.protect.sign_for(true);
             const std::string what = encrypt && sign ? "encrypt and sign"
                                      : encrypt       ? "encrypt"
                                                      : "sign (on by default for a release)";
             report.warnings.push_back(
-                "export.protect (" + what + ") applies to desktop and web only in this version: this " +
-                (platform == "android" ? "Android" : "iOS") + " export does not " +
+                "export.protect (" + what +
+                ") applies to desktop, web and iOS only in this version: this Android export does not " +
                 (encrypt && sign ? "encrypt or sign the game"
                  : encrypt       ? "encrypt the game"
                                  : "sign the game") +
@@ -1465,7 +1471,10 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / "
         "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
         "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs, "
-        "and android and ios exports ignore export.protect (a warning says so). Code-sign the player AFTER the export "
+        "and an android export ignores export.protect (a warning says so). An ios release export does the same with a "
+        "game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, "
+        "which a "
+        "build phase writes into the linked player before Xcode signs it. Code-sign a desktop player AFTER the export "
         "(it carries the keys). Those scripts have no line "
         "tables "
         "unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes "

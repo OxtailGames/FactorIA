@@ -59,6 +59,11 @@
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_MOBILE 1
 #endif
+// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web and
+// iOS entry points have them.
+#if !defined(FA_PLAYER_MOBILE) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define FA_PLAYER_PROTECTION 1
+#endif
 
 namespace stdfs = std::filesystem;
 
@@ -69,7 +74,7 @@ namespace {
 // reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
 
-#if !defined(FA_PLAYER_MOBILE)  // the desktop and web entry points use these; the mobile players have no protection yet
+#if defined(FA_PLAYER_PROTECTION)  // the desktop, web and iOS entry points use these
 // How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only
 // with it, and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public
 // key, the demand that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be
@@ -117,7 +122,7 @@ std::string protected_pack_message(const fa::Error& error) {
 }
 
 // What a protected player says when it has no game.pak of its own to run (it never runs a loose game folder).
-[[maybe_unused]] const char* const kProtectedNoPackMessage =  // only the desktop entry point uses it
+[[maybe_unused]] const char* const kProtectedNoPackMessage =  // only the desktop and iOS entry points use it
     "This copy of the game cannot open its files: its game.pak is missing. Install the game again.";
 #endif
 
@@ -854,6 +859,8 @@ int main(int argc, char** argv) {
 // ------------------------------------------------------------------------------------------------
 // Mobile: sokol_app owns the process entry point and calls sokol_main().
 // ------------------------------------------------------------------------------------------------
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #include "fa/platform/sokol_entry.h"
@@ -916,6 +923,61 @@ sapp_desc error_desc(const std::string& message) {
     s.window_title = "FactorIA error";
     return s;
 }
+
+#if !defined(__ANDROID__)
+// iOS: a protected player (its slot holds keys: `factoria export --platform ios --release` with export.protect writes them
+// into the executable during the app's build) runs ONLY the game.pak in the app bundle, opened with them, never a loose game/
+// folder. A player without keys mounts a game.pak when the bundle has one and otherwise runs the game/ folder, as before.
+// The game pack is <bundle resources>/game.pak, next to the game/ folder ios_bundle.mm names.
+//
+// A block of the pack is checked when it is read, so a changed one that something loads later ends the game as well: the
+// handler says so on stderr and in the log, as the macOS and Linux players do (iOS has no message box to show it in), and ends
+// the process; it may run on a worker thread, and the first call wins.
+[[noreturn]] void ios_end_game_changed(const fa::Error& error) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (said.test_and_set()) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
+    std::fprintf(stderr, "%s\n", protected_pack_message(error).c_str());
+    std::fflush(nullptr);
+    std::_Exit(1);
+}
+
+// Opens the game of the app. Returns "" when it is ready (`packMounted` says whether it is in the pack or in the game/ folder
+// at `gameDir`) and else the sentence the error screen shows. Nothing is mounted on an error.
+std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted) {
+    packMounted = false;
+    const stdfs::path pack = gameDir.parent_path() / "game.pak";
+    const bool guarded = [] {
+        fa::PackOpenOptions probe = slot_pack_options();
+        const bool has = is_protected(probe);
+        wipe_pack_options(probe);
+        return has;
+    }();
+    std::error_code ec;
+    if (!stdfs::is_regular_file(pack, ec)) {
+        if (!guarded) return {};
+        fa::log(
+            fa::LogLevel::Error, "player",
+            "this app holds the keys of its game, so it runs only the game.pak in the app bundle, and there is none "
+            "(it does not run a game folder)");
+        return kProtectedNoPackMessage;
+    }
+    fa::PackOpenOptions options = slot_pack_options();
+    auto mounted = fa::fs::mount_pack(pack, options);
+    wipe_pack_options(options);
+    if (!mounted.ok()) {
+        fa::log(fa::LogLevel::Error, "player", "game.pak: " + mounted.error().to_string());
+        const std::string said = protected_pack_message(mounted.error());
+        return said.empty() ? "error: " + mounted.error().to_string() : said;
+    }
+    if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { ios_end_game_changed(error); });
+    fa::fs::set_project_root(gameDir);  // the pack answers every project-relative read from here on
+    packMounted = true;
+    return {};
+}
+#endif
 
 }  // namespace
 
@@ -987,9 +1049,13 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     // Library/Caches next to Documents: backed up never, cleared by the system when space runs low.
     fa::fs::set_cache_dir(
         (stdfs::path(fa_player_ios_documents_dir()).parent_path() / "Library" / "Caches").generic_string());
-    if (!stdfs::exists(stdfs::path(cfg.projectDir) / fa::kProjectFileName))
-        return error_desc("No game in the app bundle (expected " + cfg.projectDir +
-                          "/factoria.json). Configure with -DFA_GAME_PROJECT_DIR=<game folder> "
+    bool packMounted = false;
+    if (const std::string stop = ios_open_game(cfg.projectDir, packMounted); !stop.empty()) return error_desc(stop);
+    if (packMounted ? !fa::fs::exists(fa::kProjectFileName)
+                    : !stdfs::exists(stdfs::path(cfg.projectDir) / fa::kProjectFileName))
+        return error_desc("No game in the app bundle (expected " + cfg.projectDir + "/factoria.json" +
+                          (packMounted ? " in game.pak" : "") +
+                          "). Configure with -DFA_GAME_PROJECT_DIR=<game folder> "
                           "(`factoria export --platform ios` does this).");
 #endif
     // A check run on a simulator or device (`player.run_ios_sim`, docs/MOBILE.md): `xcrun simctl launch` with

@@ -424,6 +424,13 @@ on bytes, so one function serves a Windows `.exe`, a Mach-O, an ELF, the `libfac
 - **Writing.** `patch_player_slot(path, values)` writes through `fs::write_bytes` (a temporary file in the same folder, the mode of
   the old file copied, `fs::replace_file`), so the executable bit survives and a reader never sees a half-written player. A file
   with the read-only attribute on Windows is made writable for the swap and put back. The 120 reserved bytes are left as found.
+- **iOS: the build patches it, after the link.** Xcode links the player after the export, so `export_ios` cannot call
+  `patch_player_slot`. It writes `player_slot.bin` (the first 120 bytes of a slot patched by `patch_player_slot_bytes`:
+  `ios_player_slot_blob`, `export_protect_ios.cpp`) next to `game.pak`, and a POST_BUILD step of the player target
+  (`platforms/ios/game_pack.cmake`: a Run Script phase after the link, before CodeSign) runs `cmake -P
+  platforms/common/patch_player_slot.cmake`, which finds the marker in the executable and in `<exe>.debug.dylib` (Xcode 16 debug
+  builds), checks the version byte and writes the flags and the mask..public-key bytes in place with `dd`. The Xcode project holds
+  the paths of the two files only.
 - **Tests.** `tools/common/tests/player_slot_patch_test.cpp` patches bytes made by the test, then a COPY OF A REAL linked program
   (`fa_player_slot_probe`, `tools/common/test_tools/`, which prints what its own slot says) and runs it; it also reads the slot of
   the real player. They run in Debug and Release builds.

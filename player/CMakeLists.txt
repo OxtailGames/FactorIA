@@ -10,6 +10,8 @@
 #
 # iOS / bundle options (cache variables, set by `factoria export --platform ios`):
 #   FA_GAME_PROJECT_DIR  game folder (contains factoria.json) copied into the bundle
+#   FA_GAME_PACK         instead of the game folder, a game.pak copied into the bundle (a release export with export.protect)
+#   FA_GAME_PLAYER_SLOT  with FA_GAME_PACK: player_slot.bin, the game's keys, written into the player after the link
 #   FA_GAME_BUNDLE_ID    CFBundleIdentifier      (default com.factoria.player)
 #   FA_GAME_NAME         display name            (default FactorIA Player)
 #   FA_GAME_VERSION      version, e.g. 1.2.3     (default 0.1.0)
@@ -59,6 +61,8 @@ elseif(FA_PLATFORM STREQUAL "ios")
     set(FA_GAME_BUILD "" CACHE STRING "Build number, CFBundleVersion (empty = the version)")
     set(FA_GAME_ORIENTATION "landscape" CACHE STRING "landscape | portrait | any")
     set(FA_GAME_PROJECT_DIR "" CACHE PATH "Game folder (contains factoria.json) to copy into the app bundle")
+    set(FA_GAME_PACK "" CACHE FILEPATH "game.pak to bundle instead of the game folder (a release export with export.protect)")
+    set(FA_GAME_PLAYER_SLOT "" CACHE FILEPATH "player_slot.bin: the game's keys, written into the player after the link (with FA_GAME_PACK)")
     set(FA_IOS_DEVELOPMENT_TEAM "" CACHE STRING "Apple developer team id used for signing")
     set(FA_GAME_ASSET_CATALOG "" CACHE PATH "Assets.xcassets folder with an AppIcon set, compiled into the app (optional)")
     set(FA_GAME_PRIVACY_MANIFEST "" CACHE FILEPATH "PrivacyInfo.xcprivacy copied to the root of the app bundle (optional)")
@@ -105,7 +109,11 @@ elseif(FA_PLATFORM STREQUAL "ios")
     target_include_directories(factoria_player_main PRIVATE ${CMAKE_BINARY_DIR}/generated)  # fa_build_fingerprint.h
     add_dependencies(factoria_player_main fa_build_fingerprint)
 
-    if(FA_GAME_PROJECT_DIR)
+    if(FA_GAME_PACK)
+        # A release export with export.protect: game.pak (and the keys of the game in the player), no game folder.
+        include(${FA_ROOT}/platforms/ios/game_pack.cmake)
+        fa_ios_add_game_pack(factoria_player)
+    elseif(FA_GAME_PROJECT_DIR)
         if(NOT EXISTS "${FA_GAME_PROJECT_DIR}/factoria.json")
             message(FATAL_ERROR "FA_GAME_PROJECT_DIR='${FA_GAME_PROJECT_DIR}' has no factoria.json. "
                 "Point it at the game folder, e.g. -DFA_GAME_PROJECT_DIR=/path/to/mygame")
