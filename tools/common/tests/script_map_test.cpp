@@ -441,3 +441,91 @@ TEST_CASE("script.symbolicate: a single candidate is only probable when the map 
     REQUIRE(kept.ok());
     CHECK((*kept)["frames"][0]["status"] == "probable");
 }
+
+namespace {
+ScriptMap two_build_map() {
+    ScriptMap map;
+    map.buildId = "0123456789abcdef";
+    ScriptMapModule a;
+    a.file = "scripts/a.js";
+    a.functions = {{"go", "go", 1, 1, 2}};
+    map.modules = {a};
+    return map;
+}
+}  // namespace
+
+TEST_CASE("script.symbolicate: a trace that alternates builds A, B, A resolves the frames of A only") {
+    const ScriptMap map = two_build_map();
+    const std::string frame = "    at go (<null>:0:1)\n";
+    const std::string a = "script build 0123456789abcdef\n", b = "script build ffffffffffffffff\n";
+    auto r = symbolicate_trace(map, a + frame + b + frame + a + frame);
+    REQUIRE(r.ok());
+    REQUIRE((*r)["frames"].size() == 3);
+    CHECK((*r)["frames"][0]["status"] == "resolved");
+    CHECK((*r)["frames"][1]["status"] == "otherBuild");
+    CHECK((*r)["frames"][2]["status"] == "resolved");
+    CHECK((*r)["resolved"] == 2);
+    CHECK((*r)["otherBuild"] == 1);
+    CHECK((*r)["build"]["traceBuilds"].size() == 2);
+    // The note names the map to use for the frame of the other build.
+    CHECK((*r)["frames"][1]["note"].get<std::string>().find("ffffffffffffffff") != std::string::npos);
+}
+
+TEST_CASE("script.symbolicate: frames before the first build line are read with the map") {
+    const ScriptMap map = two_build_map();
+    const std::string frame = "    at go (<null>:0:1)\n";
+    auto r = symbolicate_trace(map, frame + "script build ffffffffffffffff\n" + frame +
+                                        "script build 0123456789abcdef\n" + frame);
+    REQUIRE(r.ok());
+    REQUIRE((*r)["frames"].size() == 3);
+    CHECK((*r)["frames"][0]["status"] == "resolved");
+    CHECK((*r)["frames"][1]["status"] == "otherBuild");
+    CHECK((*r)["frames"][2]["status"] == "resolved");
+}
+
+TEST_CASE("script.symbolicate: a trace of a build that is not the map's is refused with the map to pass") {
+    const ScriptMap map = two_build_map();
+    auto r = symbolicate_trace(map, "script build ffffffffffffffff\n    at go (<null>:0:1)\n");
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("no map for this build") != std::string::npos);
+    CHECK(r.error().message.find("ffffffffffffffff") != std::string::npos);
+    CHECK(r.error().hint.find("ffffffffffffffff") != std::string::npos);
+    CHECK(r.error().hint.find("scriptMap") != std::string::npos);
+    // A log of several builds, none the map's: every build's frames are other runs, and the map still refuses.
+    auto many = symbolicate_trace(
+        map, "script build ffffffffffffffff\n    at go (<null>:0:1)\nscript build eeeeeeeeeeeeeeee\n");
+    REQUIRE_FALSE(many.ok());
+}
+
+TEST_CASE("script.symbolicate: a line names one build, the first valid marker, in the list and in the segments") {
+    const ScriptMap map = two_build_map();
+    const std::string frame = "    at go (<null>:0:1)\n";
+    // Two markers on one line: only the first counts, for the list of builds and for the frames that follow.
+    auto r = symbolicate_trace(map, "script build ffffffffffffffff script build 0123456789abcdef\n" + frame +
+                                        "script build 0123456789abcdef\n" + frame);
+    REQUIRE(r.ok());
+    CHECK((*r)["build"]["traceBuilds"].size() == 2);  // ffff... and 0123...: the second marker of line 1 adds nothing
+    CHECK((*r)["frames"][0]["status"] == "otherBuild");
+    CHECK((*r)["frames"][1]["status"] == "resolved");
+    // A marker of the wrong length is skipped and the next valid one on the line counts, in both places.
+    auto s = symbolicate_trace(map, "script build 12 script build ffffffffffffffff\n" + frame +
+                                        "script build 0123456789abcdef\n" + frame);
+    REQUIRE(s.ok());
+    CHECK((*s)["build"]["traceBuilds"].size() == 2);
+    CHECK((*s)["frames"][0]["status"] == "otherBuild");
+}
+
+TEST_CASE("script.symbolicate: the probable note names the modules the map does not list") {
+    ScriptMap map = two_build_map();
+    ScriptMapModule b;
+    b.file = "scripts/unread.js";
+    b.analysed = false;
+    map.modules.push_back(b);
+    map.keptDebugInfo = {"scripts/lazy.js"};
+    auto r = symbolicate_trace(map, "    at go (<null>:0:1)\n");
+    REQUIRE(r.ok());
+    const std::string note = (*r)["frames"][0]["note"].get<std::string>();
+    CHECK(note.find("scripts/unread.js") != std::string::npos);
+    CHECK(note.find("scripts/lazy.js") != std::string::npos);
+    CHECK(note.find("scripts/a.js") == std::string::npos);
+}

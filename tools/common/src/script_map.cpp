@@ -277,21 +277,36 @@ std::set<std::string> files_of(const Item& it) {
     return out;
 }
 
+// The build a trace line names: the first "script build <16 hex digits>" on it, lowercase; "" when it has none.
+std::string build_marker_of_line(std::string_view line) {
+    constexpr std::string_view kMark = "script build ";
+    for (std::size_t at = line.find(kMark); at != std::string_view::npos; at = line.find(kMark, at + 1)) {
+        std::size_t b = at + kMark.size(), e = b;
+        while (e < line.size() && std::isxdigit(static_cast<unsigned char>(line[e]))) ++e;
+        if (e - b != 16) continue;
+        std::string id(line.substr(b, 16));
+        for (char& c : id) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return id;
+    }
+    return std::string();
+}
+
 }  // namespace
 
 Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
-    // The build the trace came from, when the log says so: every "script build <16 hex digits>" (the game logs one at start).
-    // A run of hex digits of another length is not a build id and is ignored.
+    // The build the trace came from, when the log says so: a "script build <16 hex digits>" line (the game logs one at
+    // start). A run of hex digits of another length is not a build id and is ignored. ONE rule for the list of builds
+    // and for the segments of the log: a line names at most one build, the FIRST valid marker on it (a second marker on
+    // the same line is text, not a new run), so the two always agree.
     std::vector<std::string> traceBuilds;  // distinct, in order of first appearance
     const std::string text(trace);
-    constexpr std::string_view kMark = "script build ";
-    for (std::size_t at = text.find(kMark); at != std::string::npos; at = text.find(kMark, at + 1)) {
-        std::size_t b = at + kMark.size(), e = b;
-        while (e < text.size() && std::isxdigit(static_cast<unsigned char>(text[e]))) ++e;
-        if (e - b != 16) continue;
-        std::string id = text.substr(b, 16);
-        for (char& c : id) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (std::find(traceBuilds.begin(), traceBuilds.end(), id) == traceBuilds.end()) traceBuilds.push_back(id);
+    for (std::size_t pos = 0; pos <= text.size();) {
+        std::size_t eol = text.find('\n', pos);
+        if (eol == std::string::npos) eol = text.size();
+        const std::string id = build_marker_of_line(std::string_view(text).substr(pos, eol - pos));
+        if (!id.empty() && std::find(traceBuilds.begin(), traceBuilds.end(), id) == traceBuilds.end())
+            traceBuilds.push_back(id);
+        pos = eol + 1;
     }
     std::string traceBuild = traceBuilds.empty() ? std::string() : traceBuilds.front();
     std::vector<std::string> buildNotes;
@@ -308,25 +323,20 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
         if (has) traceBuild = map.buildId;
     }
     if (!traceBuild.empty() && traceBuild != map.buildId)
-        return make_error("this map is of build " + map.buildId + " but the trace comes from build " + traceBuild +
-                              " (the game logged \"script build " + traceBuild + "\" at start)",
-                          "Use the .scriptmap.json the export of that build wrote. The build id changes with every "
-                          "export whose scripts changed, so keep each released build's map with the release.");
+        return make_error("no map for this build: the map is of build " + map.buildId +
+                              ", the trace comes from build " + traceBuild + " (the game logged \"script build " +
+                              traceBuild +
+                              "\" at start), so nothing "
+                              "was resolved",
+                          "Pass the .scriptmap.json that the export of build " + traceBuild +
+                              " wrote (the export's report names it as scriptMap). The build id changes with every "
+                              "export whose scripts changed, so keep each released build's map with the release.");
 
     std::map<std::string, const ScriptMapModule*> byFile;
     for (const ScriptMapModule& m : map.modules) byFile[m.file] = &m;
 
     // The build each line belongs to: a "script build <id>" line starts a segment (several runs in one log).
-    auto build_of_line = [&](const std::string& line) {
-        const std::size_t at = line.find(kMark);
-        if (at == std::string::npos) return std::string();
-        std::size_t b = at + kMark.size(), e = b;
-        while (e < line.size() && std::isxdigit(static_cast<unsigned char>(line[e]))) ++e;
-        if (e - b != 16) return std::string();
-        std::string id = line.substr(b, 16);
-        for (char& c : id) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return id;
-    };
+    auto build_of_line = [&](const std::string& line) { return build_marker_of_line(line); };
     std::string currentBuild;
     std::vector<Item> items;
     for (std::size_t pos = 0; pos <= text.size();) {
@@ -409,8 +419,13 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
     int resolved = 0, ambiguous = 0, unknown = 0, probable = 0, otherBuild = 0;
     // Functions of a module the map did not analyse, or whose debug info was kept, are not listed: a name that is unique
     // among the listed ones may still belong to one of them.
-    bool hasUnlisted = !map.keptDebugInfo.empty();
-    for (const ScriptMapModule& m : map.modules) hasUnlisted = hasUnlisted || !m.analysed;
+    // The note of a "probable" frame names them: the check is about the map, not about that frame's own module (a
+    // stripped frame does not say which module it is in).
+    std::string unlistedNames;
+    for (const ScriptMapModule& m : map.modules)
+        if (!m.analysed) unlistedNames += (unlistedNames.empty() ? "" : ", ") + m.file;
+    for (const std::string& f : map.keptDebugInfo) unlistedNames += (unlistedNames.empty() ? "" : ", ") + f;
+    const bool hasUnlisted = !unlistedNames.empty();
     auto where_text = [](const Cand& c) {
         return c.module->file + ":" + std::to_string(c.fn ? c.fn->line : 1) +
                (c.fn && c.fn->qualified != c.fn->name && c.fn->qualified != "(anonymous)" ? " " + c.fn->qualified : "");
@@ -434,16 +449,23 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
                 ++otherBuild;
                 f["status"] = "otherBuild";
                 f["note"] = "this frame follows \"script build " + it.build +
-                            "\" in the log, and this map is of build " + map.buildId + ": use the map of that build";
+                            "\" in the log, a run of another build "
+                            "than this map's (" +
+                            map.buildId +
+                            "), so it was not resolved: call script.symbolicate "
+                            "again with the map that the export of build " +
+                            it.build + " wrote";
                 replacement = "(<null>, build " + it.build + ")";
             } else if (it.cands.size() == 1) {
                 const Cand& c = it.cands[0];
                 if (hasUnlisted) {
                     ++probable;
                     f["status"] = "probable";
-                    f["note"] = "the only function of this name that the map lists, but the map does not list every "
-                                "function (a module it did not analyse or one that kept its debug info), so another "
-                                "function may have this name";
+                    f["note"] = "the only function of this name that the map lists, but the map lists no functions "
+                                "for " +
+                                unlistedNames +
+                                " (not analysed, or kept its debug info), and a frame does not "
+                                "say which module it is in, so a function of one of them may have this name";
                 } else {
                     ++resolved;
                     f["status"] = "resolved";
@@ -535,14 +557,18 @@ void register_script_map_commands(CommandRegistry& registry, const std::string& 
         "the "
         "frame that called it, only when that frame's module is known: otherwise every candidate is listed and the "
         "frame is "
-        "marked ambiguous, with a note that says why. A map of another build than the log's `script build <id>` line "
-        "is refused (otherBuild: a frame of another run). "
+        "marked ambiguous, with a note that says why. "
         "Example: "
         "{\"map\":\"build/export/my-game-linux.scriptmap.json\",\"trace\":\"TypeError: x is undefined\\n    at "
         "onUpdate "
         "(<null>:0:1)\"}." FA_COMMAND_DETAILS
+        "Another build: when the trace names one build and it is not the map's, the call fails with \"no map for "
+        "this build\" (pass the map of that build); when a log names several builds, the frames after another "
+        "build's `script build <id>` line come back as status otherBuild with a note naming the map to use, and the "
+        "rest are resolved. "
         "Why only the definition line: QuickJS stores the file name each function records and its line table in its "
-        "debug info, and that is what the export strips (module names and import specifiers stay in the bytecode), so "
+        "debug info, and that is what the export strips (module names and import specifiers stay in the bytecode), "
+        "so "
         "what a frame keeps is the function's own name. The map holds, per module, its path and imports and, per "
         "function, its "
         "name, line and column (from the debugger's parser), and the id of the build (the game logs \"script build "
