@@ -6,6 +6,14 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 
 ## Unreleased
 
+- **Game packs can be encrypted and signed (format 3).** `PackWriter::set_encryption(key)` seals every block and the index
+  (so the file names are not readable in `game.pak`) with ChaCha20-Poly1305 under a per-pack key derived from the project key
+  and a random salt; `PackWriter::set_signer(sign)` puts a SHA-256 of each block in the index and a detached Ed25519 signature
+  over header and index. `PackOpenOptions` takes the key, the trusted public keys and `requireSignature` (also through
+  `fs::mount_pack(path, options)`); a missing key, a wrong key, a pack that is not signed, an untrusted signer and changed
+  files are different errors (`pack_error_kind`), and the last one is worded for a player ("the game's files were changed or
+  damaged"). Every block is verified each time it is read; an encrypted or signed pack is never read through DirectStorage.
+  A pack with neither stays format 2, byte for byte. The export options that use this come in a later change.
 ## 0.42.1
 
 The first release published since 0.39.0. The release builds of 0.40.0, 0.41.0 and 0.42.0 stopped just before publishing (the step that signs the list of checksums could not start on the publishing machine), so those versions never reached the download page or the editor's update: this release carries everything the notes of 0.42.0, 0.41.0 and 0.40.0 below and in `changelog/` describe, and nothing else changes in the engine. The signing step now installs the libraries it needs, says which one is missing if that fails, and runs on every change to the release workflow with a throwaway key, so a break shows before a release day; the release builds also retry the downloads and the Android export that failed on a network error (GitHub's release assets, the Steam Runtime image used to build the Linux package, Gradle), without relaxing any check of what is downloaded.

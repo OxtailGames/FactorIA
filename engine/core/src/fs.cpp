@@ -237,8 +237,10 @@ Error not_found_error(std::string_view requested, const stdfs::path& resolved) {
 
 }  // namespace
 
-Result<void> mount_pack(const stdfs::path& packFile) {
-    auto opened = PackReader::open(packFile);
+Result<void> mount_pack(const stdfs::path& packFile) { return mount_pack(packFile, PackOpenOptions{}); }
+
+Result<void> mount_pack(const stdfs::path& packFile, const PackOpenOptions& options) {
+    auto opened = PackReader::open(packFile, options);
     if (!opened.ok()) return opened.error();
     std::lock_guard<std::mutex> lock(state().mutex);
     state().pack = std::move(opened.value());

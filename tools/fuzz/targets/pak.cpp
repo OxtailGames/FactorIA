@@ -1,5 +1,9 @@
 // fa::PackReader::open_memory on any bytes (the reader of game.pak): every byte string is a pack or an error. What opens is
-// read the ways the engine reads a pack: whole files, ranges, views, listings.
+// read the ways the engine reads a pack: whole files, ranges, views, listings. Format 3 (encrypted, signed) is read with a
+// fixed test key and its public key (the seeds of corpus/pak/v3_* were written with them: FA_WRITE_PACK_SEEDS in
+// engine/core/tests/test_pack_v3.cpp's recipe, key bytes 1 + 3i, signer seed bytes 1 + 7i); an input that is not accepted
+// with the trusted key is tried again without it, so a signed index (which a mutation cannot re-sign) still reaches the
+// parser behind the signature check.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/crypto.h"
 #include "fa/core/pack.h"
 #include "fuzz_support.h"
 
@@ -32,6 +37,20 @@ void fix_index_checksum(std::vector<std::uint8_t>& pack) {
     for (int i = 0; i < 4; ++i) pack[std::size_t(offset + length) - 4 + std::size_t(i)] = std::uint8_t(sum >> (8 * i));
 }
 
+// The key the v3 seeds were written with (byte i = 1 + 3 i) and the public half of their signer (the Ed25519 seed whose byte
+// i is 1 + 7 i).
+fa::PackOpenOptions test_options(bool trusted) {
+    fa::PackOpenOptions o;
+    fa::crypto::Key key;
+    for (std::size_t i = 0; i < key.size(); ++i) key[i] = std::uint8_t(1 + 3 * i);
+    o.key = key;
+    if (trusted) {
+        auto pub = fa::crypto::public_key_from_hex("e4030998cfd5ad1723c169f956aa0b9eb8619b5992bd612c2af428ebc79f8df0");
+        if (pub) o.trustedKeys.push_back(pub.value());
+    }
+    return o;
+}
+
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -39,7 +58,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)once;
     std::vector<std::uint8_t> bytes(data, data + size);
     fix_index_checksum(bytes);
-    auto opened = fa::PackReader::open_memory(std::move(bytes), "fuzz.pak");
+    static const fa::PackOpenOptions strict = test_options(true), lax = test_options(false);
+    auto opened = fa::PackReader::open_memory(bytes, "fuzz.pak", strict);
+    if (!opened) opened = fa::PackReader::open_memory(std::move(bytes), "fuzz.pak", lax);
     if (!opened) return 0;
     const fa::PackReader& pack = *opened.value();
     constexpr std::int64_t kReadCap = 16 << 20;  // a pack may claim far more than the input holds
