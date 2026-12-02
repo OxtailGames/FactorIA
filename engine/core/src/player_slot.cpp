@@ -90,7 +90,9 @@ std::optional<crypto::Key> player_slot_unmask_pack_key(const PlayerSlotFields& f
 
 std::optional<PlayerSlotFields> player_slot_fields() {
     auto bytes = snapshot();
-    return player_slot_parse(bytes);
+    auto fields = player_slot_parse(bytes);
+    crypto::secure_zero(bytes.data(), bytes.size());  // the copy holds the masked key and its mask
+    return fields;
 }
 
 std::optional<crypto::Key> player_slot_pack_key() {

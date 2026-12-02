@@ -284,15 +284,15 @@ Capabilities: read
 
 Returns the parsed factoria.json plus {currentScene, scenes[], scripts[], prefabs[], sceneErrors}. Example: project.info {}
 
-## `project.keys` (modifies state)
+## `project.keys`
 
 Not released yet (on main after 0.42.1).
 
 The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables.
 
-Capabilities: read, writeProject
+Capabilities: read
 
-A release export (`project.export` with `release`) encrypts game.pak with the PACK KEY and signs it with the PACK-SIGNING key. Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...` on Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name (project_key_folder_name). A key is made the first time a release needs it and never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex characters each) serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing key's PUBLIC key and key id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only, outside the project, owner-only, never overwritten) for a CI's secret store. A key is never returned, logged or put in an error. Example: {"action":"status"}.
+A release export (`project.export` with `release`) encrypts game.pak with the PACK KEY and signs it with the PACK-SIGNING key. Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...` on Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name (project_key_folder_name; a hash of the exact id is added when the id has upper-case letters). `status` only reads; `create` and `exportEnv` need the right to write the project. On Windows the user profile's ACL protects the folder, elsewhere it is 0700 and the files 0600. A key is made the first time a release needs it and never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex characters each) serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing key's PUBLIC key and key id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only, outside the project, owner-only, never overwritten) for a CI's secret store. A key is never returned, logged or put in an error. Example: {"action":"status"}.
 
 Back up the key folder: a lost signing key means a new key, which installs already out there do not trust for patches. A key folder inside the project is refused (it would be committed). Reflected: docs/exporting/EXPORTING_SETUP.md, "Release keys".
 

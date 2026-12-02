@@ -411,8 +411,11 @@ so that they never reach version control or a shipped file:
 
 The folder is `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...` on Windows; `FACTORIA_HOME` moves the whole
 `.factoria` folder). `<name>` is the project's `id` from `factoria.json` with every character other than letters, digits, `.`, `_`
-and `-` turned into `_`, a hash of the exact id added when that changed anything (so two ids never share a folder), and `_` in
-front of a name Windows reserves. A project with no `id` has no key store: set one first. The files are readable by their owner only.
+and `-` turned into `_`, a hash of the exact id added when that changed anything or when the id has an upper-case letter (so two
+ids never share a folder, not even on macOS and Windows, whose file systems ignore case), and `_` in
+front of a name Windows reserves. A project with no `id` has no key store: set one first. On macOS and Linux the key folder is
+readable by its owner only (0700) and the files are 0600; on Windows the folder lives in your user profile, whose permissions
+(ACL) already keep other accounts out, and FactorIA does not change them.
 A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys). A path that cannot be resolved (for example a loop of symbolic links) counts as inside the project and is refused as well.
 
 ```bash

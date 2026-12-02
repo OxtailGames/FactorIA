@@ -187,9 +187,12 @@ Result<void> patch_player_slot_bytes(std::span<std::uint8_t> bytes, const Player
     return {};
 }
 
-Result<void> patch_player_slot(const std::string& path, const PlayerSlotValues& values) {
-    const stdfs::path p = fs::path_from_utf8(path);
+Result<void> patch_player_slot(const std::string& pathIn, const PlayerSlotValues& values) {
+    // Absolute on entry: fs::read_bytes and fs::write_bytes resolve a relative path against project_root(), the status and
+    // size checks below against the current folder; one absolute path makes all of them look at the same file.
     std::error_code ec;
+    const stdfs::path p = stdfs::absolute(fs::path_from_utf8(pathIn), ec);
+    const std::string path = ec ? pathIn : fs::path_to_utf8(p);
     const auto status = stdfs::status(p, ec);
     if (ec || !stdfs::is_regular_file(status))
         return make_error("The player '" + path + "' does not exist or is not a file.",
