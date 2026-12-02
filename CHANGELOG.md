@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 
 ## Unreleased
 
+- **The lighting shader of a mesh material compiles in about half the time on Windows.** Direct3D's compiler copies a
+  function into every place that calls it, so the shadow lookups and the sky reflection (called from several places)
+  made the program much bigger than it had to be. Each of them is now called from one place: the compile of that
+  shader fell from 16.6 s to 8.8 s on a desktop CPU (7120 to 4932 instruction slots), at a game's first start, after
+  each engine update and for each new material. The image is the same.
 - **Mesh materials load twice as fast the first time on Windows.** The Direct3D shader cache names its files by content,
   not by material: a material's plain and skinned programs share their lighting shader, and two materials made from the
   same shader share every stage, so each is compiled once. That shader takes about 15 s to compile on a desktop CPU,
