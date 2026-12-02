@@ -376,3 +376,41 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   never imported. A MinGW build (CI's
   cross-build) cannot do this: GNU ld has no equivalent of the switch, so there a DLL named like one of those imports next
   to the executable is still loaded. An MSVC build links the C++ runtime statically, so there is no runtime DLL to plant.
+
+## The player slot
+
+`engine/core/include/fa/core/player_slot.h`, `engine/core/src/player_slot.cpp`; the patcher is `tools/common/include/fa/tooling/player_slot_patch.h`.
+
+A release export has to put two values into the player it ships: the pack key (32 bytes, decrypts `game.pak`) and the Ed25519
+public key that signs the game's packs. They go into a fixed 256-byte block of the player's own data, the **slot**, found in the
+bytes of the executable by a 16-byte marker (layout, version and flags: the table at the top of `player_slot.h`). The patcher works
+on bytes, so one function serves a Windows `.exe`, a Mach-O, an ELF, the `libfactoria_player.so` of an APK and a `.wasm`.
+
+- **One copy of the marker.** The slot is `extern "C"` data, initialised by a `consteval` function, so the marker literal exists once
+  in any binary. The code that recognises the slot reads the version and flags, never the marker; the patcher (a developer tool that
+  links the slot too) copies the marker from its own slot (`player_slot_marker()`). `fa_player_slot_data` is `used` and `retain`,
+  has an MSVC `/include`, every read goes through `volatile`, and the player's entry points call `player_slot_fields()` once, so
+  neither the compiler (LTO included), nor `--gc-sections` / `/OPT:REF` / `-dead_strip` drops it. The patcher refuses a file with 0 or
+  2 or more markers, with an error that names the file and says what to do.
+- **No zero byte in an unpatched slot** (filler `0xA5`, version and flags one byte each): a Web build's `wasm-opt` memory packing
+  may split a data segment at long runs of zeros, and the patcher needs the slot in one piece. (No Emscripten toolchain was
+  available when this was written: that a `.wasm` stores the slot raw is not yet checked on a real Web build.)
+- **A universal macOS player has one slot per slice.** `factoria setup players` installs a fat Mach-O (x86_64 and arm64, `0xCAFEBABE`
+  or `0xCAFEBABF`); the patcher finds exactly one marker inside each slice and none outside the slices, patches every slice (each
+  with its own mask) and `read_player_slot` requires the slices to agree. Any other file must hold exactly one marker.
+- **The mask is obfuscation.** The pack key is stored XOR a random mask that changes on every patch: `strings` and a grep for
+  random-looking bytes do not find it, a debugger does. Protecting the files of a game against being copied out of its pack at a
+  glance is what it is for.
+- **Order.** Patching changes the file and so breaks a code signature: patch first, sign afterwards. On macOS arm64 a patched file
+  that was signed does not start until it is signed again (`codesign --force -s -`), which the test of the patcher does.
+- **Writing.** `patch_player_slot(path, values)` writes through `fs::write_bytes` (a temporary file in the same folder, the mode of
+  the old file copied, `fs::replace_file`), so the executable bit survives and a reader never sees a half-written player. A file
+  with the read-only attribute on Windows is made writable for the swap and put back. The 120 reserved bytes are left as found.
+- **Tests.** `tools/common/tests/player_slot_patch_test.cpp` patches bytes made by the test, then a COPY OF A REAL linked program
+  (`fa_player_slot_probe`, `tools/common/test_tools/`, which prints what its own slot says) and runs it; it also reads the slot of
+  the real player. They run in Debug and Release builds.
+
+The keys come from the project key store (`tools/common/include/fa/tooling/project_keys.h`, the command `project.keys`): per
+project, outside the project, in `~/.factoria/keys/projects/<name>/` (docs/exporting/EXPORTING_SETUP.md, "Release keys").
+`ensure_project_keys` makes the missing ones under a lock; the environment (`FACTORIA_PACK_KEY`, `FACTORIA_PACK_SIGNING_SEED`) wins
+over the files, key by key. The player only links the slot for now: nothing reads the pack key yet.

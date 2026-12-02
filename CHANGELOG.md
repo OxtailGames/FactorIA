@@ -15,6 +15,10 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
   files are different errors (`pack_error_kind`), and the last one is worded for a player ("the game's files were changed or
   damaged"). Every block is verified each time it is read; an encrypted or signed pack is never read through DirectStorage.
   A pack with neither stays format 2, byte for byte. The export options that use this come in a later change.
+- **Release keys and the player slot (groundwork).** `project.keys` (`status`, `create`, `exportEnv`) keeps a project's pack key
+  and pack-signing key outside the project, in `~/.factoria/keys/projects/<name>/` (`FACTORIA_PACK_KEY` and
+  `FACTORIA_PACK_SIGNING_SEED` win over the files, for CI), and the player carries a 256-byte slot that an export patches with
+  them (`fa::patch_player_slot`). Nothing encrypts or signs a pack yet; docs/exporting/EXPORTING_SETUP.md, "Release keys".
 
 ## 0.42.1
 
