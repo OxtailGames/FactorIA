@@ -1,6 +1,6 @@
 // The mesh fragment shader (the whole lighting) and D3DCompile. d3dcompiler_47 inlines every function, so each call site of a big helper
 // is a full copy in the bytecode, and the compile time grows about quadratically with the size of the result: at 7120 instruction slots the
-// program took about 16.5 s on a desktop CPU, at 4871 about 10 s (every new material on Windows pays it on its first load, and the render
+// program took about 16.6 s on a desktop CPU, at 4932 about 8.8 s (every new material on Windows pays it on its first load, and the render
 // tests of CI too). The three biggest helpers therefore have ONE call site in the program (mesh_common.glsl, brdf_layers.glsl); these
 // cases read the committed HLSL twins, the text D3DCompile gets, so they run on every platform without a GPU. Nothing is compiled here.
 #include <algorithm>
@@ -106,8 +106,8 @@ TEST_CASE("mesh fragment shader: each heavy lighting helper has one call site (D
                                        << (least == most ? "exactly " : "at most ") << most
                                        << "). d3dcompiler_47 inlines every call, so each extra call site of this "
                                           "helper is a full copy in the bytecode, and "
-                                          "the compile time grows about quadratically with its size (16.5 s for 7120 "
-                                          "instruction slots, 10 s for 4871): "
+                                          "the compile time grows about quadratically with its size (16.6 s for 7120 "
+                                          "instruction slots, 8.8 s for 4932): "
                                           "every new material on Windows and every render test of CI pays it. Call the "
                                           "helper from ONE place of "
                                           "light_loop.glsl, mesh_common.glsl or brdf_layers.glsl (compute its inputs "
@@ -122,10 +122,11 @@ TEST_CASE("mesh fragment shader: each heavy lighting helper has one call site (D
 
 TEST_CASE("mesh fragment shader: the heavy helpers the three above call have one call site too") {
     // The helpers inside them: fa_shadow_local_rt asks the shadow maps once (fa_shadow_local), fa_shadow_factor too (fa_shadow_sun), and
-    // fa_environment reads the sky and both probes with one fa_probe_radiance. Two of any of them is a copy of the cascades or of the atlas
+    // fa_environment reads the sky and both probes with one fa_probe_radiance, and fa_layers_ibl (the one caller of
+    // fa_environment) is called once. Two of any of them is a copy of the cascades or of the atlas
     // reads, which are the biggest bodies of the program.
     for (const MeshProgram& p : lit_mesh_programs()) {
-        for (const char* helper : {"fa_shadow_local", "fa_shadow_sun", "fa_probe_radiance"}) {
+        for (const char* helper : {"fa_shadow_local", "fa_shadow_sun", "fa_probe_radiance", "fa_layers_ibl"}) {
             const int sites = call_sites(p.fs, helper);
             const bool one = sites <= 1;
             CHECK_MESSAGE(
