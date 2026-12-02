@@ -17,6 +17,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/pack.h"
 #include "fa_test_paths.h"
+#include "../../../tools/fuzz/pack_v3_forge.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -720,34 +721,11 @@ Bytes block_aad_of(const Bytes& header, std::uint32_t index, bool raw) {
     return aad;
 }
 
-// KEEP IN SYNC with forge_v3 in tools/fuzz/targets/pak.cpp (the v3_forged_*.bin seeds are inputs of that forger).
 // A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to reach
-// the index parser with an index the writer would never write.
+// the index parser with an index the writer would never write. The forger is the one of the pak fuzz target
+// (tools/fuzz/pack_v3_forge.h), so the v3_forged_*.bin seeds and this test build the same pack.
 Bytes forge_pack(Mode mode, const Bytes& data, const Bytes& indexBody) {
-    Bytes header = forged_header(mode);
-    Bytes stored = indexBody;
-    if (mode.encrypt) {
-        Bytes aad = header;
-        aad.push_back('I');
-        stored = crypto::aead_seal(forged_data_key(header), nonce_of(1, 0), aad, indexBody).value();
-    }
-    Bytes pack = header;
-    pack.insert(pack.end(), data.begin(), data.end());
-    const std::uint64_t indexOffset = pack.size();
-    pack.insert(pack.end(), stored.begin(), stored.end());
-    if (mode.sign) {
-        const char domain[] = "FactorIA pack signature v3\n";
-        Bytes message(domain, domain + sizeof domain - 1);
-        message.insert(message.end(), header.begin(), header.end());
-        put_le(message, indexOffset, 8);
-        message.insert(message.end(), stored.begin(), stored.end());
-        const Bytes sig = signer()(message).value();
-        pack.insert(pack.end(), sig.begin(), sig.end());
-    }
-    put_le(pack, indexOffset, 8);
-    put_le(pack, stored.size(), 8);
-    pack.insert(pack.end(), {'F', 'A', 'P', 'K', 'E', 'N', 'D', '!'});
-    return pack;
+    return pack_v3_forge::forge(mode.encrypt, mode.sign, data.data(), data.size(), indexBody.data(), indexBody.size());
 }
 
 const char kForgedPath[] = "dir/hello.txt";

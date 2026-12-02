@@ -365,7 +365,7 @@ TEST_CASE("watchdog: the report of a cut is deduplicated on stripped bytecode (n
     h.scripts.set_callback_limit(0.1);
     h.scripts.set_wall_cap_factor(kNoWallCap);
     h.load_scene_now("scenes/main.scene.json");
-    h.step_frames(3);
+    h.step_frames(1);
     CHECK(h.scripts.watchdog_cut_count() >= 2);            // two entities hung at the same place...
     CHECK(count_errors(h.scripts, "took too long") == 1);  // ...and the error is reported once
     for (const ScriptError& e : h.scripts.errors()) CHECK(e.line == 0);

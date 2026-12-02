@@ -420,13 +420,21 @@ TEST_CASE("player_slot_patch: read_player_slot makes its path absolute like patc
     testing::write_all(file, std::string(bytes.begin(), bytes.end()));
     REQUIRE(patch_player_slot(fs::path_to_utf8(file), PlayerSlotValues{key_of(5), std::nullopt}).ok());
     // A path relative to the current folder reads the same file, and a message names the absolute path.
-    const stdfs::path old = stdfs::current_path();
-    stdfs::current_path(dir.path);
+    struct RestoreCwd {  // the error_code form of current_path: a failed restore never throws out of a destructor
+        std::error_code ec;
+        stdfs::path old = stdfs::current_path(ec);
+        ~RestoreCwd() {
+            if (!old.empty()) stdfs::current_path(old, ec);
+        }
+    } restore;
+    std::error_code cwdEc;
+    stdfs::current_path(dir.path, cwdEc);
+    REQUIRE_FALSE(cwdEc);
+    const stdfs::path nowHere = stdfs::current_path(cwdEc);  // as the OS names the folder (macOS: /private/var)
     auto rel = read_player_slot(fs::path_to_utf8(stdfs::path(u8"rél.bin")));
     auto missing = read_player_slot("nope.bin");
-    stdfs::current_path(old);
     REQUIRE(rel.ok());
     CHECK(rel->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(5))));
     REQUIRE_FALSE(missing.ok());
-    CHECK(missing.error().message.find(fs::path_to_utf8(dir.path / "nope.bin")) != std::string::npos);
+    CHECK(missing.error().message.find(fs::path_to_utf8(nowHere / "nope.bin")) != std::string::npos);
 }
