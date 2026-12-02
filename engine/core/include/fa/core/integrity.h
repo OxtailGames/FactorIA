@@ -8,6 +8,7 @@
 // store's integrity service too (platform.integrity.token) and never trusts this alone.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -60,9 +61,28 @@ enum class CodeSignature {
 struct CodeSignatureResult {
     CodeSignature state = CodeSignature::Unavailable;
     std::string detail;  // what the system said ("valid, ad hoc", "the file was changed after it was signed")
-    std::string
-        signer;  // who signed it, when the system tells: "ad hoc" or the team id (macOS), the certificate's subject (Windows)
+    // Who signed it, when the system tells. macOS: "ad hoc", the team id, or "" (signed with no team id and not ad hoc).
+    // Windows: the display name of the signing certificate (its subject), which is what the FILE claims: only a state the
+    // system called Valid makes it more than a claim. "" when unsigned or the platform does not tell.
+    std::string signer;
+    // Windows: the SHA-256 of the signing certificate (DER), 64 lower-case hex characters, the value to compare with the
+    // certificate the publisher uses (a display name can be copied by anyone). "" elsewhere and when it cannot be read.
+    std::string signerSha256;
 };
+
+// Windows: what WinVerifyTrust's result code means for the engine. Pure, so it is tested without Windows (the constants are the
+// values of winerror.h / winnt.h; fa_platform's integrity_win32.cpp asserts them against the real headers):
+//   0 (ERROR_SUCCESS)                                   -> Valid: a chain this machine trusts
+//   TRUST_E_NOSIGNATURE, TRUST_E_SUBJECT_FORM_UNKNOWN,
+//   TRUST_E_PROVIDER_UNKNOWN                            -> Unsigned
+//   TRUST_E_BAD_DIGEST, CRYPT_E_HASH_VALUE              -> Invalid: the file changed after it was signed
+//   CERT_E_REVOKED, TRUST_E_EXPLICIT_DISTRUST           -> Invalid: the system already knows the certificate as revoked or
+//                                                          distrusted (the check never asks a revocation list: no network)
+//   CERT_E_EXPIRED, CERT_E_UNTRUSTEDROOT, CERT_E_UNTRUSTEDCA, CERT_E_UNTRUSTEDTESTROOT, CERT_E_CHAINING, CERT_E_WRONG_USAGE,
+//   CERT_E_PURPOSE, CERT_E_ROLE, CERT_E_VALIDITYPERIODNESTING, TRUST_E_SUBJECT_NOT_TRUSTED
+//                                                       -> Untrusted: a signature this machine cannot trust, the hash decides
+//   anything else                                       -> Unavailable: no verdict, the hash decides
+CodeSignature code_signature_from_win_trust(std::uint32_t code);
 
 // What was checked about the executable.
 struct ExecutableIntegrity {
@@ -71,7 +91,11 @@ struct ExecutableIntegrity {
     bool ok = false;     // true only when a check ran and passed: "none" is never ok
     std::string detail;  // one sentence that says what was checked, or why nothing was
     std::string
-        signer;  // who signed the code, "" when it is not signed or the system does not tell (never branch on `detail`)
+        signer;  // who signed the code, see CodeSignatureResult::signer; "" when it is not signed or the system does not
+                 // tell (never branch on `detail`). Reliable only with ok and checkedBy == "system": under "hash" it
+                 // is what an untrusted signature on the file claims.
+    std::string
+        signerSha256;  // Windows: the SHA-256 of the signing certificate (CodeSignatureResult::signerSha256), same caveat
 };
 
 // The decision, with its inputs given (so the tests need no operating system): a signature the system calls valid or invalid

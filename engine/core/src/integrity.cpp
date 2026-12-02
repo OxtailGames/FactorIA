@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
@@ -94,6 +95,35 @@ PackIntegrity pack_integrity(const PackReader* pack) {
     return out;
 }
 
+CodeSignature code_signature_from_win_trust(std::uint32_t code) {
+    // HRESULTs of winerror.h, written as numbers so that this file needs no Windows header.
+    constexpr std::uint32_t kTrustENoSignature = 0x800B0100, kTrustESubjectFormUnknown = 0x800B0003,
+                            kTrustEProviderUnknown = 0x800B0001, kTrustEBadDigest = 0x80096010,
+                            kCryptEHashValue = 0x80091007, kCertERevoked = 0x800B010C,
+                            kTrustEExplicitDistrust = 0x800B0111;
+    constexpr std::uint32_t untrusted[] = {
+        0x800B0101,  // CERT_E_EXPIRED
+        0x800B0109,  // CERT_E_UNTRUSTEDROOT
+        0x800B0112,  // CERT_E_UNTRUSTEDCA
+        0x800B010D,  // CERT_E_UNTRUSTEDTESTROOT
+        0x800B010A,  // CERT_E_CHAINING
+        0x800B0110,  // CERT_E_WRONG_USAGE
+        0x800B0106,  // CERT_E_PURPOSE
+        0x800B0103,  // CERT_E_ROLE
+        0x800B0102,  // CERT_E_VALIDITYPERIODNESTING
+        0x800B0004,  // TRUST_E_SUBJECT_NOT_TRUSTED
+    };
+    if (code == 0) return CodeSignature::Valid;
+    if (code == kTrustENoSignature || code == kTrustESubjectFormUnknown || code == kTrustEProviderUnknown)
+        return CodeSignature::Unsigned;
+    if (code == kTrustEBadDigest || code == kCryptEHashValue || code == kCertERevoked ||
+        code == kTrustEExplicitDistrust)
+        return CodeSignature::Invalid;
+    if (std::find(std::begin(untrusted), std::end(untrusted), code) != std::end(untrusted))
+        return CodeSignature::Untrusted;
+    return CodeSignature::Unavailable;
+}
+
 ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::filesystem::path& exe,
                                      const CodeSignatureResult& system, const std::filesystem::path& read_from) {
     ExecutableIntegrity out;
@@ -102,11 +132,13 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
         out.ok = system.state == CodeSignature::Valid;
         out.detail = system.detail;
         out.signer = system.signer;
+        out.signerSha256 = system.signerSha256;
         return out;
     }
     // The system has no verdict (unsigned, a certificate it does not trust, or no check on this platform): the hash in the signed
     // pack, when there is one. What the system said stays in every sentence below, so a code it gave is never lost.
     out.signer = system.signer;
+    out.signerSha256 = system.signerSha256;
     const std::string why = system.detail.empty() ? std::string() : " (" + system.detail + ")";
     if (exe.empty()) {
         out.detail = "the running executable could not be found" + why;

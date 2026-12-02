@@ -39,8 +39,8 @@ CodeSignatureResult running_code_signature() {
     }
     const OSStatus status = SecStaticCodeCheckValidity(code, kSecCSDoNotValidateResources, nullptr);
     if (status == errSecSuccess) {
-        std::string how = "ad hoc";
-        std::string signer = "ad hoc";
+        std::string how = "signed";  // the text of `detail`; `signer` is "ad hoc", the team id or "" (below)
+        std::string signer;
         CFDictionaryRef info = nullptr;
         if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) == errSecSuccess && info) {
             CFTypeRef team = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier);
@@ -50,9 +50,11 @@ CodeSignatureResult running_code_signature() {
             if (team && CFGetTypeID(team) == CFStringGetTypeID()) {
                 signer = [(__bridge NSString*)team UTF8String];
                 how = "team " + signer;
-            } else if (!(bits & kSecCodeSignatureAdhoc)) {
-                signer = "signed";
-                how = "signed";
+            } else if (bits & kSecCodeSignatureAdhoc) {
+                signer = "ad hoc";
+                how = "ad hoc";
+            } else {
+                how = "signed, no team id";
             }
             CFRelease(info);
         }

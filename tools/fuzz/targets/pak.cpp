@@ -45,13 +45,11 @@ void fix_index_checksum(std::vector<std::uint8_t>& pack) {
     for (int i = 0; i < 4; ++i) pack[std::size_t(offset + length) - 4 + std::size_t(i)] = std::uint8_t(sum >> (8 * i));
 }
 
-// The key the v3 seeds were written with (byte i = 1 + 3 i) and the public half of their signer (the Ed25519 seed whose byte
-// i is 1 + 7 i).
+// The key the v3 seeds were written with (pack_v3_forge::key()) and the public half of their signer (the Ed25519 seed
+// whose byte i is 1 + 7 i, the one forge() signs with).
 fa::PackOpenOptions test_options(bool trusted) {
     fa::PackOpenOptions o;
-    fa::crypto::Key key;
-    for (std::size_t i = 0; i < key.size(); ++i) key[i] = std::uint8_t(1 + 3 * i);
-    o.key = key;
+    o.key = fa::pack_v3_forge::key();
     if (trusted) {
         auto pub = fa::crypto::public_key_from_hex("e4030998cfd5ad1723c169f956aa0b9eb8619b5992bd612c2af428ebc79f8df0");
         if (pub) o.trustedKeys.push_back(pub.value());

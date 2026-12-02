@@ -33,6 +33,8 @@ fa_add_fuzz_target(script_storage DEPS fa_script)
 fa_add_fuzz_target(text_formats DEPS fa_scene)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
+# pack_v3_forge.h (the forger of format 3 packs) lives with the core tests that share it.
+target_include_directories(fa_fuzz_pak PRIVATE ${FA_ROOT}/engine/core/tests)
 if(TARGET fa_mcp)  # the developer tools (not on mobile or web)
     fa_add_fuzz_target(mcp_jsonrpc DEPS fa_mcp fa_ai)
     fa_add_fuzz_target(mcp_http DEPS fa_mcp)
