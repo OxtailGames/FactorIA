@@ -30,8 +30,10 @@ int call_sites(const std::string& hlsl, const std::string& name) {
         size_t end = hlsl.find('\n', line);
         if (end == std::string::npos) end = hlsl.size();
         if (line < end && (hlsl[line] == ' ' || hlsl[line] == '\t')) {
-            for (size_t at = hlsl.find(needle, line); at != std::string::npos && at < end; at = hlsl.find(needle, at + 1)) {
-                const bool wordStart = at == line || !(std::isalnum(static_cast<unsigned char>(hlsl[at - 1])) || hlsl[at - 1] == '_');
+            for (size_t at = hlsl.find(needle, line); at != std::string::npos && at < end;
+                 at = hlsl.find(needle, at + 1)) {
+                const bool wordStart =
+                    at == line || !(std::isalnum(static_cast<unsigned char>(hlsl[at - 1])) || hlsl[at - 1] == '_');
                 if (wordStart) ++count;
             }
         }
@@ -86,8 +88,9 @@ std::vector<MeshProgram> lit_mesh_programs() {
 TEST_CASE("mesh fragment shader: each heavy lighting helper has one call site (D3DCompile inlines every call)") {
     const std::vector<MeshProgram> programs = lit_mesh_programs();
     // A vacuous pass (the twins moved, the filter matches nothing) would hide a regression.
-    REQUIRE_MESSAGE(programs.size() >= 20, "found only " << programs.size() << " lit mesh programs among the HLSL twins under "
-                                                          << FA_RENDER_DATA_DIR << "/materials/materials: did the twins move?");
+    REQUIRE_MESSAGE(programs.size() >= 20, "found only "
+                                               << programs.size() << " lit mesh programs among the HLSL twins under "
+                                               << FA_RENDER_DATA_DIR << "/materials/materials: did the twins move?");
     bool sawEnvironment = false;
     for (const MeshProgram& p : programs) {
         for (const char* helper : {"fa_shadow_local_rt", "fa_shadow_factor", "fa_environment"}) {
@@ -97,18 +100,24 @@ TEST_CASE("mesh fragment shader: each heavy lighting helper has one call site (D
             const int least = std::string(helper) == "fa_environment" ? 0 : 1;
             if (std::string(helper) == "fa_environment" && sites == 1) sawEnvironment = true;
             const bool inRange = sites >= least && sites <= most;
-            CHECK_MESSAGE(inRange,
-                          helper << " has " << sites << " call sites in the " << p.program << " fragment shader of the fixture '" << p.material
-                                 << "' (expected " << (least == most ? "exactly " : "at most ") << most
-                                 << "). d3dcompiler_47 inlines every call, so each extra call site of this helper is a full copy in the bytecode, and "
-                                    "the compile time grows about quadratically with its size (16.5 s for 7120 instruction slots, 10 s for 4871): "
-                                    "every new material on Windows and every render test of CI pays it. Call the helper from ONE place of "
-                                    "light_loop.glsl, mesh_common.glsl or brdf_layers.glsl (compute its inputs on each path, call it once "
-                                    "after; a loop over the variants), then regenerate the headers and the twins "
-                                    "(tools/shaders/compile_shaders.sh; FA_UPDATE_FIXTURES=1 fa_test_tooling).");
+            CHECK_MESSAGE(inRange, helper
+                                       << " has " << sites << " call sites in the " << p.program
+                                       << " fragment shader of the fixture '" << p.material << "' (expected "
+                                       << (least == most ? "exactly " : "at most ") << most
+                                       << "). d3dcompiler_47 inlines every call, so each extra call site of this "
+                                          "helper is a full copy in the bytecode, and "
+                                          "the compile time grows about quadratically with its size (16.5 s for 7120 "
+                                          "instruction slots, 10 s for 4871): "
+                                          "every new material on Windows and every render test of CI pays it. Call the "
+                                          "helper from ONE place of "
+                                          "light_loop.glsl, mesh_common.glsl or brdf_layers.glsl (compute its inputs "
+                                          "on each path, call it once "
+                                          "after; a loop over the variants), then regenerate the headers and the twins "
+                                          "(tools/shaders/compile_shaders.sh; FA_UPDATE_FIXTURES=1 fa_test_tooling).");
         }
     }
-    CHECK_MESSAGE(sawEnvironment, "no fixture calls fa_environment: the case no longer checks it (is the sky reflection gone from the template?)");
+    CHECK_MESSAGE(sawEnvironment, "no fixture calls fa_environment: the case no longer checks it (is the sky "
+                                  "reflection gone from the template?)");
 }
 
 TEST_CASE("mesh fragment shader: the heavy helpers the three above call have one call site too") {
@@ -119,11 +128,14 @@ TEST_CASE("mesh fragment shader: the heavy helpers the three above call have one
         for (const char* helper : {"fa_shadow_local", "fa_shadow_sun", "fa_probe_radiance"}) {
             const int sites = call_sites(p.fs, helper);
             const bool one = sites <= 1;
-            CHECK_MESSAGE(one, helper << " has " << sites << " call sites in the " << p.program << " fragment shader of the fixture '"
-                                             << p.material
-                                             << "' (expected at most 1): d3dcompiler_47 inlines every call, so each one is a full copy and the "
-                                                "compile time grows about quadratically with the size of the program (see mesh_common.glsl, "
-                                                "fa_shadow_factor).");
+            CHECK_MESSAGE(
+                one,
+                helper
+                    << " has " << sites << " call sites in the " << p.program << " fragment shader of the fixture '"
+                    << p.material
+                    << "' (expected at most 1): d3dcompiler_47 inlines every call, so each one is a full copy and the "
+                       "compile time grows about quadratically with the size of the program (see mesh_common.glsl, "
+                       "fa_shadow_factor).");
         }
     }
 }
