@@ -199,6 +199,30 @@ TEST_CASE("player_slot_patch: a file is patched atomically, keeps its mode and a
 }
 
 #if defined(FA_PLAYER_SLOT_PROBE)
+TEST_CASE("player_slot_patch: a relative path is the current folder's, not the project root's") {
+    testing::TempDir dir;
+    testing::TempDir other;
+    const stdfs::path file = dir.path / "player.bin";
+    const auto bytes = fake_player(1);
+    testing::write_all(file, std::string(bytes.begin(), bytes.end()));
+    struct Restore {
+        stdfs::path cwd = stdfs::current_path();
+        stdfs::path root = fs::project_root();
+        ~Restore() {
+            std::error_code ec;
+            stdfs::current_path(cwd, ec);
+            fs::set_project_root(root);
+        }
+    } restore;
+    fs::set_project_root(other.path);  // a different folder than the one the relative path means
+    stdfs::current_path(dir.path);
+    auto r = patch_player_slot("player.bin", PlayerSlotValues{key_of(5), public_of(6)});
+    REQUIRE_MESSAGE(r.ok(), r.error().message);
+    auto info = read_player_slot(fs::path_to_utf8(file));
+    REQUIRE(info.ok());
+    CHECK(info->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(5))));
+}
+
 TEST_CASE("player_slot_patch: a patched copy of a real linked program reads the patched values") {
     testing::TempDir dir;
     const std::string probe = FA_PLAYER_SLOT_PROBE;
