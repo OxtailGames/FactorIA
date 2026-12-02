@@ -109,7 +109,8 @@ TEST_CASE("secret scan: near-misses do not fire") {
     CHECK(rules_for("a.txt", "t: ghp_short").empty());
     CHECK(rules_for("a.txt", "task-this-is-a-long-css-class-name-for-the-menu-panel").empty());
     CHECK(rules_for("a.txt", "sk-this-is-a-long-package-name-with-no-digits-in-it").empty());
-    CHECK(rules_for("a.txt", "k: " + std::string("sk_test_") + "aB3dE5gH7jK9mN1pQ3sT5vW7").empty());             // test keys are not secret
+    // Test keys are not secret (the literal is split so that it does not look like a key in the repository).
+    CHECK(rules_for("a.txt", "k: " + std::string("sk_test_") + "aB3dE5gH7jK9mN1pQ3sT5vW7").empty());
     CHECK(rules_for("a.js", "const apiKey = \"YOUR_API_KEY_GOES_HERE_1234\";").empty());  // placeholder
     CHECK(rules_for("a.js", "const apiKey = getKey();").empty());
     CHECK(rules_for("a.js", "const token = \"short\";").empty());
