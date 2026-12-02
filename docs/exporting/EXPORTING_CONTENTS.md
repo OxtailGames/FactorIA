@@ -152,8 +152,8 @@ private key pasted into them is.
 The scan reads text files in 1 MiB chunks (a long line is joined across the cut, so a secret on a chunk boundary is
 seen) up to 32 MiB of text in all, and keeps at most 200 findings of each kind (secrets and source art count apart, so many
 source files never hide a secret). The 32 MiB are spent on script sources first (`.js`, `.ts`, `.lua`, `.py`, `.cs` and everything under `scripts/` and
-`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB, (`scripts/` and `plugins/` match whatever their case, and a script over 1 MiB is still read before any data file), so what a cap leaves unread is a big
-data file, never a script. UTF-16 text is read as text only when it starts with
+`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB (`scripts/` and `plugins/` match whatever their case, and a script over 1 MiB is still
+read before any data file), so what a cap leaves unread is a big data file, never a script. UTF-16 text is read as text only when it starts with
 a byte order mark; the letters are taken from its low bytes, so non-ASCII characters are read approximately (enough for
 keys and tokens, which are ASCII) and a UTF-16 file without a mark is treated as binary and looked at by name only. Every
 other file (a video, a texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs
@@ -170,9 +170,12 @@ by the rest of its line (a minified file is one line). It ignores public materia
 `password`, `private`, `auth` or `credential` (`contentHash` is skipped, `apiKeyBase64` and `keyHash` are not), and `h1:`
 values (go.sum); the base64 of a `data:` URI; and wrapped base64: a run of at least 3 bare rows of base64 of the same
 width (60 to 80 characters, nothing else on the line) that ends with a shorter row or a row with `=` padding. A list of keys of
-the same width, one per line (`openssl rand -base64 48`), has no such end and is scanned. A run of rows that starts like a
-DER private key body (`MIIE`, `MIIC`, `MIIJ`, `MC4CAQAw`, `MHcCAQEE`, `MIGHAgEA`) is a private key even without its
-`BEGIN` and `END` lines. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
+the same width, one per line (`openssl rand -base64 48`), has no such end and is scanned; but a list of 3 or more keys of
+one width that ends with a shorter base64 line cannot be told from wrapped base64 and is not reported. `=` counts as
+base64 only as one or two padding characters at the end of a row, so `key=<token>` is not a row. A run of rows that starts like a
+DER private key body is a private key even without its `BEGIN` and `END` lines: a first row starting with `MC4CAQAw` is
+enough, `MIIE`, `MIIC`, `MIIJ`, `MHcCAQEE` and `MIGHAgEA` need one more row (and a `MII..` row with `CCA` in its first
+bytes is an X.509 certificate, not a key). A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
 
 `project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a

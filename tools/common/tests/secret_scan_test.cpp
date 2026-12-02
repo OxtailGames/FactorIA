@@ -479,7 +479,8 @@ TEST_CASE("secret scan: a public block does not switch the net off, a private ke
     for (int i = 0; i < 500; ++i) dangling += b64(64, i) + "\n";
     CHECK(fires("high-entropy-string", dangling + real));
     // An unclosed BEGIN ends at the first row that is not base64, not after a number of lines.
-    CHECK(fires("high-entropy-string", "-----BEGIN CERTIFICATE-----\n" + b64(64, 1) + "\n\n" + real));
+    CHECK(
+        fires("high-entropy-string", "-----BEGIN CERTIFICATE-----\n" + b64(64, 1) + "\n\n" + b64(60, 2) + "\n" + real));
     // A PGP private key block is a private key.
     std::string pgp = std::string("-----BEGIN PGP PRIVATE ") + "KEY BLOCK-----\n\n";
     for (int i = 0; i < 5; ++i) pgp += b64(64, 900 + i) + "\n";
@@ -683,4 +684,59 @@ TEST_CASE("secret scan: scripts/ and plugins/ rank first whatever their case or 
     total.maxTotalBytes = 1500 * 1024;
     auto r = scan_for_secrets(root, files, {}, total);
     CHECK(r.secrets() == 1);
+}
+
+TEST_CASE("secret scan: the short row that closes a wrapped block is not a new run; '=' is padding only") {
+    std::string blob;
+    for (unsigned i = 0; i < 5; ++i) blob += b64(76, 600 + i) + "\n";
+    CHECK(rules_for("k/w1.txt", blob + b64(70, 9) + "\n").empty());
+    CHECK(rules_for("k/w2.txt", blob + b64(68, 9) + "==\n").empty());
+    CHECK(rules_for("k/w3.txt", blob + b64(70, 9) + "\n").empty());
+    std::string big(1024 * 1024 - 200, ' ');
+    CHECK(rules_for("k/w4.txt", big + "\n" + blob + b64(68, 9) + "==\n").empty());
+    // CRLF inside a run.
+    std::string crlf;
+    for (unsigned i = 0; i < 5; ++i) crlf += b64(64, 700 + i) + "\r\n";
+    CHECK(rules_for("k/w5.txt", crlf + b64(30, 3) + "\r\n").empty());
+    // '=' inside the row is an assignment, not base64.
+    const std::string tok = b64(60, 77);
+    for (const char* key : {"key", "auth", "signature", "session"})
+        CHECK_FALSE(rules_for("app/x.txt", std::string(key) + "=" + tok.substr(0, 56) + "\n").empty());
+    // A deferred finding keeps its line number.
+    std::string keys = "first line\n";
+    for (unsigned i = 0; i < 4; ++i) keys += b64(64, 800 + i) + "\n";
+    testing::TempDir tmp;
+    testing::write_all(stdfs::path(tmp.path) / "k.txt", keys);
+    auto r = scan_for_secrets(tmp.path, {"k.txt"}, {});
+    bool line2 = false;
+    for (const SecretFinding& f : r.findings) line2 = line2 || (f.rule == "high-entropy-string" && f.line == 2);
+    CHECK(line2);
+}
+
+TEST_CASE("secret scan: digest words split like identifiers, a certificate body is not a private key") {
+    const std::string tok = b64(60, 4243);
+    CHECK(fires("high-entropy-string", "{\"APIKeyBase64\": \"" + tok + "\"}\n"));
+    for (const char* key : {"sha256Hash", "md5Checksum", "sha1Digest", "SHA256Hash"})
+        CHECK(rules_for("c.json", std::string("{\"") + key + "\": \"" + tok + "\"}\n").empty());
+    std::string cert = "MIIDdzCCAkigAwIBAgIJAJ" + b64(40, 1) + "\n";
+    for (unsigned i = 0; i < 5; ++i) cert += b64(64, 900 + i) + "\n";
+    CHECK_FALSE(fires("pem-private-key", cert + b64(20, 1) + "\n", "k/cert.txt"));
+}
+
+TEST_CASE("secret scan: the script prefix is case-insensitive for any extension") {
+    for (const char* name : {"Plugins/z.txt", "SCRIPTS/z.txt"}) {
+        testing::TempDir tmp;
+        const stdfs::path root = tmp.path;
+        std::vector<std::string> files;
+        for (int i = 0; i < 12; ++i) {
+            const std::string n = "data/level" + std::to_string(i) + ".json";
+            testing::write_all(root / n, std::string(100 * 1024, ' ') + "{}\n");
+            files.push_back(n);
+        }
+        testing::write_all(root / name, "var t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+        files.push_back(name);
+        SecretScanLimits total;
+        total.maxTotalBytes = 400 * 1024;
+        CHECK(scan_for_secrets(root, files, {}, total).secrets() == 1);
+    }
 }

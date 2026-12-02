@@ -262,11 +262,14 @@ void check_prefixes(TextScan& scan, std::string_view line, int lineNo, std::size
     }
 }
 
-// A line of `min` to `max` base64 characters and nothing else.
+// A line of `min` to `max` base64 characters and nothing else ('=' only as one or two padding characters at the end).
 bool is_base64_row(std::string_view line, std::size_t min, std::size_t max) {
     if (line.size() < min || line.size() > max) return false;
-    for (const char c : line)
-        if (!is_alnum(c) && c != '+' && c != '/' && c != '=') return false;
+    std::size_t n = line.size();
+    if (n > 0 && line[n - 1] == '=') --n;
+    if (n > 0 && line[n - 1] == '=') --n;
+    for (std::size_t i = 0; i < n; ++i)
+        if (!is_alnum(line[i]) && line[i] != '+' && line[i] != '/') return false;
     return true;
 }
 
@@ -289,7 +292,11 @@ bool digest_key(std::string_view key) {
             flush();
             continue;
         }
-        if (is_upper(c) && i > 0 && is_lower(key[i - 1])) flush();
+        // camelCase: keyHash, sha256Hash, APIKey (an upper case letter before a lower case one starts a word).
+        if (is_upper(c) && i > 0 &&
+            (is_lower(key[i - 1]) || (key[i - 1] >= '0' && key[i - 1] <= '9') ||
+             (is_upper(key[i - 1]) && i + 1 < key.size() && is_lower(key[i + 1]))))
+            flush();
         cur += lower_char(c);
     }
     flush();
@@ -478,6 +485,7 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
             // Rows of base64 are judged as a run (the other rules still read the line).
             Run& run = state.run;
             const bool isRow = entropy && is_wrap_line(line);
+            bool consumed = false;  // the row closed a wrapped run: it does not open another
             if (run.width != 0 && isRow && line.size() == run.width) {
                 ++run.rows;
                 add_run_row(run, line, state.lineNo);
@@ -489,14 +497,21 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
                     const bool shortEnd = entropy && is_base64_row(line, 1, run.width - 1);
                     const bool wrapped = shortEnd && run.rows >= 3;
                     finish_run(scan, state, shortEnd, shortEnd ? 1 : 0);
-                    if (wrapped) entropy = false;
+                    if (wrapped) {
+                        entropy = false;
+                        consumed = true;
+                    }
                 }
-                if (isRow && run.width == 0) {
+                if (isRow && !consumed && run.width == 0) {
                     run.width = line.size();
                     run.rows = 1;
                     run.firstLine = state.lineNo;
-                    for (const char* k : {"MIIE", "MIIC", "MIIJ", "MHcCAQEE", "MIGHAgEA"})
-                        if (line.compare(0, std::strlen(k), k) == 0) run.keyKind = 1;
+                    // MIIE, MIIC, MIIJ also start an X.509 certificate, which has "CCA" in its first bytes.
+                    const bool cert = line.substr(4, 6).find("CCA") != std::string_view::npos;
+                    for (const char* k : {"MIIE", "MIIC", "MIIJ"})
+                        if (!cert && line.compare(0, 4, k) == 0) run.keyKind = 1;
+                    for (const char* k : {"MHcCAQEE", "MIGHAgEA"})
+                        if (line.compare(0, 8, k) == 0) run.keyKind = 1;
                     if (line.compare(0, 8, "MC4CAQAw") == 0) run.keyKind = 2;
                     add_run_row(run, line, state.lineNo);
                     if (line.back() == '=') finish_run(scan, state, true, 0);
