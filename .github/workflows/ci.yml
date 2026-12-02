@@ -871,6 +871,18 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Get-CimInstance Win32_VideoController | Select-Object CurrentHorizontalResolution, CurrentVerticalResolution
 
+      # The D3D11 bytecode the tests compiled (FA_CACHE_DIR=<build>/test-cache, docs/design/ARCHITECTURE_RENDERING.md, "The shader
+      # cache"): a mesh material's lighting shader is 15-30 s of D3DCompile on a runner, and the render suite compiles about twenty,
+      # most of its 15 minutes in run 46873425204. One cache per shard (each runs other tests) and per state of the shader
+      # sources, the fixture twins and the engine version; no restore-keys, so it never grows: a change of any of them
+      # compiles cold once. Each file is checked against its full key, so a cache that does not fit only misses.
+      - name: Restore the tests' shader cache
+        id: test-shaders
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: build/windows-release/test-cache/shaders
+          key: test-shaders-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('engine/render/shaders/**', 'engine/render/src/shaders/**', 'engine/render/tests/data/**/*.shader', 'CMakeLists.txt') }}
+
       - name: Test (windows-release, shard ${{ matrix.shard }}/3)
         env:
           FA_REQUIRE_SHDC: '1'
@@ -879,6 +891,14 @@ jobs:
         # tooling_5) already fill the 4 vCPUs. With --parallel 4 the step took longer (17.5 min against 15) and the
         # timing-sensitive tests failed.
         run: python scripts/ctest_shard.py --preset windows-release --shard ${{ matrix.shard }} --of 3
+
+      - name: Save the tests' shader cache
+        if: ${{ !cancelled() && steps.test-shaders.outcome == 'success' && steps.test-shaders.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: build/windows-release/test-cache/shaders
+          key: test-shaders-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('engine/render/shaders/**', 'engine/render/src/shaders/**', 'engine/render/tests/data/**/*.shader', 'CMakeLists.txt') }}
 
       # Each shard's own LastTest.log: the `_perf` tests that passed inside the warning band (see the linux job).
       - name: Performance warnings (windows, shard ${{ matrix.shard }}/3)

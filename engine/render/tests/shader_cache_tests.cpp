@@ -73,7 +73,7 @@ TEST_CASE("shader cache: the first run compiles and stores, the second reads the
     ShaderBuildStats stats;
     std::vector<std::uint8_t> out;
     const gpu::ShaderFunction f = func("float4 main() { return 0; }");
-    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "quad", "vs", f, c.fn(), out, stats));
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "vs", f, c.fn(), out, stats));
     CHECK(c.calls == 1);
     CHECK(stats.cacheMisses == 1);
     CHECK(stats.cacheStored == 1);
@@ -81,7 +81,7 @@ TEST_CASE("shader cache: the first run compiles and stores, the second reads the
 
     ShaderBuildStats second;
     std::vector<std::uint8_t> again;
-    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "quad", "vs", f, c.fn(), again, second));
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "vs", f, c.fn(), again, second));
     CHECK(c.calls == 1);  // not compiled again
     CHECK(second.cacheHits == 1);
     CHECK(second.cacheMisses == 0);
@@ -103,16 +103,15 @@ TEST_CASE("shader cache: another source, engine version or flags makes its own f
     FakeCompiler c;
     ShaderBuildStats stats;
     std::vector<std::uint8_t> out;
-    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "quad", "vs", func("A"), c.fn(), out, stats));
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "vs", func("A"), c.fn(), out, stats));
     ShaderBuildStats s1;
-    REQUIRE(
-        cached_stage_bytecode(t.dir, "d3d11|1|flags", "quad", "vs", func("B"), c.fn(), out, s1));  // the shader changed
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "vs", func("B"), c.fn(), out, s1));  // the shader changed
     CHECK(s1.cacheMisses == 1);
     CHECK(s1.cacheHits == 0);
     CHECK(c.calls == 2);
     CHECK(std::string(out.begin(), out.end()) == "DXBC:B");
     ShaderBuildStats s2;
-    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|2|flags", "quad", "vs", func("B"), c.fn(), out,
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|2|flags", "vs", func("B"), c.fn(), out,
                                   s2));  // another engine version
     CHECK(s2.cacheMisses == 1);
     CHECK(c.calls == 3);
@@ -121,11 +120,11 @@ TEST_CASE("shader cache: another source, engine version or flags makes its own f
     // Each is a hit now, whichever ran last: nothing is compiled again.
     for (const char* key : {"d3d11|1|flags", "d3d11|2|flags"}) {
         ShaderBuildStats s;
-        REQUIRE(cached_stage_bytecode(t.dir, key, "quad", "vs", func("B"), c.fn(), out, s));
+        REQUIRE(cached_stage_bytecode(t.dir, key, "vs", func("B"), c.fn(), out, s));
         CHECK(s.cacheHits == 1);
     }
     ShaderBuildStats sa;
-    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "quad", "vs", func("A"), c.fn(), out, sa));
+    REQUIRE(cached_stage_bytecode(t.dir, "d3d11|1|flags", "vs", func("A"), c.fn(), out, sa));
     CHECK(sa.cacheHits == 1);
     CHECK(c.calls == 3);
 }
@@ -135,19 +134,19 @@ TEST_CASE("shader cache: a file under the right name with another key is stale, 
     FakeCompiler c;
     std::vector<std::uint8_t> out;
     ShaderBuildStats first;
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "quad", "vs", func("A"), c.fn(), out, first));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "vs", func("A"), c.fn(), out, first));
     const auto files = cache_files(t.dir);
     REQUIRE(files.size() == 1);
     // Another program's entry stored under this name (a hash collision, or a file copied by hand): same name, other key.
     const std::string name = files[0].stem().string();
     REQUIRE(BlobCache(t.dir, "someone else's key").store(name, std::vector<std::uint8_t>{1, 2, 3}).ok());
     ShaderBuildStats s;
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "quad", "vs", func("A"), c.fn(), out, s));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "vs", func("A"), c.fn(), out, s));
     CHECK(s.cacheStale == 1);
     CHECK(s.cacheHits == 0);
     CHECK(std::string(out.begin(), out.end()) == "DXBC:A");
     ShaderBuildStats again;
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "quad", "vs", func("A"), c.fn(), out, again));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "vs", func("A"), c.fn(), out, again));
     CHECK(again.cacheHits == 1);
 }
 
@@ -157,7 +156,7 @@ TEST_CASE("shader cache: a damaged or cut-short file is recompiled and stored ag
     std::vector<std::uint8_t> out;
     ShaderBuildStats stats;
     const gpu::ShaderFunction f = func("src");
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "mesh", "fs", f, c.fn(), out, stats));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "fs", f, c.fn(), out, stats));
     const auto files = cache_files(t.dir);
     REQUIRE(files.size() == 1);
     const stdfs::path file = fs::os_path(files[0]);
@@ -168,12 +167,12 @@ TEST_CASE("shader cache: a damaged or cut-short file is recompiled and stored ag
         io.put('\x7f');
     }
     ShaderBuildStats s1;
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "mesh", "fs", f, c.fn(), out, s1));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "fs", f, c.fn(), out, s1));
     CHECK(s1.cacheDamaged == 1);
     CHECK(s1.cacheHits == 0);
     CHECK(c.calls == 2);
     ShaderBuildStats s2;
-    REQUIRE(cached_stage_bytecode(t.dir, "k", "mesh", "fs", f, c.fn(), out, s2));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "fs", f, c.fn(), out, s2));
     CHECK(s2.cacheHits == 1);
 }
 
@@ -182,14 +181,14 @@ TEST_CASE(
     FakeCompiler c;
     std::vector<std::uint8_t> out;
     ShaderBuildStats s;
-    REQUIRE(cached_stage_bytecode(stdfs::path(), "k", "x", "vs", func("a"), c.fn(), out, s));
+    REQUIRE(cached_stage_bytecode(stdfs::path(), "k", "vs", func("a"), c.fn(), out, s));
     CHECK(c.calls == 1);
     CHECK(s.cacheStored == 0);
 
     TempDir t;
     c.fail = true;
     ShaderBuildStats f;
-    CHECK_FALSE(cached_stage_bytecode(t.dir, "k", "x", "vs", func("a"), c.fn(), out, f));
+    CHECK_FALSE(cached_stage_bytecode(t.dir, "k", "vs", func("a"), c.fn(), out, f));
     CHECK(out.empty());
     CHECK(f.cacheStored == 0);
     int files = 0;
@@ -200,22 +199,34 @@ TEST_CASE(
     CHECK(files == 0);
 }
 
-TEST_CASE("shader cache: file names are safe, bounded and differ per label and stage") {
-    const std::string a = shader_cache_file_name("quad/plain", "vs");
-    const std::string b = shader_cache_file_name("quad_plain", "vs");
-    const std::string c = shader_cache_file_name("quad/plain", "fs");
-    CHECK(a != b);  // the label hash tells apart labels that sanitise to the same text
-    CHECK(a != c);
-    CHECK(shader_cache_file_name("quad", "vs", "0123456789abcdef") !=
-          shader_cache_file_name("quad", "vs", "fedcba9876543210"));
-    CHECK(shader_cache_file_name("quad", "vs", "0123456789abcdef")
-              .ends_with("-01234567"));  // a few characters of the key hash
-    for (const std::string& n :
-         {a, b, c, shader_cache_file_name("quad", "vs", "0123456789abcdef"),
-          shader_cache_file_name(std::string(500, 'x') + "\xc3\xa9 ?*", "vs", "0123456789abcdef")}) {
-        CHECK(n.size() <= 120);
-        for (char ch : n) CHECK((std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' || ch == '.'));
+TEST_CASE("shader cache: file names are safe, bounded and name the content, not the program") {
+    const std::string vs = shader_cache_file_name("vs", "0123456789abcdef0123");
+    CHECK(vs == "shader-vs-0123456789abcdef");  // 16 characters of the key hash
+    CHECK(shader_cache_file_name("fs", "0123456789abcdef0123") != vs);
+    CHECK(shader_cache_file_name("vs", "fedcba9876543210") != vs);
+    for (const std::string& n : {vs, shader_cache_file_name(std::string(500, 'x') + "\xc3\xa9 ?*", "../..\\ZZ")}) {
+        CHECK(n.size() <= 40);
+        for (char ch : n) CHECK((std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_'));
     }
+}
+
+TEST_CASE("shader cache: two programs with the same stage source share one file and compile it once") {
+    // A mesh material's mesh and mesh_skin programs have the same fragment shader, and two materials made from one twin
+    // have the same stages: the second reads what the first stored (on D3D11 that stage is 15 s of D3DCompile).
+    TempDir t;
+    FakeCompiler c;
+    std::vector<std::uint8_t> out;
+    ShaderBuildStats first, second, vertex;
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "fs", func("lighting"), c.fn(), out, first));
+    REQUIRE(cached_stage_bytecode(t.dir, "k", "fs", func("lighting"), c.fn(), out, second));
+    CHECK(first.cacheMisses == 1);
+    CHECK(second.cacheHits == 1);
+    CHECK(c.calls == 1);
+    CHECK(cache_files(t.dir).size() == 1);
+    REQUIRE(
+        cached_stage_bytecode(t.dir, "k", "vs", func("lighting"), c.fn(), out, vertex));  // another stage: its own file
+    CHECK(vertex.cacheMisses == 1);
+    CHECK(cache_files(t.dir).size() == 2);
 }
 
 TEST_CASE("shader cache: the stats report is plain numbers") {

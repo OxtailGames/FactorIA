@@ -306,6 +306,20 @@ Android smoke test that way; `main` once failed with "Could not find kotlin-stdl
 - `ci workflows: every job that runs the Android export restores a Gradle cache ...` (`ci_workflow_test.cpp`) fails for
   an export job without the restore or the wait.
 
+### Test shader cache (Windows)
+
+Every test gets `FA_CACHE_DIR=<build>/test-cache` (cmake/FactoriaHelpers.cmake), so the D3D11 bytecode the engine
+compiles with `D3DCompile` lands in `<build>/test-cache/shaders` (docs/design/ARCHITECTURE_RENDERING.md, "The shader
+cache"). A mesh material's lighting shader takes 15-30 s to compile on a runner and the render suite loads about twenty
+materials, so a cold cache was most of the render test's 15 minutes on Windows.
+
+- Cached: `build/windows-release/test-cache/shaders`, by each shard of the `windows` job (each runs other tests).
+- Key: `test-shaders-<os>-<shard>-<hash>`, the hash of `engine/render/shaders/**`, `engine/render/src/shaders/**`, the
+  fixture twins (`engine/render/tests/data/**/*.shader`) and `CMakeLists.txt` (the engine version is part of every
+  file's key). No restore prefix: the cache never grows, and a change of any of them compiles cold once.
+- A file whose full key (engine version, flags, source) does not match is only a miss, so an input the hash leaves
+  out never makes a test read the wrong bytecode. The cold path stays tested by `shader_cache_tests.cpp` (its own folder).
+
 ### Pinned actions and downloads
 
 What a workflow runs is named by its content, never by a name someone can move.
