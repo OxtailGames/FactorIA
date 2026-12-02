@@ -59,9 +59,9 @@
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_MOBILE 1
 #endif
-// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web and
-// iOS entry points have them.
-#if !defined(FA_PLAYER_MOBILE) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web,
+// Android and iOS entry points have them.
+#if !defined(FA_PLAYER_MOBILE) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_PROTECTION 1
 #endif
 
@@ -74,7 +74,7 @@ namespace {
 // reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
 
-#if defined(FA_PLAYER_PROTECTION)  // the desktop, web and iOS entry points use these
+#if defined(FA_PLAYER_PROTECTION)  // the desktop, web, Android and iOS entry points use these
 // How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only
 // with it, and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public
 // key, the demand that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be
@@ -122,7 +122,7 @@ std::string protected_pack_message(const fa::Error& error) {
 }
 
 // What a protected player says when it has no game.pak of its own to run (it never runs a loose game folder).
-[[maybe_unused]] const char* const kProtectedNoPackMessage =  // only the desktop and iOS entry points use it
+[[maybe_unused]] const char* const kProtectedNoPackMessage =  // the web entry point does not use it
     "This copy of the game cannot open its files: its game.pak is missing. Install the game again.";
 #endif
 
@@ -867,7 +867,10 @@ int main(int argc, char** argv) {
 #include "fa/render/renderer.h"
 
 #if defined(__ANDROID__)
+#include <android/asset_manager.h>
 #include <android/native_activity.h>
+#include <jni.h>
+#include <unistd.h>
 
 #include "fa/runtime/gpu_launch.h"
 #else
@@ -876,6 +879,11 @@ std::string fa_player_ios_game_dir();       // <bundle resource path>/game
 std::string fa_player_ios_documents_dir();  // app Documents directory
 // Asks the window scene for "portrait" or "landscape" shortly after the start (a no-op for anything else); ios_bundle.mm.
 void fa_player_ios_request_orientation(const std::string& orientation);
+// Queues an alert with the message and one OK button on the main thread (OK, or `seconds` without an answer, ends the
+// process); false when none could be queued. Any thread. fa_player_ios_on_main_thread() says whether this is the main thread.
+bool fa_player_ios_show_fatal_dialog(const std::string& message, int seconds);
+bool fa_player_ios_on_main_thread();
+bool fa_player_ios_show_fatal_dialog_here(const std::string& message, int seconds);
 #endif
 
 #include "fa_build_fingerprint.h"  // generated at build time: FA_BUILD_FINGERPRINT (engine/core/CMakeLists.txt)
@@ -890,12 +898,24 @@ __attribute__((used)) const char kPlayerFingerprint[] = "FA-BUILD-FINGERPRINT:" 
 // (No text rendering is available without the engine, so `adb logcat -s FactorIA` / the Xcode console
 // carry the explanation.)
 std::string g_errorMessage;
+// Android and iOS: the message of a protected game that cannot start also goes into a dialog (the red screen has no text).
+bool g_errorDialog = false;
+#if defined(__ANDROID__)
+bool show_fatal_dialog(const std::string& message);
+#endif
 
 // The graphics context and the cleared frame come from the renderer's own API (Renderer::open_context, present_clear,
 // close_context): the player has no pass or sokol call of its own.
 void error_init() {
     std::string err;
     if (!fa::Renderer::open_context(fa::app_gfx_environment(), &err)) FA_ERROR("player", "{}", err);
+#if defined(__ANDROID__)
+    // The game thread: the UI thread is free to show it (the dialog's button ends the process).
+    if (g_errorDialog) show_fatal_dialog(g_errorMessage);
+#else
+    // The main thread: the alert is shown once the window is up, and its button (or 15 seconds) ends the process.
+    if (g_errorDialog) fa_player_ios_show_fatal_dialog(g_errorMessage, 15);
+#endif
 }
 void error_frame() { fa::Renderer::present_clear(fa::app_gfx_swapchain(), fa::Color{0.55f, 0.08f, 0.08f, 1.0f}); }
 void error_cleanup() { fa::Renderer::close_context(); }
@@ -913,8 +933,116 @@ sapp_desc handover_desc() {
 }
 #endif
 
-sapp_desc error_desc(const std::string& message) {
+#if defined(__ANDROID__)
+// What the APK's game.pak asset gave: absent (a development export ships loose assets), or opened, or why not.
+struct ApkPack {
+    bool present = false;
+    fa::Result<std::shared_ptr<const fa::PackReader>> reader = fa::make_error("game.pak was not looked for");
+};
+
+// Opens the game.pak asset of the APK where it lies (the APK file, from the asset's offset and length: no copy and no
+// extraction, whatever the game's size). `factoria export --release` stores the asset uncompressed (noCompress "pak"
+// in the Gradle project); a compressed one has no place in the file to read from and is refused with the way out.
+ApkPack open_apk_pack(AAssetManager* manager, const fa::PackOpenOptions& options) {
+    ApkPack out;
+    AAsset* asset = manager ? AAssetManager_open(manager, "game.pak", AASSET_MODE_RANDOM) : nullptr;
+    if (!asset) return out;
+    out.present = true;
+    off64_t start = 0, length = 0;
+    const int fd = AAsset_openFileDescriptor64(asset, &start, &length);
+    AAsset_close(asset);  // the descriptor is a duplicate: it stays valid
+    if (fd < 0 || start < 0 || length < 0) {
+        out.reader =
+            fa::make_error("The game.pak of the APK cannot be read in place: it is stored compressed in the APK",
+                           "Export the game again with `factoria export --release --platform android`; the Gradle "
+                           "project it writes keeps game.pak uncompressed (androidResources noCompress 'pak').");
+        return out;
+    }
+    out.reader = fa::PackReader::open_descriptor(fd, std::uint64_t(start), std::uint64_t(length),
+                                                 "game.pak (in the APK)", options);
+    return out;
+}
+
+// Shows `message` in a dialog (factoria.engine.FatalDialog, platforms/android/app/src/main/java; it comes with every
+// export) and says whether one was asked for. The class is found through the activity's class loader (FindClass on a
+// native thread sees only the system's classes). Any thread: a thread that was not attached to the VM is attached for
+// the call and detached on every way out (a native thread that ends while attached makes ART abort the process, which
+// the player would show as a crash); a thread that was attached already is left as it was.
+// No dialog once sokol has torn the window down (sapp_isvalid() is false after the activity's onDestroy; `clazz` is
+// the activity's global reference, which the system may have released by then). The flag is read from another thread
+// than the one that clears it: a destroy that lands between the check and the call can still make the call fail,
+// which only costs the message (the exceptions are cleared), and the process ends right after it.
+bool show_fatal_dialog(const std::string& message) {
+    if (!sapp_isvalid()) return false;
+    const auto* activity = static_cast<const ANativeActivity*>(sapp_android_get_native_activity());
+    if (!activity || !activity->vm || !activity->clazz) return false;
+    struct Detach {
+        JavaVM* vm = nullptr;
+        ~Detach() {
+            if (vm) vm->DetachCurrentThread();
+        }
+    } detach;
+    JNIEnv* env = nullptr;
+    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        detach.vm = activity->vm;  // ours: detached when this function ends
+    }
+    if (!env) return false;
+    if (env->PushLocalFrame(16) != JNI_OK) {  // out of memory: a pending OutOfMemoryError must not stay on this thread
+        env->ExceptionClear();
+        return false;
+    }
+    bool asked = false;
+    jclass activityCls = env->GetObjectClass(activity->clazz);
+    jmethodID getLoader = env->GetMethodID(activityCls, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject loader =
+        (!env->ExceptionCheck() && getLoader) ? env->CallObjectMethod(activity->clazz, getLoader) : nullptr;
+    if (!env->ExceptionCheck() && loader) {
+        jmethodID loadClass =
+            env->GetMethodID(env->GetObjectClass(loader), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+        jstring name =
+            (!env->ExceptionCheck() && loadClass) ? env->NewStringUTF("factoria.engine.FatalDialog") : nullptr;
+        jclass cls = name ? static_cast<jclass>(env->CallObjectMethod(loader, loadClass, name)) : nullptr;
+        if (!env->ExceptionCheck() && cls) {
+            jmethodID show = env->GetStaticMethodID(cls, "show", "(Landroid/app/Activity;Ljava/lang/String;)V");
+            jstring text = env->ExceptionCheck() ? nullptr : env->NewStringUTF(message.c_str());
+            if (show && text) {
+                env->CallStaticVoidMethod(cls, show, activity->clazz, text);
+                asked = !env->ExceptionCheck();
+            }
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->PopLocalFrame(nullptr);
+    return asked;
+}
+
+// A block of the pack failed its check while the game ran (the handler installed in sokol_main): log it, tell the
+// player and end the process. It may be called from several threads at once; the first does it, the others wait.
+// The message goes into a dialog (FatalDialog.java) that closes the game when the player presses OK or after 15
+// seconds; this thread waits kDialogSeconds, a little longer, and ends the process itself if that did not happen (at
+// once when no dialog could be asked for).
+[[noreturn]] void end_game_changed(const fa::Error& error) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (said.test_and_set()) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    constexpr int kDialogSeconds = 20;  // FatalDialog.AUTO_CLOSE_MS (15 s) plus its exit delay and some margin
+    const std::string message = protected_pack_message(error);
+    FA_ERROR("player", "game.pak: {}", error.to_string());
+    FA_ERROR("player", "{}", message);
+    // On the UI thread (gettid() is the process id) a dialog could neither be built nor shown while this thread waits:
+    // leave at once, with no dialog.
+    const bool uiThread = ::gettid() == ::getpid();
+    if (!uiThread && !message.empty() && show_fatal_dialog(message))
+        std::this_thread::sleep_for(std::chrono::seconds(kDialogSeconds));
+    std::_Exit(1);
+}
+#endif
+
+sapp_desc error_desc(const std::string& message, bool dialog = false) {
     g_errorMessage = message;
+    g_errorDialog = dialog;
     FA_ERROR("player", "{}", g_errorMessage);
     sapp_desc s{};
     s.init_cb = error_init;
@@ -931,23 +1059,36 @@ sapp_desc error_desc(const std::string& message) {
 // The game pack is <bundle resources>/game.pak, next to the game/ folder ios_bundle.mm names.
 //
 // A block of the pack is checked when it is read, so a changed one that something loads later ends the game as well: the
-// handler says so on stderr and in the log, as the macOS and Linux players do (iOS has no message box to show it in), and ends
-// the process; it may run on a worker thread, and the first call wins.
+// handler logs it, shows the message in an alert (UIAlertController on the main thread; its OK button ends the process, and
+// so does a wait of 15 seconds) and ends the process after the alert's time. It may run on any thread and the first call
+// wins. On the main thread (a read the game makes while the main thread runs it) the alert is shown by the handler itself: it
+// stops the game's drawing and runs the main run loop until the button or the 15 seconds (ios_bundle.mm); with no window yet
+// it ends the process at once, the message on stderr and in the log only.
 [[noreturn]] void ios_end_game_changed(const fa::Error& error) {
     static std::atomic_flag said = ATOMIC_FLAG_INIT;
     if (said.test_and_set()) {
         for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
     }
+    constexpr int kDialogSeconds = 15;  // the alert closes the game itself after this long
+    const std::string message = protected_pack_message(error);
     fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
-    std::fprintf(stderr, "%s\n", protected_pack_message(error).c_str());
+    std::fprintf(stderr, "%s\n", message.c_str());
     std::fflush(nullptr);
+    if (!message.empty()) {
+        if (fa_player_ios_on_main_thread())
+            fa_player_ios_show_fatal_dialog_here(
+                message, kDialogSeconds);  // returns after the time (or never: OK ends the process)
+        else if (fa_player_ios_show_fatal_dialog(message, kDialogSeconds))
+            std::this_thread::sleep_for(std::chrono::seconds(kDialogSeconds + 3));
+    }
     std::_Exit(1);
 }
 
 // Opens the game of the app. Returns "" when it is ready (`packMounted` says whether it is in the pack or in the game/ folder
-// at `gameDir`) and else the sentence the error screen shows. Nothing is mounted on an error.
-std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted) {
+// at `gameDir`) and else the sentence the error screen shows (`playerWords`: it is written for the player, so it goes into the alert). Nothing is mounted on an error.
+std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted, bool& playerWords) {
     packMounted = false;
+    playerWords = false;
     const stdfs::path pack = gameDir.parent_path() / "game.pak";
     const bool guarded = [] {
         fa::PackOpenOptions probe = slot_pack_options();
@@ -962,6 +1103,7 @@ std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted) {
             fa::LogLevel::Error, "player",
             "this app holds the keys of its game, so it runs only the game.pak in the app bundle, and there is none "
             "(it does not run a game folder)");
+        playerWords = true;
         return kProtectedNoPackMessage;
     }
     fa::PackOpenOptions options = slot_pack_options();
@@ -970,6 +1112,7 @@ std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted) {
     if (!mounted.ok()) {
         fa::log(fa::LogLevel::Error, "player", "game.pak: " + mounted.error().to_string());
         const std::string said = protected_pack_message(mounted.error());
+        playerWords = !said.empty();
         return said.empty() ? "error: " + mounted.error().to_string() : said;
     }
     if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { ios_end_game_changed(error); });
@@ -1005,6 +1148,28 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     fa::android_take_gpu_fallback_extras(activity);
 #endif
     fa::fs::set_android_asset_manager(activity->assetManager);
+    bool guarded = false;
+    {
+        // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a
+        // protected export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it
+        // can (an encrypted one does not) and, without a game.pak, the loose assets run as before.
+        fa::PackOpenOptions packOptions = slot_pack_options();
+        guarded = is_protected(packOptions);
+        ApkPack apk = open_apk_pack(activity->assetManager, packOptions);
+        wipe_pack_options(packOptions);
+        if (apk.present) {
+            fa::Result<void> mounted =
+                apk.reader.ok() ? fa::fs::mount_pack(apk.reader.value()) : fa::Result<void>(apk.reader.error());
+            if (!mounted.ok()) {
+                const std::string said = protected_pack_message(mounted.error());
+                FA_ERROR("player", "game.pak: {}", mounted.error().to_string());
+                return error_desc(said.empty() ? "The game's files cannot be opened: " + mounted.error().message : said,
+                                  !said.empty());
+            }
+        } else if (guarded) {
+            return error_desc(kProtectedNoPackMessage, true);
+        }
+    }
     if (activity->internalDataPath) {
         fa::fs::set_user_dir(activity->internalDataPath);
         // The app's cache folder is the sibling of its files folder (/data/data/<package>/cache): the system may clear
@@ -1013,6 +1178,15 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     }
     cfg.projectDir = "";  // the APK assets root
     fa::fs::set_project_root("");
+    if (guarded) {
+        // The first read of the game: a block of the pack that was changed answers with the player's words, not
+        // "no game".
+        if (auto probe = fa::fs::read_text(fa::kProjectFileName); !probe.ok()) {
+            const std::string said = protected_pack_message(probe.error());
+            FA_ERROR("player", "game.pak: {}", probe.error().to_string());
+            if (!said.empty()) return error_desc(said, true);
+        }
+    }
     if (!fa::fs::exists(fa::kProjectFileName))
         return error_desc("No factoria.json in the APK assets. Export with `factoria export --platform android` "
                           "(files must end up in app/src/main/assets/).");
@@ -1049,8 +1223,9 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     // Library/Caches next to Documents: backed up never, cleared by the system when space runs low.
     fa::fs::set_cache_dir(
         (stdfs::path(fa_player_ios_documents_dir()).parent_path() / "Library" / "Caches").generic_string());
-    bool packMounted = false;
-    if (const std::string stop = ios_open_game(cfg.projectDir, packMounted); !stop.empty()) return error_desc(stop);
+    bool packMounted = false, playerWords = false;
+    if (const std::string stop = ios_open_game(cfg.projectDir, packMounted, playerWords); !stop.empty())
+        return error_desc(stop, playerWords);
     if (packMounted ? !fa::fs::exists(fa::kProjectFileName)
                     : !stdfs::exists(stdfs::path(cfg.projectDir) / fa::kProjectFileName))
         return error_desc("No game in the app bundle (expected " + cfg.projectDir + "/factoria.json" +
@@ -1068,6 +1243,12 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
 #endif
     static fa::AppDesc desc;  // to_sapp_desc copies it, keep alive anyway
     desc = fa::make_app_desc(cfg);
+#if defined(__ANDROID__)
+    // A block is checked when it is read: a changed one that something loads later ends the game here (with a dialog,
+    // which needs the UI thread free: the game runs on its own thread from here on; sokol_main itself runs on the UI
+    // thread, where a block that fails reads as a failed read of the file and the startup says so).
+    if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
+#endif
     return fa::to_sapp_desc(desc);
 }
 #endif

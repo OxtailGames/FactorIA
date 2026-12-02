@@ -1280,6 +1280,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
         edit_project([](Json& p) {
             p["platform"]["ads"]["appIds"] = Json::parse(R"({"ios": "ca-app-pub-1234567890123456~0987654321"})");
         });
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1295,6 +1296,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
     }
 
     SUBCASE("a release export without the app id warns and carries the sample, so the app still starts") {
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));

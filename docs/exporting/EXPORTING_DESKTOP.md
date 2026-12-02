@@ -554,7 +554,8 @@ factoria call script.symbolicate @args.json
 
 Every `(<null>:0:1)` frame is rewritten to the file and line where its function is defined (`player.js:16`). What the map cannot
 give is the line that failed inside the function (the line table is gone), and a name shared by several functions (two `onStart`) is
-narrowed by the frame that called it and otherwise listed as candidates. A trace that names one build which is not the map's fails with "no map for this build" and says which export's map to pass
+narrowed by the frame that called it and otherwise listed as candidates.
+A trace that names one build which is not the map's fails with "no map for this build" and says which export's map to pass
 (the one that wrote that build id). A log of several runs is not refused: only the frames after a `script build <id>` line of the
 map's build are resolved, the others come back as `otherBuild` with a note naming the map to use. A line names one build, the first
 `script build <id>` on it. A frame whose name only one listed function has is
@@ -577,10 +578,9 @@ A release export (`--release`, `"release": true`) of a desktop game or a web pag
 | `export.protect.encrypt` | `false` | Every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the project's pack key and a random salt: the file names and the contents cannot be read from `game.pak`. The exported player holds the key. |
 
 A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
-a `game/` folder is never affected. Protection is for desktop, web and iOS releases in this version ([iOS](EXPORTING_MOBILE.md#ios): the keys reach the app through its
-build): an Android release ignores `export.protect` and says so in a warning (also with the default `sign: true`; `"sign": false`
-stops it, but it also turns off the signing of your other releases, since there is no per-platform setting yet), and its game
-files ship as plain files in the app.
+a `game/` folder is never affected. Protection is for desktop, web, Android and iOS releases
+([Protection on Android](EXPORTING_MOBILE.md#protection-on-android) and [iOS](EXPORTING_MOBILE.md#ios) say what is different there: the keys reach the app
+through its build).
 
 **What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
 [Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
@@ -606,6 +606,13 @@ reads the memory of the running game, or attaches a debugger, gets the files. Th
 player with one that does not check (or patches the check out) can run a changed pack, and an encrypted pack's key leaves with
 the player it was exported with. Scripts compiled to bytecode can still be decompiled, and the assets are in memory in the clear
 while the game runs. Protection makes copying and changing the files of a game take effort; it does not make it impossible.
+
+**What the game can see.** `game.integrity()` tells a script whether its pack's signature verified, and whether the running
+executable passed the operating system's code-signature check or matches the SHA-256 the export recorded in the signed pack (a
+`.player-hash` entry, written on a signed export after the player was patched with the keys). That lets an online game refuse a
+changed client politely (the files are unchanged since the export, not necessarily yours: a server compares `pack.keyId` with this export's key id); it is made by the client itself, so a server must not trust it alone
+([game.integrity()](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files), which also says
+how it pairs with the store's integrity service).
 
 **What it costs.** Opening a block takes a ChaCha20-Poly1305 decryption (encrypted) and a SHA-256 (signed), on top of the
 decompression that was there already. The export measures it on your machine: right after the pack is written it reads every file

@@ -7,6 +7,8 @@
 #include "export_internal.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
+#include "fa/core/integrity.h"
 #include "fa/core/pack.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/pe_icon.h"
@@ -128,6 +130,19 @@ Result<void> protect_player_file(const ExportProtection& protection, const stdfs
     return {};
 }
 
+Result<void> record_player_hashes(ExportProtection& protection, const std::vector<stdfs::path>& playerFiles) {
+    protection.playerHashes.clear();
+    for (const stdfs::path& file : playerFiles) {
+        auto hash = sha256_file_hex(file);
+        if (!hash.ok())
+            return err("export: cannot hash the player " + generic(file) +
+                           " to record it in the signed pack: " + hash.error().message,
+                       hash.error().hint);
+        protection.playerHashes[fs::path_to_utf8(file.filename())] = hash.value();
+    }
+    return {};
+}
+
 Result<void> protect_wasm_copy(const ExportProtection& protection, const stdfs::path& source, const stdfs::path& dest) {
     auto data = read_file(source);
     if (!data) return err("export: cannot read the web player " + generic(source) + " to put the game's keys into it");
@@ -213,6 +228,15 @@ void protection_next_steps(const ExportReport& report, const std::string& platfo
                             "tool over the .wasm "
                             "(wasm-opt, a minifier) after this export: it would move or drop the keys and the page "
                             "could not open the pack.");
+    else if (playerSlotPatched && platform == "android")
+        nextSteps.push_back(
+            "The app's player libraries (libfactoria_player*.so) carry the game's keys and Gradle signs the app after "
+            "they were "
+            "written: run no tool over the .so files or the APK/AAB after this export (an APK optimiser, a repacker, "
+            "a zip tool that recompresses game.pak), because it would void the keys or the pack and the game could not "
+            "open its "
+            "files. Google Play only re-signs the bundle (docs/exporting/EXPORTING_MOBILE.md, \"Protection on "
+            "Android\").");
     else if (playerSlotPatched)
         nextSteps.push_back("The player carries the game's keys: any signature or checksum of the player (AppImage "
                             "signing, a package manager's hash) is made AFTER this export, never before it.");

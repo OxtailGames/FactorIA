@@ -107,6 +107,7 @@ TEST_CASE("export ios protect: a release export packs the game, keeps no game/ f
     // The slot's content: 120 bytes that read back as a slot with both keys, the pack key behind its mask.
     const std::string slotBytes = testing::read_all(root / "player_slot.bin");
     REQUIRE(slotBytes.size() == 120);
+    CHECK(static_cast<unsigned char>(slotBytes[kPlayerSlotFlagsAt]) == 3);  // the flags byte is exactly the two flags
     std::string slot = slotBytes + std::string(kPlayerSlotSize - slotBytes.size(), '\xA5');
     const std::vector<std::uint8_t> asBytes(slot.begin(), slot.end());
     auto info = read_player_slot_bytes(asBytes, "player_slot.bin");
@@ -132,7 +133,8 @@ TEST_CASE("export ios protect: a release export packs the game, keeps no game/ f
     }
 }
 
-TEST_CASE("export ios protect: build_ios.sh and the project hand the pack and the slot to the build, not the game folder") {
+TEST_CASE(
+    "export ios protect: build_ios.sh and the project hand the pack and the slot to the build, not the game folder") {
     IosSetup s;
     auto r = export_project(s.options(true));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -149,7 +151,10 @@ TEST_CASE("export ios protect: build_ios.sh and the project hand the pack and th
     CHECK(contains(cmake, "FA_GAME_PACK"));
     const std::string phase = testing::read_all(root / "cmake" / "game_pack.cmake");
     CHECK(contains(phase, "add_custom_command(TARGET ${target} POST_BUILD"));
-    CHECK(contains(phase, "-DEXE=$<TARGET_BUNDLE_CONTENT_DIR:${target}>/$<TARGET_FILE_NAME:${target}>"));
+    // The app is found through the build's own variables (an Archive builds it elsewhere than build/<Config>-<sdk>), quoted.
+    CHECK(contains(phase, "\\${TARGET_BUILD_DIR}/\\${EXECUTABLE_PATH}"));
+    CHECK(contains(phase, "\\${TARGET_BUILD_DIR}/\\${CONTENTS_FOLDER_PATH}"));
+    CHECK(contains(phase, "-DEXE=${exeFile}"));
     CHECK(contains(phase, "-DSLOT=${FA_GAME_PLAYER_SLOT}"));
     CHECK(contains(phase, "patch_player_slot.cmake"));
     CHECK(contains(phase, "game.pak"));
@@ -194,7 +199,8 @@ struct PhaseRun {
     std::string output;
 };
 
-PhaseRun run_phase(const std::string& cmake, const stdfs::path& script, const stdfs::path& exe, const stdfs::path& slot) {
+PhaseRun run_phase(const std::string& cmake, const stdfs::path& script, const stdfs::path& exe,
+                   const stdfs::path& slot) {
     ProcessOptions o;
     o.argv = {cmake, "-DEXE=" + exe.string(), "-DSLOT=" + slot.string(), "-P", script.string()};
     o.timeoutSeconds = 60;
@@ -219,7 +225,65 @@ std::string player_like(char fill, std::size_t slots) {
     return out;
 }
 
+// `total` bytes of `fill` with an unpatched slot of the given version written at each of `ats` (a position and a version).
+std::string player_with_slots(char fill, std::size_t total, const std::vector<std::pair<std::size_t, char>>& ats) {
+    std::string out(total, fill);
+    const auto marker = player_slot_marker();
+    for (const auto& [at, version] : ats) {
+        std::string slot(kPlayerSlotSize, '\xA5');
+        for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
+        slot[kPlayerSlotVersionAt] = version;
+        slot[kPlayerSlotFlagsAt] = 0;
+        out.replace(at, slot.size(), slot);
+    }
+    return out;
+}
+
 }  // namespace
+
+TEST_CASE("export ios protect: a pack without the file of the slot is a configure error") {
+    const std::string cmake = find_cmake();
+    if (cmake.empty()) {
+        MESSAGE("no CMake 3.24 found: the build phase of an iOS export is not run on this machine");
+        return;
+    }
+    IosSetup s;
+    auto r = export_project(s.options(true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    const stdfs::path project = s.tmp.sub("gp/src");
+    testing::write_all(project / "CMakeLists.txt",
+                       "cmake_minimum_required(VERSION 3.24)\nproject(t C)\nfile(WRITE \"${CMAKE_BINARY_DIR}/main.c\" "
+                       "\"int main(void){return 0;}\")\n"
+                       "add_executable(factoria_player MACOSX_BUNDLE \"${CMAKE_BINARY_DIR}/main.c\")\n"
+                       "include(\"" +
+                           (root / "cmake" / "game_pack.cmake").generic_string() +
+                           "\")\nfa_ios_add_game_pack(factoria_player)\n");
+    const auto configure = [&](const std::string& dir, std::vector<std::string> defs) {
+        ProcessOptions o;
+        o.argv = {cmake, "-S", project.string(), "-B", s.tmp.sub("gp/" + dir)};
+        for (std::string& d : defs) o.argv.push_back(std::move(d));
+        o.timeoutSeconds = 60;
+        auto run = run_process(o);
+        PhaseRun out;
+        if (run.ok()) {
+            out.exitCode = run->exitCode;
+            out.output = run->stdoutText + run->stderrText;
+        }
+        return out;
+    };
+    const std::string pack = "-DFA_GAME_PACK=" + (root / "game.pak").string();
+    auto without = configure("without", {pack});
+    CHECK(without.exitCode != 0);
+    CHECK(contains(without.output, "FA_GAME_PLAYER_SLOT"));
+    auto missing = configure("missing", {pack, "-DFA_GAME_PLAYER_SLOT=" + s.tmp.sub("nowhere.bin")});
+    CHECK(missing.exitCode != 0);
+    CHECK(contains(missing.output, "does not exist"));
+#if defined(__APPLE__)  // the bundle's folder is a notion of Apple's targets
+    auto both = configure("both", {pack, "-DFA_GAME_PLAYER_SLOT=" + (root / "player_slot.bin").string()});
+    CHECK_MESSAGE(both.exitCode == 0, both.output);
+#endif
+}
 
 TEST_CASE("export ios protect: the build phase writes the keys into the player's slot and into nothing else") {
     const std::string cmake = find_cmake();
@@ -258,20 +322,56 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
                 CHECK(info->hasPackKey);
                 CHECK(info->hasPublicKey);
                 CHECK(info->keyIdHex == r->protect.keyId);
+                CHECK(static_cast<unsigned char>(after[1001 + kPlayerSlotFlagsAt]) == 3);  // the whole byte
             } else {
                 // Each slice's slot holds the keys (the readers take a file with two markers for a fat Mach-O only, so the bytes
                 // are checked here).
                 std::size_t at = 0, found = 0;
-                const std::string marker(reinterpret_cast<const char*>(player_slot_marker().data()), kPlayerSlotMarkerSize);
+                const std::string marker(reinterpret_cast<const char*>(player_slot_marker().data()),
+                                         kPlayerSlotMarkerSize);
                 while ((at = after.find(marker, at)) != std::string::npos) {
                     CHECK((static_cast<unsigned char>(after[at + kPlayerSlotFlagsAt]) & 3) == 3);
-                    CHECK(after.compare(at + kPlayerSlotMaskAt, 96, testing::read_all(slotFile), kPlayerSlotMaskAt, 96) == 0);
+                    CHECK(after.compare(at + kPlayerSlotMaskAt, 96, testing::read_all(slotFile), kPlayerSlotMaskAt,
+                                        96) == 0);
                     ++found;
                     ++at;
                 }
                 CHECK(found == 2);
             }
         }
+    }
+    SUBCASE("a program larger than one piece, with a slot across the border of two pieces") {
+        // The script reads the program in pieces of 1 MiB: a slot that starts just before the border is still found whole.
+        const std::size_t border = 1048576;
+        const stdfs::path exe = s.tmp.sub("big/factoria_player");
+        const std::string before =
+            player_with_slots('\x66', 2 * border + 4000, {{border - 5, 1}, {2 * border + 100, 1}});
+        testing::write_all(exe, before);
+        auto run = run_phase(cmake, script, exe, slotFile);
+        REQUIRE_MESSAGE(run.exitCode == 0, run.output);
+        const std::string after = testing::read_all(exe);
+        REQUIRE(after.size() == before.size());
+        for (const std::size_t at : {border - 5, 2 * border + 100}) {
+            CHECK(static_cast<unsigned char>(after[at + kPlayerSlotFlagsAt]) == 3);
+            CHECK(after.compare(at + kPlayerSlotMaskAt, 96, testing::read_all(slotFile), kPlayerSlotMaskAt, 96) == 0);
+        }
+    }
+    SUBCASE("a slot of another version, or more than two slots, is refused before anything is written") {
+        const stdfs::path old = s.tmp.sub("version/factoria_player");
+        const std::string oldBytes =
+            player_with_slots('\x77', 5000, {{100, 1}, {2000, 2}});  // the second one is not ours
+        testing::write_all(old, oldBytes);
+        auto run = run_phase(cmake, script, old, slotFile);
+        CHECK(run.exitCode != 0);
+        CHECK(contains(run.output, "version"));
+        CHECK(testing::read_all(old) == oldBytes);  // the first slot, of the right version, was not written either
+        const stdfs::path many = s.tmp.sub("many/factoria_player");
+        const std::string manyBytes = player_with_slots('\x88', 5000, {{100, 1}, {1000, 1}, {2000, 1}});
+        testing::write_all(many, manyBytes);
+        run = run_phase(cmake, script, many, slotFile);
+        CHECK(run.exitCode != 0);
+        CHECK(contains(run.output, "3 player slots"));
+        CHECK(testing::read_all(many) == manyBytes);
     }
     SUBCASE("a Debug build: the executable is a stub, the code and the slot are in its .debug.dylib") {
         const stdfs::path exe = s.tmp.sub("debug/factoria_player");

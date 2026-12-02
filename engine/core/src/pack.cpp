@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <new>
@@ -98,7 +99,7 @@ std::string hex_flags(std::uint32_t v) {
 }
 const char* const kAgain = "Export the game again with this FactorIA version (`factoria export --release`).";
 
-// ---- Format 3 (encryption and signature), shared by the writer and the reader -----------------------------------------
+// ---- Format 3 (encryption and signature), shared by the writer and the reader ----------------------------------
 constexpr std::size_t kSaltSize = 16, kKeyCheckSize = 8, kSaltAt = 16, kKeyCheckAt = 32;
 constexpr std::size_t kSealOverhead = crypto::kTagSize;  // a sealed block is this much larger than what it holds
 constexpr std::size_t kShaSize = crypto::kDigestSize;
@@ -127,7 +128,8 @@ Result<crypto::Key> derive_data_key(const crypto::Key& projectKey, crypto::ByteV
 }
 
 // What the header holds so a wrong key is told from a damaged pack: salt-free, so a changed salt is not "a wrong key".
-// A failed derivation is an error for the caller to report (never all zeros: a zero check would match another zero check).
+// A failed derivation is an error for the caller to report (never all zeros: a zero check would match another zero
+// check).
 Result<std::array<std::uint8_t, kKeyCheckSize>> key_check_of(const crypto::Key& projectKey) {
     auto okm = crypto::hkdf_sha256(projectKey, {}, crypto::as_bytes("FactorIA pack key check"), kKeyCheckSize);
     if (!okm.ok()) return okm.error();
@@ -311,7 +313,8 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
             if (!placed.count(item)) dataOrder.push_back(item);
     }
 
-    // Format 3 (encryption and/or signature): the header carries the salt and the key check; a plain pack stays format 2.
+    // Format 3 (encryption and/or signature): the header carries the salt and the key check; a plain pack stays
+    // format 2.
     const bool encrypted = key_.has_value(), signing = bool(sign_), v3 = encrypted || signing;
     if (flags_ & (kPackFlagEncrypted | kPackFlagSigned))
         return make_error("Cannot write the pack: set_flags was given the encrypted or signed bit",
@@ -547,8 +550,8 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
 
 // ================================================================== PackReader
 
-// DirectStorage reads of one pack (pack_direct_storage.h). The file is opened on the first gdeflate read, so a game that
-// reads none never loads the runtime.
+// DirectStorage reads of one pack (pack_direct_storage.h). The file is opened on the first gdeflate read, so a game
+// that reads none never loads the runtime.
 struct PackReader::Direct {
     std::once_flag opened;
     std::shared_ptr<detail::DirectStorageFile> file;  // null: not used (`off` says so)
@@ -573,7 +576,8 @@ bool PackReader::read_at(std::uint64_t offset, void* dst, std::uint64_t size) co
         std::memcpy(dst, map_ + offset, std::size_t(size));
         return true;
     }
-    return detail::pack_read_at(native_, offset, dst, size);
+    if (offset > length_ || size > length_ - offset) return false;  // a pack in a region reads nothing past its end
+    return detail::pack_read_at(native_, base_ + offset, dst, size);
 }
 
 Result<std::shared_ptr<const PackReader>> PackReader::open(const stdfs::path& file, const PackOpenOptions& options) {
@@ -590,6 +594,24 @@ Result<std::shared_ptr<const PackReader>> PackReader::open(const stdfs::path& fi
     if (const auto t = stdfs::last_write_time(fs::os_path(file), ec); !ec) pack->mtime_ = fs::file_time_ns(t);
     if (pack->mtime_ < 0) pack->mtime_ = 0;
     return finish_open(std::move(pack), name, fileSize, &file, options);
+}
+
+Result<std::shared_ptr<const PackReader>> PackReader::open_descriptor(std::intptr_t native, std::uint64_t offset,
+                                                                      std::uint64_t length, std::string name,
+                                                                      const PackOpenOptions& options) {
+    std::shared_ptr<PackReader> pack(new PackReader());
+    pack->native_ = native;  // from here the destructor closes it, whatever happens next
+    if (native == -1)
+        return make_error("Cannot open the game pack '" + name + "': no file to read it from",
+                          "Pass the open file the pack lies in.");
+    if (offset > std::numeric_limits<std::uint64_t>::max() - length)
+        return make_error("Cannot open the game pack '" + name + "': its place in the file is out of range",
+                          "Pass the offset and length of the pack inside the file.");
+    pack->file_ = fs::path_from_utf8(name);
+    pack->region_ = true;
+    pack->base_ = offset;
+    pack->length_ = length;
+    return finish_open(std::move(pack), "'" + name + "'", length, nullptr, options);
 }
 
 Result<std::shared_ptr<const PackReader>> PackReader::open_memory(std::vector<std::uint8_t> bytes, std::string name,
@@ -715,12 +737,13 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         if (!check.ok()) return check.error();
         if (!crypto::constant_time_equal(check.value(),
                                          crypto::ByteView(pack->header_.data() + kKeyCheckAt, kKeyCheckSize))) {
-            // A key check that differs is a wrong key, or a header that was changed: told apart by the index. The index's
-            // AAD holds the header bytes, so it is opened with the header as it would be with THIS key's check; if it
-            // authenticates, the pack was written with this key and only the check bytes were changed (a signature
-            // from a trusted signer, when options ask for one or name a trusted key, caught any change of the header before
-            // this point; an unsigned pack, or one whose signer is not trusted, has no such guard). The check is not secret and the probe
-            // gives a holder of the wrong key nothing: the index does not open under another key.
+            // A key check that differs is a wrong key, or a header that was changed: told apart by the index. The
+            // index's AAD holds the header bytes, so it is opened with the header as it would be with THIS key's check;
+            // if it authenticates, the pack was written with this key and only the check bytes were changed (a
+            // signature from a trusted signer, when options ask for one or name a trusted key, caught any change of the
+            // header before this point; an unsigned pack, or one whose signer is not trusted, has no such guard). The
+            // check is not secret and the probe gives a holder of the wrong key nothing: the index does not open under
+            // another key.
             KeyGuard probeKey;
             auto probeDerived =
                 derive_data_key(*options.key, crypto::ByteView(pack->header_.data() + kSaltAt, kSaltSize));
@@ -869,12 +892,16 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         }
     }
 
-    if (!file) return std::shared_ptr<const PackReader>(std::move(pack));  // in memory: nothing to map or register
-    if (options.map && env_allows_map() && detail::pack_map(pack->native_, fileSize, pack->map_, pack->mapping_))
+    if (!file && !pack->region_)
+        return std::shared_ptr<const PackReader>(std::move(pack));  // in memory: nothing to map
+    if (options.map && env_allows_map() &&
+        detail::pack_map(pack->native_, pack->base_, fileSize, pack->map_, pack->mapping_))
         pack->mapSize_ = fileSize;
-    // Windows refuses to replace a file that is open, mapped or not (MoveFileExW onto it fails even with FILE_SHARE_DELETE),
-    // and to delete a mapped one; an unmapped one shares delete (pack_file_win32.cpp), so a delete goes through: the
-    // emulation does the same for as long as the reader lives.
+    if (!file)
+        return std::shared_ptr<const PackReader>(std::move(pack));  // a region: nothing to register, no DirectStorage
+    // Windows refuses to replace a file that is open, mapped or not (MoveFileExW onto it fails even with
+    // FILE_SHARE_DELETE), and to delete a mapped one; an unmapped one shares delete (pack_file_win32.cpp), so a delete
+    // goes through: the emulation does the same for as long as the reader lives.
     pack->registered_ = fs::detail::register_open_file(*file, /*sharesDelete=*/pack->map_ == nullptr);
     if constexpr (detail::kDirectStorageBuilt) {
         const bool gdeflate = std::any_of(pack->entries_.begin(), pack->entries_.end(), [](const Entry& e) {
@@ -938,11 +965,12 @@ Error PackReader::damaged(const Entry& e, std::uint32_t block, const std::string
 bool PackReader::stored_ok(std::size_t blockIndex, const Block& b, const std::uint8_t* bytes) const {
     if (version_ == kPackFormatVersion3 && is_signed()) {
         // Also for an encrypted AND signed pack, where the AEAD tag authenticates the block again: the hash is NOT
-        // redundant. The tag proves the block was sealed by someone who holds the pack key, and that key ships inside the
-        // game (crypto.h: it stops casual editing, not a determined person), so whoever extracted it can seal other bytes
-        // under the same nonce and AAD and the tag still opens. Only this hash, which the signed index carries, ties the
-        // block to the publisher's signature. Skipping it would make the signature of such a pack cover the index and
-        // nothing of the data. (tests: "a block sealed again with the pack key is refused in a signed pack".)
+        // redundant. The tag proves the block was sealed by someone who holds the pack key, and that key ships inside
+        // the game (crypto.h: it stops casual editing, not a determined person), so whoever extracted it can seal
+        // other bytes under the same nonce and AAD and the tag still opens. Only this hash, which the signed index
+        // carries, ties the block to the publisher's signature. Skipping it would make the signature of such a pack
+        // cover the index and nothing of the data. (tests: "a block sealed again with the pack key is refused in a signed
+        // pack".)
         hashed_.fetch_add(b.stored, std::memory_order_relaxed);
         const crypto::Digest d = crypto::sha256(crypto::ByteView(bytes, b.stored));
         return crypto::constant_time_equal(d, hashes_[blockIndex]);
@@ -1221,7 +1249,7 @@ Result<PackReader::RangeLayout> PackReader::make_layout(std::string_view path, s
     if (!found.ok()) return found.error();
     const Entry& e = *found.value();
     RangeLayout out;
-    if (!inMemory_) out.packFile = file_;
+    if (!inMemory_ && !region_) out.packFile = file_;
     out.codec = e.codec;
     out.fileSize = e.size;
     out.offset = std::min(offset, e.size);

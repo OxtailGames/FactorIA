@@ -29,54 +29,99 @@ string(SUBSTRING "${slotHex}" 32 2 version)     # byte 16
 string(SUBSTRING "${slotHex}" 40 2 flags)       # byte 20
 string(SUBSTRING "${slotHex}" 48 192 block)     # bytes 24..119: mask, masked pack key, public key
 
+# The executable is read in pieces (a player is tens of MB: as one hex string it would take hundreds of MB of CMake's memory in
+# every build). A piece reaches 31 bytes past its end, so a marker on the border and its version byte are seen whole; a marker
+# counts in the piece it STARTS in.
+set(pieceBytes 1048576)
+math(EXPR readBytes "${pieceBytes} + 31")
 set(candidates "${EXE}" "${EXE}.debug.dylib")
-set(patchedFiles "")
+
+# Pass 1 writes nothing: it finds every slot of every file and refuses what it does not understand (a slot of another version,
+# more copies than a universal binary has slices), so that a refused build leaves the executable as it was.
+set(files "")
 foreach(file IN LISTS candidates)
     if(NOT EXISTS "${file}")
         continue()
     endif()
-    file(READ "${file}" bytesHex HEX)
-    set(rest "${bytesHex}")
-    set(restAt 0)   # the hex digit of `rest` in the file
-    set(slotsHere 0)
-    while(TRUE)
-        string(FIND "${rest}" "${marker}" found)
-        if(found EQUAL -1)
-            break()
-        endif()
-        math(EXPR digit "${restAt} + ${found}")
-        math(EXPR odd "${digit} % 2")
-        if(odd EQUAL 0)
-            math(EXPR byteAt "${digit} / 2")
-            math(EXPR versionDigit "${digit} + 32")
-            string(SUBSTRING "${bytesHex}" ${versionDigit} 2 foundVersion)
-            if(NOT foundVersion STREQUAL version)
-                message(FATAL_ERROR "patch_player_slot: the slot in ${file} has version 0x${foundVersion}, this export "
-                    "writes 0x${version}. Export the game again with the factoria of the FactorIA version whose engine "
-                    "libraries this project links.")
+    file(SIZE "${file}" fileSize)
+    set(slotAts "")
+    set(offset 0)
+    while(offset LESS fileSize)
+        file(READ "${file}" chunk HEX OFFSET ${offset} LIMIT ${readBytes})
+        set(rest "${chunk}")
+        set(restAt 0)   # the hex digit of `rest` in `chunk`
+        while(TRUE)
+            string(FIND "${rest}" "${marker}" found)
+            if(found EQUAL -1)
+                break()
             endif()
-            math(EXPR flagsAt "${byteAt} + 20")
-            math(EXPR blockAt "${byteAt} + 24")
-            execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=20 seek=${flagsAt} count=1 conv=notrunc
-                RESULT_VARIABLE r1 ERROR_VARIABLE e1 OUTPUT_QUIET)
-            execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=24 seek=${blockAt} count=96 conv=notrunc
-                RESULT_VARIABLE r2 ERROR_VARIABLE e2 OUTPUT_QUIET)
-            if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0)
-                message(FATAL_ERROR "patch_player_slot: cannot write into ${file}: ${e1}${e2}")
+            math(EXPR digit "${restAt} + ${found}")
+            math(EXPR odd "${digit} % 2")
+            math(EXPR byteInChunk "${digit} / 2")
+            if(odd EQUAL 0 AND byteInChunk LESS pieceBytes)
+                math(EXPR versionDigit "${digit} + 32")
+                string(SUBSTRING "${chunk}" ${versionDigit} 2 foundVersion)
+                math(EXPR byteAt "${offset} + ${byteInChunk}")
+                if(NOT foundVersion STREQUAL version)
+                    message(FATAL_ERROR "patch_player_slot: the slot in ${file} has version 0x${foundVersion}, this export "
+                        "writes 0x${version}. Export the game again with the factoria of the FactorIA version whose engine "
+                        "libraries this project links.")
+                endif()
+                list(APPEND slotAts ${byteAt})
             endif()
-            math(EXPR slotsHere "${slotsHere} + 1")
-        endif()
-        math(EXPR skip "${found} + 1")
-        string(SUBSTRING "${rest}" ${skip} -1 rest)
-        math(EXPR restAt "${restAt} + ${skip}")
+            math(EXPR skip "${found} + 1")
+            string(SUBSTRING "${rest}" ${skip} -1 rest)
+            math(EXPR restAt "${restAt} + ${skip}")
+        endwhile()
+        math(EXPR offset "${offset} + ${pieceBytes}")
     endwhile()
-    if(slotsHere GREATER 0)
-        list(APPEND patchedFiles "${file}")
-        message(STATUS "patch_player_slot: ${slotsHere} slot(s) written into ${file}")
+    list(LENGTH slotAts slotCount)
+    if(slotCount GREATER 2)
+        message(FATAL_ERROR "patch_player_slot: ${file} holds ${slotCount} player slots, a program has one per architecture "
+            "(two at most). It is not a FactorIA player of this version: nothing was written.")
+    endif()
+    if(slotCount GREATER 0)
+        list(APPEND files "${file}")
+        string(MD5 key "${file}")
+        set(slotsOf_${key} "${slotAts}")
     endif()
 endforeach()
-if(NOT patchedFiles)
+if(NOT files)
     message(FATAL_ERROR "patch_player_slot: no player slot in ${EXE} (or ${EXE}.debug.dylib), so the app could not open its "
         "game.pak. The engine libraries this project links are older than 0.43 or are not FactorIA's player: use the "
         "mobile/ios libraries of the FactorIA download that exported the project, and export again.")
+endif()
+
+# Pass 2: the flags, then the mask, the masked pack key and the public key, into every slot found.
+foreach(file IN LISTS files)
+    string(MD5 key "${file}")
+    set(written 0)
+    foreach(byteAt IN LISTS slotsOf_${key})
+        math(EXPR flagsAt "${byteAt} + 20")
+        math(EXPR blockAt "${byteAt} + 24")
+        execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=20 seek=${flagsAt} count=1 conv=notrunc
+            RESULT_VARIABLE r1 ERROR_VARIABLE e1 OUTPUT_QUIET)
+        execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=24 seek=${blockAt} count=96 conv=notrunc
+            RESULT_VARIABLE r2 ERROR_VARIABLE e2 OUTPUT_QUIET)
+        if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0)
+            message(FATAL_ERROR "patch_player_slot: cannot write into ${file}: ${e1}${e2}")
+        endif()
+        math(EXPR written "${written} + 1")
+    endforeach()
+    message(STATUS "patch_player_slot: ${written} slot(s) written into ${file}")
+endforeach()
+
+# Xcode with CODE_SIGNING_ALLOWED=NO (the simulator build of build_ios.sh --simulator) never signs the app again: the ad-hoc
+# signature the linker wrote still covers the unpatched bytes, and the simulator kills a program whose pages no longer match it
+# ("Code Signature Invalid"). With -DADHOC_RESIGN=ON the patched files get a new ad-hoc signature. A signing build (a device, an
+# Archive) signs the app after this phase with the project's identity, so nothing is done then.
+if(ADHOC_RESIGN AND "$ENV{CODE_SIGNING_ALLOWED}" STREQUAL "NO")
+    foreach(file IN LISTS files)
+        execute_process(COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${file}"
+            RESULT_VARIABLE r ERROR_VARIABLE e OUTPUT_QUIET)
+        if(NOT r EQUAL 0)
+            message(FATAL_ERROR "patch_player_slot: cannot sign ${file} again: ${e}")
+        endif()
+        message(STATUS "patch_player_slot: ${file} signed again (ad hoc: this build does not sign the app)")
+    endforeach()
 endif()

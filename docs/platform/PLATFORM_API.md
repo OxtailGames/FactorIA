@@ -147,6 +147,68 @@ if (platform.has("integrity")) {
   naming the bad character and its position. The backend gets `{ challenge }` and must answer `{ token }` with a
   string `token`; any other answer is a `failed` rejection.
 
+### game.integrity(): what the game can tell about its own files
+
+`platform.integrity.token` asks the store to vouch for the game. `game.integrity()` is the other half, and it is available
+in every game, in every store and offline: what **this copy of the game** can tell about its own files, so an online game can
+refuse a changed client politely and a server can see what the client claims.
+
+```js
+const r = game.integrity();
+if (r.pack.present && !r.pack.signatureVerified) menu.show("This copy of the game was changed. Install it again.");
+if (!r.executable.ok) telemetry.flag("unverified-executable", r.executable.detail);
+await myServer.hello({ integrity: r, token });   // one signal among others, see "What it does not prove"
+```
+
+It returns a new frozen object each call (`game.integrity()` is on `GameAPI`; the typings have `GameIntegrity`):
+
+| Field | Meaning |
+| --- | --- |
+| `pack.present` | A `game.pak` is mounted. `false` when the game runs from a project folder (the editor, `factoria run`): there is no pack to check, and `executable` is still judged where the system checks the running program (`"system"` on macOS, on iOS and for a signed Windows `.exe`), else `"none"` (Linux and an unsigned `.exe` have no pack to hold a hash). |
+| `pack.encrypted`, `pack.release` | The pack is sealed with the pack key, and it was written by a `--release` export. |
+| `pack.signed` | The pack carries a signature. |
+| `pack.signatureVerified` | ... and this player checked it against the public key that is in its own slot ([Protecting the game files](../exporting/EXPORTING_DESKTOP.md#protecting-the-game-files)). A player that opened a pack with a bad signature does not start, so in a protected export this is `true` whenever the game runs; it is `false` for a pack exported with `"sign": false`. |
+| `pack.keyId` | 16 hex characters that name the signing key (the `keyId` of the export report). Only when `signatureVerified`. |
+| `executable.checkedBy` | `"system"`: the operating system verified the code signature of the running program (macOS and iOS: the Security framework; Windows: `WinVerifyTrust`, with no revocation lookup and no network). `"hash"`: the SHA-256 of the running executable was compared with the one the export recorded in the signed pack (`.player-hash`), the check for Linux and for a Windows `.exe` that was not Authenticode-signed; a program renamed after the export is not in that list and reads `ok: false` (keep the file name the export gave it, or export again). `"none"`: nothing could be checked, and `ok` is `false`. |
+| `executable.ok` | `true` only when a check ran and passed. It means "the file is the one that was signed or exported, unchanged since" and not "it is yours": see "What it does not prove". |
+| `executable.signer` | Who signed the program, as the system tells it: `"ad hoc"` or the team id on macOS, the certificate's subject on Windows (also for a certificate this machine does not trust: the signer is then what the file claims). `""` when the program is not signed, or the platform does not say (Linux, iOS, the web, Android). Compare it with the signer you published; never with `ok`. |
+| `executable.detail` | One sentence that says what was checked, or why nothing was (an unsigned pack, a run from a folder, an executable that is not one the export shipped), with the code the system gave when it gave one. Log it; do not branch on its text: use `checkedBy`, `ok` and `signer`. |
+| `installer` | Android only (absent elsewhere): `packageName`, `installerPackage` (`"com.android.vending"` for Google Play, `null` for a sideloaded APK) and `signingCertSha256` (the SHA-256 of each certificate the APK is signed with, lower-case hex, as `apksigner` prints it). |
+| `checkedAt` | `{ frame, time }` in the engine's clock (the frame and the time in seconds when the call was made), never the wall clock. |
+
+Where the check comes from:
+
+| Platform | `executable` |
+| --- | --- |
+| macOS | `"system"`: the signature of the running program is validated (`SecStaticCodeCheckValidity`, without reading the resources, so the pack is not hashed). An export is ad-hoc signed by the export, or by you with a Developer ID after it: both verify, and `detail` says `ad hoc` or the team id. An unsigned program falls back to the hash. The system's check covers the signed code, not bytes appended after it. |
+| Windows | `"system"`, `ok: true` only when `WinVerifyTrust` accepts the Authenticode signature and a chain of trust for its certificate (no revocation lookup, no network). A digest that does not match (changed after it was signed), a revoked certificate and one the user explicitly distrusts are `"system"`, `ok: false`. A signature whose certificate this machine does not trust (a self-signed one, an unknown root, a chain that cannot be built, an expired one) is NOT accepted, because anyone can make such a signature: the system gives no verdict, so the hash of the signed pack decides, as for an unsigned `.exe`, and `detail` says that the signature is not trusted, with the code. Any other code `WinVerifyTrust` gives is `detail` too (`the signature of the executable could not be checked`) and the hash decides. An unsigned one falls back to `"hash"`. Sign after the export, as the protection page says, with a certificate Windows trusts: the hash the export recorded is then not the file's hash any more, and only the system's verdict on a trusted signature counts (a file signed with a certificate Windows does not trust reads `"hash"`, `ok: false`). |
+| Linux, AppImage | `"hash"`, from `/proc/self/exe`. |
+| iOS | `"system"`: iOS runs only a program whose signature it verified, and has no public call to ask again, so `ok` is `true` and `detail` says so. |
+| Android | `"none"`, `ok: false`: the system verified the APK's signature when it installed it, and the game cannot ask again, so it claims nothing about the executable; `installer` carries the facts for the server (and Play Integrity proves them). Test `installer`, not `executable`, on Android. |
+| Web | `"none"`: the browser serves the code, there is no file of the player to check. |
+
+**Synchronous, and lazy.** The call does not return a Promise, and nothing is read at launch: a game that never calls
+`game.integrity()` pays nothing. The first call starts the check of the executable in a background thread and waits for it
+(the operating system's signature check takes a few milliseconds; the hash reads the whole executable once, tens of MB,
+about 0.1 s on a desktop disk and up to a second on a slow one); every later call answers from the cache at once, until a
+different pack is mounted. So call it once, at a loading screen or when the game connects, and keep the result; do not
+call it in the middle of play for the first time. The report describes this machine and this copy of the files, so it is not
+recorded in a replay (`--input`): a replay asks again on the machine that plays it.
+
+**What it proves.** That the executable and the pack are unchanged since they were signed or exported: a game whose files were
+changed after the export shows `signatureVerified: false` or `ok: false`, and an honest game can refuse it.
+
+**What it does not prove.** Whose files they are. `"system"` and `"hash"` say the files are intact, not that you published them: someone who signs the program again (ad hoc on macOS, another Authenticode certificate that Windows trusts) or exports the game again with their own keys and their own player gets `ok: true` too. Your server tells your export from theirs by `pack.keyId` (the key id in your export's report, `protect.keyId`) and, on Windows and macOS, by `executable.signer`; compare them with the ones you published, never with "ok". The report is also made by the program it describes. A client whose code was changed, patched in memory or
+run under a debugger can print `ok: true` whatever the files are, and one that never calls `game.integrity()` sends nothing.
+So: use it to refuse a damaged or repackaged copy politely and to give your server one signal; never let a server trust it
+alone. A server that has to be sure asks the store as well (`platform.integrity.token`, above: the Play Integrity service
+signs a verdict that the game cannot forge), checks that the `installer.signingCertSha256` matches the certificate you
+publish with, and keeps the decisions that matter (scores, purchases, matchmaking) on the server.
+
+The fake backend of tests and of the MCP server does not change this call: it reads the real files of the running game.
+`game.integrity()` has no command for tools and AIs: a tool cannot add to what `factoria export` already tells (`protect`
+in its report) and `factoria run` reports `pack.present: false`.
+
 ### Events
 
 `platform.on(event, fn)`; the listeners run at the start of an engine frame, never in the middle of a script call, and

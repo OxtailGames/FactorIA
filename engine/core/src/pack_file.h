@@ -16,10 +16,12 @@ void pack_close(std::intptr_t native);
 // Reads `size` bytes at `offset` without moving a file position (pread / ReadFile with an offset): any number of threads
 // may call it at once. False when the file has fewer bytes there or the read fails.
 bool pack_read_at(std::intptr_t native, std::uint64_t offset, void* dst, std::uint64_t size);
-// Maps the first `size` bytes of the file read-only. False when this platform or process does not map packs (a 32-bit
+// Maps `size` bytes of the file read-only, from byte `offset` (any offset: the mapping starts at the page or allocation
+// granularity below it and `map` points at `offset` itself; pack_unmap takes that pointer back). False when this platform or process does not map packs (a 32-bit
 // address space, the web build, whose files already live in memory) or the OS refused: the reader then reads.
 // `mapping` is the Windows file mapping object (0 elsewhere). Every handle it made is released when it fails.
-bool pack_map(std::intptr_t native, std::uint64_t size, const std::uint8_t*& map, std::intptr_t& mapping);
+bool pack_map(std::intptr_t native, std::uint64_t offset, std::uint64_t size, const std::uint8_t*& map,
+              std::intptr_t& mapping);
 void pack_unmap(const std::uint8_t* map, std::uint64_t size, std::intptr_t mapping);
 
 }  // namespace fa::detail

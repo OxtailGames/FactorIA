@@ -113,6 +113,8 @@ Result<void> mount_pack(std::shared_ptr<const PackReader> pack);
 void set_pack_tamper_handler(std::function<void(const Error&)> handler);
 void unmount_pack();
 bool pack_mounted();
+// The mounted pack's reader (null when none is mounted): what game.integrity() reports about the pack (fa/core/integrity.h).
+std::shared_ptr<const PackReader> mounted_pack();
 
 // Platform backends (called once by fa_platform at startup on mobile).
 void set_android_asset_manager(void* aassetManager);

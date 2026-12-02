@@ -61,6 +61,7 @@
 #include "fa/core/process.h"
 #include "fa/core/types.h"
 #include "fa/tooling/export_settings.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa {
 
@@ -219,7 +220,10 @@ struct ExportReport {
     std::uint64_t webBytes = 0;  // web export: their total, raw
     std::uint64_t webGzipBytes =
         0;  // web export: their total, about gzip (the deflate size of the zip plus the 18 bytes of a gzip frame)
-    ExportProtect protect;  // release desktop and web export with export.protect encrypt or sign; inactive otherwise
+    SecretScanResult secretScan;  // what the scan for secrets and source art found in the files that ship (a release
+    // export with a secret stops before this; development exports list it as warnings too)
+    ExportProtect
+        protect;  // release export (desktop, web, Android, iOS) with export.protect encrypt or sign; inactive otherwise
     std::vector<std::string> nextSteps;  // what the user does next, in order
     std::vector<std::string> warnings;   // non-fatal problems
     // The size report as text lines (what `factoria export` prints): the largest folders and, for the web, the files and the download
@@ -250,6 +254,11 @@ struct ExportPlan {
 };
 
 Result<ExportPlan> plan_export(const ExportOptions& options);
+
+// plan_export plus the scan for secrets an export with these options runs first (the plan's own output folder is left
+// out, exactly as in export_project), on the same plan: what a `dryRun` reports. Writes nothing. `scan` is filled only when the plan succeeds (it is left as
+// it was when the plan fails).
+Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretScanResult& scan);
 
 // Drops the results plan_export kept under ExportOptions::scriptCheckMaxAgeMs: the next plan reads the scripts. Call it when
 // the project's files may have changed (a save, a reload, an export).

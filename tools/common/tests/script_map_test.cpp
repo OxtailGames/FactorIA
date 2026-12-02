@@ -302,6 +302,14 @@ TEST_CASE("script.symbolicate: the build id of a log is 16 hex digits, and sever
         REQUIRE_MESSAGE(r.ok(), id);
         CHECK((*r)["build"]["checked"] == false);
     }
+    // A marker needs a word boundary on both sides: 16 digits glued to a letter or digit after them (17+ hex digits,
+    // or a letter that is not hex) or a word before "script build" are text, not a build id.
+    for (const char* line : {"script build ffffffffffffffff0123456789", "script build ffffffffffffffffz",
+                             "script build ffffffffffffffff_x", "xscript build ffffffffffffffff"}) {
+        auto r = symbolicate_trace(map, std::string(line) + "\n" + frame);
+        REQUIRE_MESSAGE(r.ok(), line);
+        CHECK_MESSAGE((*r)["build"]["checked"] == false, line);
+    }
     auto other = symbolicate_trace(map, "script build ffffffffffffffff\n" + frame);
     CHECK_FALSE(other.ok());
     // Two runs in one log: the map is of one of them, so it is read, with a note that names both ids.
@@ -337,12 +345,8 @@ TEST_CASE("script.symbolicate: an oversized trace or map is refused with what to
     CHECK(fine.ok);
     // A map file over 64 MB (a sparse file) is refused before it is read.
     const std::string hugeFile = tmp.sub("huge.scriptmap.json");
-    {
-        {
-            std::ofstream out(stdfs::path(hugeFile), std::ios::binary);
-        }
-        stdfs::resize_file(stdfs::path(hugeFile), 65ull * 1024 * 1024);  // sparse: no 65 MB written
-    }
+    testing::write_all(hugeFile, "");
+    stdfs::resize_file(stdfs::path(hugeFile), 65ull * 1024 * 1024);  // sparse: no 65 MB written
     auto huge = reg.call("script.symbolicate", Json::object({{"map", hugeFile}, {"trace", "x"}}));
     CHECK_FALSE(huge.ok);
     CHECK(huge.error["message"].get<std::string>().find("/map") != std::string::npos);

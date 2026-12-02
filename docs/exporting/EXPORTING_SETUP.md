@@ -401,7 +401,7 @@ Android in the editor, `~/.factoria/export.json`, or the environment variable). 
 
 ### Release keys
 
-A release export of a desktop game, a web page or an iOS app signs the game's pack (`export.protect.sign`, on by default) and encrypts it when
+A release export of a desktop game, a web page, an Android app or an iOS app signs the game's pack (`export.protect.sign`, on by default) and encrypts it when
 `export.protect.encrypt` is true ([Protecting the game files](EXPORTING_DESKTOP.md#protecting-the-game-files) says what that stops
 and what it costs). Two keys do that, one pair per project, and they live OUTSIDE the project so that they never reach version
 control or a shipped file (the exported player carries a copy of what it needs to open the pack):

@@ -33,6 +33,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/notices.h"
 #include "fa/tooling/project_fs.h"
+#include "fa/tooling/secret_scan.h"
 #include "fa/tooling/setup.h"
 #include "js_scan.h"
 #include "player_commands.h"
@@ -560,7 +561,8 @@ static bool left_out_by_name(const Project& p, const stdfs::path& rel, const std
 }
 
 // Project-relative paths (forward slashes, sorted) of every file that ships.
-std::vector<std::string> collect_game_files(const Project& p, const stdfs::path& outDirAbs) {
+std::vector<std::string> collect_game_files(const Project& p, const stdfs::path& outDirAbs,
+                                            std::vector<std::string>* earlierExports = nullptr) {
     std::vector<std::string> out;
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(p.dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -574,6 +576,12 @@ std::vector<std::string> collect_game_files(const Project& p, const stdfs::path&
             // A native plugin's folder: its build is copied or linked for the platform, its sources do not ship.
             for (const stdfs::path& f : p.pluginFolders) skip = skip || dir == stdfs::weakly_canonical(f, ec2);
         }
+        // An earlier export kept inside the project (dist/, out/): its folder holds the marker an export writes, and what it
+        // holds is not the game: it never ships.
+        if (!skip && it->is_directory(ec) && stdfs::exists(os_path(full / kExportMarkerFile), ec)) {
+            skip = true;
+            if (earlierExports) earlierExports->push_back(generic(rel));
+        }
         if (skip) {
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;
@@ -582,6 +590,28 @@ std::vector<std::string> collect_game_files(const Project& p, const stdfs::path&
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+// The files the secret scan looks at: what ships, without the release keystore a project keeps inside its folder (an
+// export leaves that one out, with a warning of its own).
+static std::vector<std::string> files_for_secret_scan(const Project& p, const stdfs::path& outDirAbs,
+                                                      std::vector<std::string>* earlierExports = nullptr) {
+    std::vector<std::string> files = collect_game_files(p, outDirAbs, earlierExports);
+    if (const std::string keystore = p.settings.android.signing.keystore;
+        !keystore.empty() && !stdfs::path(keystore).is_absolute())
+        files.erase(std::remove(files.begin(), files.end(), generic(stdfs::path(keystore).lexically_normal())),
+                    files.end());
+    return files;
+}
+
+// The error of a release export that would ship secrets, with the way out of each one.
+static Error secret_scan_release_failure(const SecretScanResult& found) {
+    return Error{
+        secret_scan_release_error(found),
+        "Each line says how to fix it: leave the file out with export.exclude, or accept a false positive with "
+        "export.secretScan.allow. Rotate a real secret: it is in the repository history and on every machine "
+        "that built the game (docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the pack\"). There is "
+        "no switch to skip the scan."};
 }
 
 std::atomic<std::uint64_t> g_scriptCheckScans{0};
@@ -1201,6 +1231,7 @@ Json ExportReport::to_json() const {
                 {{"mbitPerSecond", mbit}, {"seconds", static_cast<double>(webGzipBytes) * 8.0 / (mbit * 1e6)}}));
         j["webDownloadSeconds"] = t;
     }
+    j["secretScan"] = secretScan.to_json();
     j["nextSteps"] = nextSteps;
     j["warnings"] = warnings;
     return j;
@@ -1224,10 +1255,37 @@ Json ExportPlan::to_json() const {
     return j;
 }
 
-Result<ExportPlan> plan_export(const ExportOptions& options) {
-    auto planned = make_plan(options);
-    if (!planned.ok()) return planned.error();
-    const Plan& plan = planned.value();
+// The folder collect_game_files must not walk into for an export whose output parent is `outParent`: the output folder
+// when it sits in the project itself, else its parent (as export_project does).
+static stdfs::path scan_output_exclusion(const Project& p, const stdfs::path& outParent, const stdfs::path& outRoot) {
+    return outParent == p.dir ? outRoot : outParent;
+}
+
+// The scan of what `p` ships, leaving `outDirAbs` out; the folders of earlier exports it skipped are in the result.
+static SecretScanResult run_secret_scan(const Project& p, const stdfs::path& outDirAbs) {
+    std::vector<std::string> earlier;
+    const std::vector<std::string> files = files_for_secret_scan(p, outDirAbs, &earlier);
+    SecretScanResult found = scan_for_secrets(p.dir, files, p.settings.secretScanAllow);
+    found.earlierExports = std::move(earlier);
+    return found;
+}
+
+Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir, const std::string& outDir) {
+    ExportOptions o;
+    o.projectDir = projectDir;
+    std::vector<std::string> ignored;
+    auto project = load_and_validate(o, "linux", ignored);
+    if (!project.ok()) return project.error();
+    const Project& p = project.value();
+    std::error_code ec;
+    // The same folder an export writes to: the default is build/export; an output folder that is the project itself leaves
+    // only the folders with the export marker out (the one export would write is not known before a platform is chosen).
+    const stdfs::path outParent = outDir.empty() ? p.dir / "build" / "export" : stdfs::path(outDir);
+    const stdfs::path outAbs = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
+    return run_secret_scan(p, outAbs == p.dir ? stdfs::path() : outAbs);
+}
+
+static ExportPlan export_plan_of(const ExportOptions& options, const Plan& plan) {
     ExportPlan out;
     out.platform = plan.platform;
     out.outputDir = generic(plan.outRoot);
@@ -1259,6 +1317,20 @@ Result<ExportPlan> plan_export(const ExportOptions& options) {
     return out;
 }
 
+Result<ExportPlan> plan_export(const ExportOptions& options) {
+    auto planned = make_plan(options);
+    if (!planned.ok()) return planned.error();
+    return export_plan_of(options, planned.value());
+}
+
+Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretScanResult& scan) {
+    auto planned = make_plan(options);
+    if (!planned.ok()) return planned.error();
+    const Plan& plan = planned.value();
+    scan = run_secret_scan(plan.project, scan_output_exclusion(plan.project, plan.outParent, plan.outRoot));
+    return export_plan_of(options, plan);
+}
+
 Result<ExportReport> export_project(const ExportOptions& options) {
     auto planned = make_plan(options, true);  // every check first: a failed one leaves the previous export in place
     if (!planned.ok()) return planned.error();
@@ -1269,6 +1341,16 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     ExportReport report;
     report.warnings = plan.warnings;
     report.pluginsLeftOut = p.pluginsLeftOut;
+
+    // Nothing private in the pack: before anything is baked or written, so that a release export that finds a secret leaves
+    // the previous export and the project as they were. Source art is a warning in both kinds of export; a secret is an
+    // error in a release export and a warning in a development one.
+    {
+        const SecretScanResult found = run_secret_scan(p, scan_output_exclusion(p, plan.outParent, outRoot));
+        report.secretScan = found;
+        if (options.release && found.secrets() > 0) return secret_scan_release_failure(found);
+        for (std::string& w : secret_scan_warnings(found)) report.warnings.push_back(std::move(w));
+    }
 
     // Image documents are the source of their PNGs: bake the ones not baked (or stale) so that the game ships the picture.
     // Before anything is written to the output, so that a document that does not load leaves the previous export in place.
@@ -1320,7 +1402,7 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     if (ec) return err("export: cannot create '" + generic(outRoot) + "': " + ec.message());
     if (auto r = write_text(outRoot / kExportMarkerFile, marker_text(p, platform)); !r.ok()) return r.error();
 
-    std::vector<std::string> files = collect_game_files(p, plan.outParent == p.dir ? outRoot : plan.outParent);
+    std::vector<std::string> files = collect_game_files(p, scan_output_exclusion(p, plan.outParent, outRoot));
     // The release keystore never ships: a keystore kept inside the project folder would end up in the app.
     if (const std::string keystore = p.settings.android.signing.keystore;
         !keystore.empty() && !stdfs::path(keystore).is_absolute()) {
@@ -1352,33 +1434,21 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
-        // export.protect: desktop, web and iOS (the keys reach the app through its build, export_ios.cpp); an Android export
-        // ships the game as plain files for now.
-        if (platform == "android" && options.release &&
-            (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
-            const bool encrypt = p.settings.protect.encrypt_for(true);
-            const bool sign = p.settings.protect.sign_for(true);
-            const std::string what = encrypt && sign ? "encrypt and sign"
-                                     : encrypt       ? "encrypt"
-                                                     : "sign (on by default for a release)";
-            report.warnings.push_back(
-                "export.protect (" + what +
-                ") applies to desktop, web and iOS only in this version: this Android export does not " +
-                (encrypt && sign ? "encrypt or sign the game"
-                 : encrypt       ? "encrypt the game"
-                                 : "sign the game") +
-                ", its files ship as plain files in the app, and export.protect is ignored here. " +
-                (sign && !encrypt
-                     ? "\"export\": {\"protect\": {\"sign\": false}} stops this warning, but it also turns off the "
-                       "signing "
-                       "of this project's desktop and web release exports: there is no per-platform setting yet."
-                     : "There is no per-platform setting yet: the warning goes only with \"encrypt\": false and "
-                       "\"sign\": "
-                       "false, which also turn both off for the desktop and web release exports of this project."));
+        // export.protect: an Android export packs the game into a protected game.pak and puts the keys in the player here;
+        // an iOS export does the same inside export_ios (its keys reach the app through its build).
+        ExportProtection androidProtection;
+        if (platform == "android") {
+            auto prepared = prepare_protection(options, p, report);
+            if (!prepared.ok()) {
+                remove_output(outRoot, keepGradle, ec);
+                return prepared.error();
+            }
+            androidProtection = std::move(prepared.value());
         }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
-        r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
-                                  : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
+        r = platform == "android"
+                ? export_android(p, plan.mobile, plan.android, outRoot, files, androidProtection, report)
+                : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
     } else if (platform == "web") {
         r = export_web(options, p, plan.web, outRoot, files, report);
     } else {
@@ -1464,19 +1534,20 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and "
         "reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: "
         "[{codec, files, bytes, storedBytes}], order: \"firstUse\"|\"path\", orderedFiles}. A release export of a "
-        "desktop game or a web page also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is "
-        "true "
+        "desktop game, a web page, an android app or an ios app also SIGNS the pack, and encrypts it when "
+        "factoria.json "
+        "export.protect.encrypt is true "
         "(export.protect.sign false turns the signature off): the pack's key and the public key of its signature go "
         "into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are "
         "the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / "
         "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
-        "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs, "
-        "and an android export ignores export.protect (a warning says so). An ios release export does the same with a "
-        "game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, "
-        "which a "
-        "build phase writes into the linked player before Xcode signs it. Code-sign a desktop player AFTER the export "
-        "(it carries the keys). Those scripts have no line "
-        "tables "
+        "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs. "
+        "An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into "
+        "the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI "
+        "before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). "
+        "An ios release export puts game.pak in the app instead of the game/ folder: the keys go to the build of the "
+        "app as player_slot.bin, which a build phase writes into the linked player before Xcode signs it. "
+        "Code-sign the player AFTER the export (it carries the keys). Those scripts have no line tables "
         "unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes "
         "<out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported "
         "as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a "
@@ -1511,7 +1582,14 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, "
         "with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode "
         "(android/ios/web), format and artifact (android, web), pack (web too), notices, files[], "
-        "nextSteps[], warnings[]}; nextSteps lists what to do next (e.g. the adb install command). dryRun: "
+        "nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships "
+        "for secrets "
+        "(keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, "
+        ".blend, "
+        ".flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the "
+        "export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the "
+        "pack\"). "
+        "nextSteps lists what to do next (e.g. the adb install command). dryRun: "
         "true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the "
         "folder an export would replace), mode, format, artifact (the file a build would write) and "
         "toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the "
@@ -1529,7 +1607,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "singleFileMaxMb":{"type":"number","minimum":1,"maximum":256,"description":"With singleFile: the biggest page to write, in megabytes (1 MB = 1048576 bytes; a fraction such as 1.5 is accepted, rounded to the nearest byte), from 1 to 256 (below 1 is refused); the size is worked out from the files BEFORE the page is built, so a game over it fails fast. Default 64. Browsers get slow with pages over about 100 MB, a page of 256 MB is about the biggest string a browser's JavaScript can hold, and base64 makes every file a third bigger. The CLI flag is --single-file-max-mb."},
         "allowMissingPlugins":{"type":"boolean","description":"Leave out a native plugin whose build for the target platform is missing (plugins/<name>/<platform>/, see docs_read EXTENDING.md) instead of stopping the export. Works for optional and non-optional plugins: a warning names each one and the result lists them in pluginsLeftOut[]. The exported game runs without the plugin (scripts that call it fail unless it is \"optional\" in factoria.json and they check for it). A plugin is built only for the computer you build it on (platform.add_backend and CMake): get the other platforms' builds from CI or another machine. The CLI flag is --allow-missing-plugins.","default":false},
         "allowPlayerMismatch":{"type":"boolean","description":"Bundle the player (the desktop factoria_player, the web factoria_player.wasm, the prebuilt Android and iOS libraries) even when it was built from another commit than this factoria (its build fingerprint differs or is missing). By default that export stops with an error, because an old player may lack what the game uses (components, script API) or fail to start; the CLI flag is --allow-player-mismatch. Rebuild both from one checkout instead when you can.","default":false},
-        "dryRun":{"type":"boolean","description":"Only check whether the export can run (project, player or mobile mode, output folder): returns the plan or the error, writes nothing.","default":false}
+        "dryRun":{"type":"boolean","description":"Only check whether the export can run (project, player or mobile mode, output folder, and the scan for secrets: with release a secret is the error a real export gives): returns the plan or the error, writes nothing.","default":false}
       }})");
     registry.add(info, [projectDir](const Json& args) {
         ExportOptions o;
@@ -1580,9 +1658,19 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             o.playerBinary = (p.is_absolute() ? p : stdfs::path(projectDir) / p).lexically_normal().string();
         }
         if (tooling_detail::arg_bool(args, "dryRun", false)) {
-            auto plan = plan_export(o);
+            // The scan is part of what a real export checks first (a release stops on a secret): a dry run reports it too,
+            // on the same plan.
+            SecretScanResult found;
+            auto plan = plan_export_with_scan(o, found);
             if (!plan.ok()) throw CommandError("failed", plan.error().message, plan.error().hint);
-            return plan->to_json();
+            if (o.release && found.secrets() > 0) {
+                const Error e = secret_scan_release_failure(found);
+                throw CommandError("failed", e.message, e.hint);
+            }
+            Json out = plan->to_json();
+            out["secretScan"] = found.to_json();
+            for (std::string& w : secret_scan_warnings(found)) out["warnings"].push_back(std::move(w));
+            return out;
         }
         auto r = export_project(o);
         if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);

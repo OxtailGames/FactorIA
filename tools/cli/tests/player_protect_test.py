@@ -16,7 +16,11 @@ holds the keys), with the keys in a key store of this test (FACTORIA_HOME). Then
     pack itself as the argument (with --scene): the protected player refuses all four (it runs only the game.pak next to it,
     opened with its keys);
   - a player that only encrypts refuses an unencrypted pack of another game, and the pack of another game's key;
-  - on macOS the ad-hoc signed app still verifies and launches after the keys were patched in.
+  - on macOS the ad-hoc signed app still verifies and launches after the keys were patched in;
+  - game.integrity() (docs/platform/PLATFORM_API.md): a script prints it. The protected game reports its pack signed and verified (with the
+    key id of the export report) and its executable ok (macOS: checked by the system after the ad-hoc signature; Linux and
+    Windows: by the hash the signed pack records); an unsigned pack reports no hash to trust; one changed byte of the executable
+    makes ok false (the hash, or the system's signature check on macOS).
 The GPU is used (offscreen): label gpu.
 """
 import json
@@ -59,6 +63,14 @@ def make_game(path, name, ident, marker, protect, late=False):
     with open(scene_file, encoding="utf-8") as f:
         scene = json.load(f)
     scene["entities"].append({"id": "m", "name": marker, "components": {"Transform": {"position": [0, 0, 0]}}})
+    # game.integrity(): the script prints what the game can tell about its own files (the test reads the line back).
+    os.makedirs(os.path.join(path, "scripts"), exist_ok=True)
+    with open(os.path.join(path, "scripts", "integrity_probe.js"), "w", encoding="utf-8") as f:
+        f.write('import { Behaviour, game } from "factoria";\n'
+                "export default class IntegrityProbe extends Behaviour {\n"
+                '  onStart() { console.log("INTEGRITY " + JSON.stringify(game.integrity())); }\n'
+                "}\n")
+    scene["entities"].append({"id": "probe", "name": "IntegrityProbe", "components": {"Script": {"path": "scripts/integrity_probe.js"}}})
     with open(scene_file, "w", encoding="utf-8") as f:
         json.dump(scene, f, indent=2)
     if late:
@@ -151,6 +163,67 @@ def main():
             p = subprocess.run(["codesign", "--verify", "--deep", "--strict", app], capture_output=True, text=True)
             check(p.returncode == 0, "the ad-hoc signed app still verifies after the keys were patched in", p.stderr)
 
+        # game.integrity() of the protected game, of the unprotected one and of the executable with one byte added.
+        def integrity_of(output):
+            lines = [l[l.index("INTEGRITY {") + 10:] for l in output.splitlines() if "INTEGRITY {" in l]
+            return json.loads(lines[-1]) if lines else None
+
+        expected_by = "system" if HOST == "macos" else "hash"
+        report = integrity_of(out)
+        if check(report is not None, "the script printed game.integrity()", out):
+            pack_info, exe_info = report["pack"], report["executable"]
+            check(pack_info["present"] and pack_info["release"] and pack_info["encrypted"] and pack_info["signed"] and
+                  pack_info["signatureVerified"], "integrity: the pack is present, release, encrypted, signed and verified", str(pack_info))
+            key_id = [l.split("key id", 1)[1].split()[0] for l in said.splitlines() if "key id" in l]
+            check(len(pack_info.get("keyId", "")) == 16 and (not key_id or pack_info["keyId"] in key_id[0]),
+                  "integrity: keyId is the signer's 16 hex characters (%s; export said %s)" % (pack_info.get("keyId"), key_id), said)
+            check(exe_info["checkedBy"] == expected_by and exe_info["ok"] is True,
+                  "integrity: the executable is ok, checked by %s (%s)" % (expected_by, exe_info), str(exe_info))
+            if HOST == "macos":
+                check("ad hoc" in exe_info["detail"], "integrity: the detail says the macOS signature is ad hoc", str(exe_info))
+            check(report["checkedAt"]["frame"] >= 0 and "installer" not in report, "integrity: checkedAt is the engine's, no installer on a desktop")
+        plain_report = integrity_of(play(plain_export[0], "plain-integrity")[1])
+        if check(plain_report is not None, "the unprotected game prints game.integrity()"):
+            check(plain_report["pack"]["present"] and not plain_report["pack"]["signed"] and "keyId" not in plain_report["pack"],
+                  "integrity: an unsigned pack is present but not signed", str(plain_report["pack"]))
+            if HOST == "macos":
+                check(plain_report["executable"].get("signer") == "ad hoc",
+                      "integrity: executable.signer names who signed it (%s)" % plain_report["executable"], str(plain_report["executable"]))
+                check(plain_report["executable"]["checkedBy"] == "system" and plain_report["executable"]["ok"],
+                      "integrity: the ad-hoc signature is still checked by the system", str(plain_report["executable"]))
+            else:
+                check(plain_report["executable"]["checkedBy"] == "none" and plain_report["executable"]["ok"] is False,
+                      "integrity: no signed pack, no hash to trust: checkedBy none, ok false", str(plain_report["executable"]))
+        # One byte added to the executable (the player still runs), then put back.
+        # (macOS: the system's check covers the signed code and not bytes after it, so there one byte inside the code is flipped.)
+        with open(exe, "rb") as f:
+            exe_original = f.read()
+        if HOST == "macos":
+            changed = bytearray(exe_original)
+            changed[len(changed) // 3] ^= 0x55
+            changed = bytes(changed)
+        else:
+            changed = exe_original + b"\x00"
+        with open(exe, "wb") as f:
+            f.write(changed)
+        try:
+            code, tout, _ = play(exe, "tampered-exe")
+            tampered = integrity_of(tout)
+            if code == 0 and tampered is not None:
+                check(tampered["executable"]["ok"] is False and tampered["executable"]["checkedBy"] == expected_by,
+                      "integrity: a changed executable reports ok false (%s)" % tampered["executable"], tout)
+                check(tampered["pack"]["signatureVerified"], "integrity: its pack is still the signed one")
+            else:
+                # macOS may refuse to start a program whose signed file changed: that is the system's own check.
+                check(HOST == "macos" and code != "timeout", "a changed executable reports ok false or, on macOS, does not start (exit %s)" % code, tout)
+        finally:
+            with open(exe, "wb") as f:
+                f.write(exe_original)
+            os.chmod(exe, 0o755)
+        code, out2, state2 = play(exe, "restored-exe")
+        check(code == 0 and (integrity_of(out2) or {}).get("executable", {}).get("ok") is True,
+              "integrity: the executable is ok again once the byte is gone (exit %s)" % code, out2)
+
         with open(pack, "rb") as f:
             original = f.read()
 
@@ -163,11 +236,45 @@ def main():
             check("ProtectedMain" not in state and "OtherMain" not in state and "PlainMain" not in state,
                   "%s: no scene of the game ran" % tag, state[:300])
 
-        # One flipped byte: in the first block of data (a file the game reads at start), and in the index at the end.
-        for tag, at in (("flipped-block", 120), ("flipped-index", len(original) - 130)):
+        def flipped(at):
             data = bytearray(original)
             data[at] ^= 0x55
-            run_with_pack(tag, bytes(data), CHANGED)
+            return bytes(data)
+
+        # The files are stored in path order: the first block is ".player-hash" (only game.integrity() reads it), then the
+        # game's own files. A byte flipped in .player-hash does not stop the game (a script that asks game.integrity() is told
+        # the executable cannot be checked, or, where the system checks it, nothing changes); a byte flipped in the first block
+        # that the start does read does. The offset of that block is found by halving: it is the first offset at which the
+        # start (3 frames) stops.
+        with open(pack, "wb") as f:
+            f.write(flipped(60))
+        code, out, state = play(exe, "flipped-player-hash")
+        damaged = integrity_of(out)
+        if check(code == 0 and damaged is not None, "flipped-player-hash: the game starts and reports game.integrity() (exit %s)" % code, out):
+            check(damaged["pack"]["signatureVerified"], "flipped-player-hash: its pack's signature still verified")
+            if HOST == "macos":
+                check(damaged["executable"]["checkedBy"] == "system" and damaged["executable"]["ok"],
+                      "flipped-player-hash: the system's verdict does not need the hash (%s)" % damaged["executable"], out)
+            else:
+                check(damaged["executable"]["checkedBy"] == "none" and damaged["executable"]["ok"] is False and
+                      "no hash of the executable can be trusted" in damaged["executable"]["detail"],
+                      "flipped-player-hash: no hash can be trusted, so nothing is ok (%s)" % damaged["executable"], out)
+        low, high = 60, 2000
+        with open(pack, "wb") as f:
+            f.write(flipped(high))
+        code, out, state = play(exe, "flipped-search")
+        if check(code not in (0, "timeout"), "flipped-block: a byte 2000 into the data is in a block the start reads (exit %s)" % code, out):
+            while high - low > 1:
+                mid = (low + high) // 2
+                with open(pack, "wb") as f:
+                    f.write(flipped(mid))
+                code, out, state = play(exe, "flipped-search")
+                if code == 0:
+                    low = mid
+                else:
+                    high = mid
+            run_with_pack("flipped-block (offset %d)" % high, flipped(high), CHANGED)
+        run_with_pack("flipped-index", flipped(len(original) - 130), CHANGED)
         # The pack of another game, signed by another key: the player's own public key does not know that signer.
         with open(other_export[1] + "/game.pak", "rb") as f:
             run_with_pack("other-games-pack", f.read(), CHANGED)

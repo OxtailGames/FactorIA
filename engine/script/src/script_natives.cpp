@@ -25,6 +25,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/clipboard.h"
 #include "fa/platform/input.h"
+#include "fa/platform/integrity.h"
 #include "fa/platform/system_language.h"
 #include "fa/platform/websocket.h"
 #include "fa/platform/websocket_codec.h"
@@ -839,6 +840,12 @@ NATIVE(timeInfo) {
     JS_SetPropertyUint32(ctx, a, 5, JS_NewFloat64(ctx, I->lastDt));
     JS_SetPropertyUint32(ctx, a, 6, JS_NewFloat64(ctx, W.feel().hit_stop_remaining()));
     return a;
+}
+
+// ---- integrity (game.integrity(), fa/platform/integrity.h) ----------------------------------------------------------
+NATIVE(integrity) {  // (): the report of this copy's pack and executable, stamped with the engine's frame and time
+    SETUP;
+    return I->from_json(integrity_to_json(integrity_report(), static_cast<std::uint64_t>(W.frame()), W.time()));
 }
 
 // ---- game feel (feel.h) ---------------------------------------------------------------------------------------------
@@ -5530,6 +5537,7 @@ const Reg kRegs[] = {
     R(watchdogCuts, 1),
     R(types, 0),
     R(timeInfo, 0),
+    R(integrity, 0),
     R(setTimeScale, 1),
     R(feelDo, 2),
     R(feelCancel, 1),
