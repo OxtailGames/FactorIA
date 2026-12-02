@@ -9,7 +9,7 @@
 // input is ALSO used as the plain index of a pack the target seals (and signs) itself with the same keys, which is how the
 // index parser of format 3 is fuzzed: byte 0 picks the mode (encrypted, signed or both), byte 1 the size of the data region
 // in 16-byte units, then the data region, then the index body as the writer lays it out (engine/core/src/pack.cpp,
-// PackWriter::write). The same forger is in engine/core/tests/test_pack_v3.cpp (forge_pack).
+// PackWriter::write). The forger is pack_v3_forge.h, which engine/core/tests/test_pack_v3.cpp uses too.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +21,7 @@
 #include "fa/core/detail/ed25519_internal.h"
 #include "fa/core/pack.h"
 #include "fuzz_support.h"
+#include "pack_v3_forge.h"
 
 namespace {
 
@@ -58,73 +59,11 @@ fa::PackOpenOptions test_options(bool trusted) {
     return o;
 }
 
-void put_le(std::vector<std::uint8_t>& out, std::uint64_t v, int n) {
-    for (int i = 0; i < n; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
-}
-
-fa::crypto::Key test_key() {
-    fa::crypto::Key key;
-    for (std::size_t i = 0; i < key.size(); ++i) key[i] = std::uint8_t(1 + 3 * i);
-    return key;
-}
-
-fa::crypto::Nonce index_nonce() {
-    fa::crypto::Nonce n{};
-    n[0] = 1;  // the index's domain byte, counter 0
-    return n;
-}
-
-// KEEP IN SYNC with forge_pack in engine/core/tests/test_pack_v3.cpp (the test opens the v3_forged_*.bin seeds through it).
-// A format 3 pack around `index` (the plain index body) and `data` (the bytes between the header and the index), sealed
-// and/or signed with the test keys; `mode` 0 = encrypted, 1 = signed, 2 = both. Empty when a primitive fails.
+// A format 3 pack around the input (fa::pack_v3_forge::forge, shared with engine/core/tests/test_pack_v3.cpp);
+// `mode` 0 = encrypted, 1 = signed, 2 = both.
 std::vector<std::uint8_t> forge_v3(int mode, const std::uint8_t* data, std::size_t dataSize, const std::uint8_t* index,
                                    std::size_t indexSize) {
-    const bool encrypted = mode != 1, signing = mode != 0;
-    std::vector<std::uint8_t> header = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
-    put_le(header, 3, 4);
-    put_le(header, (encrypted ? 2u : 0u) | (signing ? 4u : 0u), 4);
-    header.insert(header.end(), 16, std::uint8_t(encrypted ? 0x5a : 0x00));
-    std::vector<std::uint8_t> check(8, 0);
-    if (encrypted) {
-        auto c = fa::crypto::hkdf_sha256(test_key(), {}, fa::crypto::as_bytes("FactorIA pack key check"), 8);
-        if (!c) return {};
-        check = c.value();
-    }
-    header.insert(header.end(), check.begin(), check.end());
-    std::vector<std::uint8_t> stored(index, index + indexSize);
-    if (encrypted) {
-        auto okm = fa::crypto::hkdf_sha256(test_key(), fa::crypto::ByteView(header.data() + 16, 16),
-                                           fa::crypto::as_bytes("FactorIA pack data key v3"), fa::crypto::kKeySize);
-        if (!okm) return {};
-        fa::crypto::Key key;
-        std::copy(okm.value().begin(), okm.value().end(), key.begin());
-        std::vector<std::uint8_t> aad = header;
-        aad.push_back('I');
-        auto sealed = fa::crypto::aead_seal(key, index_nonce(), aad, fa::crypto::ByteView(index, indexSize));
-        if (!sealed) return {};
-        stored = std::move(sealed.value());
-    }
-    std::vector<std::uint8_t> pack = header;
-    pack.insert(pack.end(), data, data + dataSize);
-    const std::uint64_t indexOffset = pack.size();
-    pack.insert(pack.end(), stored.begin(), stored.end());
-    if (signing) {
-        const char domain[] = "FactorIA pack signature v3\n";
-        std::vector<std::uint8_t> message(domain, domain + sizeof domain - 1);
-        message.insert(message.end(), header.begin(), header.end());
-        put_le(message, indexOffset, 8);
-        message.insert(message.end(), stored.begin(), stored.end());
-        fa::crypto::Ed25519Seed seed;
-        for (std::size_t i = 0; i < seed.size(); ++i) seed[i] = std::uint8_t(1 + 7 * i);
-        const auto sig = fa::crypto::detail::ed25519_sign_with_seed(seed, message);
-        const auto file = fa::crypto::encode_signature_file(
-            fa::crypto::key_id_of(fa::crypto::detail::ed25519_public_from_seed(seed)), sig);
-        pack.insert(pack.end(), file.begin(), file.end());
-    }
-    put_le(pack, indexOffset, 8);
-    put_le(pack, stored.size(), 8);
-    pack.insert(pack.end(), {'F', 'A', 'P', 'K', 'E', 'N', 'D', '!'});
-    return pack;
+    return fa::pack_v3_forge::forge(mode != 1, mode != 0, data, dataSize, index, indexSize);
 }
 
 // Reads every way the engine reads a pack.

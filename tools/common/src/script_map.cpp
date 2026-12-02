@@ -283,7 +283,9 @@ std::string build_marker_of_line(std::string_view line) {
     for (std::size_t at = line.find(kMark); at != std::string_view::npos; at = line.find(kMark, at + 1)) {
         std::size_t b = at + kMark.size(), e = b;
         while (e < line.size() && std::isxdigit(static_cast<unsigned char>(line[e]))) ++e;
-        if (e - b != 16) continue;
+        // A word boundary on both sides: "xscript build <id>" and "script build <id>z" are not markers either.
+        const auto isWord = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        if (e - b != 16 || (at > 0 && isWord(line[at - 1])) || (e < line.size() && isWord(line[e]))) continue;
         std::string id(line.substr(b, 16));
         for (char& c : id) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return id;
@@ -325,9 +327,7 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
     if (!traceBuild.empty() && traceBuild != map.buildId)
         return make_error("no map for this build: the map is of build " + map.buildId +
                               ", the trace comes from build " + traceBuild + " (the game logged \"script build " +
-                              traceBuild +
-                              "\" at start), so nothing "
-                              "was resolved",
+                              traceBuild + "\" at start), so nothing was resolved",
                           "Pass the .scriptmap.json that the export of build " + traceBuild +
                               " wrote (the export's report names it as scriptMap). The build id changes with every "
                               "export whose scripts changed, so keep each released build's map with the release.");

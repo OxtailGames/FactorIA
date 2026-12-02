@@ -554,7 +554,8 @@ factoria call script.symbolicate @args.json
 
 Every `(<null>:0:1)` frame is rewritten to the file and line where its function is defined (`player.js:16`). What the map cannot
 give is the line that failed inside the function (the line table is gone), and a name shared by several functions (two `onStart`) is
-narrowed by the frame that called it and otherwise listed as candidates. A trace that names one build which is not the map's fails with "no map for this build" and says which export's map to pass
+narrowed by the frame that called it and otherwise listed as candidates.
+A trace that names one build which is not the map's fails with "no map for this build" and says which export's map to pass
 (the one that wrote that build id). A log of several runs is not refused: only the frames after a `script build <id>` line of the
 map's build are resolved, the others come back as `otherBuild` with a note naming the map to use. A line names one build, the first
 `script build <id>` on it. A frame whose name only one listed function has is
