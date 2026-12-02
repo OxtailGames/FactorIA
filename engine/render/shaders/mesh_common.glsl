@@ -719,40 +719,46 @@ vec3 fa_probe_box_dir(vec3 d, vec4 posw, vec4 bx, vec4 by, vec4 bz) {
 }
 #endif
 
-// The light of the probe with tile `tile` toward d.
-vec3 fa_probe_environment(vec4 tile, vec4 posw, vec4 bx, vec4 by, vec4 bz, vec3 d, float rough) {
-#ifdef FA_ENV_PARALLAX
-    d = fa_probe_box_dir(d, posw, bx, by, bz);
-#endif
-    return fa_probe_radiance(tile.xy, tile.z, d, rough);
-}
-
 // The environment the surface reflects. The base is the sky: with a sky material (fa_env_sky.w = 1) its tile of the probe atlas, written
 // from the sky the material draws and prefiltered by roughness (roughness 0 reads the first level, 1 the last); without one the gradient
 // of skyColor and horizonColor (the horizon color, darker, below the horizon), rougher surfaces seeing a blurrier, flatter version of it
 // (a cheap stand-in for a prefiltered cubemap). The reflection probes that reach the draw (at most two, with their shares, fa_rpa_tile.w
-// and fa_rpb_tile.w; the sky keeps the rest) replace their share of it.
+// and fa_rpb_tile.w; the sky keeps the rest) replace their share of it. The sky's tile and the two probes are the three turns of one
+// loop: ONE call of fa_probe_radiance, a probe's direction projected on its box first (FA_ENV_PARALLAX).
 vec3 fa_environment(vec3 d, float rough) {
-    float sa = fa_rpa_tile.w, sb = fa_rpb_tile.w;
-    float sky = 1.0 - sa - sb;
+    float sky = 1.0 - fa_rpa_tile.w - fa_rpb_tile.w;
     vec3 outc = vec3(0.0);
-    if (sky > 0.0005) {
-        vec3 base;
-        if (fa_env_sky.w > 0.5) {
-            base = fa_probe_radiance(fa_atlas.zw, 128.0, d, rough);
-        } else {
-            float blur = rough * rough;
-            float h = clamp(d.y * (1.0 - 0.7 * blur), 0.0, 1.0);
-            vec3 up = mix(fa_env_horizon.rgb, fa_env_sky.rgb, pow(h, 0.55));
-            vec3 down = fa_env_horizon.rgb * 0.55;
-            float k = smoothstep(-0.05 - 0.6 * blur, 0.05 + 0.6 * blur, d.y);
-            vec3 e = mix(down, up, k);
-            base = mix(e, 0.5 * (fa_env_sky.rgb + fa_env_horizon.rgb) * 0.8, blur * 0.6);
-        }
-        outc = base * sky;
+    if (sky > 0.0005 && fa_env_sky.w < 0.5) {
+        float blur = rough * rough;
+        float h = clamp(d.y * (1.0 - 0.7 * blur), 0.0, 1.0);
+        vec3 up = mix(fa_env_horizon.rgb, fa_env_sky.rgb, pow(h, 0.55));
+        vec3 down = fa_env_horizon.rgb * 0.55;
+        float k = smoothstep(-0.05 - 0.6 * blur, 0.05 + 0.6 * blur, d.y);
+        vec3 e = mix(down, up, k);
+        outc = mix(e, 0.5 * (fa_env_sky.rgb + fa_env_horizon.rgb) * 0.8, blur * 0.6) * sky;
     }
-    if (sa > 0.0) { outc += fa_probe_environment(fa_rpa_tile, fa_rpa_pos, fa_rpa_bx, fa_rpa_by, fa_rpa_bz, d, rough) * sa; }
-    if (sb > 0.0) { outc += fa_probe_environment(fa_rpb_tile, fa_rpb_pos, fa_rpb_bx, fa_rpb_by, fa_rpb_bz, d, rough) * sb; }
+    for (int t = 0; t < 3; t++) {
+        vec2 origin = fa_atlas.zw;  // t = 0: the sky's tile (fa_env_sky.w = 1)
+        float res = 128.0;
+        float wgt = sky;
+        bool run = sky > 0.0005 && fa_env_sky.w > 0.5;
+        vec3 dd = d;
+        if (t > 0) {  // t = 1, 2: the reflection probe a and b
+            vec4 tile = t == 1 ? fa_rpa_tile : fa_rpb_tile;
+            origin = tile.xy;
+            res = tile.z;
+            wgt = tile.w;
+            run = tile.w > 0.0;
+#ifdef FA_ENV_PARALLAX
+            vec4 pw = t == 1 ? fa_rpa_pos : fa_rpb_pos;
+            vec4 bx = t == 1 ? fa_rpa_bx : fa_rpb_bx;
+            vec4 by = t == 1 ? fa_rpa_by : fa_rpb_by;
+            vec4 bz = t == 1 ? fa_rpa_bz : fa_rpb_bz;
+            if (run) { dd = fa_probe_box_dir(d, pw, bx, by, bz); }
+#endif
+        }
+        if (run) { outc += fa_probe_radiance(origin, res, dd, rough) * wgt; }
+    }
     return outc;
 }
 
@@ -831,8 +837,7 @@ vec3 fa_sky_light(in SurfaceInput i, in Surface s) {
     vec3 f0 = mix(vec3(0.04), s.albedo, metallic);
     vec3 n = normalize(s.normal);
     FaLayers lay = fa_layers_setup(i, s, n, i.view_dir, metallic, roughness, f0);
-    if (lay.on) { return fa_layers_ibl(lay, n, i.view_dir, f0, roughness, s.occlusion); }
-    return fa_sky_reflection(n, i.view_dir, f0, roughness) * s.occlusion;
+    return fa_layers_ibl(lay, n, i.view_dir, f0, roughness, s.occlusion);  // without a layer the same as fa_sky_reflection(...) * occlusion
 }
 #endif
 @end
@@ -868,7 +873,13 @@ float fa_rt_slope = 0.0;
 // M79-P2a-2: casters the rays do not see (terrain, impostors, GPU-driven meshes, cutouts, instances over the cap...) are only in the cascades, so
 // when the scene has any (fa_ct_b.z = 1) the shadow is the darker of the two: nothing loses its shadow, and a traced caster is shadowed by both
 // with the cascades' resolution at its edge (the trade-off of "No caster loses its shadow").
+//
+// ONE call site of fa_shadow_sun, here and in every function below (D3D's compiler inlines each call: a second call site of a big helper
+// costs a full copy and the compile time grows about quadratically with the size, "The shader files of the mesh program" in ARCHITECTURE_RENDERING_LIGHTING.md):
+// the traced visibility is read first, the cascades are asked once afterwards, when they are needed.
 float fa_shadow_factor(vec3 n, vec3 l) {
+    bool rt_hit = false;
+    float rt_vis = 1.0;
     if (fa_ct_b.y > 0.5 && fa_pbr.z > 0.5) {
         float d = dot(fa_ct_fwd.xyz, fa_world_pos) + fa_ct_fwd.w;
         float slope = fa_rt_slope;
@@ -881,12 +892,16 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                 ivec2 px = clamp(ivec2(uv * fa_ct_a.zw), ivec2(0), ivec2(fa_ct_a.zw) - 1);
                 vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px, 0);
                 if (rt.a > 0.5 && abs(d - rt.r) <= 0.002 * d + 0.01 + slope) {
-                    return fa_ct_b.z > 0.5 ? min(rt.g, fa_shadow_sun(fa_world_pos, n, l)) : rt.g;
+                    rt_hit = true;
+                    rt_vis = rt.g;
                 }
             }
         }
     }
-    return fa_shadow_sun(fa_world_pos, n, l);
+    float sun = 1.0;
+    if (!rt_hit || fa_ct_b.z > 0.5) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or casters the rays do not see
+    if (rt_hit) { return fa_ct_b.z > 0.5 ? min(rt_vis, sun) : rt_vis; }
+    return sun;
 }
 
 // One texel of the 3 x 3 block around the fragment's own, for fa_shadow_local_rt: `best` darkened by this texel's visibility of the light (the byte
@@ -908,9 +923,12 @@ float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float 
 // (fa_ct_b.z = 1: the maps were drawn, the answer is the darker of the two as for the sun) and "lit" otherwise (the maps of the traced lights were
 // not drawn: nothing to fall back to). The depth slope is fa_rt_slope, taken once per fragment outside the light loop.
 float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
+    bool traced = false;  // the light has a traced slot this frame (its visibility is in view 28, the maps may or may not have been drawn)
+    float best = 2.0;     // the darkest visibility among the texels that show this surface (2 = none does)
     if (fa_ct_b.w > 0.5 && fa_pbr.z > 0.5 && fa_shadow_lcfg.x > 0.5) {
         float slot = fa_light_texel(int(fa_shadow_lcfg.x + 0.5) - 1 + li).z;
         if (slot > 0.5) {
+            traced = true;
             float d = dot(fa_ct_fwd.xyz, world) + fa_ct_fwd.w;
             float tol = 0.002 * d + 0.01 + fa_rt_slope;
             vec4 pv = vec4(world, 1.0);
@@ -922,7 +940,6 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                     ivec2 size = ivec2(fa_ct_a.zw);
                     ivec2 px0 = clamp(ivec2(uv * fa_ct_a.zw), ivec2(0), size - 1);
                     float div = slot < 1.5 ? 1.0 : (slot < 2.5 ? 256.0 : 65536.0);
-                    float best = 2.0;  // the darkest visibility among the texels that show this surface (2 = none does)
                     // The fragment's own texel first: when it shows this surface it answers alone.
                     vec4 rt0 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px0, 0);
                     if (rt0.a > 0.5 && abs(d - rt0.r) <= tol) {
@@ -938,15 +955,16 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(0, 1), size, d, tol, div, best);
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
-                    if (best <= 1.0) {
-                        return fa_ct_b.z > 0.5 ? min(best, fa_shadow_local(li, lpos, world, n, l)) : best;
-                    }
                 }
             }
-            return fa_ct_b.z > 0.5 ? fa_shadow_local(li, lpos, world, n, l) : 1.0;
         }
     }
-    return fa_shadow_local(li, lpos, world, n, l);
+    // ONE call site of fa_shadow_local (see fa_shadow_factor): asked when the light is not traced, or when the scene has casters the rays do
+    // not see (fa_ct_b.z = 1: the answer is the darker of the two); a traced light in a scene without those never reads the maps.
+    float m = 1.0;
+    if (!traced || fa_ct_b.z > 0.5) { m = fa_shadow_local(li, lpos, world, n, l); }
+    if (traced && best <= 1.0) { return min(best, m); }
+    return m;
 }
 
 @include_block fa_env_funcs
@@ -1239,12 +1257,9 @@ void main() {
 #endif
 @include_block fa_light_loop
 #if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
-        // Image-based lighting: the sky reflected, weighted by the environment BRDF (with the layers, fa_layers_ibl).
-        if (lay.on) {
-            lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion);
-        } else {
-            lit += fa_sky_reflection(n, v, f0, roughness) * s.occlusion;
-        }
+        // Image-based lighting: the sky reflected, weighted by the environment BRDF (fa_layers_ibl; a fragment without layers has the neutral
+        // FaLayers of fa_layers_setup and gets the plain term, fa_sky_reflection * occlusion, from the same code: ONE call site of fa_environment).
+        lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion);
         if (tr > 0.0) {
             lit += fa_transmitted(s, n, v, roughness, f0, lay.on ? lay.f90 : 1.0, lay.on ? lay.base_scale : 1.0, tr, fa_tr_blend);
         }

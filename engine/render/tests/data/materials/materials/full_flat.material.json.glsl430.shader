@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.39.0",
-  "template": "05ecf368e5aa93422cdc015a2d98075dea33fa0c9ca4482586a69ca082d730da",
+  "engine": "0.42.1",
+  "template": "46ccd710725ab42b81d6c32ff908f92f01aa24a915fa5302f2eb2ee13460f06b",
   "slang": "glsl430",
   "params": [
     "tint"

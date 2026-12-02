@@ -28,6 +28,18 @@ twin fixtures under `engine/render/tests/data/materials/materials/*.shader` are 
 (`FA_UPDATE_FIXTURES=1`, docs/design/CUSTOM_SHADERS.md). `CMakeLists.txt`'s `FA_TEMPLATE_FILES_*` lists and `template_file_names()` in
 `tools/common/src/shaders_generate.cpp` list the same files in the same order (a test compares them).
 
+**Heavy helpers keep ONE call site (D3D compile time).** The fragment shader is the whole lighting, and on Windows `D3DCompile` (d3dcompiler_47)
+inlines every function: each extra call site of a big helper is a full copy in the DXBC, and the compile time grows about quadratically with
+the final size (no optimisation flag changes it; `PREFER_FLOW_CONTROL` stays, without it the compiler overflows its stack). The first
+version took about 16.5 s and 7120 instruction slots on a desktop CPU. So `fa_shadow_factor` reads the traced visibility first and calls
+`fa_shadow_sun` once afterwards, `fa_shadow_local_rt` the same with `fa_shadow_local` (the eight texel reads around the fragment's own stay
+written out, never a loop: a `texelFetch` loop made the in-box WARP of Windows Server 2022 lose the device), `fa_environment` reads the sky's tile and the two probes in one loop with one `fa_probe_radiance`,
+and `fa_layers_ibl` walks the base, the sheen and the coat in one loop with one `fa_environment`; a fragment with no layer takes the neutral
+`FaLayers` of `fa_layers_setup` through the same code (the same numbers as `fa_sky_reflection * occlusion`), so the main shader has no
+second site. The result was 10 s and 4871 slots. `mesh_shader_compile_tests.cpp` reads the committed HLSL twins and fails, naming the
+helper and the count, when one of these gains a second call site. A custom `light()` that calls `fa_light_shadow()` besides the engine's loop
+still has two sites of the shadow helpers (the price of that API).
+
 ## The texture slots of the mesh fragment shader
 
 GLES3 and WebGL2 guarantee 16 texture units per stage, sokol has `SG_MAX_VIEW_BINDSLOTS = 32` view slots and the engine

@@ -162,6 +162,10 @@ FaLayers fa_layers_setup(in SurfaceInput i, in Surface s, vec3 n, vec3 v, float 
 // sheen-filtered environment); the coat as a mirror-like reflection of the environment along the geometric normal with the coat's
 // roughness and the environment BRDF of f0 0.04. `occlusion` (the material's occlusion map) darkens the base layer and the sheen, which
 // lie in the surface's crevices; the coat is a smooth film over the whole surface and keeps its reflection.
+// The base, the sheen and the coat are the three turns of ONE loop with ONE call of fa_environment (D3D's compiler inlines every call: three
+// copies of the sky and the probes made the program about a third bigger, and its compile time grows about quadratically with its size).
+// The neutral FaLayers of a fragment with no layer (fa_layers_setup: on false, f90 1, base_scale 1, no coat, no sheen, no anisotropy) gives
+// fa_sky_reflection(n, v, f0, roughness) * occlusion exactly, so the main shader calls this for every fragment.
 vec3 fa_layers_ibl(in FaLayers L, vec3 n, vec3 v, vec3 f0, float roughness, float occlusion) {
     float ndv = max(dot(n, v), 1e-4);
     vec3 rn = n;
@@ -170,18 +174,33 @@ vec3 fa_layers_ibl(in FaLayers L, vec3 n, vec3 v, vec3 f0, float roughness, floa
         vec3 an = cross(cross(dir, v), dir);
         rn = normalize(mix(n, an, abs(L.aniso) * smoothstep(0.0, 0.25, roughness)));
     }
-    vec3 r = reflect(-v, rn);
     vec2 ab = fa_env_brdf(roughness, ndv);
-    vec3 result = fa_environment(r, roughness) * (f0 * ab.x + vec3(L.f90) * ab.y) * L.base_scale;
-    if (L.sheen_on) {
-        result += L.sheen * (L.sheen_e * L.keep) * fa_environment(n, L.sheen_rough);
+    vec3 base = vec3(0.0);  // the base layer and the sheen, darkened by the occlusion
+    vec3 coat = vec3(0.0);
+    for (int k = 0; k < 3; k++) {
+        bool run = true;
+        vec3 d = reflect(-v, rn);
+        float rough = roughness;
+        vec3 w = f0 * ab.x + vec3(L.f90) * ab.y;
+        if (k == 1) {
+            run = L.sheen_on;
+            d = n;
+            rough = L.sheen_rough;
+            w = L.sheen * (L.sheen_e * L.keep);
+        } else if (k == 2) {
+            run = L.coat > 0.0;
+            d = reflect(-v, L.nc);
+            rough = L.coat_rough;
+            vec2 abc = fa_env_brdf(L.coat_rough, L.coat_ndv);
+            w = vec3(L.coat * (0.04 * abc.x + abc.y));
+        }
+        if (run) {
+            vec3 e = fa_environment(d, rough) * w;
+            if (k == 0) { e *= L.base_scale; }
+            if (k == 2) { coat = e; } else { base += e; }
+        }
     }
-    result *= occlusion;
-    if (L.coat > 0.0) {
-        vec2 abc = fa_env_brdf(L.coat_rough, L.coat_ndv);
-        result += fa_environment(reflect(-v, L.nc), L.coat_rough) * (L.coat * (0.04 * abc.x + abc.y));
-    }
-    return result;
+    return base * occlusion + coat;
 }
 @end
 
