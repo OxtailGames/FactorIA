@@ -33,14 +33,14 @@ const char* kSeedHex = "66666666666666666666666666666666666666666666666666666666
 
 bool contains(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
 
-// What the player's own archive holds of the slot: the empty slot of a new build (the marker, `version`, the filler),
-// in the middle of some bytes. `patched` writes a flags byte into it, as if keys had been written already.
+// What the player's own archive holds of the slot: the empty slot of a new build (the marker, `version`, flags 0,
+// the filler), in the middle of some bytes. `patched` writes a flags byte into it, as if keys had been written already.
 std::string fake_player_lib(char version = 1, bool patched = false) {
     std::string slot(kPlayerSlotSize, '\xA5');
     const auto marker = player_slot_marker();
     for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
     slot[kPlayerSlotVersionAt] = version;
-    if (patched) slot[kPlayerSlotFlagsAt] = 3;
+    slot[kPlayerSlotFlagsAt] = patched ? 3 : 0;  // the empty slot's flags byte is 0 (engine/core/src/player_slot.cpp)
     return "fake" + std::string(333, 'x') + slot + std::string(55, 'y');
 }
 

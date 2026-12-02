@@ -62,9 +62,10 @@ Result<void> check_ios_player_slot(const stdfs::path& dir, const std::string& sl
         if (!slots.ok()) return err("export: export.protect: " + slots.error().message, fix);
         for (const std::size_t at : *slots) {
             const std::uint8_t version = bytes[at + kPlayerSlotVersionAt];
-            bool unpatched = true;  // after the version byte an untouched slot holds only the filler
+            // After the version byte an untouched slot holds the filler, except its flags byte, which is 0 (no key).
+            bool unpatched = true;
             for (std::size_t i = kPlayerSlotVersionAt + 1; i < kPlayerSlotSize; ++i)
-                if (bytes[at + i] != 0xA5) unpatched = false;
+                if (bytes[at + i] != (i == kPlayerSlotFlagsAt ? 0x00 : 0xA5)) unpatched = false;
             if (version != kPlayerSlotVersion)
                 return err("export: export.protect: the player slot of " + what + " has version " +
                                std::to_string(version) + ", this factoria writes version " +

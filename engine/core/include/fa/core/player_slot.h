@@ -26,8 +26,9 @@
 // ONE COPY. The marker exists exactly once in any binary that links the slot: as the first bytes of the slot's own initialiser
 // (player_slot.cpp), never as a second literal. The code that recognises a slot reads the flags and the version, not the marker;
 // the only caller that needs the marker's bytes (the patcher, in a developer tool) takes them from the slot's own copy
-// (player_slot_marker()). The unpatched slot holds no zero byte (a Web build's optimiser splits a data segment at long runs of
-// zeros, and the patcher needs the slot in one piece; that is also why version and flags are one byte each), so a field that was never patched reads as a filler pattern and the
+// (player_slot_marker()). The unpatched slot holds one zero byte, its flags (no key); everything else is the filler 0xA5 (a
+// Web build's optimiser splits a data segment at long runs of zeros, and the patcher needs the slot in one piece; that is
+// also why version and flags are one byte each), so a field that was never patched reads as a filler pattern and the
 // flags say it is empty.
 #pragma once
 

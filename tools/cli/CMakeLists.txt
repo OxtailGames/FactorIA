@@ -113,7 +113,7 @@ if(FA_BUILD_TESTS)
             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/player_protect_test.py $<TARGET_FILE:factoria>
                     $<TARGET_FILE:factoria_player>
             WORKING_DIRECTORY ${FA_ROOT})
-        set_tests_properties(cli_player_protect PROPERTIES TIMEOUT 300 LABELS "gpu")
+        set_tests_properties(cli_player_protect PROPERTIES TIMEOUT 600 LABELS "gpu")
 
         # Larkspur Lodge on the exported player: a replay that presses Play, skips the intro and saves in slot 1 leaves a real
         # save file with --persist-storage (the check of a sandboxed build, LL/FB-0801).

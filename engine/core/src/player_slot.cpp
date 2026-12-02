@@ -7,10 +7,10 @@
 //  - `used` keeps the compiler from dropping it, `retain` keeps a linker's --gc-sections from dropping it, and MSVC gets a
 //    /include for the same; the accessors below refer to it, and the player calls them from main(), so the object file is
 //    pulled in from the static library and its data section is referenced;
-//  - the unpatched content has no zero byte (see player_slot.h) and no second copy of the marker exists: make_unpatched is
-//    consteval, so it never becomes code, and the marker is written only into the slot's initialiser.
+//  - the unpatched content has one zero byte, its flags (see player_slot.h), and no second copy of the marker exists:
+//    make_unpatched is consteval, so it never becomes code, and the marker is written only into the slot's initialiser.
 
-#if defined(__has_attribute)
+#if defined(__has_attribute) && !defined(_WIN32)  // PE has no retained sections: GCC for MinGW warns that it ignores it
 #if __has_attribute(retain)
 #define FA_SLOT_RETAIN __attribute__((retain))
 #endif
