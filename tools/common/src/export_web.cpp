@@ -369,12 +369,21 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
     // a copy of the player with the keys in it there); the guard deletes it on every way out.
     struct TempGuard {
         stdfs::path dir;
+        // Deleted again on every way out. A copy that stays holds the player with the keys in it: said in the report.
+        ExportReport* report = nullptr;
         ~TempGuard() {
             if (dir.empty()) return;
             std::error_code e;
-            stdfs::remove_all(os_path(dir), e);
+            fs::remove_tree(dir, e);
+            std::error_code existsEc;
+            if (report && stdfs::exists(os_path(dir), existsEc))
+                report->warnings.push_back("the single-file web player, patched with the keys of the game, could not "
+                                           "be deleted from the temp folder: " +
+                                           generic(dir) + (e ? " (" + e.message() + ")" : std::string()) +
+                                           ". It holds the game's keys: delete it.");
         }
     } tempGuard;
+    tempGuard.report = &report;
     if (protection->active()) {
         if (options.singleFile) {
             auto scratch = fs::make_temp_dir("fa_export_web");

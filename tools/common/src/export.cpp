@@ -1349,15 +1349,27 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
         // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
-        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
+        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
+            const bool encrypt = p.settings.protect.encrypt_for(true);
+            const bool sign = p.settings.protect.sign_for(true);
+            const std::string what = encrypt && sign ? "encrypt and sign"
+                                     : encrypt       ? "encrypt"
+                                                     : "sign (on by default for a release)";
             report.warnings.push_back(
-                std::string("export.protect (") +
-                (p.settings.protect.encrypt_for(true) ? "encrypt and sign" : "sign, on by default for a release") +
-                ") applies to desktop and web only in this version: this " +
-                (platform == "android" ? "Android" : "iOS") +
-                " export does not encrypt or sign the game, its files ship as plain files in the app. export.protect "
-                "is "
-                "ignored here; set \"export\": {\"protect\": {\"sign\": false}} to stop this warning");
+                "export.protect (" + what + ") applies to desktop and web only in this version: this " +
+                (platform == "android" ? "Android" : "iOS") + " export does not " +
+                (encrypt && sign ? "encrypt or sign the game"
+                 : encrypt       ? "encrypt the game"
+                                 : "sign the game") +
+                ", its files ship as plain files in the app, and export.protect is ignored here. " +
+                (sign && !encrypt
+                     ? "\"export\": {\"protect\": {\"sign\": false}} stops this warning, but it also turns off the "
+                       "signing "
+                       "of this project's desktop and web release exports: there is no per-platform setting yet."
+                     : "There is no per-platform setting yet: the warning goes only with \"encrypt\": false and "
+                       "\"sign\": "
+                       "false, which also turn both off for the desktop and web release exports of this project."));
+        }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
         r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
                                   : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);

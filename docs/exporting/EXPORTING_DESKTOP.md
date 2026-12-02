@@ -565,8 +565,9 @@ A release export (`--release`, `"release": true`) of a desktop game or a web pag
 
 A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
 a `game/` folder is never affected. Protection is for desktop and web releases only in this version: an Android or iOS release
-ignores `export.protect` and says so in a warning (also with the default `sign: true`; set `"sign": false` to stop it), and its game
-files ship as plain files in the app.
+ignores `export.protect` and says so in a warning (also with the default `sign: true`; `"sign": false` stops it, but it also turns
+off the signing of your desktop and web releases, since there is no per-platform setting yet), and its game files ship as plain
+files in the app.
 
 **What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
 [Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
@@ -583,8 +584,8 @@ read of a changed block from the pack ends the game at that moment with the same
 putting another pack, from another export or another game, next to the player (a signed game's player says the files were changed
 or damaged; an encrypt-only game's player says it cannot open its files, also for a pack that is not encrypted at all); a pack
 signed by anyone who does not have your signing key. A player that holds keys runs only the `game.pak` next to it: with the pack
-deleted it does not fall back to a `game/` folder next to it, a folder or pack given on the command line, or the current folder
-(it says its `game.pak` is missing), so removing the pack does not remove the checks.
+deleted it does not fall back to a `game/` folder next to it, a folder or pack given on the command line (`--scene` included) or the
+current folder (it says its `game.pak` is missing), so removing the pack does not remove the checks.
 
 **What it does not stop.** Anyone who runs the game: the player has to hold the pack key to open the pack, so a player who
 reads the memory of the running game, or attaches a debugger, gets the files. The mask over the key in the executable only stops

@@ -57,7 +57,8 @@ Result<ExportProtection> prepare_protection(const ExportOptions& options, const 
         std::string hint = keys.error().hint;
         // A --release of a project without an id: protection is on by default, so this is the first thing such a project
         // meets. The id is one way out; the others are leaving the signature out or bringing the keys without the store.
-        if (keys.error().message.find("has no \"id\"") != std::string::npos) {
+        // (The project's own id, not the wording of the error: the keys are kept under it and nothing else makes it fail.)
+        if (p.id.empty()) {
             if (!out.encrypt)
                 hint +=
                     " Or leave the signature out with \"export\": {\"protect\": {\"sign\": false}} in factoria.json.";
@@ -179,11 +180,13 @@ Result<void> measure_protection(const ExportProtection& protection, const PackWr
         }
     }
     std::error_code ec;
-    stdfs::remove_all(os_path(scratch.value()), ec);
-    if (ec)
+    fs::remove_tree(scratch.value(), ec);
+    std::error_code existsEc;
+    if (stdfs::exists(os_path(scratch.value()), existsEc))
         report.warnings.push_back(
             "a plain copy of the game, written to measure the cost of protection, could not be deleted: " +
-            generic(scratch.value()) + " (" + ec.message() + "). It is not part of the export; delete it.");
+            generic(scratch.value()) + (ec ? " (" + ec.message() + ")" : std::string()) +
+            ". It is not part of the export; delete it.");
     return {};
 }
 

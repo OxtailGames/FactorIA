@@ -141,7 +141,12 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   string, the header, the index offset and the index bytes as stored, so it covers every block through the table. `engine/core`
   has no signing code: the writer calls the `PackSignFn` the caller passes (tools wrap `fa/tooling/crypto_sign.h`).
 - **Reading.** `PackOpenOptions` (also taken by `PackReader::open_memory` and `fs::mount_pack(path, options)`) holds the 32-byte
-  key, the trusted Ed25519 public keys and `requireSignature`. The order at open: header and flags, footer, key missing, signature
+  key, the trusted Ed25519 public keys, `requireSignature` and `requireEncryption` (an unencrypted pack is refused as `WrongKey`:
+  "The game's files are not encrypted"). `fs::mount_pack(std::shared_ptr<const PackReader>)` mounts a reader that is already open
+  (the player opens its pack once to test it and mounts that one). `fs::set_pack_tamper_handler(fn)` is told every time a read
+  through `fs` (`read_bytes`, `read_view`, `read_text`, a stream) finds a `Tampered` block, after the result is made and with no
+  `fs` lock held, from whichever thread read; the player installs one that says so and ends the process, so a changed block
+  read mid-game stops the game (the tools install none). The order at open: header and flags, footer, key missing, signature
   required, signature verified (by key id, before anything is decrypted: a signature that does not verify is always refused, a
   signer that is not trusted only with `requireSignature`), key check, index decrypted. Every block is checked each time it is
   read: SHA-256 (signed) or XXH32 (encrypted only), then the tag, then decompression. The derived key is wiped when the

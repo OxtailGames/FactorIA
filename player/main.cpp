@@ -6,7 +6,9 @@
 //             ("<exe dir>/game.pak", or "<exe dir>/../Resources/game.pak" inside a macOS .app), marked `release` in its
 //             header. The player looks for it first, and when it is marked it runs ONLY that pack: a loose "game"
 //             folder, the current folder, a projectDir or game.pak argument and --scene are ignored, each with one line
-//             on stderr ("ignored: this is a release build, it runs only its game.pak"). Without a release pack (a
+//             on stderr ("ignored: this is a release build, it runs only its game.pak"). The same holds for a player
+//             whose slot holds keys (a protected export, fa/core/player_slot.h): it runs only the game.pak next to it,
+//             opened with those keys, and refuses to start without it. Without a release pack (a
 //             development export, a pack without the mark, a player run by hand) the game is, in this order: the argument;
 //             else the folder "<exe dir>/game" (or "<exe dir>/../Resources/game") when it contains factoria.json; else
 //             the pack next to the executable; else the current directory. A game.pak is mounted so fa::fs answers every
@@ -23,9 +25,12 @@
 #include "fa/core/engine_version.h"
 #include <cctype>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/build_info.h"
@@ -426,10 +431,28 @@ void attach_parent_console() {
 int startup_error(const std::string& text) {
     std::fprintf(stderr, "%s", text.c_str());
 #if defined(_WIN32)
-    if (g_noConsole) MessageBoxA(nullptr, text.c_str(), "Cannot start the game", MB_OK | MB_ICONERROR);
+    if (g_noConsole)
+        MessageBoxA(nullptr, text.c_str(), "Cannot start the game",
+                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 #endif
     return 1;
 }
+
+#if !defined(FA_PLAYER_MOBILE)
+// A block of the pack failed its check while the game ran (see the handler installed in main): say so and end the process.
+// It may be called from several threads at once; the first says it (on Windows in a message box, which waits for its
+// button), the others wait until that thread ends the process, so the player never shows two boxes.
+[[noreturn]] void end_game_changed(const fa::Error& error) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (said.test_and_set()) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
+    startup_error(protected_pack_message(error) + "\n");
+    std::fflush(nullptr);
+    std::_Exit(1);
+}
+#endif
 
 void print_usage() {
     std::puts(
@@ -442,7 +465,8 @@ void print_usage() {
         "              ask for more than read and state are skipped; use `factoria trust` and `factoria run` for it.\n"
         "  --scene     start scene override, project-relative (e.g. scenes/level2.scene.json)\n"
         "              A release build (game.pak made by `export --release`) runs only its own pack: projectDir and\n"
-        "              --scene are ignored there, with a line on stderr.\n"
+        "              --scene are ignored there, with a line on stderr. A player with keys in it (an export with\n"
+        "              export.protect) runs only its own game.pak next to it, and does not start without it.\n"
         "  --fullscreen  start fullscreen (overrides factoria.json display.fullscreen)\n"
         "  --frames N  draw N frames, then exit: 0, or 1 when a script failed (a crash exits non-zero too); for CI "
         "smoke tests\n"
@@ -617,9 +641,10 @@ int main(int argc, char** argv) {
         ignored.clear();
     };
     // A player whose slot holds keys (a protected export) runs ONLY a game.pak that opens with them: signed by its own
-    // publisher and, with a pack key, encrypted with it. Not a loose game folder next to it (which would carry its own
-    // native plugins as the export's), a folder argument or the current folder: those would run the game with the checks
-    // taken out, by deleting game.pak.
+    // publisher and, with a pack key, encrypted with it, and ONLY the game.pak next to it. Not a loose game folder (which
+    // would carry its own native plugins as the export's), not a folder or game.pak given as the argument, not the
+    // current folder: those would run the game with the checks taken out (by deleting game.pak) or another game with
+    // this player's trust, and --scene would apply to it.
     const bool guarded = [] {
         fa::PackOpenOptions probe = slot_pack_options();
         const bool has = is_protected(probe);
@@ -643,10 +668,10 @@ int main(int argc, char** argv) {
         reader = opened.value();
         releasePack = reader->is_release() || guarded;
     }
-    if (guarded && nextToExe.empty() && !(!projectArg.empty() && stdfs::is_regular_file(projectArg, ec))) {
+    if (guarded && nextToExe.empty()) {
         fa::log(fa::LogLevel::Error, "player",
                 "this player holds the keys of its game, so it runs only the game.pak next to it, and there is none "
-                "(it does not run a game folder: " +
+                "(it does not run a game folder or a game.pak given on the command line: " +
                     (projectArg.empty() ? std::string("the 'game' folder next to it or the current folder")
                                         : "'" + projectArg + "'") +
                     ")");
@@ -708,13 +733,7 @@ int main(int argc, char** argv) {
         // A block is checked when it is read: a changed one that something loads later (an asset a few frames into the
         // game) ends the game here, with the same words, instead of a failed load the game could go on after. May run
         // on a worker thread, which is why it ends the process and does not return.
-        if (guarded)
-            fa::fs::set_pack_tamper_handler([](const fa::Error& error) {
-                fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
-                startup_error(protected_pack_message(error) + "\n");
-                std::fflush(nullptr);
-                std::_Exit(1);
-            });
+        if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
         fa::fs::set_project_root(projectDir);
     }
     if (packFile.empty() ? !has_project(projectDir) : !fa::fs::exists(fa::kProjectFileName)) {

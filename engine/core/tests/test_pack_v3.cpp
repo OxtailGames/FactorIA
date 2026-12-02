@@ -585,6 +585,13 @@ TEST_CASE("pack v3: the tamper handler hears a changed block read through fs, on
     fs::set_project_root(s.dir / "game");
     REQUIRE(fs::mount_pack(s.pak(), options_for(kBoth, true)).ok());
     std::vector<std::string> heard;
+    // Whatever way the case ends (a failed REQUIRE too), the handler that points at `heard` and the mount are gone.
+    struct HandlerReset {
+        ~HandlerReset() {
+            fs::set_pack_tamper_handler({});
+            fs::unmount_pack();
+        }
+    } handlerReset;
     fs::set_pack_tamper_handler([&](const Error& e) { heard.push_back(e.message); });
     CHECK(fs::read_bytes("empty.txt").ok());
     CHECK(fs::read_bytes("scenes/main.scene.json").ok());
@@ -599,7 +606,6 @@ TEST_CASE("pack v3: the tamper handler hears a changed block read through fs, on
     fs::set_pack_tamper_handler({});
     CHECK(!fs::read_bytes("a/one.bin").ok());
     CHECK(heard.size() == 3);
-    fs::unmount_pack();
 }
 
 TEST_CASE("pack v3: fs::mount_pack takes a pack that is open already") {

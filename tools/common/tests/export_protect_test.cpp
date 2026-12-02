@@ -283,11 +283,31 @@ TEST_CASE("export protect: a release of a project without an id says how to get 
     CHECK(e.error().hint.find("FACTORIA_PACK_KEY") != std::string::npos);
 }
 
-TEST_CASE("export protect: the plain copy that measures the cost is not left in the published folder") {
+// The folders fa::make_temp_dir("<prefix>") made in this process and left in the system's temp folder: their names are
+// "<prefix>_<pid>_<n>", so a probe folder tells the base and the pid.
+static std::size_t temp_dirs_of_this_process(const std::string& prefix) {
+    auto probe = fs::make_temp_dir(prefix);
+    REQUIRE(probe.ok());
+    const stdfs::path base = probe->parent_path();
+    const std::string name = probe->filename().string();  // <prefix>_<pid>_<n>
+    const std::string mine = name.substr(0, name.rfind('_') + 1);
+    std::error_code ec;
+    stdfs::remove_all(*probe, ec);
+    std::size_t count = 0;
+    for (const auto& entry : stdfs::directory_iterator(base, ec))
+        if (entry.path().filename().string().rfind(mine, 0) == 0) ++count;
+    return count;
+}
+
+TEST_CASE(
+    "export protect: the plain copy that measures the cost is not left in the published folder or the temp folder") {
     Setup s(true, true);
+    const std::size_t before = temp_dirs_of_this_process("fa_export_plain");
     auto r = export_project(s.options("linux", true));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     CHECK(r->protect.plainMeasured);
+    CHECK(temp_dirs_of_this_process("fa_export_plain") == before);
+    for (const std::string& w : r->warnings) CHECK(w.find("could not be deleted") == std::string::npos);
     for (const auto& entry : stdfs::recursive_directory_iterator(r->outputDir))
         CHECK(entry.path().filename().string().find(".compare") == std::string::npos);
 }
