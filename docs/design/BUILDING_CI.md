@@ -212,7 +212,11 @@ of that ref: the event and the `perfBaselines` and `benchBaselines` ticks are pa
 job builds only `fa_bench` and compares the engine's microbenchmarks with `tools/bench/baselines/linux-gcc.json`
 (docs/PERFORMANCE.md, "Microbenchmarks"). A `_perf` test that passes inside
 the warning band is invisible to ctest; the step "Performance warnings" of the Linux, Windows and macOS jobs lists those
-in the job summary (`scripts/ci-perf-warnings.sh`, docs/PERFORMANCE.md "The band").
+in the job summary (`scripts/ci-perf-warnings.sh`, docs/PERFORMANCE.md "The band"). The same step lists the slowest
+source files and test cases of every test executable whose cases took 60 s or more (the `[fa-slowest]` lines
+`cmake/doctest_main.cpp` prints and ctest keeps in `LastTest.log`), so a suite that got slow on a CI machine (a software
+GPU, a slower disk) says where the time goes. Locally: `FA_TEST_SLOWEST_MIN_S=0 <test executable>` prints them after any
+run, `FA_TEST_SLOWEST=<n>` lists n of each (0 turns them off).
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
 leaves the next run a warm cache. Three rules keep that cache from shrinking or piling up:
 
@@ -235,6 +239,20 @@ leaves the next run a warm cache. Three rules keep that cache from shrinking or 
   cancelled job saves but deletes nothing (`if: !cancelled() && ...`): the newer round that cancelled it may be
   downloading the very cache it would delete; that round deletes them all once it has saved its own. `CI result` still
   deletes the older ccaches of the ref at the end of a round, as a net under that.
+
+**Windows: the compiler is hashed by its content.** The Windows jobs that compile (`windows`, `bench-baselines`,
+`perf-baselines`, and `package` of `release.yml`) run ccache as `cl.exe` (`CLToolPath`, `UseMultiToolTask`) and also
+export `CCACHE_COMPILERCHECK=content`. ccache hashes the compiler it finds on `PATH` (the real `cl.exe`, not the shim),
+by default by its size and modification time, and each new GitHub runner image installs Visual Studio again with new
+file times. With the default, a main run whose second attempt restored the cache its first attempt had saved on another
+image, with the same MSVC 19.44.35230.0, hit 30 objects of 2008 and compiled for two hours. With `content` the hash is
+the bytes of `cl.exe`, so the same compiler on another image should hit; direct mode still hashes every header, so
+another Windows SDK is a real miss, never a wrong hit. If a later run still misses across images, compare the
+`ccache --show-stats --verbose` output of both runs and the image versions in "Set up job". All four jobs set the same
+value (the cache is shared by prefix, and another value gives other hashes): the test `ci workflows: every job with
+the Windows ccache shim ...` in `tools/common/tests/ci_workflow_test.cpp` fails for a shim job without it. The first
+run after the setting entered was cold.
+
 Every Ninja build of `ci.yml` (and `scripts/build-sniper.sh`, which `release.yml` uses too) runs `cmake --build ... -- -k 0`: after a compile error
 Ninja keeps building everything that does not depend on the broken file, so one round lists every error and warning
 (`FA_WARNINGS_AS_ERRORS`) instead of the first, and ccache stores every object that did compile for the next round. The
@@ -267,6 +285,40 @@ waits for the app, so a build that ended without one (failed, or cancelled becau
 the step at once with that message instead of timing out. The Android game also carries a native plugin (built by
 `android-apk` with the NDK, outside the game's folder through `FA_CI_PLUGINS`), and the emulator job checks that its
 script got the plugin's answers. What they cover and what not is in [MOBILE.md](../MOBILE.md).
+
+### Gradle cache
+
+The Android export (`factoria export --platform android`) runs the generated project's `./gradlew` with the default
+Gradle user home (`~/.gradle`; nothing sets `GRADLE_USER_HOME`). Gradle downloads its distribution (services.gradle.org)
+and every plugin and library (plugins.gradle.org, Maven Central, Google's Maven), and Maven Central answers `429 Too Many
+Requests` to a runner that asks for all of them on every run (release run 46787256017 failed both attempts of the
+Android smoke test that way; `main` once failed with "Could not find kotlin-stdlib").
+
+- Cached: `~/.gradle/caches/modules-2` (the libraries) and `~/.gradle/wrapper/dists` (the Gradle distribution).
+- Key: `gradle-<os>-<run id>` with the restore prefix `gradle-<os>-`: one rolling cache, the newest of the ref (a pull
+  request falls back to `main`'s). It is not keyed on the template's versions: Gradle fetches whatever the cache lacks
+  (a new AGP or Kotlin version only downloads its own files) and `ci-prune-caches.sh gradle-Linux-` keeps one cache per ref.
+- `android-apk` of `ci.yml` restores it, saves it after a successful export and prunes the ref's older ones. The `package`
+  job of `release.yml` only restores it (a tag's own cache is visible to no other ref, so the release gets `main`'s).
+- Both jobs run the export twice at most: after a failure whose output names a failed download (`could not
+  resolve|get|download`, timeouts, status 429 or 5xx) they wait (90 s in CI, 120 s in the release) and run it again,
+  which downloads only what is still missing. Any other failure ends the step at once.
+- `ci workflows: every job that runs the Android export restores a Gradle cache ...` (`ci_workflow_test.cpp`) fails for
+  an export job without the restore or the wait.
+
+### Test shader cache (Windows)
+
+Every test gets `FA_CACHE_DIR=<build>/test-cache` (cmake/FactoriaHelpers.cmake), so the D3D11 bytecode the engine
+compiles with `D3DCompile` lands in `<build>/test-cache/shaders` (docs/design/ARCHITECTURE_RENDERING.md, "The shader
+cache"). A mesh material's lighting shader takes 15-30 s to compile on a runner and the render suite loads about twenty
+materials, so a cold cache was most of the render test's 15 minutes on Windows.
+
+- Cached: `build/windows-release/test-cache/shaders`, by each shard of the `windows` job (each runs other tests).
+- Key: `test-shaders-<os>-<shard>-<hash>`, the hash of `engine/render/shaders/**`, `engine/render/src/shaders/**`, the
+  fixture twins (`engine/render/tests/data/**/*.shader`) and `CMakeLists.txt` (the engine version is part of every
+  file's key). No restore prefix: the cache never grows, and a change of any of them compiles cold once.
+- A file whose full key (engine version, flags, source) does not match is only a miss, so an input the hash leaves
+  out never makes a test read the wrong bytecode. The cold path stays tested by `shader_cache_tests.cpp` (its own folder).
 
 ### Pinned actions and downloads
 

@@ -186,6 +186,10 @@ void install_file_from_repo(const char* repoRelative, const char* projectPath) {
 }
 
 void install_prepass_materials(bool dropPrepass = false) {
+    if (!dropPrepass) {  // the fixtures as they are: the shared installer skips what the project already holds
+        install_materials();
+        return;
+    }
     namespace sfs = std::filesystem;
     const sfs::path src = sfs::path(FA_RENDER_DATA_DIR) / "materials";
     for (const auto& e : sfs::recursive_directory_iterator(src)) {

@@ -6,6 +6,16 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 
 ## Unreleased
 
+- **The lighting shader of a mesh material compiles in about half the time on Windows.** Direct3D's compiler copies a
+  function into every place that calls it, so the shadow lookups and the sky reflection (called from several places)
+  made the program much bigger than it had to be. Each of them is now called from one place: the compile of that
+  shader fell from 16.6 s to 8.8 s on a desktop CPU (7120 to 4932 instruction slots), at a game's first start, after
+  each engine update and for each new material. The image is the same.
+- **Mesh materials load twice as fast the first time on Windows.** The Direct3D shader cache names its files by content,
+  not by material: a material's plain and skinned programs share their lighting shader, and two materials made from the
+  same shader share every stage, so each is compiled once. That shader takes about 15 s to compile on a desktop CPU,
+  and it used to be compiled twice for every new material, at a game's first start and after each engine update.
+
 ## 0.42.1
 
 The first release published since 0.39.0. The release builds of 0.40.0, 0.41.0 and 0.42.0 stopped just before publishing (the step that signs the list of checksums could not start on the publishing machine), so those versions never reached the download page or the editor's update: this release carries everything the notes of 0.42.0, 0.41.0 and 0.40.0 below and in `changelog/` describe, and nothing else changes in the engine. The signing step now installs the libraries it needs, says which one is missing if that fails, and runs on every change to the release workflow with a throwaway key, so a break shows before a release day; the release builds also retry the downloads and the Android export that failed on a network error (GitHub's release assets, the Steam Runtime image used to build the Linux package, Gradle), without relaxing any check of what is downloaded.

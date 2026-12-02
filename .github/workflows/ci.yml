@@ -575,6 +575,11 @@ jobs:
 
       # Visual Studio ignores compiler launchers, so MSBuild runs ccache as cl.exe (CLToolPath), one source per call
       # in parallel (UseMultiToolTask). MSBuild reads both from the environment. ccache supports MSVC since 4.13.
+      # CCACHE_COMPILERCHECK=content: ccache hashes the real cl.exe it finds on PATH (the shim only masquerades as it), by default
+      # its size and modification time, and a new runner image reinstalls Visual Studio with new file times: the same MSVC then
+      # missed every object (30 hits of 2008 in main run 46736265007, attempt 2 on image 20261123 with the cache of attempt 1
+      # on 20261129). The content of cl.exe (one small file, hashed per call) changes with the MSVC version and not with the image.
+      # Every job that installs the shim must set the same value, or its objects are hashed apart (ci_workflow_test.cpp).
       - name: Install ccache
         shell: bash
         run: |
@@ -582,7 +587,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache
         id: ccache-restore
@@ -866,6 +871,18 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Get-CimInstance Win32_VideoController | Select-Object CurrentHorizontalResolution, CurrentVerticalResolution
 
+      # The D3D11 bytecode the tests compiled (FA_CACHE_DIR=<build>/test-cache, docs/design/ARCHITECTURE_RENDERING.md, "The shader
+      # cache"): a mesh material's lighting shader is 15-30 s of D3DCompile on a runner, and the render suite compiles about twenty,
+      # most of its 15 minutes in run 46873425204. One cache per shard (each runs other tests) and per state of the shader
+      # sources, the fixture twins and the engine version; no restore-keys, so it never grows: a change of any of them
+      # compiles cold once. Each file is checked against its full key, so a cache that does not fit only misses.
+      - name: Restore the tests' shader cache
+        id: test-shaders
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: build/windows-release/test-cache/shaders
+          key: test-shaders-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('engine/render/shaders/**', 'engine/render/src/shaders/**', 'engine/render/tests/data/**/*.shader', 'CMakeLists.txt') }}
+
       - name: Test (windows-release, shard ${{ matrix.shard }}/3)
         env:
           FA_REQUIRE_SHDC: '1'
@@ -874,6 +891,14 @@ jobs:
         # tooling_5) already fill the 4 vCPUs. With --parallel 4 the step took longer (17.5 min against 15) and the
         # timing-sensitive tests failed.
         run: python scripts/ctest_shard.py --preset windows-release --shard ${{ matrix.shard }} --of 3
+
+      - name: Save the tests' shader cache
+        if: ${{ !cancelled() && steps.test-shaders.outcome == 'success' && steps.test-shaders.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: build/windows-release/test-cache/shaders
+          key: test-shaders-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('engine/render/shaders/**', 'engine/render/src/shaders/**', 'engine/render/tests/data/**/*.shader', 'CMakeLists.txt') }}
 
       # Each shard's own LastTest.log: the `_perf` tests that passed inside the warning band (see the linux job).
       - name: Performance warnings (windows, shard ${{ matrix.shard }}/3)
@@ -1132,6 +1157,7 @@ jobs:
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-${{ matrix.ccache }}-
 
+      # The shim and CCACHE_COMPILERCHECK=content as in the `windows` job: the cache it restores is hashed with that value.
       - name: Install ccache (windows)
         if: matrix.os == 'windows'
         shell: bash
@@ -1140,7 +1166,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'
@@ -1217,6 +1243,7 @@ jobs:
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-${{ matrix.ccache }}-
 
+      # The shim and CCACHE_COMPILERCHECK=content as in the `windows` job: the cache it restores is hashed with that value.
       - name: Install ccache (windows)
         if: matrix.os == 'windows'
         shell: bash
@@ -1225,7 +1252,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'
@@ -1670,6 +1697,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Gradle's wrapper distribution and every library it downloads (Maven Central answers 429 to a runner that asks for
+      # them all on every run). The export runs ./gradlew with the default user home (~/.gradle). One rolling cache: the key
+      # ends with the run id, the newest one of the ref is restored, and a pull request starts from main's. The release
+      # workflow restores the same cache (prefix gradle-Linux-). docs/design/BUILDING_CI.md, "Gradle cache".
+      - name: Restore Gradle cache
+        id: gradle-restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: gradle-${{ runner.os }}-
+
       # Also caches the engine's NDK build inside Gradle: CMakeLists.txt uses ccache whenever it finds it. The key must
       # not start with another job's (ccache-Linux-android-), or restore-keys would pick that job's cache.
       - name: Restore ccache
@@ -1802,8 +1843,32 @@ jobs:
       - name: Export the game and build the debug APK
         id: build-apk
         run: |
-          build/tools/tools/cli/factoria export /tmp/ci-game --platform android --out /tmp/ci-out
+          # A failed download (Maven Central answers 429 or 5xx under load) says nothing about the export: wait, then run it
+          # once more, which downloads only what the first attempt did not get. Any other failure ends the step at once.
+          for attempt in 1 2; do
+            status=0
+            build/tools/tools/cli/factoria export /tmp/ci-game --platform android --out /tmp/ci-out --json > /tmp/android-report.json 2> /tmp/android-export.err || status=$?
+            cat /tmp/android-report.json
+            cat /tmp/android-export.err >&2
+            [[ "$status" == 0 ]] && break
+            if [[ "$attempt" == 1 ]] && grep -Eiqs 'could not (resolve|get|head|download|find)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code (429|5)|sslhandshake' /tmp/android-report.json /tmp/android-export.err; then
+              echo "::warning::the Android export could not download a Gradle dependency; waiting 90 s, then running it once more"
+              sleep 90
+              continue
+            fi
+            exit "$status"
+          done
           ls -la /tmp/ci-out/ci-game-android
+
+      # Saved only after a successful export, so a cache never holds a half-downloaded library set.
+      - name: Save Gradle cache
+        if: ${{ !cancelled() && steps.gradle-restore.outcome == 'success' && steps.build-apk.outcome == 'success' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
 
       # Trim, save and prune: see the linux job. Two builds use the ccache (the CLI and the export): the trim needs both to
       # have succeeded; the CLI build has started whenever the export has, so it decides whether there is anything to save.
@@ -1825,6 +1890,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: ./scripts/ci-prune-caches.sh ccache-${{ runner.os }}-apk-
+
+      - name: Delete this ref's older Gradle caches
+        if: ${{ !cancelled() && steps.gradle-restore.outcome == 'success' && steps.build-apk.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./scripts/ci-prune-caches.sh gradle-${{ runner.os }}-
 
       # The emulator job below runs on x86_64, so the APK must carry that ABI next to arm64-v8a (docs/MOBILE.md). The
       # plugin's libraries are in the APK for both, and its Java class is in the dex (the manifest has hasCode="true").

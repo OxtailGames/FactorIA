@@ -4,7 +4,8 @@
 # the output of a passing test nowhere. ctest does keep it in Testing/Temporary/LastTest.log of the build tree, so this
 # reads the log and lists, per `*_perf` test, the warn messages: on stdout, as a GitHub annotation (::warning::) and,
 # when GITHUB_STEP_SUMMARY is set, as a table in the job summary. Exit status 0 always: a warning is not a failure, and
-# a missing log (the tests did not run) is only said.
+# a missing log (the tests did not run) is only said. It also lists the "[fa-slowest]" lines of the suites that took 60 s or
+# more (their slowest files and cases, cmake/doctest_main.cpp).
 #
 #   scripts/ci-perf-warnings.sh <ctest build dir, e.g. build/linux-release> [log file]
 #
@@ -25,6 +26,27 @@ found="$(tr -d '\r' < "$log" | awk '
         print name "\t" line
     }
 ')"
+
+# The "[fa-slowest]" lines a test executable prints after a run of 60 s or more (cmake/doctest_main.cpp): its slowest source
+# files and test cases, so a suite that got slow on a CI machine says where the time goes.
+slowest="$(tr -d '\r' < "$log" | awk '
+    /^[0-9]+\/[0-9]+ Testing: / { name = $3; next }
+    /^\[fa-slowest\] / { sub(/^\[fa-slowest\] /, ""); print name ": " $0 }
+')"
+if [ -n "$slowest" ]; then
+    echo "slowest test cases (suites that took 60 s or more; cmake/doctest_main.cpp):"
+    printf '%s\n' "$slowest" | sed 's/^/  /'
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        {
+            echo "### Slowest test cases ($dir)"
+            echo
+            echo '```'
+            printf '%s\n' "$slowest"
+            echo '```'
+            echo
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+fi
 
 if [ -z "$found" ]; then echo "perf warnings: none in $log"; exit 0; fi
 count="$(printf '%s\n' "$found" | wc -l | tr -d ' ')"
