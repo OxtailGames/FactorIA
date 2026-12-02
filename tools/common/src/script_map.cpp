@@ -201,8 +201,8 @@ void classify(Item& it) {
     if (t.rfind("at ", 0) != 0) return;
     it.frame = true;
     std::string where = t.substr(3);
-    if (const std::size_t lp = where.rfind('('); lp != std::string::npos && !where.empty() && where.back() == ')')
-        where = where.substr(lp + 1, where.size() - lp - 2);
+    if (const std::size_t parenAt = where.rfind('('); parenAt != std::string::npos && !where.empty() && where.back() == ')')
+        where = where.substr(parenAt + 1, where.size() - parenAt - 2);
     const std::size_t c2 = where.rfind(':');
     const std::size_t c1 = c2 == std::string::npos || c2 == 0 ? std::string::npos : where.rfind(':', c2 - 1);
     if (c1 == std::string::npos || c1 == 0) return;
