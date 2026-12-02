@@ -2619,27 +2619,27 @@ declare module "factoria" {
 
   /**
    * What the running game can tell about its own files (game.integrity()). Made by the game itself: a modified client can lie, so a server must not trust it alone (see the doc of game.integrity).
-   * @since unreleased
+   * @since 0.43.0
    */
   export interface GameIntegrity {
     /**
      * The game pack the player mounted. present: false in a development run from a folder (`factoria run`, the editor): nothing is packed, so nothing to verify. encrypted: the files are sealed with the game's key. signed: the pack carries a signature. signatureVerified: the signature verified against the public key this player carries (exported with it); a player exported with signing refuses a pack that is signed by another key or was changed, so it does not start, and a game that runs under one reads true here. keyId: the signer's key id (16 hex characters, the same as protect.keyId in the export report), only when the signature verified: it is what tells your own export from a copy someone exported again with their own keys, so your server compares it with the one you published. release: exported with --release.
-     * @since unreleased
+     * @since 0.43.0
      */
     readonly pack: { readonly present: boolean; readonly encrypted: boolean; readonly signed: boolean; readonly signatureVerified: boolean; readonly keyId?: string; readonly release: boolean };
     /**
      * The program the game runs from. checkedBy "system": the operating system verified the code signature of the running program (macOS and a signed Windows .exe, also in a run from a folder; iOS: the system only runs signed code and checks it as it loads, the game does not ask again). ok is true when the signature is intact and, on Windows, its certificate has a chain this machine trusts (WinVerifyTrust). A changed file and a certificate the system already marks as revoked or the user distrusts are ok false (no revocation list is asked, no network: a revocation known only online is not seen). A signature with a certificate this machine does not trust (a self-signed one, unknown root, no chain, expired) is not accepted, because anyone can make one: the hash recorded in the signed pack decides, as for an unsigned .exe, and detail says the signature is not trusted, with the code (any other code the system gives, it says too). signer says who signed the program, as the file claims: "ad hoc", the team id or "" (macOS), the certificate's subject (Windows); "" when it is not signed or the platform does not tell. signerSha256 (Windows) is the SHA-256 of the signing certificate, 64 lower-case hex characters, "" elsewhere: the value to compare with your certificate. Trust signer and signerSha256 only when ok is true and checkedBy is "system" (under "hash" or for an untrusted signature they are only a claim). "hash": the SHA-256 of the executable was compared with the one the export recorded inside the signed pack (Linux, an unsigned Windows .exe, an unsigned Mac app); a program renamed after the export is not found there and reads ok false. "none": nothing was checked (an unsigned pack, an export before 0.43, no pack to hold a hash on Linux or an unsigned Windows .exe, the web where the browser serves the code, Android where the system checked the APK at install: read `installer`). ok is true ONLY when a check ran and passed: "none" is never ok, so test checkedBy first. WHAT ok MEANS: the file is the one that was signed (system) or exported (hash), unchanged since. It does not say whose it is: someone who re-signs the program ad hoc, signs it with another certificate, or exports the game again with their own keys gets ok true; compare pack.keyId with the key id of your export report on your server, and signerSha256 (Windows) or signer with the one you signed with. detail is one sentence that says what was checked or why nothing was; log it, do not branch on its text (use checkedBy, ok and signer).
-     * @since unreleased
+     * @since 0.43.0
      */
     readonly executable: { readonly checkedBy: "system" | "hash" | "none"; readonly ok: boolean; readonly detail: string; readonly signer: string; readonly signerSha256: string };
     /**
      * Android only (absent elsewhere): packageName of the app, installerPackage (the package that installed it, "com.android.vending" for Google Play; null when the system names none, e.g. a sideloaded APK) and signingCertSha256 (the SHA-256, lower-case hex, of each certificate the APK is signed with: what `apksigner` prints, for your server to compare with the certificate you publish with). detail says what could not be read. Send these to your server together with a Play Integrity token (platform.integrity.token), which is what proves them.
-     * @since unreleased
+     * @since 0.43.0
      */
     readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
     /**
      * The engine's frame number and time in seconds when this object was made (not the wall clock). The executable is checked once, in the background, from the first call; the object is rebuilt on each call.
-     * @since unreleased
+     * @since 0.43.0
      */
     readonly checkedAt: { readonly frame: number; readonly time: number };
   }
@@ -2660,7 +2660,7 @@ declare module "factoria" {
     sceneProps(): Json;
     /**
      * What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: "system" | "hash" | "none", ok, detail, signer }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates) and checkedAt ({ frame, time }). Synchronous: nothing is read until the first call; that call starts the check of the executable in a background thread and waits for it (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe, more on a slow disk), and every later call returns at once, so call it once at a loading screen and keep the result. A game that never calls it pays nothing. The report describes this machine and this copy, so it is not recorded in a replay (--input) and a replay does not reproduce it. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false, and executable.checkedBy "system" where the OS checks the running program (macOS, iOS, a signed Windows .exe) and "none" where only the pack's hash could (Linux, an unsigned Windows .exe). WHAT IT DOES NOT PROVE: ok says the files are unchanged since they were signed or exported, not that they are yours (a re-signed or re-exported copy is ok too: compare pack.keyId with your export's key id and executable.signer with your signer). The report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show("This copy of the game was changed");
-     * @since unreleased
+     * @since 0.43.0
      */
     integrity(): GameIntegrity;
     /**

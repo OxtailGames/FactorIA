@@ -39,7 +39,7 @@ scene.load and scene.reload already re-import every module whose file changed (b
 
 ## `script.symbolicate`
 
-Not released yet (on main after 0.42.1).
+Since 0.43.0.
 
 Turn a stack trace from a shipped game back into files and lines, with the export's script map.
 

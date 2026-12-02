@@ -286,7 +286,7 @@ Returns the parsed factoria.json plus {currentScene, scenes[], scripts[], prefab
 
 ## `project.keys` (modifies state)
 
-Not released yet (on main after 0.42.1).
+Since 0.43.0.
 
 The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables.
 
@@ -360,7 +360,7 @@ For the engine's release (docs/design/BUILDING_RELEASE.md, "Example games in the
 
 ## `project.protect_player` (modifies state)
 
-Not released yet (on main after 0.42.1).
+Since 0.43.0.
 
 Put this project's release keys into the player slot of an Android libfactoria_player*.so.
 
