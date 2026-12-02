@@ -152,7 +152,7 @@ private key pasted into them is.
 The scan reads text files in 1 MiB chunks (a long line is joined across the cut, so a secret on a chunk boundary is
 seen) up to 32 MiB of text in all, and keeps at most 200 findings of each kind (secrets and source art count apart, so many
 source files never hide a secret). The 32 MiB are spent on script sources first (`.js`, `.ts`, `.lua`, `.py`, `.cs` and everything under `scripts/` and
-`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB, so what a cap leaves unread is a big
+`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB, (`scripts/` and `plugins/` match whatever their case, and a script over 1 MiB is still read before any data file), so what a cap leaves unread is a big
 data file, never a script. UTF-16 text is read as text only when it starts with
 a byte order mark; the letters are taken from its low bytes, so non-ASCII characters are read approximately (enough for
 keys and tokens, which are ASCII) and a UTF-16 file without a mark is treated as binary and looked at by name only. Every
@@ -164,9 +164,15 @@ before the cap: a release that passes with that warning has not checked those fi
 The random-token rule (`high-entropy-string`) looks at a token in quotes, after `=` or `:`, after `- ` in a list or after
 `Bearer`, `Basic` or `Token`, and judges it by the name of its key (the word before the `:` or `=` that precedes it), not
 by the rest of its line (a minified file is one line). It ignores public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----`
-(or any non-private PEM) block while they are base64, up to 400 lines; `sha512-...` integrity hashes; values of a key whose name holds
-`integrity`, `checksum`, `digest`, `hash` or `base64`, and `h1:` values (go.sum); the base64 of a `data:` URI; and a row of wrapped base64 (a line of 60 to 80
-base64 characters and nothing else) next to another row of the same width. A file with one key per line is scanned. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
+(or any non-private PEM) block while they are base64 rows (an unclosed `BEGIN` ends at the first row that is not base64);
+`sha512-...` integrity hashes; values of a key whose last word (the name is split on camelCase, `_`, `-` and `.`) is
+`hash`, `digest`, `checksum`, `integrity`, `base64` or `h1`, unless a word of the name is `key`, `secret`, `token`,
+`password`, `private`, `auth` or `credential` (`contentHash` is skipped, `apiKeyBase64` and `keyHash` are not), and `h1:`
+values (go.sum); the base64 of a `data:` URI; and wrapped base64: a run of at least 3 bare rows of base64 of the same
+width (60 to 80 characters, nothing else on the line) that ends with a shorter row or a row with `=` padding. A list of keys of
+the same width, one per line (`openssl rand -base64 48`), has no such end and is scanned. A run of rows that starts like a
+DER private key body (`MIIE`, `MIIC`, `MIIJ`, `MC4CAQAw`, `MHcCAQEE`, `MIGHAgEA`) is a private key even without its
+`BEGIN` and `END` lines. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
 
 `project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a

@@ -262,12 +262,45 @@ void check_prefixes(TextScan& scan, std::string_view line, int lineNo, std::size
     }
 }
 
-// A line that looks like one row of wrapped base64 (a certificate, a data: URI broken into rows): 60 to 80 base64 characters.
-bool is_wrap_line(std::string_view line) {
-    if (line.size() < 60 || line.size() > 80) return false;
+// A line of `min` to `max` base64 characters and nothing else.
+bool is_base64_row(std::string_view line, std::size_t min, std::size_t max) {
+    if (line.size() < min || line.size() > max) return false;
     for (const char c : line)
         if (!is_alnum(c) && c != '+' && c != '/' && c != '=') return false;
     return true;
+}
+
+// A line that can be one row of wrapped base64 (a certificate, a data: URI broken into rows): 60 to 80 base64 characters.
+bool is_wrap_line(std::string_view line) { return is_base64_row(line, 60, 80); }
+
+// The key of a value is a hash, a digest or a checksum when the LAST word of its name says so (contentHash,
+// thumbnailBase64, integrity, h1) and no word of it says what is hashed or encoded is a credential (apiKeyBase64,
+// secret_hash, keyHash). Words are split on camelCase, '_', '-' and '.'.
+bool digest_key(std::string_view key) {
+    std::vector<std::string> words;
+    std::string cur;
+    auto flush = [&] {
+        if (!cur.empty()) words.push_back(std::move(cur));
+        cur.clear();
+    };
+    for (std::size_t i = 0; i < key.size(); ++i) {
+        const char c = key[i];
+        if (c == '_' || c == '-' || c == '.') {
+            flush();
+            continue;
+        }
+        if (is_upper(c) && i > 0 && is_lower(key[i - 1])) flush();
+        cur += lower_char(c);
+    }
+    flush();
+    if (words.empty()) return false;
+    for (const std::string& w : words)
+        for (const char* credential :
+             {"key", "secret", "token", "password", "passwd", "private", "auth", "credential", "credentials"})
+            if (w == credential) return false;
+    const std::string& last = words.back();
+    return last == "hash" || last == "digest" || last == "checksum" || last == "integrity" || last == "base64" ||
+           last == "h1";
 }
 
 // The word before `end` (letters only), lower case.
@@ -279,9 +312,9 @@ std::string word_before(std::string_view line, std::size_t end) {
 
 // The net under the other rules: a long random-looking token in quotes, after `=` / `:` / `- ` or after Bearer, Basic
 // or Token. A digest ("sha512-..."), the value of a key named integrity, checksum or digest, the base64 of a data: URI
-// and a row of wrapped base64 (a token alone on its line next to another such row) are not credentials. The context is
-// the 48 bytes before the token: the rest of the line says nothing about it (a minified file is one line).
-void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_t i, bool wrapped) {
+// are not credentials (a run of wrapped base64 rows is judged as a whole by scan_text). The context is the 48 bytes
+// before the token: the rest of the line says nothing about it (a minified file is one line).
+void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
     const std::size_t n = run_length(line, i, is_token);
     if (n < 40 || n > 128) return;
     const std::string_view t = line.substr(i, n);
@@ -304,14 +337,10 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
             std::size_t k = near.size();
             while (k > 0 && (is_ident(near[k - 1]) || near[k - 1] == '.')) --k;
             const std::string_view key = near.substr(k);
-            if (contains_ci(key, "integrity") || contains_ci(key, "checksum") || contains_ci(key, "digest") ||
-                contains_ci(key, "base64") || contains_ci(key, "hash") || key == "h1")  // h1: is go.sum
-                return;
+            if (digest_key(key)) return;  // "h1:" is go.sum
         }
     }
-    if (before == 0) {
-        if (wrapped) return;  // one row of a wrapped block (its own line is a wrap row with a neighbour of its width)
-    } else {
+    if (before != 0) {
         const char c = line[before - 1];
         bool delimited = c == '"' || c == '\'' || c == '`' || c == '=' || c == ':';
         if (c == '-' && (before == 1 || line[before - 2] == ' ' || line[before - 2] == '\t'))
@@ -328,7 +357,7 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
     scan.add("high-entropy-string", lineNo, secret_scan_mask(std::string(t)));
 }
 
-void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy, bool wrapped = false) {
+void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) {
     if (line.size() < 8) return;
     // The few rules that are not token-shaped.
     if (const std::size_t d = line.find("-----BEGIN "); d != std::string_view::npos) {
@@ -348,7 +377,7 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy, 
     }
     for (std::size_t i = 0; i < line.size(); ++i) {
         const bool tokenStart = is_token(line[i]) && (i == 0 || !is_token(line[i - 1]));
-        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i, wrapped);
+        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i);
         if (!is_ident(line[i]) || (i > 0 && is_ident(line[i - 1]))) continue;  // only at the start of a word
         const std::size_t end = i + run_length(line, i, is_ident);
         check_assignment(scan, line, lineNo, i, end);
@@ -356,48 +385,71 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy, 
     }
 }
 
+// A run of bare rows of base64 of one width (one row per line, nothing else on it). Wrapped base64 (a certificate body
+// pasted without its BEGIN line, a data: URI broken into rows) looks like that, and so does a list of keys made with
+// `openssl rand -base64 48`: the run is judged as a whole, when it ends.
+struct Run {
+    std::size_t width = 0;  // 0 = no run
+    int rows = 0;
+    int firstLine = 0;
+    int keyKind = 0;  // the first row starts like a DER private key: 1 = with one more row, 2 = alone is enough
+    struct Row {
+        int line;
+        std::string excerpt;
+    };
+    std::vector<Row> hits;  // the rows whose token would be a finding if the run were not wrapped base64 (at most 1000)
+};
+
 // What a scan keeps from one chunk of a file to the next.
 struct TextState {
     int lineNo = 1;
-    int publicLines =
-        0;  // > 0 inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token (lines left to trust)
+    int publicLines = 0;  // > 0 inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token
+    Run run;
 };
 
-// A public block (a certificate) has this many lines at most: a BEGIN nobody closes does not switch the rule off for good.
-constexpr int kPublicBlockLines = 400;
+// The run ends. A real wrapped block has at least 3 rows of one width and ends with a shorter base64 row or a row with
+// '=' padding: it is not a finding. Anything else (a list of keys) is scanned row by row. A run that starts like a DER
+// private key body is a private key either way.
+void finish_run(TextScan& scan, TextState& state, bool endsLikeWrapped, int endRows) {
+    Run& r = state.run;
+    if (r.width == 0) return;
+    if (r.keyKind == 2 || (r.keyKind == 1 && r.rows + endRows >= 2)) {
+        scan.add("pem-private-key", r.firstLine, "private key body without BEGIN and END lines");
+    } else if (!(endsLikeWrapped && r.rows >= 3)) {
+        for (const Run::Row& h : r.hits) scan.add("high-entropy-string", h.line, h.excerpt);
+    }
+    r = Run();
+}
+
+// A row of a run: the entropy finding its token would give, kept until the run is judged.
+void add_run_row(Run& run, std::string_view line, int lineNo) {
+    TextScan probe;
+    check_entropy(probe, line, lineNo, 0);
+    if (!probe.hits.empty() && run.hits.size() < 1000) run.hits.push_back({lineNo, probe.hits[0].excerpt});
+}
 
 // Scans `text`; a last line without '\n' is scanned but does not count as a line (the next chunk goes on with it).
 void scan_text(TextScan& scan, TextState& state, std::string_view text) {
-    auto line_at = [&](std::size_t start, std::size_t& next) {
+    std::size_t start = 0;
+    while (start < text.size()) {
         std::size_t nl = text.find('\n', start);
-        next = nl == std::string_view::npos ? text.size() + 1 : nl + 1;
-        if (nl == std::string_view::npos) nl = text.size();
+        const bool terminated = nl != std::string_view::npos;
+        const std::size_t next = terminated ? nl + 1 : text.size() + 1;
+        if (!terminated) nl = text.size();
         std::string_view line = text.substr(start, nl - start);
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        return line;
-    };
-    std::size_t start = 0, next = 0;
-    std::size_t prevWrapLen = 0;  // the width of the previous line when it is a wrap row, else 0
-    while (start < text.size()) {
-        const std::string_view line = line_at(start, next);
-        std::size_t afterNext = 0;
-        const std::string_view nextLine = next < text.size() ? line_at(next, afterNext) : std::string_view();
-        const std::size_t nextWrapLen = is_wrap_line(nextLine) ? nextLine.size() : 0;
-        const bool ownWrap = is_wrap_line(line);
-        const bool wrapped = ownWrap && (prevWrapLen == line.size() || nextWrapLen == line.size());
-        const bool terminated = next <= text.size();
         const std::size_t firstChar = line.find_first_not_of(" \t");
         const bool begins = firstChar != std::string_view::npos && line.compare(firstChar, 11, "-----BEGIN ") == 0;
         const bool ends = line.find("-----END ") != std::string_view::npos;
         const bool isPrivate = line.find("PRIVATE KEY") != std::string_view::npos;
         // Public material between BEGIN and END: only a line that starts with the dashes opens it, a line with both ends is
-        // closed at once, a private key never opens it, and a line that is not base64 (or too many lines) ends it.
+        // closed at once, a private key never opens it, and the first line that is not a row of base64 ends it.
         bool entropy = state.publicLines == 0;
         if (begins && ends) {
             entropy = false;  // a whole certificate on one line
             state.publicLines = 0;
         } else if (begins && !isPrivate) {
-            state.publicLines = kPublicBlockLines;
+            state.publicLines = 1;
             entropy = false;
         } else if (ends) {
             state.publicLines = 0;
@@ -407,15 +459,14 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
             std::string_view row = line;
             const std::size_t f = row.find_first_not_of(" \t\"',`");
             row = f == std::string_view::npos ? std::string_view() : row.substr(f);
-            while (!row.empty() && std::strchr(" \t\"',`;+", row.back())) row.remove_suffix(1);
+            constexpr std::string_view kTrail = " \t\"',`;+";
+            while (!row.empty() && kTrail.find(row.back()) != std::string_view::npos) row.remove_suffix(1);
             const bool base64 =
-                row.size() <= 100 &&
+                !row.empty() && row.size() <= 100 &&
                 row.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
                     std::string_view::npos;
-            if (!base64 && !line.empty()) {
+            if (!base64) {
                 state.publicLines = 0;
-                entropy = true;
-            } else if (--state.publicLines == 0) {
                 entropy = true;
             }
         }
@@ -424,13 +475,43 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
             // Only the private-key shapes matter in a Firebase config (a service account pasted into it).
             if (isPrivate) scan_line(scan, line, state.lineNo, false);
         } else {
-            scan_line(scan, line, state.lineNo, entropy, wrapped);
+            // Rows of base64 are judged as a run (the other rules still read the line).
+            Run& run = state.run;
+            const bool isRow = entropy && is_wrap_line(line);
+            if (run.width != 0 && isRow && line.size() == run.width) {
+                ++run.rows;
+                add_run_row(run, line, state.lineNo);
+                if (line.back() == '=') finish_run(scan, state, true, 0);  // the padding ends the block
+                entropy = false;
+            } else {
+                if (run.width != 0) {
+                    // A shorter row of base64 ends a wrapped block, and is part of it.
+                    const bool shortEnd = entropy && is_base64_row(line, 1, run.width - 1);
+                    const bool wrapped = shortEnd && run.rows >= 3;
+                    finish_run(scan, state, shortEnd, shortEnd ? 1 : 0);
+                    if (wrapped) entropy = false;
+                }
+                if (isRow && run.width == 0) {
+                    run.width = line.size();
+                    run.rows = 1;
+                    run.firstLine = state.lineNo;
+                    for (const char* k : {"MIIE", "MIIC", "MIIJ", "MHcCAQEE", "MIGHAgEA"})
+                        if (line.compare(0, std::strlen(k), k) == 0) run.keyKind = 1;
+                    if (line.compare(0, 8, "MC4CAQAw") == 0) run.keyKind = 2;
+                    add_run_row(run, line, state.lineNo);
+                    if (line.back() == '=') finish_run(scan, state, true, 0);
+                    entropy = false;
+                }
+            }
+            scan_line(scan, line, state.lineNo, entropy);
         }
-        prevWrapLen = ownWrap ? line.size() : 0;
         if (terminated) ++state.lineNo;
         start = next;
     }
 }
+
+// The end of the file: a run that is still open has no end of a wrapped block.
+void scan_text_end(TextScan& scan, TextState& state) { finish_run(scan, state, false, 0); }
 
 // The entropy rule is the net under the others: a token another rule already named is reported once, by that rule.
 void drop_named_entropy_hits(TextScan& scan) {
@@ -606,9 +687,10 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
             std::error_code ec;
             const std::uintmax_t n = stdfs::file_size(fs::os_path(root / fs::path_from_utf8(f)), ec);
             const bool big = !ec && n > limits.maxTextFileBytes;
-            const bool script =
-                scriptExt.count(lower_ext(f)) > 0 || f.rfind("scripts/", 0) == 0 || f.rfind("plugins/", 0) == 0;
-            ranked.emplace_back(big ? 2 : script ? 0 : 1, f);
+            const std::string folder = to_lower(f.substr(0, 8));
+            const bool script = scriptExt.count(lower_ext(f)) > 0 || folder.rfind("scripts/", 0) == 0 ||
+                                folder.rfind("plugins/", 0) == 0;
+            ranked.emplace_back(script ? 0 : big ? 2 : 1, f);
         }
         std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
@@ -701,7 +783,10 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
                 }
             }
             scan_text(scan, state, text);
-            if (last) break;
+            if (last) {
+                scan_text_end(scan, state);
+                break;
+            }
         }
         if (cut) {
             out.truncated = true;

@@ -226,7 +226,8 @@ struct ExportPlan {
 Result<ExportPlan> plan_export(const ExportOptions& options);
 
 // plan_export plus the scan for secrets an export with these options runs first (the plan's own output folder is left
-// out, exactly as in export_project), on the same plan: what a `dryRun` reports. Writes nothing.
+// out, exactly as in export_project), on the same plan: what a `dryRun` reports. Writes nothing. `scan` is filled only when the plan succeeds (it is left as
+// it was when the plan fails).
 Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretScanResult& scan);
 
 // Drops the results plan_export kept under ExportOptions::scriptCheckMaxAgeMs: the next plan reads the scripts. Call it when

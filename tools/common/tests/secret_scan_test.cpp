@@ -269,6 +269,7 @@ TEST_CASE("secret scan: certificate bundles, lock files, wrapped base64 and data
 
     std::string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/png;base64,\n";
     for (unsigned l = 0; l < 10; ++l) svg += b64(76, 50 + l) + "\n";
+    svg += b64(30, 70) + "\n";
     svg += "\"/><metadata>" + b64(60, 77) + "</metadata></svg>\n";
     CHECK(rules_for("art/logo.svg", svg).empty());
 
@@ -477,6 +478,8 @@ TEST_CASE("secret scan: a public block does not switch the net off, a private ke
     std::string dangling = "-----BEGIN CERTIFICATE-----\n";
     for (int i = 0; i < 500; ++i) dangling += b64(64, i) + "\n";
     CHECK(fires("high-entropy-string", dangling + real));
+    // An unclosed BEGIN ends at the first row that is not base64, not after a number of lines.
+    CHECK(fires("high-entropy-string", "-----BEGIN CERTIFICATE-----\n" + b64(64, 1) + "\n\n" + real));
     // A PGP private key block is a private key.
     std::string pgp = std::string("-----BEGIN PGP PRIVATE ") + "KEY BLOCK-----\n\n";
     for (int i = 0; i < 5; ++i) pgp += b64(64, 900 + i) + "\n";
@@ -496,7 +499,9 @@ TEST_CASE("secret scan: Bearer, Basic, Token and a list dash are delimiters; a l
     CHECK(fires("high-entropy-string", "keys:\n  - " + tok + "\n", "ci/config.yml"));
     CHECK(fires("high-entropy-string", tok + "\n", "data/token.txt"));  // a lone token, no wrapped row next to it
     CHECK(fires("high-entropy-string", "  " + tok + "\nsecond line\n", "data/token2.txt"));
-    CHECK(rules_for("data/rows.txt", b64(64, 1) + "\n" + b64(64, 3) + "\n" + b64(64, 2) + "\n").empty());
+    CHECK(rules_for("data/rows.txt", b64(64, 1) + "\n" + b64(64, 3) + "\n" + b64(64, 2) + "\n" + b64(20, 4) + "\n")
+              .empty());
+    CHECK(fires("high-entropy-string", b64(64, 1) + "\n" + b64(64, 3) + "\n" + b64(64, 2) + "\n", "data/rows2.txt"));
     CHECK_FALSE(fires("high-entropy-string", "blob " + tok + "\n"));  // a plain word before it is not a delimiter
 }
 
@@ -582,14 +587,30 @@ TEST_CASE("secret scan: the cap reads scripts before any amount of small data fi
     for (const std::string& f : r.notFullyScanned) CHECK(f.find("scripts/") == std::string::npos);
 }
 
-TEST_CASE("secret scan: a lone token is skipped only as a row of wrapped base64 next to a row of its width") {
-    // One key per line is a list of secrets, not a wrapped block.
-    CHECK(fires("high-entropy-string",
-                b64(64, 10) + "\n" + b64(64, 11) + "\n" + b64(64, 12) + "\n" + b64(64, 13) + "\n",
-                "k/keys.txt") == false);
+TEST_CASE("secret scan: a run of base64 rows is wrapped only when it ends like a block") {
+    // A list of keys (openssl rand -base64 48), one per line, is a list of secrets.
+    std::string keys;
+    for (unsigned i = 0; i < 10; ++i) keys += b64(64, 300 + i) + "\n";
+    CHECK(fires("high-entropy-string", keys, "k/keys.txt"));
     CHECK(fires("high-entropy-string", b64(50, 20) + "\n" + b64(55, 21) + "\n", "k/keys2.txt"));
     CHECK(fires("high-entropy-string", b64(64, 22) + "\n" + b64(50, 23) + "\n", "k/keys3.txt"));
     CHECK(fires("high-entropy-string", b64(64, 24) + "\nname\n", "k/keys4.txt"));
+    // A real wrapped blob: 5 rows and a shorter last one.
+    std::string blob;
+    for (unsigned i = 0; i < 5; ++i) blob += b64(64, 400 + i) + "\n";
+    CHECK(rules_for("k/blob.txt", blob + b64(30, 9) + "\n").empty());
+    // The same blob across the 1 MiB chunk boundary.
+    std::string big(1024 * 1024 - 200, ' ');
+    big += "\n" + blob + b64(30, 9) + "\n";
+    CHECK(rules_for("k/blob2.txt", big).empty());
+    std::string bigKeys(1024 * 1024 - 200, ' ');
+    bigKeys += "\n" + keys;
+    CHECK(fires("high-entropy-string", bigKeys, "k/keys5.txt"));
+    // A private key body pasted without its BEGIN and END lines.
+    std::string body = "MIIEpAIBAAKCAQEA" + b64(48, 31) + "\n";
+    for (unsigned i = 0; i < 5; ++i) body += b64(64, 500 + i) + "\n";
+    body += b64(30, 8) + "\n";
+    CHECK(fires("pem-private-key", body, "k/body.txt"));
 }
 
 TEST_CASE("secret scan: the key before the token says whether it is a hash") {
@@ -602,6 +623,9 @@ TEST_CASE("secret scan: the key before the token says whether it is a hash") {
                     "{\"dependencies\": {\"A\": {\"type\": \"Direct\", \"contentHash\": \"" + b64(86, 7) + "==\"}}}\n")
               .empty());
     CHECK(rules_for("a.json", "{\"thumbnailBase64\": \"" + tok + "\"}\n").empty());
+    CHECK(rules_for("b.json", "{\"integrity\": \"" + tok + "\"}\n").empty());
+    for (const char* key : {"apiKeyBase64", "signingKeyBase64", "secret_hash", "keyHash"})
+        CHECK(fires("high-entropy-string", std::string("{\"") + key + "\": \"" + tok + "\"}\n"));
 }
 
 TEST_CASE("secret scan: short-form DER keys and certificates with indented or quoted lines") {
@@ -641,4 +665,22 @@ TEST_CASE("secret scan: project.export dryRun with release fails through the com
     for (const Json& w : dev.result["warnings"])
         if (w.get<std::string>().find("earlier export") != std::string::npos) earlier = true;
     CHECK(earlier);
+}
+
+TEST_CASE("secret scan: scripts/ and plugins/ rank first whatever their case or size") {
+    testing::TempDir tmp;
+    const stdfs::path root = tmp.path;
+    std::vector<std::string> files;
+    for (int i = 0; i < 12; ++i) {
+        const std::string name = "data/level" + std::to_string(i) + ".json";
+        testing::write_all(root / name, std::string(100 * 1024, ' ') + "{}\n");
+        files.push_back(name);
+    }
+    testing::write_all(root / "Plugins/z.js",
+                       std::string(1100 * 1024, ' ') + "\nvar t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+    files.push_back("Plugins/z.js");
+    SecretScanLimits total;
+    total.maxTotalBytes = 1500 * 1024;
+    auto r = scan_for_secrets(root, files, {}, total);
+    CHECK(r.secrets() == 1);
 }
