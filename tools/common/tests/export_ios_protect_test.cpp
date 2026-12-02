@@ -409,7 +409,7 @@ TEST_CASE("export ios protect: a pack without the file of the slot is a configur
     const std::string pack = "-DFA_GAME_PACK=" + (root / "game.pak").string();
     auto without = configure("without", {pack});
     CHECK(without.exitCode != 0);
-    CHECK(contains(without.output, "FA_GAME_PLAYER_SLOT"));
+    CHECK_MESSAGE(contains(squash_spaces(without.output), "FA_GAME_PLAYER_SLOT"), without.output);
     auto missing = configure("missing", {pack, "-DFA_GAME_PLAYER_SLOT=" + s.tmp.sub("nowhere.bin")});
     CHECK(missing.exitCode != 0);
     CHECK_MESSAGE(contains(squash_spaces(missing.output), "does not exist"), missing.output);
@@ -506,7 +506,7 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
             testing::write_all(badFile, bad);
             auto run = run_phase(cmake, script, exe, badFile);
             CHECK(run.exitCode != 0);
-            CHECK(contains(run.output, "flags"));
+            CHECK_MESSAGE(contains(squash_spaces(run.output), "flags"), run.output);
             CHECK(testing::read_all(exe) == before);
         }
     }
@@ -534,14 +534,14 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
         testing::write_all(old, oldBytes);
         auto run = run_phase(cmake, script, old, slotFile);
         CHECK(run.exitCode != 0);
-        CHECK(contains(run.output, "version"));
+        CHECK_MESSAGE(contains(squash_spaces(run.output), "version"), run.output);
         CHECK(testing::read_all(old) == oldBytes);  // the first slot, of the right version, was not written either
         const stdfs::path many = s.tmp.sub("many/factoria_player");
         const std::string manyBytes = player_with_slots('\x88', 5000, {{100, 1}, {1000, 1}, {2000, 1}});
         testing::write_all(many, manyBytes);
         run = run_phase(cmake, script, many, slotFile);
         CHECK(run.exitCode != 0);
-        CHECK(contains(run.output, "3 player slots"));
+        CHECK_MESSAGE(contains(squash_spaces(run.output), "3 player slots"), run.output);
         CHECK(testing::read_all(many) == manyBytes);
     }
     SUBCASE("a Debug build: the executable is a stub, the code and the slot are in its .debug.dylib") {
@@ -560,7 +560,7 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
         testing::write_all(exe, std::string(3000, '\x44'));
         auto run = run_phase(cmake, script, exe, slotFile);
         CHECK(run.exitCode != 0);
-        CHECK(contains(run.output, "no player slot"));
+        CHECK_MESSAGE(contains(squash_spaces(run.output), "no player slot"), run.output);
         CHECK(testing::read_all(exe) == std::string(3000, '\x44'));
     }
     SUBCASE("a missing or damaged slot file is refused before anything is written") {
@@ -571,7 +571,7 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
         testing::write_all(s.tmp.sub("short.bin"), std::string(50, 'x'));
         auto run = run_phase(cmake, script, exe, s.tmp.sub("short.bin"));
         CHECK(run.exitCode != 0);
-        CHECK(contains(run.output, "not a player slot"));
+        CHECK_MESSAGE(contains(squash_spaces(run.output), "not a player slot"), run.output);
         CHECK(testing::read_all(exe) == before);
     }
 }

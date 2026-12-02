@@ -385,7 +385,7 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
             !r.ok())
             return err("export: " + r.error().message, r.error().hint);
         if (auto r = write_text(mapFile, scriptMap.to_json().dump(2) + "\n"); !r.ok()) return r;
-        report.scriptMap = generic(mapFile);
+        report.scriptMap = fs::path_to_utf8(mapFile);  // UTF-8 (generic() is the ANSI code page on Windows)
     } else {
         stdfs::remove(os_path(mapFile), mapEc);  // a map of an earlier export is not this build's
     }
