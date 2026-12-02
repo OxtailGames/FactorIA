@@ -284,7 +284,7 @@ Capabilities: read
 
 Returns the parsed factoria.json plus {currentScene, scenes[], scripts[], prefabs[], sceneErrors}. Example: project.info {}
 
-## `project.keys`
+## `project.keys` (modifies state)
 
 Not released yet (on main after 0.42.1).
 

@@ -172,10 +172,9 @@ Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLook
     // The environment first: it wins over the files, per key.
     auto packEnv = read_env_key(env, kPackKeyEnv);
     if (!packEnv) return packEnv.error();
+    WipeGuard packEnvGuard(packEnv->bytes);
     auto seedEnv = read_env_key(env, kPackSigningSeedEnv);
     if (!seedEnv) return seedEnv.error();
-    // Every way out of the function wipes the environment keys (and the file keys read below).
-    WipeGuard packEnvGuard(packEnv->bytes);
     WipeGuard seedEnvGuard(seedEnv->bytes);
 
     const bool needFiles = !packEnv->present || !seedEnv->present;
@@ -442,7 +441,7 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
         return make_error("Cannot create the release key folder '" + keys.paths.folder + "': " + ec.message(),
                           "Check that the folder's parent is writable, or set FACTORIA_HOME to another place.");
 #if !defined(_WIN32)
-    // 0700 on the key folder and on the folders above it that this call made (the files are 0600 as well).
+    // 0700 on the key folder and on its parent (`projects`) when this call made it (the files are 0600 as well).
     stdfs::permissions(folder, stdfs::perms::owner_all, stdfs::perm_options::replace, ec);
     if (!parentExisted)
         stdfs::permissions(folder.parent_path(), stdfs::perms::owner_all, stdfs::perm_options::replace, ec);
@@ -478,6 +477,7 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
     if (needs.signingKey && !keys.hasSigningKey) {
         auto pair = ed25519_generate();
         if (!pair) return pair.error();
+        // (Ed25519KeyPair wipes its seed when it dies, on every path, and `keys.signing` takes it by move.)
         auto wrote = write_key_file(keys.paths.signingSeedFile, pair->seed);
         if (!wrote)
             return make_error("Cannot write the signing key to '" + keys.paths.signingSeedFile +
@@ -526,7 +526,10 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     CommandInfo info;
     info.name = "project.keys";
     info.category = "project";
-    info.readOnly = false;
+    info.readOnly = false;  // `create` and `exportEnv` write key files; listings and MCP must not call it read-only
+    // The capabilities of `status`, the default action; the handler asks for writeProject before it writes. Set here (not with
+    // declare_command_capabilities, which would also set readOnly) so readOnly stays false.
+    info.capabilities = capability_sets::reads();
     info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing "
                    "ones, write them as CI variables.";
     info.description =
@@ -636,7 +639,6 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         }
         return r;
     });
-    declare_command_capabilities(registry, {{"project.keys", capability_sets::reads()}});
 }
 
 }  // namespace fa
