@@ -290,15 +290,27 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
         if (starts_with_at(t, 0, digest)) return;
     std::size_t before = i;  // the first character before the token that is not a space
     while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) --before;
-    // The context: the key this value belongs to, back to the last separator.
-    std::string_view ctx = line.substr(i >= 48 ? i - 48 : 0, i >= 48 ? 48 : i);
-    while (!ctx.empty() && (ctx.back() == ' ' || ctx.back() == '"' || ctx.back() == '\'' || ctx.back() == '`'))
-        ctx.remove_suffix(1);
-    if (ends_with_ci(ctx, "base64,")) return;
-    if (const std::size_t sep = ctx.find_last_of(",{;(["); sep != std::string_view::npos) ctx.remove_prefix(sep + 1);
-    if (contains_ci(ctx, "integrity") || contains_ci(ctx, "checksum") || contains_ci(ctx, "digest")) return;
+    // The key this value belongs to: the name before the ':' or '=' that precedes the token (not any word of the line).
+    {
+        std::string_view near = line.substr(i >= 48 ? i - 48 : 0, i >= 48 ? 48 : i);
+        while (!near.empty() && (near.back() == ' ' || near.back() == '"' || near.back() == '\'' || near.back() == '`'))
+            near.remove_suffix(1);
+        if (ends_with_ci(near, "base64,")) return;
+        if (!near.empty() && (near.back() == ':' || near.back() == '=')) {
+            near.remove_suffix(1);
+            while (!near.empty() &&
+                   (near.back() == ' ' || near.back() == '"' || near.back() == '\'' || near.back() == '`'))
+                near.remove_suffix(1);
+            std::size_t k = near.size();
+            while (k > 0 && (is_ident(near[k - 1]) || near[k - 1] == '.')) --k;
+            const std::string_view key = near.substr(k);
+            if (contains_ci(key, "integrity") || contains_ci(key, "checksum") || contains_ci(key, "digest") ||
+                contains_ci(key, "base64") || contains_ci(key, "hash") || key == "h1")  // h1: is go.sum
+                return;
+        }
+    }
     if (before == 0) {
-        if (wrapped) return;  // one row of a wrapped block
+        if (wrapped) return;  // one row of a wrapped block (its own line is a wrap row with a neighbour of its width)
     } else {
         const char c = line[before - 1];
         bool delimited = c == '"' || c == '\'' || c == '`' || c == '=' || c == ':';
@@ -365,11 +377,14 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
         return line;
     };
     std::size_t start = 0, next = 0;
-    bool prevWrap = false;
+    std::size_t prevWrapLen = 0;  // the width of the previous line when it is a wrap row, else 0
     while (start < text.size()) {
         const std::string_view line = line_at(start, next);
         std::size_t afterNext = 0;
-        const bool nextWrap = next < text.size() && is_wrap_line(line_at(next, afterNext));
+        const std::string_view nextLine = next < text.size() ? line_at(next, afterNext) : std::string_view();
+        const std::size_t nextWrapLen = is_wrap_line(nextLine) ? nextLine.size() : 0;
+        const bool ownWrap = is_wrap_line(line);
+        const bool wrapped = ownWrap && (prevWrapLen == line.size() || nextWrapLen == line.size());
         const bool terminated = next <= text.size();
         const std::size_t firstChar = line.find_first_not_of(" \t");
         const bool begins = firstChar != std::string_view::npos && line.compare(firstChar, 11, "-----BEGIN ") == 0;
@@ -388,9 +403,14 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
             state.publicLines = 0;
             entropy = false;
         } else if (state.publicLines > 0) {
+            // Indentation, quotes and a trailing comma around a row of base64 (a certificate inside a source file) are fine.
+            std::string_view row = line;
+            const std::size_t f = row.find_first_not_of(" \t\"',`");
+            row = f == std::string_view::npos ? std::string_view() : row.substr(f);
+            while (!row.empty() && std::strchr(" \t\"',`;+", row.back())) row.remove_suffix(1);
             const bool base64 =
-                line.size() <= 100 &&
-                line.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
+                row.size() <= 100 &&
+                row.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
                     std::string_view::npos;
             if (!base64 && !line.empty()) {
                 state.publicLines = 0;
@@ -404,9 +424,9 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
             // Only the private-key shapes matter in a Firebase config (a service account pasted into it).
             if (isPrivate) scan_line(scan, line, state.lineNo, false);
         } else {
-            scan_line(scan, line, state.lineNo, entropy, prevWrap || nextWrap);
+            scan_line(scan, line, state.lineNo, entropy, wrapped);
         }
-        prevWrap = is_wrap_line(line);
+        prevWrapLen = ownWrap ? line.size() : 0;
         if (terminated) ++state.lineNo;
         start = next;
     }
@@ -545,6 +565,7 @@ Json SecretScanResult::to_json() const {
                          {"filesScanned", filesScanned},
                          {"bytesScanned", bytesScanned},
                          {"notFullyScanned", notFullyScanned},
+                         {"earlierExports", earlierExports},
                          {"truncated", truncated}});
 }
 
@@ -573,27 +594,27 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         out.findings.push_back(std::move(f));
     };
 
-    // The total cap is spent in this order: scripts and small config or text files first, big files last, so that what is
-    // left unread is a big data file and never scripts/.
-    std::vector<std::string> ordered = files;
+    // The total cap is spent in this order: script sources first (anything under scripts/ or plugins/ too), then config
+    // and small text files, big files last, so that what is left unread is a big data file and never scripts/. The rank
+    // is worked out once per file.
+    std::vector<std::pair<int, std::string>> ranked;
+    ranked.reserve(files.size());
     {
-        std::map<std::string, std::uint64_t> sizes;
+        static const std::set<std::string> scriptExt = {".js",  ".mjs", ".cjs", ".jsx", ".ts",
+                                                        ".tsx", ".mts", ".lua", ".py",  ".cs"};
         for (const std::string& f : files) {
             std::error_code ec;
             const std::uintmax_t n = stdfs::file_size(fs::os_path(root / fs::path_from_utf8(f)), ec);
-            sizes[f] = ec ? 0 : static_cast<std::uint64_t>(n);
+            const bool big = !ec && n > limits.maxTextFileBytes;
+            const bool script =
+                scriptExt.count(lower_ext(f)) > 0 || f.rfind("scripts/", 0) == 0 || f.rfind("plugins/", 0) == 0;
+            ranked.emplace_back(big ? 2 : script ? 0 : 1, f);
         }
-        auto rank = [&](const std::string& f) {
-            const std::string ext = lower_ext(f);
-            static const std::set<std::string> code = {".js",     ".mjs", ".ts",  ".json", ".lua",   ".py",
-                                                       ".cs",     ".cpp", ".h",   ".toml", ".yaml",  ".yml",
-                                                       ".env",    ".ini", ".cfg", ".xml",  ".plist", ".properties",
-                                                       ".gradle", ".pem", ".txt", ".md",   ".html"};
-            return (sizes[f] > limits.maxTextFileBytes ? 2 : 0) + (code.count(ext) ? 0 : 1);
-        };
-        std::stable_sort(ordered.begin(), ordered.end(),
-                         [&](const std::string& a, const std::string& b) { return rank(a) < rank(b); });
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
+    std::vector<std::string> ordered;
+    ordered.reserve(ranked.size());
+    for (auto& r : ranked) ordered.push_back(std::move(r.second));
     for (const std::string& rel : ordered) {
         if (secrets >= limits.maxFindings && art >= limits.maxFindings) {
             out.truncated = true;  // both kinds are full: the rest of the files is not looked at
@@ -626,8 +647,9 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         }
         // A .key file is found by what it holds: PEM text by the rules above, a DER private key (PKCS#8 or RSA: SEQUENCE,
         // then INTEGER 0 or 1) here. Other binary .key files (a Keynote presentation is a zip) are not keys.
-        if (ext == ".key" && head.size() >= 7 && head[0] == '\x30' && (head[1] == '\x81' || head[1] == '\x82')) {
-            const std::size_t k = head[1] == '\x81' ? 3 : 4;
+        if (ext == ".key" && head.size() >= 7 && head[0] == '\x30') {
+            const unsigned char len = static_cast<unsigned char>(head[1]);  // short form, or 0x81 / 0x82 + length bytes
+            const std::size_t k = len < 0x80 ? 2 : len == 0x81 ? 3 : len == 0x82 ? 4 : head.size();
             if (head.size() >= k + 3 && head[k] == '\x02' && head[k + 1] == '\x01' &&
                 (head[k + 2] == '\0' || head[k + 2] == '\x01')) {
                 add(rel, 0, "private-key-file", "DER private key by its first bytes");
@@ -712,6 +734,10 @@ std::string secret_scan_release_error(const SecretScanResult& r) {
 
 std::vector<std::string> secret_scan_warnings(const SecretScanResult& r) {
     std::vector<std::string> out;
+    for (const std::string& dir : r.earlierExports)
+        out.push_back("The folder '" + dir +
+                      "' holds an earlier export (it has a .factoria-export file), so it is not packed into this one. "
+                      "Delete it, or move it out of the project, to silence this warning.");
     std::size_t shown = 0;
     for (const SecretFinding& f : r.findings) {
         if (++shown > 20) {

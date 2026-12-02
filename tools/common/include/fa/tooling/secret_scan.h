@@ -61,7 +61,9 @@ struct SecretScanResult {
     std::uint64_t filesScanned = 0;       // text files read
     std::uint64_t bytesScanned = 0;
     std::vector<std::string> notFullyScanned;  // text files a cap stopped before their end (or before their start)
-    bool truncated = false;                    // a cap stopped the scan: some files or findings were not looked at
+    std::vector<std::string>
+        earlierExports;      // folders left out because they hold an earlier export (a .factoria-export)
+    bool truncated = false;  // a cap stopped the scan: some files or findings were not looked at
     std::size_t secrets() const;
     std::size_t sourceArt() const;
     Json to_json() const;

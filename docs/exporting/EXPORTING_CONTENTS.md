@@ -121,7 +121,7 @@ kind of export follows). Two kinds of finding:
 - **Secrets**: PEM and OpenSSH private keys, AWS, GitHub, GitLab, Slack, Stripe (live) and Google API keys, `sk-` AI keys,
   `api_key` / `secret` / `token` / `password` assigned a long random-looking string, any other 40 to 128 character token
   that looks random (Shannon entropy), and the files that exist to hold credentials: `.jks`, `.keystore`, `.p12`, `.pfx`
-  (also a Java keystore by its first bytes), `.p8`, a DER private key in a `.key` file (a `.key` with PEM text is found by the PEM header; any other `.key`, such as a Keynote
+  (also a Java keystore by its first bytes), `.p8`, a DER private key (PKCS#8, RSA or EC) in a `.key` file (a `.key` with PEM text is found by the PEM header; any other `.key`, such as a Keynote
   presentation, is not a finding), `id_rsa`-style private keys (`id_rsa`, `id_ed25519`, `id_rsa.bak`; never the `.pub`), `.mobileprovision` and `.env` files.
   In a `--release` export a secret is an **error** and nothing is written. In a development export it is a warning.
 - **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
@@ -151,8 +151,9 @@ private key pasted into them is.
 
 The scan reads text files in 1 MiB chunks (a long line is joined across the cut, so a secret on a chunk boundary is
 seen) up to 32 MiB of text in all, and keeps at most 200 findings of each kind (secrets and source art count apart, so many
-source files never hide a secret). The 32 MiB are spent scripts and small config or text files first, files over 1 MiB
-last, so what a cap leaves unread is a big data file, never `scripts/`. UTF-16 text is read as text only when it starts with
+source files never hide a secret). The 32 MiB are spent on script sources first (`.js`, `.ts`, `.lua`, `.py`, `.cs` and everything under `scripts/` and
+`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB, so what a cap leaves unread is a big
+data file, never a script. UTF-16 text is read as text only when it starts with
 a byte order mark; the letters are taken from its low bytes, so non-ASCII characters are read approximately (enough for
 keys and tokens, which are ASCII) and a UTF-16 file without a mark is treated as binary and looked at by name only. Every
 other file (a video, a texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs
@@ -161,18 +162,18 @@ nothing. When a cap stops the scan, a warning says so and names the files that w
 before the cap: a release that passes with that warning has not checked those files.
 
 The random-token rule (`high-entropy-string`) looks at a token in quotes, after `=` or `:`, after `- ` in a list or after
-`Bearer`, `Basic` or `Token`, and judges it by the 48 bytes before it, not by the rest of its line (a minified file is one
-line). It ignores public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----`
-(or any non-private PEM) block while they are base64, up to 400 lines; `sha512-...` integrity hashes; values of a key named
-`integrity`, `checksum` or `digest`; the base64 of a `data:` URI; and a token alone on a line next to another row of
-wrapped base64 (60 to 80 characters). A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
+`Bearer`, `Basic` or `Token`, and judges it by the name of its key (the word before the `:` or `=` that precedes it), not
+by the rest of its line (a minified file is one line). It ignores public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----`
+(or any non-private PEM) block while they are base64, up to 400 lines; `sha512-...` integrity hashes; values of a key whose name holds
+`integrity`, `checksum`, `digest`, `hash` or `base64`, and `h1:` values (go.sum); the base64 of a `data:` URI; and a row of wrapped base64 (a line of 60 to 80
+base64 characters and nothing else) next to another row of the same width. A file with one key per line is scanned. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
 
 `project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a
 secret fails the dry run too, as the real export would. `ExportReport.secretScan` (`project.export` JSON) lists every
 finding; hidden files and folders (`.env`, `.git`), `tools/`, `tests/`, everything in `export.exclude` and the folders of
 earlier exports (a folder with a `.factoria-export` marker: an old export kept inside the project is never packed, and a
-warning names it) are not shipped and so not scanned. A dry run leaves out the same output folder the real export would.
+warning names it, in the export, the dry run and `project.validate`) are not shipped and so not scanned. A dry run leaves out the same output folder the real export would.
 
 ## Replacing an earlier export
 

@@ -1015,6 +1015,10 @@ void check_secret_scan(Ctx& c) {
                    "): " + f.why + ".",
                hint);
     }
+    for (const std::string& dir : found->earlierExports)
+        c.warn(dir, "",
+               "This folder holds an earlier export (it has a .factoria-export file), so an export does not pack it.",
+               "Delete it, or move it out of the project.");
     if (found->truncated) {
         std::string files;
         for (std::size_t i = 0; i < found->notFullyScanned.size() && i < 5; ++i)

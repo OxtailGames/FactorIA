@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <set>
 
+#include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
@@ -495,7 +496,7 @@ TEST_CASE("secret scan: Bearer, Basic, Token and a list dash are delimiters; a l
     CHECK(fires("high-entropy-string", "keys:\n  - " + tok + "\n", "ci/config.yml"));
     CHECK(fires("high-entropy-string", tok + "\n", "data/token.txt"));  // a lone token, no wrapped row next to it
     CHECK(fires("high-entropy-string", "  " + tok + "\nsecond line\n", "data/token2.txt"));
-    CHECK(rules_for("data/rows.txt", b64(64, 1) + "\n" + tok.substr(0, 60) + "\n" + b64(64, 2) + "\n").empty());
+    CHECK(rules_for("data/rows.txt", b64(64, 1) + "\n" + b64(64, 3) + "\n" + b64(64, 2) + "\n").empty());
     CHECK_FALSE(fires("high-entropy-string", "blob " + tok + "\n"));  // a plain word before it is not a delimiter
 }
 
@@ -534,10 +535,17 @@ TEST_CASE(
     // The scan the dry run reports: with the output folder = the project, folders under it are still scanned.
     ExportOptions o = options_for(tmp, proj, false);
     o.outDir = proj;
-    auto scan = scan_export_for_secrets(o);
-    REQUIRE_MESSAGE(scan.ok(), (scan.ok() ? "" : scan.error().to_string()));
-    REQUIRE(scan->findings.size() == 1);
-    CHECK(scan->findings[0].file == "scripts/net.js");
+    SecretScanResult scanned;
+    auto planned = plan_export_with_scan(o, scanned);
+    REQUIRE_MESSAGE(planned.ok(), (planned.ok() ? "" : planned.error().to_string()));
+    REQUIRE(scanned.findings.size() == 1);
+    CHECK(scanned.findings[0].file == "scripts/net.js");
+    REQUIRE(scanned.earlierExports.size() == 1);
+    CHECK(scanned.earlierExports[0] == "dist");
+    bool inValidate = false;
+    for (const auto& w : validate_project(proj).warnings)
+        if (w.message.find("earlier export") != std::string::npos) inValidate = true;
+    CHECK(inValidate);
     // And the default output folder (build/export) is left out.
     testing::write_all(stdfs::path(proj) / "build" / "export" / "x" / "leak.js", "const t = '" + secret + "';\n");
     auto plain = scan_project_for_secrets(proj);
@@ -552,4 +560,85 @@ TEST_CASE(
         if (w.find("'dist'") != std::string::npos && w.find("earlier export") != std::string::npos) warned = true;
     CHECK(warned);
     for (const std::string& f : dev->files) CHECK(f.find("old/net.js") == std::string::npos);
+}
+
+TEST_CASE("secret scan: the cap reads scripts before any amount of small data files") {
+    testing::TempDir tmp;
+    const stdfs::path root = tmp.path;
+    std::vector<std::string> files;
+    for (int i = 0; i < 12; ++i) {  // 12 x 100 KiB of JSON, in folders that sort before scripts/
+        const std::string name = "data/level" + std::to_string(i) + ".json";
+        testing::write_all(root / name, std::string(100 * 1024, ' ') + "{}\n");
+        files.push_back(name);
+    }
+    testing::write_all(root / "scripts/z.js", "var t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+    files.push_back("scripts/z.js");
+    SecretScanLimits total;
+    total.maxTotalBytes = 400 * 1024;  // the data alone is three times that
+    auto r = scan_for_secrets(root, files, {}, total);
+    CHECK(r.secrets() == 1);
+    CHECK(r.truncated);
+    CHECK_FALSE(r.notFullyScanned.empty());
+    for (const std::string& f : r.notFullyScanned) CHECK(f.find("scripts/") == std::string::npos);
+}
+
+TEST_CASE("secret scan: a lone token is skipped only as a row of wrapped base64 next to a row of its width") {
+    // One key per line is a list of secrets, not a wrapped block.
+    CHECK(fires("high-entropy-string",
+                b64(64, 10) + "\n" + b64(64, 11) + "\n" + b64(64, 12) + "\n" + b64(64, 13) + "\n",
+                "k/keys.txt") == false);
+    CHECK(fires("high-entropy-string", b64(50, 20) + "\n" + b64(55, 21) + "\n", "k/keys2.txt"));
+    CHECK(fires("high-entropy-string", b64(64, 22) + "\n" + b64(50, 23) + "\n", "k/keys3.txt"));
+    CHECK(fires("high-entropy-string", b64(64, 24) + "\nname\n", "k/keys4.txt"));
+}
+
+TEST_CASE("secret scan: the key before the token says whether it is a hash") {
+    const std::string tok = b64(60, 4242);
+    CHECK(fires("high-entropy-string", "// checksum ok: val = \"" + tok + "\"\n"));
+    CHECK(rules_for("go.sum", "example.com/mod v1.2.3 h1:" + b64(43, 5) +
+                                  "=\nexample.com/mod v1.2.3/go.mod h1:" + b64(43, 6) + "=\n")
+              .empty());
+    CHECK(rules_for("packages.lock.json",
+                    "{\"dependencies\": {\"A\": {\"type\": \"Direct\", \"contentHash\": \"" + b64(86, 7) + "==\"}}}\n")
+              .empty());
+    CHECK(rules_for("a.json", "{\"thumbnailBase64\": \"" + tok + "\"}\n").empty());
+}
+
+TEST_CASE("secret scan: short-form DER keys and certificates with indented or quoted lines") {
+    CHECK(fires("private-key-file", std::string("\x30\x2E\x02\x01\x00\x30\x05", 7) + std::string(60, '\x22'),
+                "k/ed.key"));
+    CHECK(fires("private-key-file", std::string("\x30\x77\x02\x01\x01\x04\x20", 7) + std::string(100, '\x22'),
+                "k/ec.key"));
+    CHECK(rules_for("certs/ca.txt", "-----BEGIN CERTIFICATE-----\n  " + b64(60, 1) + "\n\"" + b64(60, 2) +
+                                        "\"\n-----END CERTIFICATE-----\n")
+              .empty());
+}
+
+TEST_CASE("secret scan: project.export dryRun with release fails through the command, a development dryRun reports the "
+          "scan") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    testing::write_all(stdfs::path(proj) / "scripts" / "net.js",
+                       "const t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+    testing::write_all(stdfs::path(proj) / "dist" / ".factoria-export", "{}");
+    const ExportOptions o = options_for(tmp, proj, false);
+    CommandRegistry registry;
+    register_export_commands(registry, proj);
+    auto release = registry.call("project.export", Json::object({{"platform", "linux"},
+                                                                 {"out", o.outDir},
+                                                                 {"player", o.playerBinary},
+                                                                 {"release", true},
+                                                                 {"dryRun", true}}));
+    REQUIRE_FALSE(release.ok);
+    CHECK(release.error["message"].get<std::string>().find("github-token") != std::string::npos);
+    CHECK(release.error["message"].get<std::string>().find(kAlnum36) == std::string::npos);
+    auto dev = registry.call(
+        "project.export",
+        Json::object({{"platform", "linux"}, {"out", o.outDir}, {"player", o.playerBinary}, {"dryRun", true}}));
+    REQUIRE_MESSAGE(dev.ok, dev.error.dump());
+    CHECK(dev.result["secretScan"]["findings"].size() == 1);
+    bool earlier = false;
+    for (const Json& w : dev.result["warnings"])
+        if (w.get<std::string>().find("earlier export") != std::string::npos) earlier = true;
+    CHECK(earlier);
 }
