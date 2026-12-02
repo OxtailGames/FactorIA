@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -260,9 +262,26 @@ void check_prefixes(TextScan& scan, std::string_view line, int lineNo, std::size
     }
 }
 
-// The net under the other rules: a long random-looking token in quotes or after `=` / `:`. A digest ("sha512-..."), a
-// token alone on its line (wrapped base64, a certificate) and the base64 of a data: URI are not credentials.
-void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
+// A line that looks like one row of wrapped base64 (a certificate, a data: URI broken into rows): 60 to 80 base64 characters.
+bool is_wrap_line(std::string_view line) {
+    if (line.size() < 60 || line.size() > 80) return false;
+    for (const char c : line)
+        if (!is_alnum(c) && c != '+' && c != '/' && c != '=') return false;
+    return true;
+}
+
+// The word before `end` (letters only), lower case.
+std::string word_before(std::string_view line, std::size_t end) {
+    std::size_t b = end;
+    while (b > 0 && (is_upper(line[b - 1]) || is_lower(line[b - 1]))) --b;
+    return to_lower(std::string(line.substr(b, end - b)));
+}
+
+// The net under the other rules: a long random-looking token in quotes, after `=` / `:` / `- ` or after Bearer, Basic
+// or Token. A digest ("sha512-..."), the value of a key named integrity, checksum or digest, the base64 of a data: URI
+// and a row of wrapped base64 (a token alone on its line next to another such row) are not credentials. The context is
+// the 48 bytes before the token: the rest of the line says nothing about it (a minified file is one line).
+void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_t i, bool wrapped) {
     const std::size_t n = run_length(line, i, is_token);
     if (n < 40 || n > 128) return;
     const std::string_view t = line.substr(i, n);
@@ -271,25 +290,40 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
         if (starts_with_at(t, 0, digest)) return;
     std::size_t before = i;  // the first character before the token that is not a space
     while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) --before;
-    if (before == 0) return;  // alone on its line (or after indentation)
-    const char c = line[before - 1];
-    if (c != '"' && c != '\'' && c != '`' && c != '=' && c != ':') return;
-    if (contains_ci(line, "integrity") || contains_ci(line, "checksum") || contains_ci(line, "digest") ||
-        contains_ci(line, "base64"))
-        return;
+    // The context: the key this value belongs to, back to the last separator.
+    std::string_view ctx = line.substr(i >= 48 ? i - 48 : 0, i >= 48 ? 48 : i);
+    while (!ctx.empty() && (ctx.back() == ' ' || ctx.back() == '"' || ctx.back() == '\'' || ctx.back() == '`'))
+        ctx.remove_suffix(1);
+    if (ends_with_ci(ctx, "base64,")) return;
+    if (const std::size_t sep = ctx.find_last_of(",{;(["); sep != std::string_view::npos) ctx.remove_prefix(sep + 1);
+    if (contains_ci(ctx, "integrity") || contains_ci(ctx, "checksum") || contains_ci(ctx, "digest")) return;
+    if (before == 0) {
+        if (wrapped) return;  // one row of a wrapped block
+    } else {
+        const char c = line[before - 1];
+        bool delimited = c == '"' || c == '\'' || c == '`' || c == '=' || c == ':';
+        if (c == '-' && (before == 1 || line[before - 2] == ' ' || line[before - 2] == '\t'))
+            delimited = true;  // "- x"
+        if (!delimited && before < i) {
+            const std::string w = word_before(line, before);
+            delimited = w == "bearer" || w == "basic" || w == "token";
+        }
+        if (!delimited) return;
+    }
     if (!has_class(t, is_lower) || !has_class(t, is_upper) || !has_class(t, is_digit)) return;
     if (std::count(t.begin(), t.end(), '/') > 1) return;
     if (secret_scan_entropy(std::string(t)) < 4.5) return;
     scan.add("high-entropy-string", lineNo, secret_scan_mask(std::string(t)));
 }
 
-void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) {
+void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy, bool wrapped = false) {
     if (line.size() < 8) return;
     // The few rules that are not token-shaped.
     if (const std::size_t d = line.find("-----BEGIN "); d != std::string_view::npos) {
-        const std::size_t e = line.find("PRIVATE KEY-----", d);
-        if (e != std::string_view::npos) {
-            const std::string header(line.substr(d, e + 16 - d));
+        const std::size_t e = line.find("PRIVATE KEY", d);  // also "PRIVATE KEY BLOCK" (PGP)
+        const std::size_t close = e == std::string_view::npos ? e : line.find("-----", e);
+        if (close != std::string_view::npos) {
+            const std::string header(line.substr(d, close + 5 - d));
             scan.add(header.find("OPENSSH") != std::string::npos ? "openssh-private-key" : "pem-private-key", lineNo,
                      header);
         }
@@ -302,7 +336,7 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) 
     }
     for (std::size_t i = 0; i < line.size(); ++i) {
         const bool tokenStart = is_token(line[i]) && (i == 0 || !is_token(line[i - 1]));
-        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i);
+        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i, wrapped);
         if (!is_ident(line[i]) || (i > 0 && is_ident(line[i - 1]))) continue;  // only at the start of a word
         const std::size_t end = i + run_length(line, i, is_ident);
         check_assignment(scan, line, lineNo, i, end);
@@ -313,31 +347,68 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) 
 // What a scan keeps from one chunk of a file to the next.
 struct TextState {
     int lineNo = 1;
-    bool inPublicBlock = false;  // inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token
+    int publicLines =
+        0;  // > 0 inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token (lines left to trust)
 };
+
+// A public block (a certificate) has this many lines at most: a BEGIN nobody closes does not switch the rule off for good.
+constexpr int kPublicBlockLines = 400;
 
 // Scans `text`; a last line without '\n' is scanned but does not count as a line (the next chunk goes on with it).
 void scan_text(TextScan& scan, TextState& state, std::string_view text) {
-    std::size_t start = 0;
-    while (start < text.size()) {
+    auto line_at = [&](std::size_t start, std::size_t& next) {
         std::size_t nl = text.find('\n', start);
-        const bool terminated = nl != std::string_view::npos;
-        if (!terminated) nl = text.size();
+        next = nl == std::string_view::npos ? text.size() + 1 : nl + 1;
+        if (nl == std::string_view::npos) nl = text.size();
         std::string_view line = text.substr(start, nl - start);
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        if (line.find("-----BEGIN ") != std::string_view::npos &&
-            line.find("PRIVATE KEY-----") == std::string_view::npos)
-            state.inPublicBlock = true;
-        else if (line.find("-----END ") != std::string_view::npos)
-            state.inPublicBlock = false;
+        return line;
+    };
+    std::size_t start = 0, next = 0;
+    bool prevWrap = false;
+    while (start < text.size()) {
+        const std::string_view line = line_at(start, next);
+        std::size_t afterNext = 0;
+        const bool nextWrap = next < text.size() && is_wrap_line(line_at(next, afterNext));
+        const bool terminated = next <= text.size();
+        const std::size_t firstChar = line.find_first_not_of(" \t");
+        const bool begins = firstChar != std::string_view::npos && line.compare(firstChar, 11, "-----BEGIN ") == 0;
+        const bool ends = line.find("-----END ") != std::string_view::npos;
+        const bool isPrivate = line.find("PRIVATE KEY") != std::string_view::npos;
+        // Public material between BEGIN and END: only a line that starts with the dashes opens it, a line with both ends is
+        // closed at once, a private key never opens it, and a line that is not base64 (or too many lines) ends it.
+        bool entropy = state.publicLines == 0;
+        if (begins && ends) {
+            entropy = false;  // a whole certificate on one line
+            state.publicLines = 0;
+        } else if (begins && !isPrivate) {
+            state.publicLines = kPublicBlockLines;
+            entropy = false;
+        } else if (ends) {
+            state.publicLines = 0;
+            entropy = false;
+        } else if (state.publicLines > 0) {
+            const bool base64 =
+                line.size() <= 100 &&
+                line.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
+                    std::string_view::npos;
+            if (!base64 && !line.empty()) {
+                state.publicLines = 0;
+                entropy = true;
+            } else if (--state.publicLines == 0) {
+                entropy = true;
+            }
+        }
+        if (begins && isPrivate) entropy = false;  // the header line itself is the finding
         if (scan.firebaseConfig) {
             // Only the private-key shapes matter in a Firebase config (a service account pasted into it).
-            if (line.find("PRIVATE KEY-----") != std::string_view::npos) scan_line(scan, line, state.lineNo, false);
+            if (isPrivate) scan_line(scan, line, state.lineNo, false);
         } else {
-            scan_line(scan, line, state.lineNo, !state.inPublicBlock);
+            scan_line(scan, line, state.lineNo, entropy, prevWrap || nextWrap);
         }
+        prevWrap = is_wrap_line(line);
         if (terminated) ++state.lineNo;
-        start = nl + 1;
+        start = next;
     }
 }
 
@@ -370,11 +441,12 @@ const std::set<std::string>& source_art_extensions() {
 
 // A file whose extension is ambiguous is source art when its first bytes say so.
 bool source_art_by_magic(const std::string& ext, const std::string& head) {
-    if (ext == ".ai") return head.compare(0, 4, "%PDF") == 0;                           // Illustrator
-    if (ext == ".ase") return head.size() >= 6 && head.compare(4, 2, "\xA5\xE0") == 0;  // Aseprite header magic
-    if (ext == ".max") return head.compare(0, 4, "\xD0\xCF\x11\xE0") == 0;              // 3ds Max (OLE file)
-    if (ext == ".ma") return head.compare(0, 12, "//Maya ASCII") == 0;                  // Maya ASCII
-    if (ext == ".mdp") return head.compare(0, 7, "mdipack") == 0;                       // FireAlpaca
+    if (ext == ".ai") return head.compare(0, 4, "%PDF") == 0;  // Illustrator
+    if (ext == ".ase")
+        return head.size() >= 6 && head.compare(4, 2, "\xE0\xA5") == 0;  // Aseprite header magic 0xA5E0, little-endian
+    if (ext == ".max") return head.compare(0, 4, "\xD0\xCF\x11\xE0") == 0;  // 3ds Max (OLE file)
+    if (ext == ".ma") return head.compare(0, 12, "//Maya ASCII") == 0;      // Maya ASCII
+    if (ext == ".mdp") return head.compare(0, 7, "mdipack") == 0;           // FireAlpaca
     return false;
 }
 
@@ -501,7 +573,28 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         out.findings.push_back(std::move(f));
     };
 
-    for (const std::string& rel : files) {
+    // The total cap is spent in this order: scripts and small config or text files first, big files last, so that what is
+    // left unread is a big data file and never scripts/.
+    std::vector<std::string> ordered = files;
+    {
+        std::map<std::string, std::uint64_t> sizes;
+        for (const std::string& f : files) {
+            std::error_code ec;
+            const std::uintmax_t n = stdfs::file_size(fs::os_path(root / fs::path_from_utf8(f)), ec);
+            sizes[f] = ec ? 0 : static_cast<std::uint64_t>(n);
+        }
+        auto rank = [&](const std::string& f) {
+            const std::string ext = lower_ext(f);
+            static const std::set<std::string> code = {".js",     ".mjs", ".ts",  ".json", ".lua",   ".py",
+                                                       ".cs",     ".cpp", ".h",   ".toml", ".yaml",  ".yml",
+                                                       ".env",    ".ini", ".cfg", ".xml",  ".plist", ".properties",
+                                                       ".gradle", ".pem", ".txt", ".md",   ".html"};
+            return (sizes[f] > limits.maxTextFileBytes ? 2 : 0) + (code.count(ext) ? 0 : 1);
+        };
+        std::stable_sort(ordered.begin(), ordered.end(),
+                         [&](const std::string& a, const std::string& b) { return rank(a) < rank(b); });
+    }
+    for (const std::string& rel : ordered) {
         if (secrets >= limits.maxFindings && art >= limits.maxFindings) {
             out.truncated = true;  // both kinds are full: the rest of the files is not looked at
             break;
@@ -518,7 +611,7 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         in.read(head.data(), static_cast<std::streamsize>(head.size()));
         head.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
         const std::string ext = lower_ext(rel);
-        if (!byName.empty() && ext != ".pem") {
+        if (!byName.empty()) {
             add(rel, 0, byName, "file by its name");
             continue;
         }
@@ -530,6 +623,16 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
             (head.compare(0, 4, "\xFE\xED\xFE\xED") == 0 || head.compare(0, 4, "\xCE\xCE\xCE\xCE") == 0)) {
             add(rel, 0, "keystore-file", "Java keystore by its first bytes");
             continue;
+        }
+        // A .key file is found by what it holds: PEM text by the rules above, a DER private key (PKCS#8 or RSA: SEQUENCE,
+        // then INTEGER 0 or 1) here. Other binary .key files (a Keynote presentation is a zip) are not keys.
+        if (ext == ".key" && head.size() >= 7 && head[0] == '\x30' && (head[1] == '\x81' || head[1] == '\x82')) {
+            const std::size_t k = head[1] == '\x81' ? 3 : 4;
+            if (head.size() >= k + 3 && head[k] == '\x02' && head[k + 1] == '\x01' &&
+                (head[k + 2] == '\0' || head[k + 2] == '\x01')) {
+                add(rel, 0, "private-key-file", "DER private key by its first bytes");
+                continue;
+            }
         }
         // UTF-16 text (a BOM): the zero bytes between its letters are dropped, and the rules read the letters.
         const bool utf16 =

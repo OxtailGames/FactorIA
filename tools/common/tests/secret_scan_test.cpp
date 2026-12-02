@@ -256,11 +256,6 @@ TEST_CASE("secret scan: certificate bundles, lock files, wrapped base64 and data
     }
     CHECK(rules_for("certs/cacert.pem", cacert).empty());
     CHECK(rules_for("certs/ca.crt", cacert).empty());
-    // Inside a certificate the indentation or a quote does not matter either.
-    CHECK(rules_for("certs/ca.txt",
-                    "-----BEGIN CERTIFICATE-----\n  x = \"" + b64(60, 1) + "\"\n-----END CERTIFICATE-----\n")
-              .empty());
-
     std::string lock = "{\n  \"packages\": {\n";
     for (unsigned i = 0; i < 6; ++i)
         lock +=
@@ -291,7 +286,7 @@ TEST_CASE("secret scan: ambiguous extensions need their magic, key files by name
     CHECK(rules_for("keys/id_rsa_notes.txt", "x").empty());
     CHECK(rules_for("keys/id_rsa.pub", "ssh-rsa AAAA").empty());
     CHECK(fires("source-art", "%PDF-1.5 illustrator", "art/logo.ai"));
-    CHECK(fires("source-art", std::string("\0\0\0\0\xA5\xE0", 6) + "abc", "art/hero.ase"));
+    CHECK(fires("source-art", std::string("\0\0\0\0\xE0\xA5", 6) + "abc", "art/hero.ase"));
     CHECK(fires("private-key-file", "x", "ssh/id_rsa"));
     CHECK(fires("private-key-file", "x", "ssh/id_rsa.bak"));
     // UTF-16 text (Windows tools write it) is read as text.
@@ -447,4 +442,114 @@ TEST_CASE("secret scan: the engine's examples and templates have no findings") {
     }
     CHECK(files > 50);  // it did read the games
     MESSAGE("text files scanned in examples and templates: " << files);
+}
+
+TEST_CASE("secret scan: the context of a token is its own 48 bytes, not the whole line") {
+    const std::string tok = b64(60, 321);
+    // A real token on a line that mentions base64, digest or checksum elsewhere is still a finding.
+    CHECK(fires("high-entropy-string", "const k = \"" + tok + "\"; // decode base64 with it\n"));
+    CHECK(
+        fires("high-entropy-string",
+              "{\"digest\": \"x\", \"name\": \"a-long-name-that-is-not-a-hash-at-all\", \"val\": \"" + tok + "\"}\n"));
+    CHECK(fires("high-entropy-string",
+                "{\"checksumOf\": 1, \"padding\": \"" + std::string(60, 'x') + "\", \"k\": \"" + tok + "\"}\n"));
+    // The value of a key named integrity, checksum or digest, right before it, is not.
+    CHECK(rules_for("a.json", "{\"a\": 1, \"integrity\": \"" + tok + "\"}\n").empty());
+    CHECK(rules_for("b.json", "{\"checksum\": \"" + tok + "\"}\n").empty());
+    CHECK(rules_for("c.txt", "digest = " + tok + "\n").empty());
+    // A very long single line costs a linear time (it is a test of speed more than of rules).
+    std::string longLine = "{";
+    for (int i = 0; i < 20000; ++i) longLine += "\"k" + std::to_string(i) + "\":\"digest base64\",";
+    longLine += "\"t\":\"" + tok + "\"}";
+    CHECK(fires("high-entropy-string", longLine));
+}
+
+TEST_CASE("secret scan: a public block does not switch the net off, a private key never counts as public") {
+    const std::string tok = b64(60, 654);
+    const std::string real = "const k = \"" + tok + "\";\n";
+    // A certificate on one line (a JSON string) closes at once: the token after it is found.
+    CHECK(fires("high-entropy-string", "{\"cert\": \"-----BEGIN CERTIFICATE-----\\n" + b64(50, 1) +
+                                           "\\n-----END CERTIFICATE-----\"}\n" + real));
+    // A BEGIN nobody closes (in a comment) does not switch the rule off for the rest of the file.
+    CHECK(fires("high-entropy-string", "// the -----BEGIN CERTIFICATE----- header goes here\n" + real));
+    CHECK(fires("high-entropy-string", "-----BEGIN CERTIFICATE-----\nthis is not base64, it is code;\n" + real));
+    std::string dangling = "-----BEGIN CERTIFICATE-----\n";
+    for (int i = 0; i < 500; ++i) dangling += b64(64, i) + "\n";
+    CHECK(fires("high-entropy-string", dangling + real));
+    // A PGP private key block is a private key.
+    std::string pgp = std::string("-----BEGIN PGP PRIVATE ") + "KEY BLOCK-----\n\n";
+    for (int i = 0; i < 5; ++i) pgp += b64(64, 900 + i) + "\n";
+    pgp += std::string("-----END PGP PRIVATE ") + "KEY BLOCK-----\n";
+    CHECK(fires("pem-private-key", pgp, "keys/signing.asc"));
+    // The real certificate still gives nothing.
+    CHECK(rules_for("c.pem",
+                    "-----BEGIN CERTIFICATE-----\n" + b64(64, 5) + "\n" + b64(64, 6) + "\n-----END CERTIFICATE-----\n")
+              .empty());
+}
+
+TEST_CASE("secret scan: Bearer, Basic, Token and a list dash are delimiters; a lone token needs a wrapped neighbour") {
+    const std::string tok = b64(60, 777);
+    CHECK(fires("high-entropy-string", "Authorization: Bearer " + tok + "\n"));
+    CHECK(fires("high-entropy-string", "header = Basic " + tok + "\n"));
+    CHECK(fires("high-entropy-string", "curl -H 'Authorization: Token " + tok + "'\n"));
+    CHECK(fires("high-entropy-string", "keys:\n  - " + tok + "\n", "ci/config.yml"));
+    CHECK(fires("high-entropy-string", tok + "\n", "data/token.txt"));  // a lone token, no wrapped row next to it
+    CHECK(fires("high-entropy-string", "  " + tok + "\nsecond line\n", "data/token2.txt"));
+    CHECK(rules_for("data/rows.txt", b64(64, 1) + "\n" + tok.substr(0, 60) + "\n" + b64(64, 2) + "\n").empty());
+    CHECK_FALSE(fires("high-entropy-string", "blob " + tok + "\n"));  // a plain word before it is not a delimiter
+}
+
+TEST_CASE("secret scan: a DER .key file is a private key, a zip named .key is not") {
+    std::string der = std::string("\x30\x82\x04\xA4\x02\x01\x00\x02\x82", 9) + std::string(200, '\x11');
+    CHECK(fires("private-key-file", der, "keys/server.key"));
+    CHECK(rules_for("deck/slides.key", std::string("PK\x03\x04\0\0\0\0", 8) + "x").empty());
+    CHECK(rules_for("data/notes.key", "just text").empty());
+}
+
+TEST_CASE("secret scan: the total cap reads scripts first, big data files last, and names what it left unread") {
+    testing::TempDir tmp;
+    const stdfs::path root = tmp.path;
+    std::string big;
+    while (big.size() < 2 * 1024 * 1024) big += "plain line of data number " + std::to_string(big.size()) + "\n";
+    testing::write_all(root / "a_big.dat", big);
+    testing::write_all(root / "z.js", "var t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+    SecretScanLimits total;
+    total.maxTotalBytes = 512 * 1024;
+    auto r = scan_for_secrets(root, {"a_big.dat", "z.js"}, {}, total);
+    CHECK(r.secrets() == 1);  // z.js was read although it sorts last
+    REQUIRE(r.notFullyScanned.size() == 1);
+    CHECK(r.notFullyScanned[0] == "a_big.dat");
+    CHECK(r.truncated);
+}
+
+TEST_CASE(
+    "secret scan: an earlier export kept in the project is not packed and not scanned; dryRun and validate agree") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    const std::string secret = "ghp_" + kAlnum36;
+    testing::write_all(stdfs::path(proj) / "dist" / ".factoria-export", "{}");
+    testing::write_all(stdfs::path(proj) / "dist" / "old" / "net.js", "const t = '" + secret + "';\n");
+    testing::write_all(stdfs::path(proj) / "scripts" / "net.js", "const t = '" + secret + "';\n");
+
+    // The scan the dry run reports: with the output folder = the project, folders under it are still scanned.
+    ExportOptions o = options_for(tmp, proj, false);
+    o.outDir = proj;
+    auto scan = scan_export_for_secrets(o);
+    REQUIRE_MESSAGE(scan.ok(), (scan.ok() ? "" : scan.error().to_string()));
+    REQUIRE(scan->findings.size() == 1);
+    CHECK(scan->findings[0].file == "scripts/net.js");
+    // And the default output folder (build/export) is left out.
+    testing::write_all(stdfs::path(proj) / "build" / "export" / "x" / "leak.js", "const t = '" + secret + "';\n");
+    auto plain = scan_project_for_secrets(proj);
+    REQUIRE(plain.ok());
+    CHECK(plain->findings.size() == 1);
+
+    // The export does not pack the old export and says so.
+    auto dev = export_project(options_for(tmp, proj, false));
+    REQUIRE_MESSAGE(dev.ok(), (dev.ok() ? "" : dev.error().to_string()));
+    bool warned = false;
+    for (const std::string& w : dev->warnings)
+        if (w.find("'dist'") != std::string::npos && w.find("earlier export") != std::string::npos) warned = true;
+    CHECK(warned);
+    for (const std::string& f : dev->files) CHECK(f.find("old/net.js") == std::string::npos);
 }

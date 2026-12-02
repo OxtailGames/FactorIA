@@ -561,7 +561,8 @@ static bool left_out_by_name(const Project& p, const stdfs::path& rel, const std
 }
 
 // Project-relative paths (forward slashes, sorted) of every file that ships.
-std::vector<std::string> collect_game_files(const Project& p, const stdfs::path& outDirAbs) {
+std::vector<std::string> collect_game_files(const Project& p, const stdfs::path& outDirAbs,
+                                            std::vector<std::string>* earlierExports = nullptr) {
     std::vector<std::string> out;
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(p.dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -574,6 +575,12 @@ std::vector<std::string> collect_game_files(const Project& p, const stdfs::path&
             if (!outDirAbs.empty() && is_inside(dir, outDirAbs)) skip = true;  // never copy the export into itself
             // A native plugin's folder: its build is copied or linked for the platform, its sources do not ship.
             for (const stdfs::path& f : p.pluginFolders) skip = skip || dir == stdfs::weakly_canonical(f, ec2);
+        }
+        // An earlier export kept inside the project (dist/, out/): its folder holds the marker an export writes, and what it
+        // holds is not the game: it never ships.
+        if (!skip && it->is_directory(ec) && stdfs::exists(os_path(full / kExportMarkerFile), ec)) {
+            skip = true;
+            if (earlierExports) earlierExports->push_back(generic(rel));
         }
         if (skip) {
             if (it->is_directory(ec)) it.disable_recursion_pending();
@@ -593,23 +600,6 @@ static std::vector<std::string> files_for_secret_scan(const Project& p, const st
         !keystore.empty() && !stdfs::path(keystore).is_absolute())
         files.erase(std::remove(files.begin(), files.end(), generic(stdfs::path(keystore).lexically_normal())),
                     files.end());
-    // An earlier export kept inside the project (dist/, out/): its folder holds the marker an export writes, and what it
-    // holds is not what the next export would ship.
-    std::map<std::string, bool> isExport;  // folder (project-relative) -> it or a parent holds the marker
-    std::function<bool(const std::string&)> inExport = [&](const std::string& dir) {
-        if (dir.empty()) return false;
-        if (auto it = isExport.find(dir); it != isExport.end()) return it->second;
-        std::error_code ec;
-        bool r = stdfs::exists(os_path(p.dir / fs::path_from_utf8(dir) / kExportMarkerFile), ec);
-        if (!r) r = inExport(dir.find('/') == std::string::npos ? std::string() : dir.substr(0, dir.rfind('/')));
-        return isExport[dir] = r;
-    };
-    files.erase(std::remove_if(files.begin(), files.end(),
-                               [&](const std::string& f) {
-                                   const std::size_t slash = f.rfind('/');
-                                   return slash != std::string::npos && inExport(f.substr(0, slash));
-                               }),
-                files.end());
     return files;
 }
 
@@ -1220,6 +1210,21 @@ Json ExportPlan::to_json() const {
     return j;
 }
 
+// The folder collect_game_files must not walk into for an export whose output parent is `outParent`: the output folder
+// when it sits in the project itself, else its parent (as export_project does).
+static stdfs::path scan_output_exclusion(const Project& p, const stdfs::path& outParent, const stdfs::path& outRoot) {
+    return outParent == p.dir ? outRoot : outParent;
+}
+
+Result<SecretScanResult> scan_export_for_secrets(const ExportOptions& options) {
+    auto planned = make_plan(options);
+    if (!planned.ok()) return planned.error();
+    const Plan& plan = planned.value();
+    const Project& p = plan.project;
+    return scan_for_secrets(p.dir, files_for_secret_scan(p, scan_output_exclusion(p, plan.outParent, plan.outRoot)),
+                            p.settings.secretScanAllow);
+}
+
 Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir, const std::string& outDir) {
     ExportOptions o;
     o.projectDir = projectDir;
@@ -1228,9 +1233,12 @@ Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir,
     if (!project.ok()) return project.error();
     const Project& p = project.value();
     std::error_code ec;
-    const stdfs::path outAbs =
-        outDir.empty() ? stdfs::path() : stdfs::weakly_canonical(stdfs::absolute(outDir, ec), ec);
-    return scan_for_secrets(p.dir, files_for_secret_scan(p, outAbs), p.settings.secretScanAllow);
+    // The same folder an export writes to: the default is build/export; an output folder that is the project itself leaves
+    // only the folders with the export marker out (the one export would write is not known before a platform is chosen).
+    const stdfs::path outParent = outDir.empty() ? p.dir / "build" / "export" : stdfs::path(outDir);
+    const stdfs::path outAbs = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
+    return scan_for_secrets(p.dir, files_for_secret_scan(p, outAbs == p.dir ? stdfs::path() : outAbs),
+                            p.settings.secretScanAllow);
 }
 
 Result<ExportPlan> plan_export(const ExportOptions& options) {
@@ -1284,7 +1292,7 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     // error in a release export and a warning in a development one.
     {
         const SecretScanResult found =
-            scan_for_secrets(p.dir, files_for_secret_scan(p, plan.outParent == p.dir ? outRoot : plan.outParent),
+            scan_for_secrets(p.dir, files_for_secret_scan(p, scan_output_exclusion(p, plan.outParent, outRoot)),
                              p.settings.secretScanAllow);
         report.secretScan = found;
         if (options.release && found.secrets() > 0) return secret_scan_release_failure(found);
@@ -1341,7 +1349,14 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     if (ec) return err("export: cannot create '" + generic(outRoot) + "': " + ec.message());
     if (auto r = write_text(outRoot / kExportMarkerFile, marker_text(p, platform)); !r.ok()) return r.error();
 
-    std::vector<std::string> files = collect_game_files(p, plan.outParent == p.dir ? outRoot : plan.outParent);
+    std::vector<std::string> earlierExports;
+    std::vector<std::string> files =
+        collect_game_files(p, scan_output_exclusion(p, plan.outParent, outRoot), &earlierExports);
+    for (const std::string& dir : earlierExports)
+        report.warnings.push_back(
+            "The folder '" + dir +
+            "' holds an earlier export (it has a .factoria-export file), so it is not packed into this "
+            "one. Delete it, or move it out of the project, to silence this warning.");
     // The release keystore never ships: a keystore kept inside the project folder would end up in the app.
     if (const std::string keystore = p.settings.android.signing.keystore;
         !keystore.empty() && !stdfs::path(keystore).is_absolute()) {
@@ -1562,16 +1577,15 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             auto plan = plan_export(o);
             if (!plan.ok()) throw CommandError("failed", plan.error().message, plan.error().hint);
             // The scan is part of what a real export checks first (a release stops on a secret): a dry run reports it too.
-            auto found = scan_project_for_secrets(projectDir, o.outDir);
-            Json out = plan->to_json();
-            if (found.ok()) {
-                if (o.release && found->secrets() > 0) {
-                    const Error e = secret_scan_release_failure(*found);
-                    throw CommandError("failed", e.message, e.hint);
-                }
-                out["secretScan"] = found->to_json();
-                for (std::string& w : secret_scan_warnings(*found)) out["warnings"].push_back(std::move(w));
+            auto found = scan_export_for_secrets(o);
+            if (!found.ok()) throw CommandError("failed", found.error().message, found.error().hint);
+            if (o.release && found->secrets() > 0) {
+                const Error e = secret_scan_release_failure(*found);
+                throw CommandError("failed", e.message, e.hint);
             }
+            Json out = plan->to_json();
+            out["secretScan"] = found->to_json();
+            for (std::string& w : secret_scan_warnings(*found)) out["warnings"].push_back(std::move(w));
             return out;
         }
         auto r = export_project(o);

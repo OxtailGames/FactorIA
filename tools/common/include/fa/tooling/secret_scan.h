@@ -1,6 +1,6 @@
-// What an export is about to ship that should stay private: secrets (keys, tokens, keystores, .env files) and the source
-// files of art and audio tools no game reads (.psd, .blend, .flp ...). One scanner for `project.export` (an ERROR in a
-// --release export, a warning in a development one) and `project.validate` (warnings, before any export). See
+// What an export is about to ship that should stay private: secrets (keys, tokens, keystores, .env files) and the
+// source files of art and audio tools no game reads (.psd, .blend, .flp ...). One scanner for `project.export` (an
+// ERROR in a --release export, a warning in a development one) and `project.validate` (warnings, before any export). See
 // docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack".
 #pragma once
 
@@ -25,8 +25,8 @@ struct SecretScanRule {
 const std::vector<SecretScanRule>& secret_scan_rules();  // the whole table, in the order the scanner tries them
 const SecretScanRule* find_secret_scan_rule(const std::string& id);
 
-// One entry of `export.secretScan.allow`: a finding of `rule` ("" = any rule) in a file `path` (a glob like export.exclude,
-// a folder too) is accepted as not secret.
+// One entry of `export.secretScan.allow`: a finding of `rule` ("" = any rule) in a file `path` (a glob like
+// export.exclude, a folder too) is accepted as not secret.
 struct SecretScanAllow {
     std::string path;
     std::string rule;
@@ -67,17 +67,20 @@ struct SecretScanResult {
     Json to_json() const;
 };
 
-// Scans `files` (project-relative paths, as `collect_game_files` lists them) under `root`. Text files are read, in chunks, up to the total cap;
-// every other file only by its name and its first bytes (a keystore by extension and magic), so a 2 GB video costs a 4 KiB
-// read. Deterministic: the same files give the same findings.
+// Scans `files` (project-relative paths, as `collect_game_files` lists them) under `root`. Text files are read, in
+// chunks, up to the total cap (scripts and small text files first, big files last); every other file only by its name
+// and its first bytes (a keystore by extension and magic), so a 2 GB video costs a 4 KiB read. Deterministic: the same
+// files give the same findings.
 SecretScanResult scan_for_secrets(const std::filesystem::path& root, const std::vector<std::string>& files,
                                   const std::vector<SecretScanAllow>& allow, const SecretScanLimits& limits = {});
 
 // Scans what an export of the project in `projectDir` would ship (its own file list, export.exclude and
-// export.secretScan.allow applied; `outDir` = the output folder of an export, which is never scanned). Fails only when the project cannot be read.
+// export.secretScan.allow applied; `outDir` = the output folder of an export, which is never scanned, "" = the default
+// build/export). Fails only when the project cannot be read.
 Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir, const std::string& outDir = {});
 
-// The text that stops a --release export when `r` holds secrets (up to 10 lines, each a finding's message); "" without any.
+// The text that stops a --release export when `r` holds secrets (up to 10 lines, each a finding's message); "" without
+// any.
 std::string secret_scan_release_error(const SecretScanResult& r);
 // The warnings an export or validate reports for `r`: one per finding (at most 20) and one for a cap.
 std::vector<std::string> secret_scan_warnings(const SecretScanResult& r);
