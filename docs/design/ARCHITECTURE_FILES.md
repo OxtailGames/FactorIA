@@ -358,6 +358,9 @@ on bytes, so one function serves a Windows `.exe`, a Mach-O, an ELF, the `libfac
 - **No zero byte in an unpatched slot** (filler `0xA5`, version and flags one byte each): a Web build's `wasm-opt` memory packing
   may split a data segment at long runs of zeros, and the patcher needs the slot in one piece. (No Emscripten toolchain was
   available when this was written: that a `.wasm` stores the slot raw is not yet checked on a real Web build.)
+- **A universal macOS player has one slot per slice.** `factoria setup players` installs a fat Mach-O (x86_64 and arm64, `0xCAFEBABE`
+  or `0xCAFEBABF`); the patcher finds exactly one marker inside each slice and none outside the slices, patches every slice (each
+  with its own mask) and `read_player_slot` requires the slices to agree. Any other file must hold exactly one marker.
 - **The mask is obfuscation.** The pack key is stored XOR a random mask that changes on every patch: `strings` and a grep for
   random-looking bytes do not find it, a debugger does. Protecting the files of a game against being copied out of its pack at a
   glance is what it is for.

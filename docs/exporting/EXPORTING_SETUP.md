@@ -412,7 +412,7 @@ The folder is `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...`
 `.factoria` folder). `<name>` is the project's `id` from `factoria.json` with every character other than letters, digits, `.`, `_`
 and `-` turned into `_`, a hash of the exact id added when that changed anything (so two ids never share a folder), and `_` in
 front of a name Windows reserves. A project with no `id` has no key store: set one first. The files are readable by their owner only.
-A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys).
+A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys). A path that cannot be resolved (for example a loop of symbolic links) counts as inside the project and is refused as well.
 
 ```bash
 factoria call project.keys '{"action":"status"}'      # paths, whether each key exists, where it comes from, the public key and its id

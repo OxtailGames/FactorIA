@@ -102,7 +102,8 @@ TEST_CASE("player_slot_patch: zero or two slots are refused with an error that s
     CHECK(rc.error().message.find("ends inside") != std::string::npos);
 }
 
-TEST_CASE("player_slot_patch: values round-trip, the pack key is masked in the bytes, and a patch replaces what was there") {
+TEST_CASE(
+    "player_slot_patch: values round-trip, the pack key is masked in the bytes, and a patch replaces what was there") {
     auto bytes = fake_player(1);
     const crypto::Key packKey = key_of(40);
     const crypto::Ed25519PublicKey pub = public_of(9);
@@ -140,10 +141,12 @@ TEST_CASE("player_slot_patch: values round-trip, the pack key is masked in the b
 
 TEST_CASE("player_slot_patch: the bytes the slot keeps for later fields are left as found") {
     auto bytes = fake_player(1);
-    for (std::size_t i = kPlayerSlotReservedAt; i < kPlayerSlotSize; ++i) bytes[1000 + i] = static_cast<std::uint8_t>(i);
+    for (std::size_t i = kPlayerSlotReservedAt; i < kPlayerSlotSize; ++i)
+        bytes[1000 + i] = static_cast<std::uint8_t>(i);
     bytes[1000 + 17] = 0x77;  // a byte next to the version
     REQUIRE(patch_player_slot_bytes(bytes, PlayerSlotValues{key_of(3), public_of(4)}, "p").ok());
-    for (std::size_t i = kPlayerSlotReservedAt; i < kPlayerSlotSize; ++i) CHECK(bytes[1000 + i] == static_cast<std::uint8_t>(i));
+    for (std::size_t i = kPlayerSlotReservedAt; i < kPlayerSlotSize; ++i)
+        CHECK(bytes[1000 + i] == static_cast<std::uint8_t>(i));
     CHECK(bytes[1000 + 17] == 0x77);
 }
 
@@ -265,3 +268,123 @@ TEST_CASE("player_slot_patch: the real player carries exactly one slot") {
     CHECK(info->version == kPlayerSlotVersion);
 }
 #endif
+
+namespace {
+
+void put_be32(std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t x) {
+    for (int i = 0; i < 4; ++i) v[at + i] = static_cast<std::uint8_t>(x >> (24 - 8 * i));
+}
+void put_be64(std::vector<std::uint8_t>& v, std::size_t at, std::uint64_t x) {
+    put_be32(v, at, static_cast<std::uint32_t>(x >> 32));
+    put_be32(v, at + 4, static_cast<std::uint32_t>(x));
+}
+
+// A universal Mach-O made of `slices` (each one a fake player), 0xCAFEBABE (fat_arch) or 0xCAFEBABF (fat_arch_64), the slices
+// 4 KiB aligned as lipo lays them out.
+std::vector<std::uint8_t> make_fat(const std::vector<std::vector<std::uint8_t>>& slices, bool is64,
+                                   std::vector<std::size_t>* starts = nullptr) {
+    const std::size_t entry = is64 ? 32 : 20;
+    std::vector<std::uint8_t> out(8 + slices.size() * entry, 0);
+    put_be32(out, 0, is64 ? 0xCAFEBABFu : 0xCAFEBABEu);
+    put_be32(out, 4, static_cast<std::uint32_t>(slices.size()));
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+        out.resize((out.size() + 4095) / 4096 * 4096, 0);
+        const std::size_t off = out.size();
+        out.insert(out.end(), slices[i].begin(), slices[i].end());
+        if (starts) starts->push_back(off);
+        const std::size_t e = 8 + i * entry;
+        put_be32(out, e, i == 0 ? 0x01000007u : 0x0100000Cu);  // x86_64, arm64
+        put_be32(out, e + 4, 3);
+        if (is64) {
+            put_be64(out, e + 8, off);
+            put_be64(out, e + 16, slices[i].size());
+            put_be32(out, e + 24, 12);
+        } else {
+            put_be32(out, e + 8, static_cast<std::uint32_t>(off));
+            put_be32(out, e + 12, static_cast<std::uint32_t>(slices[i].size()));
+            put_be32(out, e + 16, 12);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("player_slot_patch: a universal Mach-O is patched in every slice, each with its own mask") {
+    for (const bool is64 : {false, true}) {
+        CAPTURE(is64);
+        std::vector<std::size_t> starts;
+        auto fat = make_fat({fake_player(1), fake_player(1)}, is64, &starts);
+        const crypto::Key packKey = key_of(50);
+        const crypto::Ed25519PublicKey pub = public_of(12);
+        auto slots = find_player_slots(fat, "game");
+        REQUIRE(slots.ok());
+        REQUIRE(slots->size() == 2);
+        CHECK((*slots)[0] == starts[0] + 1000);
+        CHECK((*slots)[1] == starts[1] + 1000);
+        CHECK_FALSE(find_player_slot(fat, "game").ok());  // two slots, no single one
+
+        const auto header = std::vector<std::uint8_t>(fat.begin(), fat.begin() + 8 + 2 * (is64 ? 32 : 20));
+        REQUIRE(patch_player_slot_bytes(fat, PlayerSlotValues{packKey, pub}, "game").ok());
+        CHECK(std::equal(header.begin(), header.end(), fat.begin()));
+        auto info = read_player_slot_bytes(fat, "game");
+        REQUIRE(info.ok());
+        CHECK(info->slices == 2);
+        CHECK(info->hasPackKey);
+        CHECK(info->packKeySha256 == crypto::hex_encode(crypto::sha256(packKey)));
+        CHECK(info->publicKeyHex == crypto::hex_encode(pub));
+        // Own mask per slice: the masked bytes of the two slots differ although the key is the same.
+        CHECK(!std::equal(fat.begin() + (*slots)[0] + kPlayerSlotMaskAt,
+                          fat.begin() + (*slots)[0] + kPlayerSlotMaskAt + 32,
+                          fat.begin() + (*slots)[1] + kPlayerSlotMaskAt));
+        CHECK(std::search(fat.begin(), fat.end(), packKey.begin(), packKey.end()) == fat.end());
+
+        // Slices that disagree are reported, not read as one.
+        auto odd = fat;
+        REQUIRE(patch_player_slot_bytes(std::span<std::uint8_t>(odd).subspan(starts[1]),
+                                        PlayerSlotValues{key_of(51), pub}, "slice")
+                    .ok());
+        auto disagree = read_player_slot_bytes(odd, "game");
+        REQUIRE_FALSE(disagree.ok());
+        CHECK(disagree.error().message.find("do not hold the same keys") != std::string::npos);
+    }
+}
+
+TEST_CASE("player_slot_patch: a universal Mach-O with a slice without a slot, or a stray one, is refused whole") {
+    auto noSlot = make_fat({fake_player(1), fake_player(0)}, false);
+    const auto before = noSlot;
+    auto r = patch_player_slot_bytes(noSlot, PlayerSlotValues{key_of(1), std::nullopt}, "game");
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("slice 2 of 2") != std::string::npos);
+    CHECK(noSlot == before);  // the first slice was not patched either
+
+    auto twoInSlice = make_fat({fake_player(1), fake_player(2)}, false);
+    CHECK_FALSE(patch_player_slot_bytes(twoInSlice, PlayerSlotValues{}, "game").ok());
+
+    // A slot in the padding between the header and the first slice belongs to no slice.
+    auto stray = make_fat({fake_player(1), fake_player(1)}, false);
+    const auto marker = player_slot_marker();
+    std::copy(marker.begin(), marker.end(), stray.begin() + 100);
+    auto rs = patch_player_slot_bytes(stray, PlayerSlotValues{}, "game");
+    REQUIRE_FALSE(rs.ok());
+    CHECK(rs.error().message.find("3 FactorIA player slots") != std::string::npos);
+
+    // 0xCAFEBABE with a slice that does not fit (a Java class file starts so too) is an ordinary file: one slot, as before.
+    auto notFat = fake_player(1);
+    put_be32(notFat, 0, 0xCAFEBABEu);
+    put_be32(notFat, 4, 52);
+    CHECK(patch_player_slot_bytes(notFat, PlayerSlotValues{key_of(2), std::nullopt}, "class").ok());
+}
+
+TEST_CASE("player_slot_patch: a universal Mach-O file is patched and read through its path") {
+    testing::TempDir dir;
+    const stdfs::path file = dir.path / "universal_player";
+    const auto fat = make_fat({fake_player(1), fake_player(1)}, false);
+    testing::write_all(file, std::string(fat.begin(), fat.end()));
+    const std::string path = fs::path_to_utf8(file);
+    REQUIRE(patch_player_slot(path, PlayerSlotValues{key_of(60), public_of(61)}).ok());
+    auto info = read_player_slot(path);
+    REQUIRE(info.ok());
+    CHECK(info->slices == 2);
+    CHECK(info->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(60))));
+}

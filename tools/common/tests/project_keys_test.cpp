@@ -56,8 +56,10 @@ struct EnvGuard {
 #if defined(_WIN32)
         _putenv_s(name.c_str(), value ? value : "");
 #else
-        if (value) setenv(name.c_str(), value, 1);
-        else unsetenv(name.c_str());
+        if (value)
+            setenv(name.c_str(), value, 1);
+        else
+            unsetenv(name.c_str());
 #endif
     }
 };
@@ -80,7 +82,8 @@ TEST_CASE("project_keys: the folder name of an id is safe, stable and tells diff
     CHECK(project_key_folder_name("CON").front() == '_');
     CHECK(project_key_folder_name("com1.x").front() == '_');
     CHECK(project_key_folder_name(std::string(300, 'a')).size() <= 64 + 9);
-    CHECK(project_key_folder_name(reinterpret_cast<const char*>(u8"caf\u00e9")).find("caf") == 0);  // non-ASCII letters never reach the file system
+    CHECK(project_key_folder_name(reinterpret_cast<const char*>(u8"caf\u00e9")).find("caf") ==
+          0);  // non-ASCII letters never reach the file system
 }
 
 TEST_CASE("project_keys: an id is required, and the error says how to set one") {
@@ -167,7 +170,8 @@ TEST_CASE("project_keys: the environment wins over the files and a variable that
     CHECK(fromEnv->packKeySource == KeySource::Environment);
     CHECK(fromEnv->signingKeySource == KeySource::Environment);
     CHECK(crypto::hex_encode(fromEnv->packKey) == kHex64);
-    CHECK(fromEnv->public_key_hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");  // RFC 8032 test 1
+    CHECK(fromEnv->public_key_hex() ==
+          "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");  // RFC 8032 test 1
     CHECK(fromEnv->packKey != files->packKey);
 
     // Only one variable: the other key comes from the file.
@@ -242,6 +246,16 @@ TEST_CASE("project_keys: a key store inside the project is refused") {
     CHECK(path_is_inside(s.dir(), s.dir()));
     CHECK_FALSE(path_is_inside(fs::path_to_utf8(s.home.path), s.dir()));
     CHECK_FALSE(path_is_inside(fs::path_to_utf8(s.project.path.parent_path()), s.dir()));
+    // Fails closed: what cannot be resolved counts as inside, so a secret is never written there.
+    CHECK(path_is_inside("", s.dir()));
+    CHECK(path_is_inside(fs::path_to_utf8(s.home.path), ""));
+#if !defined(_WIN32)
+    // A loop of symbolic links cannot be resolved (weakly_canonical fails): refused, not "outside".
+    std::error_code ec;
+    stdfs::create_symlink("loopB", s.home.path / "loopA", ec);
+    stdfs::create_symlink("loopA", s.home.path / "loopB", ec);
+    if (!ec) CHECK(path_is_inside(fs::path_to_utf8(s.home.path / "loopA" / "keys.env"), s.dir()));
+#endif
 }
 
 TEST_CASE("project_keys: a home folder with non-ASCII letters works") {
@@ -315,8 +329,7 @@ TEST_CASE("project.keys: status shows where the keys are and never a secret; cre
     // exportEnv: a file outside the project, owner-only, never overwritten, never inside the project.
     testing::TempDir out;
     const std::string target = fs::path_to_utf8(out.path / "ci.env");
-    CommandResult exported =
-        registry.call("project.keys", Json::object({{"action", "exportEnv"}, {"file", target}}));
+    CommandResult exported = registry.call("project.keys", Json::object({{"action", "exportEnv"}, {"file", target}}));
     REQUIRE_MESSAGE(exported.ok, exported.error.dump());
     CHECK(exported.result.dump().find(packHex) == std::string::npos);
     const std::string text = testing::read_all(out.path / "ci.env");

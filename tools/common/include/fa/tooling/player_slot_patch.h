@@ -8,6 +8,9 @@
 // Authenticode signature, an APK signature): patch FIRST, sign afterwards. A signed file patched afterwards fails its own check;
 // on macOS arm64 the kernel refuses to start it.
 //
+// A universal macOS player (a fat Mach-O, 0xCAFEBABE or 0xCAFEBABF) holds one slot per slice: patch_player_slot patches every slice
+// (each with its own random mask) and read_player_slot reads them all and requires that they agree.
+//
 // A player that has no slot (built before this version) or has more than one is refused with an error that names the file:
 // zero markers mean the file is no player of this version, two or more mean something else carries a copy of the slot too (a
 // program that bundles a player, a file patched by another tool).
@@ -19,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "fa/core/crypto.h"
 #include "fa/core/player_slot.h"
@@ -36,7 +40,9 @@ struct PlayerSlotValues {
 // What a slot holds, without the secret: the pack key shows only as the SHA-256 of the key (64 hex characters), which tells
 // two keys apart and reveals nothing of either.
 struct PlayerSlotInfo {
-    std::size_t offset = 0;  // where the marker is in the file
+    std::size_t offset = 0;  // where the marker is in the file (of the first slice in a universal Mach-O)
+    std::size_t slices =
+        1;  // 1, or the number of slices of a universal Mach-O (each has its own slot; they must agree)
     std::uint32_t version = 0;
     bool hasPackKey = false;
     std::string packKeySha256;  // hex of the SHA-256 of the unmasked pack key; "" when there is none
@@ -49,8 +55,14 @@ struct PlayerSlotInfo {
 // follow it. `what` names the file in the error ("game.exe").
 Result<std::size_t> find_player_slot(std::span<const std::uint8_t> bytes, std::string_view what);
 
+// Every slot of the file: one offset, or, for a universal (fat) Mach-O (`factoria setup players` installs one on macOS: x86_64 and
+// arm64 in one file), one per slice, in the order of the fat header. A universal file must hold exactly one marker in each slice
+// and none outside the slices; every other file exactly one in all. find_player_slot gives an Error for a file with several.
+Result<std::vector<std::size_t>> find_player_slots(std::span<const std::uint8_t> bytes, std::string_view what);
+
 // Writes `values` into the slot of `bytes`, in place. The marker is found first: nothing changes when it is not found exactly once.
-Result<void> patch_player_slot_bytes(std::span<std::uint8_t> bytes, const PlayerSlotValues& values, std::string_view what);
+Result<void> patch_player_slot_bytes(std::span<std::uint8_t> bytes, const PlayerSlotValues& values,
+                                     std::string_view what);
 
 // patch_player_slot_bytes on a file (UTF-8 path), written the safe way: a temporary file in the same folder, then an atomic
 // replace (fs::replace_file: it waits for a reader that holds the file for a moment on Windows), so a failure leaves the

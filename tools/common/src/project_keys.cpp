@@ -65,26 +65,30 @@ std::string key_store_root(const ExportEnvLookup& env, std::string* why) {
     if (auto h = env(homeVar); !h.empty()) {
         const stdfs::path p = fs::path_from_utf8(h);
         if (!p.is_absolute()) {
-            *why = std::string(homeVar) + " is a relative path, which would put the key store wherever the program runs.";
+            *why =
+                std::string(homeVar) + " is a relative path, which would put the key store wherever the program runs.";
             return {};
         }
         return fs::path_to_utf8(p / ".factoria" / "keys" / "projects");
     }
-    *why = std::string("This computer has no home folder for FactorIA (neither FACTORIA_HOME nor ") + homeVar + " is set).";
+    *why = std::string("This computer has no home folder for FactorIA (neither FACTORIA_HOME nor ") + homeVar +
+           " is set).";
     return {};
 }
 
 Error no_home_error(const std::string& why) {
-    return make_error("Cannot find where the release keys live: " + why,
-                      "Set FACTORIA_HOME to a folder outside your project (the keys go to $FACTORIA_HOME/keys/projects/<name>), or "
-                      "give the keys through the environment: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED.");
+    return make_error(
+        "Cannot find where the release keys live: " + why,
+        "Set FACTORIA_HOME to a folder outside your project (the keys go to $FACTORIA_HOME/keys/projects/<name>), or "
+        "give the keys through the environment: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED.");
 }
 
 Error inside_project_error(const ProjectKeyPaths& paths, const std::string& projectDir) {
-    return make_error("The release key folder '" + paths.folder + "' is inside the project folder '" + projectDir +
-                          "': the keys would be committed or shipped with the game, so FactorIA does not read or write them there.",
-                      "Point FACTORIA_HOME at a folder outside the project (for example your home folder), or give the keys through "
-                      "the environment: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED.");
+    return make_error(
+        "The release key folder '" + paths.folder + "' is inside the project folder '" + projectDir +
+            "': the keys would be committed or shipped with the game, so FactorIA does not read or write them there.",
+        "Point FACTORIA_HOME at a folder outside the project (for example your home folder), or give the keys through "
+        "the environment: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED.");
 }
 
 void wipe(std::string& s) {
@@ -110,16 +114,20 @@ Result<EnvKey> read_env_key(const ExportEnvLookup& env, const char* name) {
     return out;
 }
 
-Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, const std::string& shown, std::vector<std::string>& warnings) {
+Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, const std::string& shown,
+                                                   std::vector<std::string>& warnings) {
     std::error_code ec;
     if (!stdfs::is_regular_file(file, ec))
-        return make_error("The key file '" + shown + "' is not a file.", "Delete it and let FactorIA create a new key, or restore it from your backup.");
+        return make_error("The key file '" + shown + "' is not a file.",
+                          "Delete it and let FactorIA create a new key, or restore it from your backup.");
     const std::uintmax_t size = stdfs::file_size(file, ec);
     if (!ec && size > kMaxKeyFileSize)
-        return make_error("The key file '" + shown + "' is " + std::to_string(size) + " bytes; a key file is one line of 64 hex characters.",
+        return make_error("The key file '" + shown + "' is " + std::to_string(size) +
+                              " bytes; a key file is one line of 64 hex characters.",
                           "Restore the file from your backup.");
     auto bytes = fs::read_bytes(fs::path_to_utf8(file));
-    if (!bytes) return make_error("Cannot read the key file '" + shown + "': " + bytes.error().message, bytes.error().hint);
+    if (!bytes)
+        return make_error("Cannot read the key file '" + shown + "': " + bytes.error().message, bytes.error().hint);
     std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     crypto::secure_zero(bytes->data(), bytes->size());
     auto parsed = parse_key_hex(text, "the key file '" + shown + "'");
@@ -127,7 +135,8 @@ Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, cons
 #if !defined(_WIN32)
     const auto perms = stdfs::status(file, ec).permissions();
     if (!ec && (perms & (stdfs::perms::group_all | stdfs::perms::others_all)) != stdfs::perms::none)
-        warnings.push_back("The key file '" + shown + "' can be read by other users of this computer; run `chmod 600` on it.");
+        warnings.push_back("The key file '" + shown +
+                           "' can be read by other users of this computer; run `chmod 600` on it.");
 #endif
     if (!parsed) return parsed.error();
     return *parsed;
@@ -242,23 +251,34 @@ std::string project_key_folder_name(std::string_view id) {
         changed = true;
     }
     if (changed) {
-        const auto digest = crypto::sha256(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(id.data()), id.size()));
+        const auto digest =
+            crypto::sha256(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(id.data()), id.size()));
         name += "-" + crypto::hex_encode(std::span<const std::uint8_t>(digest.data(), 4));
     }
     return name;
 }
 
 bool path_is_inside(const std::string& path, const std::string& folder) {
-    if (path.empty() || folder.empty()) return false;
+    // Fail closed: this guards where secrets are written, so a path or folder that cannot be resolved (empty, a symlink loop, a
+    // name the file system refuses) counts as inside and the caller refuses it.
+    if (path.empty() || folder.empty()) return true;
     std::error_code ec;
-    const stdfs::path root = fs::path_from_utf8(folder);
+    stdfs::path root = stdfs::weakly_canonical(stdfs::absolute(fs::path_from_utf8(folder), ec), ec);
+    if (ec) return true;
     stdfs::path p = stdfs::weakly_canonical(stdfs::absolute(fs::path_from_utf8(path), ec), ec);
-    if (ec) return false;
-    // Walk up from the path; the first part that exists and is the same file as `folder` says it is inside. Parts that do not
-    // exist yet cannot be the folder, and `equivalent` resolves links, case and short names where the system has them.
+    if (ec) return true;
+    // Walk up from the path; the first part that exists and is the same file as `folder` says it is inside (`equivalent`
+    // resolves links, case and short names where the system has them). A folder that does not exist yet cannot be compared that
+    // way, so the resolved text is compared too.
     for (;;) {
+        if (p == root) return true;
         std::error_code e2;
-        if (stdfs::exists(p, e2) && stdfs::equivalent(p, root, e2) && !e2) return true;
+        const bool exists = stdfs::exists(p, e2);
+        if (e2) return true;
+        if (exists) {
+            const bool same = stdfs::equivalent(p, root, e2);
+            if (!e2 && same) return true;
+        }
         const stdfs::path parent = p.parent_path();
         if (parent.empty() || parent == p) return false;
         p = parent;
@@ -268,7 +288,9 @@ bool path_is_inside(const std::string& path, const std::string& folder) {
 Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const ExportEnvLookup& env) {
     const stdfs::path manifest = fs::path_from_utf8(projectDir) / "factoria.json";
     auto j = load_json_file(fs::path_to_utf8(manifest));
-    if (!j) return make_error("Cannot find the key folder of the project '" + projectDir + "': " + j.error().message, j.error().hint);
+    if (!j)
+        return make_error("Cannot find the key folder of the project '" + projectDir + "': " + j.error().message,
+                          j.error().hint);
     ProjectKeyPaths out;
     if (j->is_object()) {
         auto it = j->find("id");
@@ -276,9 +298,11 @@ Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const E
     }
     out.name = project_key_folder_name(out.projectId);
     if (out.name.empty())
-        return make_error("factoria.json of '" + projectDir + "' has no \"id\", and the release keys are kept under the project's id.",
-                          "Set \"id\" in factoria.json to a reverse-domain name that stays the same for the life of the game, for "
-                          "example \"com.yourstudio.yourgame\".");
+        return make_error(
+            "factoria.json of '" + projectDir +
+                "' has no \"id\", and the release keys are kept under the project's id.",
+            "Set \"id\" in factoria.json to a reverse-domain name that stays the same for the life of the game, for "
+            "example \"com.yourstudio.yourgame\".");
     std::string why;
     const std::string root = key_store_root(env, &why);
     if (root.empty()) {
@@ -297,20 +321,24 @@ Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const E
 Result<std::array<std::uint8_t, 32>> parse_key_hex(std::string_view text, const std::string& what) {
     const std::string t = trimmed_copy(text);
     if (t.size() != 64)
-        return make_error(
-            "A key is 64 hex characters (32 bytes), and " + what + " has " + std::to_string(t.size()) + ".",
-            "Use the 64 characters `factoria call project.keys '{\"action\":\"exportEnv\",\"file\":\"<a file outside the project>\"}'` "
-            "writes (digits 0-9 and letters a-f, nothing else).");
+        return make_error("A key is 64 hex characters (32 bytes), and " + what + " has " + std::to_string(t.size()) +
+                              ".",
+                          "Use the 64 characters `factoria call project.keys '{\"action\":\"exportEnv\",\"file\":\"<a "
+                          "file outside the project>\"}'` "
+                          "writes (digits 0-9 and letters a-f, nothing else).");
     std::array<std::uint8_t, 32> out{};
     for (std::size_t i = 0; i < out.size(); ++i) {
         int v[2];
         for (int k = 0; k < 2; ++k) {
             const char c = t[i * 2 + std::size_t(k)];
-            v[k] = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            v[k] = c >= '0' && c <= '9'   ? c - '0'
+                   : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                   : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                          : -1;
             if (v[k] < 0) {
                 crypto::secure_zero(out.data(), out.size());
-                return make_error("A key is hex text (0-9, a-f), and the character at position " + std::to_string(i * 2 + std::size_t(k)) +
-                                      " of " + what + " is not a hex digit.",
+                return make_error("A key is hex text (0-9, a-f), and the character at position " +
+                                      std::to_string(i * 2 + std::size_t(k)) + " of " + what + " is not a hex digit.",
                                   "Copy the key again without quotes, spaces or line breaks inside it.");
             }
         }
@@ -322,15 +350,9 @@ Result<std::array<std::uint8_t, 32>> parse_key_hex(std::string_view text, const 
 // ---- ProjectKeys --------------------------------------------------------------------------------------------------------
 
 ProjectKeys::ProjectKeys(ProjectKeys&& other) noexcept
-    : paths(std::move(other.paths)),
-      packKey(other.packKey),
-      hasPackKey(other.hasPackKey),
-      packKeySource(other.packKeySource),
-      signing(std::move(other.signing)),
-      hasSigningKey(other.hasSigningKey),
-      signingKeySource(other.signingKeySource),
-      created(std::move(other.created)),
-      warnings(std::move(other.warnings)) {
+    : paths(std::move(other.paths)), packKey(other.packKey), hasPackKey(other.hasPackKey),
+      packKeySource(other.packKeySource), signing(std::move(other.signing)), hasSigningKey(other.hasSigningKey),
+      signingKeySource(other.signingKeySource), created(std::move(other.created)), warnings(std::move(other.warnings)) {
     crypto::secure_zero(other.packKey);
     other.hasPackKey = false;
     other.hasSigningKey = false;
@@ -357,7 +379,9 @@ ProjectKeys& ProjectKeys::operator=(ProjectKeys&& other) noexcept {
 
 ProjectKeys::~ProjectKeys() { crypto::secure_zero(packKey); }
 
-std::string ProjectKeys::public_key_hex() const { return hasSigningKey ? crypto::hex_encode(signing.publicKey) : std::string(); }
+std::string ProjectKeys::public_key_hex() const {
+    return hasSigningKey ? crypto::hex_encode(signing.publicKey) : std::string();
+}
 
 std::string ProjectKeys::key_id_hex() const {
     return hasSigningKey ? crypto::hex_encode(crypto::key_id_of(signing.publicKey)) : std::string();
@@ -369,7 +393,8 @@ Result<ProjectKeys> load_project_keys(const std::string& projectDir, const Expor
     return load_impl(projectDir, env, false);
 }
 
-Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKeyNeeds needs, const ExportEnvLookup& env) {
+Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKeyNeeds needs,
+                                        const ExportEnvLookup& env) {
     auto loaded = load_impl(projectDir, env, false);
     if (!loaded) return loaded.error();
     ProjectKeys keys = std::move(*loaded);
@@ -390,26 +415,31 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
         return make_error("Cannot create the release key folder '" + keys.paths.folder + "': " + ec.message(),
                           "Check that the folder's parent is writable, or set FACTORIA_HOME to another place.");
 #if !defined(_WIN32)
-    stdfs::permissions(folder, stdfs::perms::owner_all, stdfs::perm_options::replace, ec);  // 0700: the files are 0600 as well
+    stdfs::permissions(folder, stdfs::perms::owner_all, stdfs::perm_options::replace,
+                       ec);  // 0700: the files are 0600 as well
 #endif
 
     // Two exports at once must make one key: take the lock, look again, then write.
     ShareLock lock(share_env(), folder, -1, kKeysLockFileName);
     if (!lock.held())
-        return make_error("Cannot create the release keys in '" + keys.paths.folder + "': " +
-                              (lock.error().empty() ? std::string("the lock file could not be taken") : lock.error()),
-                          "Try again in a few seconds. A lock left by a program that crashed expires after about 10 s.");
+        return make_error(
+            "Cannot create the release keys in '" + keys.paths.folder +
+                "': " + (lock.error().empty() ? std::string("the lock file could not be taken") : lock.error()),
+            "Try again in a few seconds. A lock left by a program that crashed expires after about 10 s.");
     auto again = load_impl(projectDir, env, false);
     if (!again) return again.error();
     keys = std::move(*again);
 
     if (needs.packKey && !keys.hasPackKey) {
         std::array<std::uint8_t, 32> k{};
-        if (auto r = crypto::random_bytes(k); !r) return make_error("The operating system gave no random bytes for a key: " + r.error().message, r.error().hint);
+        if (auto r = crypto::random_bytes(k); !r)
+            return make_error("The operating system gave no random bytes for a key: " + r.error().message,
+                              r.error().hint);
         auto wrote = write_key_file(keys.paths.packKeyFile, k);
         if (!wrote) {
             crypto::secure_zero(k.data(), k.size());
-            return make_error("Cannot write the pack key to '" + keys.paths.packKeyFile + "': " + wrote.error().message, wrote.error().hint);
+            return make_error("Cannot write the pack key to '" + keys.paths.packKeyFile + "': " + wrote.error().message,
+                              wrote.error().hint);
         }
         keys.packKey = k;
         crypto::secure_zero(k.data(), k.size());
@@ -422,11 +452,14 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
         if (!pair) return pair.error();
         auto wrote = write_key_file(keys.paths.signingSeedFile, pair->seed);
         if (!wrote)
-            return make_error("Cannot write the signing key to '" + keys.paths.signingSeedFile + "': " + wrote.error().message, wrote.error().hint);
+            return make_error("Cannot write the signing key to '" + keys.paths.signingSeedFile +
+                                  "': " + wrote.error().message,
+                              wrote.error().hint);
         keys.signing = std::move(*pair);
         keys.hasSigningKey = true;
         keys.signingKeySource = KeySource::File;
-        keys.created.push_back("Created the pack-signing key " + keys.paths.signingSeedFile + " (key id " + keys.key_id_hex() + ").");
+        keys.created.push_back("Created the pack-signing key " + keys.paths.signingSeedFile + " (key id " +
+                               keys.key_id_hex() + ").");
     }
     return keys;
 }
@@ -436,10 +469,8 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
 namespace {
 
 Json key_state(const char* envName, bool exists, KeySource source, const std::string& file) {
-    return Json::object({{"exists", exists},
-                         {"source", key_source_name(source)},
-                         {"file", file},
-                         {"environmentVariable", envName}});
+    return Json::object(
+        {{"exists", exists}, {"source", key_source_name(source)}, {"file", file}, {"environmentVariable", envName}});
 }
 
 Json status_json(const ProjectKeys& k) {
@@ -455,7 +486,8 @@ Json status_json(const ProjectKeys& k) {
     Json warnings = Json::array();
     for (const auto& w : k.warnings) warnings.push_back(w);
     if (k.paths.insideProject)
-        warnings.push_back("The key folder is inside the project folder: its files are neither read nor written. Set FACTORIA_HOME to a folder outside the project.");
+        warnings.push_back("The key folder is inside the project folder: its files are neither read nor written. Set "
+                           "FACTORIA_HOME to a folder outside the project.");
     if (!warnings.empty()) r["warnings"] = warnings;
     return r;
 }
@@ -467,41 +499,51 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     info.name = "project.keys";
     info.category = "project";
     info.readOnly = false;
-    info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables.";
+    info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing "
+                   "ones, write them as CI variables.";
     info.description =
-        "A release export (`project.export` with `release`) encrypts game.pak with the PACK KEY and signs it with the PACK-SIGNING key. "
-        "Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\\.factoria\\...` on "
-        "Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name (project_key_folder_name). A key is made the first time a release needs it and "
-        "never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex characters each) "
-        "serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing key's PUBLIC key and key "
-        "id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only, outside the project, "
+        "A release export (`project.export` with `release`) encrypts game.pak with the PACK KEY and signs it with the "
+        "PACK-SIGNING key. "
+        "Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` "
+        "(`%USERPROFILE%\\.factoria\\...` on "
+        "Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name "
+        "(project_key_folder_name). A key is made the first time a release needs it and "
+        "never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex "
+        "characters each) "
+        "serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing "
+        "key's PUBLIC key and key "
+        "id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only, outside "
+        "the project, "
         "owner-only, never overwritten) for a CI's secret store. A key is never returned, logged or put in an error. "
         "Example: {\"action\":\"status\"}.";
-    info.details =
-        "Back up the key folder: a lost signing key means a new key, which installs already out there do not trust for patches. A key "
-        "folder inside the project is refused (it would be committed). Reflected: docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
+    info.details = "Back up the key folder: a lost signing key means a new key, which installs already out there do "
+                   "not trust for patches. A key "
+                   "folder inside the project is refused (it would be committed). Reflected: "
+                   "docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"properties",
           Json::object(
-              {{"action",
-                Json::object({{"type", "string"},
-                              {"enum", Json::array({"status", "create", "exportEnv"})},
-                              {"description",
-                               "status: report the keys without a secret (default). create: make the keys that are missing. exportEnv: "
-                               "make the missing keys and write FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED to `file` (command line only)."}})},
-               {"file",
-                Json::object({{"type", "string"},
-                              {"description",
-                               "exportEnv only: the file to write, an absolute path (or relative to the current folder) OUTSIDE the project. "
-                               "It must not exist; it is made readable by its owner only. Put it in your CI's secret store, then delete it."}})}})}});
+              {{"action", Json::object({{"type", "string"},
+                                        {"enum", Json::array({"status", "create", "exportEnv"})},
+                                        {"description", "status: report the keys without a secret (default). create: "
+                                                        "make the keys that are missing. exportEnv: "
+                                                        "make the missing keys and write FACTORIA_PACK_KEY and "
+                                                        "FACTORIA_PACK_SIGNING_SEED to `file` (command line only)."}})},
+               {"file", Json::object({{"type", "string"},
+                                      {"description", "exportEnv only: the file to write, an absolute path (or "
+                                                      "relative to the current folder) OUTSIDE the project. "
+                                                      "It must not exist; it is made readable by its owner only. Put "
+                                                      "it in your CI's secret store, then delete it."}})}})}});
     registry.add(info, [projectDir](const Json& args) {
         std::string action = tooling_detail::arg_string(args, "action", false, "status");
         if (action != "status" && action != "create" && action != "exportEnv")
-            fail("invalid_argument", "/action: '" + action + "' is not an action of project.keys.", "Use status, create or exportEnv.");
+            fail("invalid_argument", "/action: '" + action + "' is not an action of project.keys.",
+                 "Use status, create or exportEnv.");
         const std::string file = tooling_detail::arg_string(args, "file", false);
         if (action != "exportEnv" && !file.empty())
-            fail("invalid_argument", "/file: only the action exportEnv takes a file.", "Remove 'file', or use {\"action\":\"exportEnv\",\"file\":...}.");
+            fail("invalid_argument", "/file: only the action exportEnv takes a file.",
+                 "Remove 'file', or use {\"action\":\"exportEnv\",\"file\":...}.");
 
         if (action == "status") {
             auto keys = load_impl(projectDir, system_export_env(), true);
@@ -514,14 +556,18 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
             require_capability(Capability::WriteAnywhere, "project.keys",
                                "exportEnv writes the secret keys to a file outside the project");
             if (file.empty())
-                fail("invalid_argument", "/file: exportEnv needs the file to write.", "Example: {\"action\":\"exportEnv\",\"file\":\"/home/me/ci-keys.env\"}.");
+                fail("invalid_argument", "/file: exportEnv needs the file to write.",
+                     "Example: {\"action\":\"exportEnv\",\"file\":\"/home/me/ci-keys.env\"}.");
             target = abs_folder(file);
             if (path_is_inside(target, abs_folder(projectDir)))
-                fail("invalid_argument", "/file: '" + file + "' is inside the project folder, and secret keys must never be put there.",
+                fail("invalid_argument",
+                     "/file: '" + file + "' is inside the project folder, and secret keys must never be put there.",
                      "Choose a file outside the project, such as one in your home folder.");
             std::error_code ec;
             if (stdfs::exists(stdfs::symlink_status(fs::path_from_utf8(target), ec)))
-                fail("already_exists", "The file '" + file + "' already exists, and project.keys never overwrites a file that may hold keys.",
+                fail("already_exists",
+                     "The file '" + file +
+                         "' already exists, and project.keys never overwrites a file that may hold keys.",
                      "Choose another name, or delete the old file yourself.");
         }
 
@@ -538,7 +584,8 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
             std::string text;
             text.reserve(256);  // no reallocation: a freed buffer would keep the keys unwiped
             for (int i = 0; i < 2; ++i) {
-                std::string hex = crypto::hex_encode(i == 0 ? crypto::ByteView(keys->packKey) : crypto::ByteView(keys->signing.seed));
+                std::string hex =
+                    crypto::hex_encode(i == 0 ? crypto::ByteView(keys->packKey) : crypto::ByteView(keys->signing.seed));
                 text += i == 0 ? kPackKeyEnv : kPackSigningSeedEnv;
                 text += '=';
                 text += hex;
@@ -547,7 +594,9 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
             }
             auto wrote = fs::write_private_new(target, text);
             wipe(text);
-            if (!wrote) fail("failed", "The file '" + file + "' could not be written: " + wrote.error().message, wrote.error().hint);
+            if (!wrote)
+                fail("failed", "The file '" + file + "' could not be written: " + wrote.error().message,
+                     wrote.error().hint);
             r["file"] = target;
             r["variables"] = Json::array({kPackKeyEnv, kPackSigningSeedEnv});
         }

@@ -41,7 +41,8 @@ inline constexpr const char* kPackSigningSeedEnv = "FACTORIA_PACK_SIGNING_SEED";
 
 // For a caller's report after keys were created: say it, the developer must act on it.
 inline constexpr const char* kProjectKeysBackupNote =
-    "New release keys were created. Back up the key folder (a lost signing key means a new key, which the installs already out "
+    "New release keys were created. Back up the key folder (a lost signing key means a new key, which the installs "
+    "already out "
     "there do not trust for patches; a lost pack key means the packs you shipped cannot be rebuilt with the same key).";
 
 struct ProjectKeyNeeds {
@@ -54,9 +55,9 @@ const char* key_source_name(KeySource source);  // "missing" | "file" | "environ
 
 // Where a project's keys are, without reading or creating anything.
 struct ProjectKeyPaths {
-    std::string projectId;   // `id` of factoria.json
-    std::string name;        // the key folder's name, derived from the id
-    std::string folder;      // the key folder (UTF-8, absolute when the home folder is); "" when no home folder is known
+    std::string projectId;  // `id` of factoria.json
+    std::string name;       // the key folder's name, derived from the id
+    std::string folder;     // the key folder (UTF-8, absolute when the home folder is); "" when no home folder is known
     std::string packKeyFile;
     std::string signingSeedFile;
     bool insideProject = false;  // the folder is inside the project's own folder: files there are refused
@@ -72,7 +73,8 @@ std::string project_key_folder_name(std::string_view projectId);
 // Reads `id` from <projectDir>/factoria.json and derives the folder. Errors: no factoria.json, no `id` (the hint says how to set
 // one), no home folder to put the key store in. `insideProject` is set, not an error: a project whose keys all come from the
 // environment does not care where its key store would be.
-Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const ExportEnvLookup& env = system_export_env());
+Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir,
+                                          const ExportEnvLookup& env = system_export_env());
 
 // A project's keys, loaded. Secrets are wiped when the object dies.
 struct ProjectKeys {
@@ -115,6 +117,8 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
 Result<std::array<std::uint8_t, 32>> parse_key_hex(std::string_view text, const std::string& what);
 
 // True when `path` is the folder `folder` or lies inside it (symlinks, case and short names resolved for the parts that exist).
+// FAILS CLOSED: an empty path, or a path or folder that cannot be resolved (a symlink loop, ...), is reported as inside, because
+// the callers use it to keep secrets out of the project.
 bool path_is_inside(const std::string& path, const std::string& folder);
 
 // Registers `project.keys` (status, create, exportEnv) for the project in `projectDir`.
