@@ -17,7 +17,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/pack.h"
 #include "fa_test_paths.h"
-#include "../../../tools/fuzz/pack_v3_forge.h"
+#include "pack_v3_forge.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -692,6 +692,9 @@ crypto::Nonce nonce_of(std::uint8_t domain, std::uint64_t counter) {
 }
 
 // A format 3 header as the writer lays it out (40 bytes): `salt` is zeros in a signed-only pack.
+// This is a SEPARATE hand-written copy of the header layout (pack_v3_forge.h has another in `forge`), so that a test can build
+// the pieces of a pack on its own. The real design is PackWriter::write in engine/core/src/pack.cpp (the format is described in
+// docs/design/ARCHITECTURE_FILES.md, "Encrypted and signed packs (format 3, M148)"): when the header changes, change it there and in both copies.
 Bytes forged_header(Mode mode) {
     Bytes h = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
     put_le(h, 3, 4);
@@ -723,7 +726,7 @@ Bytes block_aad_of(const Bytes& header, std::uint32_t index, bool raw) {
 
 // A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to reach
 // the index parser with an index the writer would never write. The forger is the one of the pak fuzz target
-// (tools/fuzz/pack_v3_forge.h), so the v3_forged_*.bin seeds and this test build the same pack.
+// (pack_v3_forge.h, next to this file), so the v3_forged_*.bin seeds and this test build the same pack.
 Bytes forge_pack(Mode mode, const Bytes& data, const Bytes& indexBody) {
     return pack_v3_forge::forge(mode.encrypt, mode.sign, data.data(), data.size(), indexBody.data(), indexBody.size());
 }

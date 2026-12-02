@@ -121,6 +121,7 @@ Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, doubl
     executable["ok"] = report.executable.ok;
     executable["detail"] = report.executable.detail;
     executable["signer"] = report.executable.signer;
+    executable["signerSha256"] = report.executable.signerSha256;
     Json out = Json::object();
     out["pack"] = std::move(pack);
     out["executable"] = std::move(executable);

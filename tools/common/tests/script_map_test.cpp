@@ -346,7 +346,10 @@ TEST_CASE("script.symbolicate: an oversized trace or map is refused with what to
     // A map file over 64 MB (a sparse file) is refused before it is read.
     const std::string hugeFile = tmp.sub("huge.scriptmap.json");
     testing::write_all(hugeFile, "");
-    stdfs::resize_file(stdfs::path(hugeFile), 65ull * 1024 * 1024);  // sparse: no 65 MB written
+    stdfs::resize_file(
+        stdfs::path(hugeFile),
+        65ull * 1024 *
+            1024);  // the system may or may not reserve the blocks (sparse on ext4 and APFS, written out on NTFS)
     auto huge = reg.call("script.symbolicate", Json::object({{"map", hugeFile}, {"trace", "x"}}));
     CHECK_FALSE(huge.ok);
     CHECK(huge.error["message"].get<std::string>().find("/map") != std::string::npos);

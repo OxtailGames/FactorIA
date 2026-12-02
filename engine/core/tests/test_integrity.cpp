@@ -308,3 +308,47 @@ TEST_CASE("integrity: fs::mounted_pack is the reader the mount made") {
     fs::unmount_pack();
     CHECK(fs::mounted_pack() == nullptr);
 }
+
+TEST_CASE("integrity: what each WinVerifyTrust result code means") {
+    // The numbers are those of winerror.h; integrity_win32.cpp asserts them against the SDK it is built with.
+    CHECK(code_signature_from_win_trust(0) == CodeSignature::Valid);
+    for (std::uint32_t code : {0x800B0100u /* TRUST_E_NOSIGNATURE */, 0x800B0003u /* TRUST_E_SUBJECT_FORM_UNKNOWN */,
+                               0x800B0001u /* TRUST_E_PROVIDER_UNKNOWN */})
+        CHECK(code_signature_from_win_trust(code) == CodeSignature::Unsigned);
+    for (std::uint32_t code : {0x80096010u /* TRUST_E_BAD_DIGEST */, 0x80091007u /* CRYPT_E_HASH_VALUE */,
+                               0x800B010Cu /* CERT_E_REVOKED */, 0x800B0111u /* TRUST_E_EXPLICIT_DISTRUST */})
+        CHECK(code_signature_from_win_trust(code) == CodeSignature::Invalid);
+    for (std::uint32_t code :
+         {0x800B0101u /* CERT_E_EXPIRED */, 0x800B0109u /* CERT_E_UNTRUSTEDROOT */,
+          0x800B0112u /* CERT_E_UNTRUSTEDCA */, 0x800B010Du /* CERT_E_UNTRUSTEDTESTROOT */,
+          0x800B010Au /* CERT_E_CHAINING */, 0x800B0110u /* CERT_E_WRONG_USAGE */, 0x800B0106u /* CERT_E_PURPOSE */,
+          0x800B0103u /* CERT_E_ROLE */, 0x800B0102u /* CERT_E_VALIDITYPERIODNESTING */,
+          0x800B0004u /* TRUST_E_SUBJECT_NOT_TRUSTED */})
+        CHECK(code_signature_from_win_trust(code) == CodeSignature::Untrusted);
+    // No verdict: a system error, a revocation code (never asked: WTD_REVOKE_NONE) or an unknown HRESULT.
+    CHECK(code_signature_from_win_trust(0x800B010Eu /* CERT_E_REVOCATION_FAILURE */) == CodeSignature::Unavailable);
+    CHECK(code_signature_from_win_trust(0x80092013u /* CRYPT_E_REVOCATION_OFFLINE */) == CodeSignature::Unavailable);
+    CHECK(code_signature_from_win_trust(5u /* ERROR_ACCESS_DENIED */) == CodeSignature::Unavailable);
+    CHECK(code_signature_from_win_trust(0xFFFFFFFFu) == CodeSignature::Unavailable);
+}
+
+TEST_CASE("integrity: the signer of the system's verdict reaches the report") {
+    PackIntegrity pack;
+    CodeSignatureResult valid;
+    valid.state = CodeSignature::Valid;
+    valid.detail = "valid";
+    valid.signer = "Example Studio";
+    valid.signerSha256 = std::string(64, 'b');
+    const ExecutableIntegrity ok = judge_executable(pack, "game.exe", valid);
+    CHECK(ok.checkedBy == "system");
+    CHECK(ok.ok);
+    CHECK(ok.signer == "Example Studio");
+    CHECK(ok.signerSha256 == std::string(64, 'b'));
+    CodeSignatureResult untrusted = valid;
+    untrusted.state =
+        CodeSignature::Untrusted;  // a self-signed certificate: the hash decides, nothing is ok without a pack
+    const ExecutableIntegrity no = judge_executable(pack, "game.exe", untrusted);
+    CHECK(no.checkedBy == "none");
+    CHECK_FALSE(no.ok);
+    CHECK(no.signerSha256 == std::string(64, 'b'));
+}

@@ -1,5 +1,5 @@
-// The one forger of format 3 packs, shared by the pak fuzz target (targets/pak.cpp) and the pack v3 tests
-// (engine/core/tests/test_pack_v3.cpp): both build the pack the same way, so a change to the layout is made once and a
+// The one forger of format 3 packs, shared by the pack v3 tests (engine/core/tests/test_pack_v3.cpp) and the pak fuzz target
+// (tools/fuzz/targets/pak.cpp, which gets this folder as an include directory, tools/fuzz/CMakeLists.txt): both build the pack the same way, so a change to the layout is made once and a
 // seed of corpus/pak/v3_forged_*.bin reaches the same parser in both. It writes a pack byte by byte, the way to reach the
 // index parser with an index the writer (engine/core/src/pack.cpp, PackWriter::write) would never write.
 #pragma once
@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "fa/core/crypto.h"

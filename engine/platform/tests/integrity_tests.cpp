@@ -74,9 +74,26 @@ TEST_CASE("integrity: the JSON the script gets") {
     CHECK_FALSE(j["pack"].contains("keyId"));
     CHECK(j["executable"]["checkedBy"].is_string());
     CHECK(j["executable"]["ok"].is_boolean());
+    CHECK(j["executable"]["detail"].is_string());
+    CHECK(j["executable"]["signer"].is_string());  // "" when the program is not signed or the platform does not say
+    CHECK(j["executable"]["signerSha256"].is_string());  // "" except on Windows, 64 lower-case hex characters there
     CHECK(j["checkedAt"]["frame"] == 7);
     CHECK(j["checkedAt"]["time"] == 1.5);
     CHECK_FALSE(j.contains("installer"));
+}
+
+TEST_CASE("integrity: the signer fields carry what the report holds") {
+    IntegrityReport r;
+    r.executable.checkedBy = "system";
+    r.executable.ok = true;
+    r.executable.signer = "Example Studio";
+    r.executable.signerSha256 = std::string(64, 'a');
+    const Json j = integrity_to_json(r, 0, 0);
+    CHECK(j["executable"]["signer"] == "Example Studio");
+    CHECK(j["executable"]["signerSha256"] == std::string(64, 'a'));
+    const Json empty = integrity_to_json(IntegrityReport{}, 0, 0);
+    CHECK(empty["executable"]["signer"] == "");
+    CHECK(empty["executable"]["signerSha256"] == "");
 }
 
 TEST_CASE("integrity: the executable is judged by the signed pack's hash where the system has no verdict") {
