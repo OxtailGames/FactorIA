@@ -211,21 +211,58 @@ inline PostProcess& set_color_filter(World& w, Entity cam, ColorFilter f) {
     return p;
 }
 
-// The fixture materials of tests/data/materials are copied into the test project; every twin (*.shader) gets this build's engine version
-// (its "template" stays, so a template change without regenerating the twins fails loudly).
-inline void install_materials() {
-    namespace sfs = std::filesystem;
-    const sfs::path src = fs::path_from_utf8(FA_RENDER_DATA_DIR) / "materials";
-    for (const auto& e : sfs::recursive_directory_iterator(src)) {
-        if (!e.is_regular_file()) continue;
-        std::ifstream in(e.path(), std::ios::binary);
-        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (e.path().extension() == ".shader") {
-            Json twin = Json::parse(bytes);
-            twin["engine"] = FA_ENGINE_VERSION;
-            bytes = twin.dump();
+// One fixture file as install_materials() writes it: its path inside the project and its bytes.
+struct FixtureFile {
+    std::string path;
+    std::string bytes;
+};
+
+// The fixture materials of tests/data/materials, read once per process; every twin (*.shader) gets this build's engine version
+// (its "template" stays, so a template change without regenerating the twins fails loudly). A `.factoria` folder (the shader
+// cache a local editor run may leave next to the fixtures, ignored by git) is not part of them.
+inline const std::vector<FixtureFile>& fixture_materials() {
+    static const std::vector<FixtureFile> files = [] {
+        namespace sfs = std::filesystem;
+        std::vector<FixtureFile> out;
+        const sfs::path src = fs::path_from_utf8(FA_RENDER_DATA_DIR) / "materials";
+        for (auto it = sfs::recursive_directory_iterator(src); it != sfs::recursive_directory_iterator(); ++it) {
+            if (it->is_directory() && it->path().filename() == ".factoria") {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file()) continue;
+            std::ifstream in(it->path(), std::ios::binary);
+            std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (it->path().extension() == ".shader") {
+                Json twin = Json::parse(bytes);
+                twin["engine"] = FA_ENGINE_VERSION;
+                bytes = twin.dump();
+            }
+            out.push_back({sfs::relative(it->path(), src).generic_string(), std::move(bytes)});
         }
-        REQUIRE(fs::write_bytes(sfs::relative(e.path(), src).generic_string(), bytes.data(), bytes.size()).ok());
+        return out;
+    }();
+    return files;
+}
+
+// Copies the fixture materials into the test project. A file the project already holds with the same bytes is left alone:
+// every case of a process shares one project (Gfx), so after the first case most files are already there, and rewriting
+// 21 MB (one atomic write per file) for each case made the render suite ten minutes long. A file a case edited or deleted
+// (hot reload) differs, so it is restored. The project's copy is compared through std::ifstream, not fs::read_bytes, so
+// fs::disk_reads() counts only what the case itself reads.
+inline void install_materials() {
+    for (const FixtureFile& f : fixture_materials()) {
+        const std::filesystem::path dst = fs::resolve(f.path);
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size(dst, ec);
+        if (!ec && size == f.bytes.size()) {
+            std::ifstream in(dst, std::ios::binary);
+            std::string have((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (in.good() || in.eof()) {
+                if (have == f.bytes) continue;
+            }
+        }
+        REQUIRE(fs::write_bytes(f.path, f.bytes.data(), f.bytes.size()).ok());
     }
 }
 
