@@ -235,18 +235,20 @@ leaves the next run a warm cache. Three rules keep that cache from shrinking or 
   cancelled job saves but deletes nothing (`if: !cancelled() && ...`): the newer round that cancelled it may be
   downloading the very cache it would delete; that round deletes them all once it has saved its own. `CI result` still
   deletes the older ccaches of the ref at the end of a round, as a net under that.
-The Windows jobs that compile (`windows`, `bench-baselines`, `perf-baselines`, and `package` of `release.yml`) run ccache as
-`cl.exe` (`CLToolPath`, `UseMultiToolTask`) and also export `CCACHE_COMPILERCHECK=content`. ccache hashes the compiler it
-finds on `PATH` (the real `cl.exe`, not the shim), by default its size and modification time, and each new GitHub runner
-image installs Visual Studio again with new file times: the same MSVC (19.44.35230.0) then missed every object (30 hits of
-2008 in main run 46736265007, whose second attempt restored the cache its first attempt saved on another image, and a two-hour
-build). With `content` the hash is the bytes of `cl.exe`, which change with the MSVC version and not with the image; direct
-mode still hashes every header, so another Windows SDK is a real miss, never a wrong hit. All four jobs must set the same
-value (the cache is shared by prefix, and a different value gives different hashes): the test `ci workflows: every job with the
-Windows ccache shim ...` in `tools/common/tests/ci_workflow_test.cpp` fails for a shim job without it. The first run after this
-setting entered is cold. The engine version does not cost the cache a full rebuild at a release: it lives in the generated
-header `fa/core/engine_version.h` that a few dozen sources (and the render tests' `test_util.h`) include, never in a compile
-definition.
+
+**Windows: the compiler is hashed by its content.** The Windows jobs that compile (`windows`, `bench-baselines`,
+`perf-baselines`, and `package` of `release.yml`) run ccache as `cl.exe` (`CLToolPath`, `UseMultiToolTask`) and also
+export `CCACHE_COMPILERCHECK=content`. ccache hashes the compiler it finds on `PATH` (the real `cl.exe`, not the shim),
+by default by its size and modification time, and each new GitHub runner image installs Visual Studio again with new
+file times. With the default, a main run whose second attempt restored the cache its first attempt had saved on another
+image, with the same MSVC 19.44.35230.0, hit 30 objects of 2008 and compiled for two hours. With `content` the hash is
+the bytes of `cl.exe`, so the same compiler on another image should hit; direct mode still hashes every header, so
+another Windows SDK is a real miss, never a wrong hit. If a later run still misses across images, compare the
+`ccache --show-stats --verbose` output of both runs and the image versions in "Set up job". All four jobs set the same
+value (the cache is shared by prefix, and another value gives other hashes): the test `ci workflows: every job with
+the Windows ccache shim ...` in `tools/common/tests/ci_workflow_test.cpp` fails for a shim job without it. The first
+run after the setting entered was cold.
+
 Every Ninja build of `ci.yml` (and `scripts/build-sniper.sh`, which `release.yml` uses too) runs `cmake --build ... -- -k 0`: after a compile error
 Ninja keeps building everything that does not depend on the broken file, so one round lists every error and warning
 (`FA_WARNINGS_AS_ERRORS`) instead of the first, and ccache stores every object that did compile for the next round. The
