@@ -18,15 +18,41 @@ struct Computed {
     IntegrityReport report;
 };
 
-Computed compute(const std::shared_ptr<const PackReader>& pack) {
-    Computed c;
-    c.report.pack = pack_integrity(pack.get());
+// The file whose bytes are hashed. Linux: /proc/self/exe is the program this process runs even when its file was replaced or
+// removed while it runs; the path of that file would now be the new version (or nothing).
+std::filesystem::path executable_bytes_path() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return "/proc/self/exe";
+#else
+    return {};
+#endif
+}
+
+// The executable part, on its own so that a failure here never takes the pack's part with it.
+void compute_executable(const PackIntegrity& pack, IntegrityReport& report) {
     if (auto answer = platform_executable_answer()) {
-        c.report.executable = *answer;
+        report.executable = *answer;
     } else {
-        c.report.executable = judge_executable(c.report.pack, running_executable_path(), running_code_signature());
+        report.executable =
+            judge_executable(pack, running_executable_path(), running_code_signature(), executable_bytes_path());
     }
-    c.report.installer = installer_integrity();
+    report.installer = installer_integrity();
+}
+
+Computed compute_safely(const std::shared_ptr<const PackReader>& pack) {
+    Computed c;
+    try {
+        c.report.pack = pack_integrity(pack.get());
+    } catch (...) {
+        c.report.pack = pack_integrity(nullptr);
+        c.report.pack.playerHashesNote = "the check of the pack failed unexpectedly";
+    }
+    try {
+        compute_executable(c.report.pack, c.report);
+    } catch (...) {
+        c.report.executable = ExecutableIntegrity{};
+        c.report.executable.detail = "the check of the executable failed unexpectedly";
+    }
     return c;
 }
 
@@ -46,17 +72,6 @@ Cache& cache() {
     return *c;
 }
 
-Computed compute_safely(const std::shared_ptr<const PackReader>& pack) {
-    try {
-        return compute(pack);
-    } catch (...) {
-        Computed c;
-        c.report.pack = pack_integrity(nullptr);
-        c.report.executable.detail = "the check of the executable failed unexpectedly";
-        return c;
-    }
-}
-
 std::shared_future<Computed> start_or_get() {
     auto pack = fs::mounted_pack();
     Cache& c = cache();
@@ -74,7 +89,13 @@ std::shared_future<Computed> start_or_get() {
         promise->set_value(compute_safely(pack));
 #else
         try {
-            std::thread([pack, promise] { promise->set_value(compute_safely(pack)); }).detach();
+            // The thread lets go of the pack before it answers: the last holder of an old PackReader is then the cache or the
+            // mount, never this thread (which may still be running when the process exits).
+            std::thread([pack, promise]() mutable {
+                Computed c = compute_safely(pack);
+                pack.reset();
+                promise->set_value(std::move(c));
+            }).detach();
         } catch (const std::system_error&) {
             promise->set_value(compute_safely(pack));  // no thread to be had: check here, once
         }
@@ -99,6 +120,7 @@ Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, doubl
     executable["checkedBy"] = report.executable.checkedBy;
     executable["ok"] = report.executable.ok;
     executable["detail"] = report.executable.detail;
+    executable["signer"] = report.executable.signer;
     Json out = Json::object();
     out["pack"] = std::move(pack);
     out["executable"] = std::move(executable);

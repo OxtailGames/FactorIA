@@ -187,13 +187,54 @@ TEST_CASE("integrity: judge_executable") {
         CHECK_FALSE(bad.ok);
         CHECK(bad.detail == "changed");
     }
-    SUBCASE("an intact signature whose certificate this machine does not trust is not a changed file") {
+    SUBCASE("the signer is the system's, whatever decides") {
+        CHECK(judge_executable(PackIntegrity{}, exe, {CodeSignature::Valid, "valid", "ad hoc"}).signer == "ad hoc");
+        CHECK(judge_executable(signedPack, exe, none).signer.empty());
+    }
+    SUBCASE("a certificate this machine does not trust is no proof: the hash of the signed pack decides") {
+        const CodeSignatureResult untrusted{CodeSignature::Untrusted,
+                                            "the executable has a signature, but this machine does not trust its "
+                                            "certificate (WinVerifyTrust 0x800B0109)",
+                                            "Me, self-signed"};
+        // No pack to hold a hash: nothing was checked, never ok, and the code is in the sentence.
+        const ExecutableIntegrity nothing = judge_executable(PackIntegrity{}, exe, untrusted);
+        CHECK(nothing.checkedBy == "none");
+        CHECK_FALSE(nothing.ok);
+        CHECK(nothing.detail.find("0x800B0109") != std::string::npos);
+        CHECK(nothing.signer == "Me, self-signed");
+        // A pack that records the hash: the file is the exported one, and the code stays in the sentence.
+        const ExecutableIntegrity same = judge_executable(signedPack, exe, untrusted);
+        CHECK(same.checkedBy == "hash");
+        CHECK(same.ok);
+        CHECK(same.detail.find("0x800B0109") != std::string::npos);
+        // A patched file signed again with a self-signed certificate is another file than the exported one: not ok.
+        const stdfs::path copy = s.dir / "resigned" / "mygame";
+        stdfs::create_directories(copy.parent_path());
+        {
+            std::ofstream out(copy, std::ios::binary);
+            out << original << "signature of another certificate";
+        }
+        const ExecutableIntegrity resigned = judge_executable(signedPack, copy, untrusted);
+        CHECK(resigned.checkedBy == "hash");
+        CHECK_FALSE(resigned.ok);
+        CHECK(resigned.detail.find("0x800B0109") != std::string::npos);
+    }
+    SUBCASE("a code the system gave is kept in the sentence of the hash") {
         const ExecutableIntegrity r = judge_executable(
-            PackIntegrity{}, exe,
-            {CodeSignature::Untrusted, "signature intact, certificate not trusted on this machine: 0x800B0109"});
-        CHECK(r.checkedBy == "system");
-        CHECK(r.ok);
-        CHECK(r.detail.find("not trusted on this machine") != std::string::npos);
+            signedPack, exe,
+            {CodeSignature::Unavailable, "the signature of the executable could not be checked (0x80096005)"});
+        CHECK(r.checkedBy == "hash");
+        CHECK(r.detail.find("could not be checked (0x80096005)") != std::string::npos);
+    }
+    SUBCASE("the bytes are read from read_from, the name comes from exe") {
+        const stdfs::path elsewhere = s.dir / "bytes" / "other-name";
+        stdfs::create_directories(elsewhere.parent_path());
+        {
+            std::ofstream out(elsewhere, std::ios::binary);
+            out << original;
+        }
+        // `exe` does not exist (a replaced or removed file on Linux), the bytes are those of the program that runs.
+        CHECK(judge_executable(signedPack, s.dir / "gone" / "mygame", none, elsewhere).ok);
     }
     SUBCASE("the recorded hash matches") {
         const ExecutableIntegrity r = judge_executable(signedPack, exe, none);

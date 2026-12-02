@@ -11,7 +11,9 @@ std::filesystem::path running_executable_path() {
     std::error_code ec;
     std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) return {};
-    // A running program whose file was replaced or removed reads as "<path> (deleted)": name the file it was.
+    // A running program whose file was replaced or removed reads as "<path> (deleted)": this is the name of the file it was (the
+    // name the export recorded its hash under). The bytes to hash are read from running_executable_file(), never from this path:
+    // a game updated while it runs has the new version there.
     std::string text = self.generic_string();
     const std::string deleted = " (deleted)";
     if (text.size() > deleted.size() && text.compare(text.size() - deleted.size(), deleted.size(), deleted) == 0) {

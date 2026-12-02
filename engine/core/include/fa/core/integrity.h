@@ -52,13 +52,16 @@ enum class CodeSignature {
     Valid,        // the signature is intact (macOS: SecStaticCodeCheckValidity; Windows: WinVerifyTrust)
     Invalid,      // there is a signature and it does not verify: the file was changed after signing
     Unsigned,     // the program is not signed
-    Untrusted,  // the signature is intact (the file was not changed since it was signed) but this machine does not trust the
-    // certificate: an expired one with no timestamp, an unknown root, a chain it cannot build, a revocation list it
-    // cannot reach (Windows). Reported as "system", ok, with the reason in the detail: it says nothing against the file.
+    Untrusted,  // there is a signature but this machine does not trust its certificate (an expired one with no timestamp, an
+    // unknown root, a chain it cannot build: Windows). The system gives no verdict, so the hash in the signed pack
+    // decides, as for an unsigned program; the reason (with the code) goes in the detail. A self-signed
+    // certificate lands here, which is why it cannot make the file "ok" by itself.
 };
 struct CodeSignatureResult {
     CodeSignature state = CodeSignature::Unavailable;
     std::string detail;  // what the system said ("valid, ad hoc", "the file was changed after it was signed")
+    std::string
+        signer;  // who signed it, when the system tells: "ad hoc" or the team id (macOS), the certificate's subject (Windows)
 };
 
 // What was checked about the executable.
@@ -67,12 +70,17 @@ struct ExecutableIntegrity {
         "none";          // "system" (the OS verified the code signature), "hash" (SHA-256 against the pack), "none"
     bool ok = false;     // true only when a check ran and passed: "none" is never ok
     std::string detail;  // one sentence that says what was checked, or why nothing was
+    std::string
+        signer;  // who signed the code, "" when it is not signed or the system does not tell (never branch on `detail`)
 };
 
 // The decision, with its inputs given (so the tests need no operating system): a signature the system calls valid or invalid
-// decides ("system"; Untrusted is also "system" and ok, see CodeSignature); else the SHA-256 of `exe` (read in chunks, a file of tens of MB takes ~0.1 s) is compared with the hash the
-// signed pack recorded under the file's name ("hash"); else nothing was checked ("none", with the reason).
+// decides ("system"); else (unsigned, an untrusted certificate, no check on this platform) the SHA-256 of `exe`
+// (read in chunks, a file of tens of MB takes ~0.1 s) is compared with the hash the signed pack recorded under the file's name
+// ("hash"); else nothing was checked ("none", with the reason).
+// `exe` names the program (its file name is what the export recorded the hash under); `read_from` is where its bytes are read when
+// that is not `exe` (Linux: /proc/self/exe, the file this process runs even after it was replaced on disk).
 ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::filesystem::path& exe,
-                                     const CodeSignatureResult& system);
+                                     const CodeSignatureResult& system, const std::filesystem::path& read_from = {});
 
 }  // namespace fa

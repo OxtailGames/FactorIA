@@ -40,6 +40,7 @@ CodeSignatureResult running_code_signature() {
     const OSStatus status = SecStaticCodeCheckValidity(code, kSecCSDoNotValidateResources, nullptr);
     if (status == errSecSuccess) {
         std::string how = "ad hoc";
+        std::string signer = "ad hoc";
         CFDictionaryRef info = nullptr;
         if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) == errSecSuccess && info) {
             CFTypeRef team = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier);
@@ -47,13 +48,15 @@ CodeSignatureResult running_code_signature() {
             uint32_t bits = 0;
             if (flags && CFGetTypeID(flags) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)flags, kCFNumberSInt32Type, &bits);
             if (team && CFGetTypeID(team) == CFStringGetTypeID()) {
-                how = std::string("team ") + [(__bridge NSString*)team UTF8String];
+                signer = [(__bridge NSString*)team UTF8String];
+                how = "team " + signer;
             } else if (!(bits & kSecCodeSignatureAdhoc)) {
+                signer = "signed";
                 how = "signed";
             }
             CFRelease(info);
         }
-        out = {CodeSignature::Valid, "the code signature of the executable is valid (" + how + "); the system checked it"};
+        out = {CodeSignature::Valid, "the code signature of the executable is valid (" + how + "); the system checked it", signer};
     } else if (status == errSecCSUnsigned) {
         out = {CodeSignature::Unsigned, "the executable has no code signature"};
     } else {

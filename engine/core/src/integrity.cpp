@@ -95,21 +95,18 @@ PackIntegrity pack_integrity(const PackReader* pack) {
 }
 
 ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::filesystem::path& exe,
-                                     const CodeSignatureResult& system) {
+                                     const CodeSignatureResult& system, const std::filesystem::path& read_from) {
     ExecutableIntegrity out;
     if (system.state == CodeSignature::Valid || system.state == CodeSignature::Invalid) {
         out.checkedBy = "system";
         out.ok = system.state == CodeSignature::Valid;
         out.detail = system.detail;
+        out.signer = system.signer;
         return out;
     }
-    if (system.state == CodeSignature::Untrusted) {
-        out.checkedBy = "system";
-        out.ok = true;
-        out.detail = system.detail;
-        return out;
-    }
-    // The system has no verdict (unsigned, or no check on this platform): the hash in the signed pack, when there is one.
+    // The system has no verdict (unsigned, a certificate it does not trust, or no check on this platform): the hash in the signed
+    // pack, when there is one. What the system said stays in every sentence below, so a code it gave is never lost.
+    out.signer = system.signer;
     const std::string why = system.detail.empty() ? std::string() : " (" + system.detail + ")";
     if (exe.empty()) {
         out.detail = "the running executable could not be found" + why;
@@ -135,22 +132,24 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
     }
     out.checkedBy = "hash";
     if (it == pack.playerHashes.end()) {
-        out.detail =
-            "this executable (" + name +
-            ") is not one of the player files the export recorded in the signed pack: "
-            "it was renamed, or it is another program; export the game again, or keep the file name the export gave it";
+        out.detail = "this executable (" + name +
+                     ") is not one of the player files the export recorded in the signed pack: "
+                     "it was renamed, or it is another program; export the game again, or keep the file name the "
+                     "export gave it" +
+                     why;
         return out;
     }
-    auto actual = sha256_file_hex(exe);
+    auto actual = sha256_file_hex(read_from.empty() ? exe : read_from);
     if (!actual.ok()) {
-        out.detail = "the executable could not be read to hash it: " + actual.error().message;
+        out.detail = "the executable could not be read to hash it: " + actual.error().message + why;
         return out;
     }
     out.ok = actual.value() == it->second;
-    out.detail = out.ok ? "the SHA-256 of " + name + " is the one the export recorded in the signed pack"
+    out.detail = out.ok ? "the SHA-256 of " + name + " is the one the export recorded in the signed pack" + why
                         : "the SHA-256 of " + name +
                               " is not the one the export recorded in the signed pack: the executable "
-                              "was changed after the export";
+                              "was changed after the export" +
+                              why;
     return out;
 }
 

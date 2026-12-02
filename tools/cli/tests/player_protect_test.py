@@ -187,6 +187,8 @@ def main():
             check(plain_report["pack"]["present"] and not plain_report["pack"]["signed"] and "keyId" not in plain_report["pack"],
                   "integrity: an unsigned pack is present but not signed", str(plain_report["pack"]))
             if HOST == "macos":
+                check(plain_report["executable"].get("signer") == "ad hoc",
+                      "integrity: executable.signer names who signed it (%s)" % plain_report["executable"], str(plain_report["executable"]))
                 check(plain_report["executable"]["checkedBy"] == "system" and plain_report["executable"]["ok"],
                       "integrity: the ad-hoc signature is still checked by the system", str(plain_report["executable"]))
             else:

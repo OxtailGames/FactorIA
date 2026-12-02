@@ -1,7 +1,9 @@
 // game.integrity() on Windows: WinVerifyTrust answers whether the .exe carries an Authenticode signature that still verifies
 // (a later signature of the export, by the developer's certificate). An unsigned .exe falls back to the hash in the signed pack.
-// Only a digest that does not match (the file was changed after it was signed) is "Invalid"; a certificate this machine does not
-// trust (expired, unknown root, no chain, revocation not reachable) leaves the signature intact and is reported as "Untrusted".
+// Only a chain this machine trusts (WinVerifyTrust returns 0) is "Valid", i.e. "system" and ok. A digest that does not match, a
+// revoked certificate or one the user explicitly distrusts is "Invalid". A signature whose certificate is not trusted here (a
+// self-signed one, an unknown root, no chain, expired) is "Untrusted": anyone can make such a signature, so it says nothing about
+// who the file is from, and the hash the export recorded in the signed pack decides (judge_executable).
 #include <windows.h>
 #include <softpub.h>
 #include <wintrust.h>
@@ -44,13 +46,20 @@ std::string hex32(unsigned long v) {
     return text;
 }
 
-// The digest or the signature itself is wrong: the file was changed after it was signed.
+// The digest does not match: the file was changed after it was signed.
 bool is_tampering(unsigned long code) {
     return code == static_cast<unsigned long>(TRUST_E_BAD_DIGEST) ||
            code == static_cast<unsigned long>(CRYPT_E_HASH_VALUE);
 }
 
-// The signature is intact but the certificate is not trusted here (or a list that says so could not be reached).
+// The certificate was revoked, or the user (or an administrator) put it in the store of untrusted certificates.
+bool is_distrusted(unsigned long code) {
+    return code == static_cast<unsigned long>(CERT_E_REVOKED) ||
+           code == static_cast<unsigned long>(TRUST_E_EXPLICIT_DISTRUST);
+}
+
+// There is a signature, but this machine has no chain of trust for its certificate. (No revocation code is listed: with
+// WTD_REVOKE_NONE the check never looks at a revocation list, so CERT_E_REVOCATION_FAILURE and CRYPT_E_REVOCATION_OFFLINE cannot come.)
 bool is_untrusted(unsigned long code) {
     static const unsigned long codes[] = {
         static_cast<unsigned long>(CERT_E_EXPIRED),
@@ -58,15 +67,11 @@ bool is_untrusted(unsigned long code) {
         static_cast<unsigned long>(CERT_E_UNTRUSTEDCA),
         static_cast<unsigned long>(CERT_E_UNTRUSTEDTESTROOT),
         static_cast<unsigned long>(CERT_E_CHAINING),
-        static_cast<unsigned long>(CERT_E_REVOKED),
-        static_cast<unsigned long>(CERT_E_REVOCATION_FAILURE),
-        static_cast<unsigned long>(CRYPT_E_REVOCATION_OFFLINE),
         static_cast<unsigned long>(CERT_E_WRONG_USAGE),
         static_cast<unsigned long>(CERT_E_PURPOSE),
         static_cast<unsigned long>(CERT_E_ROLE),
         static_cast<unsigned long>(CERT_E_VALIDITYPERIODNESTING),
         static_cast<unsigned long>(TRUST_E_SUBJECT_NOT_TRUSTED),
-        static_cast<unsigned long>(TRUST_E_EXPLICIT_DISTRUST),
     };
     for (unsigned long c : codes)
         if (c == code) return true;
@@ -122,26 +127,36 @@ CodeSignatureResult running_code_signature() {
     const unsigned long code = static_cast<unsigned long>(status);
     // Who signed it (a server compares this with the certificate the publisher uses; docs: "What it does not prove").
     std::string subject;
-    if (!is_tampering(code) && code != static_cast<unsigned long>(TRUST_E_NOSIGNATURE))
+    if (code != static_cast<unsigned long>(TRUST_E_NOSIGNATURE) &&
+        code != static_cast<unsigned long>(TRUST_E_SUBJECT_FORM_UNKNOWN) &&
+        code != static_cast<unsigned long>(TRUST_E_PROVIDER_UNKNOWN))
         subject = signer_subject(data.hWVTStateData);
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(no_window, &action, &data);
     const std::string by = subject.empty() ? std::string() : ", signed by \"" + subject + "\"";
     if (status == ERROR_SUCCESS)
         return {CodeSignature::Valid,
-                "the Authenticode signature of the executable is valid" + by + "; the system checked it"};
+                "the Authenticode signature of the executable is valid" + by + "; the system checked it", subject};
     if (code == static_cast<unsigned long>(TRUST_E_NOSIGNATURE) ||
         code == static_cast<unsigned long>(TRUST_E_SUBJECT_FORM_UNKNOWN) ||
         code == static_cast<unsigned long>(TRUST_E_PROVIDER_UNKNOWN))
         return {CodeSignature::Unsigned, "the executable has no Authenticode signature"};
     if (is_tampering(code))
         return {CodeSignature::Invalid,
-                "the executable was changed after it was signed (WinVerifyTrust " + hex32(code) + ")"};
+                "the executable was changed after it was signed (WinVerifyTrust " + hex32(code) + ")", subject};
+    if (is_distrusted(code))
+        return {CodeSignature::Invalid,
+                "the certificate that signed the executable was revoked or is explicitly distrusted (WinVerifyTrust " +
+                    hex32(code) + ")" + by,
+                subject};
     if (is_untrusted(code))
         return {CodeSignature::Untrusted,
-                "signature intact, certificate not trusted on this machine: " + hex32(code) + by};
+                "the executable has a signature, but this machine does not trust its certificate (WinVerifyTrust " +
+                    hex32(code) + ")" + by,
+                subject};
     // Anything else (a system error, a format the provider cannot read): the system gave no verdict, the hash decides.
-    return {CodeSignature::Unavailable, "WinVerifyTrust gave no verdict (" + hex32(code) + ")"};
+    return {CodeSignature::Unavailable,
+            "the signature of the executable could not be checked (WinVerifyTrust " + hex32(code) + ")", subject};
 }
 
 std::optional<ExecutableIntegrity> platform_executable_answer() { return std::nullopt; }
