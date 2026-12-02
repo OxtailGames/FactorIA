@@ -176,18 +176,27 @@ the same width, one per line (`openssl rand -base64 48`), has no such end and is
 one width that ends with a shorter base64 line cannot be told from wrapped base64 and is not reported. `=` counts as
 base64 only as one or two padding characters at the end of a row, so `key=<token>` is not a row. A run of rows that starts like a
 DER private key body is a private key even without its `BEGIN` and `END` lines: a first row starting with `MC4CAQAw` is
-enough, the other key shapes (`MII` + three characters + `IBA`, which an X.509 certificate does not have, `MIG` + one character
-+ `AgEA` or `AgEB`, `MHcCAQEE`) need one more row. A private key in DER on one line, of any length (`"privateKey": "MIIEvQIB..."`,
-an Apple `.p8` pasted into a value), is found by the same start. Tokens that are not secrets and are skipped: an alphabet (every
+enough, the other key shapes (`MII` + three characters + `IBA`, which an X.509 certificate does not have, `MIG` or `MIH` + one character
++ `AgEA` or `AgEB` (P-256, P-384, P-521), `MHcCAQEE`, an encrypted PKCS#8 `MII...BgkqhkiG9w0BBQ`) need one more row, and the
+body of an OpenSSH key (`b3BlbnNzaC1rZXktdjE`) is enough alone. A private key in DER on one line (`"privateKey": "MIIEvQIB..."`,
+an Apple `.p8` pasted into a value) is found by the same start when the token has at least 40 characters. Tokens that are not secrets and are skipped: an alphabet (every
 character different, or 8 ascending characters in a row: a base64, base62 or nanoid alphabet, the glyphs of a bitmap font) and base64 that
-starts like zlib, gzip or zstd data (`eJ`, `H4sI`, `KLUv`: the layers of a Tiled map). A JSON Web Token (`eyJ...`) is judged by its
-payload: with role `service_role` it is always a finding; with role `anon`, or with neither `role` nor `sub` (the anon keys of Supabase
-and Firebase are public on purpose), never; any other is a finding after `Bearer` or as the value of a secret's name. A secret's
+starts like zlib, gzip or zstd data (`eJw`, `eJx`, `eJy`, `eJz`, `eNp`, `eNr`, `eAE`, `H4sI`, `KLUv`: the layers of a Tiled map; a token that
+starts with `eJa` is still scanned). A JSON Web Token (`eyJ...`) is judged by its
+payload: with role `service_role` it is always a finding; with role `anon` (the anon keys of Supabase and Firebase are public on
+purpose), never; any other (a session token, an Apple MusicKit or App Store Connect token) is a finding after `Bearer` or as the
+value of a secret's name. A secret's
 name (`api_key`, `API_TOKEN`, `SECRET_KEY`, `clientSecret`...) also finds an unquoted value (YAML, `.ini`, `.env`, `export X=...`
-in a shell script) that ends the line or is followed by a space, `#` or `;`, has no `_` or `.`, and passes the same length and entropy
+in a shell script) that ends the line or is followed by a space, a tab, `\r`, `#` or `;`, has no `.`, has a `_` or `-` only when it looks random
+(upper case, lower case and digits, or a known prefix such as `sk_live_`, `ghp_` or `xox`: a snake_case or kebab-case word is not
+a secret), and passes the same length and entropy
 tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
 ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
+
+A file that cannot be opened is not scanned: `project.export` and `project.validate` warn "could not be opened: not scanned" and
+list it (`ExportReport.secretScan.unreadable`), apart from the warning of the caps. When the 32 MiB cap stops a file in the middle of
+a run of rows, the rows are not judged as tokens, but a run that starts like a private key is still reported.
 
 `project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a
 secret fails the dry run too, as the real export would. `ExportReport.secretScan` (`project.export` JSON) lists every

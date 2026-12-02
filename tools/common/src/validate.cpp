@@ -1019,6 +1019,12 @@ void check_secret_scan(Ctx& c) {
         c.warn(dir, "",
                "This folder holds an earlier export (it has a .factoria-export file), so an export does not pack it.",
                "Delete it, or move it out of the project.");
+    if (!found->unreadable.empty()) {
+        std::string files;
+        for (std::size_t i = 0; i < found->unreadable.size() && i < 5; ++i) files += " " + found->unreadable[i];
+        c.warn(kProjectFileName, "/export", "These files could not be opened: not scanned for secrets:" + files + ".",
+               "Check that they are readable, or leave them out with export.exclude.");
+    }
     if (found->truncated) {
         std::string files;
         for (std::size_t i = 0; i < found->notFullyScanned.size() && i < 5; ++i)

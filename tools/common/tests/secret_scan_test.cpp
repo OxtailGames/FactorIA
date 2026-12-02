@@ -778,11 +778,44 @@ TEST_CASE("secret scan: alphabets, compressed data and public JWTs are not secre
     const std::string service = jwt("{\"role\":\"service_role\",\"iss\":\"supabase\"}");
     CHECK(rules_for("a.json", "{\"apiKey\": \"" + anon + "\"}\n").empty());
     CHECK(rules_for("b.json", "Authorization: Bearer " + anon + "\n").empty());
-    CHECK(rules_for("c.json", "Authorization: Bearer " + bare + "\n").empty());
+    CHECK(fires("high-entropy-string", "Authorization: Bearer " + bare + "\n"));
+    CHECK(fires("high-entropy-string", "{\"token\": \"" + bare + "\"}\n"));
+    // A Django SimpleJWT access token and an Apple MusicKit / App Store Connect token have no role.
+    const std::string simple = jwt("{\"token_type\":\"access\",\"exp\":1,\"iat\":1,\"jti\":\"ab12\",\"user_id\":1}");
+    const std::string apple = jwt("{\"iss\":\"TEAMID1234\",\"iat\":1700000000,\"exp\":1700003600}");
+    CHECK(fires("high-entropy-string", "{\"token\": \"" + simple + "\"}\n"));
+    CHECK(fires("high-entropy-string", "Authorization: Bearer " + apple + "\n"));
+    CHECK(fires("high-entropy-string", "{\"apiKey\": \"" + apple + "\"}\n"));
+    // Prefixes of real zlib data are skipped, an unlucky token that starts with "eJ" is not.
+    CHECK(rules_for("m.tmj", "{\"data\": \"eJz" + kAlnum36 + "pQ3sT5vW7yZ9bC2eF4hJ6\"}\n").empty());
+    CHECK(fires("high-entropy-string", "{\"data\": \"eJa" + kAlnum36 + "pQ3sT5vW7yZ9bC2eF4hJ6\"}\n"));
+    // 8 ascending characters in a token of 50 with repeats make it an alphabet.
+    const std::string ctrl = "Ab3Kx9Zq7Mn2Pw5ahcfedbgLr8Tv4Ys6Dh1Fj3Gk0Bz9QwAb3Kx9";
+    const std::string asc = "Ab3Kx9Zq7Mn2Pw5abcdefghLr8Tv4Ys6Dh1Fj3Gk0Bz9QwAb3Kx9";
+    CHECK(fires("high-entropy-string", "{\"v\": \"" + ctrl + "\"}\n"));
+    CHECK(rules_for("n.json", "{\"v\": \"" + asc + "\"}\n").empty());
+    // A line of eyJ.eyJ.eyJ... is not quadratic work.
+    std::string dots;
+    for (int i = 0; i < 20000; ++i) dots += "eyJ.";
+    CHECK(rules_for("o.json", "{\"note\": \"" + dots + "\"}\n").empty());
     CHECK(fires("high-entropy-string", "Authorization: Bearer " + user + "\n"));
     CHECK(fires("high-entropy-string", "{\"apiKey\": \"" + user + "\"}\n"));
     CHECK(fires("high-entropy-string", "var x = " + service + ";\n"));
     CHECK(rules_for("d.json", "{\"note\": \"" + user + "\"}\n").empty());
+}
+
+TEST_CASE("secret scan: more private key shapes in base64, and one finding for a key with a header and a long line") {
+    const std::string tail = b64(120, 12);
+    CHECK(fires("pem-private-key", "{\"k\": \"MIHcAgEBBEIB" + tail + "\"}\n"));                      // P-521, SEC1
+    CHECK(fires("pem-private-key", "{\"k\": \"MIHuAgEAMBAGByqGSM49AgEGBSuBBAAj" + tail + "\"}\n"));  // P-521, PKCS#8
+    CHECK(fires("pem-private-key", "{\"k\": \"MIIE6TAbBgkqhkiG9w0BBQMwDgQI" + tail + "\"}\n"));      // encrypted PKCS#8
+    CHECK(fires("pem-private-key", "{\"k\": \"MIIFHDBOBgkqhkiG9w0BBQ0wQTAp" + tail + "\"}\n"));
+    CHECK(fires("pem-private-key", "{\"k\": \"b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB" + tail + "\"}\n"));
+    std::string pem = std::string("-----BEGIN PRIVATE ") + "KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + b64(1500, 3) +
+                      "\n" + std::string("-----END PRIVATE ") + "KEY-----\n";
+    testing::TempDir tmp;
+    testing::write_all(stdfs::path(tmp.path) / "one.pem", pem);
+    CHECK(scan_for_secrets(tmp.path, {"one.pem"}, {}).findings.size() == 1);
 }
 
 TEST_CASE("secret scan: a private key in DER on one line, in rows, or with a header is one finding") {
@@ -814,6 +847,14 @@ TEST_CASE("secret scan: unquoted values of a secret's name are found, a short on
     CHECK(fires("secret-assignment", "export SECRET_KEY=" + kAlnum36 + "\n", "ci/x.sh"));
     CHECK(fires("secret-assignment", "GAMEANALYTICS_SECRET_KEY=" + hex + " # comment\n", "ci/y.cfg"));
     CHECK(rules_for("ci/z.yml", "password: hunter2\n").empty());
+    // token_urlsafe output and a Stripe key, unquoted; snake_case words, kebab-case words and paths are not.
+    CHECK_FALSE(rules_for("ci/u.env.txt", "SECRET_KEY=Ab3_dE9-xK2mQ7pLw0ZrT5vY\n").empty());
+    CHECK_FALSE(
+        rules_for("ci/v.env.txt", "STRIPE_SECRET_KEY=" + std::string("sk_live_") + "aB3dE5gH7jK9mN1p\n").empty());
+    CHECK(rules_for("ci/s.env.txt", "SECRET_KEY=load_the_key_from_the_vault_2\n").empty());
+    CHECK(rules_for("ci/t.env.txt", "SECRET_KEY=MY_SETTING_KEY_NAME_V2_FINAL\n").empty());
+    CHECK(rules_for("ci/r.env.txt", "api_key: config.api_key_value_number_2\n").empty());
+    CHECK(rules_for("ci/q.env.txt", "api_key: my-key-from-the-store-number-2\n").empty());
     CHECK(rules_for("ci/w.js", "const apiKey = load_the_key_from_the_store_2(x);\n").empty());
 }
 
@@ -844,8 +885,22 @@ TEST_CASE("secret scan: wrapped base64 that ends at the exact width, PGP armor, 
     auto r = scan_for_secrets(tmp.path, {"keys.txt"}, {}, cap);
     CHECK(r.truncated);
     CHECK(r.findings.empty());
+    // ... unless the open run is a private key.
+    std::string keyRows = ("MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg" + b64(16, 4)) + "\n";
+    for (unsigned i = 0; i < 19; ++i) keyRows += b64(64, 600 + i) + "\n";
+    testing::write_all(stdfs::path(tmp.path) / "keyrows.txt", keyRows);
+    auto k = scan_for_secrets(tmp.path, {"keyrows.txt"}, {}, cap);
+    CHECK(k.truncated);
+    bool key = false;
+    for (const SecretFinding& f : k.findings) key = key || f.rule == "pem-private-key";
+    CHECK(key);
     // A file that cannot be opened was not looked at.
     auto missing = scan_for_secrets(tmp.path, {"nothing.txt"}, {});
-    REQUIRE(missing.notFullyScanned.size() == 1);
-    CHECK(missing.notFullyScanned[0] == "nothing.txt");
+    REQUIRE(missing.unreadable.size() == 1);
+    CHECK(missing.unreadable[0] == "nothing.txt");
+    bool warned = false;
+    for (const std::string& w : secret_scan_warnings(missing))
+        warned = warned ||
+                 (w.find("could not be opened") != std::string::npos && w.find("nothing.txt") != std::string::npos);
+    CHECK(warned);
 }
