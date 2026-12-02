@@ -258,7 +258,8 @@ It encrypts the pack when `export.protect.encrypt` is true, as on the desktop
 With protection on, the export has no `game/` folder.
 It writes `game.pak` and `player_slot.bin` next to `build_ios.sh`, and `FACTORIA_NOTICES.txt`, which the app bundle gets too.
 The script passes them to CMake as `FA_GAME_PACK` and `FA_GAME_PLAYER_SLOT` instead of `FA_GAME_PROJECT_DIR`.
-In prebuilt mode the export first checks that the player libraries (`libfactoria_player_main.a`) hold one empty player slot of this version.
+In prebuilt mode the export first checks the player libraries of each slice (`iphoneos`, `iphonesimulator`).
+Exactly one of the `.a` files must hold one empty player slot of this version (in practice `libfa_core.a`).
 A library of another FactorIA version, or one built before the slot existed, stops the export with the file, the cause and the way out
 (`factoria setup players`, or `--mobile-dir` with the matching download).
 
@@ -285,7 +286,7 @@ on the app's executable and on its `.debug.dylib` (Xcode 16 and later debug buil
 A build that signs nothing, such as `build_ios.sh --simulator`, gets an ad-hoc signature again from the phase,
 since the simulator kills a program whose signature no longer matches.
 The script reads the program in pieces.
-It refuses a slot of another version, a slot file whose flags are not a pack key with at most the public key,
+It refuses a slot of another version, a slot file whose flags are not a pack key, the public key or both (an only signed game has the public key),
 and a program with more than two slots (one per architecture), all before it writes anything.
 A `FA_GAME_PACK` without `FA_GAME_PLAYER_SLOT` stops the configuration.
 It needs CMake, which `build_ios.sh` needs anyway, and nothing else installed.

@@ -44,6 +44,32 @@ std::string fake_player_lib(char version = 1, bool patched = false) {
     return "fake" + std::string(333, 'x') + slot + std::string(55, 'y');
 }
 
+// A universal file (fat_arch, 0xCAFEBABE) of two slices that each hold an empty slot, the shape of the real
+// libfa_core.a of a release (arm64 + x86_64).
+std::string fake_fat_player_lib() {
+    const std::string slice = fake_player_lib();
+    const auto be32 = [](std::string& out, std::uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8) out += static_cast<char>((v >> shift) & 0xFF);
+    };
+    std::string out;
+    be32(out, 0xCAFEBABEu);
+    be32(out, 2);
+    const std::uint32_t first = 64;
+    const std::uint32_t second = first + static_cast<std::uint32_t>(slice.size()) + 16;
+    for (const std::uint32_t at : {first, second}) {
+        be32(out, 0x0100000Cu);  // cputype, cpusubtype
+        be32(out, 0);
+        be32(out, at);
+        be32(out, static_cast<std::uint32_t>(slice.size()));
+        be32(out, 4);  // align
+    }
+    out.resize(first, '\0');
+    out += slice;
+    out.resize(second, '\0');
+    out += slice;
+    return out;
+}
+
 struct IosSetup {
     testing::TempDir tmp;
     std::string proj;
@@ -79,8 +105,12 @@ struct IosSetup {
         o.platform = "ios";
         o.outDir = tmp.sub("out");
         const stdfs::path mobile = tmp.sub("download/mobile");
-        for (const char* slice : {"iphoneos", "iphonesimulator"})
-            testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", fake_player_lib());
+        for (const char* slice : {"iphoneos", "iphonesimulator"}) {
+            // As in the real libraries: the slot is data of fa_core, the player's own archive and the others have none.
+            testing::write_all(mobile / "ios" / slice / "libfa_core.a", fake_player_lib());
+            testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", "fake player main without a slot");
+            testing::write_all(mobile / "ios" / slice / "libfa_render.a", "fake render library without a slot");
+        }
         o.mobileDir = mobile.string();
         o.release = release;
         o.keyEnv = env;
@@ -179,20 +209,36 @@ TEST_CASE(
     CHECK(said);
 }
 
-TEST_CASE("export ios protect: a prebuilt player library without an empty slot of this version stops the export") {
-    const auto lib = [](IosSetup& s, const std::string& slice) {
-        return stdfs::path(s.tmp.sub("download/mobile")) / "ios" / slice / "libfactoria_player_main.a";
+TEST_CASE("export ios protect: the prebuilt libraries need one empty slot of this version, or the export stops") {
+    const auto lib = [](IosSetup& s, const std::string& slice, const std::string& name = "libfa_core.a") {
+        return stdfs::path(s.tmp.sub("download/mobile")) / "ios" / slice / name;
     };
-    SUBCASE("a library that holds no slot (built before the slot existed)") {
+    SUBCASE("libraries that hold no slot (built before the slot existed)") {
         IosSetup s;
         auto o = s.options(true);
         testing::write_all(lib(s, "iphonesimulator"), "fake library without the marker");
         auto r = export_project(o);
         REQUIRE_FALSE(r.ok());
-        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
-        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
-        CHECK(contains(r.error().message, "has no FactorIA player slot"));
+        CHECK(contains(r.error().message, "iphonesimulator"));
+        CHECK(contains(r.error().message, "has a FactorIA player slot"));
         CHECK(contains(r.error().hint, "factoria setup players"));
+    }
+    SUBCASE("the slot is in one archive of the slice, whichever it is") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphoneos"), "fake library without the marker");
+        testing::write_all(lib(s, "iphoneos", "libfactoria_player_main.a"), fake_player_lib());
+        // One archive holds the slot, so this is accepted: the check looks at every archive of the slice, as the
+        // build phase looks at the linked player, and does not guess in which one the linker took it from.
+        auto r = export_project(o);
+        CHECK_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    }
+    SUBCASE("a universal library with an empty slot in each slice is accepted") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphonesimulator"), fake_fat_player_lib());
+        auto r = export_project(o);
+        CHECK_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     }
     SUBCASE("a slot of another version") {
         IosSetup s;
@@ -200,8 +246,8 @@ TEST_CASE("export ios protect: a prebuilt player library without an empty slot o
         testing::write_all(lib(s, "iphoneos"), fake_player_lib(2));
         auto r = export_project(o);
         REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "libfa_core.a"));
         CHECK(contains(r.error().message, "has version 2"));
-        CHECK(contains(r.error().message, "iphoneos"));
         CHECK(contains(r.error().hint, "factoria setup players"));
     }
     SUBCASE("a slot that already holds bytes of keys") {
@@ -218,8 +264,18 @@ TEST_CASE("export ios protect: a prebuilt player library without an empty slot o
         testing::write_all(lib(s, "iphoneos"), fake_player_lib() + fake_player_lib());
         auto r = export_project(o);
         REQUIRE_FALSE(r.ok());
-        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
-        CHECK_FALSE(contains(r.error().message, "has no FactorIA player slot"));  // it has two
+        CHECK(contains(r.error().message, "libfa_core.a"));
+        CHECK_FALSE(contains(r.error().message, "has a FactorIA player slot"));  // it has two
+    }
+    SUBCASE("a slot in two libraries of a slice names both") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphonesimulator", "libfa_render.a"), fake_player_lib());
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "iphonesimulator"));
+        CHECK(contains(r.error().message, "libfa_core.a"));
+        CHECK(contains(r.error().message, "libfa_render.a"));
     }
     SUBCASE("a development export has no protection and does not look at the slot") {
         IosSetup s;
@@ -404,6 +460,41 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
                 }
                 CHECK(found == 2);
             }
+        }
+    }
+    SUBCASE("a game that is only signed (no pack key): the slot file has the flags 2 and the phase writes it") {
+        IosSetup only(false, true);  // encrypt off, sign on: the default of `export.protect` without a key
+        auto exported = export_project(only.options(true));
+        REQUIRE_MESSAGE(exported.ok(), (exported.ok() ? "" : exported.error().to_string()));
+        const stdfs::path onlySlot = stdfs::path(exported->outputDir) / "player_slot.bin";
+        const std::string slotBytes = testing::read_all(onlySlot);
+        REQUIRE(slotBytes.size() == 120);
+        CHECK(static_cast<unsigned char>(slotBytes[kPlayerSlotFlagsAt]) == 2);
+        const stdfs::path exe = only.tmp.sub("signed/factoria_player");
+        testing::write_all(exe, player_like('\x99', 1));
+        auto run =
+            run_phase(cmake, stdfs::path(exported->outputDir) / "cmake" / "patch_player_slot.cmake", exe, onlySlot);
+        REQUIRE_MESSAGE(run.exitCode == 0, run.output);
+        const std::string after = testing::read_all(exe);
+        CHECK(static_cast<unsigned char>(after[1001 + kPlayerSlotFlagsAt]) == 2);
+        auto info = reader(exe);
+        REQUIRE_MESSAGE(info.ok(), (info.ok() ? "" : info.error().message));
+        CHECK_FALSE(info->hasPackKey);
+        CHECK(info->hasPublicKey);
+    }
+    SUBCASE("a slot file with no key flag, or with an unknown one, is refused before anything is written") {
+        const stdfs::path exe = s.tmp.sub("flags/factoria_player");
+        const std::string before = player_like('\x9a', 1);
+        testing::write_all(exe, before);
+        for (const int flags : {0, 4, 7}) {
+            std::string bad = testing::read_all(slotFile);
+            bad[kPlayerSlotFlagsAt] = static_cast<char>(flags);
+            const stdfs::path badFile = s.tmp.sub("flags/slot" + std::to_string(flags) + ".bin");
+            testing::write_all(badFile, bad);
+            auto run = run_phase(cmake, script, exe, badFile);
+            CHECK(run.exitCode != 0);
+            CHECK(contains(run.output, "flags"));
+            CHECK(testing::read_all(exe) == before);
         }
     }
     SUBCASE("a program larger than one piece, with a slot across the border of two pieces") {

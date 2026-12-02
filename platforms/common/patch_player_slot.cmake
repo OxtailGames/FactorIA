@@ -29,14 +29,14 @@ string(SUBSTRING "${slotHex}" 0 32 marker)      # bytes 0..15
 string(SUBSTRING "${slotHex}" 32 2 version)     # byte 16
 string(SUBSTRING "${slotHex}" 40 2 flags)       # byte 20
 string(SUBSTRING "${slotHex}" 48 192 block)     # bytes 24..119: mask, masked pack key, public key
-# The flags the export wrote: a protected app has a pack key (bit 0), maybe the public key (bit 1), and no other bit is
-# known.
+# The flags the export wrote: a protected app has a pack key (bit 0, an encrypted pack), the public key (bit 1, a signed
+# pack) or both, and no other bit is known. A game that is only signed has the flags 2.
 math(EXPR flagsValue "0x${flags}")
-math(EXPR flagsHavePackKey "${flagsValue} & 1")
+math(EXPR flagsKnown "${flagsValue} & 3")
 math(EXPR flagsUnknown "${flagsValue} & 252")
-if(NOT flagsHavePackKey OR flagsUnknown)
+if(flagsKnown EQUAL 0 OR flagsUnknown)
     message(FATAL_ERROR "patch_player_slot: ${SLOT} has the flags 0x${flags}: a protected game's slot has a pack key "
-        "(bit 0) and at most the public key (bit 1). "
+        "(bit 0), the public key (bit 1) or both, and no other bit. "
         "Export the game again with `factoria export --platform ios --release`.")
 endif()
 

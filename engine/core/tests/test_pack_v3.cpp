@@ -678,7 +678,7 @@ TEST_CASE("pack v3: the fuzz seeds open with the fuzz target's key and public ke
     }
 }
 
-// ---- The key check, the block hash of a signed pack, and the index parser of format 3 -----------------------------------
+// ---- The key check, the block hash of a signed pack, and the index parser of format 3 -------------------------------
 
 namespace {
 

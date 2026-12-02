@@ -399,12 +399,12 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
 inline constexpr std::size_t kIosPlayerSlotBlobSize = 120;
 Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& protection);
 
-// Prebuilt iOS player: checks that `lib` (<mobile>/ios/<slice>/libfactoria_player_main.a) holds exactly one empty
-// player slot (per slice of a universal file) of the version this factoria writes. The build phase that writes the
+// Prebuilt iOS player: checks that exactly one `.a` of `dir` (<mobile>/ios/<slice>/; the slot is data of fa_core, so
+// libfa_core.a) holds one empty player slot (per slice of a universal file) of the version this factoria writes. The build phase that writes the
 // game's keys into the app (platforms/common/patch_player_slot.cmake) fails on Xcode's side otherwise, long after the
 // export said it was done: an error with the file, the cause and the way out comes here instead, before anything is
 // written.
-Result<void> check_ios_player_slot(const std::filesystem::path& lib, const std::string& slice);
+Result<void> check_ios_player_slot(const std::filesystem::path& dir, const std::string& slice);
 
 // ---- assets (export_assets.cpp, export_textures.cpp, export_audio.cpp) -------------------------------
 

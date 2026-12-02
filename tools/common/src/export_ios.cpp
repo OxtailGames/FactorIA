@@ -154,7 +154,7 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
     const bool protectedPack = protection->active();
     if (protectedPack && setup.prebuilt)  // an engine compiled from source is this checkout's, with its own slot
         for (const char* slice : kIosSlices)
-            if (auto r = check_ios_player_slot(setup.libs / slice / kIosMarkerLib, slice); !r.ok()) return r;
+            if (auto r = check_ios_player_slot(setup.libs / slice, slice); !r.ok()) return r;
     if (protectedPack) {
         const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
         if (auto r = pack_project(p, files, outRoot / kIosPackFile,

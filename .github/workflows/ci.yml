@@ -1393,7 +1393,8 @@ jobs:
           PY
           rm -rf "$app"
           cmake --preset ios-simulator -DFA_GAME_PACK="$RUNNER_TEMP/game.pak" -DFA_GAME_PLAYER_SLOT="$RUNNER_TEMP/player_slot.bin"
-          cmake --build --preset ios-simulator --target factoria_player -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO
+          cmake --build --preset ios-simulator --target factoria_player -- -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO
           app=$(find build/ios-simulator -name factoria_player.app -type d | head -n 1)
           test -f "$app/game.pak"
           test ! -e "$app/game"
