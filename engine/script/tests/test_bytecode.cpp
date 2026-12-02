@@ -329,3 +329,28 @@ TEST_CASE("bytecode: errors without a line table that share a message are told a
     CHECK(first == 1);
     CHECK(second == 1);
 }
+
+TEST_CASE("bytecode: a native frame before the first line-less frame does not hide the function in the dedup key") {
+    TestHost h("bc_stripped_native_dedup");
+    ScriptBytecodeOptions stripped;
+    stripped.debugInfo = false;
+    auto bytes = compile_script_bytecode(
+        "import { Behaviour } from 'factoria';\nfunction firstFailure() { return JSON.parse('{'); }\n"
+        "function secondFailure() { return JSON.parse('{'); }\n"
+        "export default class E extends Behaviour {\n  onStart() { firstFailure(); }\n"
+        "  onUpdate() { secondFailure(); }\n}\n",
+        "scripts/e.js", stripped);
+    REQUIRE(bytes.ok());
+    h.file("scripts/e.js", std::string(bytes->begin(), bytes->end()));
+    h.file("scenes/main.scene.json", scene_with_script("scripts/e.js").dump());
+    REQUIRE(h.start());
+    REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
+    h.step_frames(3);
+    int first = 0, second = 0;
+    for (const auto& e : h.scripts.errors()) {
+        first += e.stack.find("at firstFailure") != std::string::npos ? 1 : 0;
+        second += e.stack.find("at secondFailure") != std::string::npos ? 1 : 0;
+    }
+    CHECK(first == 1);
+    CHECK(second == 1);
+}

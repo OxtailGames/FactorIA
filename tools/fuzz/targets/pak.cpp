@@ -74,6 +74,7 @@ fa::crypto::Nonce index_nonce() {
     return n;
 }
 
+// KEEP IN SYNC with forge_pack in engine/core/tests/test_pack_v3.cpp (the test opens the v3_forged_*.bin seeds through it).
 // A format 3 pack around `index` (the plain index body) and `data` (the bytes between the header and the index), sealed
 // and/or signed with the test keys; `mode` 0 = encrypted, 1 = signed, 2 = both. Empty when a primitive fails.
 std::vector<std::uint8_t> forge_v3(int mode, const std::uint8_t* data, std::size_t dataSize, const std::uint8_t* index,

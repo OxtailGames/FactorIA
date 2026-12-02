@@ -543,10 +543,21 @@ Turn a trace from a player's log into files with the command `script.symbolicate
 factoria call script.symbolicate '{"map":"build/mygame-linux.scriptmap.json","trace":"<the log text>"}'
 ```
 
+The single quotes are for bash and zsh. In `cmd` and PowerShell, whose quoting alters the JSON's double quotes, put the
+arguments in a file and pass it with `@` (`factoria call` reads `@file.json`, or `-` for the standard input):
+
+```
+:: args.json is {"map":"build\\mygame-windows.scriptmap.json","trace":"<the log text, as a JSON string>"}
+factoria call script.symbolicate @args.json
+```
+
 Every `(<null>:0:1)` frame is rewritten to the file and line where its function is defined (`player.js:16`). What the map cannot
 give is the line that failed inside the function (the line table is gone), and a name shared by several functions (two `onStart`) is
 narrowed by the frame that called it and otherwise listed as candidates. A map of another build is refused when the trace or the log
-carries a build id. A script that uses `import()` or `import.meta` keeps its file name and lines in the pack (QuickJS resolves
+carries a build id. A log of several runs names several builds: only the frames after a `script build <id>` line of the
+map's build are resolved, the others come back as `otherBuild` with a note. A frame whose name only one listed function has is
+`probable`, not `resolved`, when the map lists no functions for some module (`analysed: false`, or a module that kept its debug info).
+A script that uses `import()` or `import.meta` keeps its file name and lines in the pack (QuickJS resolves
 those against the file name), and the export warning says which one.
 
 ### Icon and settings per platform
