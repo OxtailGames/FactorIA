@@ -664,8 +664,9 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     CommandInfo patch;
     patch.name = "project.protect_player";
     patch.category = "project";
-    patch.readOnly = false;                         // writes the player library it is given
-    patch.capabilities = capability_sets::reads();  // the handler asks for writeAnywhere before it writes
+    patch.readOnly = false;  // writes the player library it is given
+    // It rewrites a file that is outside the project (a library of the Gradle build): MCP lists it as not read-only.
+    patch.capabilities = CapabilitySet{Capability::Read, Capability::WriteAnywhere};
     patch.summary = "Put this project's release keys into the player slot of an Android libfactoria_player*.so.";
     patch.description =
         "Used by the Gradle project of a protected Android export built from the engine source: the native build "

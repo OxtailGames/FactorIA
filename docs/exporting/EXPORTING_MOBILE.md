@@ -171,8 +171,12 @@ A release export for Android (`--release`, the Gradle project, the APK or the AA
   and stops with a message where they are not. No key is written into the Gradle project, and the task stops the build when the
   keys on the machine are not the ones the export used (`factoria.protect.keyId`), or when it finds no player library, rather than
   ship an app that cannot open its game.
+  The patch is an input of the Gradle task (`factoriaProtect`), so building again after the export changed `export.protect` or
+  the keys patches the libraries again; it covers every build type and flavor (`merge<Variant>NativeLibs`), not the test variants.
 - A player that holds keys never runs loose files: without a `game.pak` in the APK it stops with a message instead of looking for
-  a game folder. A changed pack gets the same "The game's files were changed or damaged" as on the desktop.
+  a game folder. A changed pack gets the same "The game's files were changed or damaged. Install the game again." as on the desktop: a
+  block found changed, at the start or while the game runs, shows that message in a dialog (`factoria.engine.FatalDialog`, one of the Java classes
+  of the Gradle project) and the game ends when the player presses OK, or after 20 seconds.
 - An older player without the slot (a prebuilt download from before this version) stops the export with an error that says to run
   `factoria setup players`.
 

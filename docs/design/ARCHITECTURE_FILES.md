@@ -157,7 +157,8 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
 - **A pack inside another file.** `PackReader::open_descriptor(fd, offset, length, name, options)` reads a pack that starts at `offset`
   inside an open file and is `length` bytes long (the Android player: `AAsset_openFileDescriptor64` of an uncompressed `game.pak` in
   the APK gives that triple). It takes the descriptor over (closed on failure too), bounds every read by `length` (a footer or an
-  index that points past it is `Tampered`, not a read of the neighbouring file), and maps the region with a page-aligned offset
+  index that points past it fails like a short read, an ordinary error, never a read of the neighbouring file; a block inside the
+  region that was changed is `Tampered` as everywhere), and maps the region with a page-aligned offset
   (`pack_map`: the delta to the page or allocation boundary is added on the way in and taken off by the pointer on the way out). It
   registers nothing with the Windows file rules and has no DirectStorage path, because both need a path. Host tests:
   `engine/core/tests/test_pack_region.cpp` (POSIX).

@@ -214,7 +214,8 @@ TEST_CASE("pack region: a wrong length, a flipped byte and a wrong key are error
             f.write(&c, 1);
         }
         const int fd = open_fd(copy.file);
-        auto opened = PackReader::open_descriptor(fd, copy.offset, copy.length, "flipped.pak", options_of(true, true, true));
+        auto opened =
+            PackReader::open_descriptor(fd, copy.offset, copy.length, "flipped.pak", options_of(true, true, true));
         bool refused = !opened.ok();
         if (opened.ok()) {
             auto read = opened.value()->read("scenes/main.scene.json");

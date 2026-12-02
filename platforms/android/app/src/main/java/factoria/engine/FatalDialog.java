@@ -1,0 +1,71 @@
+// The message of a game that cannot go on (written by factoria export from platforms/android in the engine repo; do not edit
+// it in an exported project, export again).
+//
+// A protected game ends its process when a block of its game.pak was changed (player/main.cpp, end_game_changed). A NativeActivity
+// has no window of its own for text, so the player asks this class to show the message in a dialog first: a player who sees the
+// game close with no word thinks it crashed. The dialog's button closes the game's task and ends the process, and so does a
+// timer (AUTO_CLOSE_MS) when nobody presses it; the engine ends the process too a little later whatever happens here (a dialog
+// that cannot be shown costs nothing but the message). The task is removed first: a process that just exits while its activity
+// is still in the task is started again by Android, which would show the message once more.
+package factoria.engine;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.os.Handler;
+import android.os.Looper;
+
+public final class FatalDialog {
+    private static final long AUTO_CLOSE_MS = 15000;
+    private static final long EXIT_DELAY_MS = 300;  // the system gets the finish before the process goes
+
+    private FatalDialog() {}
+
+    private static void close(final Activity activity) {
+        try {
+            activity.finishAndRemoveTask();
+        } catch (RuntimeException e) {
+            // the process ends below anyway
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                System.exit(1);
+            }
+        }, EXIT_DELAY_MS);
+    }
+
+    // Called from any thread of the engine. Returns at once; the dialog is built on the UI thread.
+    public static void show(final Activity activity, final String message) {
+        try {
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final AlertDialog dialog = new AlertDialog.Builder(activity)
+                            .setMessage(message)
+                            .setCancelable(false)
+                            .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int which) {
+                                    close(activity);
+                                }
+                            })
+                            .create();
+                        dialog.show();
+                        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                close(activity);
+                            }
+                        }, AUTO_CLOSE_MS);
+                    } catch (RuntimeException e) {
+                        close(activity);
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            // the engine ends the process by itself
+        }
+    }
+}
