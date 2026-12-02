@@ -212,7 +212,11 @@ of that ref: the event and the `perfBaselines` and `benchBaselines` ticks are pa
 job builds only `fa_bench` and compares the engine's microbenchmarks with `tools/bench/baselines/linux-gcc.json`
 (docs/PERFORMANCE.md, "Microbenchmarks"). A `_perf` test that passes inside
 the warning band is invisible to ctest; the step "Performance warnings" of the Linux, Windows and macOS jobs lists those
-in the job summary (`scripts/ci-perf-warnings.sh`, docs/PERFORMANCE.md "The band").
+in the job summary (`scripts/ci-perf-warnings.sh`, docs/PERFORMANCE.md "The band"). The same step lists the slowest
+source files and test cases of every test executable whose cases took 60 s or more (the `[fa-slowest]` lines
+`cmake/doctest_main.cpp` prints and ctest keeps in `LastTest.log`), so a suite that got slow on a CI machine (a software
+GPU, a slower disk) says where the time goes. Locally: `FA_TEST_SLOWEST_MIN_S=0 <test executable>` prints them after any
+run, `FA_TEST_SLOWEST=<n>` lists n of each (0 turns them off).
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
 leaves the next run a warm cache. Three rules keep that cache from shrinking or piling up:
 
