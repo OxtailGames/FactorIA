@@ -168,9 +168,10 @@ struct PackExportSettings {
     bool operator==(const PackExportSettings&) const = default;
 };
 
-// export.protect of factoria.json: what a --release export does to game.pak and the player (desktop, web, Android and iOS: on
-// the two phones the keys reach the player through the app's build). Edited in factoria.json only: save_export_settings leaves it as it is. A development
-// export (no --release) never encrypts or signs, whatever this says.
+// export.protect of factoria.json: what a --release export does to game.pak and the player (desktop, web, Android and
+// iOS: on the two phones the keys reach the player through the app's build). Edited in factoria.json only:
+// save_export_settings leaves it as it is. A development export (no --release) never encrypts or signs, whatever this
+// says.
 struct ProtectExportSettings {
     // true: game.pak is encrypted (ChaCha20-Poly1305 with the project's pack key) and the key is patched, masked, into the
     // player slot of the exported executable.

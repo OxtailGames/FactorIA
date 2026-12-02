@@ -1,16 +1,17 @@
-# Writes the keys of a game into the player slot of a linked iOS app (docs/exporting/EXPORTING_MOBILE.md, "Protecting the game
-# files on iOS"). `factoria export --platform ios --release` with export.protect cannot patch the player itself: Xcode links it
-# afterwards. So the export writes the slot's content (player_slot.bin, 120 bytes) and the build of the app runs this script as
-# a build phase of the factoria_player target, after the link and BEFORE Xcode signs the app (patching a signed app breaks its
-# signature):
+# Writes the keys of a game into the player slot of a linked iOS app (docs/exporting/EXPORTING_MOBILE.md, "Protecting
+# the game files on iOS"). `factoria export --platform ios --release` with export.protect cannot patch the player
+# itself: Xcode links it afterwards. So the export writes the slot's content (player_slot.bin, 120 bytes) and the build
+# of the app runs this script as a build phase of the factoria_player target, after the link and BEFORE Xcode signs the
+# app (patching a signed app breaks its signature):
 #   cmake -DEXE=<the app's executable> -DSLOT=<player_slot.bin> -P patch_player_slot.cmake
-# The executable of a Debug build may be a stub that loads <EXE>.debug.dylib (Xcode 16 and later): the file that holds the slot
-# is the one that gets patched, so the dylib next to the executable is looked at too.
+# The executable of a Debug build may be a stub that loads <EXE>.debug.dylib (Xcode 16 and later): the file that holds
+# the slot is the one that gets patched, so the dylib next to the executable is looked at too.
 #
-# player_slot.bin is the first 120 bytes of a player slot (engine/core/include/fa/core/player_slot.h): the 16-byte marker, the
-# version, the flags, the mask, the pack key XOR the mask and the signature's public key. The pack key in it is hidden behind
-# the mask exactly as it is in the finished app; the key that signs packs (the private one) never leaves the project's key store.
-# Only the version, flags, mask, masked key and public key are written; the marker and the 136 reserved bytes stay as found.
+# player_slot.bin is the first 120 bytes of a player slot (engine/core/include/fa/core/player_slot.h): the 16-byte
+# marker, the version, the flags, the mask, the pack key XOR the mask and the signature's public key. The pack key in it
+# is hidden behind the mask exactly as it is in the finished app; the key that signs packs (the private one) never
+# leaves the project's key store. Only the version, flags, mask, masked key and public key are written; the marker and
+# the 136 reserved bytes stay as found.
 if(NOT EXE OR NOT SLOT)
     message(FATAL_ERROR "usage: cmake -DEXE=<executable> -DSLOT=<player_slot.bin> -P patch_player_slot.cmake")
 endif()
@@ -28,16 +29,26 @@ string(SUBSTRING "${slotHex}" 0 32 marker)      # bytes 0..15
 string(SUBSTRING "${slotHex}" 32 2 version)     # byte 16
 string(SUBSTRING "${slotHex}" 40 2 flags)       # byte 20
 string(SUBSTRING "${slotHex}" 48 192 block)     # bytes 24..119: mask, masked pack key, public key
+# The flags the export wrote: a protected app has a pack key (bit 0), maybe the public key (bit 1), and no other bit is
+# known.
+math(EXPR flagsValue "0x${flags}")
+math(EXPR flagsHavePackKey "${flagsValue} & 1")
+math(EXPR flagsUnknown "${flagsValue} & 252")
+if(NOT flagsHavePackKey OR flagsUnknown)
+    message(FATAL_ERROR "patch_player_slot: ${SLOT} has the flags 0x${flags}: a protected game's slot has a pack key "
+        "(bit 0) and at most the public key (bit 1). "
+        "Export the game again with `factoria export --platform ios --release`.")
+endif()
 
-# The executable is read in pieces (a player is tens of MB: as one hex string it would take hundreds of MB of CMake's memory in
-# every build). A piece reaches 31 bytes past its end, so a marker on the border and its version byte are seen whole; a marker
-# counts in the piece it STARTS in.
+# The executable is read in pieces (a player is tens of MB: as one hex string it would take hundreds of MB of CMake's
+# memory in every build). A piece reaches 31 bytes past its end, so a marker on the border and its version byte are seen
+# whole; a marker counts in the piece it STARTS in.
 set(pieceBytes 1048576)
 math(EXPR readBytes "${pieceBytes} + 31")
 set(candidates "${EXE}" "${EXE}.debug.dylib")
 
-# Pass 1 writes nothing: it finds every slot of every file and refuses what it does not understand (a slot of another version,
-# more copies than a universal binary has slices), so that a refused build leaves the executable as it was.
+# Pass 1 writes nothing: it finds every slot of every file and refuses what it does not understand (a slot of another
+# version, more copies than a universal binary has slices), so that a refused build leaves the executable as it was.
 set(files "")
 foreach(file IN LISTS candidates)
     if(NOT EXISTS "${file}")
@@ -63,9 +74,9 @@ foreach(file IN LISTS candidates)
                 string(SUBSTRING "${chunk}" ${versionDigit} 2 foundVersion)
                 math(EXPR byteAt "${offset} + ${byteInChunk}")
                 if(NOT foundVersion STREQUAL version)
-                    message(FATAL_ERROR "patch_player_slot: the slot in ${file} has version 0x${foundVersion}, this export "
-                        "writes 0x${version}. Export the game again with the factoria of the FactorIA version whose engine "
-                        "libraries this project links.")
+                    message(FATAL_ERROR "patch_player_slot: the slot in ${file} has version 0x${foundVersion}, "
+                        "this export writes 0x${version}. Export the game again with the factoria of the FactorIA "
+                        "version whose engine libraries this project links.")
                 endif()
                 list(APPEND slotAts ${byteAt})
             endif()
@@ -77,8 +88,8 @@ foreach(file IN LISTS candidates)
     endwhile()
     list(LENGTH slotAts slotCount)
     if(slotCount GREATER 2)
-        message(FATAL_ERROR "patch_player_slot: ${file} holds ${slotCount} player slots, a program has one per architecture "
-            "(two at most). It is not a FactorIA player of this version: nothing was written.")
+        message(FATAL_ERROR "patch_player_slot: ${file} holds ${slotCount} player slots, a program has one per "
+            "architecture (two at most). It is not a FactorIA player of this version: nothing was written.")
     endif()
     if(slotCount GREATER 0)
         list(APPEND files "${file}")
@@ -87,9 +98,9 @@ foreach(file IN LISTS candidates)
     endif()
 endforeach()
 if(NOT files)
-    message(FATAL_ERROR "patch_player_slot: no player slot in ${EXE} (or ${EXE}.debug.dylib), so the app could not open its "
-        "game.pak. The engine libraries this project links are older than 0.43 or are not FactorIA's player: use the "
-        "mobile/ios libraries of the FactorIA download that exported the project, and export again.")
+    message(FATAL_ERROR "patch_player_slot: no player slot in ${EXE} (or ${EXE}.debug.dylib), so the app could not "
+        "open its game.pak. The engine libraries this project links are older than 0.43 or are not FactorIA's player: "
+        "use the mobile/ios libraries of the FactorIA download that exported the project, and export again.")
 endif()
 
 # Pass 2: the flags, then the mask, the masked pack key and the public key, into every slot found.
@@ -111,10 +122,11 @@ foreach(file IN LISTS files)
     message(STATUS "patch_player_slot: ${written} slot(s) written into ${file}")
 endforeach()
 
-# Xcode with CODE_SIGNING_ALLOWED=NO (the simulator build of build_ios.sh --simulator) never signs the app again: the ad-hoc
-# signature the linker wrote still covers the unpatched bytes, and the simulator kills a program whose pages no longer match it
-# ("Code Signature Invalid"). With -DADHOC_RESIGN=ON the patched files get a new ad-hoc signature. A signing build (a device, an
-# Archive) signs the app after this phase with the project's identity, so nothing is done then.
+# Xcode with CODE_SIGNING_ALLOWED=NO (the simulator build of build_ios.sh --simulator) never signs the app again: the
+# ad-hoc signature the linker wrote still covers the unpatched bytes, and the simulator kills a program whose pages no
+# longer match it ("Code Signature Invalid"). With -DADHOC_RESIGN=ON the patched files get a new ad-hoc signature. A
+# signing build (a device, an Archive) signs the app after this phase with the project's identity, so nothing is done
+# then.
 if(ADHOC_RESIGN AND "$ENV{CODE_SIGNING_ALLOWED}" STREQUAL "NO")
     foreach(file IN LISTS files)
         execute_process(COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${file}"

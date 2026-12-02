@@ -1,6 +1,6 @@
-// game.pak format 3: encryption (ChaCha20-Poly1305 per block and for the index) and signatures (SHA-256 per block, a detached
-// Ed25519 signature over header and index): round trips, wrong and missing keys, tampering, requireSignature, the DirectStorage
-// refusal, and that a plain pack stays format 2.
+// game.pak format 3: encryption (ChaCha20-Poly1305 per block and for the index) and signatures (SHA-256 per block, a
+// detached Ed25519 signature over header and index): round trips, wrong and missing keys, tampering, requireSignature,
+// the DirectStorage refusal, and that a plain pack stays format 2.
 #include <doctest.h>
 
 #include <algorithm>
@@ -233,7 +233,8 @@ TEST_CASE("pack v3: a plain pack stays format 2, byte for byte") {
     w.set_signer({});
     REQUIRE(w.write(s.dir / "again.pak").ok());
     CHECK(read_file(s.dir / "again.pak") == plain);
-    // It opens as it did, also when the options ask for nothing special and when a key is offered that it does not need.
+    // It opens as it did, also when the options ask for nothing special and when a key is offered that it does not
+    // need.
     auto opened = open_bytes(plain, {});
     REQUIRE(opened.ok());
     CHECK(opened.value()->format_version() == 2);
@@ -632,8 +633,9 @@ TEST_CASE("pack v3: the index of an encrypted pack hides the file table") {
     CHECK(contains_bytes(plain, "entity "));  // signed only: readable, as a stored pack is
 }
 
-// The v3 seeds of the pak fuzz target (tools/fuzz/corpus/pak/v3_*.pak) were written with these keys; the target reads them
-// with the same ones. FA_WRITE_PACK_SEEDS=<folder> rewrites the files there (they differ at every run: the salt is random).
+// The v3 seeds of the pak fuzz target (tools/fuzz/corpus/pak/v3_*.pak) were written with these keys; the target reads
+// them with the same ones. FA_WRITE_PACK_SEEDS=<folder> rewrites the files there (they differ at every run: the salt is
+// random).
 TEST_CASE("pack v3: the fuzz seeds open with the fuzz target's key and public key") {
     const auto make = [&](const stdfs::path& out, Mode mode, bool cut) {
         PackWriter w;
@@ -676,7 +678,7 @@ TEST_CASE("pack v3: the fuzz seeds open with the fuzz target's key and public ke
     }
 }
 
-// ---- The key check, the block hash of a signed pack, and the index parser of format 3 ---------------------------------------
+// ---- The key check, the block hash of a signed pack, and the index parser of format 3 -----------------------------------
 
 namespace {
 
@@ -691,10 +693,11 @@ crypto::Nonce nonce_of(std::uint8_t domain, std::uint64_t counter) {
     return n;
 }
 
-// A format 3 header as the writer lays it out (40 bytes): `salt` is zeros in a signed-only pack.
-// This is a SEPARATE hand-written copy of the header layout (pack_v3_forge.h has another in `forge`), so that a test can build
-// the pieces of a pack on its own. The real design is PackWriter::write in engine/core/src/pack.cpp (the format is described in
-// docs/design/ARCHITECTURE_FILES.md, "Encrypted and signed packs (format 3, M148)"): when the header changes, change it there and in both copies.
+// A format 3 header as the writer lays it out (40 bytes): `salt` is zeros in a signed-only pack. This is a SEPARATE
+// hand-written copy of the header layout (pack_v3_forge.h has another in `forge`), so that a test can build the pieces
+// of a pack on its own. The real design is PackWriter::write in engine/core/src/pack.cpp (the format is described in
+// docs/design/ARCHITECTURE_FILES.md, "Encrypted and signed packs (format 3, M148)"): when the header changes, change it
+// there and in both copies.
 Bytes forged_header(Mode mode) {
     Bytes h = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
     put_le(h, 3, 4);
@@ -724,8 +727,8 @@ Bytes block_aad_of(const Bytes& header, std::uint32_t index, bool raw) {
     return aad;
 }
 
-// A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to reach
-// the index parser with an index the writer would never write. The forger is the one of the pak fuzz target
+// A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to
+// reach the index parser with an index the writer would never write. The forger is the one of the pak fuzz target
 // (pack_v3_forge.h, next to this file), so the v3_forged_*.bin seeds and this test build the same pack.
 Bytes forge_pack(Mode mode, const Bytes& data, const Bytes& indexBody) {
     return pack_v3_forge::forge(mode.encrypt, mode.sign, data.data(), data.size(), indexBody.data(), indexBody.size());
@@ -798,8 +801,9 @@ TEST_CASE("pack v3: changing any byte of the key check is a changed pack, not a 
 }
 
 TEST_CASE("pack v3: a block sealed again with the pack key is refused in a signed pack") {
-    // The pack key ships with the game, so whoever has it can seal other bytes for a block: the tag opens. Only the SHA-256 in
-    // the signed index ties the block to the publisher, which is why an encrypted AND signed pack checks it too.
+    // The pack key ships with the game, so whoever has it can seal other bytes for a block: the tag opens. Only the
+    // SHA-256 in the signed index ties the block to the publisher, which is why an encrypted AND signed pack checks it
+    // too.
     for (const Mode mode : {kEnc, kBoth}) {
         CAPTURE(mode.encrypt);
         CAPTURE(mode.sign);
@@ -845,8 +849,9 @@ TEST_CASE("pack v3: a forged one-file pack reads, and the index parser refuses w
             const Bytes cut(body.begin(), body.begin() + std::ptrdiff_t(n));
             CHECK(!open_bytes(forge_pack(mode, data, cut), options_for(mode, mode.sign)).ok());
         }
-        // Every byte of the index set to 0x00 and to 0xff (counts, block size, path length, codec, sizes, offsets, block
-        // words): the pack opens or says why it does not; when it opens, reading its files does not run past anything.
+        // Every byte of the index set to 0x00 and to 0xff (counts, block size, path length, codec, sizes, offsets,
+        // block words): the pack opens or says why it does not; when it opens, reading its files does not run past
+        // anything.
         std::size_t refused = 0;
         for (std::size_t at = 0; at < body.size(); ++at) {
             for (const std::uint8_t value : {std::uint8_t(0x00), std::uint8_t(0xff)}) {
@@ -865,8 +870,8 @@ TEST_CASE("pack v3: a forged one-file pack reads, and the index parser refuses w
     }
 }
 
-// The seeds v3_forged_*.bin of the pak fuzz target are the plain index of a pack the target seals and signs itself (byte 0:
-// 0 encrypted, 1 signed, 2 both; byte 1: the data region in 16-byte units; then the data and the index body).
+// The seeds v3_forged_*.bin of the pak fuzz target are the plain index of a pack the target seals and signs itself
+// (byte 0: 0 encrypted, 1 signed, 2 both; byte 1: the data region in 16-byte units; then the data and the index body).
 TEST_CASE("pack v3: the forged fuzz seeds reach the index parser") {
     const stdfs::path corpus = stdfs::path(FA_REPO_ROOT) / "tools" / "fuzz" / "corpus" / "pak";
     struct Seed {

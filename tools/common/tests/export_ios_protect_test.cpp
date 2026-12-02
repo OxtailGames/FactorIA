@@ -1,6 +1,7 @@
-// `--release` iOS exports with export.protect: game.pak (encrypted, signed) in place of the game/ folder, the keys of the game as
-// player_slot.bin for the build of the app, and the build phase (platforms/common/patch_player_slot.cmake) that writes them into
-// the linked player before Xcode signs it. The keys come from an injected environment, never the real one.
+// `--release` iOS exports with export.protect: game.pak (encrypted, signed) in place of the game/ folder, the keys of
+// the game as player_slot.bin for the build of the app, and the build phase (platforms/common/patch_player_slot.cmake)
+// that writes them into the linked player before Xcode signs it. The keys come from an injected environment, never the
+// real one.
 #include <doctest.h>
 
 #include <algorithm>
@@ -31,6 +32,17 @@ const char* kKeyHex = "555555555555555555555555555555555555555555555555555555555
 const char* kSeedHex = "6666666666666666666666666666666666666666666666666666666666666666";
 
 bool contains(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
+
+// What the player's own archive holds of the slot: the empty slot of a new build (the marker, `version`, the filler),
+// in the middle of some bytes. `patched` writes a flags byte into it, as if keys had been written already.
+std::string fake_player_lib(char version = 1, bool patched = false) {
+    std::string slot(kPlayerSlotSize, '\xA5');
+    const auto marker = player_slot_marker();
+    for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
+    slot[kPlayerSlotVersionAt] = version;
+    if (patched) slot[kPlayerSlotFlagsAt] = 3;
+    return "fake" + std::string(333, 'x') + slot + std::string(55, 'y');
+}
 
 struct IosSetup {
     testing::TempDir tmp;
@@ -68,7 +80,7 @@ struct IosSetup {
         o.outDir = tmp.sub("out");
         const stdfs::path mobile = tmp.sub("download/mobile");
         for (const char* slice : {"iphoneos", "iphonesimulator"})
-            testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", "fake");
+            testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", fake_player_lib());
         o.mobileDir = mobile.string();
         o.release = release;
         o.keyEnv = env;
@@ -118,8 +130,8 @@ TEST_CASE("export ios protect: a release export packs the game, keeps no game/ f
     const auto digest = crypto::sha256(crypto::ByteView(good.key->data(), 32));
     CHECK(info->packKeySha256 == crypto::hex_encode(digest));
 
-    // No file of the export holds the pack key or the signing seed in the clear (raw or as hex): the key is hidden behind the mask
-    // in player_slot.bin, and the seed never leaves the key store.
+    // No file of the export holds the pack key or the signing seed in the clear (raw or as hex): the key is hidden
+    // behind the mask in player_slot.bin, and the seed never leaves the key store.
     const std::string packKeyRaw(32, '\x55');
     const std::string seedRaw(32, '\x66');
     for (const auto& entry : stdfs::recursive_directory_iterator(root)) {
@@ -143,15 +155,16 @@ TEST_CASE(
     CHECK(contains(script, "-DFA_GAME_PACK=\"$HERE/game.pak\""));
     CHECK(contains(script, "-DFA_GAME_PLAYER_SLOT=\"$HERE/player_slot.bin\""));
     CHECK_FALSE(contains(script, "FA_GAME_PROJECT_DIR"));
-    // The prebuilt project has the build phase: game_pack.cmake runs patch_player_slot.cmake after the link, with the executable
-    // and the slot file.
+    // The prebuilt project has the build phase: game_pack.cmake runs patch_player_slot.cmake after the link, with the
+    // executable and the slot file.
     const std::string cmake = testing::read_all(root / "CMakeLists.txt");
     CHECK(contains(cmake, "cmake/game_pack.cmake"));
     CHECK(contains(cmake, "fa_ios_add_game_pack(factoria_player)"));
     CHECK(contains(cmake, "FA_GAME_PACK"));
     const std::string phase = testing::read_all(root / "cmake" / "game_pack.cmake");
     CHECK(contains(phase, "add_custom_command(TARGET ${target} POST_BUILD"));
-    // The app is found through the build's own variables (an Archive builds it elsewhere than build/<Config>-<sdk>), quoted.
+    // The app is found through the build's own variables (an Archive builds it elsewhere than build/<Config>-<sdk>),
+    // quoted.
     CHECK(contains(phase, "\\${TARGET_BUILD_DIR}/\\${EXECUTABLE_PATH}"));
     CHECK(contains(phase, "\\${TARGET_BUILD_DIR}/\\${CONTENTS_FOLDER_PATH}"));
     CHECK(contains(phase, "-DEXE=${exeFile}"));
@@ -164,6 +177,57 @@ TEST_CASE(
     for (const std::string& step : r->nextSteps)
         said = said || (contains(step, "player_slot.bin") && contains(step, "BEFORE Xcode signs"));
     CHECK(said);
+}
+
+TEST_CASE("export ios protect: a prebuilt player library without an empty slot of this version stops the export") {
+    const auto lib = [](IosSetup& s, const std::string& slice) {
+        return stdfs::path(s.tmp.sub("download/mobile")) / "ios" / slice / "libfactoria_player_main.a";
+    };
+    SUBCASE("a library that holds no slot (built before the slot existed)") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphonesimulator"), "fake library without the marker");
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
+        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
+        CHECK(contains(r.error().message, "has no FactorIA player slot"));
+        CHECK(contains(r.error().hint, "factoria setup players"));
+    }
+    SUBCASE("a slot of another version") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphoneos"), fake_player_lib(2));
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "has version 2"));
+        CHECK(contains(r.error().message, "iphoneos"));
+        CHECK(contains(r.error().hint, "factoria setup players"));
+    }
+    SUBCASE("a slot that already holds bytes of keys") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphoneos"), fake_player_lib(1, true));
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "not the empty slot"));
+    }
+    SUBCASE("two slots in one library") {
+        IosSetup s;
+        auto o = s.options(true);
+        testing::write_all(lib(s, "iphoneos"), fake_player_lib() + fake_player_lib());
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(contains(r.error().message, "libfactoria_player_main.a"));
+        CHECK_FALSE(contains(r.error().message, "has no FactorIA player slot"));  // it has two
+    }
+    SUBCASE("a development export has no protection and does not look at the slot") {
+        IosSetup s;
+        auto o = s.options(false);
+        testing::write_all(lib(s, "iphoneos"), "fake library without the marker");
+        auto r = export_project(o);
+        CHECK_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    }
 }
 
 TEST_CASE("export ios protect: without protection, or in a development export, the game stays a game/ folder") {
@@ -190,8 +254,8 @@ TEST_CASE("export ios protect: without protection, or in a development export, t
 }
 
 #if !defined(_WIN32)
-// The build phase itself, run with the CMake of this machine (dd is part of macOS, where the phase runs) on a stand-in for the
-// linked player: the executable, or the .debug.dylib of a Debug build that the executable only loads.
+// The build phase itself, run with the CMake of this machine (dd is part of macOS, where the phase runs) on a stand-in
+// for the linked player: the executable, or the .debug.dylib of a Debug build that the executable only loads.
 namespace {
 
 struct PhaseRun {
@@ -225,7 +289,8 @@ std::string player_like(char fill, std::size_t slots) {
     return out;
 }
 
-// `total` bytes of `fill` with an unpatched slot of the given version written at each of `ats` (a position and a version).
+// `total` bytes of `fill` with an unpatched slot of the given version written at each of `ats` (a position and a
+// version).
 std::string player_with_slots(char fill, std::size_t total, const std::vector<std::pair<std::size_t, char>>& ats) {
     std::string out(total, fill);
     const auto marker = player_slot_marker();
@@ -311,7 +376,8 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
             REQUIRE_MESSAGE(run.exitCode == 0, run.output);
             const std::string after = testing::read_all(exe);
             REQUIRE(after.size() == before.size());
-            // Only the version, flags, mask, masked key and public key changed: the marker and the reserved bytes are as found.
+            // Only the version, flags, mask, masked key and public key changed: the marker and the reserved bytes are
+            // as found.
             std::size_t changed = 0;
             for (std::size_t i = 0; i < after.size(); ++i) changed += after[i] != before[i];
             CHECK(changed <= slots * (1 + 96));
@@ -324,8 +390,8 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
                 CHECK(info->keyIdHex == r->protect.keyId);
                 CHECK(static_cast<unsigned char>(after[1001 + kPlayerSlotFlagsAt]) == 3);  // the whole byte
             } else {
-                // Each slice's slot holds the keys (the readers take a file with two markers for a fat Mach-O only, so the bytes
-                // are checked here).
+                // Each slice's slot holds the keys (the readers take a file with two markers for a fat Mach-O only, so
+                // the bytes are checked here).
                 std::size_t at = 0, found = 0;
                 const std::string marker(reinterpret_cast<const char*>(player_slot_marker().data()),
                                          kPlayerSlotMarkerSize);
@@ -341,7 +407,8 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
         }
     }
     SUBCASE("a program larger than one piece, with a slot across the border of two pieces") {
-        // The script reads the program in pieces of 1 MiB: a slot that starts just before the border is still found whole.
+        // The script reads the program in pieces of 1 MiB: a slot that starts just before the border is still found
+        // whole.
         const std::size_t border = 1048576;
         const stdfs::path exe = s.tmp.sub("big/factoria_player");
         const std::string before =

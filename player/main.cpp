@@ -59,8 +59,8 @@
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_MOBILE 1
 #endif
-// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web,
-// Android and iOS entry points have them.
+// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop,
+// web, Android and iOS entry points have them.
 #if !defined(FA_PLAYER_MOBILE) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_PROTECTION 1
 #endif
@@ -880,10 +880,13 @@ std::string fa_player_ios_documents_dir();  // app Documents directory
 // Asks the window scene for "portrait" or "landscape" shortly after the start (a no-op for anything else); ios_bundle.mm.
 void fa_player_ios_request_orientation(const std::string& orientation);
 // Queues an alert with the message and one OK button on the main thread (OK, or `seconds` without an answer, ends the
-// process); false when none could be queued. Any thread. fa_player_ios_on_main_thread() says whether this is the main thread.
+// process); false when none could be queued. Any thread. fa_player_ios_on_main_thread() says whether this is the main
+// thread.
 bool fa_player_ios_show_fatal_dialog(const std::string& message, int seconds);
 bool fa_player_ios_on_main_thread();
 bool fa_player_ios_show_fatal_dialog_here(const std::string& message, int seconds);
+// Runs the main thread's run loop for `seconds` (main thread only), so that a queued alert shows and its button works.
+void fa_player_ios_run_main_loop(int seconds);
 #endif
 
 #include "fa_build_fingerprint.h"  // generated at build time: FA_BUILD_FINGERPRINT (engine/core/CMakeLists.txt)
@@ -898,7 +901,8 @@ __attribute__((used)) const char kPlayerFingerprint[] = "FA-BUILD-FINGERPRINT:" 
 // (No text rendering is available without the engine, so `adb logcat -s FactorIA` / the Xcode console
 // carry the explanation.)
 std::string g_errorMessage;
-// Android and iOS: the message of a protected game that cannot start also goes into a dialog (the red screen has no text).
+// Android and iOS: the message of a protected game that cannot start also goes into a dialog (the red screen has no
+// text).
 bool g_errorDialog = false;
 #if defined(__ANDROID__)
 bool show_fatal_dialog(const std::string& message);
@@ -1053,39 +1057,71 @@ sapp_desc error_desc(const std::string& message, bool dialog = false) {
 }
 
 #if !defined(__ANDROID__)
-// iOS: a protected player (its slot holds keys: `factoria export --platform ios --release` with export.protect writes them
-// into the executable during the app's build) runs ONLY the game.pak in the app bundle, opened with them, never a loose game/
-// folder. A player without keys mounts a game.pak when the bundle has one and otherwise runs the game/ folder, as before.
-// The game pack is <bundle resources>/game.pak, next to the game/ folder ios_bundle.mm names.
+// iOS: a protected player (its slot holds keys: `factoria export --platform ios --release` with export.protect writes
+// them into the executable during the app's build) runs ONLY the game.pak in the app bundle, opened with them, never a
+// loose game/ folder. A player without keys mounts a game.pak when the bundle has one and otherwise runs the game/
+// folder, as before. The game pack is <bundle resources>/game.pak, next to the game/ folder ios_bundle.mm names.
 //
-// A block of the pack is checked when it is read, so a changed one that something loads later ends the game as well: the
-// handler logs it, shows the message in an alert (UIAlertController on the main thread; its OK button ends the process, and
-// so does a wait of 15 seconds) and ends the process after the alert's time. It may run on any thread and the first call
-// wins. On the main thread (a read the game makes while the main thread runs it) the alert is shown by the handler itself: it
-// stops the game's drawing and runs the main run loop until the button or the 15 seconds (ios_bundle.mm); with no window yet
-// it ends the process at once, the message on stderr and in the log only.
+// A block of the pack is checked when it is read, so a changed one that something loads later ends the game as well:
+// the handler logs it, shows the message in an alert (UIAlertController on the main thread; its OK button ends the
+// process, and so does a wait of 15 seconds) and ends the process after the alert's time. It may run on any thread and
+// the first call wins.
+//
+// On the main thread (a read the game makes while the main thread runs it) the alert is shown by the handler itself: it
+// sets g_iosFatal, so that the frame and event callbacks of sokol_app (which the nested run loop below keeps calling)
+// stop running the game, and it runs the main run loop until the button or the 15 seconds (ios_bundle.mm). With no
+// window yet it ends the process at once, the message on stderr and in the log only.
+//
+// On another thread the alert is queued on the main thread and this thread waits for it, then ends the process. While
+// it waits the main thread keeps running the game (as on Android); the alert comes up on the main run loop's next turn.
+// A later call from another thread sleeps until the first one ends the process. A later call on the main thread (the
+// first one came from another thread, whose alert is queued, or from a block read inside the nested run loop) must not
+// block the main thread: that would freeze the app and the queued alert would never come up. It stops the game as well
+// and runs the main run loop, so that the alert shows, until the first call ends the process (a few seconds at most).
+std::atomic<bool> g_iosFatal{false};  // an alert about a changed pack is up (or about to be): the game must not run
+
 [[noreturn]] void ios_end_game_changed(const fa::Error& error) {
     static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    constexpr int kDialogSeconds = 15;  // the alert closes the game itself after this long
     if (said.test_and_set()) {
+        if (fa_player_ios_on_main_thread()) {
+            g_iosFatal.store(true);
+            fa_player_ios_run_main_loop(kDialogSeconds + 3);  // the first call's own wait ends the process before this
+            std::_Exit(1);
+        }
         for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
     }
-    constexpr int kDialogSeconds = 15;  // the alert closes the game itself after this long
     const std::string message = protected_pack_message(error);
     fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
     std::fprintf(stderr, "%s\n", message.c_str());
     std::fflush(nullptr);
     if (!message.empty()) {
-        if (fa_player_ios_on_main_thread())
-            fa_player_ios_show_fatal_dialog_here(
-                message, kDialogSeconds);  // returns after the time (or never: OK ends the process)
-        else if (fa_player_ios_show_fatal_dialog(message, kDialogSeconds))
+        if (fa_player_ios_on_main_thread()) {
+            g_iosFatal.store(true);
+            // Returns after the time (or never: OK ends the process).
+            fa_player_ios_show_fatal_dialog_here(message, kDialogSeconds);
+        } else if (fa_player_ios_show_fatal_dialog(message, kDialogSeconds)) {
             std::this_thread::sleep_for(std::chrono::seconds(kDialogSeconds + 3));
+        }
     }
     std::_Exit(1);
 }
 
-// Opens the game of the app. Returns "" when it is ready (`packMounted` says whether it is in the pack or in the game/ folder
-// at `gameDir`) and else the sentence the error screen shows (`playerWords`: it is written for the player, so it goes into the alert). Nothing is mounted on an error.
+// What sokol_app calls on iOS: the game's own callbacks (fa::to_sapp_desc), unless a changed pack ended the game and
+// the alert is up. The nested run loop of ios_end_game_changed keeps delivering frames and events, and none may reach
+// the game code in the middle of the read that found the damage.
+void (*g_gameFrame)() = nullptr;
+void (*g_gameEvent)(const sapp_event*) = nullptr;
+void ios_guarded_frame() {
+    if (!g_iosFatal.load() && g_gameFrame) g_gameFrame();
+}
+void ios_guarded_event(const sapp_event* event) {
+    if (!g_iosFatal.load() && g_gameEvent) g_gameEvent(event);
+}
+
+// Opens the game of the app. Returns "" when it is ready (`packMounted` says whether it is in the pack or in the game/
+// folder at `gameDir`) and else the sentence the error screen shows (`playerWords`: it is written for the player, so it
+// goes into the alert). Nothing is mounted on an error.
 std::string ios_open_game(const stdfs::path& gameDir, bool& packMounted, bool& playerWords) {
     packMounted = false;
     playerWords = false;
@@ -1249,6 +1285,14 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     // thread, where a block that fails reads as a failed read of the file and the startup says so).
     if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
 #endif
-    return fa::to_sapp_desc(desc);
+    sapp_desc out = fa::to_sapp_desc(desc);
+#if !defined(__ANDROID__)
+    // iOS: the game's frame and event callbacks go through a guard that stops them while the tamper alert is up.
+    g_gameFrame = out.frame_cb;
+    g_gameEvent = out.event_cb;
+    out.frame_cb = ios_guarded_frame;
+    out.event_cb = ios_guarded_event;
+#endif
+    return out;
 }
 #endif

@@ -392,12 +392,19 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report);
 
-// export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go to the
-// build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the pack key is
-// hidden behind the mask as in the finished app, the signing seed is never in it), written to <export>/player_slot.bin and put
-// into the linked player by platforms/common/patch_player_slot.cmake.
+// export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go
+// to the build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the
+// pack key is hidden behind the mask as in the finished app, the signing seed is never in it), written to
+// <export>/player_slot.bin and put into the linked player by platforms/common/patch_player_slot.cmake.
 inline constexpr std::size_t kIosPlayerSlotBlobSize = 120;
 Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& protection);
+
+// Prebuilt iOS player: checks that `lib` (<mobile>/ios/<slice>/libfactoria_player_main.a) holds exactly one empty
+// player slot (per slice of a universal file) of the version this factoria writes. The build phase that writes the
+// game's keys into the app (platforms/common/patch_player_slot.cmake) fails on Xcode's side otherwise, long after the
+// export said it was done: an error with the file, the cause and the way out comes here instead, before anything is
+// written.
+Result<void> check_ios_player_slot(const std::filesystem::path& lib, const std::string& slice);
 
 // ---- assets (export_assets.cpp, export_textures.cpp, export_audio.cpp) -------------------------------
 

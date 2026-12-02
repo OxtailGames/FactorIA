@@ -1,9 +1,11 @@
-// export.protect of an iOS release export: the content of the player slot, written to player_slot.bin for the build of the app
-// (platforms/common/patch_player_slot.cmake). Xcode links the player after the export, so the export cannot patch it as it
-// does a desktop player; it hands the slot's bytes to the build instead.
+// export.protect of an iOS release export: the content of the player slot, written to player_slot.bin for the build of
+// the app (platforms/common/patch_player_slot.cmake). Xcode links the player after the export, so the export cannot
+// patch it as it does a desktop player; it hands the slot's bytes to the build instead.
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "export_internal.h"
@@ -13,8 +15,8 @@
 namespace fa::export_detail {
 
 Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& protection) {
-    // A slot as an unpatched player holds it (filled with 0xA5, version 1), patched with the game's values by the same function
-    // that patches a desktop player: the result is what such a player's slot would read after an export.
+    // A slot as an unpatched player holds it (filled with 0xA5, version 1), patched with the game's values by the same
+    // function that patches a desktop player: the result is what such a player's slot would read after an export.
     std::vector<std::uint8_t> slot(kPlayerSlotSize, 0xA5);  // the filler of an unpatched slot (player_slot.h)
     const auto marker = player_slot_marker();
     std::copy(marker.begin(), marker.end(), slot.begin());
@@ -29,6 +31,35 @@ Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& p
     slot.resize(
         kIosPlayerSlotBlobSize);  // the marker, version, flags, mask, masked pack key and public key; no reserved bytes
     return slot;
+}
+
+Result<void> check_ios_player_slot(const stdfs::path& lib, const std::string& slice) {
+    const std::string what = "the prebuilt iOS player library " + generic(lib);
+    const std::string fix =
+        "Install the players of this FactorIA version with `factoria setup players` (or use the mobile/ folder of the "
+        "FactorIA download that matches this factoria with --mobile-dir), or compile the engine from this checkout "
+        "(--engine-root <checkout>). Without a player slot of this version the app cannot open its game.pak.";
+    const auto data = read_file(lib);
+    if (!data) return err("export: export.protect: cannot read " + what + " (" + slice + ")", fix);
+    const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());
+    auto slots = find_player_slots(bytes, generic(lib));
+    if (!slots.ok()) return err("export: export.protect: " + slots.error().message, fix);
+    for (const std::size_t at : *slots) {
+        const std::uint8_t version = bytes[at + kPlayerSlotVersionAt];
+        bool unpatched = true;  // after the version byte an untouched slot holds only the filler
+        for (std::size_t i = kPlayerSlotVersionAt + 1; i < kPlayerSlotSize; ++i)
+            if (bytes[at + i] != 0xA5) unpatched = false;
+        if (version != kPlayerSlotVersion)
+            return err("export: export.protect: the player slot of " + what + " has version " +
+                           std::to_string(version) + ", this factoria writes version " +
+                           std::to_string(kPlayerSlotVersion) + ": the library is of another FactorIA version",
+                       fix);
+        if (!unpatched)
+            return err("export: export.protect: the player slot of " + what +
+                           " is not the empty slot of a new build: something already wrote keys or other bytes into it",
+                       fix);
+    }
+    return {};
 }
 
 }  // namespace fa::export_detail

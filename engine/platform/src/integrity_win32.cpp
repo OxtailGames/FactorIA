@@ -141,7 +141,10 @@ CodeSignatureResult running_code_signature() {
     const CodeSignature state = code_signature_from_win_trust(static_cast<std::uint32_t>(code));
     // Who signed it (a server compares this with the certificate the publisher uses; docs: "What it does not prove").
     SignerCertificate who;
-    if (state != CodeSignature::Unsigned) who = signer_certificate(data.hWVTStateData);
+    // Only a result that names a signer has a certificate to read: Valid, Invalid (the signature does not match the file) and
+    // Untrusted (signed, but the chain is not trusted here). Unsigned, Unavailable and the rest have none.
+    if (state == CodeSignature::Valid || state == CodeSignature::Invalid || state == CodeSignature::Untrusted)
+        who = signer_certificate(data.hWVTStateData);
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(no_window, &action, &data);
     const std::string by = who.subject.empty() ? std::string() : ", signed by \"" + who.subject + "\"";

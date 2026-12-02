@@ -829,8 +829,8 @@ Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& pl
 stdfs::path notices_dir(const Project& p, const std::string& platform, const stdfs::path& outRoot) {
     if (platform == "macos") return outRoot / (fs_safe_name(p.name) + ".app") / "Contents" / "Resources";
     if (platform == "android") return outRoot / "app" / "src" / "main" / "assets";
-    if (platform ==
-        "ios") {  // an iOS export with export.protect has game.pak and no game/ folder: the notices sit next to it
+    if (platform == "ios") {
+        // An iOS export with export.protect has game.pak and no game/ folder: the notices sit next to it.
         std::error_code ec;
         return stdfs::exists(os_path(outRoot / "game.pak"), ec) ? outRoot : outRoot / "game";
     }
@@ -1434,8 +1434,8 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
-        // export.protect: an Android export packs the game into a protected game.pak and puts the keys in the player here;
-        // an iOS export does the same inside export_ios (its keys reach the app through its build).
+        // export.protect: an Android export packs the game into a protected game.pak and puts the keys in the player
+        // here; an iOS export does the same inside export_ios (its keys reach the app through its build).
         ExportProtection androidProtection;
         if (platform == "android") {
             auto prepared = prepare_protection(options, p, report);

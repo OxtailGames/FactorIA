@@ -53,8 +53,8 @@ void fa_player_ios_request_orientation(const std::string& orientation) {
 
 bool fa_player_ios_on_main_thread() { return [NSThread isMainThread]; }
 
-// The view controller an alert can be shown from: the topmost one of the key window of a window scene (nil until the window
-// is up).
+// The view controller an alert can be shown from: the topmost one of the key window of a window scene (nil until the
+// window is up).
 static UIViewController* fa_player_ios_top_view_controller() {
     UIWindow* window = nil;
     for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
@@ -78,9 +78,10 @@ static void fa_player_ios_present_alert(NSString* text, int attemptsLeft) {
     UIViewController* top = fa_player_ios_top_view_controller();
     if (!top) {
         if (attemptsLeft > 0)
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                fa_player_ios_present_alert(text, attemptsLeft - 1);
-            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               fa_player_ios_present_alert(text, attemptsLeft - 1);
+                           });
         return;  // no window: the timer of fa_player_ios_show_fatal_dialog ends the process
     }
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:nil
@@ -94,8 +95,8 @@ static void fa_player_ios_present_alert(NSString* text, int attemptsLeft) {
     [top presentViewController:alert animated:YES completion:nil];
 }
 
-// Shows `message` in an alert with one OK button and ends the process when the player presses it or after `seconds`. The
-// alert and the timer belong to the main thread, so this may be called from any thread and returns at once.
+// Shows `message` in an alert with one OK button and ends the process when the player presses it or after `seconds`.
+// The alert and the timer belong to the main thread, so this may be called from any thread and returns at once.
 bool fa_player_ios_show_fatal_dialog(const std::string& message, int seconds) {
     NSString* text = [NSString stringWithUTF8String:message.c_str()];
     if (!text) return false;
@@ -108,10 +109,21 @@ bool fa_player_ios_show_fatal_dialog(const std::string& message, int seconds) {
     return true;
 }
 
-// The main thread's variant: the failure was found while the main thread was running the game (a block read on it), so nothing
-// else can show the alert. It presents the alert at once, stops the game's drawing (the frame callback would run the game in
-// the middle of the call that found the damage) and runs the main run loop for up to `seconds`, so that the OK button works.
-// The OK button ends the process; false when there is no window to show the alert in (the caller ends the process).
+// Runs the main run loop for `seconds` (the caller is on the main thread), so that a queued alert shows and its OK
+// button works. The player's frame and event callbacks keep coming in this loop: main.cpp's g_iosFatal makes them do
+// nothing.
+void fa_player_ios_run_main_loop(int seconds) {
+    if (![NSThread isMainThread]) return;
+    NSDate* end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while ([end timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+}
+
+// The main thread's variant: the failure was found while the main thread was running the game (a block read on it), so
+// nothing else can show the alert. It presents the alert at once, stops the game's drawing (the frame callback would
+// run the game in the middle of the call that found the damage) and runs the main run loop for up to `seconds`, so that
+// the OK button works. The OK button ends the process; false when there is no window to show the alert in (the caller
+// ends the process).
 bool fa_player_ios_show_fatal_dialog_here(const std::string& message, int seconds) {
     NSString* text = [NSString stringWithUTF8String:message.c_str()];
     if (!text || ![NSThread isMainThread]) return false;
@@ -128,8 +140,6 @@ bool fa_player_ios_show_fatal_dialog_here(const std::string& message, int second
                                                 _Exit(1);
                                             }]];
     [top presentViewController:alert animated:YES completion:nil];
-    NSDate* end = [NSDate dateWithTimeIntervalSinceNow:seconds];
-    while ([end timeIntervalSinceNow] > 0)
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    fa_player_ios_run_main_loop(seconds);
     return true;
 }

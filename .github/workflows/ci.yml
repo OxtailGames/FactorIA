@@ -1365,36 +1365,59 @@ jobs:
       - name: Configure with a game.pak and a player slot, check the slot of the app
         run: |
           app=$(find build/ios-simulator -name factoria_player.app -type d | head -n 1)
-          python3 - "$app/factoria_player" "$RUNNER_TEMP" <<'PY'
+          python3 - "$app" "$RUNNER_TEMP" <<'PY'
           import os, re, sys
-          exe, tmp = sys.argv[1], sys.argv[2]
-          data = open(exe, "rb").read()
-          # An unpatched slot: the 16-byte marker, version 1, filler 0xA5 up to 256 bytes (engine/core/include/fa/core/player_slot.h).
-          found = list(re.finditer(rb"(.{16})\x01\xa5{239}", data, re.S))
-          assert len(found) in (1, 2), "the player has %d unpatched slots" % len(found)
-          marker = found[0].group(1)
+          app, tmp = sys.argv[1], sys.argv[2]
+          # An unpatched slot: the 16-byte marker, version 1, filler 0xA5 up to 256 bytes
+          # (engine/core/include/fa/core/player_slot.h).
+          unpatched = re.compile(rb"(.{16})\x01\xa5{239}", re.S)
+          # A debug build of Xcode 16 and later may keep the program in factoria_player.debug.dylib and leave a small
+          # stub in factoria_player: the slot is in the file that has it (the build phase patches both files, and only
+          # the one with a slot changes).
+          found = {}
+          for name in ("factoria_player", "factoria_player.debug.dylib"):
+              path = os.path.join(app, name)
+              if os.path.isfile(path):
+                  hits = list(unpatched.finditer(open(path, "rb").read()))
+                  if hits:
+                      found[name] = hits
+          assert len(found) == 1, "the slot is in %d files of the app (%s), expected one" % (len(found), sorted(found))
+          name, hits = next(iter(found.items()))
+          assert len(hits) in (1, 2), "%s has %d unpatched slots" % (name, len(hits))
+          marker = hits[0].group(1)
           slot = marker + b"\x01\xa5\xa5\xa5" + b"\x03\xa5\xa5\xa5" + os.urandom(96)
           assert len(slot) == 120
           open(os.path.join(tmp, "player_slot.bin"), "wb").write(slot)
           open(os.path.join(tmp, "game.pak"), "wb").write(b"not a pack: this app is not started")
+          print("the unpatched slot is in %s (%d slice(s))" % (name, len(hits)))
           PY
           rm -rf "$app"
           cmake --preset ios-simulator -DFA_GAME_PACK="$RUNNER_TEMP/game.pak" -DFA_GAME_PLAYER_SLOT="$RUNNER_TEMP/player_slot.bin"
-          cmake --build --preset ios-simulator --target factoria_player -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
+          cmake --build --preset ios-simulator --target factoria_player -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO
           app=$(find build/ios-simulator -name factoria_player.app -type d | head -n 1)
           test -f "$app/game.pak"
           test ! -e "$app/game"
-          python3 - "$app/factoria_player" "$RUNNER_TEMP/player_slot.bin" <<'PY'
-          import re, sys
-          data = open(sys.argv[1], "rb").read()
-          slot = open(sys.argv[2], "rb").read()
+          python3 - "$app" "$RUNNER_TEMP/player_slot.bin" <<'PY'
+          import os, re, sys
+          app, slot = sys.argv[1], open(sys.argv[2], "rb").read()
           marker = slot[:16]
-          at = [m.start() for m in re.finditer(re.escape(marker), data)]
-          assert len(at) in (1, 2), "the app has %d slots" % len(at)
+          # The program and, in a debug build of Xcode 16 and later, factoria_player.debug.dylib: the slot is in the
+          # one that has it.
+          found = {}
+          for name in ("factoria_player", "factoria_player.debug.dylib"):
+              path = os.path.join(app, name)
+              if os.path.isfile(path):
+                  data = open(path, "rb").read()
+                  at = [m.start() for m in re.finditer(re.escape(marker), data)]
+                  if at:
+                      found[name] = (data, at)
+          assert len(found) == 1, "the slot is in %d files of the app (%s), expected one" % (len(found), sorted(found))
+          name, (data, at) = next(iter(found.items()))
+          assert len(at) in (1, 2), "%s has %d slots" % (name, len(at))
           for a in at:  # one per architecture
               assert data[a + 20] == 3, "flags byte %#x" % data[a + 20]
               assert data[a + 24:a + 120] == slot[24:120], "the keys of the slot file are not in the app"
-          print("slot written into %d slice(s) of the app" % len(at))
+          print("slot written into %d slice(s) of %s" % (len(at), name))
           PY
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

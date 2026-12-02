@@ -27,8 +27,8 @@ namespace {
 
 // The entitlements the plugins' manifests ask for, as the app's .entitlements file next to build_ios.sh.
 constexpr const char* kIosEntitlementsFile = "factoria_player.entitlements";
-// export.protect: the game's pack and the content of the player slot, next to build_ios.sh (build_ios.sh hands their paths to
-// CMake: -DFA_GAME_PACK, -DFA_GAME_PLAYER_SLOT; platforms/ios/game_pack.cmake).
+// export.protect: the game's pack and the content of the player slot, next to build_ios.sh (build_ios.sh hands their
+// paths to CMake: -DFA_GAME_PACK, -DFA_GAME_PLAYER_SLOT; platforms/ios/game_pack.cmake).
 constexpr const char* kIosPackFile = "game.pak";
 constexpr const char* kIosPlayerSlotFile = "player_slot.bin";
 // The privacy manifest of the app (fa/tooling/ios_privacy.h): the file App Store Connect wants at the root of the app bundle.
@@ -146,11 +146,15 @@ Result<void> write_ios_prebuilt_project(const MobileSetup& setup, const stdfs::p
 
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report) {
-    // export.protect (a --release export): the game goes into one encrypted, signed game.pak instead of the game/ folder, and the
-    // keys of the game go to the build of the app, which writes them into the player Xcode links (player_slot.bin).
+    // export.protect (a --release export): the game goes into one encrypted, signed game.pak instead of the game/
+    // folder, and the keys of the game go to the build of the app, which writes them into the player Xcode links
+    // (player_slot.bin).
     auto protection = prepare_protection(o, p, report);
     if (!protection.ok()) return protection.error();
     const bool protectedPack = protection->active();
+    if (protectedPack && setup.prebuilt)  // an engine compiled from source is this checkout's, with its own slot
+        for (const char* slice : kIosSlices)
+            if (auto r = check_ios_player_slot(setup.libs / slice / kIosMarkerLib, slice); !r.ok()) return r;
     if (protectedPack) {
         const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
         if (auto r = pack_project(p, files, outRoot / kIosPackFile,
