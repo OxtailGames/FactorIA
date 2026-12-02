@@ -368,8 +368,12 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
                                  std::vector<std::string>& warnings, bool decodeIcons);
 
 // Writes the Gradle project into outRoot (templates, icons, game, prebuilt players). Sets report.format.
+// `protection` (prepare_protection; inactive = none): the game goes into one game.pak in app/src/main/assets instead of loose
+// files, and the keys go into the player libraries: every ABI's prebuilt library now, the libraries of a source build through a
+// Gradle task that runs project.protect_player (gradle.properties factoria.protect.*).
 Result<void> export_android(const Project& p, const MobileSetup& setup, const AndroidPlan& a,
-                            const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report);
+                            const stdfs::path& outRoot, const std::vector<std::string>& files,
+                            const ExportProtection& protection, ExportReport& report);
 
 // After FACTORIA_NOTICES.txt is in the project: runs Gradle unless the format is "gradle", copies the APK/AAB next to the
 // project and writes the next steps (before the ones already in the report). `keepOutput` is set when a failed export must

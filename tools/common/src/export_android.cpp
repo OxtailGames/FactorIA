@@ -17,8 +17,10 @@
 #include "fa/core/process.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
+#include "fa/core/crypto.h"
 #include "fa/services/network.h"
 #include "fa/tooling/ads_release.h"
+#include "fa/tooling/play_auto.h"
 #include "fa/tooling/setup.h"
 #include "fa/tooling/setup_parse.h"
 
@@ -415,7 +417,8 @@ std::string gl_activity_xml(const std::string& orient) {
 }  // namespace
 
 Result<void> export_android(const Project& p, const MobileSetup& setup, const AndroidPlan& a,
-                            const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report) {
+                            const stdfs::path& outRoot, const std::vector<std::string>& files,
+                            const ExportProtection& protection, ExportReport& report) {
     const AndroidExportSettings& s = p.settings.android;
     const std::string orient = p.orientation == "portrait" ? "sensorPortrait"
                                : p.orientation == "any"    ? "fullSensor"
@@ -462,6 +465,39 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                                       "factoria.ads.audience=" +
                                       properties_escape(ads.audience) + "\n";
 
+    // export.protect, source mode: the player libraries do not exist yet (Gradle builds them), so app/build.gradle puts the
+    // keys in after the native build, by running this factoria's project.protect_player. The properties say what to run; no
+    // key is written (the command reads them from the key store or the environment, like the export did).
+    std::string protectProperties;
+    if (protection.active() && !setup.prebuilt) {
+        std::string exe = factoria_executable();
+        if (exe.empty()) {
+            exe = "factoria";
+            report.warnings.push_back(
+                "The Gradle build of this protected export runs `factoria` to put the game's keys into the player "
+                "libraries, and the factoria that made the export could not be located; the build looks for `factoria` "
+                "on "
+                "PATH. Set factoria.protect.executable in gradle.properties to its full path if the build cannot find "
+                "it.");
+        }
+        protectProperties = "# export.protect: after the native build, app/build.gradle runs this factoria on every "
+                            "libfactoria_player*.so "
+                            "(project.protect_player)\n"
+                            "# to put the game's keys into it, before the APK is signed. The keys are not stored here: "
+                            "they come from the key "
+                            "store of the game\n"
+                            "# project or from FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED of the environment of "
+                            "the Gradle process.\n"
+                            "factoria.protect.executable=" +
+                            properties_escape(exe) + "\nfactoria.protect.project=" + properties_escape(generic(p.dir)) +
+                            "\nfactoria.protect.encrypt=" + (protection.encrypt ? "true" : "false") +
+                            "\nfactoria.protect.sign=" + (protection.sign ? "true" : "false") + "\n";
+        if (protection.sign) protectProperties += "factoria.protect.keyId=" + protection.keys.key_id_hex() + "\n";
+        if (protection.encrypt)
+            protectProperties +=
+                "factoria.protect.packKeySha256=" + crypto::hex_encode(crypto::sha256(protection.keys.packKey)) + "\n";
+    }
+
     auto plugins = export_plugins(p, outRoot);
     if (!plugins.ok()) return plugins.error();
 
@@ -501,6 +537,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         {"USES_PERMISSIONS", indent_lines(permissions)},
         {"ADS_PROPERTIES", adsProperties},
         {"SIGNING_PROPERTIES", signingProperties},
+        {"PROTECT_PROPERTIES", protectProperties},
         {"PLUGIN_PROJECTS", plugins->projects},
         {"PLUGIN_DEPENDENCIES", plugins->dependencies},
         // The prebuilt libraries are stripped already (and Gradle has no NDK to strip them with): say so instead of a warning.
@@ -545,6 +582,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
             return err("export: cannot write the Android icons: " + r.error().message, r.error().hint);
 
     std::error_code ec;
+    bool signatureRemoved = false;  // unused on Android: Gradle signs the APK after this
     if (setup.prebuilt)
         for (const char* abi : kAndroidAbis)
             for (const std::string& lib : playerLibs.libs) {
@@ -555,12 +593,24 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                 if (ec)
                     return err(std::string("export: cannot copy the prebuilt ") + abi + " player " + lib + " to " +
                                generic(to) + ": " + ec.message());
+                // The keys go into every ABI's library now, before Gradle signs the APK (a signature made first would be void).
+                if (protection.active())
+                    if (auto r = protect_player_file(protection, to, "android", signatureRemoved); !r.ok()) return r;
             }
     stdfs::path assets = outRoot / "app" / "src" / "main" / "assets";
-    if (auto r = copy_game(p, files, assets); !r.ok()) return r;
-    std::string index;
-    for (auto& f : files) index += f + "\n";
-    if (auto r = write_text(assets / "assets_index.txt", index); !r.ok()) return r;
+    if (protection.active()) {
+        // One game.pak, stored uncompressed in the APK (noCompress "pak" in app/build.gradle): the player maps it from the
+        // APK's file. No loose game files and no assets_index.txt: the pack lists itself.
+        const stdfs::path mapFile = outRoot.parent_path() / (slug_of(p) + "-android.scriptmap.json");
+        if (auto r = pack_project(p, files, assets / kPackFileName, mapFile, report, &protection); !r.ok()) return r;
+        if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
+        protection_next_steps(report, "android", true, report.nextSteps);
+    } else {
+        if (auto r = copy_game(p, files, assets); !r.ok()) return r;
+        std::string index;
+        for (auto& f : files) index += f + "\n";
+        if (auto r = write_text(assets / "assets_index.txt", index); !r.ok()) return r;
+    }
     report.format = a.format;
     return {};
 }

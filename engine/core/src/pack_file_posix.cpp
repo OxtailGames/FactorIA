@@ -49,32 +49,45 @@ bool pack_read_at(std::intptr_t native, std::uint64_t offset, void* dst, std::ui
     return true;
 }
 
-bool pack_map(std::intptr_t native, std::uint64_t size, const std::uint8_t*& map, std::intptr_t& mapping) {
+bool pack_map(std::intptr_t native, std::uint64_t offset, std::uint64_t size, const std::uint8_t*& map,
+              std::intptr_t& mapping) {
     mapping = 0;
     map = nullptr;
 #if defined(__EMSCRIPTEN__)
     // The web player's pack is in MEMFS (browser memory): mmap there copies the whole file, and reads are a memcpy already.
     (void)native;
+    (void)offset;
     (void)size;
     return false;
 #else
     // A 32-bit process (32-bit Android) has too little address space to map a game of hundreds of MB: it reads instead.
     if constexpr (sizeof(void*) < 8) {
         (void)native;
+        (void)offset;
         (void)size;
         return false;
     } else {
-        if (native < 0 || size == 0 || size > std::uint64_t(std::numeric_limits<std::size_t>::max() / 2)) return false;
-        void* p = ::mmap(nullptr, std::size_t(size), PROT_READ, MAP_SHARED, int(native), 0);
+        if (native < 0 || size == 0 || size > std::uint64_t(std::numeric_limits<std::size_t>::max() / 4)) return false;
+        // mmap wants a page-aligned file offset: map from the page below `offset` and point `map` at `offset`.
+        const long pageSize = ::sysconf(_SC_PAGESIZE);
+        const std::uint64_t page = pageSize > 0 ? std::uint64_t(pageSize) : 4096;
+        const std::uint64_t delta = offset % page;
+        if (offset > std::uint64_t(std::numeric_limits<off_t>::max()) - page) return false;
+        void* p = ::mmap(nullptr, std::size_t(size + delta), PROT_READ, MAP_SHARED, int(native), off_t(offset - delta));
         if (p == MAP_FAILED) return false;
-        map = static_cast<const std::uint8_t*>(p);
+        map = static_cast<const std::uint8_t*>(p) + delta;
         return true;
     }
 #endif
 }
 
 void pack_unmap(const std::uint8_t* map, std::uint64_t size, std::intptr_t) {
-    if (map) ::munmap(const_cast<std::uint8_t*>(map), std::size_t(size));
+    if (!map) return;
+    // pack_map pointed `map` delta bytes into the first page it mapped (delta is below the page size).
+    const long pageSize = ::sysconf(_SC_PAGESIZE);
+    const std::uintptr_t page = pageSize > 0 ? std::uintptr_t(pageSize) : 4096;
+    const std::uintptr_t delta = reinterpret_cast<std::uintptr_t>(map) % page;
+    ::munmap(const_cast<std::uint8_t*>(map) - delta, std::size_t(size + delta));
 }
 
 }  // namespace fa::detail

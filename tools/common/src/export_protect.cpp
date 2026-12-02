@@ -213,6 +213,15 @@ void protection_next_steps(const ExportReport& report, const std::string& platfo
                             "tool over the .wasm "
                             "(wasm-opt, a minifier) after this export: it would move or drop the keys and the page "
                             "could not open the pack.");
+    else if (playerSlotPatched && platform == "android")
+        nextSteps.push_back(
+            "The app's player libraries (libfactoria_player*.so) carry the game's keys and Gradle signs the app after "
+            "they were "
+            "written: run no tool over the .so files or the APK/AAB after this export (an APK optimiser, a repacker, "
+            "a zip tool that recompresses game.pak), because it would void the keys or the pack and the game could not "
+            "open its "
+            "files. Google Play only re-signs the bundle (docs/exporting/EXPORTING_MOBILE.md, \"Protection on "
+            "Android\").");
     else if (playerSlotPatched)
         nextSteps.push_back("The player carries the game's keys: any signature or checksum of the player (AppImage "
                             "signing, a package manager's hash) is made AFTER this export, never before it.");

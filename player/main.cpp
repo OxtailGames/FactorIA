@@ -59,6 +59,11 @@
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_MOBILE 1
 #endif
+// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web and
+// Android entry points have them; the iOS player has no game.pak yet.
+#if !defined(FA_PLAYER_MOBILE) || defined(__ANDROID__)
+#define FA_PLAYER_PROTECTION 1
+#endif
 
 namespace stdfs = std::filesystem;
 
@@ -69,7 +74,8 @@ namespace {
 // reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
 
-#if !defined(FA_PLAYER_MOBILE)  // the desktop and web entry points use these; the mobile players have no protection yet
+#if defined(                                                                                                           \
+    FA_PLAYER_PROTECTION)  // the desktop, web and Android entry points use these; the iOS player has no protection yet
 // How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only
 // with it, and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public
 // key, the demand that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be
@@ -117,7 +123,7 @@ std::string protected_pack_message(const fa::Error& error) {
 }
 
 // What a protected player says when it has no game.pak of its own to run (it never runs a loose game folder).
-[[maybe_unused]] const char* const kProtectedNoPackMessage =  // only the desktop entry point uses it
+[[maybe_unused]] const char* const kProtectedNoPackMessage =  // the web entry point does not use it
     "This copy of the game cannot open its files: its game.pak is missing. Install the game again.";
 #endif
 
@@ -860,6 +866,7 @@ int main(int argc, char** argv) {
 #include "fa/render/renderer.h"
 
 #if defined(__ANDROID__)
+#include <android/asset_manager.h>
 #include <android/native_activity.h>
 
 #include "fa/runtime/gpu_launch.h"
@@ -906,6 +913,49 @@ sapp_desc handover_desc() {
 }
 #endif
 
+#if defined(__ANDROID__)
+// What the APK's game.pak asset gave: absent (a development export ships loose assets), or opened, or why not.
+struct ApkPack {
+    bool present = false;
+    fa::Result<std::shared_ptr<const fa::PackReader>> reader = fa::make_error("game.pak was not looked for");
+};
+
+// Opens the game.pak asset of the APK where it lies (the APK file, from the asset's offset and length: no copy and no
+// extraction, whatever the game's size). `factoria export --release` stores the asset uncompressed (noCompress "pak" in the
+// Gradle project); a compressed one has no place in the file to read from and is refused with the way out.
+ApkPack open_apk_pack(AAssetManager* manager, const fa::PackOpenOptions& options) {
+    ApkPack out;
+    AAsset* asset = manager ? AAssetManager_open(manager, "game.pak", AASSET_MODE_RANDOM) : nullptr;
+    if (!asset) return out;
+    out.present = true;
+    off64_t start = 0, length = 0;
+    const int fd = AAsset_openFileDescriptor64(asset, &start, &length);
+    AAsset_close(asset);  // the descriptor is a duplicate: it stays valid
+    if (fd < 0 || start < 0 || length < 0) {
+        out.reader =
+            fa::make_error("The game.pak of the APK cannot be read in place: it is stored compressed in the APK",
+                           "Export the game again with `factoria export --release --platform android`; the Gradle "
+                           "project it writes keeps game.pak uncompressed (androidResources noCompress 'pak').");
+        return out;
+    }
+    out.reader = fa::PackReader::open_descriptor(fd, std::uint64_t(start), std::uint64_t(length),
+                                                 "game.pak (in the APK)", options);
+    return out;
+}
+
+// A block of the pack failed its check while the game ran (the handler installed in sokol_main): log it and end the process.
+// It may be called from several threads at once; the first logs and ends, the others wait for that.
+[[noreturn]] void end_game_changed(const fa::Error& error) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (said.test_and_set()) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    FA_ERROR("player", "game.pak: {}", error.to_string());
+    FA_ERROR("player", "{}", protected_pack_message(error));
+    std::_Exit(1);
+}
+#endif
+
 sapp_desc error_desc(const std::string& message) {
     g_errorMessage = message;
     FA_ERROR("player", "{}", g_errorMessage);
@@ -943,6 +993,28 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     fa::android_take_gpu_fallback_extras(activity);
 #endif
     fa::fs::set_android_asset_manager(activity->assetManager);
+    {
+        // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a protected
+        // export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it can (an encrypted
+        // one does not) and, without a game.pak, the loose assets run as before.
+        fa::PackOpenOptions packOptions = slot_pack_options();
+        const bool guarded = is_protected(packOptions);
+        ApkPack apk = open_apk_pack(activity->assetManager, packOptions);
+        wipe_pack_options(packOptions);
+        if (apk.present) {
+            fa::Result<void> mounted =
+                apk.reader.ok() ? fa::fs::mount_pack(apk.reader.value()) : fa::Result<void>(apk.reader.error());
+            if (!mounted.ok()) {
+                const std::string said = protected_pack_message(mounted.error());
+                FA_ERROR("player", "game.pak: {}", mounted.error().to_string());
+                return error_desc(said.empty() ? "The game's files cannot be opened: " + mounted.error().message
+                                               : said);
+            }
+            if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
+        } else if (guarded) {
+            return error_desc(kProtectedNoPackMessage);
+        }
+    }
     if (activity->internalDataPath) {
         fa::fs::set_user_dir(activity->internalDataPath);
         // The app's cache folder is the sibling of its files folder (/data/data/<package>/cache): the system may clear

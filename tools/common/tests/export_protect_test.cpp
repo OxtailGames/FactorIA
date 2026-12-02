@@ -312,7 +312,7 @@ TEST_CASE(
         CHECK(entry.path().filename().string().find(".compare") == std::string::npos);
 }
 
-TEST_CASE("export protect: an iOS release warns that protection is for desktop and web only, with the default sign") {
+TEST_CASE("export protect: an iOS release warns that protection is not for iOS yet, with the default sign") {
     Setup s(false, std::nullopt);
     ExportOptions o = s.options("ios", true);
     const stdfs::path mobile = s.tmp.sub("download/mobile");
@@ -324,7 +324,7 @@ TEST_CASE("export protect: an iOS release warns that protection is for desktop a
     bool said = false;
     for (const std::string& w : r->warnings)
         said = said || (w.find("export.protect") != std::string::npos &&
-                        w.find("desktop and web only in this version") != std::string::npos);
+                        w.find("desktop, web and Android only in this version") != std::string::npos);
     CHECK(said);
     // A development export of the same project says nothing about it.
     ExportOptions dev = o;

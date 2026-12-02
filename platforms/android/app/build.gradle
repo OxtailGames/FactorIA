@@ -76,9 +76,12 @@ android {
         }
     }
 
-    // Package every game file (the default pattern skips dot-files and folders starting with "_").
+    // Package every game file (the default pattern skips dot-files and folders starting with "_"). A protected game (export.protect)
+    // is one game.pak: stored as it is, never compressed, so that the player can map it from the APK file
+    // (AAsset_openFileDescriptor64 refuses a compressed asset); the pack compresses its own files.
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+        noCompress 'pak'
     }{{PACKAGING_OPTIONS}}
 
     if (hasReleaseKey) {
@@ -106,3 +109,52 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }{{PLUGIN_DEPENDENCIES}}
+{{#source}}
+
+// export.protect, source build: the engine libraries are built by this project, after the export, so the game's keys are put
+// into the player slot of each libfactoria_player*.so HERE: after Gradle merged the native libraries, before it strips and signs
+// them into the APK/AAB (a signature made earlier would be void). The factoria that made the export does it (project.protect_player);
+// the keys come from the game project's key store or the FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED environment variables of this
+// Gradle process, never from a file of this project. Without factoria.protect.executable (gradle.properties) nothing is patched.
+def protectExecutable = providers.gradleProperty('factoria.protect.executable').orNull
+if (protectExecutable) {
+    def protectProject = providers.gradleProperty('factoria.protect.project').get()
+    def protectArgs = [encrypt: providers.gradleProperty('factoria.protect.encrypt').getOrElse('false') == 'true',
+                       sign   : providers.gradleProperty('factoria.protect.sign').getOrElse('false') == 'true']
+    ['keyId', 'packKeySha256'].each { k ->
+        def v = providers.gradleProperty('factoria.protect.' + k).orNull
+        if (v) protectArgs[k] = v
+    }
+    tasks.configureEach { task ->
+        if (task.name ==~ /merge(Debug|Release)NativeLibs/) {
+            task.doLast {
+                def libs = []
+                task.outputs.files.files.each { dir ->
+                    if (dir.isDirectory())
+                        dir.eachFileRecurse { f -> if (f.isFile() && f.name ==~ /libfactoria_player.*\.so/) libs << f }
+                }
+                if (libs.isEmpty())
+                    throw new GradleException('export.protect: ' + task.name + ' produced no libfactoria_player*.so, so the game\'s keys cannot be put into the player. ' +
+                                              'Build with the native build of this project (not a prebuilt or cached library of another project).')
+                libs.each { lib ->
+                    def argsFile = new File(task.temporaryDir, 'protect_player.json')
+                    protectArgs.file = lib.absolutePath
+                    argsFile.text = groovy.json.JsonOutput.toJson(protectArgs)
+                    def cmd = [protectExecutable, 'call', '--project', protectProject, '--no-graphics', '--no-scene', 'project.protect_player', '@' + argsFile.absolutePath]
+                    def proc
+                    try {
+                        proc = new ProcessBuilder(cmd).redirectErrorStream(true).start()
+                    } catch (IOException e) {
+                        throw new GradleException('export.protect: cannot run factoria (' + protectExecutable + ') to put the game\'s keys into ' + lib.name + ': ' + e.message +
+                                                  '. Set factoria.protect.executable in gradle.properties to the factoria that made this export.')
+                    }
+                    def out = proc.inputStream.getText('UTF-8')
+                    if (proc.waitFor() != 0)
+                        throw new GradleException('export.protect: factoria could not put the game\'s keys into ' + lib.absolutePath + ':\n' + out)
+                    logger.lifecycle('export.protect: keys put into ' + lib.parentFile.name + '/' + lib.name)
+                }
+            }
+        }
+    }
+}
+{{/source}}

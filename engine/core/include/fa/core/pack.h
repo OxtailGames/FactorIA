@@ -350,6 +350,16 @@ public:
     static Result<std::shared_ptr<const PackReader>>
     open_memory(std::vector<std::uint8_t> bytes, std::string name = "(memory)", const PackOpenOptions& options = {});
 
+    // Opens a pack that lies inside an open file: bytes [offset, offset + length) of `native`, a read-only POSIX file
+    // descriptor (a HANDLE on Windows). The Android player passes the descriptor of the game.pak asset inside the APK
+    // (AAsset_openFileDescriptor64) so a game of any size is mapped or read in place, never copied. The reader takes
+    // ownership of `native` and closes it when the pack is closed, also when this fails. Reads are positional and
+    // mapped like open() does; nothing is registered with the Windows file rules, and DirectStorage never reads it.
+    // `name` stands for the pack in the error messages.
+    static Result<std::shared_ptr<const PackReader>> open_descriptor(std::intptr_t native, std::uint64_t offset,
+                                                                     std::uint64_t length, std::string name,
+                                                                     const PackOpenOptions& options = {});
+
     bool contains(std::string_view path) const;         // a file; `path` is normalized, project-relative
     bool is_directory(std::string_view path) const;     // "" (the root) or a folder with at least one file below it
     std::int64_t size_of(std::string_view path) const;  // decoded bytes; -1 when the pack has no such file
@@ -484,7 +494,10 @@ private:
     std::optional<crypto::KeyId> signer_;
     bool verified_ = false;
     std::int64_t mtime_ = 0;
-    std::intptr_t native_ = -1;          // the open file (HANDLE or descriptor), shared by every reader thread
+    std::intptr_t native_ = -1;                 // the open file (HANDLE or descriptor), shared by every reader thread
+    std::uint64_t base_ = 0;                    // open_descriptor: where the pack starts in the open file (else 0)
+    std::uint64_t length_ = ~std::uint64_t(0);  // open_descriptor: the pack's bytes, which no read may pass
+    bool region_ = false;                // open_descriptor: the pack is a part of a file that is not on disk by itself
     std::intptr_t mapping_ = 0;          // Windows: the file mapping object
     const std::uint8_t* map_ = nullptr;  // the whole pack, when mapped (or held in memory_)
     std::vector<std::uint8_t> memory_;   // open_memory: the pack's bytes, which map_ points into

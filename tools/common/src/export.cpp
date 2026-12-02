@@ -1348,16 +1348,26 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
-        // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
-        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
+        // export.protect: an Android export packs the game into a protected game.pak and puts the keys in the player; iOS does
+        // not use it yet, and says so.
+        ExportProtection androidProtection;
+        if (platform == "android") {
+            auto prepared = prepare_protection(options, p, report);
+            if (!prepared.ok()) {
+                remove_output(outRoot, keepGradle, ec);
+                return prepared.error();
+            }
+            androidProtection = std::move(prepared.value());
+        } else if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
             const bool encrypt = p.settings.protect.encrypt_for(true);
             const bool sign = p.settings.protect.sign_for(true);
             const std::string what = encrypt && sign ? "encrypt and sign"
                                      : encrypt       ? "encrypt"
                                                      : "sign (on by default for a release)";
             report.warnings.push_back(
-                "export.protect (" + what + ") applies to desktop and web only in this version: this " +
-                (platform == "android" ? "Android" : "iOS") + " export does not " +
+                "export.protect (" + what +
+                ") applies to desktop, web and Android only in this version: this iOS "
+                "export does not " +
                 (encrypt && sign ? "encrypt or sign the game"
                  : encrypt       ? "encrypt the game"
                                  : "sign the game") +
@@ -1365,14 +1375,17 @@ Result<ExportReport> export_project(const ExportOptions& options) {
                 (sign && !encrypt
                      ? "\"export\": {\"protect\": {\"sign\": false}} stops this warning, but it also turns off the "
                        "signing "
-                       "of this project's desktop and web release exports: there is no per-platform setting yet."
+                       "of this project's desktop, web and Android release exports: there is no per-platform setting "
+                       "yet."
                      : "There is no per-platform setting yet: the warning goes only with \"encrypt\": false and "
                        "\"sign\": "
-                       "false, which also turn both off for the desktop and web release exports of this project."));
+                       "false, which also turn both off for the desktop, web and Android release exports of this "
+                       "project."));
         }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
-        r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
-                                  : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
+        r = platform == "android"
+                ? export_android(p, plan.mobile, plan.android, outRoot, files, androidProtection, report)
+                : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
     } else if (platform == "web") {
         r = export_web(options, p, plan.web, outRoot, files, report);
     } else {
@@ -1458,14 +1471,21 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and "
         "reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: "
         "[{codec, files, bytes, storedBytes}], order: \"firstUse\"|\"path\", orderedFiles}. A release export of a "
-        "desktop game or a web page also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is "
+        "desktop game, a web page or an android app also SIGNS the pack, and encrypts it when factoria.json "
+        "export.protect.encrypt is "
         "true "
         "(export.protect.sign false turns the signature off): the pack's key and the public key of its signature go "
         "into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are "
         "the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / "
         "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
         "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs, "
-        "and android and ios exports ignore export.protect (a warning says so). Code-sign the player AFTER the export "
+        "an android release export does the same: game.pak goes (uncompressed) into the APK's assets in place of loose "
+        "game "
+        "files and the keys go into libfactoria_player.so of every ABI before Gradle signs the APK (a source build "
+        "does "
+        "it with a Gradle task that runs project.protect_player), while an ios export ignores export.protect (a "
+        "warning "
+        "says so). Code-sign the player AFTER the export "
         "(it carries the keys). Those scripts have no line "
         "tables "
         "unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes "
