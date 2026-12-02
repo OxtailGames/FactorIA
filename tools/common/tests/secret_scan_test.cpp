@@ -880,6 +880,19 @@ TEST_CASE("secret scan: identifiers by density and shape, short prefixes by thei
     // A quoted pass phrase is words: the identifier filter does not apply to a name that holds one.
     CHECK(fires("secret-assignment", "password = \"correct-horse-battery-staple-9\"\n", "ci/p1.py"));
     CHECK(fires("secret-assignment", "password = \"CorrectHorseBatteryStaple1\"\n", "ci/p2.py"));
+    CHECK(fires("secret-assignment", "password: correct-horse-battery-staple-9\n", "ci/p3.yml"));
+    CHECK(fires("secret-assignment", "PASSWORD=correct_horse_battery_staple_9\n", "ci/p4.env.txt"));
+    // Only a phrase is exempt: segments with capitals or digits inside, or `secretKey`, go back to the identifier filter.
+    CHECK(rules_for("g/p5.json", "{\"secret\": \"Hidden_Room_Level01_Door\"}\n").empty());
+    CHECK(rules_for("g/p6.py", "\"password\": \"Open_The_Door_Level01\"\n").empty());
+    CHECK(rules_for("g/p7.json", "{\"secretKey\": \"correct-horse-battery-staple-9\"}\n").empty());
+    CHECK(fires("secret-assignment", "keyPassphrase = \"" + kAlnum36 + "\"\n", "ci/p8.py"));
+    // AbCdEf is not a word: these segments are random-looking, so the identifier filter does not take them.
+    CHECK(fires("secret-assignment", "token = \"AbCdEf_GhIjKl_MnOpQr_StUvWx1\"\n", "ci/p9.py"));
+    CHECK(rules_for("g/p10.py", "token = \"Abcdef_Ghijkl_Mnopqr_Stuvwx1\"\n").empty());
+    // The density edge: two separators in 32 characters pass (one per sixteen), in 33 they do not.
+    CHECK(rules_for("g/p11.yml", "token: Crimsonwolf_Hiddenvault_Mistpea1\n").empty());
+    CHECK(fires("secret-assignment", "token: Crimsonwolf_Hiddenvault_Mistpeak1\n", "g/p12.yml"));
     CHECK(rules_for("g/g.js", "const token = \"Auth_Token_Manager_V2_Impl\";\n").empty());
     CHECK(rules_for("g/h.yml", "unlockToken: DoorKeyGoldLevel01Cabinet\n").empty());
     CHECK(rules_for("g/i.yml", "secret: key-Hidden-Room-Level01\n").empty());
