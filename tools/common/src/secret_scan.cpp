@@ -166,9 +166,16 @@ struct TextScan {
     }
 };
 
-const std::array<const char*, 12> kSecretSuffixes = {"apikey",       "api_key",    "api-key",  "secret",
-                                                     "secretkey",    "secret_key", "token",    "accesstoken",
-                                                     "access_token", "authtoken",  "password", "passwd"};
+const std::array<const char*, 13> kSecretSuffixes = {
+    "apikey",      "api_key",      "api-key",   "secret",   "secretkey", "secret_key", "token",
+    "accesstoken", "access_token", "authtoken", "password", "passwd",    "passphrase"};
+
+// A name that holds a pass phrase, which people write as words: a quoted value is never taken for a game identifier.
+bool passphrase_name(std::string_view name) {
+    for (const char* s : {"password", "passwd", "passphrase", "secret"})
+        if (ends_with_ci(name, s)) return true;
+    return false;
+}
 
 bool secret_name(std::string_view name) {
     for (const char* s : kSecretSuffixes)
@@ -180,18 +187,9 @@ bool secret_name(std::string_view name) {
 
 int jwt_kind(std::string_view t);
 
-// One segment of a game identifier: an optional capital, lower case letters, digits at the end, 2 to 12 characters.
-bool word_shaped(std::string_view seg) {
-    if (seg.size() < 2 || seg.size() > 12) return false;
-    std::size_t m = is_upper(seg[0]) ? 1 : 0;
-    while (m < seg.size() && is_lower(seg[m])) ++m;
-    while (m < seg.size() && is_digit(seg[m])) ++m;
-    return m == seg.size();
-}
-
-// PascalCase or camelCase words (DoorKeyGoldLevel01Cabinet): an optional lower case word, then three or more
-// `Capital lower-case*` words, each with digits only at its end.
-bool camel_words(std::string_view v) {
+// `Capital lower-case*` words in a row (MainMenu, DoorKeyGoldLevel01Cabinet), each with digits only at its end, after an
+// optional lower case word; true when there are at least `minWords` of them and nothing else.
+bool camel_run(std::string_view v, int minWords) {
     std::size_t m = 0;
     while (m < v.size() && is_lower(v[m])) ++m;
     int words = 0;
@@ -203,12 +201,26 @@ bool camel_words(std::string_view v) {
         while (m < v.size() && is_digit(v[m])) ++m;
         ++words;
     }
-    return m == v.size() && words >= 3;
+    return m == v.size() && words >= minWords;
 }
 
+// One segment of a game identifier: an optional capital, lower case letters, digits at the end, 2 to 12 characters; or
+// a CamelCase segment (MainMenu, PlayButton: two or more words, up to 24 characters).
+bool word_shaped(std::string_view seg) {
+    if (seg.size() >= 2 && seg.size() <= 24 && camel_run(seg, 2)) return true;
+    if (seg.size() < 2 || seg.size() > 12) return false;
+    std::size_t m = is_upper(seg[0]) ? 1 : 0;
+    while (m < seg.size() && is_lower(seg[m])) ++m;
+    while (m < seg.size() && is_digit(seg[m])) ++m;
+    return m == seg.size();
+}
+
+// PascalCase or camelCase words (DoorKeyGoldLevel01Cabinet): an optional lower case word, then three or more words.
+bool camel_words(std::string_view v) { return camel_run(v, 3); }
+
 // A value that is a game's identifier, not a random token: at least three segments between '_' or '-', one separator
-// per ten characters or more (identifiers have one every 6 to 8 characters, a base64url token one every ~32) and 60 % of
-// the segments shaped like words; or PascalCase / camelCase words.
+// per sixteen characters or more (identifiers have one every 6 to 8 characters, a base64url token one every ~32) and
+// 60 % of the segments shaped like words; or PascalCase / camelCase words.
 bool made_of_words(std::string_view v) {
     if (camel_words(v)) return true;
     std::size_t seps = 0, segs = 0, words = 0, segStart = 0;
@@ -219,7 +231,7 @@ bool made_of_words(std::string_view v) {
         if (word_shaped(v.substr(segStart, j - segStart))) ++words;
         segStart = j + 1;
     }
-    return segs >= 3 && seps * 10 >= v.size() && words * 10 >= segs * 6;
+    return segs >= 3 && seps * 16 >= v.size() && words * 10 >= segs * 6;
 }
 
 // A value that starts like a known kind of secret. The long prefixes are enough; a short one (`key-`, `hf_`, `sq0`,
@@ -238,7 +250,7 @@ bool known_secret_shape(std::string_view v) {
     if (starts_with_at(v, 0, "sk-")) return plain(3, 32, 256, [](char c) { return is_alnum(c); });
     if (starts_with_at(v, 0, "AKIA")) return plain(4, 16, 16, [](char c) { return is_upper(c) || is_digit(c); });
     if (starts_with_at(v, 0, "sq0")) return v.size() >= 20 && std::count(v.begin(), v.end(), '-') <= 1;
-    if (starts_with_at(v, 0, "xox")) return v.size() >= 20 && v.size() > 4 && is_lower(v[3]) && v[4] == '-';
+    if (starts_with_at(v, 0, "xox")) return v.size() >= 20 && is_lower(v[3]) && v[4] == '-';
     return false;
 }
 
@@ -272,7 +284,7 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
     const bool known = known_secret_shape(value);
     if (quote) {
         if (k + n >= line.size() || line[k + n] != quote) return;
-        if (!known && made_of_words(value)) return;
+        if (!known && !passphrase_name(name) && made_of_words(value)) return;
     } else {
         // Unquoted (YAML, .ini, .env, a shell export): the value ends at the end of the line, a space, '#' or ';', and
         // is a token (no '.', which a file name has).
