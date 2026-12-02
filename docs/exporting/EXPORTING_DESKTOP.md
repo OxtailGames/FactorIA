@@ -525,9 +525,10 @@ the name it was compiled under, so a pack is a fixed game: change a script, expo
 
 `export.scriptDebugInfo` decides whether the compiled scripts carry their file names and line tables. It is off in a release
 export (`factoria export --release`, the one that writes `game.pak`) and on in any other; set `"export": { "scriptDebugInfo": true }`
-in `factoria.json` to ship them in a release too. With it off, the pack holds bytecode with no source text, no file name and no line
-table: a player who opens the pack finds no path of your project in the scripts (QuickJS still keeps the names of functions and
-variables and the string literals, which the bytecode needs), and the scripts are smaller.
+in `factoria.json` to ship them in a release too. With it off, the pack holds bytecode with no source text, no per-function file name and no line
+table, and the scripts are smaller. It is not hidden: QuickJS still keeps the names of functions and variables, the string literals, the
+module names (`scripts/player.js`) and the import specifiers (the paths scripts import each other by), which the bytecode needs, so a
+player who opens the pack can still read those paths and names.
 
 A stack trace of such a game names the function and nothing else: `at onUpdate (<null>:0:1)`. The export therefore writes a MAP file
 beside the export, never inside the pack or the bundle: `<slug>-<platform>.scriptmap.json` (`<slug>-web.scriptmap.json` for the web

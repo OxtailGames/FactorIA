@@ -653,6 +653,14 @@ ScriptError ScriptSystem::Impl::error_from_exception(JSValueConst exc, const std
 void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     ++errorEvents;
     std::string key = e.file + ":" + std::to_string(e.line) + ":" + e.message;
+    // A frame without a line table (a build exported without script debug info) has line 0: two failures of one message in
+    // different functions are told apart by the first frame of their stack.
+    // (Only a frame QuickJS printed as "(<null>...)": an error with no position for another reason, the watchdog's, is one
+    // error however deep the script was when it was cut.)
+    if (e.line == 0) {
+        const std::string first = e.stack.substr(0, e.stack.find('\n'));
+        if (first.find("(<null>") != std::string::npos) key += ":" + first;
+    }
     bool fresh = loggedKeys.insert(key).second;
     if (!fresh) return;
     std::string hint = hint_for(e.message);
