@@ -198,12 +198,17 @@ of up to 24 characters in all; each CamelCase word has at least two lower case l
 when it is three or more PascalCase / camelCase words (`DoorKeyGoldLevel01Cabinet`), unless it has a known prefix.
 Exception: the value of a name that ends in `password`, `passwd`, `passphrase` or `secret` (`secret_key` and `secretKey`
 do not end in `secret`, so they are not exempt), quoted or not, is not taken for an identifier when it has the shape of a
-pass phrase: four or more lower case words between `-` or `_` with at most a number at the end
-(`correct-horse-battery-staple-9`), or four or more CamelCase words with at most a number at the end
-(`CorrectHorseBatteryStaple1`). Such a value is a finding (a game that stores one there needs `export.secretScan.allow`);
-`"secret": "Hidden_Room_Level01_Door"` and `password: Enter_Password_Screen01_Ui` have capitals and digits inside
-their segments, so they stay identifiers. The trade-off: a lower case identifier of four words under such a name
-(`secret: open-the-hidden-door-2`) is taken for a phrase. Every value also passes the same length and entropy
+pass phrase: words, then at most a number. The words are all lower case or all with a capital, between `-`, `_`, `.` or
+a space (`correct-horse-battery-staple-9`, `Correct_Horse_Battery_Staple9`), or CamelCase words with at least two lower
+case letters each, the first one lower case or not (`correctHorseBatteryStaple1`, `CorrectHorseBatteryStaple1`). It has
+four words, or three and a number; the number is the last segment or is glued to the last word, and has no leading zero.
+Such a value is a finding (a game that stores one there needs `export.secretScan.allow`). A digit anywhere else, or a
+number with a leading zero, keeps it an identifier: `"secret": "Hidden_Room_Level01_Door"`,
+`"password": "Open_The_Door_Level01"` and `password: Enter_Password_Screen01_Ui` do not fire. The trade-off: a lower case
+identifier of four words under such a name (`secret: open-the-hidden-door-2`) is taken for a phrase. Likewise, a CamelCase
+word needs two or more lower case letters, so an identifier with words of two letters (`token = "GoToMainMenuScreen01"`:
+`Go`, `To`) is not recognised as one under a secret's name and may be a finding; silence it with `export.secretScan.allow`
+or rename it. Every value also passes the same length and
 tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
 ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.

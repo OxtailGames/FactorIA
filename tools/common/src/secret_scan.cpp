@@ -235,33 +235,51 @@ bool made_of_words(std::string_view v) {
     return segs >= 3 && seps * 16 >= v.size() && words * 10 >= segs * 6;
 }
 
-// The shape of a pass phrase: four or more lower case words between '-' or '_' with at most a number at the end
-// (correct-horse-battery-staple-9), or four or more CamelCase words with at most a number at the end
-// (CorrectHorseBatteryStaple1). Level01 or Hidden_Room in snake case with capitals is an identifier.
+// The shape of a pass phrase: words, then at most a number. The words are lower case, or all with a capital, between
+// '-', '_', '.' or ' ' (correct-horse-battery-staple-9, Correct_Horse_Battery_Staple9), or CamelCase words, the first
+// one lower case or not (correctHorseBatteryStaple1). Four words, or three and a number; the number is the last segment
+// or glued to the last word, and has no leading zero (Level01 is an identifier's counter, 9 is not). A digit anywhere
+// else makes it an identifier (Hidden_Room_Level01_Door).
 bool phrase_shaped(std::string_view v) {
-    std::size_t m = 0;
+    std::size_t end = v.size();
+    while (end > 0 && is_digit(v[end - 1])) --end;
+    const bool hasNum = end < v.size();
+    if (hasNum && v[end] == '0') return false;
+    std::string_view body = v.substr(0, end);
+    auto is_sep = [](char c) { return c == '-' || c == '_' || c == '.' || c == ' '; };
+    if (hasNum && !body.empty() && is_sep(body.back())) body.remove_suffix(1);
+    if (body.empty()) return false;
     int words = 0;
-    while (m < v.size() && is_upper(v[m])) {
-        const std::size_t lower = ++m;
-        while (m < v.size() && is_lower(v[m])) ++m;
-        if (m - lower < 2) return false;
-        ++words;
+    if (std::any_of(body.begin(), body.end(), is_sep)) {
+        int style = 0;  // 1: lower case words, 2: Capitalized words
+        std::size_t segStart = 0;
+        for (std::size_t j = 0; j <= body.size(); ++j) {
+            if (j < body.size() && !is_sep(body[j])) continue;
+            const std::string_view seg = body.substr(segStart, j - segStart);
+            segStart = j + 1;
+            const bool cap = !seg.empty() && is_upper(seg[0]);
+            const std::string_view rest = cap ? seg.substr(1) : seg;
+            if (seg.size() < 2 || rest.empty() || !std::all_of(rest.begin(), rest.end(), is_lower)) return false;
+            if (style == 0) style = cap ? 2 : 1;
+            if (style != (cap ? 2 : 1)) return false;
+            ++words;
+        }
+    } else {
+        std::size_t m = 0;
+        while (m < body.size() && is_lower(body[m])) ++m;
+        if (m > 0) {
+            if (m < 2) return false;
+            ++words;
+        }
+        while (m < body.size() && is_upper(body[m])) {
+            const std::size_t lower = ++m;
+            while (m < body.size() && is_lower(body[m])) ++m;
+            if (m - lower < 2) return false;
+            ++words;
+        }
+        if (m != body.size()) return false;
     }
-    if (words > 0) {
-        while (m < v.size() && is_digit(v[m])) ++m;
-        return m == v.size() && words >= 4;
-    }
-    std::size_t segStart = 0;
-    for (std::size_t j = 0; j <= v.size(); ++j) {
-        if (j < v.size() && v[j] != '_' && v[j] != '-') continue;
-        const std::string_view seg = v.substr(segStart, j - segStart);
-        segStart = j + 1;
-        if (seg.empty()) return false;
-        if (std::all_of(seg.begin(), seg.end(), is_digit)) return j == v.size() && words >= 4;
-        if (!std::all_of(seg.begin(), seg.end(), is_lower)) return false;
-        ++words;
-    }
-    return words >= 4;
+    return words >= (hasNum ? 3 : 4);
 }
 
 // A value that starts like a known kind of secret. The long prefixes are enough; a short one (`key-`, `hf_`, `sq0`,
