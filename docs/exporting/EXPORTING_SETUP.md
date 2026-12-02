@@ -397,3 +397,43 @@ one does, and is reported as the problem when none does. A missing JDK or SDK is
 Android in the editor, `~/.factoria/export.json`, or the environment variable). An SDK without accepted licenses
 (`licenses/android-sdk-license`) only gets a warning: Gradle cannot download a missing SDK platform until you run
 `sdkmanager --licenses`.
+
+### Release keys
+
+A release export encrypts the game's pack and signs it. Two keys do that, one pair per project, and they live OUTSIDE the project
+so that they never reach version control or a shipped file:
+
+| Key | File | What it is |
+| --- | --- | --- |
+| Pack key | `pack.key` | 32 random bytes (64 hex characters): the key `game.pak` is encrypted with |
+| Signing key | `signing.key` | the Ed25519 seed (64 hex characters) that signs the pack; the player carries the public half |
+
+The folder is `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...` on Windows; `FACTORIA_HOME` moves the whole
+`.factoria` folder). `<name>` is the project's `id` from `factoria.json` with every character other than letters, digits, `.`, `_`
+and `-` turned into `_`, a hash of the exact id added when that changed anything (so two ids never share a folder), and `_` in
+front of a name Windows reserves. A project with no `id` has no key store: set one first. The files are readable by their owner only.
+A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys).
+
+```bash
+factoria call project.keys '{"action":"status"}'      # paths, whether each key exists, where it comes from, the public key and its id
+factoria call project.keys '{"action":"create"}'      # makes the missing keys; never replaces one
+```
+
+`status` never prints a secret (the public key and its id are public). A key is also made the first time a release needs it.
+
+**Back the folder up.** A key is never replaced, because every copy of the game already out was made with it. Lose the signing key
+and the next version needs a new one, which the installs already out there do not trust. Lose the pack key and the packs you shipped
+cannot be rebuilt identically (the games installed keep running: each carries its own copy of the key).
+
+**CI has no key store**: the environment wins over the files, one key at a time.
+
+| Variable | Value |
+| --- | --- |
+| `FACTORIA_PACK_KEY` | the pack key, 64 hex characters |
+| `FACTORIA_PACK_SIGNING_SEED` | the signing seed, 64 hex characters |
+
+A variable that is set but is not 64 hex characters is an error that says its length and where the first wrong character is (never
+the value), and does not fall back to the file: a CI with a broken secret must not sign with another key. To move the keys to a CI
+secret store, write both lines to a file with `factoria call project.keys '{"action":"exportEnv","file":"<a path outside the project>"}'`
+(the file is readable by its owner only, and the command is for the CLI: an AI over MCP cannot ask for it), paste the lines into
+the secret store and delete the file.

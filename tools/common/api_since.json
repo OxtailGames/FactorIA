@@ -1578,6 +1578,7 @@
     "project.export": "0.1.2",
     "project.graphics": "0.36.0",
     "project.info": "0.1.0",
+    "project.keys": "unreleased",
     "project.new_ci_workflow": "0.2.0",
     "project.new_plugin": "0.1.6",
     "project.package_examples": "0.30.0",

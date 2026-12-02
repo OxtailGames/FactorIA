@@ -34,6 +34,7 @@
 #include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
+#include "fa/core/player_slot.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
@@ -54,6 +55,15 @@
 #endif
 
 namespace stdfs = std::filesystem;
+
+namespace {
+
+// The export patches the keys of the game into the player slot (fa/core/player_slot.h); opening the pack with them is wired by
+// the export. Reading the slot here, in every entry point, keeps its object file in the static library and its data in the
+// linked program (a linker drops what nothing reaches).
+void touch_player_slot() { (void)fa::player_slot_fields(); }
+
+}  // namespace
 
 #if defined(FA_PLAYER_VULKAN_VARIANT)
 namespace {
@@ -128,6 +138,7 @@ void start_game() {
 }  // namespace
 
 int main() {
+    touch_player_slot();
     // Keeps the fingerprint marker in the wasm: `factoria setup webplayer` and the web export read it to see that this
     // player and factoria come from the same commit.
     fa::log(fa::LogLevel::Debug, "player",
@@ -381,6 +392,7 @@ void print_usage() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    touch_player_slot();
 #if defined(_WIN32)
     // Before anything can load a library: none is searched in the current folder or on PATH (fa/core/dll_search.h). A
     // refusal is said on stderr and the game goes on (it is not worth a message box).
@@ -765,6 +777,7 @@ sapp_desc error_desc(const std::string& message) {
 
 // sokol_app.h (compiled as C in fa_platform) calls sokol_main with C linkage.
 extern "C" sapp_desc sokol_main(int, char*[]) {
+    touch_player_slot();
     // Keeps the fingerprint marker in the player: `factoria export` reads it to see that this player and factoria come
     // from the same commit (the linker drops data nothing reaches).
     const volatile char* marker = kPlayerFingerprint;
