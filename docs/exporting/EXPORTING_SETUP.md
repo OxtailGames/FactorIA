@@ -248,6 +248,7 @@ darken) when it shrinks the image, and is bilinear when it enlarges it.
 | Windows | `msix.languages` | the project's `localization.languages`, else `["en-us"]` | Language tags the Store lists for the app. |
 | All | `export.exclude` (directly in `export`) | `[]` | Project-relative globs no export ships, see [What is shipped](EXPORTING_CONTENTS.md#what-is-shipped-and-what-is-not). |
 | Desktop | `export.scriptBytecode` (directly in `export`, not per platform) | `true` | A `--release` export of Linux, Windows or macOS compiles the scripts to bytecode inside `game.pak`; `false` packs them as plain source. See [Scripts as bytecode](EXPORTING_DESKTOP.md#scripts-as-bytecode). |
+| Desktop, Web | `export.scriptDebugInfo` (directly in `export`, not per platform) | unset: `false` in a release export (and in the web export), `true` otherwise | Whether the compiled scripts keep their per-function file names and line tables. `false` strips them and the export writes `<slug>-<platform>.scriptmap.json` beside the export for `script.symbolicate`; module names and import specifiers stay in the bytecode. See [Scripts without their map](EXPORTING_DESKTOP.md#scripts-without-their-map). |
 | Desktop, Web | `export.pack.codecs` (directly in `export`) | `{}` (each type's default) | The codec of an extension inside `game.pak`: `{".json": "zstd", ".bin": "store"}`. Edited in `factoria.json` only. See [Compression and pack order](EXPORTING_DESKTOP.md#compression-and-pack-order). |
 | Desktop, Web | `export.pack.codec` | `"auto"` | `"auto"`, `"lz4"`, `"zstd"` or `"gdeflate"`: the codec of every file `game.pak` would compress (a type stored by default, and an extension in `export.pack.codecs`, keep theirs). `"auto"` keeps each type's default, and packs `gdeflate` for a Windows export with `export.pack.directStorage` on. |
 | Windows | `export.pack.directStorage` | `false` | With `export.pack.codec` `"auto"` a Windows export packs its compressed files as `gdeflate`, and a `--release` export copies the DirectStorage DLLs of `factoria setup directstorage` next to the game, which reads those files through DirectStorage (a warning when they are not installed: the game then decodes them on the CPU). See [Compression and pack order](EXPORTING_DESKTOP.md#compression-and-pack-order). |
@@ -412,8 +413,11 @@ control or a shipped file (the exported player carries a copy of what it needs t
 
 The folder is `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...` on Windows; `FACTORIA_HOME` moves the whole
 `.factoria` folder). `<name>` is the project's `id` from `factoria.json` with every character other than letters, digits, `.`, `_`
-and `-` turned into `_`, a hash of the exact id added when that changed anything (so two ids never share a folder), and `_` in
-front of a name Windows reserves. A project with no `id` has no key store: set one first (unless every key the export needs comes from the environment, below). The files are readable by their owner only.
+and `-` turned into `_`, a hash of the exact id added when that changed anything or when the id has an upper-case letter (so two
+ids never share a folder, not even on macOS and Windows, whose file systems ignore case), and `_` in
+front of a name Windows reserves. A project with no `id` has no key store: set one first (unless every key the export needs comes from the environment, below). On macOS and Linux the key folder is
+readable by its owner only (0700) and the files are 0600; on Windows the folder lives in your user profile, whose permissions
+(ACL) already keep other accounts out, and FactorIA does not change them.
 A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys). A path that cannot be resolved (for example a loop of symbolic links) counts as inside the project and is refused as well.
 
 ```bash

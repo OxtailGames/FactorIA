@@ -64,16 +64,17 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-// The export patches the keys of the game into the player slot (fa/core/player_slot.h). Reading the slot in every entry point
-// keeps its object file in the static library and its data in the linked program (a linker drops what nothing reaches).
+// The export patches the keys of the game into the player slot (fa/core/player_slot.h). Reading the slot in every entry
+// point keeps its object file in the static library and its data in the linked program (a linker drops what nothing
+// reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
 
 #if !defined(FA_PLAYER_MOBILE)  // the desktop and web entry points use these; the mobile players have no protection yet
-// How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only with it,
-// and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public key, the demand
-// that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be accepted unverified).
-// A player whose slot is empty (a development build, `factoria run`) opens an encrypted pack not at all and a signed one by
-// its block hashes only.
+// How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only
+// with it, and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public
+// key, the demand that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be
+// accepted unverified). A player whose slot is empty (a development build, `factoria run`) opens an encrypted pack not
+// at all and a signed one by its block hashes only.
 // The key is copied into the options; wipe_pack_options() overwrites it once the pack is open.
 fa::PackOpenOptions slot_pack_options() {
     fa::PackOpenOptions options;
@@ -439,7 +440,8 @@ int startup_error(const std::string& text) {
 }
 
 #if !defined(FA_PLAYER_MOBILE)
-// A block of the pack failed its check while the game ran (see the handler installed in main): say so and end the process.
+// A block of the pack failed its check while the game ran (see the handler installed in main): say so and end the
+// process.
 // It may be called from several threads at once; the first says it (on Windows in a message box, which waits for its
 // button), the others wait until that thread ends the process, so the player never shows two boxes.
 [[noreturn]] void end_game_changed(const fa::Error& error) {
@@ -641,10 +643,10 @@ int main(int argc, char** argv) {
         ignored.clear();
     };
     // A player whose slot holds keys (a protected export) runs ONLY a game.pak that opens with them: signed by its own
-    // publisher and, with a pack key, encrypted with it, and ONLY the game.pak next to it. Not a loose game folder (which
-    // would carry its own native plugins as the export's), not a folder or game.pak given as the argument, not the
-    // current folder: those would run the game with the checks taken out (by deleting game.pak) or another game with
-    // this player's trust, and --scene would apply to it.
+    // publisher and, with a pack key, encrypted with it, and ONLY the game.pak next to it. Not a loose game folder
+    // (which would carry its own native plugins as the export's), not a folder or game.pak given as the argument, not
+    // the current folder: those would run the game with the checks taken out (by deleting game.pak) or another game
+    // with this player's trust, and --scene would apply to it.
     const bool guarded = [] {
         fa::PackOpenOptions probe = slot_pack_options();
         const bool has = is_protected(probe);

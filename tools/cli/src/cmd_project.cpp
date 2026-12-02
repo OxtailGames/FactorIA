@@ -303,7 +303,8 @@ Command make_export_command() {
          "FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json); without a "
          "keystore it is an error unless --allow-debug-key is given. Linux, Windows, macOS: the whole game in ONE "
          "file, game.pak, next to the executable instead of a game/ folder, with the scripts compiled to bytecode "
-         "(export.scriptBytecode: false in factoria.json keeps them as source) without file names or line tables "
+         "(export.scriptBytecode: false in factoria.json keeps them as source) without the file name of each function "
+         "or line tables (module names and import specifiers stay) "
          "(export.scriptDebugInfo: true keeps them; the export writes a .scriptmap.json beside the game for "
          "script.symbolicate). The player then runs only that "
          "pack: a game/ folder, a project argument and --scene are ignored."},

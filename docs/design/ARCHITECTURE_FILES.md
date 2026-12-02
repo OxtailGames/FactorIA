@@ -135,7 +135,10 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   (paths, sizes, codecs, offsets) is inside the sealed index, so nothing in the file names a path. The key check is
   `HKDF(key, no salt, "FactorIA pack key check")` truncated to 8 bytes and does not depend on the salt: a different key fails
   there (`PackErrorKind::WrongKey`), and an index that does not open with the right key (or a changed salt) is a changed pack
-  (`Tampered`). It reveals nothing the tag does not.
+  (`Tampered`). The one case that reads as `WrongKey` is an UNSIGNED encrypted pack whose salt and key check were both changed: the reader cannot tell it from a pack written with another key (a trusted signature, when the game requires one, catches it as `Tampered`). When the check differs, the reader opens the index once more with the header as THIS key's check would have
+  written it: if that authenticates, the pack was written with this key and only the check bytes (header 32..39) were changed,
+  so it is `Tampered`, not `WrongKey` (without a trusted signature this is the only guard on the header). The check reveals nothing the tag does not. A key derivation that fails is an error of
+  its own, never a check of zeros.
 - **Signing.** The block table holds the SHA-256 of each block's stored bytes (after encryption) instead of the XXH32, and 78
   bytes of detached `FASG` signature (`core/crypto.h`) sit between the index and the footer. The signature covers a domain
   string, the header, the index offset and the index bytes as stored, so it covers every block through the table. `engine/core`
@@ -159,8 +162,18 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   zero-copy view of an encrypted pack; a signed-only pack still maps and hashes in place), and DirectStorage is not used
   (`direct_storage_possible()` is false and `range_layout` answers "not available"): its reads would reach the GPU without
   decryption or the hash check, so a gdeflate file of such a pack is decoded on the CPU like lz4 or zstd.
+  An encrypted and signed pack hashes every block too, although the tag already authenticates it: the tag proves only that
+  someone holding the pack key sealed the block, and that key ships with the game, so the SHA-256 in the signed index is the
+  only thing that ties the block to the publisher (a test seals a different block with the right key and expects `Tampered`).
 - **Limits.** The key lives in the game, so this stops casual extraction and editing of files, not a determined person with the
   binary (the note at the top of `core/crypto.h`); the signature proves the files are the publisher's.
+  The block check and the use of the block are two reads when the pack is mapped (the default on 64-bit desktops): the SHA-256
+  is computed over the mapping, and the block is then decoded, copied or handed out as a `view` from the same mapping, so a
+  process that can write to the pack file while the game runs could change the bytes in between (time of check to time of
+  use). Nothing of FactorIA writes into a pack (it is replaced by rename), so the window needs another writer of that file;
+  a game that runs from a folder others can write opens with `PackOpenOptions::map = false` (or `FA_PACK_MAP=0`), and every
+  block is then hashed and used from one private copy. It is documented, not closed, on the default path: closing it would
+  copy every block that is read.
 
 ## Block codecs: LZ4, Zstandard and GDeflate (`core/compress.h`)
 `fa::compress` / `fa::decompress` / `fa::decompress_into` (`Codec::Store`, `Lz4`, `Zstd`, `GDeflate`) are the engine's own

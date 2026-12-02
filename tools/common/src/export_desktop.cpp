@@ -411,7 +411,13 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         apply_protection(*protection, writer);
     }
     auto stats = writer.write(packFile);
-    if (!stats.ok()) return err("export: " + stats.error().message, stats.error().hint);
+    if (!stats.ok()) {
+        if (!report.scriptMap.empty()) {  // the map of a build that was not written is not a map of anything
+            stdfs::remove(os_path(mapFile), mapEc);
+            report.scriptMap.clear();
+        }
+        return err("export: " + stats.error().message, stats.error().hint);
+    }
     const PackStats& st = stats.value();
     if (st.compressErrors > 0)
         report.warnings.push_back(std::to_string(st.compressErrors) +
@@ -420,7 +426,10 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
                                   st.firstCompressError + "): the game reads them fine, the pack is only bigger");
     report.pack = generic(packFile.filename());
     report.packed = files;
-    if (!scriptMap.modules.empty()) report.packed.push_back(kScriptBuildFile);  // the pack holds the build id too
+    if (!scriptMap.modules.empty()) {  // the pack holds the build id too
+        report.packed.push_back(kScriptBuildFile);
+        std::sort(report.packed.begin(), report.packed.end());
+    }
     report.packBytes = st.packBytes;
     report.packFileBytes = st.bytes;
     report.packOrderedFiles = st.orderedFiles;
@@ -515,13 +524,21 @@ Result<void> copy_vendor_sdks(const ExportOptions& options, const Project& p, co
 }  // namespace
 
 std::string script_map_next_step(const ExportReport& report) {
+    // The command is meant to be pasted into a shell: the JSON escapes the path (a backslash, a quote) and the shell quotes
+    // the JSON (a path with an apostrophe closes and reopens the single quotes).
+    const std::string json = Json::object({{"map", report.scriptMap}, {"trace", "<the trace or the log>"}}).dump();
+    std::string quoted = "'";
+    for (const char c : json) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    quoted += "'";
     return "Keep " + report.scriptMap +
-           ": it is the script map of this build. The scripts in the pack have no file names and no line numbers, so "
-           "a stack trace in a player's log reads \"at onUpdate (<null>)\"; `factoria call script.symbolicate "
-           "'{\"map\":\"" +
-           report.scriptMap +
-           "\",\"trace\":\"<the trace or the log>\"}'` turns it back into files and the lines where the functions are "
-           "defined. It is not part of the game: never ship it, and keep the map of every build you release";
+           ": it is the script map of this build. The scripts in the pack carry no line numbers and no per-function "
+           "file "
+           "names, so a stack trace in a player's log reads \"at onUpdate (<null>)\"; `factoria call "
+           "script.symbolicate " +
+           quoted +
+           "` turns it back into files and the lines where the functions are defined. It is not part of the game: "
+           "never "
+           "ship it, and keep the map of every build you release";
 }
 
 Result<void> pack_project(const Project& p, const std::vector<std::string>& files, const stdfs::path& packFile,

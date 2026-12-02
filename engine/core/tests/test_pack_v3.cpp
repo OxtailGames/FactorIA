@@ -674,3 +674,240 @@ TEST_CASE("pack v3: the fuzz seeds open with the fuzz target's key and public ke
         CHECK(opened.value()->read("assets/hero.bin").value() == noise_bytes(700, 5));
     }
 }
+
+// ---- The key check, the block hash of a signed pack, and the index parser of format 3 ---------------------------------------
+
+namespace {
+
+void put_le(Bytes& out, std::uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
+}
+
+crypto::Nonce nonce_of(std::uint8_t domain, std::uint64_t counter) {
+    crypto::Nonce n{};
+    n[0] = domain;
+    for (int i = 0; i < 8; ++i) n[4 + std::size_t(i)] = std::uint8_t(counter >> (8 * i));
+    return n;
+}
+
+// A format 3 header as the writer lays it out (40 bytes): `salt` is zeros in a signed-only pack.
+Bytes forged_header(Mode mode) {
+    Bytes h = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
+    put_le(h, 3, 4);
+    put_le(h, (mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u), 4);
+    h.insert(h.end(), 16, std::uint8_t(mode.encrypt ? 0x5a : 0x00));
+    Bytes check(8, 0);
+    if (mode.encrypt)
+        check = crypto::hkdf_sha256(test_key(), {}, crypto::as_bytes("FactorIA pack key check"), 8).value();
+    h.insert(h.end(), check.begin(), check.end());
+    return h;
+}
+
+crypto::Key forged_data_key(const Bytes& header) {
+    const auto okm = crypto::hkdf_sha256(test_key(), crypto::ByteView(header.data() + 16, 16),
+                                         crypto::as_bytes("FactorIA pack data key v3"), crypto::kKeySize)
+                         .value();
+    crypto::Key key;
+    std::copy(okm.begin(), okm.end(), key.begin());
+    return key;
+}
+
+Bytes block_aad_of(const Bytes& header, std::uint32_t index, bool raw) {
+    Bytes aad = header;
+    aad.push_back('B');
+    put_le(aad, index, 4);
+    aad.push_back(raw ? 1 : 0);
+    return aad;
+}
+
+// KEEP IN SYNC with forge_v3 in tools/fuzz/targets/pak.cpp (the v3_forged_*.bin seeds are inputs of that forger).
+// A whole format 3 pack from a data region and the (plain) index body, which the test writes byte by byte: the way to reach
+// the index parser with an index the writer would never write.
+Bytes forge_pack(Mode mode, const Bytes& data, const Bytes& indexBody) {
+    Bytes header = forged_header(mode);
+    Bytes stored = indexBody;
+    if (mode.encrypt) {
+        Bytes aad = header;
+        aad.push_back('I');
+        stored = crypto::aead_seal(forged_data_key(header), nonce_of(1, 0), aad, indexBody).value();
+    }
+    Bytes pack = header;
+    pack.insert(pack.end(), data.begin(), data.end());
+    const std::uint64_t indexOffset = pack.size();
+    pack.insert(pack.end(), stored.begin(), stored.end());
+    if (mode.sign) {
+        const char domain[] = "FactorIA pack signature v3\n";
+        Bytes message(domain, domain + sizeof domain - 1);
+        message.insert(message.end(), header.begin(), header.end());
+        put_le(message, indexOffset, 8);
+        message.insert(message.end(), stored.begin(), stored.end());
+        const Bytes sig = signer()(message).value();
+        pack.insert(pack.end(), sig.begin(), sig.end());
+    }
+    put_le(pack, indexOffset, 8);
+    put_le(pack, stored.size(), 8);
+    pack.insert(pack.end(), {'F', 'A', 'P', 'K', 'E', 'N', 'D', '!'});
+    return pack;
+}
+
+const char kForgedPath[] = "dir/hello.txt";
+const Bytes kForgedPayload = {'h', 'e', 'l', 'l', 'o', ' ', 'p', 'a', 'c', 'k'};
+
+// The data region and the index body of a pack with one stored file, one block.
+void forged_one_file(Mode mode, Bytes& data, Bytes& body) {
+    const Bytes header = forged_header(mode);
+    data = kForgedPayload;
+    if (mode.encrypt)
+        data = crypto::aead_seal(forged_data_key(header), nonce_of(0, 0), block_aad_of(header, 0, true), kForgedPayload)
+                   .value();
+    body.clear();
+    const std::string path = kForgedPath;
+    put_le(body, 1, 4);  // files
+    put_le(body, kPackBlockSize, 4);
+    put_le(body, 1, 4);  // blocks
+    put_le(body, path.size(), 2);
+    body.insert(body.end(), path.begin(), path.end());
+    body.push_back(std::uint8_t(Codec::Store));
+    put_le(body, kForgedPayload.size(), 8);
+    put_le(body, kHeaderV3, 8);  // offset
+    put_le(body, data.size(), 8);
+    put_le(body, 0, 4);  // first block
+    put_le(body, std::uint32_t(data.size()) | (1u << 31), 4);
+    if (mode.sign) {
+        const auto d = crypto::sha256(data);
+        body.insert(body.end(), d.begin(), d.end());
+    } else {
+        put_le(body, pack_checksum(data), 4);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("pack v3: changing any byte of the key check is a changed pack, not a wrong key") {
+    for (const Mode mode : {kEnc, kBoth}) {
+        CAPTURE(mode.encrypt);
+        CAPTURE(mode.sign);
+        const Bytes pack = sample_pack(mode);
+        const PackOpenOptions o = options_for(mode, mode.sign);
+        REQUIRE(open_bytes(pack, o).ok());
+        for (std::size_t at = 32; at < 40; ++at) {
+            for (const std::uint8_t flip : {std::uint8_t(0x01), std::uint8_t(0x80), std::uint8_t(0xff)}) {
+                CAPTURE(at);
+                Bytes bad = pack;
+                bad[at] ^= flip;
+                auto r = open_bytes(bad, o);
+                REQUIRE(!r.ok());
+                CHECK(pack_error_kind(r.error()) == PackErrorKind::Tampered);
+            }
+        }
+        // Another key is still a wrong key, with the check as written and with the check changed as well.
+        PackOpenOptions other = o;
+        other.key = test_key(9);
+        auto wrong = open_bytes(pack, other);
+        REQUIRE(!wrong.ok());
+        CHECK(pack_error_kind(wrong.error()) == PackErrorKind::WrongKey);
+        if (!mode.sign) {  // a signed pack's header is covered by the signature, which refuses first
+            Bytes bad = pack;
+            bad[35] ^= 0x01;
+            auto both = open_bytes(bad, other);
+            REQUIRE(!both.ok());
+            CHECK(pack_error_kind(both.error()) == PackErrorKind::WrongKey);
+        }
+    }
+}
+
+TEST_CASE("pack v3: a block sealed again with the pack key is refused in a signed pack") {
+    // The pack key ships with the game, so whoever has it can seal other bytes for a block: the tag opens. Only the SHA-256 in
+    // the signed index ties the block to the publisher, which is why an encrypted AND signed pack checks it too.
+    for (const Mode mode : {kEnc, kBoth}) {
+        CAPTURE(mode.encrypt);
+        CAPTURE(mode.sign);
+        Bytes pack = sample_pack(mode);
+        const Bytes header(pack.begin(), pack.begin() + kHeaderV3);
+        // a/one.bin is the first file in the data: block 0, raw, one byte.
+        const Bytes forgedPlain = {0x43};
+        const Bytes sealed =
+            crypto::aead_seal(forged_data_key(header), nonce_of(0, 0), block_aad_of(header, 0, true), forgedPlain)
+                .value();
+        REQUIRE(sealed.size() == 1 + crypto::kTagSize);
+        std::copy(sealed.begin(), sealed.end(), pack.begin() + std::ptrdiff_t(kHeaderV3));
+        auto opened = open_bytes(pack, options_for(mode, mode.sign));
+        REQUIRE(opened.ok());
+        auto r = opened.value()->read("a/one.bin");
+        REQUIRE(!r.ok());  // the block's SHA-256 (signed) or XXH32 (encrypted only) no longer matches the index
+        CHECK(pack_error_kind(r.error()) == PackErrorKind::Tampered);
+        CHECK(!opened.value()->check_stored("a/one.bin", 0, 1).ok());
+        // The counters: the hash of a signed pack was computed for the refused block, and the tag was never tried.
+        const auto c = opened.value()->counters();
+        CHECK(c.bytesHashed ==
+              (mode.sign ? std::uint64_t(1 + crypto::kTagSize) * 2 : 0u));  // the read and check_stored
+        CHECK(c.bytesDecrypted == 0);
+    }
+}
+
+TEST_CASE("pack v3: a forged one-file pack reads, and the index parser refuses what is cut or hostile") {
+    for (const Mode mode : {kEnc, kSign, kBoth}) {
+        CAPTURE(mode.encrypt);
+        CAPTURE(mode.sign);
+        Bytes data, body;
+        forged_one_file(mode, data, body);
+        {  // the forger makes a pack the reader accepts
+            auto opened = open_bytes(forge_pack(mode, data, body), options_for(mode, mode.sign));
+            REQUIRE(opened.ok());
+            auto r = opened.value()->read(kForgedPath);
+            REQUIRE(r.ok());
+            CHECK(r.value() == kForgedPayload);
+        }
+        // An index cut at any length is refused, never read past its end.
+        for (std::size_t n = 0; n < body.size(); ++n) {
+            CAPTURE(n);
+            const Bytes cut(body.begin(), body.begin() + std::ptrdiff_t(n));
+            CHECK(!open_bytes(forge_pack(mode, data, cut), options_for(mode, mode.sign)).ok());
+        }
+        // Every byte of the index set to 0x00 and to 0xff (counts, block size, path length, codec, sizes, offsets, block
+        // words): the pack opens or says why it does not; when it opens, reading its files does not run past anything.
+        std::size_t refused = 0;
+        for (std::size_t at = 0; at < body.size(); ++at) {
+            for (const std::uint8_t value : {std::uint8_t(0x00), std::uint8_t(0xff)}) {
+                if (body[at] == value) continue;
+                Bytes hostile = body;
+                hostile[at] = value;
+                auto opened = open_bytes(forge_pack(mode, data, hostile), options_for(mode, mode.sign));
+                if (!opened.ok()) {
+                    refused++;
+                    continue;
+                }
+                for (const std::string& path : opened.value()->list("", true)) (void)opened.value()->read(path);
+            }
+        }
+        CHECK(refused > body.size() / 2);  // most single-byte changes of the index are not a valid pack
+    }
+}
+
+// The seeds v3_forged_*.bin of the pak fuzz target are the plain index of a pack the target seals and signs itself (byte 0:
+// 0 encrypted, 1 signed, 2 both; byte 1: the data region in 16-byte units; then the data and the index body).
+TEST_CASE("pack v3: the forged fuzz seeds reach the index parser") {
+    const stdfs::path corpus = stdfs::path(FA_REPO_ROOT) / "tools" / "fuzz" / "corpus" / "pak";
+    struct Seed {
+        const char* name;
+        Mode mode;
+    };
+    for (const Seed& seed : {Seed{"v3_forged_encrypted.bin", kEnc}, Seed{"v3_forged_signed.bin", kSign},
+                             Seed{"v3_forged_both.bin", kBoth}}) {
+        CAPTURE(seed.name);
+        const Bytes in = read_file(corpus / seed.name);
+        REQUIRE(in.size() > 2);
+        const std::size_t dataSize = std::size_t(in[1]) * 16;
+        REQUIRE(in.size() > 2 + dataSize);
+        const Bytes data(in.begin() + 2, in.begin() + 2 + std::ptrdiff_t(dataSize));
+        const Bytes body(in.begin() + 2 + std::ptrdiff_t(dataSize), in.end());
+        auto opened = open_bytes(forge_pack(seed.mode, data, body), options_for(seed.mode, seed.mode.sign));
+        REQUIRE(opened.ok());
+        CHECK(opened.value()->contains("dir/hello.txt"));
+        if (!seed.mode.encrypt) {  // sealed data would need a real seal; the signed one is stored and hashed
+            auto r = opened.value()->read("dir/hello.txt");
+            REQUIRE(r.ok());
+            CHECK(r.value() == Bytes(data.begin(), data.end()));
+        }
+    }
+}

@@ -1,6 +1,7 @@
 // The release key store (tooling/project_keys.h) and the command project.keys.
 #include <doctest.h>
 
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -10,6 +11,7 @@
 #include <sys/stat.h>
 #endif
 
+#include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
@@ -84,6 +86,21 @@ TEST_CASE("project_keys: the folder name of an id is safe, stable and tells diff
     CHECK(project_key_folder_name(std::string(300, 'a')).size() <= 64 + 9);
     CHECK(project_key_folder_name(reinterpret_cast<const char*>(u8"caf\u00e9")).find("caf") ==
           0);  // non-ASCII letters never reach the file system
+}
+
+TEST_CASE("project_keys: ids that differ only in case get different folders") {
+    const std::string lower = project_key_folder_name("com.studio.game");
+    const std::string mixed = project_key_folder_name("Com.Studio.Game");
+    const std::string other = project_key_folder_name("com.studio.GAME");
+    auto fold = [](std::string t) {
+        for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return t;
+    };
+    CHECK(lower == "com.studio.game");
+    CHECK(mixed != lower);
+    CHECK(fold(mixed) != fold(lower));  // different even where the file system ignores case
+    CHECK(fold(mixed) != fold(other));
+    CHECK(mixed == project_key_folder_name("Com.Studio.Game"));
 }
 
 TEST_CASE("project_keys: an id is required, and the error says how to set one") {
@@ -312,10 +329,18 @@ TEST_CASE("project_keys: the home folder comes from FACTORIA_HOME, then USERPROF
 TEST_CASE("project.keys: status shows where the keys are and never a secret; create and exportEnv") {
     Store s;
     EnvGuard home("FACTORIA_HOME", fs::path_to_utf8(s.home.path));
+    EnvGuard userProfile("USERPROFILE", fs::path_to_utf8(s.home.path));
+    EnvGuard posixHome("HOME", fs::path_to_utf8(s.home.path));
     EnvGuard noPack("FACTORIA_PACK_KEY", "");
     EnvGuard noSeed("FACTORIA_PACK_SIGNING_SEED", "");
     CommandRegistry registry;
     register_tooling_commands(registry, s.dir());
+
+    // `status` only reads: the command is declared with the read capability; create and exportEnv ask for writeProject.
+    const CommandInfo* declared = registry.info("project.keys");
+    REQUIRE(declared != nullptr);
+    CHECK(declared->capabilities.has(Capability::Read));
+    CHECK_FALSE(declared->capabilities.has(Capability::WriteProject));
 
     CommandResult status = registry.call("project.keys", Json::object());
     REQUIRE_MESSAGE(status.ok, status.error.dump());
