@@ -59,8 +59,8 @@
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #define FA_PLAYER_MOBILE 1
 #endif
-// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop, web and
-// Android entry points have them; the iOS player has no game.pak yet.
+// Protected packs (export.protect: the keys in the player's slot, the guarded rule, the tamper handler): the desktop,
+// web and Android entry points have them; the iOS player has no game.pak yet.
 #if !defined(FA_PLAYER_MOBILE) || defined(__ANDROID__)
 #define FA_PLAYER_PROTECTION 1
 #endif
@@ -933,8 +933,8 @@ struct ApkPack {
 };
 
 // Opens the game.pak asset of the APK where it lies (the APK file, from the asset's offset and length: no copy and no
-// extraction, whatever the game's size). `factoria export --release` stores the asset uncompressed (noCompress "pak" in the
-// Gradle project); a compressed one has no place in the file to read from and is refused with the way out.
+// extraction, whatever the game's size). `factoria export --release` stores the asset uncompressed (noCompress "pak"
+// in the Gradle project); a compressed one has no place in the file to read from and is refused with the way out.
 ApkPack open_apk_pack(AAssetManager* manager, const fa::PackOpenOptions& options) {
     ApkPack out;
     AAsset* asset = manager ? AAssetManager_open(manager, "game.pak", AASSET_MODE_RANDOM) : nullptr;
@@ -955,17 +955,31 @@ ApkPack open_apk_pack(AAssetManager* manager, const fa::PackOpenOptions& options
     return out;
 }
 
-// Shows `message` in a dialog (factoria.engine.FatalDialog, platforms/android/app/src/main/java; it comes with every export) and
-// says whether one was asked for. The class is found through the activity's class loader (FindClass on a native thread sees
-// only the system's classes). Any thread: it attaches to the VM itself, and the process ends before it could detach.
+// Shows `message` in a dialog (factoria.engine.FatalDialog, platforms/android/app/src/main/java; it comes with every
+// export) and says whether one was asked for. The class is found through the activity's class loader (FindClass on a
+// native thread sees only the system's classes). Any thread: a thread that was not attached to the VM is attached for
+// the call and detached on every way out (a native thread that ends while attached makes ART abort the process, which
+// the player would show as a crash); a thread that was attached already is left as it was.
+// No dialog once sokol has torn the window down (sapp_isvalid() is false after the activity's onDestroy; `clazz` is
+// the activity's global reference, which the system may have released by then). The flag is read from another thread
+// than the one that clears it: a destroy that lands between the check and the call can still make the call fail,
+// which only costs the message (the exceptions are cleared), and the process ends right after it.
 bool show_fatal_dialog(const std::string& message) {
+    if (!sapp_isvalid()) return false;
     const auto* activity = static_cast<const ANativeActivity*>(sapp_android_get_native_activity());
     if (!activity || !activity->vm || !activity->clazz) return false;
+    struct Detach {
+        JavaVM* vm = nullptr;
+        ~Detach() {
+            if (vm) vm->DetachCurrentThread();
+        }
+    } detach;
     JNIEnv* env = nullptr;
-    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK &&
-        activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
-        return false;
-    if (!env) return false;
+    if (activity->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        detach.vm = activity->vm;  // ours: detached when this function ends
+    }
+    if (!env || env->PushLocalFrame(16) != JNI_OK) return false;
     bool asked = false;
     jclass activityCls = env->GetObjectClass(activity->clazz);
     jmethodID getLoader = env->GetMethodID(activityCls, "getClassLoader", "()Ljava/lang/ClassLoader;");
@@ -987,23 +1001,26 @@ bool show_fatal_dialog(const std::string& message) {
         }
     }
     if (env->ExceptionCheck()) env->ExceptionClear();
+    env->PopLocalFrame(nullptr);
     return asked;
 }
 
-// A block of the pack failed its check while the game ran (the handler installed in sokol_main): log it, tell the player and
-// end the process. It may be called from several threads at once; the first does it, the others wait for that.
-// The message goes into a dialog whose button ends the process; if the player does not press it, the process ends after
-// kDialogSeconds anyway (and at once when no dialog could be asked for).
+// A block of the pack failed its check while the game ran (the handler installed in sokol_main): log it, tell the
+// player and end the process. It may be called from several threads at once; the first does it, the others wait.
+// The message goes into a dialog (FatalDialog.java) that closes the game when the player presses OK or after 15
+// seconds; this thread waits kDialogSeconds, a little longer, and ends the process itself if that did not happen (at
+// once when no dialog could be asked for).
 [[noreturn]] void end_game_changed(const fa::Error& error) {
     static std::atomic_flag said = ATOMIC_FLAG_INIT;
     if (said.test_and_set()) {
         for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
     }
-    constexpr int kDialogSeconds = 20;
+    constexpr int kDialogSeconds = 20;  // FatalDialog.AUTO_CLOSE_MS (15 s) plus its exit delay and some margin
     const std::string message = protected_pack_message(error);
     FA_ERROR("player", "game.pak: {}", error.to_string());
     FA_ERROR("player", "{}", message);
-    // On the UI thread (gettid() is the process id) a dialog could neither be built nor shown while this thread waits: leave.
+    // On the UI thread (gettid() is the process id) a dialog could neither be built nor shown while this thread waits:
+    // leave at once, with no dialog.
     const bool uiThread = ::gettid() == ::getpid();
     if (!uiThread && !message.empty() && show_fatal_dialog(message))
         std::this_thread::sleep_for(std::chrono::seconds(kDialogSeconds));
@@ -1051,9 +1068,9 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     fa::fs::set_android_asset_manager(activity->assetManager);
     bool guarded = false;
     {
-        // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a protected
-        // export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it can (an encrypted
-        // one does not) and, without a game.pak, the loose assets run as before.
+        // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a
+        // protected export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it
+        // can (an encrypted one does not) and, without a game.pak, the loose assets run as before.
         fa::PackOpenOptions packOptions = slot_pack_options();
         guarded = is_protected(packOptions);
         ApkPack apk = open_apk_pack(activity->assetManager, packOptions);
@@ -1080,7 +1097,8 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     cfg.projectDir = "";  // the APK assets root
     fa::fs::set_project_root("");
     if (guarded) {
-        // The first read of the game: a block of the pack that was changed answers with the player's words, not "no game".
+        // The first read of the game: a block of the pack that was changed answers with the player's words, not
+        // "no game".
         if (auto probe = fa::fs::read_text(fa::kProjectFileName); !probe.ok()) {
             const std::string said = protected_pack_message(probe.error());
             FA_ERROR("player", "game.pak: {}", probe.error().to_string());
@@ -1139,9 +1157,9 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     static fa::AppDesc desc;  // to_sapp_desc copies it, keep alive anyway
     desc = fa::make_app_desc(cfg);
 #if defined(__ANDROID__)
-    // A block is checked when it is read: a changed one that something loads later ends the game here (with a dialog, which
-    // needs the UI thread free: the game runs on its own thread from here on; sokol_main itself runs on the UI thread, where
-    // a block that fails reads as a failed read of the file and the startup says so).
+    // A block is checked when it is read: a changed one that something loads later ends the game here (with a dialog,
+    // which needs the UI thread free: the game runs on its own thread from here on; sokol_main itself runs on the UI
+    // thread, where a block that fails reads as a failed read of the file and the startup says so).
     if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
 #endif
     return fa::to_sapp_desc(desc);

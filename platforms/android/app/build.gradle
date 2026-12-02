@@ -125,15 +125,23 @@ if (protectExecutable) {
         def v = providers.gradleProperty('factoria.protect.' + k).orNull
         if (v) protectArgs[k] = v
     }
+    // The factoria that patches is an input too (its path, size and modification time): a new factoria (an update, another
+    // install) may write the player slot differently, so the libraries are patched again, not found UP-TO-DATE.
+    def protectFile = new File(protectExecutable)
+    def protectJson = groovy.json.JsonOutput.toJson(protectArgs + [executable: protectExecutable,
+                                                                    executableSize: protectFile.length(),
+                                                                    executableTime: protectFile.lastModified()])
     // Every variant that packs libraries into an APK/AAB: mergeDebugNativeLibs, mergeReleaseNativeLibs, and those of other build
     // types and flavors (mergeFreeReleaseNativeLibs...). The test variants (AndroidTest, UnitTest) carry no player.
-    def protectJson = groovy.json.JsonOutput.toJson(protectArgs)
     tasks.configureEach { task ->
         if (task.name ==~ /merge[A-Za-z0-9]*NativeLibs/ && !task.name.contains('AndroidTest') && !task.name.contains('UnitTest')) {
             // The keys are an input of the task: an export that changes export.protect (or the keys) in a project whose app/build
             // was kept must run the task again and patch again, never find it UP-TO-DATE (or in Gradle's build cache) with
             // the libraries of the old keys. Only the key ids and the pack key's hash are here, never a key.
             task.inputs.property('factoriaProtect', protectJson)
+            // The patched libraries carry the pack key: they never go into (or come from) Gradle's build cache, which
+            // may be shared by other builds and machines.
+            task.outputs.doNotCacheIf('protected native libs carry the pack key') { true }
             task.doLast {
                 def libs = []
                 task.outputs.files.files.each { dir ->

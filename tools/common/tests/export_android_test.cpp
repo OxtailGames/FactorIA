@@ -1628,10 +1628,13 @@ TEST_CASE("android export: a source build gets a Gradle task that puts the keys 
     const std::string gradle = testing::read_all(root / "app" / "build.gradle");
     CHECK(gradle.find("project.protect_player") != std::string::npos);
     CHECK(gradle.find("noCompress 'pak'") != std::string::npos);
-    // The patch is an input of the merge task, so a changed export.protect or key runs it again (an UP-TO-DATE task would keep
-    // the old keys in the libraries), and it covers the other build types and flavors, not the test variants.
+    // The patch is an input of the merge task, so a changed export.protect or key runs it again (an UP-TO-DATE task
+    // would keep the old keys in the libraries), and it covers the other build types and flavors, not the test
+    // variants.
     CHECK(gradle.find("task.inputs.property('factoriaProtect'") != std::string::npos);
     CHECK(gradle.find("/merge[A-Za-z0-9]*NativeLibs/") != std::string::npos);
+    CHECK(gradle.find("executableSize") != std::string::npos);
+    CHECK(gradle.find("doNotCacheIf") != std::string::npos);
     CHECK(gradle.find("AndroidTest") != std::string::npos);
     CHECK(has(files_under(root / "app" / "src" / "main" / "java" / "factoria" / "engine"), "FatalDialog.java"));
     // The seed and the key are in no file of the Gradle project (the sha-256 of the key is no secret).

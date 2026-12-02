@@ -27,12 +27,22 @@ public final class FatalDialog {
         } catch (RuntimeException e) {
             // the process ends below anyway
         }
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+        // Not on the main Looper: finishing the activity makes the UI thread wait in onDestroy for the engine's thread,
+        // which may be sleeping in the player's own wait, so a message posted to the Looper would run only after that
+        // wait. A thread of our own ends the process after EXIT_DELAY_MS whatever the UI thread is doing.
+        Thread exit = new Thread(new Runnable() {
             @Override
             public void run() {
+                try {
+                    Thread.sleep(EXIT_DELAY_MS);
+                } catch (InterruptedException e) {
+                    // exit now
+                }
                 System.exit(1);
             }
-        }, EXIT_DELAY_MS);
+        }, "factoria-fatal-exit");
+        exit.setDaemon(true);
+        exit.start();
     }
 
     // Called from any thread of the engine. Returns at once; the dialog is built on the UI thread.
