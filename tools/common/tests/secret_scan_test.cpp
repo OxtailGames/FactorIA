@@ -877,9 +877,32 @@ TEST_CASE("secret scan: identifiers by density and shape, short prefixes by thei
     CHECK(fires("secret-assignment", "token: Crimsonwolfa_Hiddenvault_Brokenlamps_Mistypeakss1\n", "g/e2.yml"));
     CHECK(rules_for("g/k.yml", "secret: Hidden_Treasure_Chamber_Level01\n").empty());
     CHECK(rules_for("g/l.yml", "unlockToken: UI_MainMenu_PlayButton_01\n").empty());
-    // A quoted pass phrase is words: the identifier filter does not apply to a name that holds one.
+    // A value with the shape of a pass phrase, under a name that holds one, is not taken for an identifier.
     CHECK(fires("secret-assignment", "password = \"correct-horse-battery-staple-9\"\n", "ci/p1.py"));
     CHECK(fires("secret-assignment", "password = \"CorrectHorseBatteryStaple1\"\n", "ci/p2.py"));
+    CHECK(fires("secret-assignment", "password: correct-horse-battery-staple-9\n", "ci/p3.yml"));
+    CHECK(fires("secret-assignment", "PASSWORD=correct_horse_battery_staple_9\n", "ci/p4.env.txt"));
+    CHECK(fires("secret-assignment", "password = \"correct-horse-battery-staple9\"\n", "ci/q1.py"));
+    CHECK(fires("secret-assignment", "password = \"Correct-Horse-Battery-Staple-9\"\n", "ci/q2.py"));
+    CHECK(fires("secret-assignment", "passphrase: \"correctHorseBatteryStaple1\"\n", "ci/q3.yml"));
+    CHECK(fires("secret-assignment", "passphrase: \"Correct_Horse_Battery_Staple9\"\n", "ci/q4.yml"));
+    CHECK(fires("secret-assignment", "password = \"purple-monkey-dishwasher-7\"\n", "ci/q5.py"));
+    CHECK(fires("secret-assignment", "passphrase: \"correct.horse.battery.staple9\"\n", "ci/q6.yml"));
+    // A number with a leading zero or a digit inside a segment is an identifier's.
+    CHECK(rules_for("g/q7.json", "{\"secret\": \"Open_The_Door_Level01\"}\n").empty());
+    // Words of two letters are not CamelCase words (camel_run needs two lower case letters): this id is a finding.
+    CHECK(fires("secret-assignment", "token = \"GoToMainMenuScreen01\"\n", "g/q8.py"));
+    // Only a phrase is exempt: segments with digits inside, or the name `secretKey`, go back to the identifier filter.
+    CHECK(rules_for("g/p5.json", "{\"secret\": \"Hidden_Room_Level01_Door\"}\n").empty());
+    CHECK(rules_for("g/p6.py", "\"password\": \"Open_The_Door_Level01\"\n").empty());
+    CHECK(rules_for("g/p7.json", "{\"secretKey\": \"correct-horse-battery-staple-9\"}\n").empty());
+    CHECK(fires("secret-assignment", "keyPassphrase = \"" + kAlnum36 + "\"\n", "ci/p8.py"));
+    // AbCdEf is not a word: these segments are random-looking, so the identifier filter does not take them.
+    CHECK(fires("secret-assignment", "token = \"AbCdEf_GhIjKl_MnOpQr_StUvWx1\"\n", "ci/p9.py"));
+    CHECK(rules_for("g/p10.py", "token = \"Abcdef_Ghijkl_Mnopqr_Stuvwx1\"\n").empty());
+    // The density edge: two separators in 32 characters pass (one per sixteen), in 33 they do not.
+    CHECK(rules_for("g/p11.yml", "token: Crimsonwolf_Hiddenvault_Mistpea1\n").empty());
+    CHECK(fires("secret-assignment", "token: Crimsonwolf_Hiddenvault_Mistpeak1\n", "g/p12.yml"));
     CHECK(rules_for("g/g.js", "const token = \"Auth_Token_Manager_V2_Impl\";\n").empty());
     CHECK(rules_for("g/h.yml", "unlockToken: DoorKeyGoldLevel01Cabinet\n").empty());
     CHECK(rules_for("g/i.yml", "secret: key-Hidden-Room-Level01\n").empty());
