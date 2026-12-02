@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fa/core/json.h"
+#include "fa/core/player_slot.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/feedback_share.h"
 
@@ -18,6 +19,18 @@ namespace fa::testing {
 inline bool shdc_required() {
     const char* v = std::getenv("FA_REQUIRE_SHDC");
     return v && std::string(v) == "1";
+}
+
+// The text of a stand-in player an export test copies: a shell script that does nothing, then an unpatched player slot (the
+// one of this program, fa/core/player_slot.h), which a release export puts the game's keys into. Never run.
+inline std::string fake_player_script() {
+    std::string text = "#!/bin/sh\nexit 0\n";
+    std::string slot(fa::kPlayerSlotSize, '\xA5');
+    const auto marker = fa::player_slot_marker();
+    for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
+    slot[fa::kPlayerSlotVersionAt] = 1;
+    slot[fa::kPlayerSlotFlagsAt] = 0;
+    return text + slot + "\n";
 }
 
 // Unique temporary directory removed on destruction.

@@ -142,19 +142,25 @@ Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, cons
     return *parsed;
 }
 
-Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLookup& env, bool tolerateInside) {
-    auto paths = project_key_paths(projectDir, env);
-    if (!paths) return paths.error();
-    ProjectKeys keys;
-    keys.paths = *paths;
+Result<ProjectKeyPaths> key_paths_impl(const std::string& projectDir, const ExportEnvLookup& env, bool requireId);
 
+Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLookup& env, bool tolerateInside,
+                              ProjectKeyNeeds needs = {true, true}) {
     // The environment first: it wins over the files, per key.
     auto packEnv = read_env_key(env, kPackKeyEnv);
     if (!packEnv) return packEnv.error();
     auto seedEnv = read_env_key(env, kPackSigningSeedEnv);
     if (!seedEnv) return seedEnv.error();
 
-    const bool needFiles = !packEnv->present || !seedEnv->present;
+    // A key kept in the key store is found by the project's id. A CI that gives every key it needs in the environment has no
+    // use for the store, so a project without an id works there.
+    const bool needFiles = (needs.packKey && !packEnv->present) || (needs.signingKey && !seedEnv->present) ||
+                           (!packEnv->present && !seedEnv->present);
+    auto paths = key_paths_impl(projectDir, env, needFiles);
+    if (!paths) return paths.error();
+    ProjectKeys keys;
+    keys.paths = *paths;
+
     bool filesUsable = false;
     if (needFiles) {
         if (keys.paths.folder.empty()) {
@@ -285,7 +291,8 @@ bool path_is_inside(const std::string& path, const std::string& folder) {
     }
 }
 
-Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const ExportEnvLookup& env) {
+namespace {
+Result<ProjectKeyPaths> key_paths_impl(const std::string& projectDir, const ExportEnvLookup& env, bool requireId) {
     const stdfs::path manifest = fs::path_from_utf8(projectDir) / "factoria.json";
     auto j = load_json_file(fs::path_to_utf8(manifest));
     if (!j)
@@ -297,6 +304,7 @@ Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const E
         if (it != j->end() && it->is_string()) out.projectId = it->get<std::string>();
     }
     out.name = project_key_folder_name(out.projectId);
+    if (out.name.empty() && !requireId) return out;  // every key the caller needs comes from the environment
     if (out.name.empty())
         return make_error(
             "factoria.json of '" + projectDir +
@@ -314,6 +322,11 @@ Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const E
     out.signingSeedFile = fs::path_to_utf8(fs::path_from_utf8(out.folder) / kSigningSeedFileName);
     out.insideProject = path_is_inside(out.folder, abs_folder(projectDir));
     return out;
+}
+}  // namespace
+
+Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const ExportEnvLookup& env) {
+    return key_paths_impl(projectDir, env, true);
 }
 
 // ---- Parsing ------------------------------------------------------------------------------------------------------------
@@ -395,7 +408,7 @@ Result<ProjectKeys> load_project_keys(const std::string& projectDir, const Expor
 
 Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKeyNeeds needs,
                                         const ExportEnvLookup& env) {
-    auto loaded = load_impl(projectDir, env, false);
+    auto loaded = load_impl(projectDir, env, false, needs);
     if (!loaded) return loaded.error();
     ProjectKeys keys = std::move(*loaded);
     const bool makePack = needs.packKey && !keys.hasPackKey;
@@ -426,7 +439,7 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
             "Cannot create the release keys in '" + keys.paths.folder +
                 "': " + (lock.error().empty() ? std::string("the lock file could not be taken") : lock.error()),
             "Try again in a few seconds. A lock left by a program that crashed expires after about 10 s.");
-    auto again = load_impl(projectDir, env, false);
+    auto again = load_impl(projectDir, env, false, needs);
     if (!again) return again.error();
     keys = std::move(*again);
 
@@ -502,24 +515,28 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing "
                    "ones, write them as CI variables.";
     info.description =
-        "A release export (`project.export` with `release`) encrypts game.pak with the PACK KEY and signs it with the "
-        "PACK-SIGNING key. "
-        "Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` "
-        "(`%USERPROFILE%\\.factoria\\...` on "
-        "Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name "
-        "(project_key_folder_name). A key is made the first time a release needs it and "
-        "never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex "
-        "characters each) "
-        "serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing "
-        "key's PUBLIC key and key "
-        "id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only, outside "
-        "the project, "
-        "owner-only, never overwritten) for a CI's secret store. A key is never returned, logged or put in an error. "
-        "Example: {\"action\":\"status\"}.";
-    info.details = "Back up the key folder: a lost signing key means a new key, which installs already out there do "
-                   "not trust for patches. A key "
-                   "folder inside the project is refused (it would be committed). Reflected: "
-                   "docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
+        "A release export of a desktop game or a web page (`project.export` with `release`) SIGNS game.pak with the "
+        "PACK-SIGNING key (export.protect.sign, on by default) and, with export.protect.encrypt true, ENCRYPTS it with "
+        "the PACK KEY; a development export never does either. The export puts the pack key and the public key into "
+        "the "
+        "player it ships, which then refuses a pack that was changed or signed by another key. Android and iOS exports "
+        "do not use the keys yet. Both keys are per project and live OUTSIDE the project, in "
+        "`~/.factoria/keys/projects/<name>/` (`FACTORIA_HOME` moves it); a release export makes the key it needs the "
+        "first time and never replaces one. `status` says where each key is and the signing key's PUBLIC key and id; "
+        "`create` makes the missing keys; `exportEnv` writes both CI variables to a file you name. A key is never "
+        "returned, logged or put in an error. Example: {\"action\":\"status\"}. More: "
+        "docs/exporting/EXPORTING_SETUP.md, "
+        "\"Release keys\".";
+    info.details =
+        "The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex characters "
+        "each) serve a CI that has no key store (a project without an `id` works there when the keys it needs come "
+        "from the environment). <name> is the `id` of factoria.json made safe for a folder name "
+        "(project_key_folder_name; `%USERPROFILE%\\.factoria\\...` on Windows). exportEnv is CLI only and writes "
+        "outside the project, owner-only, never overwriting a file. Back up the key folder: a lost signing key means a "
+        "new key, which the games already shipped do not trust, and a lost pack key means the packs you shipped cannot "
+        "be rebuilt with the same key. The protection stops files being read or changed at a glance, not a determined "
+        "player (the key is in the player). A key folder inside the project is refused (it would be committed). "
+        "Reflected: docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"properties",

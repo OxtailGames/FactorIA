@@ -98,7 +98,7 @@ bool contains(const std::vector<std::string>& v, const std::string& s) {
 
 std::string make_player(const testing::TempDir& tmp) {
     const std::string p = tmp.sub("fake_player/factoria_player");
-    testing::write_all(p, "#!/bin/sh\nexit 0\n");
+    testing::write_all(p, testing::fake_player_script());
     return p;
 }
 

@@ -58,10 +58,51 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-// The export patches the keys of the game into the player slot (fa/core/player_slot.h); opening the pack with them is wired by
-// the export. Reading the slot here, in every entry point, keeps its object file in the static library and its data in the
-// linked program (a linker drops what nothing reaches).
+// The export patches the keys of the game into the player slot (fa/core/player_slot.h). Reading the slot in every entry point
+// keeps its object file in the static library and its data in the linked program (a linker drops what nothing reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
+
+// How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only with it)
+// and, when the slot holds the game's public key, the demand that the pack is signed by it (requireSignature: without the
+// demand a pack signed by anyone would be accepted unverified). A player whose slot is empty (a development build, `factoria
+// run`) opens an encrypted pack not at all and a signed one by its block hashes only.
+// The key is copied into the options; wipe_pack_options() overwrites it once the pack is open.
+fa::PackOpenOptions slot_pack_options() {
+    fa::PackOpenOptions options;
+    if (auto key = fa::player_slot_pack_key()) {
+        options.key = *key;
+        fa::crypto::secure_zero(*key);
+    }
+    if (auto publicKey = fa::player_slot_public_key()) {
+        options.trustedKeys.push_back(*publicKey);
+        options.requireSignature = true;
+    }
+    return options;
+}
+
+void wipe_pack_options(fa::PackOpenOptions& options) {
+    if (options.key) fa::crypto::secure_zero(*options.key);
+    options.key.reset();
+}
+
+// What a player shows when the pack cannot be opened or read for one of the reasons protection creates (fa/core/pack.h
+// PackErrorKind): a player's words, no file names, no mention of keys. Empty for any other error. The technical detail
+// (`error.message`) goes to the log by the caller.
+std::string protected_pack_message(const fa::Error& error) {
+    switch (fa::pack_error_kind(error)) {
+        case fa::PackErrorKind::Tampered:
+        case fa::PackErrorKind::NotSigned:
+        case fa::PackErrorKind::UntrustedSigner:
+            return "The game's files were changed or damaged. Install the game again.";
+        case fa::PackErrorKind::KeyMissing:
+        case fa::PackErrorKind::WrongKey:
+            return "This copy of the game cannot open its files: its game.pak does not belong to this program. Install "
+                   "the "
+                   "game again, with the game.pak that came with it.";
+        case fa::PackErrorKind::Other: break;
+    }
+    return {};
+}
 
 }  // namespace
 
@@ -152,8 +193,16 @@ int main() {
             "page cannot load them).\n");
     }
     // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
-    if (auto mounted = fa::fs::mount_pack(kWebPack); !mounted.ok())
-        return web_error("error: " + mounted.error().to_string());
+    {
+        fa::PackOpenOptions packOptions = slot_pack_options();
+        auto mounted = fa::fs::mount_pack(kWebPack, packOptions);
+        wipe_pack_options(packOptions);
+        if (!mounted.ok()) {
+            fa::log(fa::LogLevel::Error, "player", "game.pak: " + mounted.error().to_string());
+            const std::string said = protected_pack_message(mounted.error());
+            return web_error(said.empty() ? "error: " + mounted.error().to_string() : said);
+        }
+    }
     fa::fs::set_project_root("/game");
     if (!fa::fs::exists(fa::kProjectFileName))
         return web_error(std::string("error: no ") + fa::kProjectFileName + " in " + kWebPack +
@@ -164,7 +213,11 @@ int main() {
     g_cfg.projectTrusted = [] { return true; };  // the export's own plugins (the web build has none that load)
     g_cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     auto proj = fa::load_project(g_cfg.projectDir);
-    if (!proj.ok()) return web_error("error: " + proj.error().to_string());
+    if (!proj.ok()) {
+        const std::string said = protected_pack_message(proj.error());
+        if (!said.empty()) fa::log(fa::LogLevel::Error, "player", proj.error().to_string());
+        return web_error(said.empty() ? "error: " + proj.error().to_string() : said);
+    }
 
     // The save folder is the only persistent part of the file system: /save/<game id> lives in the browser's IndexedDB
     // (one database per game, so games on one site do not share saves). log.txt and crash reports are not written: the log
@@ -544,11 +597,18 @@ int main(int argc, char** argv) {
         ignored.clear();
     };
     if (!nextToExe.empty()) {
-        auto opened = fa::PackReader::open(nextToExe);
-        if (!opened.ok())
+        fa::PackOpenOptions packOptions = slot_pack_options();
+        auto opened = fa::PackReader::open(nextToExe, packOptions);
+        wipe_pack_options(packOptions);
+        if (!opened.ok()) {
+            if (const std::string said = protected_pack_message(opened.error()); !said.empty()) {
+                fa::log(fa::LogLevel::Error, "player", "game.pak: " + opened.error().to_string());
+                return startup_error(said + "\n");
+            }
             return startup_error("error: cannot read '" + fa::fs::path_to_utf8(nextToExe) +
                                  "' (the game.pak next to this player): " + opened.error().message +
                                  "\nhint: remove that file, or export the game again with this version of FactorIA.\n");
+        }
         releasePack = opened.value()->is_release();
     }
     if (releasePack) {
@@ -592,8 +652,15 @@ int main(int argc, char** argv) {
     }
     if (!packFile.empty()) {
         // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
-        if (auto mounted = fa::fs::mount_pack(packFile); !mounted.ok()) {
+        fa::PackOpenOptions packOptions = slot_pack_options();
+        auto mounted = fa::fs::mount_pack(packFile, packOptions);
+        wipe_pack_options(packOptions);
+        if (!mounted.ok()) {
             flush_ignored();
+            if (const std::string said = protected_pack_message(mounted.error()); !said.empty()) {
+                fa::log(fa::LogLevel::Error, "player", "game.pak: " + mounted.error().to_string());
+                return startup_error(said + "\n");
+            }
             return startup_error("error: " + mounted.error().to_string() + "\n");
         }
         fa::fs::set_project_root(projectDir);
@@ -662,6 +729,10 @@ int main(int argc, char** argv) {
         report_crashes_to_file(fa::fs::user_dir(), *proj);
     } else {
         flush_ignored();
+        if (const std::string said = protected_pack_message(proj.error()); !said.empty()) {
+            fa::log(fa::LogLevel::Error, "player", proj.error().to_string());
+            return startup_error(said + "\n");
+        }
         return startup_error("error: " + proj.error().to_string() + "\n");
     }
     if (checkRun) {

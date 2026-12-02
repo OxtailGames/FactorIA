@@ -88,7 +88,7 @@ ExportOptions options_for(const std::string& proj, const testing::TempDir& tmp, 
 
 std::string script_player(const testing::TempDir& tmp) {
     const std::string p = tmp.sub("player/factoria_player");
-    testing::write_all(p, "#!/bin/sh\nexit 0\n");
+    testing::write_all(p, testing::fake_player_script());
     return p;
 }
 
@@ -368,7 +368,10 @@ TEST_CASE("export linux: a game named \"Game\" gets an executable that is not it
         // The slug is "game", the data folder is game/: the executable takes another name, a file next to the folder.
         const stdfs::path exe = root / "game-bin";
         CHECK(stdfs::is_regular_file(exe));
-        CHECK(testing::read_all(exe) == testing::read_all(script_player(tmp)));
+        // A release export writes the game's keys into the player's slot: the same file, but for those bytes.
+        CHECK((release ? testing::read_all(exe).size() : 0) ==
+              (release ? testing::read_all(script_player(tmp)).size() : 0));
+        if (!release) CHECK(testing::read_all(exe) == testing::read_all(script_player(tmp)));
         if (release) {
             CHECK(stdfs::is_regular_file(root / "game.pak"));
             CHECK_FALSE(stdfs::exists(root / "game"));

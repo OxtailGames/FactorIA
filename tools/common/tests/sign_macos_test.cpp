@@ -60,7 +60,7 @@ struct Game {
         so.id = "com.example.spacedodge";
         auto created = create_project(proj, "2d-platformer", so);
         REQUIRE_MESSAGE(created.ok(), (created.ok() ? "" : created.error().to_string()));
-        testing::write_all(tmp.sub("fake_player/factoria_player"), "#!/bin/sh\nexit 0\n");
+        testing::write_all(tmp.sub("fake_player/factoria_player"), testing::fake_player_script());
         out = tmp.sub("out");
         ExportOptions o;
         o.projectDir = proj;

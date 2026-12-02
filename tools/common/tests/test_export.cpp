@@ -44,7 +44,7 @@ std::vector<std::string> warnings_without_icon_note(const std::vector<std::strin
 // Fake "player" so layout tests do not depend on a built factoria_player.
 std::string make_fake_player(const testing::TempDir& tmp) {
     std::string p = tmp.sub("fake_player/factoria_player");
-    testing::write_all(p, "#!/bin/sh\nexit 0\n");
+    testing::write_all(p, testing::fake_player_script());
     return p;
 }
 
@@ -255,7 +255,7 @@ TEST_CASE("export: a Linux export ships the Vulkan player found next to the GL o
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     const stdfs::path root = r->outputDir;
     CHECK(testing::read_all(root / "space-dodge") == "#!/bin/sh\necho vulkan\n");
-    CHECK(testing::read_all(root / "space-dodge-gl") == "#!/bin/sh\nexit 0\n");
+    CHECK(testing::read_all(root / "space-dodge-gl") == testing::fake_player_script());
     CHECK(std::find(r->files.begin(), r->files.end(), "space-dodge-gl") != r->files.end());
 #if !defined(_WIN32)
     CHECK((stdfs::status(root / "space-dodge-gl").permissions() & stdfs::perms::owner_exec) != stdfs::perms::none);
@@ -268,7 +268,7 @@ TEST_CASE("export: a Linux export ships the Vulkan player found next to the GL o
     testing::write_all(stdfs::path(proj) / "factoria.json", project.dump(2));
     auto gl = export_project(o);
     REQUIRE_MESSAGE(gl.ok(), (gl.ok() ? "" : gl.error().to_string()));
-    CHECK(testing::read_all(stdfs::path(gl->outputDir) / "space-dodge") == "#!/bin/sh\nexit 0\n");
+    CHECK(testing::read_all(stdfs::path(gl->outputDir) / "space-dodge") == testing::fake_player_script());
     CHECK_FALSE(stdfs::exists(stdfs::path(gl->outputDir) / "space-dodge-gl"));
 
     // Windows never takes the variant, even when a factoria_player_vulkan.exe lies next to the player.

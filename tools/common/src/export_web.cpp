@@ -353,20 +353,35 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
 
 }  // namespace
 
-Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& player,
+Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& playerAsFound,
                         const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report) {
     std::error_code ec;
     stdfs::create_directories(os_path(outRoot), ec);
+    // export.protect (a --release export): the pack is encrypted and signed, and the player's wasm carries the keys.
+    auto protection = prepare_protection(options, p, report);
+    if (!protection.ok()) return protection.error();
+    // The wasm this export ships: the player's own file, or (protected) a copy with the keys in its slot, written first so a
+    // player that cannot take them stops the export before anything else is made. A single-file page inlines it and the copy
+    // is deleted again.
+    WebPlayer player = playerAsFound;
+    stdfs::path patchedWasm;
+    if (protection->active()) {
+        patchedWasm = outRoot / (options.singleFile ? stdfs::path("factoria_player.keys.tmp") : player.wasm.filename());
+        if (auto r = protect_wasm_copy(*protection, player.wasm, patchedWasm); !r.ok()) return r;
+        player.wasm = patchedWasm;
+    }
     // The game first: its size goes into the page.
     const std::string mapSlug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
     if (auto r = pack_project(p, files, outRoot / kPackFileName,
-                              outRoot.parent_path() / (mapSlug + "-web.scriptmap.json"), report);
+                              outRoot.parent_path() / (mapSlug + "-web.scriptmap.json"), report, &protection.value());
         !r.ok())
         return r;
     if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
+    protection_next_steps(report, "web", protection->active(), report.nextSteps);
     const bool single = options.singleFile;
     if (!single)
         for (const stdfs::path* f : {&player.js, &player.wasm}) {
+            if (*f == patchedWasm) continue;  // written above
             stdfs::copy_file(os_path(*f), os_path(outRoot / f->filename()), stdfs::copy_options::overwrite_existing,
                              ec);
             if (ec)
@@ -406,7 +421,12 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
             }
         }
     }
-    if (single) return write_single_file(options, p, player, outRoot, *shell, favicon, report);
+    if (single) {
+        auto written = write_single_file(options, p, player, outRoot, *shell, favicon, report);
+        if (options.singleFile && !patchedWasm.empty())
+            stdfs::remove(os_path(patchedWasm), ec);  // inlined: the page does not use it
+        return written;
+    }
     std::vector<std::string> unknown;
     // {{inlineData}} is the single-file page's data blocks: empty here, the page loads the files next to it.
     const std::string page = fill_page(*shell,

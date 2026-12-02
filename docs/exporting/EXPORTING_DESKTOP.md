@@ -369,8 +369,9 @@ macOS:          My Game.app/Contents/       MacOS/my-game  Resources/game.pak  I
 Every file listed under [What is shipped](EXPORTING_CONTENTS.md#what-is-shipped-and-what-is-not) goes into the pack, compressed with the codec of
 its type ([below](#compression-and-pack-order)), and the scripts can be compiled ([below](#scripts-as-bytecode)). Nothing of the
 game is left loose: a game of thousands of small files is copied, zipped and installed as one file, and the player of the game
-cannot swap a texture or edit a script by opening a folder. (This is packaging, not protection: anyone who knows the format can
-read the pack, and the bytecode of a script can be decompiled.) The report has `pack` (`game.pak`), `packed` (every path inside
+cannot swap a texture or edit a script by opening a folder. (Packaging alone is not protection: anyone who knows the format can
+read the pack, and the bytecode of a script can be decompiled. A release export also signs the pack and can encrypt it:
+[Protecting the game files](#protecting-the-game-files), below, says what that stops and what it does not.) The report has `pack` (`game.pak`), `packed` (every path inside
 it) and `packStats` (below); its `files` lists what is on disk.
 
 **A release build runs only its pack.** The header of the pack says it was exported with `--release` (every web export
@@ -547,6 +548,65 @@ give is the line that failed inside the function (the line table is gone), and a
 narrowed by the frame that called it and otherwise listed as candidates. A map of another build is refused when the trace or the log
 carries a build id. A script that uses `import()` or `import.meta` keeps its file name and lines in the pack (QuickJS resolves
 those against the file name), and the export warning says which one.
+
+### Protecting the game files
+
+A release export (`--release`, `"release": true`) of a desktop game or a web page protects `game.pak` in two ways, set in
+`factoria.json`:
+
+```json
+{ "export": { "protect": { "encrypt": true, "sign": true } } }
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `export.protect.sign` | `true` | The pack carries a SHA-256 of every block and a detached Ed25519 signature over its header and index. The exported player holds the public key and refuses a pack that is not signed by it. |
+| `export.protect.encrypt` | `false` | Every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the project's pack key and a random salt: the file names and the contents cannot be read from `game.pak`. The exported player holds the key. |
+
+A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
+a `game/` folder is never affected. Android and iOS exports ignore `export.protect` for now (a warning says so): their game files
+ship as plain files in the app.
+
+**What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
+[Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
+back them up), writes the pack, and writes the keys into a reserved slot of every copy of the player it ships (the pack key hidden
+behind a random mask, and the public key). If the player has no slot (it is older than 0.43) or the web player's wasm does not hold
+one in the form the export can patch, the export stops with an error that says how to get a player that does: it never ships a
+player that cannot open its own pack.
+
+**What it stops.** Opening `game.pak` with a hex editor or an unpacking tool and reading the files (encrypted: also their names);
+changing one byte of the pack, replacing a file, or adding one (the player says "The game's files were changed or damaged.
+Install the game again." and exits, with the technical detail in its log; a changed block is found when the game reads it, a
+changed index or signature when the game starts); putting another pack, from another export or another game, next to the player
+(a signed game's player says the files were changed or damaged; an encrypt-only game's player says it cannot open its files); a pack signed by anyone who does not have your signing key.
+
+**What it does not stop.** Anyone who runs the game: the player has to hold the pack key to open the pack, so a player who
+reads the memory of the running game, or attaches a debugger, gets the files. The mask over the key in the executable only stops
+`strings` and a search for 32 random-looking bytes. The signature protects the pack, not the executable: whoever replaces the
+player with one that does not check (or patches the check out) can run a changed pack, and an encrypted pack's key leaves with
+the player it was exported with. Scripts compiled to bytecode can still be decompiled, and the assets are in memory in the clear
+while the game runs. Protection makes copying and changing the files of a game take effort; it does not make it impossible.
+
+**What it costs.** Opening a block takes a ChaCha20-Poly1305 decryption (encrypted) and a SHA-256 (signed), on top of the
+decompression that was there already. The export measures it on your machine: right after the pack is written it reads every file
+once through the protected pack and, for comparison, through an unprotected pack of the same files (a pack over 256 MiB is not
+written a second time), and says so in `protect.loadCost` of the report (`readMB`, `decryptedMB`, `hashedMB`, `protectedReadMs`,
+`plainReadMs`) and in the export's output. The numbers are wall-clock times of this machine's disk cache and CPU, a guide to the
+order of magnitude and not a promise; a player's machine and a cold disk differ. An encrypted or signed pack is never read with
+DirectStorage (its GPU path would bypass the checks), so a Windows export with `export.pack.directStorage` still ships its DLLs and
+its gdeflate files, which are then decompressed on the CPU; the report says `protect.directStorage` when that is the case.
+
+**Keys and CI.** The pack key and the signing seed belong to the project and live outside it, in `~/.factoria/keys/projects/<name>/`
+(`FACTORIA_HOME` moves it). Back that folder up: a lost signing key means a new key that games already shipped do not trust, and a
+lost pack key means the packs you shipped cannot be rebuilt with the same key. A CI with no key store sets `FACTORIA_PACK_KEY` and
+`FACTORIA_PACK_SIGNING_SEED` (64 hex characters each; a project with no `id` works when the keys it needs come from the environment);
+`project.keys` shows where each key is and `{"action":"exportEnv"}` writes both lines for a CI's secret store.
+[Release keys](EXPORTING_SETUP.md#release-keys) has the details.
+
+**Order with code signing.** The keys are part of the player's executable, so sign it AFTER the export, never before. The export
+removes a Windows exe's Authenticode signature (it was made void by the icon, version and keys written into the exe) and says so;
+sign it with `signtool` afterwards. A macOS app is sealed ad hoc as the last step of the export; for distribution sign it with
+your Developer ID afterwards (`sign.macos` does). On Linux an AppImage is built from the patched player.
 
 ### Icon and settings per platform
 

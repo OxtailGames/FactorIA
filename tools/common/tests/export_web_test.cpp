@@ -22,6 +22,8 @@
 #include "fa/core/json.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/export.h"
+#include "fa/tooling/player_slot_patch.h"
+#include "fa/core/player_slot.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/setup.h"
 #include "test_helpers.h"
@@ -677,4 +679,128 @@ TEST_CASE("export web singleFile: the command refuses contradictions before it b
     REQUIRE_MESSAGE(dry.ok, dry.error.dump());
     CHECK(dry.result["format"].get<std::string>() == "html");
     CHECK(dry.result["artifact"].get<std::string>().find("web-test.html") != std::string::npos);
+}
+
+namespace {
+
+// fake_wasm with an unpatched player slot in the middle of its padding (fa/core/player_slot.h), as a build with the slot has.
+std::string fake_wasm_with_slot() {
+    std::string bytes = fake_wasm(build_fingerprint());
+    std::string slot(kPlayerSlotSize, '\xA5');
+    const auto marker = player_slot_marker();
+    for (std::size_t i = 0; i < marker.size(); ++i) slot[i] = static_cast<char>(marker[i]);
+    slot[kPlayerSlotVersionAt] = 1;
+    slot[kPlayerSlotFlagsAt] = 0;
+    bytes.replace(300, slot.size(), slot);
+    return bytes;
+}
+
+const char* kWebKeyHex = "3333333333333333333333333333333333333333333333333333333333333333";
+const char* kWebSeedHex = "4444444444444444444444444444444444444444444444444444444444444444";
+
+ExportEnvLookup web_key_env() {
+    return [](const std::string& name) -> std::string {
+        if (name == "FACTORIA_PACK_KEY") return kWebKeyHex;
+        if (name == "FACTORIA_PACK_SIGNING_SEED") return kWebSeedHex;
+        return std::string();
+    };
+}
+
+ExportOptions protected_web_options(const testing::TempDir& tmp, const std::string& proj, bool slot) {
+    ExportOptions o = web_options(tmp, proj);
+    o.release = true;
+    o.keyEnv = web_key_env();
+    if (slot) testing::write_all(stdfs::path(o.playerBinary) / "factoria_player.wasm", fake_wasm_with_slot());
+    return o;
+}
+
+void set_protect(const std::string& proj, bool encrypt, bool sign) {
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["protect"] = Json::object({{"encrypt", encrypt}, {"sign", sign}});
+    testing::write_all(file, j->dump(2));
+}
+
+}  // namespace
+
+TEST_CASE("export web --release with export.protect: the wasm that ships carries the keys and the pack needs them") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_protect(proj, true, true);
+    auto r = export_project(protected_web_options(tmp, proj, true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.encrypted);
+    CHECK(r->protect.signedPack);
+    CHECK(r->protect.keyId.size() == 16);
+    CHECK(r->protect.measured);
+    const stdfs::path root = r->outputDir;
+
+    // The wasm in the folder is the player's with the slot written; the player's own copy is not touched.
+    const std::string shipped = testing::read_all(root / "factoria_player.wasm");
+    CHECK(shipped != fake_wasm_with_slot());
+    CHECK(shipped.size() == fake_wasm_with_slot().size());
+    auto slot = read_player_slot((root / "factoria_player.wasm").string());
+    REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
+    CHECK(slot->hasPackKey);
+    CHECK(slot->hasPublicKey);
+    CHECK(slot->keyIdHex == r->protect.keyId);
+    CHECK(testing::read_all(tmp.path / "web-player" / "factoria_player.wasm") == fake_wasm_with_slot());
+
+    // The pack needs the key; the player's slot is what a web player opens it with.
+    auto pack = PackReader::open((root / "game.pak").string());
+    REQUIRE_FALSE(pack.ok());
+    CHECK(pack_error_kind(pack.error()) == PackErrorKind::KeyMissing);
+    CHECK(has(r->files, "factoria_player.wasm"));
+    bool noteGiven = false;
+    for (const std::string& s : r->nextSteps)
+        noteGiven = noteGiven || s.find("run no tool over the .wasm") != std::string::npos;
+    CHECK(noteGiven);
+}
+
+TEST_CASE("export web --release: a wasm without the slot stops the export and ships nothing, with the way out") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_protect(proj, true, true);
+    auto r = export_project(protected_web_options(tmp, proj, false));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("cannot take the game's keys") != std::string::npos);
+    CHECK(r.error().hint.find("export.protect") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(tmp.path / "out" / "web-test-web" / "factoria_player.wasm"));
+
+    // With protection off the same player is fine, and a development export never protects.
+    set_protect(proj, false, false);
+    auto plain = export_project(protected_web_options(tmp, proj, false));
+    REQUIRE_MESSAGE(plain.ok(), (plain.ok() ? "" : plain.error().to_string()));
+    CHECK_FALSE(plain->protect.active());
+    ExportOptions dev = protected_web_options(tmp, proj, false);
+    dev.release = false;
+    set_protect(proj, true, true);
+    auto devRun = export_project(dev);
+    REQUIRE_MESSAGE(devRun.ok(), (devRun.ok() ? "" : devRun.error().to_string()));
+    CHECK_FALSE(devRun->protect.active());
+    CHECK(testing::read_all(stdfs::path(devRun->outputDir) / "factoria_player.wasm") == fake_wasm(build_fingerprint()));
+}
+
+TEST_CASE(
+    "export web singleFile --release with export.protect: the inlined wasm has the keys and no temporary file stays") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_protect(proj, false, true);
+    ExportOptions o = protected_web_options(tmp, proj, true);
+    o.singleFile = true;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK_FALSE(stdfs::exists(root / "factoria_player.keys.tmp"));
+    CHECK_FALSE(stdfs::exists(root / "factoria_player.wasm"));
+    const std::string html = testing::read_all(root / "web-test.html");
+    const auto wasm = inline_block(html, "fa-wasm");
+    REQUIRE(wasm.has_value());
+    const auto bytes = base64_decode(*wasm);
+    auto slot = read_player_slot_bytes(bytes, "the inlined wasm");
+    REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
+    CHECK_FALSE(slot->hasPackKey);  // sign only
+    CHECK(slot->hasPublicKey);
+    CHECK(slot->keyIdHex == r->protect.keyId);
 }

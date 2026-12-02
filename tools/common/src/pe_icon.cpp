@@ -340,4 +340,12 @@ Result<PeVersionPatch> patch_pe_version(std::vector<std::uint8_t>& exe, const Pe
     return result;
 }
 
+Result<bool> refresh_pe_after_patch(std::vector<std::uint8_t>& exe) {
+    auto pe = read_layout(exe, "keys");
+    if (!pe.ok()) return pe.error();
+    bool signatureRemoved = false, truncated = false;
+    finish_patch(exe, *pe, signatureRemoved, truncated);
+    return signatureRemoved;
+}
+
 }  // namespace fa

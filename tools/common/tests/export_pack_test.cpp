@@ -47,7 +47,7 @@ bool has(const std::vector<std::string>& v, const std::string& s) {
 
 std::string make_fake_player(const testing::TempDir& tmp) {
     std::string p = tmp.sub("fake_player/factoria_player");
-    testing::write_all(p, "#!/bin/sh\nexit 0\n");
+    testing::write_all(p, testing::fake_player_script());
     return p;
 }
 
@@ -385,8 +385,8 @@ TEST_CASE("export --release: game.pak follows the recorded first-use order, main
     CHECK(order[0] == "factoria.json");           // what the game reads before its first scene
     CHECK(order[1] == "scenes/main.scene.json");  // then the main scene's group, its scene file at the front
     CHECK(order[2] == "scripts/player.js");
-    CHECK(order[3] == "data/README.md");  // then the other scene's files
-    CHECK(pack.value()->format_version() == 2);
+    CHECK(order[3] == "data/README.md");         // then the other scene's files
+    CHECK(pack.value()->format_version() == 3);  // a release export signs by default (export.protect.sign)
     pack.value().reset();  // a mapped pack cannot be replaced on Windows: the reader lets go before the next export
 
     // useLoadOrder false: by path again, with the order still recorded.
