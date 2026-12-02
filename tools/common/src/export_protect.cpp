@@ -7,6 +7,8 @@
 #include "export_internal.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
+#include "fa/core/integrity.h"
 #include "fa/core/pack.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/pe_icon.h"
@@ -125,6 +127,19 @@ Result<void> protect_player_file(const ExportProtection& protection, const stdfs
         return {};
     }
     if (auto r = patch_player_slot(fs::path_to_utf8(file), values); !r.ok()) return fail(r.error());
+    return {};
+}
+
+Result<void> record_player_hashes(ExportProtection& protection, const std::vector<stdfs::path>& playerFiles) {
+    protection.playerHashes.clear();
+    for (const stdfs::path& file : playerFiles) {
+        auto hash = sha256_file_hex(file);
+        if (!hash.ok())
+            return err("export: cannot hash the player " + generic(file) +
+                           " to record it in the signed pack: " + hash.error().message,
+                       hash.error().hint);
+        protection.playerHashes[fs::path_to_utf8(file.filename())] = hash.value();
+    }
     return {};
 }
 

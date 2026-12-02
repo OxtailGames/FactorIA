@@ -10,6 +10,7 @@
 
 #include "export_internal.h"
 #include "fa/core/build_info.h"
+#include "fa/core/integrity.h"
 #include "fa/core/pack.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/icons.h"
@@ -404,6 +405,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
     }
     std::error_code ec;
     stdfs::create_directories(os_path(packFile.parent_path()), ec);
+    // The hash of each player file of a signed pack (export_desktop.cpp's record_player_hashes), under the pack's signature.
+    if (protection && protection->sign && !protection->playerHashes.empty()) {
+        const std::string text = serialize_player_hashes(protection->playerHashes);
+        if (auto r = writer.add_bytes(kPlayerHashFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
+            return err("export: cannot add " + std::string(kPlayerHashFile) + " to the pack: " + r.error().message);
+    }
     const bool protectedPack = protection && protection->active();
     PackWriter plainWriter;
     if (protectedPack) {
@@ -428,6 +435,10 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
     report.packed = files;
     if (!scriptMap.modules.empty()) {  // the pack holds the build id too
         report.packed.push_back(kScriptBuildFile);
+        std::sort(report.packed.begin(), report.packed.end());
+    }
+    if (protection && protection->sign && !protection->playerHashes.empty()) {
+        report.packed.push_back(kPlayerHashFile);
         std::sort(report.packed.begin(), report.packed.end());
     }
     report.packBytes = st.packBytes;
@@ -641,15 +652,21 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     const stdfs::path packFile = gameDest.parent_path() / kPackFileName;
     if (options.release) {
         const stdfs::path mapFile = outRoot.parent_path() / (slug + "-" + platform + ".scriptmap.json");
-        if (auto r = pack_game(p, platform, files, packFile, mapFile, report, &protection.value()); !r.ok()) return r;
         // The keys go into every copy of the player now: after its icon and version were written (install_player), before any
-        // signature (the ad hoc one of a macOS app is made last, by export_project).
+        // signature (the ad hoc one of a macOS app is made last, by export_project) and BEFORE the pack, because a signed pack
+        // records the SHA-256 of each player file as it is now (.player-hash, game.integrity()): the pack's signature covers it.
         if (protection->active())
             for (const DesktopPlayerFile& f : players)
                 if (auto r =
                         protect_player_file(*protection, exeDest.parent_path() / f.name, platform, signatureRemoved);
                     !r.ok())
                     return r;
+        if (protection->sign) {
+            std::vector<stdfs::path> playerFiles;
+            for (const DesktopPlayerFile& f : players) playerFiles.push_back(exeDest.parent_path() / f.name);
+            if (auto r = record_player_hashes(*protection, playerFiles); !r.ok()) return r;
+        }
+        if (auto r = pack_game(p, platform, files, packFile, mapFile, report, &protection.value()); !r.ok()) return r;
         if (platform == "windows" && p.settings.pack.directStorage)
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {

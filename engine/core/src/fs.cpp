@@ -284,6 +284,11 @@ bool pack_mounted() {
     return state().pack != nullptr;
 }
 
+std::shared_ptr<const PackReader> mounted_pack() {
+    std::lock_guard<std::mutex> lock(state().mutex);
+    return state().pack;
+}
+
 void set_project_root(const stdfs::path& root) {
     std::error_code ec;
     stdfs::path abs = stdfs::absolute(root, ec).lexically_normal();
