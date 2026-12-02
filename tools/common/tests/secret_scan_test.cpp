@@ -1,6 +1,7 @@
 // The scan for secrets and source art (fa/tooling/secret_scan.h): each rule on a sample and not on near-misses, the masked
 // output, the caps, the allow list, `project.export` (release stops, development warns) and `project.validate`. The samples
 // are built from pieces so that this file does not hold a token itself.
+#include <chrono>
 #include <doctest.h>
 
 #include <filesystem>
@@ -856,6 +857,29 @@ TEST_CASE("secret scan: unquoted values of a secret's name are found, a short on
     CHECK(rules_for("ci/r.env.txt", "api_key: config.api_key_value_number_2\n").empty());
     CHECK(rules_for("ci/q.env.txt", "api_key: my-key-from-the-store-number-2\n").empty());
     CHECK(rules_for("ci/w.js", "const apiKey = load_the_key_from_the_store_2(x);\n").empty());
+}
+
+TEST_CASE("secret scan: game identifiers are not secrets, prefixed and plain lower-case keys are") {
+    CHECK(rules_for("g/a.yml", "secret: Hidden_Room_Level01_Door\n").empty());
+    CHECK(rules_for("g/b.yml", "token: Gold_Token_Sprite_Level01\n").empty());
+    CHECK(rules_for("g/c.yml", "password: Enter_Password_Screen01_Ui\n").empty());
+    CHECK(rules_for("g/d.yml", "secret: Secret-Passage-Level01-Door\n").empty());
+    CHECK(rules_for("g/e.js", "const token = Auth_Token_Manager_V2_Impl;\n").empty());
+    CHECK(fires("secret-assignment", "MAILGUN_API_KEY=key-3ax6xnjp29jd6fds4gc373sgvjxteol0\n", "ci/m.env.txt"));
+    CHECK(fires("secret-assignment", "NPM_TOKEN=npm_aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC2\n", "ci/n.env.txt"));
+    CHECK(fires("secret-assignment", "api_key: 3ax6xnjp29jd6fds4gc373sgvjxteol0q7\n", "ci/o.yml"));
+}
+
+TEST_CASE("secret scan: pathological 1 MiB lines are measured once") {
+    std::string der, tok;
+    while (der.size() < (1u << 20)) der += "MIIAAAIBA=";
+    while (tok.size() < (1u << 20)) tok += "token=";
+    const auto t0 = std::chrono::steady_clock::now();
+    rules_for("p/a.json", der + "\n");
+    rules_for("p/b.txt", tok + "\n");
+    const auto ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 5000);
 }
 
 TEST_CASE("secret scan: wrapped base64 that ends at the exact width, PGP armor, END inside a line, caps and unreadable "

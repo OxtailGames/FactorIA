@@ -181,15 +181,16 @@ enough, the other key shapes (`MII` + three characters + `IBA`, which an X.509 c
 body of an OpenSSH key (`b3BlbnNzaC1rZXktdjE`) is enough alone. A private key in DER on one line (`"privateKey": "MIIEvQIB..."`,
 an Apple `.p8` pasted into a value) is found by the same start when the token has at least 40 characters. Tokens that are not secrets and are skipped: an alphabet (every
 character different, or 8 ascending characters in a row: a base64, base62 or nanoid alphabet, the glyphs of a bitmap font) and base64 that
-starts like zlib, gzip or zstd data (`eJw`, `eJx`, `eJy`, `eJz`, `eNp`, `eNr`, `eAE`, `H4sI`, `KLUv`: the layers of a Tiled map; a token that
+starts like zlib, gzip or zstd data (`eJw`, `eJx`, `eJy`, `eJz`, `eNo`, `eNp`, `eNq`, `eNr`, `eF4`, `eF5`, `eF6`, `eF7`, `eAE`, `eAF`, `eAG`, `eAH`, `H4sI`, `KLUv`: the layers of a Tiled map; a token that
 starts with `eJa` is still scanned). A JSON Web Token (`eyJ...`) is judged by its
 payload: with role `service_role` it is always a finding; with role `anon` (the anon keys of Supabase and Firebase are public on
 purpose), never; any other (a session token, an Apple MusicKit or App Store Connect token) is a finding after `Bearer` or as the
 value of a secret's name. A secret's
 name (`api_key`, `API_TOKEN`, `SECRET_KEY`, `clientSecret`...) also finds an unquoted value (YAML, `.ini`, `.env`, `export X=...`
 in a shell script) that ends the line or is followed by a space, a tab, `\r`, `#` or `;`, has no `.`, has a `_` or `-` only when it looks random
-(upper case, lower case and digits, or a known prefix such as `sk_live_`, `ghp_` or `xox`: a snake_case or kebab-case word is not
-a secret), and passes the same length and entropy
+(upper case, lower case and digits, or a known prefix such as `sk_live_`, `ghp_`, `xox`, `key-`, `npm_`, `shpat_`, `dop_v1_` or
+`hf_`; without a prefix, a value with three or more separators or a segment that is a word of four or more letters, such as
+`Hidden_Room_Level01_Door`, is an identifier, not a secret), and passes the same length and entropy
 tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
 ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.

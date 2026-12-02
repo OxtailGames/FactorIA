@@ -94,9 +94,10 @@ bool is_ident(char c) { return is_alnum(c) || c == '_' || c == '-'; }
 bool is_token(char c) { return is_alnum(c) || c == '_' || c == '+' || c == '/' || c == '-'; }
 bool is_value(char c) { return is_alnum(c) || c == '_' || c == '+' || c == '/' || c == '-' || c == '=' || c == '.'; }
 
-std::size_t run_length(std::string_view s, std::size_t from, bool (*pred)(char)) {
+std::size_t run_length(std::string_view s, std::size_t from, bool (*pred)(char),
+                       std::size_t cap = std::string_view::npos) {
     std::size_t k = from;
-    while (k < s.size() && pred(s[k])) ++k;
+    while (k < s.size() && k - from < cap && pred(s[k])) ++k;
     return k - from;
 }
 
@@ -179,6 +180,26 @@ bool secret_name(std::string_view name) {
 
 int jwt_kind(std::string_view t);
 
+// A value made of words (a game's identifier such as Hidden_Room_Level01_Door): three or more separators, or a segment
+// that is a word of four or more letters (all lower case, or a capital then lower case).
+bool made_of_words(std::string_view v) {
+    int seps = 0;
+    std::size_t segStart = 0;
+    for (std::size_t j = 0; j <= v.size(); ++j) {
+        if (j < v.size() && v[j] != '_' && v[j] != '-') continue;
+        if (j < v.size()) ++seps;
+        const std::string_view seg = v.substr(segStart, j - segStart);
+        segStart = j + 1;
+        if (seg.size() < 4) continue;
+        const std::size_t from = is_upper(seg[0]) ? 1 : 0;
+        bool word = true;
+        for (std::size_t m = from; m < seg.size(); ++m)
+            if (!is_lower(seg[m])) word = false;
+        if (word) return true;
+    }
+    return seps >= 3;
+}
+
 // The assignment `<name> [quote] (:|=) [quote] value [quote]` whose name starts at `i` and ends at `end`; adds a hit when
 // a rule fires.
 void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::size_t i, std::size_t end) {
@@ -195,7 +216,7 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
     while (k < line.size() && (line[k] == ' ' || line[k] == '\t')) ++k;
     char quote = 0;
     if (k < line.size() && (line[k] == '"' || line[k] == '\'' || line[k] == '`')) quote = line[k++];
-    const std::size_t n = run_length(line, k, is_value);
+    const std::size_t n = run_length(line, k, is_value, 257);
     const std::string_view value = line.substr(k, n);
     if (aws) {
         // Unquoted is how ~/.aws/credentials and .env write it.
@@ -214,12 +235,16 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
         const std::size_t e = k + n;
         if (e < line.size() && std::string_view(" \t#;\r").find(line[e]) == std::string_view::npos) return;
         if (value.find('.') != std::string_view::npos) return;
+        bool known = false;
+        for (const char* p :
+             {"sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghu_", "ghs_", "glpat-", "xox", "key-", "npm_",
+              "shpat_", "shpss_", "dop_v1_", "hf_", "pk_live_", "AKIA", "sq0", "xapp-"}) {
+            if (starts_with_at(value, 0, p)) known = true;
+        }
         if (value.find_first_of("_-") != std::string_view::npos) {
             // Random-looking (upper case, lower case and digits, or a known prefix), not a snake_case or kebab-case word.
-            bool known = false;
-            for (const char* p : {"sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghu_", "ghs_", "glpat-", "xox"})
-                if (starts_with_at(value, 0, p)) known = true;
-            if (!known && !(has_class(value, is_upper) && has_class(value, is_lower) && has_class(value, is_digit)))
+            if (!known && (made_of_words(value) ||
+                           !(has_class(value, is_upper) && has_class(value, is_lower) && has_class(value, is_digit))))
                 return;
         }
     }
@@ -403,7 +428,8 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
     const std::string_view t = line.substr(i, n);
     if (all_hex(t)) return;
     // zlib, gzip and zstd data in base64 (the layers of a Tiled map) and alphabets are not secrets.
-    for (const char* packed : {"eJw", "eJx", "eJy", "eJz", "eNp", "eNr", "eAE", "H4sI", "KLUv"})
+    for (const char* packed : {"eJw", "eJx", "eJy", "eJz", "eNp", "eNr", "eAE", "eNo", "eNq", "eF4", "eF5", "eF6",
+                               "eF7", "eAF", "eAG", "eAH", "H4sI", "KLUv"})
         if (starts_with_at(t, 0, packed)) return;
     if (alphabet_like(t)) return;
     for (const char* digest : {"sha1-", "sha256-", "sha384-", "sha512-", "md5-"})
@@ -445,9 +471,11 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
 }
 
 // A private key in DER, in base64, at the start of a token of any length (a key on one line of a JSON file).
-void check_der(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
+void check_der(TextScan& scan, std::string_view line, int lineNo, std::size_t i, std::size_t& measuredEnd) {
+    if (i < measuredEnd) return;
     if (der_key_start(line.substr(i, 32)) == 0) return;
     const std::size_t n = run_length(line, i, [](char c) { return is_alnum(c) || c == '+' || c == '/' || c == '='; });
+    measuredEnd = i + n;
     if (n >= 40) scan.add("pem-private-key", lineNo, secret_scan_mask(std::string(line.substr(i, n))));
 }
 
@@ -503,10 +531,12 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) 
             run_length(line, k, [](char c) { return is_alnum(c) || c == '/'; }) >= 30)
             scan.add("slack-token", lineNo, "hooks.slack.com/services/T... (webhook)");
     }
+    std::size_t derEnd =
+        0;  // the end of the base64 run check_der measured: a later start inside it is not measured again
     for (std::size_t i = 0; i < line.size(); ++i) {
         const bool tokenStart = is_token(line[i]) && (i == 0 || !is_token(line[i - 1]));
         if (tokenStart && entropy) {
-            check_der(scan, line, lineNo, i);
+            check_der(scan, line, lineNo, i, derEnd);
             check_jwt(scan, line, lineNo, i);
             check_entropy(scan, line, lineNo, i);
         }
