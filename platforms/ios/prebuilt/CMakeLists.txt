@@ -18,8 +18,10 @@ set(FA_GAME_VERSION "0.1.0" CACHE STRING "Game version (x.y.z)")
 set(FA_GAME_BUILD "" CACHE STRING "Build number, CFBundleVersion (empty = the version)")
 set(FA_GAME_ORIENTATION "landscape" CACHE STRING "landscape | portrait | any")
 set(FA_GAME_PROJECT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/game" CACHE PATH "Game folder (contains factoria.json) copied into the app bundle")
-set(FA_GAME_PACK "" CACHE FILEPATH "game.pak to bundle instead of the game folder (a release export with export.protect)")
-set(FA_GAME_PLAYER_SLOT "" CACHE FILEPATH "player_slot.bin: the game's keys, written into the player after the link (with FA_GAME_PACK)")
+set(FA_GAME_PACK "" CACHE FILEPATH
+    "game.pak to bundle instead of the game folder (a release export with export.protect)")
+set(FA_GAME_PLAYER_SLOT "" CACHE FILEPATH
+    "player_slot.bin: the game's keys, written into the player after the link (with FA_GAME_PACK)")
 set(FA_IOS_DEVELOPMENT_TEAM "" CACHE STRING "Apple developer team id used for signing")
 set(FA_GAME_ASSET_CATALOG "" CACHE PATH "Assets.xcassets folder with an AppIcon set, compiled into the app (optional)")
 set(FA_GAME_PRIVACY_MANIFEST "" CACHE FILEPATH "PrivacyInfo.xcprivacy copied to the root of the app bundle (optional)")
@@ -88,15 +90,16 @@ target_link_options(factoria_player PRIVATE -Wl,-dead_strip)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/plugins.cmake)
 fa_ios_link_plugins(factoria_player)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/game_pack.cmake)
 if(FA_GAME_PACK)
     # A release export with export.protect: game.pak (and the keys of the game in the player), no game folder.
-    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/game_pack.cmake)
     fa_ios_add_game_pack(factoria_player)
 else()
+    # The app's own folder (an Archive builds it elsewhere than build/<Config>-<sdk>), see fa_ios_bundle_paths.
+    fa_ios_bundle_paths(factoria_player bundleDir exeFile)
     add_custom_command(TARGET factoria_player POST_BUILD
-        # Not VERBATIM on purpose: with the Xcode generator the bundle path contains ${EFFECTIVE_PLATFORM_NAME}, which the
-        # build-phase shell must expand (same as in player/CMakeLists.txt).
-        COMMAND ${CMAKE_COMMAND} "-DSRC=${FA_GAME_PROJECT_DIR}" "-DDST=$<TARGET_BUNDLE_CONTENT_DIR:factoria_player>/game"
+        # Not VERBATIM on purpose: with the Xcode generator the build-phase shell must expand the variables of the path.
+        COMMAND ${CMAKE_COMMAND} "-DSRC=${FA_GAME_PROJECT_DIR}" "-DDST=${bundleDir}/game"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_game.cmake
         COMMENT "Copying game into the app bundle")
 endif()
