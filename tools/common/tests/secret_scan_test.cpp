@@ -872,6 +872,14 @@ TEST_CASE("secret scan: game identifiers are not secrets, prefixed and plain low
 
 TEST_CASE("secret scan: identifiers by density and shape, short prefixes by their token's shape") {
     CHECK(rules_for("g/f.json", "{\"unlockToken\": \"Hidden_Room_Level01_Door_Key\"}\n").empty());
+    // The edge of the density: three separators in 48 characters pass, in 49 they do not (random-looking words).
+    CHECK(rules_for("g/e1.yml", "token: Crimsonwolfa_Hiddenvault_Brokenlamps_Mistypeaks1\n").empty());
+    CHECK(fires("secret-assignment", "token: Crimsonwolfa_Hiddenvault_Brokenlamps_Mistypeakss1\n", "g/e2.yml"));
+    CHECK(rules_for("g/k.yml", "secret: Hidden_Treasure_Chamber_Level01\n").empty());
+    CHECK(rules_for("g/l.yml", "unlockToken: UI_MainMenu_PlayButton_01\n").empty());
+    // A quoted pass phrase is words: the identifier filter does not apply to a name that holds one.
+    CHECK(fires("secret-assignment", "password = \"correct-horse-battery-staple-9\"\n", "ci/p1.py"));
+    CHECK(fires("secret-assignment", "password = \"CorrectHorseBatteryStaple1\"\n", "ci/p2.py"));
     CHECK(rules_for("g/g.js", "const token = \"Auth_Token_Manager_V2_Impl\";\n").empty());
     CHECK(rules_for("g/h.yml", "unlockToken: DoorKeyGoldLevel01Cabinet\n").empty());
     CHECK(rules_for("g/i.yml", "secret: key-Hidden-Room-Level01\n").empty());

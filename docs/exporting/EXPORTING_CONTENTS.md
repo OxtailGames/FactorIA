@@ -189,11 +189,14 @@ value of a secret's name. A secret's
 name (`api_key`, `API_TOKEN`, `SECRET_KEY`, `clientSecret`...) also finds an unquoted value (YAML, `.ini`, `.env`, `export X=...`
 in a shell script) that ends the line or is followed by a space, a tab, `\r`, `#` or `;`, has no `.`, has a `_` or `-` only when it looks random
 (upper case, lower case and digits, or a known prefix such as `sk_live_`, `ghp_`, `npm_`, `shpat_`, `dop_v1_`, `pypi-` or
-`github_pat_`; a short prefix (`key-`, `hf_`, `sk-`, `AKIA`, `sq0`, `xox`) counts only when the rest has that token's length and
-characters). A value, quoted or not, is a game's identifier and not a secret when it has at least three segments between `_` or
-`-`, at least one separator per ten characters and 60 % of the segments shaped like words (`Hidden_Room_Level01_Door`; a
-base64url token has a separator every ~32 characters), or when it is three or more PascalCase / camelCase words
-(`DoorKeyGoldLevel01Cabinet`), unless it has a known prefix. Every value also passes the same length and entropy
+`github_pat_`; a short prefix (`key-`, `hf_`, `sk-`, `AKIA`) counts only when the rest has that token's length and characters;
+`sq0` and `xox` only check the minimum length and the shape of the start). A value, quoted or not, is a game's identifier and not a secret when it has at least three segments between `_` or
+`-`, at least one separator per sixteen characters and 60 % of the segments shaped like words (a word, or two or more
+CamelCase words: `Hidden_Room_Level01_Door`, `UI_MainMenu_PlayButton_01`; a base64url token has a separator every ~32
+characters), or when it is three or more PascalCase / camelCase words
+(`DoorKeyGoldLevel01Cabinet`), unless it has a known prefix. Exception: a quoted value of a name that ends in `password`,
+`passwd`, `passphrase` or `secret` is never taken for an identifier (`password = "correct-horse-battery-staple-9"` is a
+finding), so a game that stores a word-like value there needs `export.secretScan.allow`. Every value also passes the same length and entropy
 tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
 ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
