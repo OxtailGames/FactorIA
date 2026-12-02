@@ -142,7 +142,8 @@ TEST_CASE("export protect: a release export with encrypt and sign writes a forma
     CHECK(codeSign);
 }
 
-TEST_CASE("export protect: signing is the default of a release export, reads without a key and the player demands the signer") {
+TEST_CASE("export protect: signing is the default of a release export, reads without a key and the player demands the "
+          "signer") {
     Setup s(false, std::nullopt);
     auto r = export_project(s.options("linux", true));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -208,7 +209,8 @@ TEST_CASE("export protect: CI keys from the environment need neither a key store
     CHECK(r->protect.keysCreated.empty());
 }
 
-TEST_CASE("export protect: a player without the slot is refused with the way to get one, and nothing is shipped unpatched") {
+TEST_CASE(
+    "export protect: a player without the slot is refused with the way to get one, and nothing is shipped unpatched") {
     Setup s(true, true);
     ExportOptions o = s.options("linux", true);
     testing::write_all(o.playerBinary, "#!/bin/sh\nexit 0\n");
@@ -262,4 +264,72 @@ TEST_CASE("export protect: the pack's index and blocks are checked, a flipped by
     } else {
         CHECK(pack_error_kind(b.error()) == PackErrorKind::Tampered);
     }
+}
+
+TEST_CASE("export protect: a release of a project without an id says how to get on: sign off or the keys in the "
+          "environment") {
+    Setup s(false, std::nullopt, false, false);  // sign is on by default, no key in the environment, no id
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("has no \"id\"") != std::string::npos);
+    CHECK(r.error().hint.find("\"sign\": false") != std::string::npos);
+    CHECK(r.error().hint.find("FACTORIA_PACK_SIGNING_SEED") != std::string::npos);
+    CHECK(r.error().hint.find("FACTORIA_PACK_KEY") == std::string::npos);  // the pack key is not needed without encrypt
+    // With encryption on, switching the signature off is not enough, and the hint does not offer it.
+    Setup enc(true, std::nullopt, false, false);
+    auto e = export_project(enc.options("linux", true));
+    REQUIRE_FALSE(e.ok());
+    CHECK(e.error().hint.find("\"sign\": false") == std::string::npos);
+    CHECK(e.error().hint.find("FACTORIA_PACK_KEY") != std::string::npos);
+}
+
+// The folders fa::make_temp_dir("<prefix>") made in this process and left in the system's temp folder: their names are
+// "<prefix>_<pid>_<n>", so a probe folder tells the base and the pid.
+static std::size_t temp_dirs_of_this_process(const std::string& prefix) {
+    auto probe = fs::make_temp_dir(prefix);
+    REQUIRE(probe.ok());
+    const stdfs::path base = probe->parent_path();
+    const std::string name = probe->filename().string();  // <prefix>_<pid>_<n>
+    const std::string mine = name.substr(0, name.rfind('_') + 1);
+    std::error_code ec;
+    stdfs::remove_all(*probe, ec);
+    std::size_t count = 0;
+    for (const auto& entry : stdfs::directory_iterator(base, ec))
+        if (entry.path().filename().string().rfind(mine, 0) == 0) ++count;
+    return count;
+}
+
+TEST_CASE(
+    "export protect: the plain copy that measures the cost is not left in the published folder or the temp folder") {
+    Setup s(true, true);
+    const std::size_t before = temp_dirs_of_this_process("fa_export_plain");
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.plainMeasured);
+    CHECK(temp_dirs_of_this_process("fa_export_plain") == before);
+    for (const std::string& w : r->warnings) CHECK(w.find("could not be deleted") == std::string::npos);
+    for (const auto& entry : stdfs::recursive_directory_iterator(r->outputDir))
+        CHECK(entry.path().filename().string().find(".compare") == std::string::npos);
+}
+
+TEST_CASE("export protect: an iOS release warns that protection is for desktop and web only, with the default sign") {
+    Setup s(false, std::nullopt);
+    ExportOptions o = s.options("ios", true);
+    const stdfs::path mobile = s.tmp.sub("download/mobile");
+    for (const char* slice : {"iphoneos", "iphonesimulator"})
+        testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", "fake");
+    o.mobileDir = mobile.string();
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    bool said = false;
+    for (const std::string& w : r->warnings)
+        said = said || (w.find("export.protect") != std::string::npos &&
+                        w.find("desktop and web only in this version") != std::string::npos);
+    CHECK(said);
+    // A development export of the same project says nothing about it.
+    ExportOptions dev = o;
+    dev.release = false;
+    auto d = export_project(dev);
+    REQUIRE_MESSAGE(d.ok(), (d.ok() ? "" : d.error().to_string()));
+    for (const std::string& w : d->warnings) CHECK(w.find("export.protect") == std::string::npos);
 }

@@ -6,7 +6,9 @@
 //             ("<exe dir>/game.pak", or "<exe dir>/../Resources/game.pak" inside a macOS .app), marked `release` in its
 //             header. The player looks for it first, and when it is marked it runs ONLY that pack: a loose "game"
 //             folder, the current folder, a projectDir or game.pak argument and --scene are ignored, each with one line
-//             on stderr ("ignored: this is a release build, it runs only its game.pak"). Without a release pack (a
+//             on stderr ("ignored: this is a release build, it runs only its game.pak"). The same holds for a player
+//             whose slot holds keys (a protected export, fa/core/player_slot.h): it runs only the game.pak next to it,
+//             opened with those keys, and refuses to start without it. Without a release pack (a
 //             development export, a pack without the mark, a player run by hand) the game is, in this order: the argument;
 //             else the folder "<exe dir>/game" (or "<exe dir>/../Resources/game") when it contains factoria.json; else
 //             the pack next to the executable; else the current directory. A game.pak is mounted so fa::fs answers every
@@ -23,8 +25,12 @@
 #include "fa/core/engine_version.h"
 #include <cctype>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/build_info.h"
@@ -59,19 +65,23 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-// The export patches the keys of the game into the player slot (fa/core/player_slot.h). Reading the slot in every entry point
-// keeps its object file in the static library and its data in the linked program (a linker drops what nothing reaches).
+// The export patches the keys of the game into the player slot (fa/core/player_slot.h). Reading the slot in every entry
+// point keeps its object file in the static library and its data in the linked program (a linker drops what nothing
+// reaches).
 void touch_player_slot() { (void)fa::player_slot_fields(); }
 
-// How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only with it)
-// and, when the slot holds the game's public key, the demand that the pack is signed by it (requireSignature: without the
-// demand a pack signed by anyone would be accepted unverified). A player whose slot is empty (a development build, `factoria
-// run`) opens an encrypted pack not at all and a signed one by its block hashes only.
+#if !defined(FA_PLAYER_MOBILE)  // the desktop and web entry points use these; the mobile players have no protection yet
+// How this player opens the game's pack: with the pack key the export put in its slot (an encrypted pack opens only
+// with it, and a pack that is not encrypted is refused: requireEncryption) and, when the slot holds the game's public
+// key, the demand that the pack is signed by it (requireSignature: without the demand a pack signed by anyone would be
+// accepted unverified). A player whose slot is empty (a development build, `factoria run`) opens an encrypted pack not
+// at all and a signed one by its block hashes only.
 // The key is copied into the options; wipe_pack_options() overwrites it once the pack is open.
 fa::PackOpenOptions slot_pack_options() {
     fa::PackOpenOptions options;
     if (auto key = fa::player_slot_pack_key()) {
         options.key = *key;
+        options.requireEncryption = true;
         fa::crypto::secure_zero(*key);
     }
     if (auto publicKey = fa::player_slot_public_key()) {
@@ -80,6 +90,9 @@ fa::PackOpenOptions slot_pack_options() {
     }
     return options;
 }
+
+// A protected player: its slot holds a pack key or a public key. It runs only a game.pak that opens with these options.
+bool is_protected(const fa::PackOpenOptions& options) { return options.key || options.requireSignature; }
 
 void wipe_pack_options(fa::PackOpenOptions& options) {
     if (options.key) fa::crypto::secure_zero(*options.key);
@@ -97,13 +110,17 @@ std::string protected_pack_message(const fa::Error& error) {
             return "The game's files were changed or damaged. Install the game again.";
         case fa::PackErrorKind::KeyMissing:
         case fa::PackErrorKind::WrongKey:
-            return "This copy of the game cannot open its files: its game.pak does not belong to this program. Install "
-                   "the "
-                   "game again, with the game.pak that came with it.";
+            return "This copy of the game cannot open its files: its game.pak does not belong to this program. "
+                   "Install the game again, with the game.pak that came with it.";
         case fa::PackErrorKind::Other: break;
     }
     return {};
 }
+
+// What a protected player says when it has no game.pak of its own to run (it never runs a loose game folder).
+[[maybe_unused]] const char* const kProtectedNoPackMessage =  // only the desktop entry point uses it
+    "This copy of the game cannot open its files: its game.pak is missing. Install the game again.";
+#endif
 
 }  // namespace
 
@@ -196,6 +213,7 @@ int main() {
     // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
     {
         fa::PackOpenOptions packOptions = slot_pack_options();
+        const bool guarded = is_protected(packOptions);
         auto mounted = fa::fs::mount_pack(kWebPack, packOptions);
         wipe_pack_options(packOptions);
         if (!mounted.ok()) {
@@ -203,6 +221,14 @@ int main() {
             const std::string said = protected_pack_message(mounted.error());
             return web_error(said.empty() ? "error: " + mounted.error().to_string() : said);
         }
+        // A block is checked when it is read: a changed one that something loads later stops the game here too, not
+        // only a failed read that the game could go on after.
+        if (guarded)
+            fa::fs::set_pack_tamper_handler([](const fa::Error& error) {
+                fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
+                web_error(protected_pack_message(error));
+                emscripten_force_exit(1);
+            });
     }
     fa::fs::set_project_root("/game");
     if (!fa::fs::exists(fa::kProjectFileName))
@@ -407,10 +433,29 @@ void attach_parent_console() {
 int startup_error(const std::string& text) {
     std::fprintf(stderr, "%s", text.c_str());
 #if defined(_WIN32)
-    if (g_noConsole) MessageBoxA(nullptr, text.c_str(), "Cannot start the game", MB_OK | MB_ICONERROR);
+    if (g_noConsole)
+        MessageBoxA(nullptr, text.c_str(), "Cannot start the game",
+                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 #endif
     return 1;
 }
+
+#if !defined(FA_PLAYER_MOBILE)
+// A block of the pack failed its check while the game ran (see the handler installed in main): say so and end the
+// process.
+// It may be called from several threads at once; the first says it (on Windows in a message box, which waits for its
+// button), the others wait until that thread ends the process, so the player never shows two boxes.
+[[noreturn]] void end_game_changed(const fa::Error& error) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (said.test_and_set()) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    fa::log(fa::LogLevel::Error, "player", "game.pak: " + error.to_string());
+    startup_error(protected_pack_message(error) + "\n");
+    std::fflush(nullptr);
+    std::_Exit(1);
+}
+#endif
 
 void print_usage() {
     std::puts(
@@ -423,7 +468,8 @@ void print_usage() {
         "              ask for more than read and state are skipped; use `factoria trust` and `factoria run` for it.\n"
         "  --scene     start scene override, project-relative (e.g. scenes/level2.scene.json)\n"
         "              A release build (game.pak made by `export --release`) runs only its own pack: projectDir and\n"
-        "              --scene are ignored there, with a line on stderr.\n"
+        "              --scene are ignored there, with a line on stderr. A player with keys in it (an export with\n"
+        "              export.protect) runs only its own game.pak next to it, and does not start without it.\n"
         "  --fullscreen  start fullscreen (overrides factoria.json display.fullscreen)\n"
         "  --frames N  draw N frames, then exit: 0, or 1 when a script failed (a crash exits non-zero too); for CI "
         "smoke tests\n"
@@ -597,6 +643,18 @@ int main(int argc, char** argv) {
             for (const std::string& line : ignored) std::fprintf(stderr, "%s\n", line.c_str());
         ignored.clear();
     };
+    // A player whose slot holds keys (a protected export) runs ONLY a game.pak that opens with them: signed by its own
+    // publisher and, with a pack key, encrypted with it, and ONLY the game.pak next to it. Not a loose game folder
+    // (which would carry its own native plugins as the export's), not a folder or game.pak given as the argument, not
+    // the current folder: those would run the game with the checks taken out (by deleting game.pak) or another game
+    // with this player's trust, and --scene would apply to it.
+    const bool guarded = [] {
+        fa::PackOpenOptions probe = slot_pack_options();
+        const bool has = is_protected(probe);
+        wipe_pack_options(probe);
+        return has;
+    }();
+    std::shared_ptr<const fa::PackReader> reader;  // opened once; the mount below reuses it
     if (!nextToExe.empty()) {
         fa::PackOpenOptions packOptions = slot_pack_options();
         auto opened = fa::PackReader::open(nextToExe, packOptions);
@@ -610,7 +668,17 @@ int main(int argc, char** argv) {
                                  "' (the game.pak next to this player): " + opened.error().message +
                                  "\nhint: remove that file, or export the game again with this version of FactorIA.\n");
         }
-        releasePack = opened.value()->is_release();
+        reader = opened.value();
+        releasePack = reader->is_release() || guarded;
+    }
+    if (guarded && nextToExe.empty()) {
+        fa::log(fa::LogLevel::Error, "player",
+                "this player holds the keys of its game, so it runs only the game.pak next to it, and there is none "
+                "(it does not run a game folder or a game.pak given on the command line: " +
+                    (projectArg.empty() ? std::string("the 'game' folder next to it or the current folder")
+                                        : "'" + projectArg + "'") +
+                    ")");
+        return startup_error(std::string(kProtectedNoPackMessage) + "\n");
     }
     if (releasePack) {
         const char* why = "ignored: this is a release build, it runs only its game.pak";
@@ -654,7 +722,8 @@ int main(int argc, char** argv) {
     if (!packFile.empty()) {
         // From here on every project-relative read of the engine (factoria.json, scenes, assets, scripts) comes out of the pack.
         fa::PackOpenOptions packOptions = slot_pack_options();
-        auto mounted = fa::fs::mount_pack(packFile, packOptions);
+        auto mounted =
+            reader && packFile == nextToExe ? fa::fs::mount_pack(reader) : fa::fs::mount_pack(packFile, packOptions);
         wipe_pack_options(packOptions);
         if (!mounted.ok()) {
             flush_ignored();
@@ -664,6 +733,10 @@ int main(int argc, char** argv) {
             }
             return startup_error("error: " + mounted.error().to_string() + "\n");
         }
+        // A block is checked when it is read: a changed one that something loads later (an asset a few frames into the
+        // game) ends the game here, with the same words, instead of a failed load the game could go on after. May run
+        // on a worker thread, which is why it ends the process and does not return.
+        if (guarded) fa::fs::set_pack_tamper_handler([](const fa::Error& error) { end_game_changed(error); });
         fa::fs::set_project_root(projectDir);
     }
     if (packFile.empty() ? !has_project(projectDir) : !fa::fs::exists(fa::kProjectFileName)) {

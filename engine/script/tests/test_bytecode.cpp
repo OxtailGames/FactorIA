@@ -1,6 +1,10 @@
 // Scripts as QuickJS bytecode (fa/script/bytecode.h): what a `--release` export puts in the game pack.
 #include <doctest.h>
 
+#include <memory>
+#include <mutex>
+
+#include "fa/core/log.h"
 #include "test_host.h"
 #include "fa/script/bytecode.h"
 
@@ -258,9 +262,95 @@ TEST_CASE("bytecode: a module compiled without debug info runs, imports each oth
     h.file("lib/util.js", std::string(lib->begin(), lib->end()));
     h.file("scripts/a.js", std::string(main->begin(), main->end()));
     h.file("scenes/main.scene.json", scene_with_script("scripts/a.js").dump());
+    h.file(kScriptBuildFile, "0123456789abcdef");  // what the export packs: the id of the map's build
+    auto lines = std::make_shared<std::vector<std::string>>();
+    auto mutex = std::make_shared<std::mutex>();
+    const int sink = add_log_sink([lines, mutex](const LogEntry& e) {
+        if (e.category == "script" && e.message.rfind("script build ", 0) == 0) {
+            std::lock_guard<std::mutex> lock(*mutex);
+            lines->push_back(e.message);
+        }
+    });
     REQUIRE(h.start());
+    remove_log_sink(sink);
+    {
+        std::lock_guard<std::mutex> lock(*mutex);
+        REQUIRE(lines->size() == 1);  // once at start
+        CHECK(lines->front().rfind("script build 0123456789abcdef (", 0) == 0);
+        CHECK(lines->front().find(".scriptmap.json") != std::string::npos);
+    }
     REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
     h.step_frames(2);
     CHECK(h.scripts.errors().empty());
     CHECK(h.scripts.eval("globalThis.V")->get<int>() == 42);
+}
+
+TEST_CASE("bytecode: a game without a build id file logs no script build line") {
+    TestHost h("bc_no_build_id");
+    auto lines = std::make_shared<std::vector<std::string>>();
+    auto mutex = std::make_shared<std::mutex>();
+    const int sink = add_log_sink([lines, mutex](const LogEntry& e) {
+        if (e.category == "script" && e.message.rfind("script build ", 0) == 0) {
+            std::lock_guard<std::mutex> lock(*mutex);
+            lines->push_back(e.message);
+        }
+    });
+    REQUIRE(h.start());
+    remove_log_sink(sink);
+    std::lock_guard<std::mutex> lock(*mutex);
+    CHECK(lines->empty());
+}
+
+TEST_CASE("bytecode: errors without a line table that share a message are told apart by their first frame") {
+    TestHost h("bc_stripped_dedup");
+    ScriptBytecodeOptions stripped;
+    stripped.debugInfo = false;
+    auto bytes = compile_script_bytecode(
+        "import { Behaviour } from 'factoria';\nfunction firstFailure() { return this.nothing.x; }\n"
+        "function secondFailure() { return this.nothing.x; }\n"
+        "export default class E extends Behaviour {\n  onStart() { firstFailure.call(this); }\n"
+        "  onUpdate() { secondFailure.call(this); }\n}\n",
+        "scripts/e.js", stripped);
+    REQUIRE(bytes.ok());
+    h.file("scripts/e.js", std::string(bytes->begin(), bytes->end()));
+    h.file("scenes/main.scene.json", scene_with_script("scripts/e.js").dump());
+    REQUIRE(h.start());
+    REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
+    h.step_frames(3);
+    int first = 0, second = 0, total = 0;
+    for (const auto& e : h.scripts.errors()) {
+        if (e.message.find("TypeError") == std::string::npos) continue;
+        ++total;
+        CHECK(e.line == 0);
+        first += e.stack.find("at firstFailure") != std::string::npos ? 1 : 0;
+        second += e.stack.find("at secondFailure") != std::string::npos ? 1 : 0;
+    }
+    CHECK(total == 2);  // one message, two functions, each reported once (not once per frame)
+    CHECK(first == 1);
+    CHECK(second == 1);
+}
+
+TEST_CASE("bytecode: a native frame before the first line-less frame does not hide the function in the dedup key") {
+    TestHost h("bc_stripped_native_dedup");
+    ScriptBytecodeOptions stripped;
+    stripped.debugInfo = false;
+    auto bytes = compile_script_bytecode(
+        "import { Behaviour } from 'factoria';\nfunction firstFailure() { return JSON.parse('{'); }\n"
+        "function secondFailure() { return JSON.parse('{'); }\n"
+        "export default class E extends Behaviour {\n  onStart() { firstFailure(); }\n"
+        "  onUpdate() { secondFailure(); }\n}\n",
+        "scripts/e.js", stripped);
+    REQUIRE(bytes.ok());
+    h.file("scripts/e.js", std::string(bytes->begin(), bytes->end()));
+    h.file("scenes/main.scene.json", scene_with_script("scripts/e.js").dump());
+    REQUIRE(h.start());
+    REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
+    h.step_frames(3);
+    int first = 0, second = 0;
+    for (const auto& e : h.scripts.errors()) {
+        first += e.stack.find("at firstFailure") != std::string::npos ? 1 : 0;
+        second += e.stack.find("at secondFailure") != std::string::npos ? 1 : 0;
+    }
+    CHECK(first == 1);
+    CHECK(second == 1);
 }

@@ -1349,12 +1349,27 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
         // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
-        if (options.release && p.settings.protect.encrypt)
+        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
+            const bool encrypt = p.settings.protect.encrypt_for(true);
+            const bool sign = p.settings.protect.sign_for(true);
+            const std::string what = encrypt && sign ? "encrypt and sign"
+                                     : encrypt       ? "encrypt"
+                                                     : "sign (on by default for a release)";
             report.warnings.push_back(
-                "export.protect.encrypt is on, but a " + std::string(platform == "android" ? "Android" : "iOS") +
-                " export does not encrypt or sign the game yet: the game's files ship as plain files in the app. "
-                "Protection applies to desktop (Windows, macOS, Linux, AppImage) and web release exports; "
-                "factoria.json export.protect.encrypt is ignored here");
+                "export.protect (" + what + ") applies to desktop and web only in this version: this " +
+                (platform == "android" ? "Android" : "iOS") + " export does not " +
+                (encrypt && sign ? "encrypt or sign the game"
+                 : encrypt       ? "encrypt the game"
+                                 : "sign the game") +
+                ", its files ship as plain files in the app, and export.protect is ignored here. " +
+                (sign && !encrypt
+                     ? "\"export\": {\"protect\": {\"sign\": false}} stops this warning, but it also turns off the "
+                       "signing "
+                       "of this project's desktop and web release exports: there is no per-platform setting yet."
+                     : "There is no per-platform setting yet: the warning goes only with \"encrypt\": false and "
+                       "\"sign\": "
+                       "false, which also turn both off for the desktop and web release exports of this project."));
+        }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
         r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
                                   : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
@@ -1386,10 +1401,17 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
-            report.warnings.push_back("The app bundle is not signed as a whole (" + why +
-                                      "), so macOS will call it "
-                                      "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
-                                      app + "', or sign it with your Developer ID (next steps)");
+            report.warnings.push_back(
+                "The app bundle is not signed as a whole (" + why +
+                "), so macOS will call it "
+                "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
+                app + "', or sign it with your Developer ID (next steps)" +
+                (report.protect.active()
+                     ? ". This matters more than usual here: the game's keys are written into the "
+                       "player, which breaks the ad-hoc signature it came with (the hashes of its "
+                       "pages), and on Apple silicon macOS kills a program whose signature does not "
+                       "match, so the app does not start until it is signed on a Mac"
+                     : std::string()));
         }
     }
     report.outputDir = generic(outRoot);
@@ -1444,7 +1466,13 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
         "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs, "
         "and android and ios exports ignore export.protect (a warning says so). Code-sign the player AFTER the export "
-        "(it carries the keys). ios: the game "
+        "(it carries the keys). Those scripts have no line "
+        "tables "
+        "unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes "
+        "<out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported "
+        "as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a "
+        "player's log "
+        "(on the web, the browser's developer console). ios: the game "
         "plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "
         "\"prebuilt\" (the engine is the ready-made player in the mobile/ folder next to the factoria binary "
         "of the FactorIA download: no engine source, and for Android no NDK or CMake) or \"source\" (the "

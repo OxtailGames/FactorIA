@@ -21,8 +21,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr std::uint64_t kMeasurePlainMaxBytes =
-    256ull * 1024 * 1024;  // a bigger pack is not written a second time to compare
+// A bigger pack is not written a second time to compare: the copy takes as long as the pack did to compress, and a release
+// export of a large game should not take twice as long for a number.
+constexpr std::uint64_t kMeasurePlainMaxBytes = 64ull * 1024 * 1024;
 
 std::uint64_t millis_since(Clock::time_point start) {
     return static_cast<std::uint64_t>(
@@ -54,9 +55,20 @@ Result<ExportProtection> prepare_protection(const ExportOptions& options, const 
     if (!out.active()) return out;
     const ExportEnvLookup env = options.keyEnv ? options.keyEnv : system_export_env();
     auto keys = ensure_project_keys(fs::path_to_utf8(p.dir), ProjectKeyNeeds{out.encrypt, out.sign}, env);
-    if (!keys.ok())
-        return err("export: export.protect needs the project's release keys: " + keys.error().message,
-                   keys.error().hint);
+    if (!keys.ok()) {
+        std::string hint = keys.error().hint;
+        // A --release of a project without an id: protection is on by default, so this is the first thing such a project
+        // meets. The id is one way out; the others are leaving the signature out or bringing the keys without the store.
+        // (The project's own id, not the wording of the error: the keys are kept under it and nothing else makes it fail.)
+        if (p.id.empty()) {
+            if (!out.encrypt)
+                hint +=
+                    " Or leave the signature out with \"export\": {\"protect\": {\"sign\": false}} in factoria.json.";
+            hint += std::string(" Or give the keys in the environment, which a CI without an id does: ") +
+                    kPackSigningSeedEnv + (out.encrypt ? std::string(" and ") + kPackKeyEnv : std::string()) + ".";
+        }
+        return err("export: export.protect needs the project's release keys: " + keys.error().message, hint);
+    }
     out.keys = std::move(keys.value());
     report.protect.encrypted = out.encrypt;
     report.protect.signedPack = out.sign;
@@ -168,10 +180,11 @@ Result<void> measure_protection(const ExportProtection& protection, const PackWr
     m.hashedBytes = counters.bytesHashed;
     m.measured = true;
     if (report.packBytes > kMeasurePlainMaxBytes) return {};
-    // The same files without protection, for the comparison. The file is written beside the pack and removed again.
-    stdfs::path plain = packFile;
-    plain += ".compare.tmp";
-    std::error_code ec;
+    // The same files without protection, for the comparison: a plain pack of them in the system's temp folder (never in the
+    // folder that is published: it would be a copy of the whole game), removed again.
+    auto scratch = fs::make_temp_dir("fa_export_plain");
+    if (!scratch.ok()) return {};  // no number, no pack: the report just does not compare
+    const stdfs::path plain = scratch.value() / "plain.pak";
     auto written = plainWriter.write(plain);
     if (written.ok()) {
         const auto plainStart = Clock::now();
@@ -181,7 +194,14 @@ Result<void> measure_protection(const ExportProtection& protection, const PackWr
             m.plainMeasured = true;
         }
     }
-    stdfs::remove(os_path(plain), ec);
+    std::error_code ec;
+    fs::remove_tree(scratch.value(), ec);
+    std::error_code existsEc;
+    if (stdfs::exists(os_path(scratch.value()), existsEc))
+        report.warnings.push_back(
+            "a plain copy of the game, written to measure the cost of protection, could not be deleted: " +
+            generic(scratch.value()) + (ec ? " (" + ec.message() + ")" : std::string()) +
+            ". It is not part of the export; delete it.");
     return {};
 }
 

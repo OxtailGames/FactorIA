@@ -71,14 +71,27 @@
 //   footer             unchanged: u64 index offset, u64 index size (the stored index only, not the signature), "FAPKEND!"
 //
 // What the reader checks (PackOpenOptions). Encrypted: with no key the open fails (PackErrorKind::KeyMissing), with a key
-// whose check differs from the header's it fails (WrongKey), and an index or block that does not decrypt is "changed or
-// damaged" (Tampered). Signed: the signature is verified at open against PackOpenOptions::trustedKeys (picked by key id);
+// whose check differs from the header's it fails (WrongKey, unless the index still opens with this key once the check bytes
+// are put right: then only the check bytes were changed, and it is Tampered), and an index or block that does not decrypt
+// is "changed or damaged" (Tampered). Signed: the signature is verified at open against PackOpenOptions::trustedKeys (picked by key id);
 // a signature that does not verify is always refused, a signer that is not trusted only with requireSignature
 // (UntrustedSigner), an unsigned pack with requireSignature is refused (NotSigned); every block's SHA-256 is checked each
 // time the block is read, before it is decrypted or decompressed. A v3 pack that says neither encrypted nor signed is
 // refused. Cost: SHA-256 and ChaCha20-Poly1305 run at several hundred MB/s to GB/s on a desktop core (Counters::bytesHashed
 // and bytesDecrypted count them), an encrypted block is decrypted into a buffer before it is decoded, and a file stored as
 // it is of an encrypted pack is copied out (no zero-copy view). DirectStorage is NOT used for such a pack (below).
+// An encrypted AND signed pack is hashed and opened: the AEAD tag only proves that someone holding the pack key sealed the
+// block, and the key ships with the game, so the SHA-256 of the signed index is what ties the block to the publisher.
+//
+// Limits of the block check (signed packs). The check and the use of a block are two reads of the same bytes: when the pack
+// is mapped (PackOpenOptions::map, the default on 64-bit desktops), the SHA-256 is computed over the mapping and the block is
+// then decompressed, copied or handed out as a PackReader::view from the same mapping, so a process that can write to the
+// pack file while the game runs can change the bytes in between (time of check to time of use), and a view's bytes are read
+// again by its user long after the check. The window needs write access to the file the game has mapped; the pack is
+// replaced by rename, never written in place (below), so nothing of FactorIA does it. A copy that must not have the window
+// (a game that runs from a folder other users can write) opens with map = false (or FA_PACK_MAP=0): every block is then
+// read into a buffer of the reader's own, hashed and used from that one copy, and a view is a copy. Not done for the
+// default path: the hash would cost a copy of every block that is read.
 //
 // Format 1 (FactorIA 0.18 and before) is still read: the same header, footer and path order, with an index of u32 count
 // then per file u16 path length, path, u64 offset, u64 size, and the files' bytes stored as they are, unchecked.
@@ -211,6 +224,8 @@ inline constexpr const char* kPackKeyMissingText =
     "The game's files are encrypted and this copy of the game has no key";
 inline constexpr const char* kPackWrongKeyText = "The game's files are encrypted with another key";
 inline constexpr const char* kPackNotSignedText = "The game's files are not signed";
+// requireEncryption on a pack that is not encrypted: classified as WrongKey (the pack does not belong to this program).
+inline constexpr const char* kPackNotEncryptedText = "The game's files are not encrypted";
 inline constexpr const char* kPackUntrustedText =
     "The game's files were signed by a key this copy of the game does not trust";
 PackErrorKind pack_error_kind(const Error& error);
@@ -313,6 +328,9 @@ struct PackOpenOptions {
     std::vector<crypto::Ed25519PublicKey> trustedKeys;
     // Refuse a pack that is not signed, whose signer is not in `trustedKeys` or whose signature does not verify.
     bool requireSignature = false;
+    // Refuse a pack that is not encrypted (PackErrorKind::WrongKey), also when `key` is set: a player that holds a pack key
+    // in its slot must not run a plain pack of another game, which `key` alone would accept (a plain pack ignores it).
+    bool requireEncryption = false;
 };
 
 // An open pack. Safe to use from several threads at once.

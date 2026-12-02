@@ -127,10 +127,16 @@ Result<crypto::Key> derive_data_key(const crypto::Key& projectKey, crypto::ByteV
 }
 
 // What the header holds so a wrong key is told from a damaged pack: salt-free, so a changed salt is not "a wrong key".
-std::array<std::uint8_t, kKeyCheckSize> key_check_of(const crypto::Key& projectKey) {
-    std::array<std::uint8_t, kKeyCheckSize> out{};
+// A failed derivation is an error for the caller to report (never all zeros: a zero check would match another zero check).
+Result<std::array<std::uint8_t, kKeyCheckSize>> key_check_of(const crypto::Key& projectKey) {
     auto okm = crypto::hkdf_sha256(projectKey, {}, crypto::as_bytes("FactorIA pack key check"), kKeyCheckSize);
-    if (okm.ok()) std::copy(okm.value().begin(), okm.value().end(), out.begin());
+    if (!okm.ok()) return okm.error();
+    if (okm.value().size() != kKeyCheckSize)
+        return make_error("Cannot derive the pack's key check: the key derivation returned " +
+                              std::to_string(okm.value().size()) + " bytes instead of " + std::to_string(kKeyCheckSize),
+                          "This is a bug in the engine; report it.");
+    std::array<std::uint8_t, kKeyCheckSize> out{};
+    std::copy(okm.value().begin(), okm.value().end(), out.begin());
     return out;
 }
 
@@ -178,7 +184,7 @@ PackErrorKind pack_error_kind(const Error& error) {
     const auto starts = [&](const char* text) { return error.message.rfind(text, 0) == 0; };
     if (starts(kPackTamperedText)) return PackErrorKind::Tampered;
     if (starts(kPackKeyMissingText)) return PackErrorKind::KeyMissing;
-    if (starts(kPackWrongKeyText)) return PackErrorKind::WrongKey;
+    if (starts(kPackWrongKeyText) || starts(kPackNotEncryptedText)) return PackErrorKind::WrongKey;
     if (starts(kPackNotSignedText)) return PackErrorKind::NotSigned;
     if (starts(kPackUntrustedText)) return PackErrorKind::UntrustedSigner;
     return PackErrorKind::Other;
@@ -324,7 +330,9 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
             if (!derived.ok()) return derived.error();
             dataKey.key = derived.value();
             crypto::secure_zero(derived.value());
-            check = key_check_of(*key_);
+            auto keyCheck = key_check_of(*key_);
+            if (!keyCheck.ok()) return keyCheck.error();
+            check = keyCheck.value();
         }
         header.insert(header.end(), salt.begin(), salt.end());
         header.insert(header.end(), check.begin(), check.end());
@@ -656,6 +664,9 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
     if (options.requireSignature && !signedPack)
         return pack_problem(kPackNotSignedText, name, "this copy of the game only runs signed files",
                             "Install the game again from where you got it. A developer exports it with signing on.");
+    if (options.requireEncryption && !encrypted)
+        return pack_problem(kPackNotEncryptedText, name, "this copy of the game only runs encrypted files",
+                            "Install the game again from where you got it. A developer exports it with encryption on.");
     const std::uint64_t indexOffset = get_le(footer, 8), indexSize = get_le(footer + 8, 8);
     const std::uint64_t minIndex = version == 1 ? 4 : v3 ? (encrypted ? 12 + kSealOverhead : 12) : 16;
     if (fileSize < headerSize + tail || indexOffset < headerSize || indexSize < minIndex ||
@@ -701,10 +712,32 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
     }
     if (encrypted) {
         const auto check = key_check_of(*options.key);
-        if (!crypto::constant_time_equal(check, crypto::ByteView(pack->header_.data() + kKeyCheckAt, kKeyCheckSize)))
+        if (!check.ok()) return check.error();
+        if (!crypto::constant_time_equal(check.value(),
+                                         crypto::ByteView(pack->header_.data() + kKeyCheckAt, kKeyCheckSize))) {
+            // A key check that differs is a wrong key, or a header that was changed: told apart by the index. The index's
+            // AAD holds the header bytes, so it is opened with the header as it would be with THIS key's check; if it
+            // authenticates, the pack was written with this key and only the check bytes were changed (a signature
+            // from a trusted signer, when options ask for one or name a trusted key, caught any change of the header before
+            // this point; an unsigned pack, or one whose signer is not trusted, has no such guard). The check is not secret and the probe
+            // gives a holder of the wrong key nothing: the index does not open under another key.
+            KeyGuard probeKey;
+            auto probeDerived =
+                derive_data_key(*options.key, crypto::ByteView(pack->header_.data() + kSaltAt, kSaltSize));
+            if (!probeDerived.ok()) return probeDerived.error();
+            probeKey.key = probeDerived.value();
+            crypto::secure_zero(probeDerived.value());
+            auto expectedHeader = pack->header_;
+            std::copy(check.value().begin(), check.value().end(), expectedHeader.begin() + kKeyCheckAt);
+            auto probed =
+                crypto::aead_open(probeKey.key, make_nonce(kDomainIndex, 0), index_aad(expectedHeader), index);
+            const bool probeOk = probed.ok();
+            if (probeOk) crypto::secure_zero(probed.value().data(), probed.value().size());
+            if (probeOk) return tampered_pack(name, "its key check was changed");
             return pack_problem(kPackWrongKeyText, name, "its key check does not match",
                                 "This copy of the game was built with another key than the one its files were exported "
                                 "with. Install the game again; a developer exports it again with the project's key.");
+        }
         auto derived = derive_data_key(*options.key, crypto::ByteView(pack->header_.data() + kSaltAt, kSaltSize));
         if (!derived.ok()) return derived.error();
         pack->dataKey_ = derived.value();
@@ -904,6 +937,12 @@ Error PackReader::damaged(const Entry& e, std::uint32_t block, const std::string
 
 bool PackReader::stored_ok(std::size_t blockIndex, const Block& b, const std::uint8_t* bytes) const {
     if (version_ == kPackFormatVersion3 && is_signed()) {
+        // Also for an encrypted AND signed pack, where the AEAD tag authenticates the block again: the hash is NOT
+        // redundant. The tag proves the block was sealed by someone who holds the pack key, and that key ships inside the
+        // game (crypto.h: it stops casual editing, not a determined person), so whoever extracted it can seal other bytes
+        // under the same nonce and AAD and the tag still opens. Only this hash, which the signed index carries, ties the
+        // block to the publisher's signature. Skipping it would make the signature of such a pack cover the index and
+        // nothing of the data. (tests: "a block sealed again with the pack key is refused in a signed pack".)
         hashed_.fetch_add(b.stored, std::memory_order_relaxed);
         const crypto::Digest d = crypto::sha256(crypto::ByteView(bytes, b.stored));
         return crypto::constant_time_equal(d, hashes_[blockIndex]);

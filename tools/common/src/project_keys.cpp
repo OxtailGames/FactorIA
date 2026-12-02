@@ -95,6 +95,23 @@ void wipe(std::string& s) {
     if (!s.empty()) crypto::secure_zero(s.data(), s.size());
 }
 
+// Wipes the secret it watches when the scope ends, whatever path leaves it (early returns, errors).
+struct WipeGuard {
+    std::string* text = nullptr;
+    std::uint8_t* bytes = nullptr;
+    std::size_t size = 0;
+    explicit WipeGuard(std::string& s) : text(&s) {}
+    template <std::size_t N>
+    explicit WipeGuard(std::array<std::uint8_t, N>& a) : bytes(a.data()), size(a.size()) {}
+    explicit WipeGuard(std::vector<std::uint8_t>& v) : bytes(v.data()), size(v.size()) {}
+    WipeGuard(const WipeGuard&) = delete;
+    WipeGuard& operator=(const WipeGuard&) = delete;
+    ~WipeGuard() {
+        if (text) wipe(*text);
+        if (bytes) crypto::secure_zero(bytes, size);
+    }
+};
+
 // A key from an environment variable; unset or blank = not there.
 struct EnvKey {
     bool present = false;
@@ -103,12 +120,14 @@ struct EnvKey {
 
 Result<EnvKey> read_env_key(const ExportEnvLookup& env, const char* name) {
     std::string text = env(name);
+    WipeGuard textGuard(text);
     EnvKey out;
-    const std::string trimmed = trimmed_copy(text);
-    wipe(text);
+    std::string trimmed = trimmed_copy(text);
+    WipeGuard trimmedGuard(trimmed);
     if (trimmed.empty()) return out;
     auto parsed = parse_key_hex(trimmed, std::string("the environment variable ") + name);
     if (!parsed) return parsed.error();
+    WipeGuard parsedGuard(*parsed);
     out.present = true;
     out.bytes = *parsed;
     return out;
@@ -128,10 +147,10 @@ Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, cons
     auto bytes = fs::read_bytes(fs::path_to_utf8(file));
     if (!bytes)
         return make_error("Cannot read the key file '" + shown + "': " + bytes.error().message, bytes.error().hint);
+    WipeGuard bytesGuard(*bytes);
     std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-    crypto::secure_zero(bytes->data(), bytes->size());
+    WipeGuard textGuard(text);
     auto parsed = parse_key_hex(text, "the key file '" + shown + "'");
-    wipe(text);
 #if !defined(_WIN32)
     const auto perms = stdfs::status(file, ec).permissions();
     if (!ec && (perms & (stdfs::perms::group_all | stdfs::perms::others_all)) != stdfs::perms::none)
@@ -139,7 +158,9 @@ Result<std::array<std::uint8_t, 32>> read_key_file(const stdfs::path& file, cons
                            "' can be read by other users of this computer; run `chmod 600` on it.");
 #endif
     if (!parsed) return parsed.error();
-    return *parsed;
+    std::array<std::uint8_t, 32> out = *parsed;
+    crypto::secure_zero(parsed->data(), parsed->size());
+    return out;
 }
 
 Result<ProjectKeyPaths> key_paths_impl(const std::string& projectDir, const ExportEnvLookup& env, bool requireId);
@@ -149,8 +170,10 @@ Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLook
     // The environment first: it wins over the files, per key.
     auto packEnv = read_env_key(env, kPackKeyEnv);
     if (!packEnv) return packEnv.error();
+    WipeGuard packEnvGuard(packEnv->bytes);
     auto seedEnv = read_env_key(env, kPackSigningSeedEnv);
     if (!seedEnv) return seedEnv.error();
+    WipeGuard seedEnvGuard(seedEnv->bytes);
 
     // A key kept in the key store is found by the project's id. A CI that gives every key it needs in the environment has no
     // use for the store, so a project without an id works there.
@@ -183,6 +206,7 @@ Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLook
         if (stdfs::exists(file, ec)) {
             auto k = read_key_file(file, keys.paths.packKeyFile, keys.warnings);
             if (!k) return k.error();
+            WipeGuard kGuard(*k);
             keys.packKey = *k;
             keys.hasPackKey = true;
             keys.packKeySource = KeySource::File;
@@ -199,23 +223,20 @@ Result<ProjectKeys> load_impl(const std::string& projectDir, const ExportEnvLook
         if (stdfs::exists(file, ec)) {
             auto k = read_key_file(file, keys.paths.signingSeedFile, keys.warnings);
             if (!k) return k.error();
+            WipeGuard kGuard(*k);
             keys.signing = ed25519_keypair_from_seed(*k);
-            crypto::secure_zero(k->data(), k->size());
             keys.hasSigningKey = true;
             keys.signingKeySource = KeySource::File;
         }
     }
-    crypto::secure_zero(packEnv->bytes.data(), packEnv->bytes.size());
-    crypto::secure_zero(seedEnv->bytes.data(), seedEnv->bytes.size());
     return keys;
 }
 
 Result<void> write_key_file(const std::string& file, const std::array<std::uint8_t, 32>& key) {
     std::string text = crypto::hex_encode(key);
+    WipeGuard guard(text);
     text += '\n';
-    auto wrote = fs::write_private(file, text);
-    wipe(text);
-    return wrote;
+    return fs::write_private(file, text);
 }
 
 }  // namespace
@@ -236,7 +257,8 @@ std::string project_key_folder_name(std::string_view id) {
     bool changed = false;
     for (unsigned char c : id) {
         const bool ok = std::isalnum(c) || c == '.' || c == '_' || c == '-';
-        if (!ok || c >= 0x80) changed = true;
+        // Upper-case letters count too: on a case-insensitive file system (macOS, Windows) "Com.X" and "com.x" are one folder.
+        if (!ok || c >= 0x80 || std::isupper(c)) changed = true;
         name += (ok && c < 0x80) ? static_cast<char>(c) : '_';
     }
     // Several bytes of one UTF-8 character become several underscores; the hash tells such names apart.
@@ -332,7 +354,8 @@ Result<ProjectKeyPaths> project_key_paths(const std::string& projectDir, const E
 // ---- Parsing ------------------------------------------------------------------------------------------------------------
 
 Result<std::array<std::uint8_t, 32>> parse_key_hex(std::string_view text, const std::string& what) {
-    const std::string t = trimmed_copy(text);
+    std::string t = trimmed_copy(text);
+    WipeGuard tGuard(t);
     if (t.size() != 64)
         return make_error("A key is 64 hex characters (32 bytes), and " + what + " has " + std::to_string(t.size()) +
                               ".",
@@ -423,13 +446,18 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
     // (load_impl refused a folder inside the project when files were needed, and they are, since a key is missing.)
     std::error_code ec;
     const stdfs::path folder = fs::path_from_utf8(keys.paths.folder);
+#if !defined(_WIN32)
+    const bool parentExisted = stdfs::exists(folder.parent_path(), ec);
+#endif
     stdfs::create_directories(folder, ec);
     if (ec)
         return make_error("Cannot create the release key folder '" + keys.paths.folder + "': " + ec.message(),
                           "Check that the folder's parent is writable, or set FACTORIA_HOME to another place.");
 #if !defined(_WIN32)
-    stdfs::permissions(folder, stdfs::perms::owner_all, stdfs::perm_options::replace,
-                       ec);  // 0700: the files are 0600 as well
+    // 0700 on the key folder and on its parent (`projects`) when this call made it (the files are 0600 as well).
+    stdfs::permissions(folder, stdfs::perms::owner_all, stdfs::perm_options::replace, ec);
+    if (!parentExisted)
+        stdfs::permissions(folder.parent_path(), stdfs::perms::owner_all, stdfs::perm_options::replace, ec);
 #endif
 
     // Two exports at once must make one key: take the lock, look again, then write.
@@ -445,17 +473,16 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
 
     if (needs.packKey && !keys.hasPackKey) {
         std::array<std::uint8_t, 32> k{};
+        WipeGuard kGuard(k);
         if (auto r = crypto::random_bytes(k); !r)
             return make_error("The operating system gave no random bytes for a key: " + r.error().message,
                               r.error().hint);
         auto wrote = write_key_file(keys.paths.packKeyFile, k);
         if (!wrote) {
-            crypto::secure_zero(k.data(), k.size());
             return make_error("Cannot write the pack key to '" + keys.paths.packKeyFile + "': " + wrote.error().message,
                               wrote.error().hint);
         }
         keys.packKey = k;
-        crypto::secure_zero(k.data(), k.size());
         keys.hasPackKey = true;
         keys.packKeySource = KeySource::File;
         keys.created.push_back("Created the pack key " + keys.paths.packKeyFile + ".");
@@ -463,6 +490,7 @@ Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKe
     if (needs.signingKey && !keys.hasSigningKey) {
         auto pair = ed25519_generate();
         if (!pair) return pair.error();
+        // (Ed25519KeyPair wipes its seed when it dies, on every path, and `keys.signing` takes it by move.)
         auto wrote = write_key_file(keys.paths.signingSeedFile, pair->seed);
         if (!wrote)
             return make_error("Cannot write the signing key to '" + keys.paths.signingSeedFile +
@@ -511,32 +539,41 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     CommandInfo info;
     info.name = "project.keys";
     info.category = "project";
-    info.readOnly = false;
+    info.readOnly = false;  // `create` and `exportEnv` write key files; listings and MCP must not call it read-only
+    // The capabilities of `status`, the default action; the handler asks for writeProject before it writes. Set here (not with
+    // declare_command_capabilities, which would also set readOnly) so readOnly stays false.
+    info.capabilities = capability_sets::reads();
     info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing "
                    "ones, write them as CI variables.";
     info.description =
-        "A release export of a desktop game or a web page (`project.export` with `release`) SIGNS game.pak with the "
-        "PACK-SIGNING key (export.protect.sign, on by default) and, with export.protect.encrypt true, ENCRYPTS it with "
-        "the PACK KEY; a development export never does either. The export puts the pack key and the public key into "
-        "the "
-        "player it ships, which then refuses a pack that was changed or signed by another key. Android and iOS exports "
-        "do not use the keys yet. Both keys are per project and live OUTSIDE the project, in "
-        "`~/.factoria/keys/projects/<name>/` (`FACTORIA_HOME` moves it); a release export makes the key it needs the "
-        "first time and never replaces one. `status` says where each key is and the signing key's PUBLIC key and id; "
-        "`create` makes the missing keys; `exportEnv` writes both CI variables to a file you name. A key is never "
-        "returned, logged or put in an error. Example: {\"action\":\"status\"}. More: "
-        "docs/exporting/EXPORTING_SETUP.md, "
-        "\"Release keys\".";
-    info.details =
-        "The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex characters "
-        "each) serve a CI that has no key store (a project without an `id` works there when the keys it needs come "
-        "from the environment). <name> is the `id` of factoria.json made safe for a folder name "
-        "(project_key_folder_name; `%USERPROFILE%\\.factoria\\...` on Windows). exportEnv is CLI only and writes "
-        "outside the project, owner-only, never overwriting a file. Back up the key folder: a lost signing key means a "
-        "new key, which the games already shipped do not trust, and a lost pack key means the packs you shipped cannot "
-        "be rebuilt with the same key. The protection stops files being read or changed at a glance, not a determined "
-        "player (the key is in the player). A key folder inside the project is refused (it would be committed). "
-        "Reflected: docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
+        "A release export (`project.export` with `release`) of a desktop game or a web page signs game.pak with the "
+        "PACK-SIGNING key and, with export.protect.encrypt true, encrypts it with the PACK KEY. "
+        "Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` "
+        "(`%USERPROFILE%\\.factoria\\...` on "
+        "Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name "
+        "(project_key_folder_name; a hash of the exact id is added when the id has upper-case letters). `status` only "
+        "reads; "
+        "`create` and `exportEnv` need the right to write the project. On Windows the user profile's ACL protects the "
+        "folder, "
+        "elsewhere it is 0700 and the files 0600. A key is made the first time a release needs it and "
+        "never replaced. The environment wins over the files: FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED (64 hex "
+        "characters each) "
+        "serve a CI that has no key store. `status` says where each key is and where it comes from, and the signing "
+        "key's PUBLIC key and key "
+        "id; `create` makes the missing keys; `exportEnv` writes both variables to a file you name (CLI only) "
+        "for a CI's secret store. A key is never returned, logged or put in an error. "
+        "Example: {\"action\":\"status\"}.";
+    info.details = "exportEnv writes outside the project, owner-only, and never overwrites a file. The export puts the "
+                   "pack key and the public key into the player it ships, which then refuses a pack "
+                   "that was changed or signed by another key (export.protect.sign is on by default, "
+                   "export.protect.encrypt off); a development export never signs or encrypts, and Android and iOS "
+                   "exports do not use the keys yet. A project without an `id` works in a CI that gives every key the "
+                   "export needs in the environment. Back up the key folder: a lost signing key means a new key, "
+                   "which the games already shipped do not trust, and a lost pack key means the packs you shipped "
+                   "cannot be rebuilt with the same key. The protection stops files being read or changed at a "
+                   "glance, not a determined player (the key is in the player). A key "
+                   "folder inside the project is refused (it would be committed). Reflected: "
+                   "docs/exporting/EXPORTING_SETUP.md, \"Release keys\".";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"properties",
@@ -568,6 +605,8 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
             return status_json(*keys);
         }
 
+        // The command is declared with the capabilities of `status`; the actions that write need the right to write.
+        require_capability(Capability::WriteProject, "project.keys", "create and exportEnv write key files");
         std::string target;
         if (action == "exportEnv") {
             require_capability(Capability::WriteAnywhere, "project.keys",
@@ -619,7 +658,6 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         }
         return r;
     });
-    declare_command_capabilities(registry, {{"project.keys", capability_sets::writes_project()}});
 }
 
 }  // namespace fa

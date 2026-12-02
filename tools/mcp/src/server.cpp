@@ -410,7 +410,7 @@ bool mcp_command_is_read_only(const CommandInfo& c) {
     // checkpoint.read `out`, model.preview `out`...) and the commands whose handler asks for writeProject at run time
     // without a path (feedback.check `reject`).
     if (!CapabilitySet{Capability::Read}.has_all(c.capabilities)) return false;
-    if (c.name == "feedback.check") return false;
+    if (c.name == "feedback.check" || c.name == "project.keys") return false;  // project.keys: create, exportEnv
     return !schema_writes_path(c.inputSchema);
 }
 

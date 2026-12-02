@@ -199,6 +199,30 @@ TEST_CASE("player_slot_patch: a file is patched atomically, keeps its mode and a
 }
 
 #if defined(FA_PLAYER_SLOT_PROBE)
+TEST_CASE("player_slot_patch: a relative path is the current folder's, not the project root's") {
+    testing::TempDir dir;
+    testing::TempDir other;
+    const stdfs::path file = dir.path / "player.bin";
+    const auto bytes = fake_player(1);
+    testing::write_all(file, std::string(bytes.begin(), bytes.end()));
+    struct Restore {
+        stdfs::path cwd = stdfs::current_path();
+        stdfs::path root = fs::project_root();
+        ~Restore() {
+            std::error_code ec;
+            stdfs::current_path(cwd, ec);
+            fs::set_project_root(root);
+        }
+    } restore;
+    fs::set_project_root(other.path);  // a different folder than the one the relative path means
+    stdfs::current_path(dir.path);
+    auto r = patch_player_slot("player.bin", PlayerSlotValues{key_of(5), public_of(6)});
+    REQUIRE_MESSAGE(r.ok(), r.error().message);
+    auto info = read_player_slot(fs::path_to_utf8(file));
+    REQUIRE(info.ok());
+    CHECK(info->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(5))));
+}
+
 TEST_CASE("player_slot_patch: a patched copy of a real linked program reads the patched values") {
     testing::TempDir dir;
     const std::string probe = FA_PLAYER_SLOT_PROBE;
@@ -387,4 +411,22 @@ TEST_CASE("player_slot_patch: a universal Mach-O file is patched and read throug
     REQUIRE(info.ok());
     CHECK(info->slices == 2);
     CHECK(info->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(60))));
+}
+
+TEST_CASE("player_slot_patch: read_player_slot makes its path absolute like patch_player_slot") {
+    testing::TempDir dir;
+    const stdfs::path file = dir.path / stdfs::path(u8"rél.bin");
+    const auto bytes = fake_player(1);
+    testing::write_all(file, std::string(bytes.begin(), bytes.end()));
+    REQUIRE(patch_player_slot(fs::path_to_utf8(file), PlayerSlotValues{key_of(5), std::nullopt}).ok());
+    // A path relative to the current folder reads the same file, and a message names the absolute path.
+    const stdfs::path old = stdfs::current_path();
+    stdfs::current_path(dir.path);
+    auto rel = read_player_slot(fs::path_to_utf8(stdfs::path(u8"rél.bin")));
+    auto missing = read_player_slot("nope.bin");
+    stdfs::current_path(old);
+    REQUIRE(rel.ok());
+    CHECK(rel->packKeySha256 == crypto::hex_encode(crypto::sha256(key_of(5))));
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find(fs::path_to_utf8(dir.path / "nope.bin")) != std::string::npos);
 }

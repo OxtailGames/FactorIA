@@ -60,7 +60,8 @@ struct FsState {
     bool cacheDirSet = false;
     stdfs::path exportDir;
     bool exportDirSet = false;
-    std::shared_ptr<const PackReader> pack;  // mount_pack
+    std::shared_ptr<const PackReader> pack;           // mount_pack
+    std::function<void(const Error&)> tamperHandler;  // set_pack_tamper_handler
     struct Warm {
         std::shared_ptr<const std::vector<std::uint8_t>> bytes;  // shared with the FileViews read_view gave out
         std::int64_t modified = 0;
@@ -79,6 +80,20 @@ std::shared_ptr<const PackReader> pack_for(const std::string& normalized) {
     if (is_absolute(normalized)) return nullptr;
     std::lock_guard<std::mutex> lock(state().mutex);
     return state().pack;
+}
+
+// A read of the mounted pack that failed because a block was changed: tells the handler (set_pack_tamper_handler), which
+// may end the process, and hands the result back. Called with no lock held.
+template <class T>
+Result<T> report_tamper(Result<T> r) {
+    if (r.ok() || pack_error_kind(r.error()) != PackErrorKind::Tampered) return r;
+    std::function<void(const Error&)> handler;
+    {
+        std::lock_guard<std::mutex> lock(state().mutex);
+        handler = state().tamperHandler;
+    }
+    if (handler) handler(r.error());
+    return r;
 }
 
 // ---- Windows file rules (docs: fs.h, "Windows file rules") ----------------------------------------------------------
@@ -245,6 +260,18 @@ Result<void> mount_pack(const stdfs::path& packFile, const PackOpenOptions& opti
     std::lock_guard<std::mutex> lock(state().mutex);
     state().pack = std::move(opened.value());
     return {};
+}
+
+Result<void> mount_pack(std::shared_ptr<const PackReader> pack) {
+    if (!pack) return make_error("mount_pack: no pack to mount", "Open it with PackReader::open first.");
+    std::lock_guard<std::mutex> lock(state().mutex);
+    state().pack = std::move(pack);
+    return {};
+}
+
+void set_pack_tamper_handler(std::function<void(const Error&)> handler) {
+    std::lock_guard<std::mutex> lock(state().mutex);
+    state().tamperHandler = std::move(handler);
 }
 
 void unmount_pack() {
@@ -1488,7 +1515,7 @@ Result<std::vector<std::uint8_t>> read_bytes_untraced(std::string_view path) {
     if (!n) return n.error();
     if (auto pack = pack_for(n.value())) {
         if (!pack->contains(n.value()) && !pack->is_directory(n.value())) return pack->not_found(path, n.value());
-        return pack->read(n.value());  // a directory gets its own error from the pack
+        return report_tamper(pack->read(n.value()));  // a directory gets its own error from the pack
     }
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1563,7 +1590,7 @@ Result<FileView> read_view(std::string_view path) {
     const std::int64_t start = tracing ? LoadTrace::now_ns() : 0;
     if (auto pack = pack_for(n.value())) {
         if (!pack->contains(n.value()) && !pack->is_directory(n.value())) return pack->not_found(path, n.value());
-        auto v = pack->view(n.value());
+        auto v = report_tamper(pack->view(n.value()));
         if (tracing && v.ok()) trace_read(n.value(), v.value().size(), start);
         return v;
     }

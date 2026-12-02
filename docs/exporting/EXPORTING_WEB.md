@@ -9,6 +9,11 @@ compiled with Emscripten (`factoria_player.js` + `factoria_player.wasm`); the ga
 desktop [release build](EXPORTING_DESKTOP.md#release-build-gamepak) (scripts as bytecode unless `export.scriptBytecode` is false), whether or
 not you pass `--release`.
 
+The scripts are compiled without line tables by default (`export.scriptDebugInfo`, [Scripts without their map](EXPORTING_DESKTOP.md#scripts-without-their-map)),
+so the export also writes `<slug>-web.scriptmap.json` NEXT TO the export folder (never in the folder, the zip or the single-file page), and the report lists it as
+`scriptMap`. Keep it, and never upload it with the game. An error of the web game shows in the browser's developer console as `at onUpdate (<null>:0:1)`,
+after a line `script build <id>`: copy that console text into `script.symbolicate`'s `trace`, with `map` the file above, to read it as files and lines.
+
 ```bash
 factoria export --platform web                    # build/export/<slug>-web/ and build/export/<slug>-web.zip
 factoria export --platform web --player path/to/web-player-folder
