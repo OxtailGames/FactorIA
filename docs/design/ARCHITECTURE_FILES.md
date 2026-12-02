@@ -154,6 +154,14 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   signer that is not trusted only with `requireSignature`), key check, index decrypted. Every block is checked each time it is
   read: SHA-256 (signed) or XXH32 (encrypted only), then the tag, then decompression. The derived key is wiped when the
   reader goes away; no key is ever put into an error or the log.
+- **A pack inside another file.** `PackReader::open_descriptor(fd, offset, length, name, options)` reads a pack that starts at `offset`
+  inside an open file and is `length` bytes long (the Android player: `AAsset_openFileDescriptor64` of an uncompressed `game.pak` in
+  the APK gives that triple). It takes the descriptor over (closed on failure too), bounds every read by `length` (a footer or an
+  index that points past it fails like a short read, an ordinary error, never a read of the neighbouring file; a block inside the
+  region that was changed is `Tampered` as everywhere), and maps the region with a page-aligned offset
+  (`pack_map`: the delta to the page or allocation boundary is added on the way in and taken off by the pointer on the way out). It
+  registers nothing with the Windows file rules and has no DirectStorage path, because both need a path. Host tests:
+  `engine/core/tests/test_pack_region.cpp` (POSIX).
 - **Errors.** `pack_error_kind(error)` tells `Tampered`, `KeyMissing`, `WrongKey`, `NotSigned` and `UntrustedSigner` from other
   errors by the first words of the message (`kPackTamperedText` and friends). A block that fails is "The game's files were
   changed or damaged (... block 2 of 4 of 'assets/hero.png' ...)" with the hint to install the game again: words for a player,

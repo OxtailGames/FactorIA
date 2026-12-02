@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <new>
@@ -575,7 +576,8 @@ bool PackReader::read_at(std::uint64_t offset, void* dst, std::uint64_t size) co
         std::memcpy(dst, map_ + offset, std::size_t(size));
         return true;
     }
-    return detail::pack_read_at(native_, offset, dst, size);
+    if (offset > length_ || size > length_ - offset) return false;  // a pack in a region reads nothing past its end
+    return detail::pack_read_at(native_, base_ + offset, dst, size);
 }
 
 Result<std::shared_ptr<const PackReader>> PackReader::open(const stdfs::path& file, const PackOpenOptions& options) {
@@ -592,6 +594,24 @@ Result<std::shared_ptr<const PackReader>> PackReader::open(const stdfs::path& fi
     if (const auto t = stdfs::last_write_time(fs::os_path(file), ec); !ec) pack->mtime_ = fs::file_time_ns(t);
     if (pack->mtime_ < 0) pack->mtime_ = 0;
     return finish_open(std::move(pack), name, fileSize, &file, options);
+}
+
+Result<std::shared_ptr<const PackReader>> PackReader::open_descriptor(std::intptr_t native, std::uint64_t offset,
+                                                                      std::uint64_t length, std::string name,
+                                                                      const PackOpenOptions& options) {
+    std::shared_ptr<PackReader> pack(new PackReader());
+    pack->native_ = native;  // from here the destructor closes it, whatever happens next
+    if (native == -1)
+        return make_error("Cannot open the game pack '" + name + "': no file to read it from",
+                          "Pass the open file the pack lies in.");
+    if (offset > std::numeric_limits<std::uint64_t>::max() - length)
+        return make_error("Cannot open the game pack '" + name + "': its place in the file is out of range",
+                          "Pass the offset and length of the pack inside the file.");
+    pack->file_ = fs::path_from_utf8(name);
+    pack->region_ = true;
+    pack->base_ = offset;
+    pack->length_ = length;
+    return finish_open(std::move(pack), "'" + name + "'", length, nullptr, options);
 }
 
 Result<std::shared_ptr<const PackReader>> PackReader::open_memory(std::vector<std::uint8_t> bytes, std::string name,
@@ -872,9 +892,13 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         }
     }
 
-    if (!file) return std::shared_ptr<const PackReader>(std::move(pack));  // in memory: nothing to map or register
-    if (options.map && env_allows_map() && detail::pack_map(pack->native_, fileSize, pack->map_, pack->mapping_))
+    if (!file && !pack->region_)
+        return std::shared_ptr<const PackReader>(std::move(pack));  // in memory: nothing to map
+    if (options.map && env_allows_map() &&
+        detail::pack_map(pack->native_, pack->base_, fileSize, pack->map_, pack->mapping_))
         pack->mapSize_ = fileSize;
+    if (!file)
+        return std::shared_ptr<const PackReader>(std::move(pack));  // a region: nothing to register, no DirectStorage
     // Windows refuses to replace a file that is open, mapped or not (MoveFileExW onto it fails even with
     // FILE_SHARE_DELETE), and to delete a mapped one; an unmapped one shares delete (pack_file_win32.cpp), so a delete
     // goes through: the emulation does the same for as long as the reader lives.
@@ -1225,7 +1249,7 @@ Result<PackReader::RangeLayout> PackReader::make_layout(std::string_view path, s
     if (!found.ok()) return found.error();
     const Entry& e = *found.value();
     RangeLayout out;
-    if (!inMemory_) out.packFile = file_;
+    if (!inMemory_ && !region_) out.packFile = file_;
     out.codec = e.codec;
     out.fileSize = e.size;
     out.offset = std::min(offset, e.size);

@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/private_file.h"
 #include "fa/tooling/feedback_share.h"
+#include "fa/tooling/player_slot_patch.h"
 #include "util.h"
 
 namespace fa {
@@ -546,12 +547,12 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     info.summary = "The release keys of this project (pack key and pack-signing key): where they are, make the missing "
                    "ones, write them as CI variables.";
     info.description =
-        "A release export (`project.export` with `release`) of a desktop game or a web page signs game.pak with the "
+        "A release export (`project.export` with `release`) of a desktop, web or Android game signs game.pak with the "
         "PACK-SIGNING key and, with export.protect.encrypt true, encrypts it with the PACK KEY. "
         "Both are per project and live OUTSIDE the project, in `~/.factoria/keys/projects/<name>/` "
         "(`%USERPROFILE%\\.factoria\\...` on "
         "Windows; `FACTORIA_HOME` moves it), where <name> is the `id` of factoria.json made safe for a folder name "
-        "(project_key_folder_name; a hash of the exact id is added when the id has upper-case letters). `status` only "
+        "(a hash of the exact id is added when it has upper-case letters). `status` only "
         "reads; "
         "`create` and `exportEnv` need the right to write the project. On Windows the user profile's ACL protects the "
         "folder, "
@@ -566,8 +567,9 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
     info.details = "exportEnv writes outside the project, owner-only, and never overwrites a file. The export puts the "
                    "pack key and the public key into the player it ships, which then refuses a pack "
                    "that was changed or signed by another key (export.protect.sign is on by default, "
-                   "export.protect.encrypt off); a development export never signs or encrypts, and Android and iOS "
-                   "exports do not use the keys yet. A project without an `id` works in a CI that gives every key the "
+                   "export.protect.encrypt off); a development export never signs or encrypts, and an iOS "
+                   "export does not use the keys yet (an Android export does: project.protect_player). A project "
+                   "without an `id` works in a CI that gives every key the "
                    "export needs in the environment. Back up the key folder: a lost signing key means a new key, "
                    "which the games already shipped do not trust, and a lost pack key means the packs you shipped "
                    "cannot be rebuilt with the same key. The protection stops files being read or changed at a "
@@ -656,6 +658,101 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
             r["file"] = target;
             r["variables"] = Json::array({kPackKeyEnv, kPackSigningSeedEnv});
         }
+        return r;
+    });
+
+    CommandInfo patch;
+    patch.name = "project.protect_player";
+    patch.category = "project";
+    patch.readOnly = false;  // writes the player library it is given
+    // It rewrites a file that is outside the project (a library of the Gradle build): MCP lists it as not read-only.
+    patch.capabilities = CapabilitySet{Capability::Read, Capability::WriteAnywhere};
+    patch.summary = "Put this project's release keys into the player slot of an Android libfactoria_player*.so.";
+    patch.description =
+        "Used by the Gradle project of a protected Android export built from the engine source: the native build "
+        "makes libfactoria_player.so (and the Vulkan variant) AFTER the export, so the keys cannot be put in at "
+        "export time. A task of app/build.gradle runs `factoria call --project <game> project.protect_player "
+        "@args.json` on each "
+        "player library after Gradle merged the native libraries and before it signs the APK. The pack key and the "
+        "signing key's public key come from the project's key store or the environment "
+        "(FACTORIA_PACK_KEY, FACTORIA_PACK_SIGNING_SEED); they are never written into the Gradle project. `file` is "
+        "rewritten in place (written whole, then swapped). The command fails, and changes nothing, when the file has "
+        "no "
+        "player slot, when a key it was asked to put in does not exist, or when `keyId` / `packKeySha256` (what the "
+        "export recorded) no longer match the keys of this machine. A key is never returned. "
+        "Example: {\"file\":\"/path/libfactoria_player.so\",\"encrypt\":true,\"sign\":true}.";
+    patch.details =
+        "Patch BEFORE any signature: patching breaks the signature of the file, and Gradle signs the APK after the "
+        "native libraries are final. The same slot is what `factoria export` patches for the prebuilt players of "
+        "an Android export. Reflected: docs/exporting/EXPORTING_MOBILE.md, \"Protection on Android\".";
+    patch.inputSchema = Json::object(
+        {{"type", "object"},
+         {"required", Json::array({"file"})},
+         {"properties",
+          Json::object(
+              {{"file", Json::object({{"type", "string"},
+                                      {"description", "The player library to patch, a path (absolute, or relative "
+                                                      "to the current folder)."}})},
+               {"encrypt", Json::object({{"type", "boolean"},
+                                         {"description", "Put the project's pack key into the slot (the pack is "
+                                                         "encrypted). Default false."}})},
+               {"sign", Json::object({{"type", "boolean"},
+                                      {"description", "Put the public key of the project's pack-signing key into the "
+                                                      "slot (the pack is signed). Default false."}})},
+               {"keyId",
+                Json::object({{"type", "string"},
+                              {"description", "Optional: the key id (16 hex characters) the export signed with; "
+                                              "the command fails when this machine's signing key has another."}})},
+               {"packKeySha256",
+                Json::object({{"type", "string"},
+                              {"description", "Optional: the SHA-256 (64 hex characters) of the pack key the "
+                                              "export encrypted with; the command fails when this "
+                                              "machine's pack key has another."}})}})}});
+    registry.add(patch, [projectDir](const Json& args) {
+        require_capability(Capability::WriteAnywhere, "project.protect_player",
+                           "it rewrites the player library it is given, which lives outside the project");
+        const std::string file = tooling_detail::arg_string(args, "file", true);
+        const bool encrypt = tooling_detail::arg_bool(args, "encrypt", false);
+        const bool sign = tooling_detail::arg_bool(args, "sign", false);
+        const std::string wantKeyId = tooling_detail::arg_string(args, "keyId", false);
+        const std::string wantPackSha = tooling_detail::arg_string(args, "packKeySha256", false);
+        if (!encrypt && !sign)
+            fail("invalid_argument", "/encrypt and /sign: both are false, so there is nothing to put into the player.",
+                 "Set encrypt, sign or both to true (what export.protect of factoria.json asks for).");
+        std::error_code ec;
+        const stdfs::path target = stdfs::absolute(fs::path_from_utf8(file), ec);
+        if (ec || !stdfs::is_regular_file(target, ec))
+            fail("not_found", "/file: '" + file + "' is not a file.",
+                 "Pass the libfactoria_player.so that Gradle merged (the task of app/build.gradle does).");
+        auto keys = load_project_keys(projectDir, system_export_env());
+        if (!keys) fail("failed", keys.error().message, keys.error().hint);
+        if ((encrypt && !keys->hasPackKey) || (sign && !keys->hasSigningKey))
+            fail("missing_key",
+                 std::string("This project has no ") +
+                     (encrypt && !keys->hasPackKey ? "pack key" : "pack-signing key") +
+                     " on this machine, so the player cannot be protected.",
+                 "Build where the export was made, or give the keys in the environment (FACTORIA_PACK_KEY, "
+                 "FACTORIA_PACK_SIGNING_SEED; `factoria call project.keys '{\"action\":\"exportEnv\",\"file\":...}'` "
+                 "writes them), or export again.");
+        if (sign && !wantKeyId.empty() && wantKeyId != keys->key_id_hex())
+            fail("key_changed",
+                 "/keyId: the export signed the game with key id " + wantKeyId + ", but this machine's key is " +
+                     keys->key_id_hex() + ".",
+                 "Use the key store of the machine that exported, or export again so that the pack and the player "
+                 "agree.");
+        if (encrypt && !wantPackSha.empty() && wantPackSha != crypto::hex_encode(crypto::sha256(keys->packKey)))
+            fail("key_changed",
+                 "/packKeySha256: this machine's pack key is not the one the export encrypted the game with.",
+                 "Use the key store of the machine that exported, or export again so that the pack and the player "
+                 "agree.");
+        PlayerSlotValues values;
+        if (encrypt) values.packKey = keys->packKey;
+        if (sign) values.publicKey = keys->signing.publicKey;
+        if (auto r = patch_player_slot(fs::path_to_utf8(target), values); !r.ok())
+            fail("failed", "Cannot put the game's keys into " + fs::path_to_utf8(target) + ": " + r.error().message,
+                 r.error().hint);
+        Json r = Json::object({{"file", fs::path_to_utf8(target)}, {"encrypted", encrypt}, {"signed", sign}});
+        if (sign) r["keyId"] = keys->key_id_hex();
         return r;
     });
 }

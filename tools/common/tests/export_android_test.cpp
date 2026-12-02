@@ -13,10 +13,14 @@
 
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
+#include "fa/core/pack.h"
 #include "fa/core/image.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/export_settings.h"
+#include "fa/tooling/player_slot_patch.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
 #include "test_helpers.h"
@@ -99,7 +103,9 @@ void write_icon(const std::string& gameDir, int size = 512, const std::string& r
 std::string make_fake_mobile(const testing::TempDir& tmp) {
     const stdfs::path root = tmp.sub("download/mobile");
     for (const char* abi : {"arm64-v8a", "x86_64"})
-        testing::write_all(root / "android" / "jniLibs" / abi / "libfactoria_player.so", std::string("fake ") + abi);
+        // The text of the slot in the player (export.protect puts the game's keys there in a release export).
+        testing::write_all(root / "android" / "jniLibs" / abi / "libfactoria_player.so",
+                           std::string("fake ") + abi + "\n" + testing::fake_player_script());
     return root.string();
 }
 
@@ -126,8 +132,23 @@ struct FakeToolchain {
     }
 };
 
+const char* const kProtectKeyHex = "5555555555555555555555555555555555555555555555555555555555555555";
+const char* const kProtectSeedHex = "6666666666666666666666666666666666666666666666666666666666666666";
+
+// The keys of a release export come from this environment, never from the real key store of the user.
+ExportEnvLookup test_key_env(const testing::TempDir& tmp) {
+    const std::map<std::string, std::string> vars = {{"FACTORIA_HOME", tmp.sub("fhome")},
+                                                     {"FACTORIA_PACK_KEY", kProtectKeyHex},
+                                                     {"FACTORIA_PACK_SIGNING_SEED", kProtectSeedHex}};
+    return [vars](const std::string& name) {
+        auto it = vars.find(name);
+        return it == vars.end() ? std::string() : it->second;
+    };
+}
+
 ExportOptions options(const std::string& game, const testing::TempDir& tmp, const std::string& format) {
     ExportOptions o;
+    o.keyEnv = test_key_env(tmp);
     o.projectDir = game;
     o.platform = "android";
     o.outDir = tmp.sub("out");
@@ -1435,4 +1456,241 @@ TEST_CASE("export mobile: a prebuilt player of another build stops the export un
             said = said || (w.find("0123456789ab") != std::string::npos && w.find("anyway") != std::string::npos);
         CHECK(said);
     }
+}
+
+// ---- export.protect: a protected game.pak in the APK (M148) ---------------------------------------------
+
+namespace {
+
+// export.protect of the game's factoria.json: encrypt and sign as given (sign unset = the default).
+void set_protect(const std::string& game, bool encrypt, std::optional<bool> sign) {
+    const stdfs::path file = stdfs::path(game) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    Json protect = Json::object({{"encrypt", encrypt}});
+    if (sign) protect["sign"] = *sign;
+    (*j)["export"]["protect"] = protect;
+    testing::write_all(file, j->dump(2));
+}
+
+// Every file under `dir` (relative, forward slashes).
+std::vector<std::string> files_under(const stdfs::path& dir) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const auto& e : stdfs::recursive_directory_iterator(dir, ec))
+        if (e.is_regular_file()) out.push_back(e.path().lexically_relative(dir).generic_string());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "android export: a protected release packs the game into game.pak and puts the keys into every ABI's player") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    set_protect(game, true, true);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.release = true;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.encrypted);
+    CHECK(r->protect.signedPack);
+    CHECK(r->protect.keyId.size() == 16);
+    CHECK_FALSE(any_contains(r->warnings, "export.protect"));  // Android applies it now
+
+    // The game is one pack in the assets (no loose game files, no index: the pack lists itself).
+    const stdfs::path root = r->outputDir;
+    const stdfs::path assets = root / "app" / "src" / "main" / "assets";
+    CHECK(files_under(assets) == std::vector<std::string>{"FACTORIA_NOTICES.txt", "game.pak"});
+    // The APK stores it as it is, which is what lets the player map it from the APK file.
+    CHECK(testing::read_all(root / "app" / "build.gradle").find("noCompress 'pak'") != std::string::npos);
+
+    // The pack opens only with both keys.
+    auto keys = load_project_keys(game, test_key_env(tmp));
+    REQUIRE(keys.ok());
+    const std::string pack = (assets / "game.pak").string();
+    CHECK_FALSE(PackReader::open(pack).ok());
+    PackOpenOptions good;
+    good.key = *parse_key_hex(kProtectKeyHex, "test");
+    good.trustedKeys.push_back(keys->signing.publicKey);
+    good.requireSignature = true;
+    auto opened = PackReader::open(pack, good);
+    REQUIRE_MESSAGE(opened.ok(), (opened.ok() ? "" : opened.error().message));
+    CHECK((*opened)->format_version() == 3);
+    CHECK((*opened)->read("factoria.json").ok());
+    opened->reset();
+
+    // Every ABI's library carries the pack key and the public key.
+    const auto digest = crypto::sha256(crypto::ByteView(good.key->data(), 32));
+    for (const char* abi : {"arm64-v8a", "x86_64"}) {
+        auto slot =
+            read_player_slot((root / "app" / "src" / "main" / "jniLibs" / abi / "libfactoria_player.so").string());
+        REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
+        CHECK(slot->hasPackKey);
+        CHECK(slot->packKeySha256 == crypto::hex_encode(digest));
+        CHECK(slot->keyIdHex == r->protect.keyId);
+    }
+    CHECK(any_contains(r->nextSteps, "carry the game's keys"));
+}
+
+TEST_CASE("android export: the Vulkan player of a protected prebuilt export carries the keys too") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    set_protect(game, false, true);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.release = true;
+    for (const char* abi : {"arm64-v8a", "x86_64"})
+        testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / abi / "libfactoria_player_vulkan.so",
+                           std::string("fake vulkan ") + abi + "\n" + testing::fake_player_script());
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    for (const char* abi : {"arm64-v8a", "x86_64"})
+        for (const char* lib : {"libfactoria_player.so", "libfactoria_player_vulkan.so"}) {
+            auto slot =
+                read_player_slot((stdfs::path(r->outputDir) / "app" / "src" / "main" / "jniLibs" / abi / lib).string());
+            REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
+            CHECK_FALSE(slot->hasPackKey);  // sign only
+            CHECK(slot->hasPublicKey);
+        }
+}
+
+TEST_CASE(
+    "android export: a development export, or a release with protection off, ships loose files and an empty slot") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    SUBCASE("development") {
+        set_protect(game, true, true);  // a development export never protects
+        auto r = export_project(options(game, tmp, "gradle"));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(r->protect.active());
+        const auto files = files_under(stdfs::path(r->outputDir) / "app" / "src" / "main" / "assets");
+        CHECK(has(files, "factoria.json"));
+        CHECK(has(files, "assets_index.txt"));
+        CHECK_FALSE(has(files, "game.pak"));
+    }
+    SUBCASE("release with encrypt and sign off") {
+        set_protect(game, false, false);
+        ExportOptions o = options(game, tmp, "gradle");
+        o.release = true;
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(r->protect.active());
+        CHECK_FALSE(any_contains(r->warnings, "export.protect"));
+        const auto files = files_under(stdfs::path(r->outputDir) / "app" / "src" / "main" / "assets");
+        CHECK(has(files, "factoria.json"));
+        CHECK_FALSE(has(files, "game.pak"));
+        auto slot = read_player_slot(
+            (stdfs::path(r->outputDir) / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libfactoria_player.so")
+                .string());
+        REQUIRE(slot.ok());
+        CHECK_FALSE(slot->hasPackKey);
+        CHECK_FALSE(slot->hasPublicKey);
+    }
+}
+
+TEST_CASE("android export: a prebuilt player without the slot stops a protected export and says how to get one") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    set_protect(game, true, true);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.release = true;
+    testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / "x86_64" / "libfactoria_player.so",
+                       "a player of an older version");
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("libfactoria_player.so") != std::string::npos);
+    CHECK(r.error().hint.find("factoria setup players") != std::string::npos);
+}
+
+#if !defined(_WIN32)  // make_fake_engine's gradlew is a shell script
+
+TEST_CASE("android export: a source build gets a Gradle task that puts the keys in, and no key is written") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    set_protect(game, true, true);
+    FakeToolchain tc(tmp);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.mobileDir.clear();
+    o.engineRoot = make_fake_engine(tmp);
+    o.androidSearch = &tc.search;
+    o.release = true;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->mode == "source");
+    const stdfs::path root = r->outputDir;
+    const std::string props = testing::read_all(root / "gradle.properties");
+    CHECK(props.find("factoria.protect.executable=") != std::string::npos);
+    CHECK(props.find("factoria.protect.encrypt=true\n") != std::string::npos);
+    CHECK(props.find("factoria.protect.sign=true\n") != std::string::npos);
+    CHECK(props.find("factoria.protect.keyId=" + r->protect.keyId + "\n") != std::string::npos);
+    CHECK(props.find("factoria.protect.packKeySha256=") != std::string::npos);
+    const std::string gradle = testing::read_all(root / "app" / "build.gradle");
+    CHECK(gradle.find("project.protect_player") != std::string::npos);
+    CHECK(gradle.find("noCompress 'pak'") != std::string::npos);
+    // The patch is an input of the merge task, so a changed export.protect or key runs it again (an UP-TO-DATE task
+    // would keep the old keys in the libraries), and it covers the other build types and flavors, not the test
+    // variants.
+    CHECK(gradle.find("task.inputs.property('factoriaProtect'") != std::string::npos);
+    CHECK(gradle.find("/merge[A-Za-z0-9]*NativeLibs/") != std::string::npos);
+    CHECK(gradle.find("executableSize") != std::string::npos);
+    CHECK(gradle.find("doNotCacheIf") != std::string::npos);
+    CHECK(gradle.find("AndroidTest") != std::string::npos);
+    CHECK(has(files_under(root / "app" / "src" / "main" / "java" / "factoria" / "engine"), "FatalDialog.java"));
+    // The seed and the key are in no file of the Gradle project (the sha-256 of the key is no secret).
+    for (const std::string& f : files_under(root)) {
+        const stdfs::path file = root / f;
+        if (stdfs::file_size(file) > 2 * 1024 * 1024) continue;
+        const std::string text = testing::read_all(file);
+        CHECK_MESSAGE(text.find(kProtectKeyHex) == std::string::npos, f);
+        CHECK_MESSAGE(text.find(kProtectSeedHex) == std::string::npos, f);
+    }
+    CHECK(has(files_under(root / "app" / "src" / "main" / "assets"), "game.pak"));
+
+    // An unprotected source export has no such properties and the hook stays idle.
+    set_protect(game, false, false);
+    ExportOptions plain = o;
+    plain.outDir = tmp.sub("out2");
+    auto q = export_project(plain);
+    REQUIRE_MESSAGE(q.ok(), (q.ok() ? "" : q.error().to_string()));
+    CHECK(testing::read_all(stdfs::path(q->outputDir) / "gradle.properties").find("factoria.protect.") ==
+          std::string::npos);
+}
+
+#endif  // !_WIN32
+
+TEST_CASE("project.protect_player puts the project's keys into a player library and refuses what does not fit") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    const std::string lib = tmp.sub("libfactoria_player.so");
+    testing::write_all(lib, std::string("an ELF stand-in\n") + testing::fake_player_script());
+    // The keys come from the environment of this process (the command has no other way to be told).
+    ScopedEnv home("FACTORIA_HOME", tmp.sub("fhome").c_str());
+    ScopedEnv key("FACTORIA_PACK_KEY", kProtectKeyHex);
+    ScopedEnv seed("FACTORIA_PACK_SIGNING_SEED", kProtectSeedHex);
+    CommandRegistry reg;
+    register_project_keys_commands(reg, game);
+
+    const auto call = [&](Json args) { return reg.call("project.protect_player", args); };
+    auto done = call(Json::object({{"file", lib}, {"encrypt", true}, {"sign", true}}));
+    REQUIRE_MESSAGE(done.ok, done.error.dump());
+    auto slot = read_player_slot(lib);
+    REQUIRE(slot.ok());
+    CHECK(slot->hasPackKey);
+    CHECK(slot->hasPublicKey);
+    CHECK(done.result["keyId"] == slot->keyIdHex);
+    CHECK(done.result.dump().find(kProtectKeyHex) == std::string::npos);
+
+    CHECK_FALSE(call(Json::object({{"file", lib}})).ok);  // nothing asked for
+    CHECK_FALSE(call(Json::object({{"file", tmp.sub("missing.so")}, {"sign", true}})).ok);
+    // The keys changed since the export: the pack the export wrote would not open.
+    auto drift = call(Json::object({{"file", lib}, {"sign", true}, {"keyId", "0000000000000000"}}));
+    CHECK_FALSE(drift.ok);
+    auto driftPack = call(Json::object({{"file", lib}, {"encrypt", true}, {"packKeySha256", std::string(64, '0')}}));
+    CHECK_FALSE(driftPack.ok);
+    // A file that is no player (no slot) is refused and left as it was.
+    const std::string other = tmp.sub("other.so");
+    testing::write_all(other, "no slot here");
+    CHECK_FALSE(call(Json::object({{"file", other}, {"sign", true}})).ok);
+    CHECK(testing::read_all(other) == "no slot here");
 }

@@ -578,10 +578,10 @@ A release export (`--release`, `"release": true`) of a desktop game or a web pag
 | `export.protect.encrypt` | `false` | Every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the project's pack key and a random salt: the file names and the contents cannot be read from `game.pak`. The exported player holds the key. |
 
 A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
-a `game/` folder is never affected. Protection is for desktop and web releases only in this version: an Android or iOS release
-ignores `export.protect` and says so in a warning (also with the default `sign: true`; `"sign": false` stops it, but it also turns
-off the signing of your desktop and web releases, since there is no per-platform setting yet), and its game files ship as plain
-files in the app.
+a `game/` folder is never affected. Protection is for desktop, web and Android releases in this version
+([Protection on Android](EXPORTING_MOBILE.md#protection-on-android) says what is different there); an iOS release ignores `export.protect` and says so in a
+warning (also with the default `sign: true`; `"sign": false` stops it, but it also turns off the signing of your other releases,
+since there is no per-platform setting yet), and its game files ship as plain files in the app.
 
 **What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
 [Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
