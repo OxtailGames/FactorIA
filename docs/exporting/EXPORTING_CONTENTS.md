@@ -112,6 +112,102 @@ Link-time optimization (LTO) saved 0.1 MB more on macOS and is not used: it chan
 modules, and the engine keeps its floating-point code identical on every platform. For most games the assets weigh more
 than the player; [Textures](#textures) and `export.exclude` are where an export gets smaller.
 
+## Nothing private in the pack
+
+Before it writes anything, `project.export` (and `factoria export`) scans the files it is about to ship, for every
+platform, and `factoria validate` reports the same findings before any export (as warnings, because it does not know what
+kind of export follows). Two kinds of finding:
+
+- **Secrets**: PEM and OpenSSH private keys, AWS, GitHub, GitLab, Slack, Stripe (live) and Google API keys, `sk-` AI keys,
+  `api_key` / `secret` / `token` / `password` assigned a long random-looking string, any other 40 to 128 character token
+  that looks random (Shannon entropy), and the files that exist to hold credentials: `.jks`, `.keystore`, `.p12`, `.pfx`
+  (also a Java keystore by its first bytes), `.p8`, a DER private key (PKCS#8, RSA or EC) in a `.key` file (a `.key` with PEM text is found by the PEM header; any other `.key`, such as a Keynote
+  presentation, is not a finding), `id_rsa`-style private keys (`id_rsa`, `id_ed25519`, `id_rsa.bak`; never the `.pub`), `.mobileprovision` and `.env` files.
+  In a `--release` export a secret is an **error** and nothing is written. In a development export it is a warning.
+- **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
+  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma` and `.mdp`, which other programs
+  also use, only when the file's first bytes say it is that format). The import produces the PNG, glTF or WAV the game
+  loads, so the source only adds weight and shows how the work was made. It is a **warning** in every export.
+
+Every finding names the file, the line, the rule and a masked excerpt (the first four characters and the length, never the
+secret), says why it must not ship and gives the line that fixes it: leave the file out with `export.exclude`,
+
+```json
+{ "export": { "exclude": ["art/hero.psd"] } }
+```
+
+or, when the finding is not a secret (a hash, an id, a public test key) or the source art ships on purpose, accept it with
+`export.secretScan.allow`: a glob (every rule) or `{path, rule}` (the rule name is in the message). Like `export.exclude`,
+the globs are case-sensitive:
+
+```json
+{ "export": { "secretScan": { "allow": [{ "path": "data/ids.json", "rule": "high-entropy-string" }, "docs/**"] } } }
+```
+
+There is no switch that turns the scan off. A real secret that reached a shipped file is in every copy of the game: rotate
+it at its provider, then keep it out of the project (read it at run time from the player's machine or your server).
+`google-services.json` and `GoogleService-Info.plist` are meant to ship in apps: their API keys are not findings, only a
+private key pasted into them is.
+
+The scan reads text files in 1 MiB chunks (a long line is joined across the cut, so a secret on a chunk boundary is
+seen) up to 32 MiB of text in all, and keeps at most 200 findings of each kind (secrets and source art count apart, so many
+source files never hide a secret). The 32 MiB are spent on script sources first (`.js`, `.ts`, `.lua`, `.py`, `.cs` and everything under `scripts/` and
+`plugins/`), then on every other file up to 1 MiB, and last on the files over 1 MiB (`scripts/` and `plugins/` match whatever their case, and a script over 1 MiB is still
+read before any data file), so what a cap leaves unread is a big data file, never a script. UTF-16 text is read as text only when it starts with
+a byte order mark; the letters are taken from its low bytes, so non-ASCII characters are read approximately (enough for
+keys and tokens, which are ASCII) and a UTF-16 file without a mark is treated as binary and looked at by name only. Every
+other file (a video, a texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs
+nothing. When a cap stops the scan, a warning says so and names the files that were not read to the end, in
+`project.export` and in `project.validate`, including those of a `--release` export, which still fails on every secret found
+before the cap: a release that passes with that warning has not checked those files.
+
+The random-token rule (`high-entropy-string`) looks at a token in quotes, after `=` or `:`, after `- ` in a list or after
+`Bearer`, `Basic` or `Token`, and judges it by the name of its key (the word before the `:` or `=` that precedes it), not
+by the rest of its line (a minified file is one line). It ignores public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----`
+(or any non-private PEM) block while they are base64 rows (an unclosed `BEGIN` ends at the first row that is not base64; in PGP armor the blank
+line and the `Version:` headers stay in the block and the `=AbCd` checksum line ends it);
+`sha512-...` integrity hashes; values of a key whose last word (the name is split on camelCase, `_`, `-` and `.`) is
+`hash`, `digest`, `checksum`, `integrity`, `base64` or `h1`, unless a word of the name is `key`, `secret`, `token`,
+`password`, `private`, `auth` or `credential` (`contentHash` is skipped, `apiKeyBase64` and `keyHash` are not), and `h1:`
+values (go.sum); the base64 of a `data:` URI; and wrapped base64: a run of at least 3 bare rows of base64 of the same
+width (60 to 80 characters, nothing else on the line) that ends with a shorter row, a row with `=` padding or an `-----END ` line, or that follows a line ending in `base64,`
+(a `data:` URI broken into rows). A list of keys of
+the same width, one per line (`openssl rand -base64 48`), has no such end and is scanned; but a list of 3 or more keys of
+one width that ends with a shorter base64 line cannot be told from wrapped base64 and is not reported. `=` counts as
+base64 only as one or two padding characters at the end of a row, so `key=<token>` is not a row. A run of rows that starts like a
+DER private key body is a private key even without its `BEGIN` and `END` lines: a first row starting with `MC4CAQAw` is
+enough, the other key shapes (`MII` + three characters + `IBA`, which an X.509 certificate does not have, `MIG` or `MIH` + one character
++ `AgEA` or `AgEB` (P-256, P-384, P-521), `MHcCAQEE`, an encrypted PKCS#8 `MII...BgkqhkiG9w0BBQ`) need one more row, and the
+body of an OpenSSH key (`b3BlbnNzaC1rZXktdjE`) is enough alone. A private key in DER on one line (`"privateKey": "MIIEvQIB..."`,
+an Apple `.p8` pasted into a value) is found by the same start when the token has at least 40 characters. Tokens that are not secrets and are skipped: an alphabet (every
+character different, or 8 ascending characters in a row: a base64, base62 or nanoid alphabet, the glyphs of a bitmap font) and base64 that
+starts like zlib, gzip or zstd data (`eJw`, `eJx`, `eJy`, `eJz`, `eNo`, `eNp`, `eNq`, `eNr`, `eF4`, `eF5`, `eF6`, `eF7`, `eAE`, `eAF`, `eAG`, `eAH`, `H4sI`, `KLUv`: the layers of a Tiled map; a token that
+starts with `eJa` is still scanned). A JSON Web Token (`eyJ...`) is judged by its
+payload: with role `service_role` it is always a finding; with role `anon` (the anon keys of Supabase and Firebase are public on
+purpose), never; any other (a session token, an Apple MusicKit or App Store Connect token) is a finding after `Bearer` or as the
+value of a secret's name. A secret's
+name (`api_key`, `API_TOKEN`, `SECRET_KEY`, `clientSecret`...) also finds an unquoted value (YAML, `.ini`, `.env`, `export X=...`
+in a shell script) that ends the line or is followed by a space, a tab, `\r`, `#` or `;`, has no `.`, has a `_` or `-` only when it looks random
+(upper case, lower case and digits, or a known prefix such as `sk_live_`, `ghp_`, `npm_`, `shpat_`, `dop_v1_`, `pypi-` or
+`github_pat_`; a short prefix (`key-`, `hf_`, `sk-`, `AKIA`, `sq0`, `xox`) counts only when the rest has that token's length and
+characters). A value, quoted or not, is a game's identifier and not a secret when it has at least three segments between `_` or
+`-`, at least one separator per ten characters and 60 % of the segments shaped like words (`Hidden_Room_Level01_Door`; a
+base64url token has a separator every ~32 characters), or when it is three or more PascalCase / camelCase words
+(`DoorKeyGoldLevel01Cabinet`), unless it has a known prefix. Every value also passes the same length and entropy
+tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
+ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
+included) is always a finding.
+
+A file that cannot be opened is not scanned: `project.export` and `project.validate` warn "could not be opened: not scanned" and
+list it (`ExportReport.secretScan.unreadable`), apart from the warning of the caps. When the 32 MiB cap stops a file in the middle of
+a run of rows, the rows are not judged as tokens, but a run that starts like a private key is still reported.
+
+`project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a
+secret fails the dry run too, as the real export would. `ExportReport.secretScan` (`project.export` JSON) lists every
+finding; hidden files and folders (`.env`, `.git`), `tools/`, `tests/`, everything in `export.exclude` and the folders of
+earlier exports (a folder with a `.factoria-export` marker: an old export kept inside the project is never packed, and a
+warning names it, in the export, the dry run and `project.validate`) are not shipped and so not scanned. A dry run leaves out the same output folder the real export would.
+
 ## Replacing an earlier export
 
 Every export starts by deleting `<out>/<game-slug>-<platform>/` and writing it again, so files you add there do not

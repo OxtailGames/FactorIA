@@ -20,6 +20,7 @@
 #include "fa/core/compress.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa {
 
@@ -196,8 +197,10 @@ struct ProjectExportSettings {
     std::optional<bool> scriptDebugInfo;
     bool script_debug_info(bool release) const { return scriptDebugInfo.value_or(!release); }
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
-    PackExportSettings pack;           // export.pack: the codecs and the file order of game.pak
-    ProtectExportSettings protect;     // export.protect: encrypt and sign game.pak of a release export
+    std::vector<SecretScanAllow>
+        secretScanAllow;            // export.secretScan.allow: findings of the secret scan accepted as not secret
+    PackExportSettings pack;        // export.pack: the codecs and the file order of game.pak
+    ProtectExportSettings protect;  // export.protect: encrypt and sign game.pak of a release export
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;
