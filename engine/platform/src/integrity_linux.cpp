@@ -1,5 +1,6 @@
 // game.integrity() on Linux: the system verifies no code signature of an executable, so the executable is judged by its hash
 // against the one the signed pack recorded (fa/core/integrity.h).
+#include <string>
 #include <system_error>
 
 #include "fa/platform/integrity.h"
@@ -9,7 +10,15 @@ namespace fa {
 std::filesystem::path running_executable_path() {
     std::error_code ec;
     std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return ec ? std::filesystem::path() : self;
+    if (ec) return {};
+    // A running program whose file was replaced or removed reads as "<path> (deleted)": name the file it was.
+    std::string text = self.generic_string();
+    const std::string deleted = " (deleted)";
+    if (text.size() > deleted.size() && text.compare(text.size() - deleted.size(), deleted.size(), deleted) == 0) {
+        text.resize(text.size() - deleted.size());
+        return std::filesystem::path(text);
+    }
+    return self;
 }
 
 CodeSignatureResult running_code_signature() {

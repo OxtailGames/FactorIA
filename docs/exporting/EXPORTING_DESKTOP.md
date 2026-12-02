@@ -610,7 +610,7 @@ while the game runs. Protection makes copying and changing the files of a game t
 **What the game can see.** `game.integrity()` tells a script whether its pack's signature verified, and whether the running
 executable passed the operating system's code-signature check or matches the SHA-256 the export recorded in the signed pack (a
 `.player-hash` entry, written on a signed export after the player was patched with the keys). That lets an online game refuse a
-changed client politely; it is made by the client itself, so a server must not trust it alone
+changed client politely (the files are unchanged since the export, not necessarily yours: a server compares `pack.keyId` with this export's key id); it is made by the client itself, so a server must not trust it alone
 ([game.integrity()](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files), which also says
 how it pairs with the store's integrity service).
 

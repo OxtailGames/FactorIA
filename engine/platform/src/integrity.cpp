@@ -3,6 +3,8 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <system_error>
+#include <thread>
 
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
@@ -28,6 +30,10 @@ Computed compute(const std::shared_ptr<const PackReader>& pack) {
     return c;
 }
 
+// One check per mounted pack, started by the first request. The worker is a detached thread that fulfils a promise, so replacing
+// an entry (another pack was mounted) or leaving the process never waits for a check that is still reading the executable: the
+// thread holds its own copies (the pack, the promise) and the cache is never destroyed (a destructor that ran at exit would have
+// to wait for it, or free what it uses).
 struct Cache {
     std::mutex mutex;
     std::shared_ptr<const PackReader> pack;  // what the future was started for (held, so its address is not reused)
@@ -36,24 +42,43 @@ struct Cache {
 };
 
 Cache& cache() {
-    static Cache c;
-    return c;
+    static Cache* c = new Cache();  // intentionally never freed, see above
+    return *c;
+}
+
+Computed compute_safely(const std::shared_ptr<const PackReader>& pack) {
+    try {
+        return compute(pack);
+    } catch (...) {
+        Computed c;
+        c.report.pack = pack_integrity(nullptr);
+        c.report.executable.detail = "the check of the executable failed unexpectedly";
+        return c;
+    }
 }
 
 std::shared_future<Computed> start_or_get() {
     auto pack = fs::mounted_pack();
     Cache& c = cache();
+    std::shared_future<Computed>
+        old;  // released after the lock: an entry that is replaced is never joined under the mutex
     std::lock_guard<std::mutex> lock(c.mutex);
     if (!c.started || c.pack != pack) {
+        old = std::move(c.future);
         c.pack = pack;
         c.started = true;
-        // The web build has no threads: the check there reads no file, so it runs when asked for.
+        auto promise = std::make_shared<std::promise<Computed>>();
+        c.future = promise->get_future().share();
 #if defined(__EMSCRIPTEN__)
-        const auto policy = std::launch::deferred;
+        // The web build has no threads: the check there reads no file, so it runs now.
+        promise->set_value(compute_safely(pack));
 #else
-        const auto policy = std::launch::async;
+        try {
+            std::thread([pack, promise] { promise->set_value(compute_safely(pack)); }).detach();
+        } catch (const std::system_error&) {
+            promise->set_value(compute_safely(pack));  // no thread to be had: check here, once
+        }
 #endif
-        c.future = std::async(policy, [pack] { return compute(pack); }).share();
     }
     return c.future;
 }
@@ -61,8 +86,6 @@ std::shared_future<Computed> start_or_get() {
 }  // namespace
 
 IntegrityReport integrity_report() { return start_or_get().get().report; }
-
-void integrity_prewarm() { (void)start_or_get(); }
 
 Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, double time) {
     Json pack = Json::object();

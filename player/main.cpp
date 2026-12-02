@@ -41,7 +41,6 @@
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
 #include "fa/core/player_slot.h"
-#include "fa/platform/integrity.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
@@ -747,7 +746,6 @@ int main(int argc, char** argv) {
             "'.\nhint: pass the game folder (factoria_player path/to/game) or a game.pak, or put the game in a 'game' "
             "folder or a game.pak next to the executable (`factoria export` does this).\n");
     }
-    fa::integrity_prewarm();  // game.integrity(): the check of the executable runs in the background from now on
 
     fa::EngineConfig cfg;
     cfg.projectDir = projectDir.string();

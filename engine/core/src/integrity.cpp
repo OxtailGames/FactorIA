@@ -14,9 +14,8 @@ namespace fa {
 namespace {
 
 bool is_sha256_hex(const std::string& s) {
-    return s.size() == 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
-               return std::isdigit(c) || (c >= 'a' && c <= 'f');
-           });
+    return s.size() == 64 &&
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 'a' && c <= 'f'); });
 }
 
 std::string lower(std::string s) {
@@ -71,13 +70,13 @@ PackIntegrity pack_integrity(const PackReader* pack) {
     out.release = pack->is_release();
     if (out.signatureVerified && pack->signer()) out.keyId = crypto::hex_encode(*pack->signer());
     if (!out.signatureVerified) {
-        out.playerHashesNote = out.isSigned ? "the pack's signature was not verified by this player"
-                                            : "the game pack is not signed";
+        out.playerHashesNote =
+            out.isSigned ? "the pack's signature was not verified by this player" : "the game pack is not signed";
         return out;
     }
     if (!pack->contains(kPlayerHashFile)) {
-        out.playerHashesNote = std::string("the signed pack has no ") + kPlayerHashFile +
-                               " (exported by a FactorIA before 0.43)";
+        out.playerHashesNote =
+            std::string("the signed pack has no ") + kPlayerHashFile + " (exported by a FactorIA before 0.43)";
         return out;
     }
     auto bytes = pack->read(kPlayerHashFile);
@@ -104,6 +103,12 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
         out.detail = system.detail;
         return out;
     }
+    if (system.state == CodeSignature::Untrusted) {
+        out.checkedBy = "system";
+        out.ok = true;
+        out.detail = system.detail;
+        return out;
+    }
     // The system has no verdict (unsigned, or no check on this platform): the hash in the signed pack, when there is one.
     const std::string why = system.detail.empty() ? std::string() : " (" + system.detail + ")";
     if (exe.empty()) {
@@ -111,9 +116,10 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
         return out;
     }
     if (!pack.present) {
-        out.detail = "no game pack is mounted (a development run from a folder), so there is no recorded hash to compare the "
-                     "executable with" +
-                     why;
+        out.detail =
+            "no game pack is mounted (a development run from a folder), so there is no recorded hash to compare the "
+            "executable with" +
+            why;
         return out;
     }
     if (pack.playerHashes.empty()) {
@@ -129,7 +135,10 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
     }
     out.checkedBy = "hash";
     if (it == pack.playerHashes.end()) {
-        out.detail = "this executable (" + name + ") is not one of the player files the export recorded in the signed pack";
+        out.detail =
+            "this executable (" + name +
+            ") is not one of the player files the export recorded in the signed pack: "
+            "it was renamed, or it is another program; export the game again, or keep the file name the export gave it";
         return out;
     }
     auto actual = sha256_file_hex(exe);
@@ -139,8 +148,9 @@ ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::files
     }
     out.ok = actual.value() == it->second;
     out.detail = out.ok ? "the SHA-256 of " + name + " is the one the export recorded in the signed pack"
-                        : "the SHA-256 of " + name + " is not the one the export recorded in the signed pack: the executable "
-                          "was changed after the export";
+                        : "the SHA-256 of " + name +
+                              " is not the one the export recorded in the signed pack: the executable "
+                              "was changed after the export";
     return out;
 }
 

@@ -69,26 +69,31 @@ std::optional<InstallerIntegrity> installer_integrity() {
     jobject pm = call_object(env, activity, "getPackageManager", "()Landroid/content/pm/PackageManager;");
     if (!pm || !packageJ) {
         out.detail = "the PackageManager is not available";
+        if (pm) env->DeleteLocalRef(pm);
+        if (packageJ) env->DeleteLocalRef(packageJ);
         return out;
     }
     // Who installed it: getInstallSourceInfo (API 30), else getInstallerPackageName.
     jstring installer = nullptr;
     if (act->sdkVersion >= 30) {
-        jobject source = call_object(env, pm, "getInstallSourceInfo", "(Ljava/lang/String;)Landroid/content/pm/InstallSourceInfo;", packageJ);
+        jobject source = call_object(env, pm, "getInstallSourceInfo",
+                                     "(Ljava/lang/String;)Landroid/content/pm/InstallSourceInfo;", packageJ);
         if (source) {
-            installer = static_cast<jstring>(call_object(env, source, "getInstallingPackageName", "()Ljava/lang/String;"));
+            installer =
+                static_cast<jstring>(call_object(env, source, "getInstallingPackageName", "()Ljava/lang/String;"));
             env->DeleteLocalRef(source);
         }
     } else {
-        installer = static_cast<jstring>(call_object(env, pm, "getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", packageJ));
+        installer = static_cast<jstring>(
+            call_object(env, pm, "getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", packageJ));
     }
     out.installerPackage = android_string(env, installer);
     if (installer) env->DeleteLocalRef(installer);
     // The signing certificates: PackageInfo.signingInfo (API 28, GET_SIGNING_CERTIFICATES = 0x08000000), else .signatures
     // (GET_SIGNATURES = 0x40).
     const bool signingInfo = act->sdkVersion >= 28;
-    jobject info = call_object(env, pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", packageJ,
-                               static_cast<jint>(signingInfo ? 0x08000000 : 0x40));
+    jobject info = call_object(env, pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+                               packageJ, static_cast<jint>(signingInfo ? 0x08000000 : 0x40));
     jobjectArray signatures = nullptr;
     if (info) {
         jclass infoCls = env->GetObjectClass(info);
@@ -112,11 +117,15 @@ std::optional<InstallerIntegrity> installer_integrity() {
         for (jsize i = 0; i < n && i < 16; ++i) {
             jobject signature = env->GetObjectArrayElement(signatures, i);
             if (!signature) continue;
-            if (std::string hash = sha256_of_signature(env, signature); !hash.empty()) out.signingCertSha256.push_back(hash);
+            if (std::string hash = sha256_of_signature(env, signature); !hash.empty())
+                out.signingCertSha256.push_back(hash);
             env->DeleteLocalRef(signature);
         }
         env->DeleteLocalRef(signatures);
     }
+    if (info) env->DeleteLocalRef(info);
+    env->DeleteLocalRef(pm);
+    env->DeleteLocalRef(packageJ);
     if (out.signingCertSha256.empty()) out.detail = "the APK's signing certificates could not be read";
     return out;
 }

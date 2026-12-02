@@ -37,8 +37,8 @@ struct MountedSignedPack {
         const auto s = seed();
         const auto pub = crypto::detail::ed25519_public_from_seed(s);
         w.set_signer([s, pub](std::span<const std::uint8_t> message) {
-            return Result<std::vector<std::uint8_t>>(
-                crypto::encode_signature_file(crypto::key_id_of(pub), crypto::detail::ed25519_sign_with_seed(s, message)));
+            return Result<std::vector<std::uint8_t>>(crypto::encode_signature_file(
+                crypto::key_id_of(pub), crypto::detail::ed25519_sign_with_seed(s, message)));
         });
         REQUIRE(w.write(dir / "game.pak").ok());
         PackOpenOptions o;
@@ -91,8 +91,10 @@ TEST_CASE("integrity: the executable is judged by the signed pack's hash where t
         CHECK(r.pack.signatureVerified);
         CHECK(r.pack.keyId.size() == 16);
         // macOS and Windows answer for a signed program themselves; Linux (and an unsigned program) uses the hash.
-        if (r.executable.checkedBy == "hash") CHECK(r.executable.ok);
-        else CHECK(r.executable.checkedBy == "system");
+        if (r.executable.checkedBy == "hash")
+            CHECK(r.executable.ok);
+        else
+            CHECK(r.executable.checkedBy == "system");
         CHECK(integrity_to_json(r, 0, 0)["pack"]["keyId"] == r.pack.keyId);
     }
     {

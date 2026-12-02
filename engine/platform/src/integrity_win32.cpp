@@ -1,13 +1,24 @@
 // game.integrity() on Windows: WinVerifyTrust answers whether the .exe carries an Authenticode signature that still verifies
 // (a later signature of the export, by the developer's certificate). An unsigned .exe falls back to the hash in the signed pack.
+// Only a digest that does not match (the file was changed after it was signed) is "Invalid"; a certificate this machine does not
+// trust (expired, unknown root, no chain, revocation not reachable) leaves the signature intact and is reported as "Untrusted".
 #include <windows.h>
 #include <softpub.h>
 #include <wintrust.h>
+#include <wincrypt.h>
 
 #include <cstdio>
 #include <string>
 
 #include "fa/platform/integrity.h"
+
+// Older MinGW headers lack some of these (the values are the documented ones).
+#ifndef WTD_REVOCATION_CHECK_NONE
+#define WTD_REVOCATION_CHECK_NONE 0x00000010
+#endif
+#ifndef WTD_CACHE_ONLY_URL_RETRIEVAL
+#define WTD_CACHE_ONLY_URL_RETRIEVAL 0x00001000
+#endif
 
 namespace fa {
 
@@ -33,6 +44,58 @@ std::string hex32(unsigned long v) {
     return text;
 }
 
+// The digest or the signature itself is wrong: the file was changed after it was signed.
+bool is_tampering(unsigned long code) {
+    return code == static_cast<unsigned long>(TRUST_E_BAD_DIGEST) ||
+           code == static_cast<unsigned long>(CRYPT_E_HASH_VALUE);
+}
+
+// The signature is intact but the certificate is not trusted here (or a list that says so could not be reached).
+bool is_untrusted(unsigned long code) {
+    static const unsigned long codes[] = {
+        static_cast<unsigned long>(CERT_E_EXPIRED),
+        static_cast<unsigned long>(CERT_E_UNTRUSTEDROOT),
+        static_cast<unsigned long>(CERT_E_UNTRUSTEDCA),
+        static_cast<unsigned long>(CERT_E_UNTRUSTEDTESTROOT),
+        static_cast<unsigned long>(CERT_E_CHAINING),
+        static_cast<unsigned long>(CERT_E_REVOKED),
+        static_cast<unsigned long>(CERT_E_REVOCATION_FAILURE),
+        static_cast<unsigned long>(CRYPT_E_REVOCATION_OFFLINE),
+        static_cast<unsigned long>(CERT_E_WRONG_USAGE),
+        static_cast<unsigned long>(CERT_E_PURPOSE),
+        static_cast<unsigned long>(CERT_E_ROLE),
+        static_cast<unsigned long>(CERT_E_VALIDITYPERIODNESTING),
+        static_cast<unsigned long>(TRUST_E_SUBJECT_NOT_TRUSTED),
+        static_cast<unsigned long>(TRUST_E_EXPLICIT_DISTRUST),
+    };
+    for (unsigned long c : codes)
+        if (c == code) return true;
+    return false;
+}
+
+// The display name of the certificate that signed the file, "" when it cannot be read. `state` is the WinVerifyTrust state handle
+// (WTD_STATEACTION_VERIFY not yet closed).
+std::string signer_subject(HANDLE state) {
+    if (!state) return {};
+    CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(state);
+    if (!provider) return {};
+    CRYPT_PROVIDER_SGNR* signer = WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0);
+    if (!signer) return {};
+    CRYPT_PROVIDER_CERT* cert = WTHelperGetProvCertFromChain(signer, 0);
+    if (!cert || !cert->pCert) return {};
+    const DWORD n = CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring wide(n, L'\0');
+    CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, wide.data(), n);
+    wide.resize(n - 1);
+    const int bytes =
+        WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return {};
+    std::string out(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), out.data(), bytes, nullptr, nullptr);
+    return out;
+}
+
 }  // namespace
 
 CodeSignatureResult running_code_signature() {
@@ -56,17 +119,29 @@ CodeSignatureResult running_code_signature() {
     const HWND no_window = reinterpret_cast<HWND>(INVALID_HANDLE_VALUE);
     GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     const LONG status = WinVerifyTrust(no_window, &action, &data);
+    const unsigned long code = static_cast<unsigned long>(status);
+    // Who signed it (a server compares this with the certificate the publisher uses; docs: "What it does not prove").
+    std::string subject;
+    if (!is_tampering(code) && code != static_cast<unsigned long>(TRUST_E_NOSIGNATURE))
+        subject = signer_subject(data.hWVTStateData);
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(no_window, &action, &data);
-    const unsigned long code = static_cast<unsigned long>(status);
-    if (status == ERROR_SUCCESS) return {CodeSignature::Valid, "the Authenticode signature of the executable is valid"};
+    const std::string by = subject.empty() ? std::string() : ", signed by \"" + subject + "\"";
+    if (status == ERROR_SUCCESS)
+        return {CodeSignature::Valid,
+                "the Authenticode signature of the executable is valid" + by + "; the system checked it"};
     if (code == static_cast<unsigned long>(TRUST_E_NOSIGNATURE) ||
         code == static_cast<unsigned long>(TRUST_E_SUBJECT_FORM_UNKNOWN) ||
         code == static_cast<unsigned long>(TRUST_E_PROVIDER_UNKNOWN))
         return {CodeSignature::Unsigned, "the executable has no Authenticode signature"};
-    if (code == static_cast<unsigned long>(TRUST_E_BAD_DIGEST))
-        return {CodeSignature::Invalid, "the executable was changed after it was signed (WinVerifyTrust " + hex32(code) + ")"};
-    return {CodeSignature::Invalid, "the Authenticode signature of the executable does not verify (WinVerifyTrust " + hex32(code) + ")"};
+    if (is_tampering(code))
+        return {CodeSignature::Invalid,
+                "the executable was changed after it was signed (WinVerifyTrust " + hex32(code) + ")"};
+    if (is_untrusted(code))
+        return {CodeSignature::Untrusted,
+                "signature intact, certificate not trusted on this machine: " + hex32(code) + by};
+    // Anything else (a system error, a format the provider cannot read): the system gave no verdict, the hash decides.
+    return {CodeSignature::Unavailable, "WinVerifyTrust gave no verdict (" + hex32(code) + ")"};
 }
 
 std::optional<ExecutableIntegrity> platform_executable_answer() { return std::nullopt; }

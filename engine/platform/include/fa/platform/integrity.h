@@ -3,11 +3,12 @@
 // this adds what only the operating system knows: the code signature of the running executable (macOS: SecStaticCodeCheckValidity,
 // Windows: WinVerifyTrust) and, on Android, who installed the app and which certificates signed it.
 //
-// Cost. The pack's flags are read at once. The executable is checked ONCE per mounted pack, in a worker thread that the first
-// request (integrity_prewarm() at startup, else the first integrity_report() call) starts: the system's signature check takes a
-// few ms; where the system cannot check it (Linux, an unsigned Windows .exe) and the signed pack records a hash, the whole executable
-// (tens of MB) is read and hashed with SHA-256, ~0.1 s in the background. integrity_report() waits for that thread when it has
-// not finished (the call is synchronous) and answers from the cache afterwards.
+// Cost. Nothing is read until the first integrity_report() (a game that never asks pays nothing: no hash at launch). That first
+// request starts the check of the executable in a worker thread and waits for it: the system's signature check takes a few ms;
+// where the system cannot check it (Linux, an unsigned Windows .exe) and the signed pack records a hash, the whole executable
+// (tens of MB) is read and hashed with SHA-256, ~0.1 s on a desktop disk, ~1 s on a slow one. The answer is then cached for the
+// mounted pack (a second call returns at once). A script that cares calls game.integrity() at a loading screen, not in the middle
+// of play. The worker is detached and the cache is never destroyed, so replacing the pack or quitting never waits for it.
 //
 // WHAT IT IS NOT: the report comes from the program it describes; a modified client can lie (see fa/core/integrity.h).
 #pragma once
@@ -26,9 +27,10 @@ namespace fa {
 // Android only: who installed this app and which certificate(s) signed its APK, for a server to judge.
 struct InstallerIntegrity {
     std::string packageName;
-    std::string installerPackage;                // "com.android.vending" for Google Play; "" when the system names none (sideloaded)
-    std::vector<std::string> signingCertSha256;  // lower-case hex SHA-256 of each APK signing certificate (DER), as `apksigner` prints it
-    std::string detail;                          // "" when everything was read, else what could not be
+    std::string installerPackage;  // "com.android.vending" for Google Play; "" when the system names none (sideloaded)
+    std::vector<std::string>
+        signingCertSha256;  // lower-case hex SHA-256 of each APK signing certificate (DER), as `apksigner` prints it
+    std::string detail;     // "" when everything was read, else what could not be
 };
 
 struct IntegrityReport {
@@ -39,9 +41,6 @@ struct IntegrityReport {
 
 // The report for the pack mounted now (fs::mounted_pack()); computed once per mounted pack, see "Cost" above.
 IntegrityReport integrity_report();
-// Starts the check in the background so a later integrity_report() finds it done. The player calls it after mounting its pack;
-// calling it twice, or never, is fine.
-void integrity_prewarm();
 // The script's object: { pack, executable, installer?, checkedAt: {frame, time} }. `frame` and `time` are the engine's, not the
 // wall clock.
 Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, double time);

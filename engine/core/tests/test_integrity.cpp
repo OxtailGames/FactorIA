@@ -41,7 +41,9 @@ crypto::Ed25519Seed test_seed(std::uint8_t first) {
     for (std::size_t i = 0; i < s.size(); ++i) s[i] = std::uint8_t(first + 7 * i);
     return s;
 }
-crypto::Ed25519PublicKey public_of(std::uint8_t first) { return crypto::detail::ed25519_public_from_seed(test_seed(first)); }
+crypto::Ed25519PublicKey public_of(std::uint8_t first) {
+    return crypto::detail::ed25519_public_from_seed(test_seed(first));
+}
 
 Bytes bytes_of(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
@@ -94,7 +96,8 @@ TEST_CASE("integrity: the player-hash entry round-trips and rejects what is not 
     auto bad = parse_player_hashes("{\"version\":1,\"files\":{\"mygame\":\"ABC\"}}");
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("mygame") != std::string::npos);
-    CHECK_FALSE(parse_player_hashes("{\"version\":1,\"files\":{\"x\":\"" + std::string(64, 'A') + "\"}}").ok());  // upper case
+    CHECK_FALSE(
+        parse_player_hashes("{\"version\":1,\"files\":{\"x\":\"" + std::string(64, 'A') + "\"}}").ok());  // upper case
 }
 
 TEST_CASE("integrity: pack_integrity says what the mount saw") {
@@ -183,6 +186,14 @@ TEST_CASE("integrity: judge_executable") {
         CHECK(bad.checkedBy == "system");
         CHECK_FALSE(bad.ok);
         CHECK(bad.detail == "changed");
+    }
+    SUBCASE("an intact signature whose certificate this machine does not trust is not a changed file") {
+        const ExecutableIntegrity r = judge_executable(
+            PackIntegrity{}, exe,
+            {CodeSignature::Untrusted, "signature intact, certificate not trusted on this machine: 0x800B0109"});
+        CHECK(r.checkedBy == "system");
+        CHECK(r.ok);
+        CHECK(r.detail.find("not trusted on this machine") != std::string::npos);
     }
     SUBCASE("the recorded hash matches") {
         const ExecutableIntegrity r = judge_executable(signedPack, exe, none);

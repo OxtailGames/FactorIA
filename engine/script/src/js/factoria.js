@@ -2389,8 +2389,8 @@
     sceneProps() { return N.sceneProps(); },
     // What this copy of the game can tell about its own files: { pack: { present, encrypted, signed, signatureVerified, keyId?, release },
     // executable: { checkedBy: "system" | "hash" | "none", ok, detail }, installer?: (Android only) { packageName, installerPackage,
-    // signingCertSha256 }, checkedAt: { frame, time } }. Synchronous: the executable is checked once, in a background thread the
-    // player starts at launch; a call in the first frames waits for it (about 0.1 s at most). A fresh frozen object each call. A
+    // signingCertSha256 }, checkedAt: { frame, time } }. Synchronous and lazy: nothing is read until the first call, which starts
+    // the check of the executable in a background thread and waits for it (about 0.1 s at most); later calls answer at once. A fresh frozen object each call. A
     // modified client can lie: a server must not trust this alone (docs/platform/PLATFORM_API.md, "game.integrity()").
     integrity() {
       const deepFreeze = (o) => {

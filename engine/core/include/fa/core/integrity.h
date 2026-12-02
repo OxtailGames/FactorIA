@@ -52,6 +52,9 @@ enum class CodeSignature {
     Valid,        // the signature is intact (macOS: SecStaticCodeCheckValidity; Windows: WinVerifyTrust)
     Invalid,      // there is a signature and it does not verify: the file was changed after signing
     Unsigned,     // the program is not signed
+    Untrusted,  // the signature is intact (the file was not changed since it was signed) but this machine does not trust the
+    // certificate: an expired one with no timestamp, an unknown root, a chain it cannot build, a revocation list it
+    // cannot reach (Windows). Reported as "system", ok, with the reason in the detail: it says nothing against the file.
 };
 struct CodeSignatureResult {
     CodeSignature state = CodeSignature::Unavailable;
@@ -60,13 +63,14 @@ struct CodeSignatureResult {
 
 // What was checked about the executable.
 struct ExecutableIntegrity {
-    std::string checkedBy = "none";  // "system" (the OS verified the code signature), "hash" (SHA-256 against the pack), "none"
-    bool ok = false;                 // true only when a check ran and passed: "none" is never ok
-    std::string detail;              // one sentence that says what was checked, or why nothing was
+    std::string checkedBy =
+        "none";          // "system" (the OS verified the code signature), "hash" (SHA-256 against the pack), "none"
+    bool ok = false;     // true only when a check ran and passed: "none" is never ok
+    std::string detail;  // one sentence that says what was checked, or why nothing was
 };
 
 // The decision, with its inputs given (so the tests need no operating system): a signature the system calls valid or invalid
-// decides ("system"); else the SHA-256 of `exe` (read in chunks, a file of tens of MB takes ~0.1 s) is compared with the hash the
+// decides ("system"; Untrusted is also "system" and ok, see CodeSignature); else the SHA-256 of `exe` (read in chunks, a file of tens of MB takes ~0.1 s) is compared with the hash the
 // signed pack recorded under the file's name ("hash"); else nothing was checked ("none", with the reason).
 ExecutableIntegrity judge_executable(const PackIntegrity& pack, const std::filesystem::path& exe,
                                      const CodeSignatureResult& system);

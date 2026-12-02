@@ -179,6 +179,8 @@ def main():
                   "integrity: keyId is the signer's 16 hex characters (%s; export said %s)" % (pack_info.get("keyId"), key_id), said)
             check(exe_info["checkedBy"] == expected_by and exe_info["ok"] is True,
                   "integrity: the executable is ok, checked by %s (%s)" % (expected_by, exe_info), str(exe_info))
+            if HOST == "macos":
+                check("ad hoc" in exe_info["detail"], "integrity: the detail says the macOS signature is ad hoc", str(exe_info))
             check(report["checkedAt"]["frame"] >= 0 and "installer" not in report, "integrity: checkedAt is the engine's, no installer on a desktop")
         plain_report = integrity_of(play(plain_export[0], "plain-integrity")[1])
         if check(plain_report is not None, "the unprotected game prints game.integrity()"):
