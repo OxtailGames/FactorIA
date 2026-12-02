@@ -704,3 +704,27 @@ TEST_CASE("ci workflows: every job with the Windows ccache shim hashes the compi
     // ci.yml: windows, bench-baselines, perf-baselines; release.yml: package. Fewer means the search found nothing.
     CHECK(shims >= 4);
 }
+
+// Maven Central answers 429 to a runner that downloads every Gradle dependency on every run (release run 46787256017: both
+// attempts of the Android smoke test failed). Every job that runs the Android export restores the Gradle cache
+// (docs/design/BUILDING_CI.md, "Gradle cache") and waits before its second attempt.
+TEST_CASE("ci workflows: every job that runs the Android export restores a Gradle cache and waits before a retry") {
+    std::size_t exports = 0;
+    for (const char* file : {"ci.yml", "release.yml"}) {
+        std::string yaml = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / file);
+        std::erase(yaml, '\r');
+        for (const std::string& name : job_names(yaml)) {
+            const std::string job = job_of(yaml, name);
+            if (!has_text(job, "export ") || !has_text(job, "--platform android --out")) continue;
+            ++exports;
+            INFO(file << ", job `" << name << "` runs `factoria export --platform android`");
+            CHECK(has_text(job, "actions/cache/restore@"));
+            CHECK(has_text(job, "~/.gradle/caches/modules-2"));
+            CHECK(has_text(job, "~/.gradle/wrapper/dists"));
+            CHECK(has_text(job, "restore-keys: gradle-${{ runner.os }}-"));
+            CHECK(has_text(job, "received status code (429|5)"));
+            CHECK(has_text(job, "sleep "));
+        }
+    }
+    CHECK(exports == 2);  // ci.yml: android-apk; release.yml: package
+}

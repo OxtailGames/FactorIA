@@ -282,6 +282,26 @@ the step at once with that message instead of timing out. The Android game also 
 `android-apk` with the NDK, outside the game's folder through `FA_CI_PLUGINS`), and the emulator job checks that its
 script got the plugin's answers. What they cover and what not is in [MOBILE.md](../MOBILE.md).
 
+### Gradle cache
+
+The Android export (`factoria export --platform android`) runs the generated project's `./gradlew` with the default
+Gradle user home (`~/.gradle`; nothing sets `GRADLE_USER_HOME`). Gradle downloads its distribution (services.gradle.org)
+and every plugin and library (plugins.gradle.org, Maven Central, Google's Maven), and Maven Central answers `429 Too Many
+Requests` to a runner that asks for all of them on every run (release run 46787256017 failed both attempts of the
+Android smoke test that way; `main` once failed with "Could not find kotlin-stdlib").
+
+- Cached: `~/.gradle/caches/modules-2` (the libraries) and `~/.gradle/wrapper/dists` (the Gradle distribution).
+- Key: `gradle-<os>-<run id>` with the restore prefix `gradle-<os>-`: one rolling cache, the newest of the ref (a pull
+  request falls back to `main`'s). It is not keyed on the template's versions: Gradle fetches whatever the cache lacks
+  (a new AGP or Kotlin version only downloads its own files) and `ci-prune-caches.sh gradle-Linux-` keeps one cache per ref.
+- `android-apk` of `ci.yml` restores it, saves it after a successful export and prunes the ref's older ones. The `package`
+  job of `release.yml` only restores it (a tag's own cache is visible to no other ref, so the release gets `main`'s).
+- Both jobs run the export twice at most: after a failure whose output names a failed download (`could not
+  resolve|get|download`, timeouts, status 429 or 5xx) they wait (90 s in CI, 120 s in the release) and run it again,
+  which downloads only what is still missing. Any other failure ends the step at once.
+- `ci workflows: every job that runs the Android export restores a Gradle cache ...` (`ci_workflow_test.cpp`) fails for
+  an export job without the restore or the wait.
+
 ### Pinned actions and downloads
 
 What a workflow runs is named by its content, never by a name someone can move.
