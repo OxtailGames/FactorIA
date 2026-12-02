@@ -222,7 +222,8 @@ struct ExportReport {
         0;  // web export: their total, about gzip (the deflate size of the zip plus the 18 bytes of a gzip frame)
     SecretScanResult secretScan;  // what the scan for secrets and source art found in the files that ship (a release
     // export with a secret stops before this; development exports list it as warnings too)
-    ExportProtect protect;  // release desktop and web export with export.protect encrypt or sign; inactive otherwise
+    ExportProtect
+        protect;  // release export (desktop, web, Android, iOS) with export.protect encrypt or sign; inactive otherwise
     std::vector<std::string> nextSteps;  // what the user does next, in order
     std::vector<std::string> warnings;   // non-fatal problems
     // The size report as text lines (what `factoria export` prints): the largest folders and, for the web, the files and the download

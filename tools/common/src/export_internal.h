@@ -392,6 +392,13 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report);
 
+// export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go to the
+// build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the pack key is
+// hidden behind the mask as in the finished app, the signing seed is never in it), written to <export>/player_slot.bin and put
+// into the linked player by platforms/common/patch_player_slot.cmake.
+inline constexpr std::size_t kIosPlayerSlotBlobSize = 120;
+Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& protection);
+
 // ---- assets (export_assets.cpp, export_textures.cpp, export_audio.cpp) -------------------------------
 
 // What the asset steps work on. A step may replace a shipped file by a converted one (assets/hero.png ->

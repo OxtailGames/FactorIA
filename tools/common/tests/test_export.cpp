@@ -66,6 +66,16 @@ std::string make_project(const testing::TempDir& tmp, const std::string& name = 
     return dir;
 }
 
+// A release export signs the pack by default (export.protect, which an iOS export has too): these tests look at the game
+// folder of an unprotected release export and must not make keys in the developer's key store.
+void turn_off_protection(const std::string& projectDir) {
+    const stdfs::path file = stdfs::path(projectDir) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["protect"] = Json::object({{"sign", false}, {"encrypt", false}});
+    testing::write_all(file, j->dump(2));
+}
+
 // Sets (or, with nullptr, clears) an environment variable for the life of the object.
 struct ScopedEnv {
     std::string name;
@@ -740,6 +750,7 @@ TEST_CASE("export: android orientation and keyword ids") {
 TEST_CASE("export: ios source mode produces a script and the game folder") {
     testing::TempDir tmp;
     std::string proj = make_project(tmp);
+    turn_off_protection(proj);
     ExportOptions o;
     o.projectDir = proj;
     o.platform = "ios";
@@ -960,10 +971,10 @@ TEST_CASE("export: ios prebuilt mode writes a project that links the downloaded 
     CHECK(r->to_json()["mode"] == "prebuilt");
     stdfs::path root = r->outputDir;
 
-    for (const char* f :
-         {"CMakeLists.txt", "cmake/plist.cmake", "cmake/Info.plist.in", "cmake/copy_game.cmake", "build_ios.sh",
-          "game/factoria.json", "lib/iphoneos/libfactoria_player_main.a", "lib/iphoneos/libfa_core.a",
-          "lib/iphonesimulator/libfactoria_player_main.a", "lib/iphonesimulator/libfa_core.a"})
+    for (const char* f : {"CMakeLists.txt", "cmake/plist.cmake", "cmake/Info.plist.in", "cmake/copy_game.cmake",
+                          "cmake/game_pack.cmake", "cmake/patch_player_slot.cmake", "build_ios.sh",
+                          "game/factoria.json", "lib/iphoneos/libfactoria_player_main.a", "lib/iphoneos/libfa_core.a",
+                          "lib/iphonesimulator/libfactoria_player_main.a", "lib/iphonesimulator/libfa_core.a"})
         CHECK_MESSAGE(stdfs::exists(root / f), f);
     CHECK(testing::read_all(root / "lib/iphonesimulator/libfa_core.a") == "fake core iphonesimulator");
     CHECK_FALSE(stdfs::exists(root / "game/ENGINE_FEEDBACK.json"));
@@ -1269,6 +1280,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
         edit_project([](Json& p) {
             p["platform"]["ads"]["appIds"] = Json::parse(R"({"ios": "ca-app-pub-1234567890123456~0987654321"})");
         });
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1284,6 +1296,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
     }
 
     SUBCASE("a release export without the app id warns and carries the sample, so the app still starts") {
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1483,6 +1496,7 @@ TEST_CASE("export: ios needs both prebuilt slices, or says what to do") {
 TEST_CASE("export: command project.export (MCP tool project_export)") {
     testing::TempDir tmp;
     std::string proj = make_project(tmp);
+    turn_off_protection(proj);
     CommandRegistry reg;
     register_export_commands(reg, proj);
     REQUIRE(reg.has("project.export"));

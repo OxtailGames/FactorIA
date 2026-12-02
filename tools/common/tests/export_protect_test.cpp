@@ -311,25 +311,3 @@ TEST_CASE(
     for (const auto& entry : stdfs::recursive_directory_iterator(r->outputDir))
         CHECK(entry.path().filename().string().find(".compare") == std::string::npos);
 }
-
-TEST_CASE("export protect: an iOS release warns that protection is not for iOS yet, with the default sign") {
-    Setup s(false, std::nullopt);
-    ExportOptions o = s.options("ios", true);
-    const stdfs::path mobile = s.tmp.sub("download/mobile");
-    for (const char* slice : {"iphoneos", "iphonesimulator"})
-        testing::write_all(mobile / "ios" / slice / "libfactoria_player_main.a", "fake");
-    o.mobileDir = mobile.string();
-    auto r = export_project(o);
-    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-    bool said = false;
-    for (const std::string& w : r->warnings)
-        said = said || (w.find("export.protect") != std::string::npos &&
-                        w.find("desktop, web and Android only in this version") != std::string::npos);
-    CHECK(said);
-    // A development export of the same project says nothing about it.
-    ExportOptions dev = o;
-    dev.release = false;
-    auto d = export_project(dev);
-    REQUIRE_MESSAGE(d.ok(), (d.ok() ? "" : d.error().to_string()));
-    for (const std::string& w : d->warnings) CHECK(w.find("export.protect") == std::string::npos);
-}

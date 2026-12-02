@@ -173,7 +173,8 @@ A release export for Android (`--release`, the Gradle project, the APK or the AA
   ship an app that cannot open its game.
   The patch is an input of the Gradle task (`factoriaProtect`: the key ids and the pack key's hash, and the path, size and
   modification time of that `factoria`), so building again after the export changed `export.protect` or the keys, or with a new
-  `factoria`, patches the libraries again; the patched libraries carry the pack key, so the task never uses Gradle's build cache. It covers every build type and flavor (`merge<Variant>NativeLibs`), not the test variants.
+  `factoria`, patches the libraries again; the patched libraries carry the pack key, so the task never uses Gradle's
+  build cache. It covers every build type and flavor (`merge<Variant>NativeLibs`), not the test variants.
 - A player that holds keys never runs loose files: without a `game.pak` in the APK it stops with a message instead of looking for
   a game folder. A changed pack gets the same "The game's files were changed or damaged. Install the game again." as on the desktop: a
   block found changed, at the start or while the game runs, shows that message in a dialog (`factoria.engine.FatalDialog`, one of the Java classes
@@ -250,6 +251,32 @@ From the project's [platform settings](EXPORTING_SETUP.md#platform-settings) the
 it; when the catalog has products it also writes `Products.storekit` (with or without a store plugin), which the
 Xcode scheme uses to sell the products when the project runs from Xcode, with one localization per language of the game
 ([PLATFORM.md](../platform/PLATFORM_APPLE_GOOGLE.md#6-apple-storekit-2-game-center-and-icloud)).
+
+**Protecting the game files on iOS.** A `--release` export signs the game's pack (`export.protect.sign`, on by default) and
+encrypts it when `export.protect.encrypt` is true, as on the desktop ([Protecting the game files](EXPORTING_DESKTOP.md#protecting-the-game-files)
+says what that stops, what it does not and what it costs). With protection on, the export has no `game/` folder: it writes
+`game.pak` and `player_slot.bin` (and `FACTORIA_NOTICES.txt`, which the app bundle gets too) next to `build_ios.sh`, and the script passes them to CMake as `FA_GAME_PACK` and
+`FA_GAME_PLAYER_SLOT` instead of `FA_GAME_PROJECT_DIR`. The app bundles `game.pak` at its root and opens only it: with the pack missing
+the player says so, it never falls back to a `game/` folder. A pack that was changed, or signed by another key, shows
+"The game's files were changed or damaged. Install the game again." in an alert (a `UIAlertController` with an OK button) and ends
+the game when the player presses OK or after 15 seconds (the technical detail goes to the device log). A block that is found
+changed while the game runs does the same, also when the main thread reads it: the player then stops the game's drawing and
+keeps the alert alive itself (checked in the iOS simulator with a changed byte in `game.pak`); with no window yet it ends at once, with the message in the console and the log only.
+The exported keys must get into a player that Xcode links after the export, so the export cannot patch it as it does a desktop player.
+The factoria_player target has a build phase (`platforms/ios/game_pack.cmake`, a Run Script phase after the link and before Xcode
+signs the app (a build that signs nothing, such as `build_ios.sh --simulator`, gets an ad-hoc signature again from the phase, since the simulator kills a program whose signature no longer matches), in the app that is being built: an Archive builds it in another folder than `build/Release-iphoneos`, and the phase follows it there) that runs `cmake -P cmake/patch_player_slot.cmake` (in source mode, `platforms/common/patch_player_slot.cmake` of the engine)
+on the app's executable and on its `.debug.dylib` (Xcode 16 and later debug builds), so the code signature covers the patched
+bytes. The script reads the program in pieces, refuses a slot of another version or a program with more than two slots (one per
+architecture) before it writes anything, and a `FA_GAME_PACK` without `FA_GAME_PLAYER_SLOT` stops the configuration. It needs CMake, which `build_ios.sh` needs anyway, and nothing else installed.
+
+*Where the keys live.* The export folder holds `player_slot.bin` (120 bytes: the player slot's content, with the pack key behind a
+random mask exactly as in the finished app, and the public key that checks the signature) and `game.pak` (no key). The signing
+seed never leaves `~/.factoria/keys/projects/<name>/` (or the environment of a CI). The Xcode project that `build_ios.sh`
+generates in `build/` and its CMake cache hold only the paths of both files, never the bytes of a key, and the build writes no
+temporary copy of them. Treat the export folder as you would the game itself: whoever has `player_slot.bin` and the pack
+has what a player's executable holds, and nothing more. Keep both files together, from the same export: a `game.pak` of another export
+does not open with the keys of this one. The mask only stops `strings` and a search for random-looking bytes, so, as on the desktop, a
+player who reads the memory of the running game gets the files.
 
 ```
 my-game-ios/                        prebuilt mode (the download for macOS)

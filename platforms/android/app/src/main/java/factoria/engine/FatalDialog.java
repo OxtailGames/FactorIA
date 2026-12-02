@@ -14,14 +14,21 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 
 public final class FatalDialog {
     private static final long AUTO_CLOSE_MS = 15000;
     private static final long EXIT_DELAY_MS = 300;  // the system gets the finish before the process goes
 
+    private static boolean closing;  // the button and the timer both end here: the first one starts the exit, the other does nothing
+
     private FatalDialog() {}
 
     private static void close(final Activity activity) {
+        synchronized (FatalDialog.class) {
+            if (closing) return;
+            closing = true;
+        }
         try {
             activity.finishAndRemoveTask();
         } catch (RuntimeException e) {
@@ -38,7 +45,9 @@ public final class FatalDialog {
                 } catch (InterruptedException e) {
                     // exit now
                 }
-                System.exit(1);
+                // Not System.exit: it runs the static destructors of the native libraries while the engine's threads are still
+                // running. The process is killed as a crash would, with nothing running in it.
+                Process.killProcess(Process.myPid());
             }
         }, "factoria-fatal-exit");
         exit.setDaemon(true);
