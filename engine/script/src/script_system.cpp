@@ -1269,6 +1269,11 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     }
     JS_SetContextOpaque(ctx, this);
     install_quickjs_fixes(ctx);
+    // A release export compiled without debug info names the build once, so a stack trace in a player's log can be matched
+    // with the export's script map (`script.symbolicate`). The id is a hash of the compiled scripts: no path, no name.
+    if (auto build = fs::read_text(kScriptBuildFile); build.ok() && !build->empty() && build->size() <= 64)
+        log(LogLevel::Info, "script",
+            "script build " + *build + " (keep the export's .scriptmap.json to read stack traces)");
 
     if (proj.is_object() && proj.contains("seed") && proj["seed"].is_number()) seed = proj["seed"].get<std::uint64_t>();
 

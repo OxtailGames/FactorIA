@@ -9257,6 +9257,23 @@ scene.load and scene.reload already re-import every module whose file changed (b
 |---|---|---|---|
 | `force` | boolean | no | Re-import all modules, not only the changed ones. Default false. |
 
+### `script.symbolicate`
+
+Not released yet (on main after 0.42.1).
+
+Turn a stack trace from a shipped game back into files and lines, with the export's script map.
+
+Capabilities: read
+
+A release export built without script debug info (export.scriptDebugInfo false, the default for --release) writes <game>-<platform>.scriptmap.json beside the export. A stack trace in a player's log then reads "at onUpdate (<null>:0:1)"; this reads it with the map: {map, trace}. `trace` is text with one or more such lines (a whole log is fine: the frames are found in it). Returns {build, frames: [{traceLine, name, status: resolved|ambiguous|unknown, file, line, column, function, candidates}], resolved, ambiguous, unknown, trace (the text with each frame rewritten), notes}. A frame gives the function's DEFINITION line, not the line that failed: the line table is not shipped. A name several functions share lists them as candidates, narrowed by the frame that called it. A map of another build than the log's `script build <id>` line is refused. Example: {"map":"build/export/my-game-linux.scriptmap.json","trace":"TypeError: x is undefined\n    at onUpdate (<null>:0:1)"}.
+
+Why only the definition line: QuickJS stores a module's file name and each function's line table in its debug info, and that is what the export strips (nothing opaque is left to print in their place), so what a frame keeps is the function's own name. The map holds, per module, its path and imports and, per function, its name, line and column (from the debugger's parser), and the id of the build (the game logs "script build <id>" once at start, and the pack holds the same id). A module that uses import() or import.meta keeps its debug info and shows its file and line as it is. Anonymous functions are all called <anonymous>. See docs/EXPORTING.md, "Scripts without their map".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `map` | string | yes | Path of the .scriptmap.json the export wrote (absolute, relative to the current folder, or relative to the project). |
+| `trace` | string | yes | The stack trace, or a log that holds one or more: lines like "    at onUpdate (<null>:0:1)". A line "script build <id>" in it is checked against the map's build. |
+
 ### `script.trace`
 
 Since 0.2.0.

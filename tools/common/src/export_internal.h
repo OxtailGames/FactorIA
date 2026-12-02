@@ -201,8 +201,12 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
 
 // Packs `files` (project-relative; p.staged applies) into the pack `packFile`, scripts as bytecode unless
 // export.scriptBytecode is false (the release build of a desktop export, and every web export).
+// `mapFile` is where the script map goes when the scripts are compiled without debug info (export.scriptDebugInfo): beside the
+// export, never in the pack; ExportReport::scriptMap says so.
 Result<void> pack_project(const Project& p, const std::vector<std::string>& files, const stdfs::path& packFile,
-                          ExportReport& report);
+                          const stdfs::path& mapFile, ExportReport& report);
+// The next step that tells the developer to keep report.scriptMap.
+std::string script_map_next_step(const ExportReport& report);
 
 // ---- web (export_web.cpp) ---------------------------------------------------------------------------
 

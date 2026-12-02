@@ -842,6 +842,7 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     const Json& exp = *it;
     std::vector<std::string> known(std::begin(kPlatformNames), std::end(kPlatformNames));
     known.push_back("scriptBytecode");
+    known.push_back("scriptDebugInfo");
     known.push_back("exclude");
     known.push_back("pack");
     r.unknown_keys(exp, "/export", known);
@@ -853,6 +854,15 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                     "(the default, true, compiles them to bytecode).");
         else
             s.scriptBytecode = b->get<bool>();
+    }
+    if (auto b = exp.find("scriptDebugInfo"); b != exp.end() && !b->is_null()) {
+        if (!b->is_boolean())
+            r.error("/export/scriptDebugInfo", "expected true or false, got " + describe_json_value(*b),
+                    "Write \"scriptDebugInfo\": true to keep file names and line numbers in the compiled scripts of a "
+                    "--release export, false to strip them (the default for --release; the export then writes a script "
+                    "map beside it), or remove the key.");
+        else
+            s.scriptDebugInfo = b->get<bool>();
     }
     if (auto ex = exp.find("exclude"); ex != exp.end() && !ex->is_null()) {
         const std::string hint =
@@ -1153,6 +1163,13 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
     }
     if (before.scriptBytecode != now.scriptBytecode) {
         sync_field(exp, "scriptBytecode", before.scriptBytecode, now.scriptBytecode, def.scriptBytecode);
+        exportChanged = true;
+    }
+    if (before.scriptDebugInfo != now.scriptDebugInfo) {
+        if (now.scriptDebugInfo)
+            exp["scriptDebugInfo"] = *now.scriptDebugInfo;
+        else
+            exp.erase("scriptDebugInfo");
         exportChanged = true;
     }
     if (!iconChanged && !exportChanged) return {};

@@ -2,6 +2,8 @@
 #include "fa/core/engine_version.h"
 #include "fa/script/bytecode.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -32,7 +34,10 @@ std::string property(JSContext* ctx, JSValueConst obj, const char* name) {
 // Compiling a module makes QuickJS resolve its imports, which asks the loader for each one ("factoria", "./lib.js",
 // "./data.json"). Nothing runs here, so an empty module per name is all the compiler needs; the real modules are found
 // by the game's own loader when the compiled script is read (script_system.cpp).
-JSModuleDef* stub_module_loader(JSContext* ctx, const char* name, void*) {
+JSModuleDef* stub_module_loader(JSContext* ctx, const char* name, void* opaque) {
+    if (auto* imports = static_cast<std::vector<std::string>*>(opaque)) {
+        if (std::find(imports->begin(), imports->end(), name) == imports->end()) imports->push_back(name);
+    }
     return JS_NewCModule(ctx, name, [](JSContext*, JSModuleDef*) { return 0; });
 }
 
@@ -46,12 +51,34 @@ std::string script_bytecode_tag() {
     return std::string("FactorIA ") + FA_ENGINE_VERSION + "; QuickJS " + JS_GetVersion();
 }
 
-Result<std::vector<std::uint8_t>> compile_script_bytecode(std::string_view source, std::string_view moduleName) {
+bool script_needs_module_location(std::string_view source) {
+    auto word_at = [&](std::size_t at, std::string_view word) {
+        if (source.compare(at, word.size(), word) != 0) return false;
+        return at == 0 || !(std::isalnum(static_cast<unsigned char>(source[at - 1])) || source[at - 1] == '_' ||
+                            source[at - 1] == '$' || source[at - 1] == '.');
+    };
+    auto skip_space = [&](std::size_t at) {
+        while (at < source.size() && std::isspace(static_cast<unsigned char>(source[at]))) ++at;
+        return at;
+    };
+    for (std::size_t at = source.find("import"); at != std::string_view::npos; at = source.find("import", at + 1)) {
+        if (!word_at(at, "import")) continue;
+        const std::size_t next = skip_space(at + 6);
+        if (next >= source.size()) break;
+        if (source[next] == '(') return true;  // import("./x.js")
+        if (source[next] == '.' && source.compare(skip_space(next + 1), 4, "meta") == 0) return true;  // import.meta
+    }
+    return false;
+}
+
+Result<std::vector<std::uint8_t>> compile_script_bytecode(std::string_view source, std::string_view moduleName,
+                                                          const ScriptBytecodeOptions& options) {
     JSRuntime* rt = JS_NewRuntime();
     if (!rt)
         return make_error("Cannot compile '" + std::string(moduleName) + "': the JavaScript runtime did not start");
     JS_SetMaxStackSize(rt, script_stack_budget());  // the game's runtime has the same limit
-    JS_SetModuleLoaderFunc(rt, nullptr, stub_module_loader, nullptr);
+    JS_SetModuleLoaderFunc(rt, nullptr, stub_module_loader, options.imports);
+    if (options.imports) options.imports->clear();
     JSContext* ctx = JS_NewContext(rt);
     auto done = [&](Result<std::vector<std::uint8_t>> r) {
         if (ctx) JS_FreeContext(ctx);
@@ -82,8 +109,12 @@ Result<std::vector<std::uint8_t>> compile_script_bytecode(std::string_view sourc
             "`factoria validate` checks every script."));
     }
     size_t size = 0;
-    // Source text out, debug information (file name and line numbers) in: errors in the shipped game still say where.
-    uint8_t* bytes = JS_WriteObject(ctx, &size, module, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE);
+    // Source text always out. Debug information (file name, line table) in unless asked out: with it, errors in the shipped
+    // game still say "scripts/player.js:12:7"; without it a frame is "at onUpdate (<null>:0:1)" and `script.symbolicate` with the
+    // export's map names the file and the definition line (docs/EXPORTING.md, "Scripts without their map").
+    const int flags =
+        JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE | (options.debugInfo ? 0 : JS_WRITE_OBJ_STRIP_DEBUG);
+    uint8_t* bytes = JS_WriteObject(ctx, &size, module, flags);
     JS_FreeValue(ctx, module);
     if (!bytes) {
         JSValue exc = JS_GetException(ctx);

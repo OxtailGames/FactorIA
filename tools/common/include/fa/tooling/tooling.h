@@ -19,6 +19,7 @@
 #include "fa/tooling/publish.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/self_update.h"
+#include "fa/tooling/script_map.h"
 #include "fa/tooling/script_trace.h"
 #include "fa/tooling/setup.h"
 #include "fa/tooling/shaders.h"

@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -173,6 +174,12 @@ struct ProjectExportSettings {
     bool scriptBytecode =
         true;  // export.scriptBytecode: a --release desktop export compiles the .js files to QuickJS bytecode
                // inside the game pack (false: plain source in the pack). No other export reads it
+    // export.scriptDebugInfo: keep the file names and line tables in the compiled scripts of a release export (true), or
+    // strip them and write a script map beside the export (false). Unset (the default) means false for a --release export,
+    // which is the only one that compiles scripts; development exports ship the source and always have both. Read it with
+    // script_debug_info(release).
+    std::optional<bool> scriptDebugInfo;
+    bool script_debug_info(bool release) const { return scriptDebugInfo.value_or(!release); }
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
     PackExportSettings pack;           // export.pack: the codecs and the file order of game.pak
     WindowsExportSettings windows;

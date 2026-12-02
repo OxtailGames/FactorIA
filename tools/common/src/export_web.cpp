@@ -358,7 +358,12 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
     std::error_code ec;
     stdfs::create_directories(os_path(outRoot), ec);
     // The game first: its size goes into the page.
-    if (auto r = pack_project(p, files, outRoot / kPackFileName, report); !r.ok()) return r;
+    const std::string mapSlug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
+    if (auto r = pack_project(p, files, outRoot / kPackFileName,
+                              outRoot.parent_path() / (mapSlug + "-web.scriptmap.json"), report);
+        !r.ok())
+        return r;
+    if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
     const bool single = options.singleFile;
     if (!single)
         for (const stdfs::path* f : {&player.js, &player.wasm}) {
