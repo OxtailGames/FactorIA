@@ -198,8 +198,9 @@ of up to 24 characters in all; each CamelCase word has at least two lower case l
 when it is three or more PascalCase / camelCase words (`DoorKeyGoldLevel01Cabinet`), unless it has a known prefix.
 Exception: the value of a name that ends in `password`, `passwd`, `passphrase` or `secret` (`secret_key` and `secretKey`
 do not end in `secret`, so they are not exempt), quoted or not, is not taken for an identifier when it has the shape of a
-pass phrase: words, then at most a number. The words are all lower case or all with a capital, between `-`, `_`, `.` or
-a space (`correct-horse-battery-staple-9`, `Correct_Horse_Battery_Staple9`), or CamelCase words with at least two lower
+pass phrase: words, then at most a number. The words are all lower case or all with a capital, between `-` or `_` (and
+`.` when quoted: an unquoted value with a `.` is never one) (`correct-horse-battery-staple-9`,
+`Correct_Horse_Battery_Staple9`), or CamelCase words with at least two lower
 case letters each, the first one lower case or not (`correctHorseBatteryStaple1`, `CorrectHorseBatteryStaple1`). It has
 four words, or three and a number; the number is the last segment or is glued to the last word, and has no leading zero.
 Such a value is a finding (a game that stores one there needs `export.secretScan.allow`). A digit anywhere else, or a
@@ -208,8 +209,7 @@ number with a leading zero, keeps it an identifier: `"secret": "Hidden_Room_Leve
 identifier of four words under such a name (`secret: open-the-hidden-door-2`) is taken for a phrase. Likewise, a CamelCase
 word needs two or more lower case letters, so an identifier with words of two letters (`token = "GoToMainMenuScreen01"`:
 `Go`, `To`) is not recognised as one under a secret's name and may be a finding; silence it with `export.secretScan.allow`
-or rename it. Every value also passes the same length and
-tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
+or rename it. Every value also passes the same length and entropy tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
 ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
 
