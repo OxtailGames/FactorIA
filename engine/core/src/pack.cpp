@@ -184,7 +184,7 @@ PackErrorKind pack_error_kind(const Error& error) {
     const auto starts = [&](const char* text) { return error.message.rfind(text, 0) == 0; };
     if (starts(kPackTamperedText)) return PackErrorKind::Tampered;
     if (starts(kPackKeyMissingText)) return PackErrorKind::KeyMissing;
-    if (starts(kPackWrongKeyText)) return PackErrorKind::WrongKey;
+    if (starts(kPackWrongKeyText) || starts(kPackNotEncryptedText)) return PackErrorKind::WrongKey;
     if (starts(kPackNotSignedText)) return PackErrorKind::NotSigned;
     if (starts(kPackUntrustedText)) return PackErrorKind::UntrustedSigner;
     return PackErrorKind::Other;
@@ -664,6 +664,9 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
     if (options.requireSignature && !signedPack)
         return pack_problem(kPackNotSignedText, name, "this copy of the game only runs signed files",
                             "Install the game again from where you got it. A developer exports it with signing on.");
+    if (options.requireEncryption && !encrypted)
+        return pack_problem(kPackNotEncryptedText, name, "this copy of the game only runs encrypted files",
+                            "Install the game again from where you got it. A developer exports it with encryption on.");
     const std::uint64_t indexOffset = get_le(footer, 8), indexSize = get_le(footer + 8, 8);
     const std::uint64_t minIndex = version == 1 ? 4 : v3 ? (encrypted ? 12 + kSealOverhead : 12) : 16;
     if (fileSize < headerSize + tail || indexOffset < headerSize || indexSize < minIndex ||

@@ -401,8 +401,10 @@ Android in the editor, `~/.factoria/export.json`, or the environment variable). 
 
 ### Release keys
 
-A release export encrypts the game's pack and signs it. Two keys do that, one pair per project, and they live OUTSIDE the project
-so that they never reach version control or a shipped file:
+A release export of a desktop game or a web page signs the game's pack (`export.protect.sign`, on by default) and encrypts it when
+`export.protect.encrypt` is true ([Protecting the game files](EXPORTING_DESKTOP.md#protecting-the-game-files) says what that stops
+and what it costs). Two keys do that, one pair per project, and they live OUTSIDE the project so that they never reach version
+control or a shipped file (the exported player carries a copy of what it needs to open the pack):
 
 | Key | File | What it is |
 | --- | --- | --- |
@@ -413,7 +415,7 @@ The folder is `~/.factoria/keys/projects/<name>/` (`%USERPROFILE%\.factoria\...`
 `.factoria` folder). `<name>` is the project's `id` from `factoria.json` with every character other than letters, digits, `.`, `_`
 and `-` turned into `_`, a hash of the exact id added when that changed anything or when the id has an upper-case letter (so two
 ids never share a folder, not even on macOS and Windows, whose file systems ignore case), and `_` in
-front of a name Windows reserves. A project with no `id` has no key store: set one first. On macOS and Linux the key folder is
+front of a name Windows reserves. A project with no `id` has no key store: set one first (unless every key the export needs comes from the environment, below). On macOS and Linux the key folder is
 readable by its owner only (0700) and the files are 0600; on Windows the folder lives in your user profile, whose permissions
 (ACL) already keep other accounts out, and FactorIA does not change them.
 A key store inside the project folder is refused (a `FACTORIA_HOME` pointing into the repository would commit the keys). A path that cannot be resolved (for example a loop of symbolic links) counts as inside the project and is refused as well.
@@ -423,7 +425,8 @@ factoria call project.keys '{"action":"status"}'      # paths, whether each key 
 factoria call project.keys '{"action":"create"}'      # makes the missing keys; never replaces one
 ```
 
-`status` never prints a secret (the public key and its id are public). A key is also made the first time a release needs it.
+`status` never prints a secret (the public key and its id are public). A key is also made the first time a release export needs it,
+and that export's next steps say so: back the folder up.
 
 **Back the folder up.** A key is never replaced, because every copy of the game already out was made with it. Lose the signing key
 and the next version needs a new one, which the installs already out there do not trust. Lose the pack key and the packs you shipped

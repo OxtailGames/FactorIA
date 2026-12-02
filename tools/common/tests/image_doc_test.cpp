@@ -1127,7 +1127,7 @@ TEST_CASE("export: image documents are baked before the game is packed") {
     const std::string proj = tmp.sub("proj");
     REQUIRE(create_project(proj, "2d-platformer").ok());
     const std::string player = tmp.sub("fake_player/factoria_player");
-    write_all(player, "#!/bin/sh\nexit 0\n");
+    write_all(player, testing::fake_player_script());
     write_all(stdfs::path(proj) / "art/logo.image.json", kSimple.dump());
     ExportOptions o;
     o.projectDir = proj;

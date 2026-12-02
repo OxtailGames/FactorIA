@@ -118,7 +118,7 @@ struct Game {
             json_merge(*j, *parse_json(factoriaPatch));
             REQUIRE(save_json_file(proj + "/factoria.json", *j).ok());
         }
-        testing::write_all(tmp.sub("fake_player/factoria_player"), "#!/bin/sh\nexit 0\n");
+        testing::write_all(tmp.sub("fake_player/factoria_player"), testing::fake_player_script());
         out = tmp.sub("out");
     }
 

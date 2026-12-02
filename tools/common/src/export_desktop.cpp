@@ -299,8 +299,12 @@ Result<void> install_player(const Project& p, const stdfs::path& player, const s
 // Each file gets the codec export.pack.codecs names for its extension, else the engine's default for its type
 // (pack_default_codec, or the one export.pack.codec names); the files go in the order play sessions first read them (fa/tooling/load_order.h) unless
 // export.pack.useLoadOrder is false or nothing was recorded.
+//
+// `protection` (export.protect, prepare_protection; nullptr = none) encrypts and signs the pack, then reads it back once to
+// measure what that costs (report.protect).
 Result<void> pack_game(const Project& p, const std::string& platform, const std::vector<std::string>& files,
-                       const stdfs::path& packFile, const stdfs::path& mapFile, ExportReport& report) {
+                       const stdfs::path& packFile, const stdfs::path& mapFile, ExportReport& report,
+                       const ExportProtection* protection = nullptr) {
     PackWriter writer;
     writer.set_flags(kPackFlagRelease);  // pack_game is only for release exports (desktop --release, web)
     const PackExportSettings& pack = p.settings.pack;
@@ -400,6 +404,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
     }
     std::error_code ec;
     stdfs::create_directories(os_path(packFile.parent_path()), ec);
+    const bool protectedPack = protection && protection->active();
+    PackWriter plainWriter;
+    if (protectedPack) {
+        plainWriter = writer;  // the same files and order without protection, for the comparison of the load cost
+        apply_protection(*protection, writer);
+    }
     auto stats = writer.write(packFile);
     if (!stats.ok()) {
         if (!report.scriptMap.empty()) {  // the map of a build that was not written is not a map of anything
@@ -428,6 +438,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (st.codecs[i].files > 0)
             report.packCodecs.push_back(ExportPackCodec{std::string(codec_name(Codec(i))), st.codecs[i].files,
                                                         st.codecs[i].bytes, st.codecs[i].storedBytes});
+    if (protectedPack) {
+        for (const ExportPackCodec& c : report.packCodecs)
+            if (c.codec == "gdeflate") report.protect.directStorageSkipped = true;
+        if (platform == "windows" && pack.directStorage) report.protect.directStorageSkipped = true;
+        if (auto r = measure_protection(*protection, plainWriter, packFile, report); !r.ok()) return r;
+    }
     return {};
 }
 
@@ -526,8 +542,8 @@ std::string script_map_next_step(const ExportReport& report) {
 }
 
 Result<void> pack_project(const Project& p, const std::vector<std::string>& files, const stdfs::path& packFile,
-                          const stdfs::path& mapFile, ExportReport& report) {
-    return pack_game(p, "web", files, packFile, mapFile, report);
+                          const stdfs::path& mapFile, ExportReport& report, const ExportProtection* protection) {
+    return pack_game(p, "web", files, packFile, mapFile, report, protection);
 }
 
 // The entitlements of a signed macOS app, from the plugins' manifests: Xcode's build settings ($(TeamIdentifierPrefix),
@@ -610,6 +626,9 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     }
     stdfs::create_directories(os_path(exeDest.parent_path()), ec);
     bool signatureRemoved = false;
+    // export.protect: the keys of the game, before any file is written that the keys change (a failure leaves nothing half done).
+    auto protection = prepare_protection(options, p, report);
+    if (!protection.ok()) return protection.error();
     const std::vector<DesktopPlayerFile> players = desktop_player_files(platform, player, vulkanPlayer, exeName);
     for (const DesktopPlayerFile& f : players) {
         const stdfs::path dest = exeDest.parent_path() / f.name;
@@ -622,7 +641,15 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     const stdfs::path packFile = gameDest.parent_path() / kPackFileName;
     if (options.release) {
         const stdfs::path mapFile = outRoot.parent_path() / (slug + "-" + platform + ".scriptmap.json");
-        if (auto r = pack_game(p, platform, files, packFile, mapFile, report); !r.ok()) return r;
+        if (auto r = pack_game(p, platform, files, packFile, mapFile, report, &protection.value()); !r.ok()) return r;
+        // The keys go into every copy of the player now: after its icon and version were written (install_player), before any
+        // signature (the ad hoc one of a macOS app is made last, by export_project).
+        if (protection->active())
+            for (const DesktopPlayerFile& f : players)
+                if (auto r =
+                        protect_player_file(*protection, exeDest.parent_path() / f.name, platform, signatureRemoved);
+                    !r.ok())
+                    return r;
         if (platform == "windows" && p.settings.pack.directStorage)
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {
@@ -711,8 +738,9 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
                                 " next to the exe"};
         if (signatureRemoved)
             report.nextSteps.push_back(
-                "The exe's digital signature was removed because the export wrote the game's icon, name and "
-                "version into it (the player of the FactorIA download is signed with FactorIA's certificate). "
+                "The exe's digital signature was removed because the export wrote the game's icon, name, version or "
+                "keys "
+                "into it (the player of the FactorIA download is signed with FactorIA's certificate). "
                 "Windows may show 'unknown publisher'; sign the exe with your own certificate to publish it: "
                 "signtool sign /fd SHA256 /a /tr <timestamp server URL> /td SHA256 " +
                 exeName);
@@ -743,6 +771,7 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
             (platform == "macos" ? "app's executable inside the .app" : "executable") +
             "; there is no game/ folder. Ship them together");
     if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
+    protection_next_steps(report, platform, protection->active(), report.nextSteps);
     // After the next steps above, which they join: the vendors' DLLs and license texts, their obligations.
     if (platform == "windows")
         if (auto r = copy_vendor_sdks(options, p, exeDest.parent_path(), report); !r.ok()) return r;

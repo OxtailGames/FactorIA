@@ -38,7 +38,7 @@ std::string make_project(const testing::TempDir& tmp) {
 
 ExportOptions release_options(const testing::TempDir& tmp, const std::string& proj) {
     const std::string player = tmp.sub("fake_player/factoria_player");
-    testing::write_all(player, "#!/bin/sh\nexit 0\n");
+    testing::write_all(player, testing::fake_player_script());
     ExportOptions o;
     o.projectDir = proj;
     o.platform = "linux";

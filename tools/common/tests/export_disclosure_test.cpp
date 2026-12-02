@@ -21,7 +21,7 @@ struct DisclosureFixture {
     DisclosureFixture() {
         auto r = create_project(proj, "2d-platformer");
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-        testing::write_all(tmp.sub("fake_player/factoria_player"), "#!/bin/sh\nexit 0\n");
+        testing::write_all(tmp.sub("fake_player/factoria_player"), testing::fake_player_script());
         Image img;
         img.width = img.height = 2;
         img.rgba.assign(16, 255);

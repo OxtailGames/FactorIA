@@ -224,6 +224,8 @@ inline constexpr const char* kPackKeyMissingText =
     "The game's files are encrypted and this copy of the game has no key";
 inline constexpr const char* kPackWrongKeyText = "The game's files are encrypted with another key";
 inline constexpr const char* kPackNotSignedText = "The game's files are not signed";
+// requireEncryption on a pack that is not encrypted: classified as WrongKey (the pack does not belong to this program).
+inline constexpr const char* kPackNotEncryptedText = "The game's files are not encrypted";
 inline constexpr const char* kPackUntrustedText =
     "The game's files were signed by a key this copy of the game does not trust";
 PackErrorKind pack_error_kind(const Error& error);
@@ -326,6 +328,9 @@ struct PackOpenOptions {
     std::vector<crypto::Ed25519PublicKey> trustedKeys;
     // Refuse a pack that is not signed, whose signer is not in `trustedKeys` or whose signature does not verify.
     bool requireSignature = false;
+    // Refuse a pack that is not encrypted (PackErrorKind::WrongKey), also when `key` is set: a player that holds a pack key
+    // in its slot must not run a plain pack of another game, which `key` alone would accept (a plain pack ignores it).
+    bool requireEncryption = false;
 };
 
 // An open pack. Safe to use from several threads at once.

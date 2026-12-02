@@ -167,6 +167,21 @@ struct PackExportSettings {
     bool operator==(const PackExportSettings&) const = default;
 };
 
+// export.protect of factoria.json: what a --release export does to game.pak and the player (desktop and web; Android and iOS
+// warn and ship a plain game for now). Edited in factoria.json only: save_export_settings leaves it as it is. A development
+// export (no --release) never encrypts or signs, whatever this says.
+struct ProtectExportSettings {
+    // true: game.pak is encrypted (ChaCha20-Poly1305 with the project's pack key) and the key is patched, masked, into the
+    // player slot of the exported executable.
+    bool encrypt = false;
+    // true: game.pak is signed with the project's signing key and the player carries the public key and runs only packs
+    // that key signed. Unset (the default) means true for a release export.
+    std::optional<bool> sign;
+    bool sign_for(bool release) const { return release && sign.value_or(true); }
+    bool encrypt_for(bool release) const { return release && encrypt; }
+    bool operator==(const ProtectExportSettings&) const = default;
+};
+
 // What `icon` and `export` of factoria.json say, with every default filled in. Fields that are "derived" when empty
 // (Android versionCode, iOS and macOS buildNumber) stay empty/0 so that saving does not freeze them; use the helpers below.
 struct ProjectExportSettings {
@@ -182,6 +197,7 @@ struct ProjectExportSettings {
     bool script_debug_info(bool release) const { return scriptDebugInfo.value_or(!release); }
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
     PackExportSettings pack;           // export.pack: the codecs and the file order of game.pak
+    ProtectExportSettings protect;     // export.protect: encrypt and sign game.pak of a release export
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;

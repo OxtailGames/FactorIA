@@ -1179,3 +1179,47 @@ TEST_CASE(
     CHECK(find_issue(parse_export_settings(parse(R"({"export": {"pack": {"vendorSdks": true}}})")).errors,
                      "/export/pack/vendorSdks") != nullptr);
 }
+
+TEST_CASE("export settings: export.protect defaults, the release-only rule, and errors with their pointers") {
+    auto none = parse_export_settings(parse(R"({"export": {}})"));
+    CHECK(none.errors.empty());
+    CHECK_FALSE(none.settings.protect.encrypt);
+    CHECK_FALSE(none.settings.protect.sign.has_value());
+    CHECK(none.settings.protect.sign_for(true));  // a release export signs by default
+    CHECK_FALSE(none.settings.protect.sign_for(false));
+    CHECK_FALSE(none.settings.protect.encrypt_for(true));
+
+    auto on = parse_export_settings(parse(R"({"export": {"protect": {"encrypt": true, "sign": false}}})"));
+    CHECK(on.errors.empty());
+    CHECK(on.settings.protect.encrypt_for(true));
+    CHECK_FALSE(on.settings.protect.encrypt_for(false));  // a development export never encrypts
+    CHECK_FALSE(on.settings.protect.sign_for(true));
+    CHECK_FALSE(on.settings.protect.sign_for(false));
+
+    auto bad =
+        parse_export_settings(parse(R"({"export": {"protect": {"encrypt": "yes", "sign": 1, "encript": true}}})"));
+    CHECK(find_issue(bad.warnings, "/export/protect/encript") != nullptr);  // an unknown key is a warning
+    for (const char* ptr : {"/export/protect/encrypt", "/export/protect/sign"}) {
+        const ExportSettingsIssue* e = find_issue(bad.errors, ptr);
+        INFO("pointer ", ptr);
+        REQUIRE(e != nullptr);
+        CHECK_FALSE(e->hint.empty());
+    }
+    auto notObject = parse_export_settings(parse(R"({"export": {"protect": true}})"));
+    CHECK(find_issue(notObject.errors, "/export/protect") != nullptr);
+}
+
+TEST_CASE("export settings: saving the settings keeps export.protect") {
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp),
+                       R"({"name": "P", "id": "com.example.p", "export": {"protect": {"encrypt": true}}})");
+    auto loaded = load_export_settings(tmp.path.string());
+    REQUIRE(loaded.ok());
+    CHECK(loaded->protect.encrypt);
+    loaded->windows.format = "msix";
+    REQUIRE(save_export_settings(tmp.path.string(), *loaded).ok());
+    auto again = load_export_settings(tmp.path.string());
+    REQUIRE(again.ok());
+    CHECK(again->protect.encrypt);
+    CHECK(again->windows.format == "msix");
+}

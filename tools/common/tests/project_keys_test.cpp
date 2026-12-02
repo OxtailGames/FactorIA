@@ -112,6 +112,24 @@ TEST_CASE("project_keys: an id is required, and the error says how to set one") 
     CHECK(paths.error().hint.find("com.yourstudio") != std::string::npos);
 }
 
+TEST_CASE("project_keys: a project without an id works when both keys come from the environment (CI)") {
+    Store s;
+    testing::write_all(s.project.path / "factoria.json", "{\"name\":\"Keys\"}");
+    s.vars.erase("FACTORIA_HOME");
+    s.vars["FACTORIA_PACK_KEY"] = kHex64;
+    s.vars["FACTORIA_PACK_SIGNING_SEED"] = "9D61B19DEFFD5A60BA844AF492EC2CC44449C5697B326919703BAC031CAE7F60";
+    auto both = ensure_project_keys(s.dir(), ProjectKeyNeeds{true, true}, s.env);
+    REQUIRE_MESSAGE(both.ok(), (both.ok() ? "" : both.error().message));
+    CHECK(both->created.empty());
+    CHECK(both->hasPackKey);
+    CHECK(both->hasSigningKey);
+    // Only one key from the environment: the other one needs the id (and a store), and the error still says so.
+    s.vars.erase("FACTORIA_PACK_SIGNING_SEED");
+    auto half = ensure_project_keys(s.dir(), ProjectKeyNeeds{true, true}, s.env);
+    REQUIRE_FALSE(half.ok());
+    CHECK(half.error().message.find("\"id\"") != std::string::npos);
+}
+
 TEST_CASE("project_keys: ensure creates the missing keys once, owner-only, and load reads them back") {
     Store s;
     auto before = load_project_keys(s.dir(), s.env);
