@@ -44,6 +44,7 @@
 #include "fa/tooling/art_check.h"
 #include "fa/tooling/icons.h"
 #include "fa/tooling/publish.h"
+#include "fa/tooling/secret_scan.h"
 #include "fa/tooling/skills.h"
 #include "fa/tooling/shaders.h"
 #include "fa/ui/ui.h"
@@ -995,6 +996,30 @@ void check_export_exclude(Ctx& c, const std::vector<std::string>& globs, const s
     }
 }
 
+// What an export would ship that should stay private (fa/tooling/secret_scan.h): the same scan `project.export` runs. A
+// secret is an ERROR of a --release export, but validate does not know the kind of export that follows, so both kinds of
+// finding are warnings here, each with the exact fix.
+void check_secret_scan(Ctx& c) {
+    auto found = scan_project_for_secrets(c.dir);
+    if (!found.ok()) return;  // an unreadable project has its own errors
+    for (const SecretFinding& f : found->findings) {
+        const std::string hint =
+            f.is_secret() ? "A --release export stops on it. Fix: add " + dump_json(Json(f.exclude)) +
+                                " to export.exclude, or, if it is not a secret, add " + f.allow +
+                                " to export.secretScan.allow in factoria.json."
+                          : "Fix: add " + dump_json(Json(f.exclude)) + " to export.exclude in factoria.json.";
+        c.warn(f.file, "",
+               (f.is_secret() ? "Secret in what the export ships: " : "Source file in what the export ships: ") +
+                   (f.line > 0 ? "line " + std::to_string(f.line) + ", " : std::string()) + f.rule + " (" + f.excerpt +
+                   "): " + f.why + ".",
+               hint);
+    }
+    if (found->truncated)
+        c.warn(kProjectFileName, "/export",
+               "The scan for secrets stopped at its size or count cap: later files were not looked at.",
+               "Leave large text files out with export.exclude.");
+}
+
 // The "platform" catalog: every problem with how to fix it (the messages of fa_services), and a "backend" that names a
 // plugin the game does not declare. The schema checks the shape too; where the catalog has errors its messages replace the
 // schema's, which cannot suggest anything.
@@ -1196,6 +1221,7 @@ void check_project_file(Ctx& c, std::string& mainScene, std::string& feedbackFil
         c.error(kProjectFileName, "/mainScene", "Main scene '" + mainScene + "' does not exist.",
                 "Create it or point mainScene at an existing scene (see scenes/).");
     check_export_exclude(c, exportSettings.settings.exclude, mainScene);
+    check_secret_scan(c);
     if (pj.contains("input") && pj["input"].is_object() && pj["input"].contains("actions") &&
         pj["input"]["actions"].is_object()) {
         for (auto it = pj["input"]["actions"].begin(); it != pj["input"]["actions"].end(); ++it) {

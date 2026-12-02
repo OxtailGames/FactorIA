@@ -33,6 +33,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/notices.h"
 #include "fa/tooling/project_fs.h"
+#include "fa/tooling/secret_scan.h"
 #include "fa/tooling/setup.h"
 #include "js_scan.h"
 #include "player_commands.h"
@@ -582,6 +583,17 @@ std::vector<std::string> collect_game_files(const Project& p, const stdfs::path&
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+// The files the secret scan looks at: what ships, without the release keystore a project keeps inside its folder (an
+// export leaves that one out, with a warning of its own).
+static std::vector<std::string> files_for_secret_scan(const Project& p, const stdfs::path& outDirAbs) {
+    std::vector<std::string> files = collect_game_files(p, outDirAbs);
+    if (const std::string keystore = p.settings.android.signing.keystore;
+        !keystore.empty() && !stdfs::path(keystore).is_absolute())
+        files.erase(std::remove(files.begin(), files.end(), generic(stdfs::path(keystore).lexically_normal())),
+                    files.end());
+    return files;
 }
 
 std::atomic<std::uint64_t> g_scriptCheckScans{0};
@@ -1157,6 +1169,7 @@ Json ExportReport::to_json() const {
                 {{"mbitPerSecond", mbit}, {"seconds", static_cast<double>(webGzipBytes) * 8.0 / (mbit * 1e6)}}));
         j["webDownloadSeconds"] = t;
     }
+    j["secretScan"] = secretScan.to_json();
     j["nextSteps"] = nextSteps;
     j["warnings"] = warnings;
     return j;
@@ -1178,6 +1191,16 @@ Json ExportPlan::to_json() const {
     if (!player.empty()) j["player"] = player;
     j["warnings"] = warnings;
     return j;
+}
+
+Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir) {
+    ExportOptions o;
+    o.projectDir = projectDir;
+    std::vector<std::string> ignored;
+    auto project = load_and_validate(o, "linux", ignored);
+    if (!project.ok()) return project.error();
+    const Project& p = project.value();
+    return scan_for_secrets(p.dir, files_for_secret_scan(p, {}), p.settings.secretScanAllow);
 }
 
 Result<ExportPlan> plan_export(const ExportOptions& options) {
@@ -1225,6 +1248,51 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     ExportReport report;
     report.warnings = plan.warnings;
     report.pluginsLeftOut = p.pluginsLeftOut;
+
+    // Nothing private in the pack: before anything is baked or written, so that a release export that finds a secret leaves
+    // the previous export and the project as they were. Source art is a warning in both kinds of export; a secret is an
+    // error in a release export and a warning in a development one.
+    {
+        const SecretScanResult found =
+            scan_for_secrets(p.dir, files_for_secret_scan(p, plan.outParent == p.dir ? outRoot : plan.outParent),
+                             p.settings.secretScanAllow);
+        report.secretScan = found;
+        if (options.release && found.secrets() > 0) {
+            std::string message = "export: --release stops because the export would ship " +
+                                  std::to_string(found.secrets()) + " secret" + (found.secrets() == 1 ? "" : "s") +
+                                  " (nothing was written):";
+            std::size_t shown = 0;
+            for (const SecretFinding& f : found.findings) {
+                if (!f.is_secret()) continue;
+                if (++shown > 10) {
+                    message += "\n  ... and " + std::to_string(found.secrets() - 10) +
+                               " more (project.validate lists them all)";
+                    break;
+                }
+                message += "\n  " + f.message();
+            }
+            return err(message,
+                       "Each line says how to fix it: leave the file out with export.exclude, or accept a false "
+                       "positive with export.secretScan.allow. Rotate a real secret: it is in the repository "
+                       "history and on every machine that built the game (docs/exporting/EXPORTING_CONTENTS.md, "
+                       "\"Nothing private in the pack\"). There is no switch to skip the scan.");
+        }
+        std::size_t shown = 0;
+        for (const SecretFinding& f : found.findings) {
+            if (++shown > 20) {
+                report.warnings.push_back(
+                    "... and " + std::to_string(found.findings.size() - 20) +
+                    " more findings of the scan for secrets and source art (the report lists all)");
+                break;
+            }
+            report.warnings.push_back((f.is_secret() ? "Secret in the export: " : "Source file in the export: ") +
+                                      f.message());
+        }
+        if (found.truncated)
+            report.warnings.push_back(
+                "The scan for secrets stopped at its size or count cap: the files after it were not "
+                "looked at. Leave large text files out with export.exclude");
+    }
 
     // Image documents are the source of their PNGs: bake the ones not baked (or stale) so that the game ships the picture.
     // Before anything is written to the output, so that a document that does not load leaves the previous export in place.
@@ -1418,7 +1486,14 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, "
         "with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode "
         "(android/ios/web), format and artifact (android, web), pack (web too), notices, files[], "
-        "nextSteps[], warnings[]}; nextSteps lists what to do next (e.g. the adb install command). dryRun: "
+        "nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships "
+        "for secrets "
+        "(keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, "
+        ".blend, "
+        ".flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the "
+        "export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the "
+        "pack\"). "
+        "nextSteps lists what to do next (e.g. the adb install command). dryRun: "
         "true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the "
         "folder an export would replace), mode, format, artifact (the file a build would write) and "
         "toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the "

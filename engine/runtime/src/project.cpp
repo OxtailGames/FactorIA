@@ -2205,6 +2205,29 @@ constexpr const char* kSchemaText =
           "items": {"type": "string"},
           "description": "Project-relative globs no export ships (folder, game.pak, web, android, ios): \"store/**\", \"levels/*.tmx\", \"notes\" (a folder). '*' matches inside one folder, '**' crosses folders, '?' one character. Added to the files and folders every export already leaves out (hidden files and folders whose name starts with a dot, build/, tests/, tools/, types/, README.md, the feedback file, AGENTS.md, CLAUDE.md). `factoria validate` warns about a glob that matches no file and fails when one matches the main scene. See docs/EXPORTING.md, \"What is shipped\"."
         },
+        "secretScan": {
+          "type": "object",
+          "description": "The scan of what an export ships for secrets (keys, tokens, keystores, .env files) and source art (.psd, .blend ...). A secret stops a --release export and warns in a development one; `factoria validate` reports both before any export. There is no switch to turn the scan off: accept a finding that is not secret with `allow`, or leave the file out with export.exclude. See docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the pack\".",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {"type": "string", "description": "Project-relative glob of the file (a folder too), like export.exclude."},
+                      "rule": {"type": "string", "description": "The rule to accept in that file, as the finding names it (\"high-entropy-string\", \"github-token\" ...); leave it out to accept every rule."}
+                    },
+                    "required": ["path"]
+                  }
+                ]
+              },
+              "description": "Findings accepted as not secret: a glob string (every rule) or {\"path\", \"rule\"}. The error of a release export prints the exact entry for each finding."
+            }
+          }
+        },
 )JSON"
     R"JSON(        "pack": {
           "type": "object",

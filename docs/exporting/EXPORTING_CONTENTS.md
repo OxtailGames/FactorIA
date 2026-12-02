@@ -112,6 +112,45 @@ Link-time optimization (LTO) saved 0.1 MB more on macOS and is not used: it chan
 modules, and the engine keeps its floating-point code identical on every platform. For most games the assets weigh more
 than the player; [Textures](#textures) and `export.exclude` are where an export gets smaller.
 
+## Nothing private in the pack
+
+Before it writes anything, `project.export` (and `factoria export`) scans the files it is about to ship, for every
+platform, and `factoria validate` reports the same findings before any export (as warnings, because it does not know what
+kind of export follows). Two kinds of finding:
+
+- **Secrets**: PEM and OpenSSH private keys, AWS, GitHub, GitLab, Slack, Stripe (live) and Google API keys, `sk-` AI keys,
+  `api_key` / `secret` / `token` / `password` assigned a long random-looking string, any other 40 to 128 character token
+  that looks random (Shannon entropy), and the files that exist to hold credentials: `.jks`, `.keystore`, `.p12`, `.pfx`
+  (also a Java keystore by its first bytes), `.key`, `.p8`, `id_rsa`-style keys, `.mobileprovision` and `.env` files.
+  In a `--release` export a secret is an **error** and nothing is written. In a development export it is a warning.
+- **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.ase`, `.blend`, `.kra`,
+  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar). The import produces the PNG, glTF or WAV the game
+  loads, so the source only adds weight and shows how the work was made. It is a **warning** in every export.
+
+Every finding names the file, the line, the rule and a masked excerpt (the first four characters and the length, never the
+secret), says why it must not ship and gives the line that fixes it: leave the file out with `export.exclude`,
+
+```json
+{ "export": { "exclude": ["art/hero.psd"] } }
+```
+
+or, when the finding is not a secret (a hash, an id, a public test key), accept it with `export.secretScan.allow`: a glob
+(every rule) or `{path, rule}` (the rule name is in the message):
+
+```json
+{ "export": { "secretScan": { "allow": [{ "path": "data/ids.json", "rule": "high-entropy-string" }, "docs/**"] } } }
+```
+
+There is no switch that turns the scan off. A real secret that reached a shipped file is in every copy of the game: rotate
+it at its provider, then keep it out of the project (read it at run time from the player's machine or your server).
+`google-services.json` and `GoogleService-Info.plist` are meant to ship in apps: their API keys are not findings, only a
+private key pasted into them is.
+
+The scan reads text files up to 1 MiB each and 32 MiB in all, and keeps at most 200 findings; every other file (a video, a
+texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs nothing. When a cap stops
+the scan a warning says so. `ExportReport.secretScan` (`project.export` JSON) lists every finding; hidden files and folders
+(`.env`, `.git`), `tools/`, `tests/` and everything in `export.exclude` are not shipped and so not scanned.
+
 ## Replacing an earlier export
 
 Every export starts by deleting `<out>/<game-slug>-<platform>/` and writing it again, so files you add there do not

@@ -1,0 +1,83 @@
+// What an export is about to ship that should stay private: secrets (keys, tokens, keystores, .env files) and the source
+// files of art and audio tools no game reads (.psd, .blend, .flp ...). One scanner for `project.export` (an ERROR in a
+// --release export, a warning in a development one) and `project.validate` (warnings, before any export). See
+// docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack".
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/core/types.h"
+
+namespace fa {
+
+// One row of the rule table: everything the messages say about a rule comes from here.
+struct SecretScanRule {
+    std::string id;    // "github-token": what `export.secretScan.allow` names
+    std::string kind;  // "secret" (an error in a release export) | "sourceArt" (a warning)
+    std::string what;  // what it matches
+    std::string why;   // why that must not ship
+    std::string fix;   // how to fix it, besides the generic export.exclude line
+};
+const std::vector<SecretScanRule>& secret_scan_rules();  // the whole table, in the order the scanner tries them
+const SecretScanRule* find_secret_scan_rule(const std::string& id);
+
+// One entry of `export.secretScan.allow`: a finding of `rule` ("" = any rule) in a file `path` (a glob like export.exclude,
+// a folder too) is accepted as not secret.
+struct SecretScanAllow {
+    std::string path;
+    std::string rule;
+    bool operator==(const SecretScanAllow&) const = default;
+};
+
+// Work caps, all byte or item counts (never time): the result does not depend on how fast the machine is.
+struct SecretScanLimits {
+    std::uint64_t maxTextFileBytes = 1024 * 1024;       // a text file over this is not read (counted in filesTooBig)
+    std::uint64_t maxTotalBytes = 32ull * 1024 * 1024;  // text read in all; the rest is not scanned (`truncated`)
+    std::size_t maxFindings = 200;                      // the scan stops after this many (`truncated`)
+};
+
+struct SecretFinding {
+    std::string file;     // project-relative, forward slashes
+    int line = 0;         // 1-based; 0 = the whole file (a keystore, a source art file)
+    std::string rule;     // SecretScanRule::id
+    std::string kind;     // "secret" | "sourceArt"
+    std::string excerpt;  // masked: the first 4 characters and the length, never the secret
+    std::string why;
+    std::string exclude;  // the export.exclude line that fixes it, e.g. "assets/art/hero.psd"
+    std::string allow;    // the export.secretScan.allow entry for a false positive, as JSON text ("" for source art)
+    bool is_secret() const { return kind == "secret"; }
+    std::string message() const;  // one teaching sentence: file:line, rule, why, both fixes
+    Json to_json() const;
+};
+
+struct SecretScanResult {
+    std::vector<SecretFinding> findings;  // sorted by file, line, rule
+    std::uint64_t filesScanned = 0;       // text files read
+    std::uint64_t bytesScanned = 0;
+    std::uint64_t filesTooBig = 0;  // text files over maxTextFileBytes, not read
+    bool truncated = false;         // a cap stopped the scan: later files were not looked at
+    std::size_t secrets() const;
+    std::size_t sourceArt() const;
+    Json to_json() const;
+};
+
+// Scans `files` (project-relative paths, as `collect_game_files` lists them) under `root`. Text files up to the cap are read;
+// every other file only by its name and its first bytes (a keystore by extension and magic), so a 2 GB video costs a 4 KiB
+// read. Deterministic: the same files give the same findings.
+SecretScanResult scan_for_secrets(const std::filesystem::path& root, const std::vector<std::string>& files,
+                                  const std::vector<SecretScanAllow>& allow, const SecretScanLimits& limits = {});
+
+// Scans what an export of the project in `projectDir` would ship (its own file list, export.exclude and
+// export.secretScan.allow applied). Fails only when the project cannot be read.
+Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir);
+
+// Shannon entropy of `text` in bits per character.
+double secret_scan_entropy(const std::string& text);
+// `value` as the report shows it: its first 4 characters and its length ("ghp_… (40 characters)").
+std::string secret_scan_mask(const std::string& value);
+
+}  // namespace fa

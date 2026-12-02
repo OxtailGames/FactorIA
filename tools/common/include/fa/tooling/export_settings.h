@@ -18,6 +18,7 @@
 
 #include "fa/core/compress.h"
 #include "fa/core/json.h"
+#include "fa/tooling/secret_scan.h"
 #include "fa/core/types.h"
 
 namespace fa {
@@ -174,7 +175,9 @@ struct ProjectExportSettings {
         true;  // export.scriptBytecode: a --release desktop export compiles the .js files to QuickJS bytecode
                // inside the game pack (false: plain source in the pack). No other export reads it
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
-    PackExportSettings pack;           // export.pack: the codecs and the file order of game.pak
+    std::vector<SecretScanAllow>
+        secretScanAllow;      // export.secretScan.allow: findings of the secret scan accepted as not secret
+    PackExportSettings pack;  // export.pack: the codecs and the file order of game.pak
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;

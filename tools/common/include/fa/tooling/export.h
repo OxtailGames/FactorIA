@@ -61,6 +61,7 @@
 #include "fa/core/process.h"
 #include "fa/core/types.h"
 #include "fa/tooling/export_settings.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa {
 
@@ -191,6 +192,8 @@ struct ExportReport {
     std::uint64_t webBytes = 0;  // web export: their total, raw
     std::uint64_t webGzipBytes =
         0;  // web export: their total, about gzip (the deflate size of the zip plus the 18 bytes of a gzip frame)
+    SecretScanResult secretScan;  // what the scan for secrets and source art found in the files that ship (a release
+    // export with a secret stops before this; development exports list it as warnings too)
     std::vector<std::string> nextSteps;  // what the user does next, in order
     std::vector<std::string> warnings;   // non-fatal problems
     // The size report as text lines (what `factoria export` prints): the largest folders and, for the web, the files and the download
