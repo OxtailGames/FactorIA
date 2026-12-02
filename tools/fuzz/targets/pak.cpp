@@ -82,7 +82,7 @@ std::vector<std::uint8_t> forge_v3(int mode, const std::uint8_t* data, std::size
     std::vector<std::uint8_t> header = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
     put_le(header, 3, 4);
     put_le(header, (encrypted ? 2u : 0u) | (signing ? 4u : 0u), 4);
-    header.insert(header.end(), 16, encrypted ? 0x5a : 0x00);
+    header.insert(header.end(), 16, std::uint8_t(encrypted ? 0x5a : 0x00));
     std::vector<std::uint8_t> check(8, 0);
     if (encrypted) {
         auto c = fa::crypto::hkdf_sha256(test_key(), {}, fa::crypto::as_bytes("FactorIA pack key check"), 8);

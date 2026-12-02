@@ -627,7 +627,7 @@ Bytes forged_header(Mode mode) {
     Bytes h = {'F', 'A', 'P', 'A', 'C', 'K', '\r', '\n'};
     put_le(h, 3, 4);
     put_le(h, (mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u), 4);
-    h.insert(h.end(), 16, mode.encrypt ? 0x5a : 0x00);
+    h.insert(h.end(), 16, std::uint8_t(mode.encrypt ? 0x5a : 0x00));
     Bytes check(8, 0);
     if (mode.encrypt)
         check = crypto::hkdf_sha256(test_key(), {}, crypto::as_bytes("FactorIA pack key check"), 8).value();
