@@ -32,7 +32,8 @@ struct ScriptMapModule {
     std::string file;                  // project-relative, "scripts/player.js"
     std::vector<std::string> imports;  // the project-relative modules it imports (as far as they are in the map)
     std::vector<ScriptMapFunction> functions;
-    bool analysed = true;  // false: the functions could not be listed (the warning says why); frames resolve to the module only
+    bool analysed =
+        true;  // false: the functions could not be listed (the warning says why); frames resolve to the module only
 };
 
 struct ScriptMap {

@@ -102,7 +102,8 @@ TEST_CASE("export --release: scripts are compiled without line tables, and the m
     CHECK(read_pack_file(pak, "scripts/player.js").size() > code.size());  // the line tables are in it again
 }
 
-TEST_CASE("script.symbolicate: a stripped frame resolves to the function's definition line, a build mismatch is refused") {
+TEST_CASE(
+    "script.symbolicate: a stripped frame resolves to the function's definition line, a build mismatch is refused") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
     REQUIRE(export_project(release_options(tmp, proj)).ok());
@@ -111,7 +112,8 @@ TEST_CASE("script.symbolicate: a stripped frame resolves to the function's defin
     REQUIRE(map.ok());
 
     // scripts/player.js of the template: `onUpdate(dt) {` on line 16, and nothing else called onTriggerEnter in the project.
-    const std::string log = "[script build " + map->buildId + "]\nTypeError: x is undefined\n    at onUpdate (<null>)\n"
+    const std::string log = "[script build " + map->buildId +
+                            "]\nTypeError: x is undefined\n    at onUpdate (<null>)\n"
                             "    at <anonymous> (native)\nsome other line\n";
     Json out = symbolicate(proj, Json::object({{"map", mapFile}, {"trace", log}}));
     CHECK(out["build"]["checked"] == true);
@@ -135,16 +137,18 @@ TEST_CASE("script.symbolicate: a stripped frame resolves to the function's defin
     CHECK(plain["frames"][0]["candidates"].size() == 3);
 
     // A function that is not in the map is "unknown"; a frame with a file already is left alone.
-    Json other = symbolicate(proj, Json::object({{"map", mapFile},
-                                                 {"trace", "    at nothingLikeIt (<null>)\n    at f (scripts/x.js:3:4)\n"}}));
+    Json other = symbolicate(
+        proj,
+        Json::object({{"map", mapFile}, {"trace", "    at nothingLikeIt (<null>)\n    at f (scripts/x.js:3:4)\n"}}));
     CHECK(other["unknown"] == 1);
     CHECK(other["trace"].get<std::string>().find("at f (scripts/x.js:3:4)") != std::string::npos);
 
     // A map of another build is refused, saying which build the trace is from.
     CommandRegistry reg;
     register_tooling_commands(reg, proj);
-    auto refused = reg.call("script.symbolicate",
-                            Json::object({{"map", mapFile}, {"trace", "script build 0123456789abcdef\n    at onUpdate (<null>)"}}));
+    auto refused = reg.call(
+        "script.symbolicate",
+        Json::object({{"map", mapFile}, {"trace", "script build 0123456789abcdef\n    at onUpdate (<null>)"}}));
     CHECK_FALSE(refused.ok);
     CHECK(refused.error["message"].get<std::string>().find("0123456789abcdef") != std::string::npos);
     CHECK(refused.error["message"].get<std::string>().find(map->buildId) != std::string::npos);
@@ -189,7 +193,8 @@ TEST_CASE("script map: a module that uses import() or import.meta keeps its debu
     auto r = export_project(release_options(tmp, proj));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     bool warned = false;
-    for (const auto& w : r->warnings) warned = warned || (w.find("scripts/lazy.js") != std::string::npos && w.find("import()") != std::string::npos);
+    for (const auto& w : r->warnings)
+        warned = warned || (w.find("scripts/lazy.js") != std::string::npos && w.find("import()") != std::string::npos);
     CHECK(warned);
     const std::string lazy = read_pack_file(tmp.sub("out/map-test-linux/game.pak"), "scripts/lazy.js");
     CHECK(is_script_bytecode(lazy));

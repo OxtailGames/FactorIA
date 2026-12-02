@@ -47,10 +47,11 @@ Json ScriptMap::to_json() const {
     }
     return Json::object(
         {{"format", kMapFormat},
-         {"about", "The script map of a release export built without debug info (export.scriptDebugInfo false). Keep it "
-                   "and do NOT ship it: it holds the paths and function names the game's scripts no longer carry. "
-                   "`factoria call script.symbolicate '{\"map\":\"<this file>\",\"trace\":\"<stack trace or log>\"}'` "
-                   "turns a stack trace from a player's log back into files and lines."},
+         {"about",
+          "The script map of a release export built without debug info (export.scriptDebugInfo false). Keep it "
+          "and do NOT ship it: it holds the paths and function names the game's scripts no longer carry. "
+          "`factoria call script.symbolicate '{\"map\":\"<this file>\",\"trace\":\"<stack trace or log>\"}'` "
+          "turns a stack trace from a player's log back into files and lines."},
          {"game", game},
          {"engine", engine},
          {"buildId", buildId},
@@ -82,8 +83,8 @@ ScriptMapModule make_script_map_module(const std::string& file, std::string_view
     auto parsed = instrument_script(file, source, 0);
     if (!parsed.ok()) {
         m.analysed = false;
-        warning = "the functions of '" + file + "' could not be listed for the script map (" +
-                  parsed.error().message + "): its frames resolve to the module only";
+        warning = "the functions of '" + file + "' could not be listed for the script map (" + parsed.error().message +
+                  "): its frames resolve to the module only";
         return m;
     }
     for (const ScriptDebugInfo::Function& f : parsed->info.functions)
@@ -115,7 +116,8 @@ Result<ScriptMap> parse_script_map(std::string_view text, const std::string& whe
     std::size_t mi = 0;
     for (const Json& mj : root["modules"]) {
         const std::string mp = "/modules/" + std::to_string(mi++);
-        if (!mj.is_object() || !mj.contains("file") || !mj["file"].is_string()) return fail(mp, "expected an object with a \"file\"");
+        if (!mj.is_object() || !mj.contains("file") || !mj["file"].is_string())
+            return fail(mp, "expected an object with a \"file\"");
         ScriptMapModule m;
         m.file = mj["file"].get<std::string>();
         m.analysed = mj.value("analysed", true);
@@ -201,7 +203,8 @@ void classify(Item& it) {
     if (t.rfind("at ", 0) != 0) return;
     it.frame = true;
     std::string where = t.substr(3);
-    if (const std::size_t parenAt = where.rfind('('); parenAt != std::string::npos && !where.empty() && where.back() == ')')
+    if (const std::size_t parenAt = where.rfind('(');
+        parenAt != std::string::npos && !where.empty() && where.back() == ')')
         where = where.substr(parenAt + 1, where.size() - parenAt - 2);
     const std::size_t c2 = where.rfind(':');
     const std::size_t c1 = c2 == std::string::npos || c2 == 0 ? std::string::npos : where.rfind(':', c2 - 1);
@@ -369,9 +372,10 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
     }
     Json notes = Json::array();
     if (traceBuild.empty() && (resolved + ambiguous + unknown) > 0)
-        notes.push_back("The trace names no build (a line \"script build <id>\" of the game's log): that this map belongs "
-                        "to the build that wrote it is not checked. Map build: " +
-                        map.buildId + ".");
+        notes.push_back(
+            "The trace names no build (a line \"script build <id>\" of the game's log): that this map belongs "
+            "to the build that wrote it is not checked. Map build: " +
+            map.buildId + ".");
     if (!map.keptDebugInfo.empty() && (resolved + ambiguous + unknown) > 0)
         notes.push_back("Frames that already show a file and line (modules that use import() or import.meta keep them) "
                         "were left as they are.");
@@ -397,13 +401,16 @@ void register_script_map_commands(CommandRegistry& registry, const std::string& 
     c.description =
         "A release export built without script debug info (export.scriptDebugInfo false, the default for --release) "
         "writes <game>-<platform>.scriptmap.json beside the export. A stack trace in a player's log then reads \"at "
-        "onUpdate (<null>:0:1)\"; this reads it with the map: {map, trace}. `trace` is text with one or more such lines (a "
+        "onUpdate (<null>:0:1)\"; this reads it with the map: {map, trace}. `trace` is text with one or more such "
+        "lines (a "
         "whole log is fine: the frames are found in it). Returns {build, frames: [{traceLine, name, status: "
         "resolved|ambiguous|unknown, file, line, column, function, candidates}], resolved, ambiguous, unknown, trace "
         "(the text with each frame rewritten), notes}. A frame gives the function's DEFINITION line, not the line that "
-        "failed: the line table is not shipped. A name several functions share lists them as candidates, narrowed by the "
+        "failed: the line table is not shipped. A name several functions share lists them as candidates, narrowed by "
+        "the "
         "frame that called it. A map of another build than the log's `script build <id>` line is refused. Example: "
-        "{\"map\":\"build/export/my-game-linux.scriptmap.json\",\"trace\":\"TypeError: x is undefined\\n    at onUpdate "
+        "{\"map\":\"build/export/my-game-linux.scriptmap.json\",\"trace\":\"TypeError: x is undefined\\n    at "
+        "onUpdate "
         "(<null>:0:1)\"}." FA_COMMAND_DETAILS
         "Why only the definition line: QuickJS stores a module's file name and each function's line table in its debug "
         "info, and that is what the export strips (nothing opaque is left to print in their place), so what a frame "
@@ -417,7 +424,8 @@ void register_script_map_commands(CommandRegistry& registry, const std::string& 
         "trace":{"type":"string","description":"The stack trace, or a log that holds one or more: lines like \"    at onUpdate (<null>:0:1)\". A line \"script build <id>\" in it is checked against the map's build."}}})");
     registry.add(c, [projectDir](const Json& a) {
         const std::string mapPath = a.value("map", std::string());
-        if (mapPath.empty()) throw CommandError("invalid_argument", "/map: missing", "Pass the path of the .scriptmap.json.");
+        if (mapPath.empty())
+            throw CommandError("invalid_argument", "/map: missing", "Pass the path of the .scriptmap.json.");
         if (!a.contains("trace") || !a["trace"].is_string())
             throw CommandError("invalid_argument", "/trace: expected the text of a stack trace or a log", "");
         std::filesystem::path file = fs::path_from_utf8(mapPath);
