@@ -180,24 +180,66 @@ bool secret_name(std::string_view name) {
 
 int jwt_kind(std::string_view t);
 
-// A value made of words (a game's identifier such as Hidden_Room_Level01_Door): three or more separators, or a segment
-// that is a word of four or more letters (all lower case, or a capital then lower case).
+// One segment of a game identifier: an optional capital, lower case letters, digits at the end, 2 to 12 characters.
+bool word_shaped(std::string_view seg) {
+    if (seg.size() < 2 || seg.size() > 12) return false;
+    std::size_t m = is_upper(seg[0]) ? 1 : 0;
+    while (m < seg.size() && is_lower(seg[m])) ++m;
+    while (m < seg.size() && is_digit(seg[m])) ++m;
+    return m == seg.size();
+}
+
+// PascalCase or camelCase words (DoorKeyGoldLevel01Cabinet): an optional lower case word, then three or more
+// `Capital lower-case*` words, each with digits only at its end.
+bool camel_words(std::string_view v) {
+    std::size_t m = 0;
+    while (m < v.size() && is_lower(v[m])) ++m;
+    int words = 0;
+    while (m < v.size() && is_upper(v[m])) {
+        ++m;
+        const std::size_t lower = m;
+        while (m < v.size() && is_lower(v[m])) ++m;
+        if (m == lower) return false;
+        while (m < v.size() && is_digit(v[m])) ++m;
+        ++words;
+    }
+    return m == v.size() && words >= 3;
+}
+
+// A value that is a game's identifier, not a random token: at least three segments between '_' or '-', one separator
+// per ten characters or more (identifiers have one every 6 to 8 characters, a base64url token one every ~32) and 60 % of
+// the segments shaped like words; or PascalCase / camelCase words.
 bool made_of_words(std::string_view v) {
-    int seps = 0;
-    std::size_t segStart = 0;
+    if (camel_words(v)) return true;
+    std::size_t seps = 0, segs = 0, words = 0, segStart = 0;
     for (std::size_t j = 0; j <= v.size(); ++j) {
         if (j < v.size() && v[j] != '_' && v[j] != '-') continue;
         if (j < v.size()) ++seps;
-        const std::string_view seg = v.substr(segStart, j - segStart);
+        ++segs;
+        if (word_shaped(v.substr(segStart, j - segStart))) ++words;
         segStart = j + 1;
-        if (seg.size() < 4) continue;
-        const std::size_t from = is_upper(seg[0]) ? 1 : 0;
-        bool word = true;
-        for (std::size_t m = from; m < seg.size(); ++m)
-            if (!is_lower(seg[m])) word = false;
-        if (word) return true;
     }
-    return seps >= 3;
+    return segs >= 3 && seps * 10 >= v.size() && words * 10 >= segs * 6;
+}
+
+// A value that starts like a known kind of secret. The long prefixes are enough; a short one (`key-`, `hf_`, `sq0`,
+// `xox`, `AKIA`, `sk-`) counts only when the rest has the length and the characters of that token.
+bool known_secret_shape(std::string_view v) {
+    for (const char* p :
+         {"sk_live_", "sk_test_", "rk_live_", "pk_live_", "ghp_", "gho_", "ghu_", "ghs_", "glpat-", "npm_", "shpat_",
+          "shpss_", "dop_v1_", "xapp-", "pypi-", "github_pat_", "sk-proj-", "sk-ant-"})
+        if (starts_with_at(v, 0, p)) return true;
+    auto plain = [&](std::size_t from, std::size_t minLen, std::size_t maxLen, bool (*cls)(char)) {
+        const std::size_t len = v.size() - from;
+        return len >= minLen && len <= maxLen && std::all_of(v.begin() + from, v.end(), cls);
+    };
+    if (starts_with_at(v, 0, "key-")) return plain(4, 32, 32, [](char c) { return is_alnum(c); });
+    if (starts_with_at(v, 0, "hf_")) return plain(3, 30, 256, [](char c) { return is_alnum(c); });
+    if (starts_with_at(v, 0, "sk-")) return plain(3, 32, 256, [](char c) { return is_alnum(c); });
+    if (starts_with_at(v, 0, "AKIA")) return plain(4, 16, 16, [](char c) { return is_upper(c) || is_digit(c); });
+    if (starts_with_at(v, 0, "sq0")) return v.size() >= 20 && std::count(v.begin(), v.end(), '-') <= 1;
+    if (starts_with_at(v, 0, "xox")) return v.size() >= 20 && v.size() > 4 && is_lower(v[3]) && v[4] == '-';
+    return false;
 }
 
 // The assignment `<name> [quote] (:|=) [quote] value [quote]` whose name starts at `i` and ends at `end`; adds a hit when
@@ -227,26 +269,21 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
         return;
     }
     if (jwt_kind(value) != 0) return;  // a JWT is judged by check_jwt (an anon key is meant to ship)
+    const bool known = known_secret_shape(value);
     if (quote) {
         if (k + n >= line.size() || line[k + n] != quote) return;
+        if (!known && made_of_words(value)) return;
     } else {
         // Unquoted (YAML, .ini, .env, a shell export): the value ends at the end of the line, a space, '#' or ';', and
-        // is a token (no '_' or '.', which an identifier or a file name has).
+        // is a token (no '.', which a file name has).
         const std::size_t e = k + n;
         if (e < line.size() && std::string_view(" \t#;\r").find(line[e]) == std::string_view::npos) return;
         if (value.find('.') != std::string_view::npos) return;
-        bool known = false;
-        for (const char* p :
-             {"sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghu_", "ghs_", "glpat-", "xox", "key-", "npm_",
-              "shpat_", "shpss_", "dop_v1_", "hf_", "pk_live_", "AKIA", "sq0", "xapp-"}) {
-            if (starts_with_at(value, 0, p)) known = true;
-        }
-        if (value.find_first_of("_-") != std::string_view::npos) {
-            // Random-looking (upper case, lower case and digits, or a known prefix), not a snake_case or kebab-case word.
-            if (!known && (made_of_words(value) ||
-                           !(has_class(value, is_upper) && has_class(value, is_lower) && has_class(value, is_digit))))
-                return;
-        }
+        if (!known && made_of_words(value)) return;
+        // With a '_' or '-': random-looking (upper case, lower case and digits), not a snake_case or kebab-case word.
+        if (!known && value.find_first_of("_-") != std::string_view::npos &&
+            !(has_class(value, is_upper) && has_class(value, is_lower) && has_class(value, is_digit)))
+            return;
     }
     if (n < 20 || n > 256 || !has_class(value, is_digit) ||
         !(has_class(value, is_lower) || has_class(value, is_upper)) || looks_like_placeholder(value) ||

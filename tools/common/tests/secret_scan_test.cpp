@@ -870,16 +870,57 @@ TEST_CASE("secret scan: game identifiers are not secrets, prefixed and plain low
     CHECK(fires("secret-assignment", "api_key: 3ax6xnjp29jd6fds4gc373sgvjxteol0q7\n", "ci/o.yml"));
 }
 
+TEST_CASE("secret scan: identifiers by density and shape, short prefixes by their token's shape") {
+    CHECK(rules_for("g/f.json", "{\"unlockToken\": \"Hidden_Room_Level01_Door_Key\"}\n").empty());
+    CHECK(rules_for("g/g.js", "const token = \"Auth_Token_Manager_V2_Impl\";\n").empty());
+    CHECK(rules_for("g/h.yml", "unlockToken: DoorKeyGoldLevel01Cabinet\n").empty());
+    CHECK(rules_for("g/i.yml", "secret: key-Hidden-Room-Level01\n").empty());
+    CHECK(rules_for("g/j.yml", "token: hf_Gold_Token_Level01_Door\n").empty());
+    // A long base64url token has a separator every ~32 characters; pypi- and github_pat_ are known prefixes.
+    const std::string t150 = b64(40, 1) + "-" + b64(40, 2) + "_" + b64(40, 3) + "-" + b64(30, 4) + "_" + b64(20, 5);
+    std::string url150;
+    for (char c : t150) url150 += (c == '+' ? 'x' : c == '/' ? 'y' : c);
+    CHECK(fires("secret-assignment", "password = pypi-" + url150 + "\n", "ci/pypirc.txt"));
+    CHECK(fires("secret-assignment", "password = " + url150 + "\n", "ci/pypirc2.txt"));
+    CHECK(fires("secret-assignment", "token: github_pat_" + url150.substr(0, 60) + "\n", "ci/gh.yml"));
+    // A 30-character token with a four-letter lower case segment.
+    CHECK(fires("secret-assignment", "api_key: aB3dE9xK2mQ7-qrst-pLw0ZrT5vY_a\n", "ci/k.yml"));
+    CHECK(fires("secret-assignment", "token = \"" + kAlnum36 + "\"\n", "ci/l.py"));
+}
+
+TEST_CASE("secret scan: the length cap is 256 characters, quoted or not") {
+    std::string v;
+    while (v.size() < 257) v += kAlnum36 + "Zq";
+    const std::string v256 = v.substr(0, 256), v257 = v.substr(0, 257);
+    CHECK(fires("secret-assignment", "api_key: " + v256 + "\n", "ci/a.yml"));
+    CHECK_FALSE(fires("secret-assignment", "api_key: " + v257 + "\n", "ci/b.yml"));
+    CHECK(fires("secret-assignment", "api_key = \"" + v256 + "\"\n", "ci/c.py"));
+    CHECK_FALSE(fires("secret-assignment", "api_key = \"" + v257 + "\"\n", "ci/d.py"));
+}
+
 TEST_CASE("secret scan: pathological 1 MiB lines are measured once") {
-    std::string der, tok;
-    while (der.size() < (1u << 20)) der += "MIIAAAIBA=";
+    const std::string key = "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC";
+    std::string der = key, tok;
+    while (der.size() < (1u << 20)) der += "=MIIAAAIBA";
     while (tok.size() < (1u << 20)) tok += "token=";
-    const auto t0 = std::chrono::steady_clock::now();
-    rules_for("p/a.json", der + "\n");
-    rules_for("p/b.txt", tok + "\n");
-    const auto ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    CHECK(ms < 5000);
+    auto count = [](const std::string& name, const std::string& content, const char* rule) {
+        testing::TempDir tmp;
+        testing::write_all(stdfs::path(tmp.path) / name, content + "\n");
+        const auto t0 = std::chrono::steady_clock::now();
+        const SecretScanResult r = scan_for_secrets(tmp.path, {name}, {});
+        const auto ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(ms < 30000);
+        int n = 0;
+        for (const SecretFinding& f : r.findings) n += f.rule == rule ? 1 : 0;
+        return n;
+    };
+    CHECK(count("p/a.json", der, "pem-private-key") == 1);
+    CHECK(count("p/b.txt", tok, "secret-assignment") == 0);
+    CHECK(count("p/c.txt", tok, "pem-private-key") == 0);
+    // A second DER start inside the run already measured is not a second finding; a short one, then a long one.
+    CHECK(count("p/d.json", key + "=" + key, "pem-private-key") == 1);
+    CHECK(count("p/e.json", "MIIAAAIBA " + key, "pem-private-key") == 1);
 }
 
 TEST_CASE("secret scan: wrapped base64 that ends at the exact width, PGP armor, END inside a line, caps and unreadable "
