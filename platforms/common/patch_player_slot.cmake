@@ -12,6 +12,9 @@
 # is hidden behind the mask exactly as it is in the finished app; the key that signs packs (the private one) never
 # leaves the project's key store. Only the version, flags, mask, masked key and public key are written; the marker and
 # the 136 reserved bytes stay as found.
+# Script mode starts with the policies of an old CMake (while(TRUE) is not a boolean there): set the same version as the
+# engine's build.
+cmake_minimum_required(VERSION 3.24)
 if(NOT EXE OR NOT SLOT)
     message(FATAL_ERROR "usage: cmake -DEXE=<executable> -DSLOT=<player_slot.bin> -P patch_player_slot.cmake")
 endif()

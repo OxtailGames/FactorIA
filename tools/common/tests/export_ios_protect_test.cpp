@@ -33,6 +33,19 @@ const char* kSeedHex = "66666666666666666666666666666666666666666666666666666666
 
 bool contains(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
 
+// CMake wraps a long message at spaces and indents the next line: runs of white space become one space.
+std::string squash_spaces(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        const bool space = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+        if (!space)
+            out += c;
+        else if (!out.empty() && out.back() != ' ')
+            out += ' ';
+    }
+    return out;
+}
+
 // What the player's own archive holds of the slot: the empty slot of a new build (the marker, `version`, flags 0,
 // the filler), in the middle of some bytes. `patched` writes a flags byte into it, as if keys had been written already.
 std::string fake_player_lib(char version = 1, bool patched = false) {
@@ -399,7 +412,7 @@ TEST_CASE("export ios protect: a pack without the file of the slot is a configur
     CHECK(contains(without.output, "FA_GAME_PLAYER_SLOT"));
     auto missing = configure("missing", {pack, "-DFA_GAME_PLAYER_SLOT=" + s.tmp.sub("nowhere.bin")});
     CHECK(missing.exitCode != 0);
-    CHECK(contains(missing.output, "does not exist"));
+    CHECK_MESSAGE(contains(squash_spaces(missing.output), "does not exist"), missing.output);
 #if defined(__APPLE__)  // the bundle's folder is a notion of Apple's targets
     auto both = configure("both", {pack, "-DFA_GAME_PLAYER_SLOT=" + (root / "player_slot.bin").string()});
     CHECK_MESSAGE(both.exitCode == 0, both.output);

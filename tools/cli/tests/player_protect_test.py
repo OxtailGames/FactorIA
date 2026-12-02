@@ -196,16 +196,22 @@ def main():
                       "integrity: no signed pack, no hash to trust: checkedBy none, ok false", str(plain_report["executable"]))
         # One byte added to the executable (the player still runs), then put back.
         # (macOS: the system's check covers the signed code and not bytes after it, so there one byte inside the code is flipped.)
-        with open(exe, "rb") as f:
-            exe_original = f.read()
-        if HOST == "macos":
-            changed = bytearray(exe_original)
-            changed[len(changed) // 3] ^= 0x55
-            changed = bytes(changed)
-        else:
-            changed = exe_original + b"\x00"
-        with open(exe, "wb") as f:
-            f.write(changed)
+        # Linux: a Vulkan player that cannot start Vulkan (a CI VM) runs <name>-gl next to it, and that one hashes itself,
+        # so every player file of the export is changed.
+        exe_files = [exe] + ([exe + "-gl"] if HOST == "linux" and os.path.isfile(exe + "-gl") else [])
+        exe_originals = {}
+        for path in exe_files:
+            with open(path, "rb") as f:
+                exe_originals[path] = f.read()
+        for path, original_bytes in exe_originals.items():
+            if HOST == "macos":
+                changed = bytearray(original_bytes)
+                changed[len(changed) // 3] ^= 0x55
+                changed = bytes(changed)
+            else:
+                changed = original_bytes + b"\x00"
+            with open(path, "wb") as f:
+                f.write(changed)
         try:
             code, tout, _ = play(exe, "tampered-exe")
             tampered = integrity_of(tout)
@@ -217,9 +223,10 @@ def main():
                 # macOS may refuse to start a program whose signed file changed: that is the system's own check.
                 check(HOST == "macos" and code != "timeout", "a changed executable reports ok false or, on macOS, does not start (exit %s)" % code, tout)
         finally:
-            with open(exe, "wb") as f:
-                f.write(exe_original)
-            os.chmod(exe, 0o755)
+            for path, original_bytes in exe_originals.items():
+                with open(path, "wb") as f:
+                    f.write(original_bytes)
+                os.chmod(path, 0o755)
         code, out2, state2 = play(exe, "restored-exe")
         check(code == 0 and (integrity_of(out2) or {}).get("executable", {}).get("ok") is True,
               "integrity: the executable is ok again once the byte is gone (exit %s)" % code, out2)
