@@ -653,6 +653,20 @@ ScriptError ScriptSystem::Impl::error_from_exception(JSValueConst exc, const std
 void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     ++errorEvents;
     std::string key = e.file + ":" + std::to_string(e.line) + ":" + e.message;
+    // A frame without a line table (a build exported without script debug info) has line 0: two failures of one message in
+    // different functions are told apart by the first stack line QuickJS printed as "(<null>...)" (a native frame such as
+    // "at getEntity (native)" can come before it). The watchdog's "script took too long" is one error per label however
+    // deep the script was when it was cut, so it gets no frame in its key.
+    if (e.line == 0 && e.message.rfind("script took too long", 0) != 0) {
+        const size_t nul = e.stack.find("(<null>");
+        if (nul != std::string::npos) {
+            const size_t start = e.stack.rfind('\n', nul);
+            const size_t end = e.stack.find('\n', nul);
+            key += ":" + e.stack.substr(start == std::string::npos ? 0 : start + 1,
+                                        end == std::string::npos ? std::string::npos
+                                                                 : end - (start == std::string::npos ? 0 : start + 1));
+        }
+    }
     bool fresh = loggedKeys.insert(key).second;
     if (!fresh) return;
     std::string hint = hint_for(e.message);
@@ -1269,6 +1283,11 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     }
     JS_SetContextOpaque(ctx, this);
     install_quickjs_fixes(ctx);
+    // A release export compiled without debug info names the build once, so a stack trace in a player's log can be matched
+    // with the export's script map (`script.symbolicate`). The id is a hash of the compiled scripts: no path, no name.
+    if (auto build = fs::read_text(kScriptBuildFile); build.ok() && !build->empty() && build->size() <= 64)
+        log(LogLevel::Info, "script",
+            "script build " + *build + " (keep the export's .scriptmap.json to read stack traces)");
 
     if (proj.is_object() && proj.contains("seed") && proj["seed"].is_number()) seed = proj["seed"].get<std::uint64_t>();
 

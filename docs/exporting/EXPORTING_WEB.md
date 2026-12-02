@@ -9,6 +9,11 @@ compiled with Emscripten (`factoria_player.js` + `factoria_player.wasm`); the ga
 desktop [release build](EXPORTING_DESKTOP.md#release-build-gamepak) (scripts as bytecode unless `export.scriptBytecode` is false), whether or
 not you pass `--release`.
 
+The scripts are compiled without line tables by default (`export.scriptDebugInfo`, [Scripts without their map](EXPORTING_DESKTOP.md#scripts-without-their-map)),
+so the export also writes `<slug>-web.scriptmap.json` NEXT TO the export folder (never in the folder, the zip or the single-file page), and the report lists it as
+`scriptMap`. Keep it, and never upload it with the game. An error of the web game shows in the browser's developer console as `at onUpdate (<null>:0:1)`,
+after a line `script build <id>`: copy that console text into `script.symbolicate`'s `trace`, with `map` the file above, to read it as files and lines.
+
 ```bash
 factoria export --platform web                    # build/export/<slug>-web/ and build/export/<slug>-web.zip
 factoria export --platform web --player path/to/web-player-folder
@@ -27,6 +32,20 @@ build/export/
     AI_CONTENT_DISCLOSURE.md   only for a game with AI-made assets; not in the zip
   my-game-web.zip              the same files with index.html at the root of the zip
 ```
+
+**Protecting the game: `--release`.** A web export packs the game whether or not you pass `--release`, but only a release export
+signs the pack (`export.protect.sign`, on by default) and encrypts it when `export.protect.encrypt` is true. The keys of the project
+([Release keys](EXPORTING_SETUP.md#release-keys)) go into the copy of `factoria_player.wasm` the export ships, in a reserved slot
+the export finds in the raw bytes of the wasm; the player in the browser opens `game.pak` with them and refuses a pack that was
+changed or signed by another key (the page shows "The game's files were changed or damaged. Install the game again."). A wasm
+without a slot (a player built before 0.43) stops the export with an error that says how to get one: it never ships a player that
+cannot open its pack. With `singleFile` the patched wasm is the one inlined in the page. Everything a browser downloads can be
+read, so here the protection is even weaker than on a desktop: the pack key is in the wasm the page loads, hidden only behind a
+mask, and the page's JavaScript can be read and changed by whoever has the page. What it stops is a changed or swapped `game.pak`
+and reading the files with a tool at a glance; what it does not stop and what it costs is in
+[Protecting the game files](EXPORTING_DESKTOP.md#protecting-the-game-files), where `protect.loadCost` of the report gives the cost
+measured natively on your machine (the browser runs the same code as wasm, which is slower, and the report's `packStats.bytes`
+is the download).
 
 **Trying it.** A browser does not run `index.html` from a file (it fetches the wasm and the pack), so serve the folder
 over http, e.g. `python -m http.server 8080 --directory build/export/my-game-web` and open `http://localhost:8080/`. The

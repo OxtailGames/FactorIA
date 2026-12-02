@@ -147,7 +147,9 @@ def main():
         pak_test = os.path.join(tmp, "pak_test")
         os.makedirs(pak_test)
         pak_exports = os.path.join(tmp, "pak_export")
-        code, out, err = run(["export", game, "--out", pak_exports, "--player", PLAYER, "--release"], env=env)
+        # A release export signs its pack: its keys go to a key store of this test, not to the user's.
+        code, out, err = run(["export", game, "--out", pak_exports, "--player", PLAYER, "--release"],
+                             env={**env, "FACTORIA_HOME": os.path.join(tmp, "factoria-home")})
         if check(code == 0, "factoria export (for the pack argument test)", out + err):
             proot = os.path.join(pak_exports, "plugin-game-" + HOST)
             found = []

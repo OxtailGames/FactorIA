@@ -4,6 +4,7 @@
 #include <chrono>
 #include <thread>
 
+#include "fa/script/bytecode.h"
 #include "test_host.h"
 
 using namespace fa;
@@ -343,4 +344,29 @@ test("a listener that takes a screenshot and then works a little is not cut", ()
     for (const ScriptError& e : h.scripts.errors()) MESSAGE(e.to_string());
     CHECK(rep.ok());
     CHECK(count_errors(h.scripts, "took too long") == 0);
+}
+
+// A build exported without debug info has no file and no line in a stack: two cuts of the same callback must still be one
+// error, not one per frame (the key of a "took too long" error carries no frame).
+TEST_CASE("watchdog: the report of a cut is deduplicated on stripped bytecode (no line table)") {
+    TestHost h("watchdog_stripped_dedup");
+    ScriptBytecodeOptions stripped;
+    stripped.debugInfo = false;
+    auto bytes = compile_script_bytecode("import { Behaviour } from 'factoria';\n"
+                                         "function spin() { while (true) {} }\n"
+                                         "export default class Spin extends Behaviour {\n  onUpdate() { spin(); }\n}\n",
+                                         "scripts/spin.js", stripped);
+    REQUIRE(bytes.ok());
+    h.file("scripts/spin.js", std::string(bytes->begin(), bytes->end()));
+    h.file("scenes/main.scene.json", watchdog_scene(Json::array({script_entity("spin", "scripts/spin.js"),
+                                                                 script_entity("spin2", "scripts/spin.js")}))
+                                         .dump());
+    REQUIRE(h.start());
+    h.scripts.set_callback_limit(0.1);
+    h.scripts.set_wall_cap_factor(kNoWallCap);
+    h.load_scene_now("scenes/main.scene.json");
+    h.step_frames(1);
+    CHECK(h.scripts.watchdog_cut_count() >= 2);            // two entities hung at the same place...
+    CHECK(count_errors(h.scripts, "took too long") == 1);  // ...and the error is reported once
+    for (const ScriptError& e : h.scripts.errors()) CHECK(e.line == 0);
 }

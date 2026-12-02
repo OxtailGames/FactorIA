@@ -369,8 +369,9 @@ macOS:          My Game.app/Contents/       MacOS/my-game  Resources/game.pak  I
 Every file listed under [What is shipped](EXPORTING_CONTENTS.md#what-is-shipped-and-what-is-not) goes into the pack, compressed with the codec of
 its type ([below](#compression-and-pack-order)), and the scripts can be compiled ([below](#scripts-as-bytecode)). Nothing of the
 game is left loose: a game of thousands of small files is copied, zipped and installed as one file, and the player of the game
-cannot swap a texture or edit a script by opening a folder. (This is packaging, not protection: anyone who knows the format can
-read the pack, and the bytecode of a script can be decompiled.) The report has `pack` (`game.pak`), `packed` (every path inside
+cannot swap a texture or edit a script by opening a folder. (Packaging alone is not protection: anyone who knows the format can
+read the pack, and the bytecode of a script can be decompiled. A release export also signs the pack and can encrypt it:
+[Protecting the game files](#protecting-the-game-files), below, says what that stops and what it does not.) The report has `pack` (`game.pak`), `packed` (every path inside
 it) and `packStats` (below); its `files` lists what is on disk.
 
 **A release build runs only its pack.** The header of the pack says it was exported with `--release` (every web export
@@ -497,9 +498,10 @@ compress is stored as it is, and the report has a warning that counts them (the 
 With `export.scriptBytecode` on (the default; set `"export": { "scriptBytecode": false }` in `factoria.json` to turn it off), the
 `.js` and `.mjs` files go into the pack compiled to QuickJS bytecode, with the QuickJS of the player that ships with the game. They keep
 their paths (`scripts/player.js`), so `Script` components, `import`s between scripts and JSON imports are unchanged, and a pack can
-mix compiled and plain scripts. The source text is not shipped, but the file names and line numbers are: an error in the
-shipped game still reads `scripts/player.js:12:7: TypeError: ...` and the log and `script.errors` give the same file and line as in
-development. Loading a compiled script skips parsing, so large scripts start faster.
+mix compiled and plain scripts. The source text is never shipped. Whether the file names and line numbers are shipped depends on
+`export.scriptDebugInfo`: a release export leaves them out by default ([Scripts without their map](#scripts-without-their-map)); with
+`"scriptDebugInfo": true` an error in the shipped game still reads `scripts/player.js:12:7: TypeError: ...` and the log and
+`script.errors` give the same file and line as in development. Loading a compiled script skips parsing, so large scripts start faster.
 
 Bytecode only runs on the FactorIA that wrote it. Each compiled script carries the FactorIA and QuickJS versions, and a game that
 meets a script from another one says so instead of crashing:
@@ -519,6 +521,119 @@ them before you export). Without `--release`, and on Android and iOS, the settin
 Not shipped, so not compiled: `tools/` (JS tool modules, which are for development) and `tests/`. The player never reloads
 files while it runs (hot reload belongs to `factoria run` and the editor, which work on the project folder), and a compiled module keeps
 the name it was compiled under, so a pack is a fixed game: change a script, export again.
+
+#### Scripts without their map
+
+`export.scriptDebugInfo` decides whether the compiled scripts carry their file names and line tables. It is off in a release
+export (`factoria export --release`, the one that writes `game.pak`) and on in any other; set `"export": { "scriptDebugInfo": true }`
+in `factoria.json` to ship them in a release too. With it off, the pack holds bytecode with no source text, no per-function file name and no line
+table, and the scripts are smaller. It is not hidden: QuickJS still keeps the names of functions and variables, the string literals, the
+module names (`scripts/player.js`) and the import specifiers (the paths scripts import each other by), which the bytecode needs, so a
+player who opens the pack can still read those paths and names.
+
+A stack trace of such a game names the function and nothing else: `at onUpdate (<null>:0:1)`. The export therefore writes a MAP file
+beside the export, never inside the pack or the bundle: `<slug>-<platform>.scriptmap.json` (`<slug>-web.scriptmap.json` for the web
+export), listed in the export report as `scriptMap` and in `nextSteps`. Keep it with the build: it is the only way to read a player's
+stack trace. The map holds, per script, its path, the scripts it imports and every function with the line and column where it is
+defined, and a build id. The game logs the id once at start, `script build <id> (keep the export's .scriptmap.json to read stack
+traces)`, without any path, so a log says which map reads it.
+
+Turn a trace from a player's log into files with the command `script.symbolicate`:
+
+```
+factoria call script.symbolicate '{"map":"build/mygame-linux.scriptmap.json","trace":"<the log text>"}'
+```
+
+The single quotes are for bash and zsh. In `cmd` and PowerShell, whose quoting alters the JSON's double quotes, put the
+arguments in a file and pass it with `@` (`factoria call` reads `@file.json`, or `-` for the standard input):
+
+```
+:: args.json is {"map":"build\\mygame-windows.scriptmap.json","trace":"<the log text, as a JSON string>"}
+factoria call script.symbolicate @args.json
+```
+
+Every `(<null>:0:1)` frame is rewritten to the file and line where its function is defined (`player.js:16`). What the map cannot
+give is the line that failed inside the function (the line table is gone), and a name shared by several functions (two `onStart`) is
+narrowed by the frame that called it and otherwise listed as candidates.
+A trace that names one build which is not the map's fails with "no map for this build" and says which export's map to pass
+(the one that wrote that build id). A log of several runs is not refused: only the frames after a `script build <id>` line of the
+map's build are resolved, the others come back as `otherBuild` with a note naming the map to use. A line names one build, the first
+`script build <id>` on it. A frame whose name only one listed function has is
+`probable`, not `resolved`, when the map lists no functions for some module (`analysed: false`, or a module that kept its debug info).
+A script that uses `import()` or `import.meta` keeps its file name and lines in the pack (QuickJS resolves
+those against the file name), and the export warning says which one.
+
+### Protecting the game files
+
+A release export (`--release`, `"release": true`) of a desktop game or a web page protects `game.pak` in two ways, set in
+`factoria.json`:
+
+```json
+{ "export": { "protect": { "encrypt": true, "sign": true } } }
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `export.protect.sign` | `true` | The pack carries a SHA-256 of every block and a detached Ed25519 signature over its header and index. The exported player holds the public key and refuses a pack that is not signed by it. |
+| `export.protect.encrypt` | `false` | Every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the project's pack key and a random salt: the file names and the contents cannot be read from `game.pak`. The exported player holds the key. |
+
+A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
+a `game/` folder is never affected. Protection is for desktop, web, Android and iOS releases
+([Protection on Android](EXPORTING_MOBILE.md#protection-on-android) and [iOS](EXPORTING_MOBILE.md#ios) say what is different there: the keys reach the app
+through its build).
+
+**What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
+[Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
+back them up), writes the pack, and writes the keys into a reserved slot of every copy of the player it ships (the pack key hidden
+behind a random mask, and the public key). If the player has no slot (it is older than 0.43) or the web player's wasm does not hold
+one in the form the export can patch, the export stops with an error that says how to get a player that does: it never ships a
+player that cannot open its own pack.
+
+**What it stops.** Opening `game.pak` with a hex editor or an unpacking tool and reading the files (encrypted: also their names);
+changing one byte of the pack, replacing a file, or adding one (the player says "The game's files were changed or damaged.
+Install the game again." and exits, with the technical detail in its log; a changed index or signature is found when the game
+starts, a changed block when something reads it: that can be in the middle of the game (an asset a script loads later), and a
+read of a changed block from the pack ends the game at that moment with the same words, whichever part of the engine made it);
+putting another pack, from another export or another game, next to the player (a signed game's player says the files were changed
+or damaged; an encrypt-only game's player says it cannot open its files, also for a pack that is not encrypted at all); a pack
+signed by anyone who does not have your signing key. A player that holds keys runs only the `game.pak` next to it: with the pack
+deleted it does not fall back to a `game/` folder next to it, a folder or pack given on the command line (`--scene` included) or the
+current folder (it says its `game.pak` is missing), so removing the pack does not remove the checks.
+
+**What it does not stop.** Anyone who runs the game: the player has to hold the pack key to open the pack, so a player who
+reads the memory of the running game, or attaches a debugger, gets the files. The mask over the key in the executable only stops
+`strings` and a search for 32 random-looking bytes. The signature protects the pack, not the executable: whoever replaces the
+player with one that does not check (or patches the check out) can run a changed pack, and an encrypted pack's key leaves with
+the player it was exported with. Scripts compiled to bytecode can still be decompiled, and the assets are in memory in the clear
+while the game runs. Protection makes copying and changing the files of a game take effort; it does not make it impossible.
+
+**What the game can see.** `game.integrity()` tells a script whether its pack's signature verified, and whether the running
+executable passed the operating system's code-signature check or matches the SHA-256 the export recorded in the signed pack (a
+`.player-hash` entry, written on a signed export after the player was patched with the keys). That lets an online game refuse a
+changed client politely (the files are unchanged since the export, not necessarily yours: a server compares `pack.keyId` with this export's key id); it is made by the client itself, so a server must not trust it alone
+([game.integrity()](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files), which also says
+how it pairs with the store's integrity service).
+
+**What it costs.** Opening a block takes a ChaCha20-Poly1305 decryption (encrypted) and a SHA-256 (signed), on top of the
+decompression that was there already. The export measures it on your machine: right after the pack is written it reads every file
+once through the protected pack and, for comparison, through an unprotected pack of the same files (written to the system's temp folder and deleted again; a pack over
+64 MiB is not written a second time), and says so in `protect.loadCost` of the report (`readMB`, `decryptedMB`, `hashedMB`, `protectedReadMs`,
+`plainReadMs`) and in the export's output. The numbers are wall-clock times of this machine's disk cache and CPU, a guide to the
+order of magnitude and not a promise; a player's machine and a cold disk differ. An encrypted or signed pack is never read with
+DirectStorage (its GPU path would bypass the checks), so a Windows export with `export.pack.directStorage` still ships its DLLs and
+its gdeflate files, which are then decompressed on the CPU; the report says `protect.directStorage` when that is the case.
+
+**Keys and CI.** The pack key and the signing seed belong to the project and live outside it, in `~/.factoria/keys/projects/<name>/`
+(`FACTORIA_HOME` moves it). Back that folder up: a lost signing key means a new key that games already shipped do not trust, and a
+lost pack key means the packs you shipped cannot be rebuilt with the same key. A CI with no key store sets `FACTORIA_PACK_KEY` and
+`FACTORIA_PACK_SIGNING_SEED` (64 hex characters each; a project with no `id` works when the keys it needs come from the environment);
+`project.keys` shows where each key is and `{"action":"exportEnv"}` writes both lines for a CI's secret store.
+[Release keys](EXPORTING_SETUP.md#release-keys) has the details.
+
+**Order with code signing.** The keys are part of the player's executable, so sign it AFTER the export, never before. The export
+removes a Windows exe's Authenticode signature (it was made void by the icon, version and keys written into the exe) and says so;
+sign it with `signtool` afterwards. A macOS app is sealed ad hoc as the last step of the export; for distribution sign it with
+your Developer ID afterwards (`sign.macos` does). On Linux an AppImage is built from the patched player.
 
 ### Icon and settings per platform
 

@@ -71,7 +71,9 @@ def main():
         def export(release):
             out = os.path.join(tmp, "export-rel" if release else "export-dev")
             args = [FACTORIA, "export", game, "--out", out, "--player", PLAYER] + (["--release"] if release else [])
-            p = subprocess.run(args, capture_output=True, text=True)
+            # A release export signs its pack: the keys go to a key store of this test, not to the user's.
+            p = subprocess.run(args, capture_output=True, text=True,
+                               env=dict(os.environ, FACTORIA_HOME=os.path.join(tmp, "factoria-home")))
             if not check(p.returncode == 0, "factoria export%s" % (" --release" if release else ""), p.stdout + p.stderr):
                 return None
             root = os.path.join(out, "pack-game-" + HOST)

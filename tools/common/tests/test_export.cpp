@@ -44,7 +44,7 @@ std::vector<std::string> warnings_without_icon_note(const std::vector<std::strin
 // Fake "player" so layout tests do not depend on a built factoria_player.
 std::string make_fake_player(const testing::TempDir& tmp) {
     std::string p = tmp.sub("fake_player/factoria_player");
-    testing::write_all(p, "#!/bin/sh\nexit 0\n");
+    testing::write_all(p, testing::fake_player_script());
     return p;
 }
 
@@ -64,6 +64,16 @@ std::string make_project(const testing::TempDir& tmp, const std::string& name = 
     testing::write_all(stdfs::path(dir) / "assets" / "sprites" / "hero.png", std::string(png.begin(), png.end()));
     testing::write_all(stdfs::path(dir) / ".factoria" / "cache.bin", "x");
     return dir;
+}
+
+// A release export signs the pack by default (export.protect, which an iOS export has too): these tests look at the game
+// folder of an unprotected release export and must not make keys in the developer's key store.
+void turn_off_protection(const std::string& projectDir) {
+    const stdfs::path file = stdfs::path(projectDir) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["protect"] = Json::object({{"sign", false}, {"encrypt", false}});
+    testing::write_all(file, j->dump(2));
 }
 
 // Sets (or, with nullptr, clears) an environment variable for the life of the object.
@@ -255,7 +265,7 @@ TEST_CASE("export: a Linux export ships the Vulkan player found next to the GL o
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     const stdfs::path root = r->outputDir;
     CHECK(testing::read_all(root / "space-dodge") == "#!/bin/sh\necho vulkan\n");
-    CHECK(testing::read_all(root / "space-dodge-gl") == "#!/bin/sh\nexit 0\n");
+    CHECK(testing::read_all(root / "space-dodge-gl") == testing::fake_player_script());
     CHECK(std::find(r->files.begin(), r->files.end(), "space-dodge-gl") != r->files.end());
 #if !defined(_WIN32)
     CHECK((stdfs::status(root / "space-dodge-gl").permissions() & stdfs::perms::owner_exec) != stdfs::perms::none);
@@ -268,7 +278,7 @@ TEST_CASE("export: a Linux export ships the Vulkan player found next to the GL o
     testing::write_all(stdfs::path(proj) / "factoria.json", project.dump(2));
     auto gl = export_project(o);
     REQUIRE_MESSAGE(gl.ok(), (gl.ok() ? "" : gl.error().to_string()));
-    CHECK(testing::read_all(stdfs::path(gl->outputDir) / "space-dodge") == "#!/bin/sh\nexit 0\n");
+    CHECK(testing::read_all(stdfs::path(gl->outputDir) / "space-dodge") == testing::fake_player_script());
     CHECK_FALSE(stdfs::exists(stdfs::path(gl->outputDir) / "space-dodge-gl"));
 
     // Windows never takes the variant, even when a factoria_player_vulkan.exe lies next to the player.
@@ -740,6 +750,7 @@ TEST_CASE("export: android orientation and keyword ids") {
 TEST_CASE("export: ios source mode produces a script and the game folder") {
     testing::TempDir tmp;
     std::string proj = make_project(tmp);
+    turn_off_protection(proj);
     ExportOptions o;
     o.projectDir = proj;
     o.platform = "ios";
@@ -960,10 +971,10 @@ TEST_CASE("export: ios prebuilt mode writes a project that links the downloaded 
     CHECK(r->to_json()["mode"] == "prebuilt");
     stdfs::path root = r->outputDir;
 
-    for (const char* f :
-         {"CMakeLists.txt", "cmake/plist.cmake", "cmake/Info.plist.in", "cmake/copy_game.cmake", "build_ios.sh",
-          "game/factoria.json", "lib/iphoneos/libfactoria_player_main.a", "lib/iphoneos/libfa_core.a",
-          "lib/iphonesimulator/libfactoria_player_main.a", "lib/iphonesimulator/libfa_core.a"})
+    for (const char* f : {"CMakeLists.txt", "cmake/plist.cmake", "cmake/Info.plist.in", "cmake/copy_game.cmake",
+                          "cmake/game_pack.cmake", "cmake/patch_player_slot.cmake", "build_ios.sh",
+                          "game/factoria.json", "lib/iphoneos/libfactoria_player_main.a", "lib/iphoneos/libfa_core.a",
+                          "lib/iphonesimulator/libfactoria_player_main.a", "lib/iphonesimulator/libfa_core.a"})
         CHECK_MESSAGE(stdfs::exists(root / f), f);
     CHECK(testing::read_all(root / "lib/iphonesimulator/libfa_core.a") == "fake core iphonesimulator");
     CHECK_FALSE(stdfs::exists(root / "game/ENGINE_FEEDBACK.json"));
@@ -1269,6 +1280,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
         edit_project([](Json& p) {
             p["platform"]["ads"]["appIds"] = Json::parse(R"({"ios": "ca-app-pub-1234567890123456~0987654321"})");
         });
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1284,6 +1296,7 @@ TEST_CASE("export: the ads plugin's XCFrameworks are linked and embedded, and th
     }
 
     SUBCASE("a release export without the app id warns and carries the sample, so the app still starts") {
+        turn_off_protection(proj);  // a release export signs by default: no keys in the real key store
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1483,6 +1496,7 @@ TEST_CASE("export: ios needs both prebuilt slices, or says what to do") {
 TEST_CASE("export: command project.export (MCP tool project_export)") {
     testing::TempDir tmp;
     std::string proj = make_project(tmp);
+    turn_off_protection(proj);
     CommandRegistry reg;
     register_export_commands(reg, proj);
     REQUIRE(reg.has("project.export"));

@@ -1398,7 +1398,12 @@
         "scriptBytecode": {
           "type": "boolean",
           "default": true,
-          "description": "Release builds of the desktop platforms (factoria export --release for windows, macos, linux): compile the scripts (.js) to QuickJS bytecode inside the game pack instead of shipping their source. Default true. The compiled scripts only run on the FactorIA version that wrote them (a game that meets another version says so and asks for a new export), keep their file names and line numbers in error messages, and leave out the source text. false ships the scripts as plain source in the pack. A script with a syntax error is shipped as source with a warning. Without --release, and on Android and iOS, the setting changes nothing. See docs/EXPORTING.md, \"Release build\"."
+          "description": "Release builds of the desktop platforms (factoria export --release for windows, macos, linux): compile the scripts (.js) to QuickJS bytecode inside the game pack instead of shipping their source. Default true. The compiled scripts only run on the FactorIA version that wrote them (a game that meets another version says so and asks for a new export), leave out the source text, and by default (export.scriptDebugInfo) their file names and line tables too. false ships the scripts as plain source in the pack. A script with a syntax error is shipped as source with a warning. Without --release, and on Android and iOS, the setting changes nothing. See docs/EXPORTING.md, \"Release build\"."
+        },
+        "scriptDebugInfo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Release builds only (the exports that compile scripts, see export.scriptBytecode): whether the compiled scripts keep their file names and line tables. Unset means false for a release export. false strips them: the game pack holds no source text, no per-function file name and no line number of your scripts (module names and the paths scripts import each other by stay in the bytecode, as do function and variable names and string literals), an error in the shipped game names functions only (\"at onUpdate (<null>:0:1)\"), and the export writes <game>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the bundle) for you to keep; `script.symbolicate {map, trace}` turns a stack trace from a player's log back into files and lines with it (a stripped frame resolves to the function's definition line, not the failing line). The game logs `script build <id>` once at start; the map carries the same id and symbolicate refuses a map of another build. A script that uses import() or import.meta keeps its debug info (QuickJS finds the importing module through it) and the export warns. true keeps file names and line numbers in the errors of the shipped game, as before, and writes no map. Development exports ship the source and are not affected. See docs/EXPORTING.md, \"Scripts without their map\"."
         },
         "exclude": {
           "type": "array",
@@ -1406,6 +1411,39 @@
             "type": "string"
           },
           "description": "Project-relative globs no export ships (folder, game.pak, web, android, ios): \"store/**\", \"levels/*.tmx\", \"notes\" (a folder). '*' matches inside one folder, '**' crosses folders, '?' one character. Added to the files and folders every export already leaves out (hidden files and folders whose name starts with a dot, build/, tests/, tools/, types/, README.md, the feedback file, AGENTS.md, CLAUDE.md). `factoria validate` warns about a glob that matches no file and fails when one matches the main scene. See docs/EXPORTING.md, \"What is shipped\"."
+        },
+        "secretScan": {
+          "type": "object",
+          "description": "The scan of what an export ships for secrets (keys, tokens, keystores, .env files) and source art (.psd, .blend ...). A secret stops a --release export and warns in a development one; `factoria validate` reports both before any export. There is no switch to turn the scan off: accept a finding that is not secret with `allow`, or leave the file out with export.exclude. See docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the pack\".",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "description": "Project-relative glob of the file (a folder too), like export.exclude."
+                      },
+                      "rule": {
+                        "type": "string",
+                        "description": "The rule to accept in that file, as the finding names it (\"high-entropy-string\", \"github-token\" ...); leave it out to accept every rule."
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ]
+                  }
+                ]
+              },
+              "description": "Findings accepted as not secret: a glob string (every rule) or {\"path\", \"rule\"}. The error of a release export prints the exact entry for each finding."
+            }
+          }
         },
         "pack": {
           "type": "object",
@@ -1469,6 +1507,22 @@
               ],
               "default": "auto",
               "description": "Which vendor SDKs a Windows export copies next to the game, with their license texts in licenses/<id>/: \"auto\" (default) ships each one that is installed (`factoria setup streamline | xess | fidelityfx`) and that the project's render settings can use (render.upscaler.mode and render.frameGeneration.mode auto, dlss, xess or fsr; render.latency.mode auto, reflex or xell), and says in the export report when one is not installed; \"none\" ships none; an array of ids ships exactly those and fails when one is not installed. streamline is NVIDIA Streamline (DLSS, Frame Generation, Reflex), xess Intel XeSS, fidelityfx the AMD FidelityFX SDK. Each SDK's license is accepted when it is installed; NVIDIA's asks you to notify NVIDIA before a commercial release (the export report repeats it). Other platforms ship nothing."
+            }
+          }
+        },
+        "protect": {
+          "type": "object",
+          "description": "What a RELEASE export (factoria export --release for windows, macos, linux, web, android and ios) does to game.pak and to the player it ships: encrypt the files, sign them. A development export never encrypts or signs. The keys are the project's own and live outside the project (`factoria call project.keys`, ~/.factoria/keys/projects/<id>/, or the variables FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED in CI); the export creates a missing one and says so, and you must back them up. The export patches the pack key (masked) and the signing PUBLIC key into the exported player, so patch it BEFORE you sign the executable with Developer ID or Authenticode (the export already runs in that order). Encryption keeps the pack from being opened with a known tool and hides its file names; it does not stop someone who reads the key out of the running game. Signing makes the player refuse a game.pak that was changed or swapped; it does not protect the executable itself (that is code signing's job). An encrypted or signed pack is not read through DirectStorage's GPU path. On Android and iOS the game ships as one game.pak in the app and the keys reach the player through the app's build (an iOS build phase, an Android Gradle task); a game without export.protect there ships loose files. See docs/exporting/EXPORTING_DESKTOP.md, \"Protecting the game files\".",
+          "properties": {
+            "encrypt": {
+              "type": "boolean",
+              "default": false,
+              "description": "true: a release export encrypts game.pak with ChaCha20-Poly1305 under the project's pack key (created on first use), file names included, and patches the key, masked, into the player. The pack opens only with that key. Costs some CPU on every block read (several hundred MB/s to GB/s on a desktop core; the export report measures it) and no DirectStorage GPU path. Default false."
+            },
+            "sign": {
+              "type": "boolean",
+              "default": true,
+              "description": "A release export signs game.pak with the project's Ed25519 signing key (created on first use) and patches the public key into the player, which then runs only a pack that key signed: a changed, damaged or swapped game.pak stops the game with 'The game's files were changed or damaged. Install the game again.' Default true for a release export (false: no signature, the pack keeps only its checksums). Ignored without --release. Needs the project's reverse-DNS `id` in factoria.json unless FACTORIA_PACK_SIGNING_SEED is set."
             }
           }
         },

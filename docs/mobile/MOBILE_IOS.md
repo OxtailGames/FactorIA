@@ -69,6 +69,10 @@ can still prepare an iOS project on Windows or Linux: `factoria setup players --
 package and keeps its `mobile/` (Android and iOS) under `~/.factoria/players/<version>/mobile`, and `factoria export
 --platform ios` finds it there, with no `--mobile-dir`. Copy the exported folder to a Mac to build it. **Source**: the export holds only `game/` and `build_ios.sh`, which runs CMake on the engine checkout.
 
+A `--release` export with `export.protect` (signing is on by default) ships the game as one `game.pak` next to `build_ios.sh` instead of the
+`game/` folder, with `player_slot.bin` holding the keys: the build of the app writes them into the linked player before Xcode signs
+it ([EXPORTING_MOBILE.md](../exporting/EXPORTING_MOBILE.md#ios), "Protecting the game files on iOS"). Keep the two files together.
+
 `build_ios.sh` runs the CMake named by `FACTORIA_CMAKE` when it is set, else the CMake 3.24+ the export found
 (`factoria setup cmake` installs one when there is none), else `cmake` from `PATH`.
 

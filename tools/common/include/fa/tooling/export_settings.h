@@ -13,12 +13,14 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "fa/core/compress.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa {
 
@@ -166,6 +168,22 @@ struct PackExportSettings {
     bool operator==(const PackExportSettings&) const = default;
 };
 
+// export.protect of factoria.json: what a --release export does to game.pak and the player (desktop, web, Android and
+// iOS: on the two phones the keys reach the player through the app's build). Edited in factoria.json only:
+// save_export_settings leaves it as it is. A development export (no --release) never encrypts or signs, whatever this
+// says.
+struct ProtectExportSettings {
+    // true: game.pak is encrypted (ChaCha20-Poly1305 with the project's pack key) and the key is patched, masked, into the
+    // player slot of the exported executable.
+    bool encrypt = false;
+    // true: game.pak is signed with the project's signing key and the player carries the public key and runs only packs
+    // that key signed. Unset (the default) means true for a release export.
+    std::optional<bool> sign;
+    bool sign_for(bool release) const { return release && sign.value_or(true); }
+    bool encrypt_for(bool release) const { return release && encrypt; }
+    bool operator==(const ProtectExportSettings&) const = default;
+};
+
 // What `icon` and `export` of factoria.json say, with every default filled in. Fields that are "derived" when empty
 // (Android versionCode, iOS and macOS buildNumber) stay empty/0 so that saving does not freeze them; use the helpers below.
 struct ProjectExportSettings {
@@ -173,8 +191,17 @@ struct ProjectExportSettings {
     bool scriptBytecode =
         true;  // export.scriptBytecode: a --release desktop export compiles the .js files to QuickJS bytecode
                // inside the game pack (false: plain source in the pack). No other export reads it
+    // export.scriptDebugInfo: keep the file names and line tables in the compiled scripts of a release export (true), or
+    // strip them and write a script map beside the export (false). Unset (the default) means false for a --release export,
+    // which is the only one that compiles scripts; development exports ship the source and always have both. Read it with
+    // script_debug_info(release).
+    std::optional<bool> scriptDebugInfo;
+    bool script_debug_info(bool release) const { return scriptDebugInfo.value_or(!release); }
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
-    PackExportSettings pack;           // export.pack: the codecs and the file order of game.pak
+    std::vector<SecretScanAllow>
+        secretScanAllow;            // export.secretScan.allow: findings of the secret scan accepted as not secret
+    PackExportSettings pack;        // export.pack: the codecs and the file order of game.pak
+    ProtectExportSettings protect;  // export.protect: encrypt and sign game.pak of a release export
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;

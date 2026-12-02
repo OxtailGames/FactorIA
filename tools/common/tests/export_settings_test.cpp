@@ -888,6 +888,38 @@ TEST_CASE("export settings: scriptBytecode defaults to true, can be switched off
     CHECK(typo.warnings[0].hint.find("scriptBytecode") != std::string::npos);  // did you mean
 }
 
+TEST_CASE("export settings: scriptDebugInfo is unset by default (off in a release, on otherwise), a boolean, and "
+          "round-trips") {
+    auto none = parse_export_settings(parse(R"({"name": "G"})"));
+    CHECK_FALSE(none.settings.scriptDebugInfo.has_value());
+    CHECK_FALSE(none.settings.script_debug_info(true));
+    CHECK(none.settings.script_debug_info(false));
+    auto on = parse_export_settings(parse(R"({"export": {"scriptDebugInfo": true}})"));
+    CHECK(on.errors.empty());
+    CHECK(on.warnings.empty());
+    CHECK(on.settings.script_debug_info(true));
+    auto off = parse_export_settings(parse(R"({"export": {"scriptDebugInfo": false}})"));
+    CHECK_FALSE(off.settings.script_debug_info(false));
+    auto bad = parse_export_settings(parse(R"({"export": {"scriptDebugInfo": "yes"}})"));
+    REQUIRE(bad.errors.size() == 1);
+    CHECK(bad.errors[0].pointer == "/export/scriptDebugInfo");
+
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp), kTemplateStyle);
+    auto s = load_export_settings(tmp.str());
+    REQUIRE(s.ok());
+    s->scriptDebugInfo = true;
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    auto back = load_export_settings(tmp.str());
+    REQUIRE(back.ok());
+    REQUIRE(back->scriptDebugInfo.has_value());
+    CHECK(*back->scriptDebugInfo);
+    back->scriptDebugInfo.reset();
+    REQUIRE(save_export_settings(tmp.str(), *back).ok());
+    Json j = parse(testing::read_all(project_file(tmp)).c_str());
+    CHECK_FALSE(j.contains("export"));
+}
+
 TEST_CASE("export settings: scriptBytecode is saved only when it is not the default") {
     testing::TempDir tmp;
     testing::write_all(project_file(tmp), kTemplateStyle);
@@ -1146,4 +1178,48 @@ TEST_CASE(
 
     CHECK(find_issue(parse_export_settings(parse(R"({"export": {"pack": {"vendorSdks": true}}})")).errors,
                      "/export/pack/vendorSdks") != nullptr);
+}
+
+TEST_CASE("export settings: export.protect defaults, the release-only rule, and errors with their pointers") {
+    auto none = parse_export_settings(parse(R"({"export": {}})"));
+    CHECK(none.errors.empty());
+    CHECK_FALSE(none.settings.protect.encrypt);
+    CHECK_FALSE(none.settings.protect.sign.has_value());
+    CHECK(none.settings.protect.sign_for(true));  // a release export signs by default
+    CHECK_FALSE(none.settings.protect.sign_for(false));
+    CHECK_FALSE(none.settings.protect.encrypt_for(true));
+
+    auto on = parse_export_settings(parse(R"({"export": {"protect": {"encrypt": true, "sign": false}}})"));
+    CHECK(on.errors.empty());
+    CHECK(on.settings.protect.encrypt_for(true));
+    CHECK_FALSE(on.settings.protect.encrypt_for(false));  // a development export never encrypts
+    CHECK_FALSE(on.settings.protect.sign_for(true));
+    CHECK_FALSE(on.settings.protect.sign_for(false));
+
+    auto bad =
+        parse_export_settings(parse(R"({"export": {"protect": {"encrypt": "yes", "sign": 1, "encript": true}}})"));
+    CHECK(find_issue(bad.warnings, "/export/protect/encript") != nullptr);  // an unknown key is a warning
+    for (const char* ptr : {"/export/protect/encrypt", "/export/protect/sign"}) {
+        const ExportSettingsIssue* e = find_issue(bad.errors, ptr);
+        INFO("pointer ", ptr);
+        REQUIRE(e != nullptr);
+        CHECK_FALSE(e->hint.empty());
+    }
+    auto notObject = parse_export_settings(parse(R"({"export": {"protect": true}})"));
+    CHECK(find_issue(notObject.errors, "/export/protect") != nullptr);
+}
+
+TEST_CASE("export settings: saving the settings keeps export.protect") {
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp),
+                       R"({"name": "P", "id": "com.example.p", "export": {"protect": {"encrypt": true}}})");
+    auto loaded = load_export_settings(tmp.path.string());
+    REQUIRE(loaded.ok());
+    CHECK(loaded->protect.encrypt);
+    loaded->windows.format = "msix";
+    REQUIRE(save_export_settings(tmp.path.string(), *loaded).ok());
+    auto again = load_export_settings(tmp.path.string());
+    REQUIRE(again.ok());
+    CHECK(again->protect.encrypt);
+    CHECK(again->windows.format == "msix");
 }

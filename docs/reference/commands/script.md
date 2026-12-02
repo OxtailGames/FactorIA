@@ -37,6 +37,23 @@ scene.load and scene.reload already re-import every module whose file changed (b
 |---|---|---|---|
 | `force` | boolean | no | Re-import all modules, not only the changed ones. Default false. |
 
+## `script.symbolicate`
+
+Since 0.43.0.
+
+Turn a stack trace from a shipped game back into files and lines, with the export's script map.
+
+Capabilities: read
+
+A release export built without script debug info (export.scriptDebugInfo false, the default for --release) writes <game>-<platform>.scriptmap.json beside the export. A stack trace in a player's log then reads "at onUpdate (<null>:0:1)"; this reads it with the map: {map, trace}. `trace` is text with one or more such lines (a whole log is fine: the frames are found in it). Returns {build, frames: [{traceLine, name, status: resolved|probable|ambiguous|unknown|otherBuild, file, line, column, function, candidates}], resolved, probable, ambiguous, unknown, otherBuild, trace (the text with each frame rewritten), notes}. A frame gives the function's DEFINITION line, not the line that failed: the line table is not shipped. A name several functions share lists them as candidates, narrowed by the frame that called it, only when that frame's module is known: otherwise every candidate is listed and the frame is marked ambiguous, with a note that says why. Example: {"map":"build/export/my-game-linux.scriptmap.json","trace":"TypeError: x is undefined\n    at onUpdate (<null>:0:1)"}.
+
+Another build: when the trace names one build and it is not the map's, the call fails with "no map for this build" (pass the map of that build); when a log names several builds, the frames after another build's `script build <id>` line come back as status otherBuild with a note naming the map to use, and the rest are resolved. Why only the definition line: QuickJS stores the file name each function records and its line table in its debug info, and that is what the export strips (module names and import specifiers stay in the bytecode), so what a frame keeps is the function's own name. The map holds, per module, its path and imports and, per function, its name, line and column (from the debugger's parser), and the id of the build (the game logs "script build <id>" once at start, and the pack holds the same id). A module that uses import() or import.meta keeps its debug info and shows its file and line as it is. Anonymous functions are all called <anonymous>. See docs/EXPORTING.md, "Scripts without their map".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `map` | string | yes | Path of the .scriptmap.json the export wrote (absolute, relative to the current folder, or relative to the project). At most 64 MB. |
+| `trace` | string | yes | The stack trace, or a log that holds one or more: lines like "    at onUpdate (<null>:0:1)". A line "script build <id>" in it is checked against the map's build. At most 8 MB. |
+
 ## `script.trace`
 
 Since 0.2.0.

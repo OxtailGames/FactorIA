@@ -21,7 +21,7 @@ struct FontExport {
     FontExport() {
         auto r = create_project(proj, "2d-platformer");
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-        testing::write_all(player, "#!/bin/sh\nexit 0\n");
+        testing::write_all(player, testing::fake_player_script());
     }
     stdfs::path game() { return tmp.path / "out/proj-linux/game"; }
     Result<ExportReport> export_linux() {

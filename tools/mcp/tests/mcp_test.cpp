@@ -1418,6 +1418,15 @@ TEST_CASE("mcp: tool hints come from the capabilities") {
     check("test_edit_memory", false, false, false);
 }
 
+TEST_CASE("mcp: project.protect_player rewrites a file outside the project, so it is not announced as read-only") {
+    Fixture f;
+    f.initialize();
+    const Json a = tool_annotations(f, "project_protect_player");
+    CHECK(a["readOnlyHint"] == false);
+    CHECK(a["destructiveHint"] == true);  // the library is rewritten in place
+    CHECK(a["openWorldHint"] == false);
+}
+
 TEST_CASE("mcp: readOnlyHint is false for a {read} command with an optional output path or a run-time write") {
     Fixture f;
     auto add = [&](const char* name, const char* schema) {
@@ -1434,9 +1443,10 @@ TEST_CASE("mcp: readOnlyHint is false for a {read} command with an optional outp
     add("test.read_nested_out",
         R"({"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"to":{"type":"string","x-fa-path":"write"}}}}}})");
     add("feedback.check", "");  // `reject` asks for writeProject at run time, with no path in the schema
+    add("project.keys", "");    // `create` and `exportEnv` ask for writeProject at run time
     f.initialize();
     CHECK(tool_annotations(f, "test_plain_read")["readOnlyHint"] == true);
-    for (const char* n : {"test_read_out", "test_read_nested_out", "feedback_check"}) {
+    for (const char* n : {"test_read_out", "test_read_nested_out", "feedback_check", "project_keys"}) {
         const Json a = tool_annotations(f, n);
         INFO(n);
         CHECK(a["readOnlyHint"] == false);

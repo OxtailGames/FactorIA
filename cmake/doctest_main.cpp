@@ -220,10 +220,31 @@ struct SlowestCases : doctest::IReporter {
 
 DOCTEST_REGISTER_LISTENER("fa_slowest", 1, SlowestCases);
 
+// A --release export signs game.pak with the project's key (export.protect). Tests that export without asking for it must not
+// write a key store into the home folder of whoever runs them, so the test process gets fixed test keys in the environment
+// (FACTORIA_PACK_KEY, FACTORIA_PACK_SIGNING_SEED: the environment wins over the key store, tooling/project_keys.h). A test that
+// is about the keys sets or clears them itself; a variable that is already set is left alone.
+static void use_test_release_keys() {
+    const struct {
+        const char* name;
+        const char* value;
+    } keys[] = {{"FACTORIA_PACK_KEY", "1111111111111111111111111111111111111111111111111111111111111111"},
+                {"FACTORIA_PACK_SIGNING_SEED", "2222222222222222222222222222222222222222222222222222222222222222"}};
+    for (const auto& k : keys) {
+        if (std::getenv(k.name)) continue;
+#if defined(_WIN32)
+        _putenv_s(k.name, k.value);
+#else
+        setenv(k.name, k.value, 1);
+#endif
+    }
+}
+
 int main(int argc, char** argv) {
 #ifdef FA_TEST_HAS_AUTHORING
     fa::authoring::install();
 #endif
+    use_test_release_keys();
     TrustFile trustFile;
     doctest::Context context(argc, argv);
     add_file_filters(context, argc, argv);

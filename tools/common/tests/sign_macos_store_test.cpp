@@ -87,7 +87,7 @@ struct Game {
             j["export"]["macos"] = Json::parse(macosSettings);
             testing::write_all(stdfs::path(proj) / "factoria.json", j.dump(2));
         }
-        testing::write_all(tmp.sub("fake_player/factoria_player"), "#!/bin/sh\nexit 0\n");
+        testing::write_all(tmp.sub("fake_player/factoria_player"), testing::fake_player_script());
         out = tmp.sub("out");
         ExportOptions o;
         o.projectDir = proj;

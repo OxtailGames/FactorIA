@@ -169,7 +169,7 @@ struct Fixture {
             o.format = "gradle";
         } else {
             o.playerBinary = tmp.sub("fake_player/factoria_player");
-            testing::write_all(o.playerBinary, "#!/bin/sh\nexit 0\n");
+            testing::write_all(o.playerBinary, testing::fake_player_script());
         }
         return o;
     }

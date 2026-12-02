@@ -842,8 +842,11 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     const Json& exp = *it;
     std::vector<std::string> known(std::begin(kPlatformNames), std::end(kPlatformNames));
     known.push_back("scriptBytecode");
+    known.push_back("scriptDebugInfo");
     known.push_back("exclude");
+    known.push_back("secretScan");
     known.push_back("pack");
+    known.push_back("protect");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -853,6 +856,15 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                     "(the default, true, compiles them to bytecode).");
         else
             s.scriptBytecode = b->get<bool>();
+    }
+    if (auto b = exp.find("scriptDebugInfo"); b != exp.end() && !b->is_null()) {
+        if (!b->is_boolean())
+            r.error("/export/scriptDebugInfo", "expected true or false, got " + describe_json_value(*b),
+                    "Write \"scriptDebugInfo\": true to keep file names and line numbers in the compiled scripts of a "
+                    "--release export, false to strip them (the default for --release; the export then writes a script "
+                    "map beside it), or remove the key.");
+        else
+            s.scriptDebugInfo = b->get<bool>();
     }
     if (auto ex = exp.find("exclude"); ex != exp.end() && !ex->is_null()) {
         const std::string hint =
@@ -871,6 +883,61 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                     r.error(ptr, "the glob is empty", hint);
                 else if (r.check_path(ptr, g, false))
                     s.exclude.push_back(g);
+            }
+        }
+    }
+    if (const Json* o =
+            r.object_member(exp, "/export", "secretScan",
+                            "{\"allow\": [{\"path\": \"assets/data/ids.json\", \"rule\": \"high-entropy-string\"}]}")) {
+        r.unknown_keys(*o, "/export/secretScan", names_of({"allow"}));
+        const std::string hint =
+            "Write a list of project-relative globs or objects, e.g. \"allow\": [\"data/ids.json\", {\"path\": "
+            "\"data/**\", \"rule\": \"high-entropy-string\"}]; the rule names are the ones a finding prints.";
+        if (auto al = o->find("allow"); al != o->end() && !al->is_null()) {
+            if (!al->is_array()) {
+                r.error("/export/secretScan/allow", "expected an array, got " + describe_json_value(*al), hint);
+            } else {
+                for (std::size_t i = 0; i < al->size(); ++i) {
+                    const std::string ptr = "/export/secretScan/allow/" + std::to_string(i);
+                    const Json& e = (*al)[i];
+                    SecretScanAllow a;
+                    if (e.is_string()) {
+                        a.path = e.get<std::string>();
+                    } else if (e.is_object()) {
+                        r.unknown_keys(e, ptr, names_of({"path", "rule"}));
+                        if (auto pv = e.find("path"); pv != e.end() && pv->is_string())
+                            a.path = pv->get<std::string>();
+                        else {
+                            r.error(ptr + "/path", "expected the glob of the file to accept", hint);
+                            continue;
+                        }
+                        if (auto rv = e.find("rule"); rv != e.end() && !rv->is_null()) {
+                            if (!rv->is_string()) {
+                                r.error(ptr + "/rule", "expected a rule name, got " + describe_json_value(*rv), hint);
+                                continue;
+                            }
+                            a.rule = rv->get<std::string>();
+                            if (!a.rule.empty() && !find_secret_scan_rule(a.rule)) {
+                                std::vector<std::string> ids;
+                                for (const SecretScanRule& sr : secret_scan_rules()) ids.push_back(sr.id);
+                                std::string all;
+                                for (const std::string& id : ids) all += (all.empty() ? "" : ", ") + id;
+                                r.error(ptr + "/rule", "unknown rule '" + a.rule + "'",
+                                        did_you_mean(a.rule, ids) + " The rules: " + all + ".");
+                                continue;
+                            }
+                        }
+                    } else {
+                        r.error(ptr, "expected a glob string or {\"path\", \"rule\"}, got " + describe_json_value(e),
+                                hint);
+                        continue;
+                    }
+                    if (a.path.empty()) {
+                        r.error(ptr, "the path glob is empty", hint);
+                        continue;
+                    }
+                    if (r.check_path(ptr, a.path, false)) s.secretScanAllow.push_back(std::move(a));
+                }
             }
         }
     }
@@ -973,6 +1040,31 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                 }
                 s.pack.codecs[lower] = codec.value();
             }
+        }
+    }
+    if (const Json* o = r.object_member(exp, "/export", "protect", "{\"encrypt\": true, \"sign\": true}")) {
+        r.unknown_keys(*o, "/export/protect", names_of({"encrypt", "sign"}));
+        const struct {
+            const char* key;
+            const char* what;
+        } kFlags[] = {
+            {"encrypt",
+             "Write \"encrypt\": true to encrypt game.pak in a --release export (the exe carries the key), or "
+             "remove the key (the default, false, leaves the files readable)."},
+            {"sign", "Write \"sign\": false to ship a --release export without a signature, or remove the key (the "
+                     "default, true, signs game.pak and makes the player refuse a pack that key did not sign)."}};
+        for (const auto& flag : kFlags) {
+            auto b = o->find(flag.key);
+            if (b == o->end() || b->is_null()) continue;
+            if (!b->is_boolean()) {
+                r.error(std::string("/export/protect/") + flag.key,
+                        "expected true or false, got " + describe_json_value(*b), flag.what);
+                continue;
+            }
+            if (std::string_view(flag.key) == "encrypt")
+                s.protect.encrypt = b->get<bool>();
+            else
+                s.protect.sign = b->get<bool>();
         }
     }
     if (const Json* o = r.object_member(exp, "/export", "windows", "{\"icon\": \"assets/icon.png\"}"))
@@ -1153,6 +1245,13 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
     }
     if (before.scriptBytecode != now.scriptBytecode) {
         sync_field(exp, "scriptBytecode", before.scriptBytecode, now.scriptBytecode, def.scriptBytecode);
+        exportChanged = true;
+    }
+    if (before.scriptDebugInfo != now.scriptDebugInfo) {
+        if (now.scriptDebugInfo)
+            exp["scriptDebugInfo"] = *now.scriptDebugInfo;
+        else
+            exp.erase("scriptDebugInfo");
         exportChanged = true;
     }
     if (!iconChanged && !exportChanged) return {};

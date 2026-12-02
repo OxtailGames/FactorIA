@@ -36,7 +36,7 @@ struct WinGame {
         so.name = "Space Dodge";
         so.id = "com.example.spacedodge";
         REQUIRE(create_project(proj, "2d-platformer", so).ok());
-        testing::write_all(tmp.sub("fake_player/factoria_player"), "#!/bin/sh\nexit 0\n");
+        testing::write_all(tmp.sub("fake_player/factoria_player"), testing::fake_player_script());
         out = tmp.sub("out");
         ExportOptions e;
         e.projectDir = proj;

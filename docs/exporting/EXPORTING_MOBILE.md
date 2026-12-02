@@ -55,7 +55,7 @@ my-game-android/
   app/src/main/java/factoria/engine/GlActivity.java   the OpenGL player's activity (a plain NativeActivity)
   app/src/main/res/values/strings.xml   app name
   app/src/main/res/mipmap-*/       launcher icons made from the project's icon (and the adaptive icon)
-  app/src/main/assets/             the game + assets_index.txt
+  app/src/main/assets/             the game + assets_index.txt (a protected release: one game.pak instead, and no index)
   app/src/main/jniLibs/<abi>/libfactoria_player.so, libfactoria_player_vulkan.so   prebuilt mode only: the engine
   plugins/<name>/                  native plugins: the Gradle module of each plugin's android/ folder
   app/libs/<name>/                 native plugins: the .aar / .jar files of a plugin that has no module
@@ -151,6 +151,56 @@ adb install -r my-game/build/export/my-game-android/my-game-debug.apk   # the ap
 
 Prerequisites, signing and troubleshooting: [MOBILE.md](../MOBILE.md).
 
+#### Protection on Android
+
+A release export for Android (`--release`, the Gradle project, the APK or the AAB) does the same with a few differences:
+
+- The game is ONE `app/src/main/assets/game.pak` (the same pack as the desktop one: scripts as bytecode, codecs per type, load order),
+  with no loose game files and no `assets_index.txt`. `FACTORIA_NOTICES.txt` stays loose beside it. The Gradle project stores the
+  pack uncompressed (`androidResources { noCompress 'pak' }`, written into `app/build.gradle`; it also holds for an AAB): the
+  pack compresses its own files, and the player maps it straight from the APK file (`AAsset_openFileDescriptor64`, which refuses
+  a compressed asset) instead of copying it. A pack that somehow ends up compressed in the APK makes the player stop and say so,
+  never copy the game into a folder where it could be read or replaced.
+- The keys go into the player library of EVERY ABI (`libfactoria_player.so`, and `libfactoria_player_vulkan.so` when it is shipped)
+  before Gradle signs the APK, because a signature made earlier would be void. With the prebuilt players (`mode` "prebuilt") the
+  export patches the copies in `app/src/main/jniLibs/<abi>/` itself. With a source build (`mode` "source") the libraries do not exist
+  yet when the export ends: `app/build.gradle` has a task that runs after Gradle merged the native libraries and calls the
+  `factoria` that made the export (`factoria.protect.executable` in `gradle.properties`; the command is `project.protect_player`).
+  It reads the keys from the project's key store or from `FACTORIA_PACK_KEY` and `FACTORIA_PACK_SIGNING_SEED` of the environment
+  of the Gradle process, so building the project later (Android Studio, `./gradlew`) works wherever those keys and that factoria are,
+  and stops with a message where they are not. No key is written into the Gradle project, and the task stops the build when the
+  keys on the machine are not the ones the export used (`factoria.protect.keyId`), or when it finds no player library, rather than
+  ship an app that cannot open its game.
+  The patch is an input of the Gradle task (`factoriaProtect`: the key ids and the pack key's hash, and the path, size and
+  modification time of that `factoria`), so building again after the export changed `export.protect` or the keys, or with a new
+  `factoria`, patches the libraries again; the patched libraries carry the pack key, so the task never uses Gradle's
+  build cache. It covers every build type and flavor (`merge<Variant>NativeLibs`), not the test variants.
+- A player that holds keys never runs loose files: without a `game.pak` in the APK it stops with a message instead of looking for
+  a game folder. A changed pack gets the same "The game's files were changed or damaged. Install the game again." as on the desktop: a
+  block found changed, at the start or while the game runs, shows that message in a dialog (`factoria.engine.FatalDialog`, one of the Java classes
+  of the Gradle project) and the game ends when the player presses OK, or after 15 seconds, unless the read happens on the UI thread, which
+  closes the game without a dialog.
+- An older player without the slot (a prebuilt download from before this version) stops the export with an error that says to run
+  `factoria setup players`.
+
+**Google Play.** Play App Signing (and uploading an AAB) makes Google sign what it delivers with the app signing key, replacing the
+upload signature of the APK or the bundle; the keys of `export.protect` have nothing to do with that signature, and the pack is
+checked by the player, not by the APK signature. Play builds the split APKs of an AAB from your bundle and, as far as its documentation says, only
+re-signs and repackages them: the bytes of the native libraries and of the assets are the ones in your bundle, so the keys in the
+library and the signature of the pack still fit, and `noCompress` keeps the pack uncompressed in the base APK. This version of
+FactorIA was not tested against a real Play upload (it needs your Play Console), so check it once with an internal testing track. If a store or a tool you add to the pipeline (an APK optimiser, a
+protector that repacks `.so` files or recompresses assets) changes the library or the pack, the player refuses to run: test the build
+that comes back from Play (an internal testing track) before releasing. Play Integrity and the APK signature say whether the APK is
+the one you uploaded; the pack's signature says that `game.pak` is the one you exported. They answer different questions and neither
+replaces the other.
+
+**What it stops on Android, and what it does not.** The files in the APK are no longer plain files that anyone unzips and reads
+(encrypted: not even their names), and replacing a file or the pack is detected. The limits of the desktop section hold, and one more:
+the keys are in `libfactoria_player.so`, and the APK of an app is a file the user holds, so anyone with a rooted device or a debugger
+gets what the running game has in memory; re-signing a modified APK (a "mod" with its own signature) is not detected by the pack at
+all if the pack and the player are left as they are, because the pack's signature covers the pack, not the APK; a modified player
+that skips the check runs a modified pack. Treat it as the same speed bump as on the desktop.
+
 ### iOS
 
 `factoria export --platform ios` (macOS with Xcode only for the next step) writes the game and a `build_ios.sh`. The
@@ -201,6 +251,54 @@ From the project's [platform settings](EXPORTING_SETUP.md#platform-settings) the
 it; when the catalog has products it also writes `Products.storekit` (with or without a store plugin), which the
 Xcode scheme uses to sell the products when the project runs from Xcode, with one localization per language of the game
 ([PLATFORM.md](../platform/PLATFORM_APPLE_GOOGLE.md#6-apple-storekit-2-game-center-and-icloud)).
+
+**Protecting the game files on iOS.** A `--release` export signs the game's pack (`export.protect.sign`, on by default).
+It encrypts the pack when `export.protect.encrypt` is true, as on the desktop
+([Protecting the game files](EXPORTING_DESKTOP.md#protecting-the-game-files) says what that stops, what it does not and what it costs).
+With protection on, the export has no `game/` folder.
+It writes `game.pak` and `player_slot.bin` next to `build_ios.sh`, and `FACTORIA_NOTICES.txt`, which the app bundle gets too.
+The script passes them to CMake as `FA_GAME_PACK` and `FA_GAME_PLAYER_SLOT` instead of `FA_GAME_PROJECT_DIR`.
+In prebuilt mode the export first checks the player libraries of each slice (`iphoneos`, `iphonesimulator`).
+Exactly one of the `.a` files must hold one empty player slot of this version (in practice `libfa_core.a`).
+A library of another FactorIA version, or one built before the slot existed, stops the export with the file, the cause and the way out
+(`factoria setup players`, or `--mobile-dir` with the matching download).
+
+The app bundles `game.pak` at its root and opens only it.
+With the pack missing the player says so and never falls back to a `game/` folder.
+A pack that was changed, or signed by another key, shows "The game's files were changed or damaged. Install the game again."
+in an alert (a `UIAlertController` with an OK button).
+The game ends when the player presses OK or after 15 seconds.
+The technical detail goes to the device log.
+
+A block of the pack is checked when it is read, so a block that is found changed while the game runs does the same.
+When a thread other than the main one finds it, the alert is queued on the main thread and that thread waits for it.
+The main thread keeps running the game meanwhile, as on Android.
+When the main thread finds it, it stops the game's frame and event callbacks, shows the alert itself and runs the main run loop so that the OK button works.
+With no window yet the process ends at once, with the message in the console and the log only.
+
+The exported keys must get into a player that Xcode links after the export, so the export cannot patch it as it does a desktop player.
+The factoria_player target has a build phase instead (`platforms/ios/game_pack.cmake`).
+It is a Run Script phase after the link and before Xcode signs the app.
+It works on the app that is being built: an Archive builds it in another folder than `build/Release-iphoneos`, and the phase follows it there.
+The same goes for the copy of the unprotected `game/` folder.
+The phase runs `cmake -P cmake/patch_player_slot.cmake` (in source mode, `platforms/common/patch_player_slot.cmake` of the engine)
+on the app's executable and on its `.debug.dylib` (Xcode 16 and later debug builds), so the code signature covers the patched bytes.
+A build that signs nothing, such as `build_ios.sh --simulator`, gets an ad-hoc signature again from the phase,
+since the simulator kills a program whose signature no longer matches.
+The script reads the program in pieces.
+It refuses a slot of another version, a slot file whose flags are not a pack key, the public key or both (an only signed game has the public key),
+and a program with more than two slots (one per architecture), all before it writes anything.
+A `FA_GAME_PACK` without `FA_GAME_PLAYER_SLOT` stops the configuration.
+It needs CMake, which `build_ios.sh` needs anyway, and nothing else installed.
+
+*Where the keys live.* The export folder holds `player_slot.bin` (120 bytes: the player slot's content, with the pack key behind a
+random mask exactly as in the finished app, and the public key that checks the signature) and `game.pak` (no key). The signing
+seed never leaves `~/.factoria/keys/projects/<name>/` (or the environment of a CI). The Xcode project that `build_ios.sh`
+generates in `build/` and its CMake cache hold only the paths of both files, never the bytes of a key, and the build writes no
+temporary copy of them. Treat the export folder as you would the game itself: whoever has `player_slot.bin` and the pack
+has what a player's executable holds, and nothing more. Keep both files together, from the same export: a `game.pak` of another export
+does not open with the keys of this one. The mask only stops `strings` and a search for random-looking bytes, so, as on the desktop, a
+player who reads the memory of the running game gets the files.
 
 ```
 my-game-ios/                        prebuilt mode (the download for macOS)
