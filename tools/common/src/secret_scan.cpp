@@ -12,6 +12,7 @@
 #include <tuple>
 
 #include "fa/core/fs.h"
+#include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "util.h"
 
@@ -176,6 +177,8 @@ bool secret_name(std::string_view name) {
     return false;
 }
 
+int jwt_kind(std::string_view t);
+
 // The assignment `<name> [quote] (:|=) [quote] value [quote]` whose name starts at `i` and ends at `end`; adds a hit when
 // a rule fires.
 void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::size_t i, std::size_t end) {
@@ -202,7 +205,16 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
             scan.add("aws-secret-access-key", lineNo, secret_scan_mask(std::string(value.substr(0, 40))));
         return;
     }
-    if (!quote || k + n >= line.size() || line[k + n] != quote) return;
+    if (jwt_kind(value) != 0) return;  // a JWT is judged by check_jwt (an anon key is meant to ship)
+    if (quote) {
+        if (k + n >= line.size() || line[k + n] != quote) return;
+    } else {
+        // Unquoted (YAML, .ini, .env, a shell export): the value ends at the end of the line, a space, '#' or ';', and
+        // is a token (no '_' or '.', which an identifier or a file name has).
+        const std::size_t e = k + n;
+        if (e < line.size() && std::string_view(" \t#;\r").find(line[e]) == std::string_view::npos) return;
+        if (value.find('_') != std::string_view::npos || value.find('.') != std::string_view::npos) return;
+    }
     if (n < 20 || n > 256 || !has_class(value, is_digit) ||
         !(has_class(value, is_lower) || has_class(value, is_upper)) || looks_like_placeholder(value) ||
         looks_like_path(value) || (n == 36 && all_hex(value)))
@@ -276,6 +288,56 @@ bool is_base64_row(std::string_view line, std::size_t min, std::size_t max) {
 // A line that can be one row of wrapped base64 (a certificate, a data: URI broken into rows): 60 to 80 base64 characters.
 bool is_wrap_line(std::string_view line) { return is_base64_row(line, 60, 80); }
 
+// The DER of a private key in base64 (PKCS#8, RSA, EC, ed25519): 0 = no, 1 = a key, 2 = a key that one row of base64
+// holds alone (ed25519). A certificate starts like MIIE... too, but has "CC" where a key has "IB".
+int der_key_start(std::string_view t) {
+    if (t.size() < 9) return 0;
+    if (t.compare(0, 8, "MC4CAQAw") == 0) return 2;
+    if (t.compare(0, 8, "MHcCAQEE") == 0) return 1;
+    if (t.compare(0, 3, "MII") == 0 && t.compare(6, 3, "IBA") == 0) return 1;
+    if (t.compare(0, 3, "MIG") == 0 && (t.compare(4, 4, "AgEA") == 0 || t.compare(4, 4, "AgEB") == 0)) return 1;
+    return 0;
+}
+
+// An alphabet, not a secret: every character different ("ABC...xyz0123456789+/="), or a run of 8 ascending ones.
+bool alphabet_like(std::string_view t) {
+    std::array<bool, 256> seen{};
+    bool distinct = true;
+    int ascending = 1;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(t[i]);
+        if (seen[c]) distinct = false;
+        seen[c] = true;
+        ascending = i > 0 && c == static_cast<unsigned char>(t[i - 1]) + 1 ? ascending + 1 : 1;
+        if (ascending >= 8) return true;
+    }
+    return distinct;
+}
+
+// A JSON Web Token (header.payload.signature, base64url, the header starts with eyJ): 0 = not one, 1 = a public one
+// (role "anon", or neither "role" nor "sub": the anon keys of Supabase and Firebase are meant to ship), 2 = role
+// "service_role", 3 = any other.
+int jwt_kind(std::string_view t) {
+    if (t.size() < 20 || t.compare(0, 3, "eyJ") != 0) return 0;
+    const std::size_t d1 = t.find('.');
+    const std::size_t d2 = d1 == std::string_view::npos ? d1 : t.find('.', d1 + 1);
+    if (d2 == std::string_view::npos || t.find('.', d2 + 1) != std::string_view::npos || d2 + 1 >= t.size()) return 0;
+    for (const char c : t)
+        if (!is_alnum(c) && c != '-' && c != '_' && c != '.') return 0;
+    const std::vector<unsigned char> bytes = base64_decode(t.substr(d1 + 1, d2 - d1 - 1));
+    const Json payload =
+        parse_json_lenient(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    if (payload.is_discarded() || !payload.is_object()) return 0;
+    const auto role = payload.find("role");
+    if (role != payload.end() && role->is_string()) {
+        const std::string r = role->get<std::string>();
+        if (r == "service_role") return 2;
+        if (r == "anon") return 1;
+        return 3;
+    }
+    return payload.find("sub") == payload.end() ? 1 : 3;
+}
+
 // The key of a value is a hash, a digest or a checksum when the LAST word of its name says so (contentHash,
 // thumbnailBase64, integrity, h1) and no word of it says what is hashed or encoded is a credential (apiKeyBase64,
 // secret_hash, keyHash). Words are split on camelCase, '_', '-' and '.'.
@@ -326,6 +388,10 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
     if (n < 40 || n > 128) return;
     const std::string_view t = line.substr(i, n);
     if (all_hex(t)) return;
+    // zlib, gzip and zstd data in base64 (the layers of a Tiled map) and alphabets are not secrets.
+    for (const char* packed : {"eJ", "H4sI", "KLUv"})
+        if (starts_with_at(t, 0, packed)) return;
+    if (alphabet_like(t)) return;
     for (const char* digest : {"sha1-", "sha256-", "sha384-", "sha512-", "md5-"})
         if (starts_with_at(t, 0, digest)) return;
     std::size_t before = i;  // the first character before the token that is not a space
@@ -364,6 +430,46 @@ void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_
     scan.add("high-entropy-string", lineNo, secret_scan_mask(std::string(t)));
 }
 
+// A private key in DER, in base64, at the start of a token of any length (a key on one line of a JSON file).
+void check_der(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
+    if (der_key_start(line.substr(i, 9)) == 0) return;
+    const std::size_t n = run_length(line, i, [](char c) { return is_alnum(c) || c == '+' || c == '/' || c == '='; });
+    if (n >= 40) scan.add("pem-private-key", lineNo, secret_scan_mask(std::string(line.substr(i, n))));
+}
+
+// A JWT: always when its role is service_role, and when it follows `Bearer` or is the value of a secret's name; a
+// token with role anon, or with no role and no sub, is public.
+void check_jwt(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
+    if (line.compare(i, 3, "eyJ") != 0) return;
+    const std::size_t n = run_length(line, i, [](char c) { return is_alnum(c) || c == '-' || c == '_' || c == '.'; });
+    const std::string_view t = line.substr(i, n);
+    const int kind = jwt_kind(t);
+    if (kind < 2) return;
+    bool context = kind == 2;
+    if (!context) {
+        std::size_t before = i;
+        while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) --before;
+        const std::string w = before < i ? word_before(line, before) : std::string();
+        context = w == "bearer" || w == "token";
+        if (!context) {
+            std::string_view near = line.substr(i >= 48 ? i - 48 : 0, i >= 48 ? 48 : i);
+            while (!near.empty() &&
+                   (near.back() == ' ' || near.back() == '"' || near.back() == '\'' || near.back() == '`'))
+                near.remove_suffix(1);
+            if (!near.empty() && (near.back() == ':' || near.back() == '=')) {
+                near.remove_suffix(1);
+                while (!near.empty() &&
+                       (near.back() == ' ' || near.back() == '"' || near.back() == '\'' || near.back() == '`'))
+                    near.remove_suffix(1);
+                std::size_t k = near.size();
+                while (k > 0 && (is_ident(near[k - 1]) || near[k - 1] == '.')) --k;
+                context = secret_name(near.substr(k));
+            }
+        }
+    }
+    if (context) scan.add("high-entropy-string", lineNo, secret_scan_mask(std::string(t)));
+}
+
 void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) {
     if (line.size() < 8) return;
     // The few rules that are not token-shaped.
@@ -384,7 +490,11 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) 
     }
     for (std::size_t i = 0; i < line.size(); ++i) {
         const bool tokenStart = is_token(line[i]) && (i == 0 || !is_token(line[i - 1]));
-        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i);
+        if (tokenStart && entropy) {
+            check_der(scan, line, lineNo, i);
+            check_jwt(scan, line, lineNo, i);
+            check_entropy(scan, line, lineNo, i);
+        }
         if (!is_ident(line[i]) || (i > 0 && is_ident(line[i - 1]))) continue;  // only at the start of a word
         const std::size_t end = i + run_length(line, i, is_ident);
         check_assignment(scan, line, lineNo, i, end);
@@ -400,6 +510,7 @@ struct Run {
     int rows = 0;
     int firstLine = 0;
     int keyKind = 0;  // the first row starts like a DER private key: 1 = with one more row, 2 = alone is enough
+    bool afterBase64 = false;  // the line before the first row ends with "base64,": a data: URI broken into rows
     struct Row {
         int line;
         std::string excerpt;
@@ -410,7 +521,10 @@ struct Run {
 // What a scan keeps from one chunk of a file to the next.
 struct TextState {
     int lineNo = 1;
-    int publicLines = 0;  // > 0 inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token
+    int publicLines = 0;       // > 0 inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token
+    bool privateBody = false;  // inside -----BEGIN ... PRIVATE KEY-----: the header is the finding, not its body
+    bool armor = false;        // the block is PGP armor: blank lines, headers and the =CRC line belong to it
+    bool prevBase64 = false;   // the previous line ends with "base64,"
     Run run;
 };
 
@@ -422,7 +536,7 @@ void finish_run(TextScan& scan, TextState& state, bool endsLikeWrapped, int endR
     if (r.width == 0) return;
     if (r.keyKind == 2 || (r.keyKind == 1 && r.rows + endRows >= 2)) {
         scan.add("pem-private-key", r.firstLine, "private key body without BEGIN and END lines");
-    } else if (!(endsLikeWrapped && r.rows >= 3)) {
+    } else if (!((endsLikeWrapped || r.afterBase64) && r.rows >= 3)) {
         for (const Run::Row& h : r.hits) scan.add("high-entropy-string", h.line, h.excerpt);
     }
     r = Run();
@@ -433,6 +547,30 @@ void add_run_row(Run& run, std::string_view line, int lineNo) {
     TextScan probe;
     check_entropy(probe, line, lineNo, 0);
     if (!probe.hits.empty() && run.hits.size() < 1000) run.hits.push_back({lineNo, probe.hits[0].excerpt});
+}
+
+// Whether a line belongs to the PEM or PGP block that is open: a row of base64 (indentation, quotes and a trailing comma
+// around it are fine: a certificate inside a source file), and in PGP armor a blank line, a header (`Version: x`) and
+// the `=AbCd` checksum, which is its last line. 0 = no, 1 = yes, 2 = yes and it is the last one.
+int block_line(std::string_view line, bool armor) {
+    std::string_view row = line;
+    const std::size_t f = row.find_first_not_of(" \t\"',`");
+    row = f == std::string_view::npos ? std::string_view() : row.substr(f);
+    constexpr std::string_view kTrail = " \t\"',`;+";
+    while (!row.empty() && kTrail.find(row.back()) != std::string_view::npos) row.remove_suffix(1);
+    if (row.empty()) return armor ? 1 : 0;
+    if (armor) {
+        const std::size_t colon = row.find(": ");
+        if (colon != std::string_view::npos && colon > 0 &&
+            row.substr(0, colon).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-") ==
+                std::string_view::npos)
+            return 1;
+        if (row[0] == '=' && row.size() <= 5) return 2;
+    }
+    const bool base64 =
+        row.size() <= 100 && row.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                                                   "0123456789+/=") == std::string_view::npos;
+    return base64 ? 1 : 0;
 }
 
 // Scans `text`; a last line without '\n' is scanned but does not count as a line (the next chunk goes on with it).
@@ -451,33 +589,38 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
         const bool isPrivate = line.find("PRIVATE KEY") != std::string_view::npos;
         // Public material between BEGIN and END: only a line that starts with the dashes opens it, a line with both ends is
         // closed at once, a private key never opens it, and the first line that is not a row of base64 ends it.
-        bool entropy = state.publicLines == 0;
+        const bool endsAtStart = firstChar != std::string_view::npos && line.compare(firstChar, 9, "-----END ") == 0;
+        const bool inBlock = state.publicLines > 0 || state.privateBody;
+        bool entropy = !inBlock;
         if (begins && ends) {
             entropy = false;  // a whole certificate on one line
             state.publicLines = 0;
-        } else if (begins && !isPrivate) {
-            state.publicLines = 1;
+            state.privateBody = false;
+        } else if (begins) {
+            // A private key: the header is the finding and its body is ignored up to the END line. Public material
+            // (a certificate, a public key): rows of base64 up to the END line are not tokens.
+            state.armor = line.find("PGP") != std::string_view::npos;
+            state.privateBody = isPrivate;
+            state.publicLines = isPrivate ? 0 : 1;
             entropy = false;
         } else if (ends) {
+            if (inBlock || endsAtStart) entropy = false;
             state.publicLines = 0;
-            entropy = false;
-        } else if (state.publicLines > 0) {
-            // Indentation, quotes and a trailing comma around a row of base64 (a certificate inside a source file) are fine.
-            std::string_view row = line;
-            const std::size_t f = row.find_first_not_of(" \t\"',`");
-            row = f == std::string_view::npos ? std::string_view() : row.substr(f);
-            constexpr std::string_view kTrail = " \t\"',`;+";
-            while (!row.empty() && kTrail.find(row.back()) != std::string_view::npos) row.remove_suffix(1);
-            const bool base64 =
-                !row.empty() && row.size() <= 100 &&
-                row.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
-                    std::string_view::npos;
-            if (!base64) {
-                state.publicLines = 0;
+            state.privateBody = false;
+        } else if (inBlock) {
+            const int b = block_line(line, state.armor);
+            if (b == 0) {
+                state.publicLines = 0;  // the first line that is not part of it ends the block
+                state.privateBody = false;
                 entropy = true;
+            } else {
+                entropy = false;
+                if (b == 2) {
+                    state.publicLines = 0;
+                    state.privateBody = false;
+                }
             }
         }
-        if (begins && isPrivate) entropy = false;  // the header line itself is the finding
         if (scan.firebaseConfig) {
             // Only the private-key shapes matter in a Firebase config (a service account pasted into it).
             if (isPrivate) scan_line(scan, line, state.lineNo, false);
@@ -496,7 +639,7 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
                     // A shorter row of base64 ends a wrapped block, and is part of it.
                     const bool shortEnd = entropy && is_base64_row(line, 1, run.width - 1);
                     const bool wrapped = shortEnd && run.rows >= 3;
-                    finish_run(scan, state, shortEnd, shortEnd ? 1 : 0);
+                    finish_run(scan, state, shortEnd || ends, shortEnd ? 1 : 0);
                     if (wrapped) {
                         entropy = false;
                         consumed = true;
@@ -506,19 +649,19 @@ void scan_text(TextScan& scan, TextState& state, std::string_view text) {
                     run.width = line.size();
                     run.rows = 1;
                     run.firstLine = state.lineNo;
-                    // MIIE, MIIC, MIIJ also start an X.509 certificate, which has "CCA" in its first bytes.
-                    const bool cert = line.substr(4, 6).find("CCA") != std::string_view::npos;
-                    for (const char* k : {"MIIE", "MIIC", "MIIJ"})
-                        if (!cert && line.compare(0, 4, k) == 0) run.keyKind = 1;
-                    for (const char* k : {"MHcCAQEE", "MIGHAgEA"})
-                        if (line.compare(0, 8, k) == 0) run.keyKind = 1;
-                    if (line.compare(0, 8, "MC4CAQAw") == 0) run.keyKind = 2;
+                    run.afterBase64 = state.prevBase64;
+                    run.keyKind = der_key_start(line);
                     add_run_row(run, line, state.lineNo);
                     if (line.back() == '=') finish_run(scan, state, true, 0);
                     entropy = false;
                 }
             }
             scan_line(scan, line, state.lineNo, entropy);
+        }
+        {
+            std::string_view tail = line;
+            while (!tail.empty() && (tail.back() == ' ' || tail.back() == '\t')) tail.remove_suffix(1);
+            state.prevBase64 = ends_with_ci(tail, "base64,");
         }
         if (terminated) ++state.lineNo;
         start = next;
@@ -724,7 +867,10 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         }
         const stdfs::path path = fs::os_path(root / fs::path_from_utf8(rel));
         fs::ReadStream in(path, std::ios::binary);
-        if (!in) continue;
+        if (!in) {
+            out.notFullyScanned.push_back(rel);  // a file that cannot be opened is a file that was not looked at
+            continue;
+        }
         std::string head(kHeadBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(head.size()));
         head.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
@@ -799,7 +945,10 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
             }
             scan_text(scan, state, text);
             if (last) {
-                scan_text_end(scan, state);
+                if (cut && !atEnd)
+                    state.run = Run();  // cut by the total cap: the end of the run was not read, so it is not judged
+                else
+                    scan_text_end(scan, state);
                 break;
             }
         }

@@ -8,6 +8,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/strings.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/secret_scan.h"
@@ -745,4 +746,106 @@ TEST_CASE("secret scan: the script prefix is case-insensitive for any extension"
         total.maxTotalBytes = 400 * 1024;
         CHECK(scan_for_secrets(root, files, {}, total).secrets() == 1);
     }
+}
+
+namespace {
+std::string b64url(const std::string& text) {
+    std::string s = base64_encode(text.data(), text.size());
+    for (char& c : s) c = c == '+' ? '-' : c == '/' ? '_' : c;
+    while (!s.empty() && s.back() == '=') s.pop_back();
+    return s;
+}
+std::string jwt(const std::string& payload) {
+    return b64url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + b64url(payload) + "." + b64url(b64(30, 1));
+}
+}  // namespace
+
+TEST_CASE("secret scan: alphabets, compressed data and public JWTs are not secrets") {
+    const std::string alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    CHECK(rules_for("a.js", "const A = \"" + alnum + "+/=\";\n").empty());
+    CHECK(rules_for("b.js", "const A = '0123456789" + alnum.substr(0, 26) + alnum.substr(26, 26) + "';\n").empty());
+    CHECK(
+        rules_for("c.js", "const A = \"useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict\";\n").empty());
+    CHECK(rules_for("font.json", "{\"chars\": \" " + alnum + ".,!?\"}\n").empty());
+    // zlib data in base64 (a Tiled layer) is not a token; the same shape with another start is.
+    CHECK(rules_for("map.tmj", "{\"data\": \"eJ" + b64(70, 5) + "\"}\n").empty());
+    CHECK(rules_for("map2.tmj", "{\"data\": \"H4sI" + b64(70, 6) + "\"}\n").empty());
+    CHECK(fires("high-entropy-string", "{\"data\": \"xJ" + kAlnum36 + "pQ3sT5vW7yZ9bC2eF4hJ6\"}\n", "map3.tmj"));
+
+    const std::string anon = jwt("{\"role\":\"anon\",\"iss\":\"supabase\",\"exp\":1983812996}");
+    const std::string bare = jwt("{\"iss\":\"firebase\"}");
+    const std::string user = jwt("{\"sub\":\"1234\",\"role\":\"authenticated\"}");
+    const std::string service = jwt("{\"role\":\"service_role\",\"iss\":\"supabase\"}");
+    CHECK(rules_for("a.json", "{\"apiKey\": \"" + anon + "\"}\n").empty());
+    CHECK(rules_for("b.json", "Authorization: Bearer " + anon + "\n").empty());
+    CHECK(rules_for("c.json", "Authorization: Bearer " + bare + "\n").empty());
+    CHECK(fires("high-entropy-string", "Authorization: Bearer " + user + "\n"));
+    CHECK(fires("high-entropy-string", "{\"apiKey\": \"" + user + "\"}\n"));
+    CHECK(fires("high-entropy-string", "var x = " + service + ";\n"));
+    CHECK(rules_for("d.json", "{\"note\": \"" + user + "\"}\n").empty());
+}
+
+TEST_CASE("secret scan: a private key in DER on one line, in rows, or with a header is one finding") {
+    const std::string rsa = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + b64(1580, 3);
+    CHECK(fires("pem-private-key", "{\"privateKey\": \"" + rsa + "\"}\n"));
+    const std::string p8 = "MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg" + b64(90, 4);
+    CHECK(fires("pem-private-key", "{\"authKey\": \"" + p8 + "\"}\n"));
+    CHECK(fires("pem-private-key", "APPLE_KEY=" + p8 + "\n", "ci/x.env.txt"));
+    std::string rows = p8.substr(0, 64) + "\n" + b64(64, 5) + "\n" + b64(64, 6) + "\n" + b64(8, 7) + "\n";
+    CHECK(fires("pem-private-key", rows));
+    // A certificate (CC where a key has IB) is not a key, whatever its first letters.
+    std::string cert = "MIIEdzCCBAigAwIBAgIJAJ" + b64(42, 1) + "\n";
+    for (unsigned i = 0; i < 4; ++i) cert += b64(64, 30 + i) + "\n";
+    CHECK(rules_for("cert.txt", cert + b64(20, 2) + "\n").empty());
+    // A PEM key with a header is one finding, whatever its body looks like.
+    std::string pem =
+        std::string("-----BEGIN PRIVATE ") + "KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n";
+    for (unsigned i = 0; i < 5; ++i) pem += b64(64, 40 + i) + "\n";
+    pem += std::string("-----END PRIVATE ") + "KEY-----\n";
+    testing::TempDir tmp;
+    testing::write_all(stdfs::path(tmp.path) / "k.pem", pem);
+    CHECK(scan_for_secrets(tmp.path, {"k.pem"}, {}).findings.size() == 1);
+}
+
+TEST_CASE("secret scan: unquoted values of a secret's name are found, a short one is not") {
+    const std::string hex = "8f14e45fceea167a5a36dedd4bea2543a1b2c3d4";
+    CHECK(fires("secret-assignment", "api_key: " + hex + "\n", "ci/x.yml"));
+    CHECK(fires("secret-assignment", "API_TOKEN=" + kAlnum36 + "\n", "ci/x.ini"));
+    CHECK(fires("secret-assignment", "export SECRET_KEY=" + kAlnum36 + "\n", "ci/x.sh"));
+    CHECK(fires("secret-assignment", "GAMEANALYTICS_SECRET_KEY=" + hex + " # comment\n", "ci/y.cfg"));
+    CHECK(rules_for("ci/z.yml", "password: hunter2\n").empty());
+    CHECK(rules_for("ci/w.js", "const apiKey = load_the_key_from_the_store_2(x);\n").empty());
+}
+
+TEST_CASE("secret scan: wrapped base64 that ends at the exact width, PGP armor, END inside a line, caps and unreadable "
+          "files") {
+    std::string svg = "<svg><image href=\"data:image/png;base64,\n";
+    for (unsigned i = 0; i < 4; ++i) svg += b64(76, 70 + i) + "\n";
+    svg += "\"/></svg>\n";
+    CHECK(rules_for("a.svg", svg).empty());
+    std::string js = "const pem = `-----BEGIN CERTIFICATE-----\n";
+    for (unsigned i = 0; i < 4; ++i) js += b64(64, 80 + i) + "\n";
+    js += "-----END CERTIFICATE-----`;\n";
+    CHECK(rules_for("b.js", js).empty());
+    // PGP armor: the blank line and the headers stay in the block, the =CRC line ends it.
+    std::string pgp = "-----BEGIN PGP PUBLIC KEY BLOCK-----\nVersion: x\nComment: y\n\n";
+    for (unsigned i = 0; i < 4; ++i) pgp += b64(64, 90 + i) + "\n";
+    pgp += "=AbCd\n-----END PGP PUBLIC KEY BLOCK-----\n";
+    CHECK(rules_for("k.asc", pgp).empty());
+    // An END in the middle of a line does not switch the net off for the line.
+    CHECK(fires("high-entropy-string", "const k = \"" + b64(60, 654) + "\"; // see -----END CERTIFICATE-----\n"));
+    // Cut by the total cap with a run open: the run is not judged.
+    std::string keys;
+    for (unsigned i = 0; i < 20; ++i) keys += b64(64, 500 + i) + "\n";
+    testing::TempDir tmp;
+    testing::write_all(stdfs::path(tmp.path) / "keys.txt", keys);
+    SecretScanLimits cap;
+    cap.maxTotalBytes = 650;
+    auto r = scan_for_secrets(tmp.path, {"keys.txt"}, {}, cap);
+    CHECK(r.truncated);
+    CHECK(r.findings.empty());
+    // A file that cannot be opened was not looked at.
+    auto missing = scan_for_secrets(tmp.path, {"nothing.txt"}, {});
+    REQUIRE(missing.notFullyScanned.size() == 1);
+    CHECK(missing.notFullyScanned[0] == "nothing.txt");
 }

@@ -164,18 +164,29 @@ before the cap: a release that passes with that warning has not checked those fi
 The random-token rule (`high-entropy-string`) looks at a token in quotes, after `=` or `:`, after `- ` in a list or after
 `Bearer`, `Basic` or `Token`, and judges it by the name of its key (the word before the `:` or `=` that precedes it), not
 by the rest of its line (a minified file is one line). It ignores public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----`
-(or any non-private PEM) block while they are base64 rows (an unclosed `BEGIN` ends at the first row that is not base64);
+(or any non-private PEM) block while they are base64 rows (an unclosed `BEGIN` ends at the first row that is not base64; in PGP armor the blank
+line and the `Version:` headers stay in the block and the `=AbCd` checksum line ends it);
 `sha512-...` integrity hashes; values of a key whose last word (the name is split on camelCase, `_`, `-` and `.`) is
 `hash`, `digest`, `checksum`, `integrity`, `base64` or `h1`, unless a word of the name is `key`, `secret`, `token`,
 `password`, `private`, `auth` or `credential` (`contentHash` is skipped, `apiKeyBase64` and `keyHash` are not), and `h1:`
 values (go.sum); the base64 of a `data:` URI; and wrapped base64: a run of at least 3 bare rows of base64 of the same
-width (60 to 80 characters, nothing else on the line) that ends with a shorter row or a row with `=` padding. A list of keys of
+width (60 to 80 characters, nothing else on the line) that ends with a shorter row, a row with `=` padding or an `-----END ` line, or that follows a line ending in `base64,`
+(a `data:` URI broken into rows). A list of keys of
 the same width, one per line (`openssl rand -base64 48`), has no such end and is scanned; but a list of 3 or more keys of
 one width that ends with a shorter base64 line cannot be told from wrapped base64 and is not reported. `=` counts as
 base64 only as one or two padding characters at the end of a row, so `key=<token>` is not a row. A run of rows that starts like a
 DER private key body is a private key even without its `BEGIN` and `END` lines: a first row starting with `MC4CAQAw` is
-enough, `MIIE`, `MIIC`, `MIIJ`, `MHcCAQEE` and `MIGHAgEA` need one more row (and a `MII..` row with `CCA` in its first
-bytes is an X.509 certificate, not a key). A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
+enough, the other key shapes (`MII` + three characters + `IBA`, which an X.509 certificate does not have, `MIG` + one character
++ `AgEA` or `AgEB`, `MHcCAQEE`) need one more row. A private key in DER on one line, of any length (`"privateKey": "MIIEvQIB..."`,
+an Apple `.p8` pasted into a value), is found by the same start. Tokens that are not secrets and are skipped: an alphabet (every
+character different, or 8 ascending characters in a row: a base64, base62 or nanoid alphabet, the glyphs of a bitmap font) and base64 that
+starts like zlib, gzip or zstd data (`eJ`, `H4sI`, `KLUv`: the layers of a Tiled map). A JSON Web Token (`eyJ...`) is judged by its
+payload: with role `service_role` it is always a finding; with role `anon`, or with neither `role` nor `sub` (the anon keys of Supabase
+and Firebase are public on purpose), never; any other is a finding after `Bearer` or as the value of a secret's name. A secret's
+name (`api_key`, `API_TOKEN`, `SECRET_KEY`, `clientSecret`...) also finds an unquoted value (YAML, `.ini`, `.env`, `export X=...`
+in a shell script) that ends the line or is followed by a space, `#` or `;`, has no `_` or `.`, and passes the same length and entropy
+tests as a quoted one (`password: hunter2` is too short to be one). The lines inside a `-----BEGIN ... PRIVATE KEY-----` block are
+ignored up to its END line: one finding per key. A line that starts a private key (`-----BEGIN ... PRIVATE KEY...-----`, PGP blocks
 included) is always a finding.
 
 `project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a
