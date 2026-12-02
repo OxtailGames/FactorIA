@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <map>
 #include <set>
 
@@ -19,12 +20,34 @@ namespace {
 
 constexpr const char* kMapFormat = "factoria.scriptmap/1";
 constexpr int kMaxListedCandidates = 12;
+constexpr std::uintmax_t kMaxTraceBytes = 8ull * 1024 * 1024;  // script.symbolicate: the trace or log
+constexpr std::uintmax_t kMaxMapBytes = 64ull * 1024 * 1024;   // script.symbolicate: the map file
+std::string megabytes(std::uintmax_t bytes) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return buf;
+}
 
-// The name QuickJS prints for a function the instrumenter calls "Player.onUpdate" or "(anonymous)".
+bool is_identifier(const std::string& s) {
+    if (s.empty() || std::isdigit(static_cast<unsigned char>(s[0]))) return false;
+    return std::all_of(s.begin(), s.end(),
+                       [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$' || c >= 0x80; });
+}
+
+// The name QuickJS prints for a function the instrumenter calls "Player.onUpdate", "Seq.[Symbol.iterator]", "Box.#secret" or
+// "(anonymous)". The class is what goes before the FIRST dot (a class name has none; a computed key such as
+// "[Symbol.iterator]" does), and a method keeps its own spelling: a computed key in brackets, a private name with its `#`. A
+// leading "static ", "get " or "set " of the member is not part of the name a frame shows for the function ("get x" is
+// matched by name_matches).
 std::string quickjs_name(const std::string& qualified) {
     if (qualified == "(anonymous)") return "<anonymous>";
-    const std::size_t dot = qualified.rfind('.');
-    return dot == std::string::npos ? qualified : qualified.substr(dot + 1);
+    std::string member = qualified;
+    const std::size_t dot = qualified.find('.');
+    if (dot != std::string::npos && is_identifier(qualified.substr(0, dot))) member = qualified.substr(dot + 1);
+    for (const char* prefix : {"static ", "get ", "set "})
+        if (member.rfind(prefix, 0) == 0 && member.size() > std::string(prefix).size())
+            member = member.substr(std::string(prefix).size());
+    return member;
 }
 
 }  // namespace
@@ -97,18 +120,26 @@ Result<ScriptMap> parse_script_map(std::string_view text, const std::string& whe
     if (!j.ok()) return j.error();
     const Json& root = *j;
     auto fail = [&](const std::string& pointer, const std::string& what) -> Result<ScriptMap> {
-        return make_error(where + pointer + ": " + what,
+        return make_error(where + " " + (pointer.empty() ? "/" : pointer) + ": " + what,
                           "A script map is the <game>-<platform>.scriptmap.json an export with export.scriptDebugInfo "
                           "false writes beside its folder; pass that file as `map`.");
     };
-    if (!root.is_object() || root.value("format", std::string()) != kMapFormat)
+    auto str = [](const Json& o, const char* key) {
+        return o.contains(key) && o[key].is_string() ? o[key].get<std::string>() : std::string();
+    };
+    auto num = [](const Json& o, const char* key) {
+        if (!o.contains(key) || !o[key].is_number()) return 0;
+        const double v = o[key].get<double>();
+        return v < 0 ? 0 : v > 1e9 ? 1000000000 : static_cast<int>(v);
+    };
+    if (!root.is_object() || str(root, "format") != kMapFormat)
         return fail("", "this is not a script map (expected an object with \"format\": \"" + std::string(kMapFormat) +
                             "\")");
     ScriptMap map;
-    map.game = root.value("game", std::string());
-    map.engine = root.value("engine", std::string());
-    map.buildId = root.value("buildId", std::string());
-    if (map.buildId.empty()) return fail("/buildId", "missing: the map does not name its build");
+    map.game = str(root, "game");
+    map.engine = str(root, "engine");
+    map.buildId = str(root, "buildId");
+    if (map.buildId.empty()) return fail("/buildId", "missing or not a string: the map does not name its build");
     if (root.contains("keptDebugInfo") && root["keptDebugInfo"].is_array())
         for (const Json& k : root["keptDebugInfo"])
             if (k.is_string()) map.keptDebugInfo.push_back(k.get<std::string>());
@@ -117,23 +148,30 @@ Result<ScriptMap> parse_script_map(std::string_view text, const std::string& whe
     for (const Json& mj : root["modules"]) {
         const std::string mp = "/modules/" + std::to_string(mi++);
         if (!mj.is_object() || !mj.contains("file") || !mj["file"].is_string())
-            return fail(mp, "expected an object with a \"file\"");
+            return fail(mp, "expected an object with a \"file\" string");
         ScriptMapModule m;
         m.file = mj["file"].get<std::string>();
-        m.analysed = mj.value("analysed", true);
-        if (mj.contains("imports") && mj["imports"].is_array())
+        m.analysed = !mj.contains("analysed") || !mj["analysed"].is_boolean() || mj["analysed"].get<bool>();
+        if (mj.contains("imports")) {
+            if (!mj["imports"].is_array()) return fail(mp + "/imports", "expected an array of module paths");
             for (const Json& i : mj["imports"])
                 if (i.is_string()) m.imports.push_back(i.get<std::string>());
-        if (mj.contains("functions") && mj["functions"].is_array()) {
+        }
+        if (mj.contains("functions")) {
+            if (!mj["functions"].is_array()) return fail(mp + "/functions", "expected an array");
+            std::size_t fi = 0;
             for (const Json& fj : mj["functions"]) {
+                const std::string fp = mp + "/functions/" + std::to_string(fi++);
                 if (!fj.is_object() || !fj.contains("name") || !fj["name"].is_string())
-                    return fail(mp + "/functions", "expected objects with a \"name\"");
+                    return fail(fp, "expected an object with a \"name\" string");
                 ScriptMapFunction f;
                 f.name = fj["name"].get<std::string>();
-                f.qualified = fj.value("qualified", f.name);
-                f.line = fj.value("line", 0);
-                f.column = fj.value("column", 0);
-                f.endLine = fj.value("endLine", 0);
+                f.qualified = fj.contains("qualified") && fj["qualified"].is_string()
+                                  ? fj["qualified"].get<std::string>()
+                                  : f.name;
+                f.line = num(fj, "line");
+                f.column = num(fj, "column");
+                f.endLine = num(fj, "endLine");
                 m.functions.push_back(std::move(f));
             }
         }
@@ -161,6 +199,7 @@ struct Item {
     std::size_t at = 0;  // Stripped: where the "(<null>...)" part starts in `line`, and where it ends
     std::size_t end = 0;
     std::vector<Cand> cands;
+    std::size_t candidatesBefore = 0;  // how many functions of the map had this name before the callers narrowed them
 };
 
 std::string trim(const std::string& s) {
@@ -218,6 +257,12 @@ void classify(Item& it) {
 }
 
 bool name_matches(const std::string& frame, const std::string& fn) {
+    // The parser does not know the value of a computed key (`[Symbol.iterator]() {}`): it lists the method as
+    // "[computed]", and QuickJS prints a symbol-keyed method as "[Symbol.iterator]" (a getter as "get [Symbol.iterator]").
+    if (fn == "[computed]") {
+        const std::string bare = frame.rfind("get ", 0) == 0 || frame.rfind("set ", 0) == 0 ? frame.substr(4) : frame;
+        return !bare.empty() && bare[0] == '[';
+    }
     return frame == fn || frame == "get " + fn || frame == "set " + fn;
 }
 
@@ -234,14 +279,30 @@ std::set<std::string> files_of(const Item& it) {
 }  // namespace
 
 Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
-    // The build the trace came from, when the log says so ("script build <id>").
-    std::string traceBuild;
+    // The build the trace came from, when the log says so: every "script build <16 hex digits>" (the game logs one at start).
+    // A run of hex digits of another length is not a build id and is ignored.
+    std::vector<std::string> traceBuilds;  // distinct, in order of first appearance
     const std::string text(trace);
     constexpr std::string_view kMark = "script build ";
-    if (const std::size_t at = text.find(kMark); at != std::string::npos) {
-        std::size_t e = at + kMark.size();
+    for (std::size_t at = text.find(kMark); at != std::string::npos; at = text.find(kMark, at + 1)) {
+        std::size_t b = at + kMark.size(), e = b;
         while (e < text.size() && std::isxdigit(static_cast<unsigned char>(text[e]))) ++e;
-        traceBuild = text.substr(at + kMark.size(), e - at - kMark.size());
+        if (e - b != 16) continue;
+        std::string id = text.substr(b, 16);
+        for (char& c : id) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (std::find(traceBuilds.begin(), traceBuilds.end(), id) == traceBuilds.end()) traceBuilds.push_back(id);
+    }
+    std::string traceBuild = traceBuilds.empty() ? std::string() : traceBuilds.front();
+    std::vector<std::string> buildNotes;
+    if (traceBuilds.size() > 1) {
+        std::string all;
+        for (const std::string& id : traceBuilds) all += (all.empty() ? "" : ", ") + id;
+        const bool has = std::find(traceBuilds.begin(), traceBuilds.end(), map.buildId) != traceBuilds.end();
+        buildNotes.push_back("The log names " + std::to_string(traceBuilds.size()) + " different builds (" + all +
+                             "): it holds the output of more than one run, and the frames of the other builds are read "
+                             "with this map (build " +
+                             map.buildId + ") all the same. Pass the trace of one run to be sure.");
+        if (has) traceBuild = map.buildId;
     }
     if (!traceBuild.empty() && traceBuild != map.buildId)
         return make_error("this map is of build " + map.buildId + " but the trace comes from build " + traceBuild +
@@ -270,6 +331,7 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
             for (const ScriptMapFunction& f : m.functions)
                 if (name_matches(it.name, f.name)) it.cands.push_back({&m, &f});
         }
+        it.candidatesBefore = it.cands.size();
     }
 
     // A frame's caller is the next frame of the same stack. The callee is in the caller's module or in a module that
@@ -281,28 +343,48 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
         const auto& imp = it->second->imports;
         return std::find(imp.begin(), imp.end(), to) != imp.end();
     };
+    // Narrowing needs ONE known module on the other side of the call: a caller that is itself spread over several modules
+    // (or whose module the map cannot name) says nothing, so the candidates stay and the frame is marked ambiguous.
     for (int pass = 0; pass < 2; ++pass) {
         for (std::size_t i = 0; i + 1 < items.size(); ++i) {
             Item &callee = items[i], &caller = items[i + 1];
             if (!callee.frame || !caller.frame || callee.kind != Kind::Stripped) continue;
             if (caller.kind == Kind::Other || (caller.kind == Kind::Stripped && caller.cands.empty())) continue;
             const std::set<std::string> callerFiles = files_of(caller);
-            std::vector<Cand> kept;
-            for (const Cand& c : callee.cands)
-                if (std::any_of(callerFiles.begin(), callerFiles.end(),
-                                [&](const std::string& f) { return reachable(f, c.module->file); }))
-                    kept.push_back(c);
-            if (!kept.empty()) callee.cands = std::move(kept);
+            if (callerFiles.size() == 1) {
+                const std::string& from = *callerFiles.begin();
+                std::vector<Cand> kept;
+                for (const Cand& c : callee.cands)
+                    if (reachable(from, c.module->file)) kept.push_back(c);
+                if (!kept.empty()) callee.cands = std::move(kept);
+            }
             if (caller.kind != Kind::Stripped) continue;
             const std::set<std::string> calleeFiles = files_of(callee);
+            if (calleeFiles.size() != 1) continue;
             std::vector<Cand> keptCallers;
             for (const Cand& k : caller.cands)
-                if (std::any_of(calleeFiles.begin(), calleeFiles.end(),
-                                [&](const std::string& f) { return reachable(k.module->file, f); }))
-                    keptCallers.push_back(k);
+                if (reachable(k.module->file, *calleeFiles.begin())) keptCallers.push_back(k);
             if (!keptCallers.empty()) caller.cands = std::move(keptCallers);
         }
     }
+    // Why a frame with several candidates was not narrowed: said on the frame, never silent.
+    auto ambiguity_note = [&](std::size_t i) {
+        std::string why = std::to_string(items[i].cands.size()) +
+                          " functions in the map have this name; the lines are where each is defined";
+        if (i + 1 < items.size() && items[i + 1].frame && items[i + 1].kind != Kind::Other) {
+            const std::set<std::string> callerFiles = files_of(items[i + 1]);
+            if (callerFiles.size() > 1)
+                why += ". The frame that called it is itself in several modules, so it does not narrow the choice";
+            else if (callerFiles.size() == 1)
+                why +=
+                    ". The frame that called it is in " + *callerFiles.begin() +
+                    ", which is not a module that holds one of them nor imports one of them (a callback, an event or a "
+                    "function passed as a value can come from any module), so it does not narrow the choice";
+        } else {
+            why += ". No frame of the same stack calls it that could narrow the choice";
+        }
+        return why;
+    };
 
     Json frames = Json::array();
     std::string rewritten;
@@ -334,6 +416,9 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
                 f["line"] = c.fn->line;
                 f["column"] = c.fn->column;
                 f["function"] = c.fn->qualified;
+                if (it.candidatesBefore > 1)
+                    f["narrowedFrom"] =
+                        it.candidatesBefore;  // chosen among that many because of the frame that called it
                 f["lineMeans"] = "where the function is defined: the line that failed inside it is not in a build "
                                  "without debug info";
                 replacement = "(" + where_text(c) + ", defined here)";
@@ -360,8 +445,7 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
                     f["moreCandidates"] = static_cast<int>(it.cands.size()) - kMaxListedCandidates;
                     shown += ", ...";
                 }
-                f["note"] = std::to_string(it.cands.size()) +
-                            " functions in the map have this name; the lines are where each is defined";
+                f["note"] = ambiguity_note(i);
                 replacement = "(one of " + shown + ")";
             }
             frames.push_back(std::move(f));
@@ -371,6 +455,7 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
         if (i + 1 < items.size()) rewritten += '\n';
     }
     Json notes = Json::array();
+    for (const std::string& n : buildNotes) notes.push_back(n);
     if (traceBuild.empty() && (resolved + ambiguous + unknown) > 0)
         notes.push_back(
             "The trace names no build (a line \"script build <id>\" of the game's log): that this map belongs "
@@ -381,6 +466,7 @@ Result<Json> symbolicate_trace(const ScriptMap& map, std::string_view trace) {
                         "were left as they are.");
     return Json::object({{"build", Json::object({{"map", map.buildId},
                                                  {"trace", traceBuild.empty() ? Json(nullptr) : Json(traceBuild)},
+                                                 {"traceBuilds", traceBuilds},
                                                  {"checked", !traceBuild.empty()}})},
                          {"frames", std::move(frames)},
                          {"resolved", resolved},
@@ -408,30 +494,52 @@ void register_script_map_commands(CommandRegistry& registry, const std::string& 
         "(the text with each frame rewritten), notes}. A frame gives the function's DEFINITION line, not the line that "
         "failed: the line table is not shipped. A name several functions share lists them as candidates, narrowed by "
         "the "
-        "frame that called it. A map of another build than the log's `script build <id>` line is refused. Example: "
+        "frame that called it, only when that frame's module is known: otherwise every candidate is listed and the "
+        "frame is "
+        "marked ambiguous, with a note that says why. A map of another build than the log's `script build <id>` line "
+        "is refused. Example: "
         "{\"map\":\"build/export/my-game-linux.scriptmap.json\",\"trace\":\"TypeError: x is undefined\\n    at "
         "onUpdate "
         "(<null>:0:1)\"}." FA_COMMAND_DETAILS
-        "Why only the definition line: QuickJS stores a module's file name and each function's line table in its debug "
-        "info, and that is what the export strips (nothing opaque is left to print in their place), so what a frame "
-        "keeps is the function's own name. The map holds, per module, its path and imports and, per function, its "
+        "Why only the definition line: QuickJS stores the file name each function records and its line table in its "
+        "debug info, and that is what the export strips (module names and import specifiers stay in the bytecode), so "
+        "what a frame keeps is the function's own name. The map holds, per module, its path and imports and, per "
+        "function, its "
         "name, line and column (from the debugger's parser), and the id of the build (the game logs \"script build "
         "<id>\" once at start, and the pack holds the same id). A module that uses import() or import.meta keeps its "
         "debug info and shows its file and line as it is. Anonymous functions are all called <anonymous>. See "
         "docs/EXPORTING.md, \"Scripts without their map\".";
     c.inputSchema = Json::parse(R"({"type":"object","required":["map","trace"],"properties":{
-        "map":{"type":"string","description":"Path of the .scriptmap.json the export wrote (absolute, relative to the current folder, or relative to the project)."},
-        "trace":{"type":"string","description":"The stack trace, or a log that holds one or more: lines like \"    at onUpdate (<null>:0:1)\". A line \"script build <id>\" in it is checked against the map's build."}}})");
+        "map":{"type":"string","description":"Path of the .scriptmap.json the export wrote (absolute, relative to the current folder, or relative to the project). At most 64 MB."},
+        "trace":{"type":"string","description":"The stack trace, or a log that holds one or more: lines like \"    at onUpdate (<null>:0:1)\". A line \"script build <id>\" in it is checked against the map's build. At most 8 MB."}}})");
     registry.add(c, [projectDir](const Json& a) {
-        const std::string mapPath = a.value("map", std::string());
+        const std::string mapPath = a.contains("map") && a["map"].is_string() ? a["map"].get<std::string>() : "";
         if (mapPath.empty())
-            throw CommandError("invalid_argument", "/map: missing", "Pass the path of the .scriptmap.json.");
+            throw CommandError("invalid_argument", "/map: missing or not a string",
+                               "Pass the path of the .scriptmap.json.");
         if (!a.contains("trace") || !a["trace"].is_string())
             throw CommandError("invalid_argument", "/trace: expected the text of a stack trace or a log", "");
+        if (const std::size_t n = a["trace"].get_ref<const std::string&>().size(); n > kMaxTraceBytes)
+            throw CommandError(
+                "invalid_argument",
+                "/trace: the text is " + megabytes(n) + ", more than the " + megabytes(kMaxTraceBytes) +
+                    " script.symbolicate reads",
+                "Pass the part of the log that holds the stack trace (a few lines around the error, with "
+                "the \"script build <id>\" line if you have it), not the whole log.");
         std::filesystem::path file = fs::path_from_utf8(mapPath);
         std::error_code ec;
         if (!std::filesystem::exists(fs::os_path(file), ec) && file.is_relative() && !projectDir.empty())
             file = fs::path_from_utf8(projectDir) / file;
+        std::error_code sizeEc;
+        const std::uintmax_t mapBytes = std::filesystem::file_size(fs::os_path(file), sizeEc);
+        if (!sizeEc && mapBytes > kMaxMapBytes)
+            throw CommandError(
+                "invalid_argument",
+                "/map: '" + mapPath + "' is " + megabytes(mapBytes) + ", more than the " + megabytes(kMaxMapBytes) +
+                    " script.symbolicate reads",
+                "A script map is the <game>-<platform>.scriptmap.json an export writes (a few hundred KB "
+                "for a big game): this file is something else, or damaged. Pass the one named as "
+                "scriptMap in the export's report.");
         auto text = tooling_detail::read_file(file);
         if (!text)
             throw CommandError("not_found", "/map: cannot read '" + mapPath + "'",

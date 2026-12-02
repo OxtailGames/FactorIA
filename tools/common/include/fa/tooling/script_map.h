@@ -1,9 +1,9 @@
 // The script map of a release export that strips the debug information of its scripts (export.scriptDebugInfo false), and
 // script.symbolicate, which reads a stack trace with it (docs/EXPORTING.md, "Scripts without their map").
 //
-// A compiled script without debug info has no file name and no line table: QuickJS prints a frame as
-// "    at onUpdate (<null>:0:1)", the function's own name and nothing else (no module id and no line: the stripped bytecode keeps
-// neither, so there is nothing opaque to put in their place). The map, which the developer keeps and the game never ships,
+// A compiled script without debug info has no per-function file name and no line table: QuickJS prints a frame as
+// "    at onUpdate (<null>:0:1)", the function's own name and nothing else. (The module names and the import specifiers stay in
+// the bytecode, as do function and variable names and string literals: stripping hides line numbers, not the paths.) The map, which the developer keeps and the game never ships,
 // holds what is missing: per module its path and the modules it imports, per function its name, the line and column where
 // it is defined. A frame is resolved by its function name; a name shared by several functions ("onUpdate") is narrowed by
 // the frame that called it (the callee is in the caller's module or in a module the caller imports) and otherwise listed
@@ -12,6 +12,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/command.h"

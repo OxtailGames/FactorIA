@@ -174,7 +174,8 @@ TEST_CASE("pack v3: round trip with every codec, encrypted, signed and both") {
             const Bytes file = read_file(s.pak());
             CHECK(stats.value().packBytes == file.size());
             CHECK(get_le(file, 8, 4) == 3);
-            CHECK(get_le(file, 12, 4) == ((mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u)));
+            CHECK(get_le(file, 12, 4) ==
+                  ((mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u)));
             // The paths are inside the sealed index: nothing in an encrypted file names one.
             CHECK(contains_bytes(file, "scenes/main.scene.json") == !mode.encrypt);
             for (const bool map : {true, false}) {
@@ -431,9 +432,9 @@ TEST_CASE("pack v3: a truncated pack is refused at any length") {
     for (const Mode mode : {kEnc, kSign, kBoth}) {
         const Bytes pack = sample_pack(mode);
         const PackOpenOptions o = options_for(mode);
-        for (const std::size_t keep : {std::size_t(0), std::size_t(10), std::size_t(39), std::size_t(40), std::size_t(64),
-                                       std::size_t(1000), pack.size() / 2, pack.size() - kFooter - 1, pack.size() - kFooter,
-                                       pack.size() - 1}) {
+        for (const std::size_t keep :
+             {std::size_t(0), std::size_t(10), std::size_t(39), std::size_t(40), std::size_t(64), std::size_t(1000),
+              pack.size() / 2, pack.size() - kFooter - 1, pack.size() - kFooter, pack.size() - 1}) {
             CAPTURE(keep);
             Bytes cut(pack.begin(), pack.begin() + std::ptrdiff_t(keep));
             CHECK(!open_bytes(std::move(cut), o).ok());
@@ -554,7 +555,8 @@ TEST_CASE("pack v3: fs::mount_pack takes the options") {
 
 TEST_CASE("pack v3: the index of an encrypted pack hides the file table") {
     const Bytes pack = sample_pack(kEnc);
-    for (const char* needle : {"a/one.bin", "assets", "noise.bin", "main.scene.json", ".json"}) CHECK(!contains_bytes(pack, needle));
+    for (const char* needle : {"a/one.bin", "assets", "noise.bin", "main.scene.json", ".json"})
+        CHECK(!contains_bytes(pack, needle));
     // The data is not readable either: the plaintext of a text file does not appear.
     CHECK(!contains_bytes(pack, "entity "));
     const Bytes plain = sample_pack(kSign, Codec::Store);
