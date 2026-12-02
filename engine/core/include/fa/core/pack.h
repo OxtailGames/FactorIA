@@ -3,7 +3,8 @@
 // A pack is read through `fa::fs` (fs::mount_pack, fa/core/fs.h): while one is mounted every project-relative path the
 // engine reads ("scenes/main.scene.json", "assets/hero.png") is answered from it instead of from loose files.
 //
-// File format (version 2, what PackWriter writes), all integers little-endian:
+// File format (version 2, what PackWriter writes while it is not asked to encrypt or sign; version 3 below), all integers
+// little-endian:
 //
 //   offset 0    header, 16 bytes   "FAPACK\r\n" (8)  u32 format version (2)  u32 flags (PackFlags)
 //   offset 16   the data: each file's blocks back to back, file after file in PACK ORDER (the order the game first read
@@ -38,6 +39,47 @@
 // Opening also checks every size in the index (blocks inside the file, stored sizes that add up, a compressed block
 // smaller than what it decodes to and able to hold it), so a tampered index is refused before a read allocates.
 //
+// Format 3 (FactorIA 0.43; written ONLY when the writer encrypts (set_encryption) or signs (set_signer): a plain pack stays
+// format 2 byte for byte, and the reader reads 1, 2 and 3). It is format 2 with these differences:
+//
+//   header, 40 bytes   "FAPACK\r\n" (8)  u32 format version (3)  u32 flags (kPackFlagEncrypted and/or kPackFlagSigned set,
+//                      at least one; kPackFlagRelease as before)  salt (16 bytes: random per pack when encrypted, else
+//                      zeros)  key check (8 bytes: when encrypted, the first 8 bytes of HKDF-SHA256(key, no salt, "FactorIA
+//                      pack key check"), else zeros; it is the same for every pack of one key, so a wrong key is told
+//                      from a damaged pack without trying to open the index: it reveals nothing the AEAD tag does not)
+//   the data           begins at offset 40
+//   encryption         (kPackFlagEncrypted) compress first, then seal each block with ChaCha20-Poly1305 (fa/core/crypto.h)
+//                      under the pack key = HKDF-SHA256(the caller's 32-byte project key, salt = the header's salt, info =
+//                      "FactorIA pack data key v3"). A sealed block is the compressed (or raw) bytes followed by the
+//                      16-byte tag, so its stored size grows by 16; the raw bit means "not compressed" as before. The nonce is
+//                      12 bytes: byte 0 = 0 for a block (1 for the index), bytes 4..11 = the u64 block-table index of the
+//                      block (0 for the index), the others 0: unique per block and never random, and the index's differs
+//                      from every block's. The AAD binds the 40 header bytes (version, flags, salt, key check), then
+//                      'B', the block's u32 table index and its raw bit (so a block cannot be swapped with another, moved
+//                      to another place or kept after the header changed); the index's AAD is the header and 'I'.
+//   index              the same body as format 2 (counts, files, block table) WITHOUT the trailing XXH32, since the AEAD
+//                      tag (encrypted) or the signature (signed) is what authenticates it. Encrypted: the index is sealed
+//                      as one message (body + tag), so the file table, the paths included, is not readable in the file.
+//                      The index size in the footer is the size as stored (sealed).
+//   block table        per block: u32 stored size (bit 31 = raw) and, when the pack is NOT signed, u32 XXH32 of the stored
+//                      bytes as in format 2; when it IS signed, the SHA-256 (32 bytes) of the block's stored bytes (after
+//                      encryption) instead
+//   signature          (kPackFlagSigned) between the index and the footer, 78 bytes: a detached FASG signature file
+//                      (fa/core/crypto.h) over the message "FactorIA pack signature v3\n" + the 40 header bytes + u64 index
+//                      offset + the index bytes as stored. Made by the callback of PackWriter::set_signer, so engine/core
+//                      holds no signing code. The index covers every block's SHA-256, so one signature covers the whole pack.
+//   footer             unchanged: u64 index offset, u64 index size (the stored index only, not the signature), "FAPKEND!"
+//
+// What the reader checks (PackOpenOptions). Encrypted: with no key the open fails (PackErrorKind::KeyMissing), with a key
+// whose check differs from the header's it fails (WrongKey), and an index or block that does not decrypt is "changed or
+// damaged" (Tampered). Signed: the signature is verified at open against PackOpenOptions::trustedKeys (picked by key id);
+// a signature that does not verify is always refused, a signer that is not trusted only with requireSignature
+// (UntrustedSigner), an unsigned pack with requireSignature is refused (NotSigned); every block's SHA-256 is checked each
+// time the block is read, before it is decrypted or decompressed. A v3 pack that says neither encrypted nor signed is
+// refused. Cost: SHA-256 and ChaCha20-Poly1305 run at several hundred MB/s to GB/s on a desktop core (Counters::bytesHashed
+// and bytesDecrypted count them), an encrypted block is decrypted into a buffer before it is decoded, and a file stored as
+// it is of an encrypted pack is copied out (no zero-copy view). DirectStorage is NOT used for such a pack (below).
+//
 // Format 1 (FactorIA 0.18 and before) is still read: the same header, footer and path order, with an index of u32 count
 // then per file u16 path length, path, u64 offset, u64 size, and the files' bytes stored as they are, unchecked.
 //
@@ -55,6 +97,10 @@
 // checksummed on this path (its stored bytes never reach the engine), a stream DirectStorage cannot decode is a failed
 // request. Any failure (no DLLs, a runtime older than 1.1, a failed request) logs why once and that pack's reads go back
 // to the CPU path above, which names a damaged block. FA_DIRECTSTORAGE=0 turns it off; other platforms never use it.
+// An ENCRYPTED or SIGNED pack (format 3) never uses it: DirectStorage would hand bytes to the GPU without the engine
+// seeing them (no decryption, no SHA-256 check), so direct_storage_possible() is false, range_layout() reports "not
+// available" and every read takes the CPU path, which decrypts and verifies. The cost: no GPU decompression of gdeflate
+// files for such a pack (a gdeflate file is decoded on the CPU like lz4 or zstd).
 //
 // A pack is immutable: the writer builds a new file next to the target and renames it over it when it is complete, so
 // a game that has the old pack mapped keeps reading the old bytes on macOS and Linux (rename never touches the old
@@ -68,6 +114,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -76,22 +123,30 @@
 #include <vector>
 
 #include "fa/core/compress.h"
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/types.h"
 
 namespace fa {
 
-inline constexpr std::uint32_t kPackFormatVersion = 2;
+inline constexpr std::uint32_t kPackFormatVersion = 2;   // what PackWriter writes without encryption or signing
+inline constexpr std::uint32_t kPackFormatVersion3 = 3;  // encrypted and/or signed (see the format comment above)
+inline constexpr std::uint64_t kPackHeaderSizeV3 = 40;
 
-// The header's flags word, one bit each. The format version stays 2: every pack written before the flags had a meaning
-// carries 0, which reads as "a development pack" (what a pack without a flag always was). A reader that meets a bit it
-// does not know refuses the pack (a newer FactorIA made it), so a bit never changes what an older player does silently.
+// The header's flags word, one bit each. The format version stays 2 for a plain pack: every pack written before the flags
+// had a meaning carries 0, which reads as "a development pack" (what a pack without a flag always was). A reader that
+// meets a bit it does not know refuses the pack (a newer FactorIA made it), so a bit never changes what an older player
+// does silently. The two bits of format 3 are only valid in a format 3 pack (a format 2 pack with one is refused).
 enum PackFlags : std::uint32_t {
     // Bit 0: exported with `--release` (also every web export): the desktop player runs ONLY this pack. It ignores a
     // loose game folder next to it, the current folder, a project or pack given as argument and --scene.
     kPackFlagRelease = 1u << 0,
+    // Bit 1 (format 3): every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the caller's.
+    kPackFlagEncrypted = 1u << 1,
+    // Bit 2 (format 3): the block table holds SHA-256 hashes and a detached Ed25519 signature covers header and index.
+    kPackFlagSigned = 1u << 2,
 };
-inline constexpr std::uint32_t kPackKnownFlags = kPackFlagRelease;
+inline constexpr std::uint32_t kPackKnownFlags = kPackFlagRelease | kPackFlagEncrypted | kPackFlagSigned;
 inline constexpr std::uint32_t kPackBlockSize = 256 * 1024;  // the most bytes one block decodes to (format 2)
 inline constexpr const char* kPackFileName =
     "game.pak";  // where an export puts it: next to the executable (see EXPORTING.md)
@@ -137,7 +192,34 @@ struct PackStats {
     // here so the export can say so. 0 in a working build.
     std::uint64_t compressErrors = 0;
     std::string firstCompressError;
+    bool encrypted = false, isSigned = false;  // the pack is format 3 with kPackFlagEncrypted / kPackFlagSigned
 };
+
+// Why a pack did not open or a block did not read, for a player build that shows its own text. `pack_error_kind(error)`
+// tells by the first words of the message (the constants below, stable: the tests pin them); anything else is Other (not a
+// pack, cut short, a newer version, a read failure).
+enum class PackErrorKind {
+    Other,
+    Tampered,         // the game's files were changed or damaged: a block, the index or the signature does not verify
+    KeyMissing,       // the pack is encrypted and PackOpenOptions::key is empty
+    WrongKey,         // the pack is encrypted with another key than PackOpenOptions::key
+    NotSigned,        // requireSignature, and the pack is not signed
+    UntrustedSigner,  // requireSignature, and the pack's signer is not among trustedKeys (or there are none)
+};
+inline constexpr const char* kPackTamperedText = "The game's files were changed or damaged";
+inline constexpr const char* kPackKeyMissingText =
+    "The game's files are encrypted and this copy of the game has no key";
+inline constexpr const char* kPackWrongKeyText = "The game's files are encrypted with another key";
+inline constexpr const char* kPackNotSignedText = "The game's files are not signed";
+inline constexpr const char* kPackUntrustedText =
+    "The game's files were signed by a key this copy of the game does not trust";
+PackErrorKind pack_error_kind(const Error& error);
+
+// Asks the signer of a pack for its signature: `message` is what must be signed (the header, the index offset and the
+// index bytes as stored, see "Format 3"); the result is the 78 bytes of a detached signature file
+// (crypto::encode_signature_file(key_id_of(publicKey), signature)). An Error stops the write. fa_core has no signing code:
+// the tools pass fa/tooling/crypto_sign.h's signer here.
+using PackSignFn = std::function<Result<std::vector<std::uint8_t>>(std::span<const std::uint8_t> message)>;
 
 // Collects files and writes the pack. Paths are normalized project-relative (fs::normalize_checked leaves them as they
 // are); anything else is an error that says how to write it.
@@ -161,7 +243,29 @@ public:
     void set_default_codec(std::optional<Codec> codec) { defaultCodec_ = codec; }
 
     // The header's flags (PackFlags, or-ed): 0 = a development pack (the default), kPackFlagRelease for a release export.
+    // kPackFlagEncrypted and kPackFlagSigned are not set here (an error at write()): set_encryption and set_signer do.
     void set_flags(std::uint32_t flags) { flags_ = flags; }
+
+    // Encrypts the pack (format 3, kPackFlagEncrypted): every block and the index are sealed under a key derived from `key`
+    // (the 32-byte project key) and a random salt drawn at write(), so two writes of the same files differ. The paths are
+    // inside the sealed index. The key is copied and wiped when the writer goes away. A pack written this way opens only
+    // with the same key (PackOpenOptions::key).
+    void set_encryption(const crypto::Key& key);
+    // Signs the pack (format 3, kPackFlagSigned): the block table gets a SHA-256 per block and `sign` is asked once, at the
+    // end of write(), for a detached signature over the header and the index (PackSignFn). An empty function turns it off.
+    // The signature is not verified here (the writer does not know the public key): check the finished pack with
+    // PackReader::open and trustedKeys. Signing alone keeps the data readable; combine it with set_encryption for both.
+    void set_signer(PackSignFn sign) { sign_ = std::move(sign); }
+    // Turns encryption off again (wipes the copy of the key).
+    void clear_encryption();
+    bool encrypted() const { return key_.has_value(); }
+    bool signs() const { return bool(sign_); }
+    PackWriter() = default;
+    PackWriter(const PackWriter&) = default;
+    PackWriter(PackWriter&&) noexcept = default;
+    PackWriter& operator=(const PackWriter&) = default;
+    PackWriter& operator=(PackWriter&&) noexcept = default;
+    ~PackWriter();
 
     // Compression level for every file (fa::CompressOptions::level; 0 = each codec's default).
     void set_level(int level) { level_ = level; }
@@ -187,6 +291,8 @@ private:
     int level_ = 0;
     std::uint32_t flags_ = 0;
     std::optional<Codec> defaultCodec_;
+    std::optional<crypto::Key> key_;
+    PackSignFn sign_;
     Codec choose_codec(Codec chosenByType) const {
         return chosenByType != Codec::Store && defaultCodec_ ? *defaultCodec_ : chosenByType;
     }
@@ -196,6 +302,17 @@ struct PackOpenOptions {
     // Map the pack into memory when the platform allows it (64-bit, not the web). false = positional reads only, as the
     // FA_PACK_MAP=0 environment variable does for every pack the process opens (tests use both to cover each path).
     bool map = true;
+    // The 32-byte project key an ENCRYPTED pack was written with (PackWriter::set_encryption). Without it an encrypted
+    // pack does not open (PackErrorKind::KeyMissing); with another key it does not either (WrongKey). The reader derives
+    // the pack key from it and keeps only that, wiped when the reader goes away; wipe your copy (crypto::secure_zero) when
+    // you do not need it. The key is never logged or put into an error.
+    std::optional<crypto::Key> key;
+    // The Ed25519 public keys a SIGNED pack may be signed by (the player's compiled-in keys). With at least one, a signed
+    // pack's signature is verified at open: a signature that does not verify is refused, a signer outside the list only
+    // when `requireSignature` is set. With none the signature cannot be verified; the block hashes still catch damage.
+    std::vector<crypto::Ed25519PublicKey> trustedKeys;
+    // Refuse a pack that is not signed, whose signer is not in `trustedKeys` or whose signature does not verify.
+    bool requireSignature = false;
 };
 
 // An open pack. Safe to use from several threads at once.
@@ -212,8 +329,8 @@ public:
     // Opens a pack that is already in memory (a download, a test, a fuzz input): `bytes` is moved into the reader, which
     // answers every read from it. The same checks as open(): any byte string is either a pack or an error, never a
     // crash. `name` stands for the file in the error messages. Nothing is registered with the Windows file rules.
-    static Result<std::shared_ptr<const PackReader>> open_memory(std::vector<std::uint8_t> bytes,
-                                                                 std::string name = "(memory)");
+    static Result<std::shared_ptr<const PackReader>>
+    open_memory(std::vector<std::uint8_t> bytes, std::string name = "(memory)", const PackOpenOptions& options = {});
 
     bool contains(std::string_view path) const;         // a file; `path` is normalized, project-relative
     bool is_directory(std::string_view path) const;     // "" (the root) or a folder with at least one file below it
@@ -240,6 +357,14 @@ public:
     // The header's flags (PackFlags; 0 for a format 1 pack and every pack written before the flags existed).
     std::uint32_t flags() const { return flags_; }
     bool is_release() const { return (flags_ & kPackFlagRelease) != 0; }
+    bool is_encrypted() const { return (flags_ & kPackFlagEncrypted) != 0; }
+    bool is_signed() const { return (flags_ & kPackFlagSigned) != 0; }
+    // True when the pack is signed and its signature verified against PackOpenOptions::trustedKeys at open.
+    bool signature_verified() const { return verified_; }
+    // The key id of the signature of a signed pack (crypto::key_id_of of the signer), whether it verified or not.
+    std::optional<crypto::KeyId> signer() const { return signer_; }
+    // False for an encrypted or signed pack: DirectStorage would bypass decryption and hash checks (see "DirectStorage").
+    bool direct_storage_possible() const { return !is_encrypted() && !is_signed(); }
     bool mapped() const {
         return map_ != nullptr;
     }  // reads come from memory: a mapping or open_memory (else positional reads)
@@ -250,16 +375,20 @@ public:
     // returned and took from the pack (stored, before decoding). For the loading section of a play report.
     // `directBlocks`: blocks of gdeflate files DirectStorage read and decompressed (Windows x64, see "DirectStorage"
     // below); 0 everywhere else and whenever it is not used.
+    // `bytesDecrypted`: bytes opened with ChaCha20-Poly1305 (encrypted packs); `bytesHashed`: stored bytes checked with
+    // SHA-256 (signed packs; the XXH32 of the other packs is not counted). Both 0 for a plain pack.
     struct Counters {
         std::uint64_t reads = 0, bytes = 0, storedBytes = 0;
         std::uint64_t directBlocks = 0;
+        std::uint64_t bytesDecrypted = 0, bytesHashed = 0;
     };
     Counters counters() const;
 
     // Where bytes [offset, offset + size) of a file (clamped to its end) lie in the pack: its codec and the blocks that
     // hold them. The D3D12 backend reads them with DirectStorage straight into GPU resources (docs/design/
     // ARCHITECTURE_FILES.md, "DirectStorage"). `packFile` is empty for a pack opened from memory; `blocks` is empty for a
-    // file of a format 1 pack (no blocks).
+    // file of a format 1 pack (no blocks). An encrypted or signed pack answers with an error ("not available": its bytes
+    // must not reach the GPU unchecked, see direct_storage_possible()); take the CPU path (read, read_range).
     struct RangeLayout {
         std::filesystem::path packFile;
         Codec codec = Codec::Store;
@@ -313,6 +442,12 @@ private:
     // Decodes bytes [from, from + out.size()) of `e` into `out`.
     Result<void> decode_range(const Entry& e, std::uint64_t from, std::span<std::uint8_t> out) const;
     Error damaged(const Entry& e, std::uint32_t block, const std::string& what) const;
+    Result<RangeLayout> make_layout(std::string_view path, std::uint64_t offset, std::uint64_t size) const;
+    // The stored bytes of table block `blockIndex` against its checksum (XXH32) or its SHA-256 (signed pack).
+    bool stored_ok(std::size_t blockIndex, const Block& b, const std::uint8_t* bytes) const;
+    // Decrypts one block of an encrypted pack (the stored bytes were checked already).
+    Result<std::vector<std::uint8_t>> open_block(std::size_t blockIndex, const Block& b,
+                                                 const std::uint8_t* bytes) const;
     // The DirectStorage path of decode_range for a gdeflate file (pack.cpp): true when `out` holds the bytes, false when
     // the CPU path must read them (DirectStorage is not there, or a request failed: it says why once in the log).
     bool direct_range(const Entry& e, std::uint64_t from, std::span<std::uint8_t> out) const;
@@ -324,6 +459,12 @@ private:
     std::uint32_t version_ = 0;
     std::uint32_t flags_ = 0;
     std::uint32_t blockSize_ = kPackBlockSize;
+    std::uint64_t headerSize_ = 16;          // 16 (formats 1 and 2) or 40 (format 3)
+    std::array<std::uint8_t, 40> header_{};  // format 3: the header bytes, the AAD of every sealed block
+    crypto::Key dataKey_{};                  // encrypted pack: the key derived from the project key (wiped)
+    std::vector<crypto::Digest> hashes_;     // signed pack: SHA-256 of each block's stored bytes
+    std::optional<crypto::KeyId> signer_;
+    bool verified_ = false;
     std::int64_t mtime_ = 0;
     std::intptr_t native_ = -1;          // the open file (HANDLE or descriptor), shared by every reader thread
     std::intptr_t mapping_ = 0;          // Windows: the file mapping object
@@ -333,6 +474,7 @@ private:
     std::uint64_t mapSize_ = 0;
     std::string registered_;  // the Windows rules registry key while open (fs.h, "Windows file rules")
     mutable std::atomic<std::uint64_t> reads_{0}, bytesRead_{0}, storedRead_{0}, directExternal_{0};
+    mutable std::atomic<std::uint64_t> decrypted_{0}, hashed_{0};
     struct Direct;  // DirectStorage state (pack.cpp): only for a pack file with gdeflate files, on Win64
     std::shared_ptr<Direct> direct_;  // shared_ptr: its type stays incomplete here
 };

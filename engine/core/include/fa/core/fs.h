@@ -25,6 +25,10 @@
 
 #include "fa/core/types.h"
 
+namespace fa {
+struct PackOpenOptions;  // fa/core/pack.h
+}
+
 namespace fa::fs {
 
 void set_project_root(const std::filesystem::path& root);
@@ -92,7 +96,10 @@ Result<std::filesystem::path> make_temp_dir_until_exit(std::string_view prefix);
 // project folder. Absolute paths are not affected, and neither are writes: write_text and write_bytes still go to
 // <project root>/<path> on disk, where save games and other files the game makes live. One pack at a time; mounting again
 // replaces the mounted one. `packFile` is opened and its index read now (errors say what is wrong with the file).
+// The second form passes the key of an encrypted pack, the trusted public keys and requireSignature (PackOpenOptions in
+// fa/core/pack.h; fa::pack_error_kind(error) tells a missing or wrong key and "the game's files were changed" apart).
 Result<void> mount_pack(const std::filesystem::path& packFile);
+Result<void> mount_pack(const std::filesystem::path& packFile, const PackOpenOptions& options);
 void unmount_pack();
 bool pack_mounted();
 

@@ -15,7 +15,7 @@ looking for crashes, hangs, runaway memory and undefined behaviour. Full instruc
 | `readers.txt` | which target covers each reader: `import:<.ext>` for every extension of assets.import, `reader:<function>` for the rest |
 
 Targets: `json` (parse_json), `json_schema` (validate_json and the schema helpers), `scene` (load_scene), `prefab`
-(entity_from_json), `pak` (PackReader::open_memory), `gdeflate` (decompress of Codec::GDeflate; the first three bytes
+(entity_from_json), `pak` (PackReader::open_memory, formats 1 to 3: the encrypted and signed seeds open with a fixed test key and public key), `gdeflate` (decompress of Codec::GDeflate; the first three bytes
 are the size to decode to), `zlib` (zlib_decompress; the first three bytes pick the output cap and the size hint),
 `mcp_jsonrpc` (McpServer::handle_message, read-only capabilities, an empty project), `mcp_http` (the MCP endpoint's
 request head: parse_mcp_request_head, Origin/Host refusal, the token compare), `serve_web_http` (project.serve_web's

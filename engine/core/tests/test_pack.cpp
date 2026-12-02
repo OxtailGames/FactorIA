@@ -229,7 +229,7 @@ TEST_CASE("pack: a file that is not a pack, was cut short or has another version
     auto version = open_with(newer);
     REQUIRE(!version.ok());
     CHECK(version.error().message.find("format version 9") != std::string::npos);
-    CHECK(version.error().message.find("reads versions 1 and 2") != std::string::npos);
+    CHECK(version.error().message.find("reads versions 1, 2 and 3") != std::string::npos);
     CHECK(version.error().hint.find("Export the game again with this FactorIA version") != std::string::npos);
 
     std::string lies = good;  // the index offset in the footer points past the file

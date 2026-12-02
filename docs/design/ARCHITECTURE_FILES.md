@@ -10,7 +10,7 @@ archive (`core/pack.h`) that `fa::fs::mount_pack` mounts, which is how a `--rele
 ([EXPORTING.md](../exporting/EXPORTING_DESKTOP.md#release-build-gamepak)). While a pack is mounted it answers every project-relative path alone
 (`read_*`, `exists`, `is_directory`, `file_size`, `modified_time`, `list`); absolute paths and writes still go to the host.
 So engine code must not open a game file with `std::ifstream` or `std::filesystem` on a path it built from the project
-folder: use `fs::`, or the file will be missing from a packed game. A pack (format 2) holds each file in checksummed blocks of
+folder: use `fs::`, or the file will be missing from a packed game. A pack (format 2; format 3 when encrypted or signed, below) holds each file in checksummed blocks of
 256 KiB, each compressed with the file type's codec (`core/compress.h`: store, lz4, zstd, gdeflate). On 64-bit desktops it is
 memory-mapped once; elsewhere (32-bit, web, `FA_PACK_MAP=0`) it reads positionally (no shared file offset), so it is safe from
 any thread either way. `fs::read_view(path)` answers an `fs::FileView` instead of a vector: no copy for a file of a mapped
@@ -119,6 +119,43 @@ builds each provider's list (`tools/ai/src/ai_env.h`) and the user extends it wi
 floor against leaking a secret by accident, not a barrier: a child that runs with no sandbox (a shell, an agent in a permission
 mode without checks) runs as the user and can read `ai.json`, the keychain and the files itself. A signed export run through the
 stdio `factoria mcp` gets no `FACTORIA_*_PASSWORD` for the same reason: signing passwords are not in any allow-list.
+
+### Encrypted and signed packs (format 3, M148)
+
+`PackWriter::set_encryption(key)` and `PackWriter::set_signer(sign)` make the pack format 3; with neither, the writer
+still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full layout is the comment at the top of
+`core/pack.h`; in short:
+
+- **Header, 40 bytes:** the format-2 header (version 3, flags `kPackFlagEncrypted` / `kPackFlagSigned`), a 16-byte random salt
+  (zeros when not encrypted, so a signed-only pack is reproducible) and an 8-byte key check.
+- **Encryption.** Each block is compressed, then sealed with ChaCha20-Poly1305 under `HKDF-SHA256(project key, salt, "FactorIA
+  pack data key v3")`; a sealed block is 16 bytes (the tag) larger. The nonce is never random: it is the block's index in the
+  block table (domain byte 0), and the index's own nonce has domain byte 1. The AAD binds the 40 header bytes, the block's table
+  index and its raw bit, so a block cannot be swapped with another, moved, or kept after a header bit changes. The file table
+  (paths, sizes, codecs, offsets) is inside the sealed index, so nothing in the file names a path. The key check is
+  `HKDF(key, no salt, "FactorIA pack key check")` truncated to 8 bytes and does not depend on the salt: a different key fails
+  there (`PackErrorKind::WrongKey`), and an index that does not open with the right key (or a changed salt) is a changed pack
+  (`Tampered`). It reveals nothing the tag does not.
+- **Signing.** The block table holds the SHA-256 of each block's stored bytes (after encryption) instead of the XXH32, and 78
+  bytes of detached `FASG` signature (`core/crypto.h`) sit between the index and the footer. The signature covers a domain
+  string, the header, the index offset and the index bytes as stored, so it covers every block through the table. `engine/core`
+  has no signing code: the writer calls the `PackSignFn` the caller passes (tools wrap `fa/tooling/crypto_sign.h`).
+- **Reading.** `PackOpenOptions` (also taken by `PackReader::open_memory` and `fs::mount_pack(path, options)`) holds the 32-byte
+  key, the trusted Ed25519 public keys and `requireSignature`. The order at open: header and flags, footer, key missing, signature
+  required, signature verified (by key id, before anything is decrypted: a signature that does not verify is always refused, a
+  signer that is not trusted only with `requireSignature`), key check, index decrypted. Every block is checked each time it is
+  read: SHA-256 (signed) or XXH32 (encrypted only), then the tag, then decompression. The derived key is wiped when the
+  reader goes away; no key is ever put into an error or the log.
+- **Errors.** `pack_error_kind(error)` tells `Tampered`, `KeyMissing`, `WrongKey`, `NotSigned` and `UntrustedSigner` from other
+  errors by the first words of the message (`kPackTamperedText` and friends). A block that fails is "The game's files were
+  changed or damaged (... block 2 of 4 of 'assets/hero.png' ...)" with the hint to install the game again: words for a player,
+  the path and block for the log.
+- **Cost.** `Counters::bytesDecrypted` and `bytesHashed` count the work. A read decrypts into one buffer per block (no
+  zero-copy view of an encrypted pack; a signed-only pack still maps and hashes in place), and DirectStorage is not used
+  (`direct_storage_possible()` is false and `range_layout` answers "not available"): its reads would reach the GPU without
+  decryption or the hash check, so a gdeflate file of such a pack is decoded on the CPU like lz4 or zstd.
+- **Limits.** The key lives in the game, so this stops casual extraction and editing of files, not a determined person with the
+  binary (the note at the top of `core/crypto.h`); the signature proves the files are the publisher's.
 
 ## Block codecs: LZ4, Zstandard and GDeflate (`core/compress.h`)
 `fa::compress` / `fa::decompress` / `fa::decompress_into` (`Codec::Store`, `Lz4`, `Zstd`, `GDeflate`) are the engine's own

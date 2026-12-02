@@ -7,6 +7,14 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 ## Unreleased
 
 - **Scripts without their map.** A release export compiles its scripts with no file names and no line tables (`export.scriptDebugInfo`, off in a release export and on otherwise). The export writes a `<slug>-<platform>.scriptmap.json` beside the game (never inside the pack), and the new command `script.symbolicate` turns a stack trace from a player's log back into files and lines with it, refusing the map of another build (the game logs its build id at start). Scripts that use `import()` or `import.meta` keep their debug info, with a warning.
+- **Game packs can be encrypted and signed (format 3).** `PackWriter::set_encryption(key)` seals every block and the index
+  (so the file names are not readable in `game.pak`) with ChaCha20-Poly1305 under a per-pack key derived from the project key
+  and a random salt; `PackWriter::set_signer(sign)` puts a SHA-256 of each block in the index and a detached Ed25519 signature
+  over header and index. `PackOpenOptions` takes the key, the trusted public keys and `requireSignature` (also through
+  `fs::mount_pack(path, options)`); a missing key, a wrong key, a pack that is not signed, an untrusted signer and changed
+  files are different errors (`pack_error_kind`), and the last one is worded for a player ("the game's files were changed or
+  damaged"). Every block is verified each time it is read; an encrypted or signed pack is never read through DirectStorage.
+  A pack with neither stays format 2, byte for byte. The export options that use this come in a later change.
 
 ## 0.42.1
 
