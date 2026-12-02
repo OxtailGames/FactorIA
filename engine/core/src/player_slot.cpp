@@ -44,9 +44,18 @@ consteval SlotStorage make_unpatched() {
 }  // namespace
 
 // C linkage: a fixed name for MSVC's /include below (the symbol of a namespaced variable is mangled).
+// A GCC whose target or assembler has no retained sections (the Steam Runtime sniper SDK) says it ignores `retain`; the
+// accessors below keep the slot anyway, so that warning is silenced here only.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+#endif
 extern "C" {
 FA_SLOT_KEEP SlotStorage fa_player_slot_data = make_unpatched();
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 #if defined(_MSC_VER)
 #if defined(_M_IX86)
