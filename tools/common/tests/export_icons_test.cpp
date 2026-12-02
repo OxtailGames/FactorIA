@@ -7,6 +7,7 @@
 #include <filesystem>
 
 #include "fa/core/image.h"
+#include "fa/core/player_slot.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
@@ -369,9 +370,18 @@ TEST_CASE("export linux: a game named \"Game\" gets an executable that is not it
         const stdfs::path exe = root / "game-bin";
         CHECK(stdfs::is_regular_file(exe));
         // A release export writes the game's keys into the player's slot: the same file, but for those bytes.
-        CHECK((release ? testing::read_all(exe).size() : 0) ==
-              (release ? testing::read_all(script_player(tmp)).size() : 0));
-        if (!release) CHECK(testing::read_all(exe) == testing::read_all(script_player(tmp)));
+        if (!release) {
+            CHECK(testing::read_all(exe) == testing::read_all(script_player(tmp)));
+        } else {
+            // Everything but the slot is the player's own: same size, and the bytes before and after the slot are equal.
+            const auto exported = testing::read_all(exe), original = testing::read_all(script_player(tmp));
+            REQUIRE(exported.size() == original.size());
+            std::size_t first = 0, last = exported.size();
+            while (first < exported.size() && exported[first] == original[first]) ++first;
+            while (last > first && exported[last - 1] == original[last - 1]) --last;
+            CHECK(first < exported.size());          // the keys went in
+            CHECK(last - first <= kPlayerSlotSize);  // and only the slot changed
+        }
         if (release) {
             CHECK(stdfs::is_regular_file(root / "game.pak"));
             CHECK_FALSE(stdfs::exists(root / "game"));

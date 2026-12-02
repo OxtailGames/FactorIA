@@ -365,8 +365,25 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
     // is deleted again.
     WebPlayer player = playerAsFound;
     stdfs::path patchedWasm;
+    // The single-file copy is built in the system's temp folder, never in the published one (a stop on the way would leave
+    // a copy of the player with the keys in it there); the guard deletes it on every way out.
+    struct TempGuard {
+        stdfs::path dir;
+        ~TempGuard() {
+            if (dir.empty()) return;
+            std::error_code e;
+            stdfs::remove_all(os_path(dir), e);
+        }
+    } tempGuard;
     if (protection->active()) {
-        patchedWasm = outRoot / (options.singleFile ? stdfs::path("factoria_player.keys.tmp") : player.wasm.filename());
+        if (options.singleFile) {
+            auto scratch = fs::make_temp_dir("fa_export_web");
+            if (!scratch.ok()) return err("export: " + scratch.error().message, scratch.error().hint);
+            tempGuard.dir = scratch.value();
+            patchedWasm = tempGuard.dir / "factoria_player.wasm";
+        } else {
+            patchedWasm = outRoot / player.wasm.filename();
+        }
         if (auto r = protect_wasm_copy(*protection, player.wasm, patchedWasm); !r.ok()) return r;
         player.wasm = patchedWasm;
     }
@@ -422,10 +439,8 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
         }
     }
     if (single) {
-        auto written = write_single_file(options, p, player, outRoot, *shell, favicon, report);
-        if (options.singleFile && !patchedWasm.empty())
-            stdfs::remove(os_path(patchedWasm), ec);  // inlined: the page does not use it
-        return written;
+        return write_single_file(options, p, player, outRoot, *shell, favicon,
+                                 report);  // the guard deletes the inlined copy
     }
     std::vector<std::string> unknown;
     // {{inlineData}} is the single-file page's data blocks: empty here, the page loads the files next to it.

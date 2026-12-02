@@ -1349,12 +1349,15 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
         // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
-        if (options.release && p.settings.protect.encrypt)
+        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
             report.warnings.push_back(
-                "export.protect.encrypt is on, but a " + std::string(platform == "android" ? "Android" : "iOS") +
-                " export does not encrypt or sign the game yet: the game's files ship as plain files in the app. "
-                "Protection applies to desktop (Windows, macOS, Linux, AppImage) and web release exports; "
-                "factoria.json export.protect.encrypt is ignored here");
+                std::string("export.protect (") +
+                (p.settings.protect.encrypt_for(true) ? "encrypt and sign" : "sign, on by default for a release") +
+                ") applies to desktop and web only in this version: this " +
+                (platform == "android" ? "Android" : "iOS") +
+                " export does not encrypt or sign the game, its files ship as plain files in the app. export.protect "
+                "is "
+                "ignored here; set \"export\": {\"protect\": {\"sign\": false}} to stop this warning");
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
         r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
                                   : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
@@ -1386,10 +1389,17 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
-            report.warnings.push_back("The app bundle is not signed as a whole (" + why +
-                                      "), so macOS will call it "
-                                      "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
-                                      app + "', or sign it with your Developer ID (next steps)");
+            report.warnings.push_back(
+                "The app bundle is not signed as a whole (" + why +
+                "), so macOS will call it "
+                "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
+                app + "', or sign it with your Developer ID (next steps)" +
+                (report.protect.active()
+                     ? ". This matters more than usual here: the game's keys are written into the "
+                       "player, which breaks the ad-hoc signature it came with (the hashes of its "
+                       "pages), and on Apple silicon macOS kills a program whose signature does not "
+                       "match, so the app does not start until it is signed on a Mac"
+                     : std::string()));
         }
     }
     report.outputDir = generic(outRoot);

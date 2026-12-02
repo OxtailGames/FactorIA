@@ -107,7 +107,8 @@ if(FA_BUILD_TESTS)
         set_tests_properties(cli_player_release PROPERTIES TIMEOUT 300 LABELS "gpu")
 
         # A protected release export (export.protect: encrypted and signed pack, keys in the player's slot) runs its game; a
-        # flipped byte, another game's pack, an unprotected pack and a player with an empty slot do not (label gpu: offscreen).
+        # flipped byte (also one read mid-game), another game's pack, an unprotected pack, a player with an empty slot and a loose
+        # game folder instead of game.pak do not (label gpu: offscreen).
         add_test(NAME cli_player_protect
             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/player_protect_test.py $<TARGET_FILE:factoria>
                     $<TARGET_FILE:factoria_player>

@@ -185,7 +185,7 @@ Result<void> protect_player_file(const ExportProtection& protection, const stdfs
 // fails with an Error that says how to get a player that has one.
 Result<void> protect_wasm_copy(const ExportProtection& protection, const stdfs::path& source, const stdfs::path& dest);
 // The load cost: reads the whole pack at `packFile` once with protection_open_options and again, for comparison, a pack the
-// writer `plainWriter` (the same files, before apply_protection) writes beside it (not for a pack over 256 MiB). Fills report.protect.
+// writer `plainWriter` (the same files, before apply_protection) writes in the system's temp folder (not for a pack over 64 MiB). Fills report.protect.
 Result<void> measure_protection(const ExportProtection& protection, const PackWriter& plainWriter,
                                 const stdfs::path& packFile, ExportReport& report);
 // The next steps a protected export adds: back up the new keys, sign the player only after the export.

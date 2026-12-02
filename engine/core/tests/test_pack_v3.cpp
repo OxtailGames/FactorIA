@@ -174,7 +174,8 @@ TEST_CASE("pack v3: round trip with every codec, encrypted, signed and both") {
             const Bytes file = read_file(s.pak());
             CHECK(stats.value().packBytes == file.size());
             CHECK(get_le(file, 8, 4) == 3);
-            CHECK(get_le(file, 12, 4) == ((mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u)));
+            CHECK(get_le(file, 12, 4) ==
+                  ((mode.encrypt ? kPackFlagEncrypted : 0u) | (mode.sign ? kPackFlagSigned : 0u)));
             // The paths are inside the sealed index: nothing in an encrypted file names one.
             CHECK(contains_bytes(file, "scenes/main.scene.json") == !mode.encrypt);
             for (const bool map : {true, false}) {
@@ -431,9 +432,9 @@ TEST_CASE("pack v3: a truncated pack is refused at any length") {
     for (const Mode mode : {kEnc, kSign, kBoth}) {
         const Bytes pack = sample_pack(mode);
         const PackOpenOptions o = options_for(mode);
-        for (const std::size_t keep : {std::size_t(0), std::size_t(10), std::size_t(39), std::size_t(40), std::size_t(64),
-                                       std::size_t(1000), pack.size() / 2, pack.size() - kFooter - 1, pack.size() - kFooter,
-                                       pack.size() - 1}) {
+        for (const std::size_t keep :
+             {std::size_t(0), std::size_t(10), std::size_t(39), std::size_t(40), std::size_t(64), std::size_t(1000),
+              pack.size() / 2, pack.size() - kFooter - 1, pack.size() - kFooter, pack.size() - 1}) {
             CAPTURE(keep);
             Bytes cut(pack.begin(), pack.begin() + std::ptrdiff_t(keep));
             CHECK(!open_bytes(std::move(cut), o).ok());
@@ -552,9 +553,72 @@ TEST_CASE("pack v3: fs::mount_pack takes the options") {
     fs::unmount_pack();
 }
 
+TEST_CASE("pack v3: requireEncryption refuses a pack that is not encrypted, even with a key") {
+    // A plain pack ignores the key it is given, so without the demand an encrypt-only player would run it.
+    for (const Mode mode : {kPlain, kSign}) {
+        const Bytes pack = sample_pack(mode);
+        PackOpenOptions o = options_for(mode);
+        o.key = test_key();
+        CHECK(open_bytes(pack, o).ok());
+        o.requireEncryption = true;
+        auto refused = open_bytes(pack, o);
+        REQUIRE(!refused.ok());
+        CHECK(pack_error_kind(refused.error()) == PackErrorKind::WrongKey);
+        CHECK(refused.error().message.find("not encrypted") != std::string::npos);
+    }
+    for (const Mode mode : {kEnc, kBoth}) {
+        PackOpenOptions o = options_for(mode);
+        o.requireEncryption = true;
+        CHECK(open_bytes(sample_pack(mode), o).ok());
+    }
+}
+
+TEST_CASE("pack v3: the tamper handler hears a changed block read through fs, once per failed read, and only that") {
+    Scratch s;
+    REQUIRE(write_sample(s.pak(), kBoth).ok());
+    Bytes pack = read_file(s.pak());
+    pack[kHeaderV3] ^= 0x01;  // the only block of a/one.bin
+    {
+        std::ofstream out(s.pak(), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(pack.data()), std::streamsize(pack.size()));
+    }
+    fs::set_project_root(s.dir / "game");
+    REQUIRE(fs::mount_pack(s.pak(), options_for(kBoth, true)).ok());
+    std::vector<std::string> heard;
+    fs::set_pack_tamper_handler([&](const Error& e) { heard.push_back(e.message); });
+    CHECK(fs::read_bytes("empty.txt").ok());
+    CHECK(fs::read_bytes("scenes/main.scene.json").ok());
+    CHECK(fs::read_bytes("missing.bin").ok() == false);
+    CHECK(heard.empty());  // a missing file and good blocks are not tampering
+    CHECK(!fs::read_bytes("a/one.bin").ok());
+    REQUIRE(heard.size() == 1);
+    CHECK(pack_error_kind(Error{heard[0], ""}) == PackErrorKind::Tampered);
+    CHECK(!fs::read_view("a/one.bin").ok());
+    CHECK(!fs::read_text("a/one.bin").ok());
+    CHECK(heard.size() == 3);
+    fs::set_pack_tamper_handler({});
+    CHECK(!fs::read_bytes("a/one.bin").ok());
+    CHECK(heard.size() == 3);
+    fs::unmount_pack();
+}
+
+TEST_CASE("pack v3: fs::mount_pack takes a pack that is open already") {
+    Scratch s;
+    REQUIRE(write_sample(s.pak(), kBoth).ok());
+    fs::set_project_root(s.dir / "game");
+    CHECK(!fs::mount_pack(std::shared_ptr<const PackReader>()).ok());
+    auto reader = PackReader::open(s.pak(), options_for(kBoth, true));
+    REQUIRE(reader.ok());
+    REQUIRE(fs::mount_pack(reader.value()).ok());
+    CHECK(fs::pack_mounted());
+    CHECK(fs::exists("scenes/main.scene.json"));
+    fs::unmount_pack();
+}
+
 TEST_CASE("pack v3: the index of an encrypted pack hides the file table") {
     const Bytes pack = sample_pack(kEnc);
-    for (const char* needle : {"a/one.bin", "assets", "noise.bin", "main.scene.json", ".json"}) CHECK(!contains_bytes(pack, needle));
+    for (const char* needle : {"a/one.bin", "assets", "noise.bin", "main.scene.json", ".json"})
+        CHECK(!contains_bytes(pack, needle));
     // The data is not readable either: the plaintext of a text file does not appear.
     CHECK(!contains_bytes(pack, "entity "));
     const Bytes plain = sample_pack(kSign, Codec::Store);

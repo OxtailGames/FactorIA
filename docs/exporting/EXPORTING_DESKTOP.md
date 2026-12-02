@@ -564,8 +564,9 @@ A release export (`--release`, `"release": true`) of a desktop game or a web pag
 | `export.protect.encrypt` | `false` | Every block and the index are sealed with ChaCha20-Poly1305 under a key derived from the project's pack key and a random salt: the file names and the contents cannot be read from `game.pak`. The exported player holds the key. |
 
 A development export (no `--release`) never encrypts or signs, whatever `export.protect` says, so a game run from the editor or
-a `game/` folder is never affected. Android and iOS exports ignore `export.protect` for now (a warning says so): their game files
-ship as plain files in the app.
+a `game/` folder is never affected. Protection is for desktop and web releases only in this version: an Android or iOS release
+ignores `export.protect` and says so in a warning (also with the default `sign: true`; set `"sign": false` to stop it), and its game
+files ship as plain files in the app.
 
 **What the export does.** It gets the project's keys (`ensure_project_keys`: the files of the key store or the environment,
 [Release keys](EXPORTING_SETUP.md#release-keys); the first export makes the ones that are missing and the next steps tell you to
@@ -576,9 +577,14 @@ player that cannot open its own pack.
 
 **What it stops.** Opening `game.pak` with a hex editor or an unpacking tool and reading the files (encrypted: also their names);
 changing one byte of the pack, replacing a file, or adding one (the player says "The game's files were changed or damaged.
-Install the game again." and exits, with the technical detail in its log; a changed block is found when the game reads it, a
-changed index or signature when the game starts); putting another pack, from another export or another game, next to the player
-(a signed game's player says the files were changed or damaged; an encrypt-only game's player says it cannot open its files); a pack signed by anyone who does not have your signing key.
+Install the game again." and exits, with the technical detail in its log; a changed index or signature is found when the game
+starts, a changed block when something reads it: that can be in the middle of the game (an asset a script loads later), and a
+read of a changed block from the pack ends the game at that moment with the same words, whichever part of the engine made it);
+putting another pack, from another export or another game, next to the player (a signed game's player says the files were changed
+or damaged; an encrypt-only game's player says it cannot open its files, also for a pack that is not encrypted at all); a pack
+signed by anyone who does not have your signing key. A player that holds keys runs only the `game.pak` next to it: with the pack
+deleted it does not fall back to a `game/` folder next to it, a folder or pack given on the command line, or the current folder
+(it says its `game.pak` is missing), so removing the pack does not remove the checks.
 
 **What it does not stop.** Anyone who runs the game: the player has to hold the pack key to open the pack, so a player who
 reads the memory of the running game, or attaches a debugger, gets the files. The mask over the key in the executable only stops
@@ -589,8 +595,8 @@ while the game runs. Protection makes copying and changing the files of a game t
 
 **What it costs.** Opening a block takes a ChaCha20-Poly1305 decryption (encrypted) and a SHA-256 (signed), on top of the
 decompression that was there already. The export measures it on your machine: right after the pack is written it reads every file
-once through the protected pack and, for comparison, through an unprotected pack of the same files (a pack over 256 MiB is not
-written a second time), and says so in `protect.loadCost` of the report (`readMB`, `decryptedMB`, `hashedMB`, `protectedReadMs`,
+once through the protected pack and, for comparison, through an unprotected pack of the same files (written to the system's temp folder and deleted again; a pack over
+64 MiB is not written a second time), and says so in `protect.loadCost` of the report (`readMB`, `decryptedMB`, `hashedMB`, `protectedReadMs`,
 `plainReadMs`) and in the export's output. The numbers are wall-clock times of this machine's disk cache and CPU, a guide to the
 order of magnitude and not a promise; a player's machine and a cold disk differ. An encrypted or signed pack is never read with
 DirectStorage (its GPU path would bypass the checks), so a Windows export with `export.pack.directStorage` still ships its DLLs and
