@@ -74,17 +74,16 @@ TEST_CASE("secret scan: every rule fires on a sample") {
     CHECK(fires("ai-api-key", "k: " + std::string("sk-") + "proj-aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC2eF4"));
     CHECK(fires("secret-assignment", "const apiKey = \"" + kAlnum36 + "\";"));
     CHECK(fires("secret-assignment", "{\"clientSecret\": \"" + kAlnum36 + "\"}"));
-    CHECK(fires("high-entropy-string", "blob " + kAlnum36 + "pQ3sT5vW7yZ9bC2eF4hJ6 end"));
+    CHECK(fires("high-entropy-string", "blob = \"" + kAlnum36 + "pQ3sT5vW7yZ9bC2eF4hJ6\" end"));
     CHECK(fires("keystore-file", "x", "release.jks"));
     CHECK(fires("keystore-file", "x", "certs/game.pfx"));
     CHECK(fires("keystore-file", std::string("\xFE\xED\xFE\xED") + "data", "store.bin"));
-    CHECK(fires("private-key-file", "x", "keys/server.key"));
     CHECK(fires("private-key-file", "x", "AuthKey_ABC.p8"));
     CHECK(fires("private-key-file", "x", "ssh/id_ed25519"));
     CHECK(fires("provisioning-profile", "x", "ios/app.mobileprovision"));
     CHECK(fires("env-file", "A=1", "prod.env"));
     CHECK(fires("source-art", "x", "art/hero.psd"));
-    for (const char* ext : {"aseprite", "ase", "blend", "kra", "xcf", "flp", "als", "rpp", "logicx", "ptx"})
+    for (const char* ext : {"aseprite", "blend", "kra", "xcf", "flp", "als", "rpp", "logicx", "ptx"})
         CHECK(fires("source-art", "x", std::string("src/a.") + ext));
     for (const SecretScanRule& r : secret_scan_rules()) {  // the table is complete
         CHECK_FALSE(r.what.empty());
@@ -101,15 +100,16 @@ TEST_CASE("secret scan: near-misses do not fire") {
     CHECK(rules_for("a.txt", "t: ghp_short").empty());
     CHECK(rules_for("a.txt", "task-this-is-a-long-css-class-name-for-the-menu-panel").empty());
     CHECK(rules_for("a.txt", "sk-this-is-a-long-package-name-with-no-digits-in-it").empty());
-    CHECK(rules_for("a.txt", "k: " + std::string("sk_test_") + "aB3dE5gH7jK9mN1pQ3sT5vW7").empty());  // test keys are not secret
+    CHECK(rules_for("a.txt", "k: " + std::string("sk_test_") + "aB3dE5gH7jK9mN1pQ3sT5vW7").empty());             // test keys are not secret
     CHECK(rules_for("a.js", "const apiKey = \"YOUR_API_KEY_GOES_HERE_1234\";").empty());  // placeholder
     CHECK(rules_for("a.js", "const apiKey = getKey();").empty());
     CHECK(rules_for("a.js", "const token = \"short\";").empty());
-    CHECK(rules_for("a.js", "const password = \"assets/audio/theme_music_01.ogg\";").empty());  // a path
+    CHECK(rules_for("a.js", "const password = \"assets/audio/theme_music_01.ogg\";").empty());               // a path
     CHECK(rules_for("a.json", "{\"hash\": \"0123456789abcdef0123456789abcdef0123456789abcdef\"}").empty());  // hex hash
-    CHECK(rules_for("a.json", "{\"path\": \"assets/textures/characters/hero/walk_cycle_frame_01_final_v2.png\"}").empty());
+    CHECK(rules_for("a.json", "{\"path\": \"assets/textures/characters/hero/walk_cycle_frame_01_final_v2.png\"}")
+              .empty());
     CHECK(rules_for("a.txt", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").empty());  // low entropy
-    CHECK(rules_for("a.png", std::string("\x89PNG\0\0", 6) + "ghp_" + kAlnum36).empty());  // binary: not read
+    CHECK(rules_for("a.png", std::string("\x89PNG\0\0", 6) + "ghp_" + kAlnum36).empty());       // binary: not read
     CHECK(rules_for("a.pem", std::string("-----BEGIN CERTIFICATE") + "-----\nMIIB\n").empty());
     CHECK(rules_for("art/readme.txt", "A .psd file is a source").empty());
 }
@@ -118,8 +118,8 @@ TEST_CASE("secret scan: Firebase configs are meant to ship") {
     const std::string google = "{\"client\": [{\"api_key\": [{\"current_key\": \"" + std::string("AIza") +
                                "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q\"}]}]}";
     CHECK(rules_for("google-services.json", google).empty());
-    CHECK(rules_for("ios/GoogleService-Info.plist", "<key>API_KEY</key><string>" + std::string("AIza") +
-                                                       "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q</string>")
+    CHECK(rules_for("ios/GoogleService-Info.plist",
+                    "<key>API_KEY</key><string>" + std::string("AIza") + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q</string>")
               .empty());
     // The same key in a script is a finding; a service account in the config is one too.
     CHECK(fires("google-api-key", "const k = '" + std::string("AIza") + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q';"));
@@ -158,16 +158,20 @@ TEST_CASE("secret scan: caps are byte counts and a big file costs nothing") {
     SecretScanLimits limits;
     limits.maxTextFileBytes = 1024;
     auto r = scan_for_secrets(root, {"big.txt", "small.txt", "video.mp4"}, {}, limits);
-    CHECK(r.filesTooBig == 1);
-    CHECK(r.filesScanned == 1);
-    REQUIRE(r.findings.size() == 1);
-    CHECK(r.findings[0].file == "small.txt");
+    // A text file over the chunk size is read in chunks, not skipped: its secret is found, at its line.
+    CHECK(r.filesScanned == 2);
+    REQUIRE(r.findings.size() == 2);
+    CHECK(r.findings[0].file == "big.txt");
+    CHECK(r.findings[0].line == 1);
+    CHECK(r.notFullyScanned.empty());
 
     SecretScanLimits total;
     total.maxTotalBytes = secret.size();  // room for one file only
     auto t = scan_for_secrets(root, {"small.txt", "small.txt"}, {}, total);
     CHECK(t.truncated);
-    CHECK(t.filesScanned == 1);
+    REQUIRE(t.notFullyScanned.size() == 1);
+    CHECK(t.notFullyScanned[0] == "small.txt");
+    CHECK(secret_scan_warnings(t).back().find("small.txt") != std::string::npos);
 
     SecretScanLimits few;
     few.maxFindings = 2;
@@ -175,6 +179,135 @@ TEST_CASE("secret scan: caps are byte counts and a big file costs nothing") {
     auto f = scan_for_secrets(root, {"k0.jks", "k1.jks", "k2.jks", "k3.jks", "k4.jks"}, {}, few);
     CHECK(f.findings.size() == 2);
     CHECK(f.truncated);
+
+    // Source art never uses the room of the secrets: a release still finds one after the cap.
+    SecretScanLimits artCap;
+    artCap.maxFindings = 2;
+    for (const char* n : {"x1.psd", "x2.psd", "x3.psd"}) testing::write_all(root / n, "x");
+    auto a = scan_for_secrets(root, {"k0.jks", "k1.jks", "x1.psd", "x2.psd", "x3.psd", "small.txt"}, {}, artCap);
+    CHECK(a.secrets() >= 1);
+    CHECK(a.sourceArt() == 2);
+    CHECK(a.truncated);
+    auto b = scan_for_secrets(root, {"x1.psd", "x2.psd", "x3.psd", "small.txt"}, {}, artCap);
+    CHECK(b.secrets() == 1);
+}
+
+TEST_CASE("secret scan: a secret deep in a big text file or across a chunk boundary is found, with its line") {
+    testing::TempDir tmp;
+    const stdfs::path root = tmp.path;
+    std::string text;
+    int line = 0;
+    while (text.size() < 3 * 1024 * 1024 + 100) {
+        text += "var filler" + std::to_string(++line) + " = 1;\n";
+    }
+    const int secretLine = line + 1;
+    text += "var t = '" + std::string("ghp_") + kAlnum36 + "';\n";
+    testing::write_all(root / "bundle.js", text);
+    auto r = scan_for_secrets(root, {"bundle.js"}, {});
+    REQUIRE(r.findings.size() == 1);
+    CHECK(r.findings[0].line == secretLine);
+    CHECK(r.notFullyScanned.empty());
+
+    // A line that spans the boundary of two chunks is still seen whole.
+    SecretScanLimits small;
+    small.maxTextFileBytes = 4096;
+    std::string spanning(4090, ' ');
+    spanning += "var t = '" + std::string("ghp_") + kAlnum36 + "';\n";
+    testing::write_all(root / "span.js", spanning);
+    auto s = scan_for_secrets(root, {"span.js"}, {}, small);
+    REQUIRE(s.findings.size() == 1);
+    CHECK(s.findings[0].line == 1);
+
+    // One line longer than a chunk: a token on the cut is seen through the overlap.
+    std::string longLine(4090, 'a');
+    longLine += " = '" + std::string("ghp_") + kAlnum36 + "'";
+    testing::write_all(root / "long.js", longLine);
+    CHECK(scan_for_secrets(root, {"long.js"}, {}, small).findings.size() == 1);
+
+    // The total cap leaves a file half read: it is named.
+    SecretScanLimits total;
+    total.maxTotalBytes = 1024 * 1024;
+    auto c = scan_for_secrets(root, {"bundle.js"}, {}, total);
+    CHECK(c.truncated);
+    REQUIRE(c.notFullyScanned.size() == 1);
+    CHECK(c.notFullyScanned[0] == "bundle.js");
+}
+
+namespace {
+// Pseudo-random base64 text, deterministic.
+std::string b64(std::size_t n, unsigned seed) {
+    static const char* a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string s;
+    unsigned x = seed * 2654435761u + 12345u;
+    for (std::size_t i = 0; i < n; ++i) {
+        x = x * 1664525u + 1013904223u;
+        s += a[(x >> 24) & 63];
+    }
+    return s;
+}
+}  // namespace
+
+TEST_CASE("secret scan: certificate bundles, lock files, wrapped base64 and data URIs are not secrets") {
+    std::string cacert = "## Bundle of CA Root Certificates\n";
+    for (unsigned c = 0; c < 6; ++c) {
+        cacert += "\nSome CA " + std::to_string(c) + "\n=========\n-----BEGIN CERTIFICATE-----\n";
+        for (unsigned l = 0; l < 20; ++l) cacert += b64(64, c * 100 + l) + "\n";
+        cacert += b64(23, c) + "=\n-----END CERTIFICATE-----\n";
+    }
+    CHECK(rules_for("certs/cacert.pem", cacert).empty());
+    CHECK(rules_for("certs/ca.crt", cacert).empty());
+    // Inside a certificate the indentation or a quote does not matter either.
+    CHECK(rules_for("certs/ca.txt",
+                    "-----BEGIN CERTIFICATE-----\n  x = \"" + b64(60, 1) + "\"\n-----END CERTIFICATE-----\n")
+              .empty());
+
+    std::string lock = "{\n  \"packages\": {\n";
+    for (unsigned i = 0; i < 6; ++i)
+        lock +=
+            "    \"node_modules/p" + std::to_string(i) + "\": {\n      \"version\": \"1.0." + std::to_string(i) +
+            "\",\n      \"resolved\": \"https://registry.example.org/p/-/p-1.0.tgz\",\n      \"integrity\": \"sha512-" +
+            b64(86, i) + "==\"\n    },\n";
+    lock += "    \"x\": {\"integrity\": \"sha1-" + b64(27, 9) + "=\", \"sha256\": \"" + b64(43, 8) + "=\"}\n  }\n}\n";
+    CHECK(rules_for("package-lock.json", lock).empty());
+    CHECK(rules_for("yarn.lock", "p@^1.0.0:\n  version \"1.0.0\"\n  integrity sha512-" + b64(86, 3) + "==\n").empty());
+
+    std::string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/png;base64,\n";
+    for (unsigned l = 0; l < 10; ++l) svg += b64(76, 50 + l) + "\n";
+    svg += "\"/><metadata>" + b64(60, 77) + "</metadata></svg>\n";
+    CHECK(rules_for("art/logo.svg", svg).empty());
+
+    CHECK(rules_for("ui/theme.css", ".a{background:url(\"data:image/png;base64," + b64(100, 5) + "\")}\n").empty());
+    CHECK(rules_for("ui/theme2.css", ".a{background:url(data:image/png;base64," + b64(100, 6) + ")}\n").empty());
+
+    // The same token as an assignment is still a finding.
+    CHECK(fires("high-entropy-string", "token_value: \"" + b64(60, 123) + "\"\n"));
+}
+
+TEST_CASE("secret scan: ambiguous extensions need their magic, key files by name, UTF-16 text, allow for source art") {
+    CHECK(rules_for("ui/menu.ai", "plain text, a script of the game").empty());
+    CHECK(rules_for("sound/theme.song", "x").empty());
+    CHECK(rules_for("data/notes.max", "x").empty());
+    CHECK(rules_for("data/slides.key", "x").empty());
+    CHECK(rules_for("keys/id_rsa_notes.txt", "x").empty());
+    CHECK(rules_for("keys/id_rsa.pub", "ssh-rsa AAAA").empty());
+    CHECK(fires("source-art", "%PDF-1.5 illustrator", "art/logo.ai"));
+    CHECK(fires("source-art", std::string("\0\0\0\0\xA5\xE0", 6) + "abc", "art/hero.ase"));
+    CHECK(fires("private-key-file", "x", "ssh/id_rsa"));
+    CHECK(fires("private-key-file", "x", "ssh/id_rsa.bak"));
+    // UTF-16 text (Windows tools write it) is read as text.
+    std::string utf16 = "\xFF\xFE";
+    for (char c : std::string("-----BEGIN PRIVATE ") + "KEY-----\nMIIE\n") {
+        utf16 += c;
+        utf16 += '\0';
+    }
+    CHECK(fires("pem-private-key", utf16, "certs/server.pem"));
+    // Source art can be accepted too, and the message says how.
+    CHECK(rules_for("art/hero.psd", "x", {{"art/**", "source-art"}}).empty());
+    testing::TempDir tmp;
+    testing::write_all(stdfs::path(tmp.path) / "a.psd", "x");
+    auto r = scan_for_secrets(tmp.path, {"a.psd"}, {});
+    REQUIRE(r.findings.size() == 1);
+    CHECK(r.findings[0].message().find("export.secretScan.allow") != std::string::npos);
 }
 
 TEST_CASE("secret scan: the allow list accepts a path, a glob or one rule of a path") {
@@ -210,7 +343,8 @@ TEST_CASE("secret scan: export.secretScan.allow is read from factoria.json, with
     CHECK_FALSE(bad.ok);
     bool taught = false;
     for (const ValidationIssue& e : bad.errors)
-        if (e.pointer == "/export/secretScan/allow/0/rule" && e.hint.find("github-token") != std::string::npos) taught = true;
+        if (e.pointer == "/export/secretScan/allow/0/rule" && e.hint.find("github-token") != std::string::npos)
+            taught = true;
     CHECK(taught);
 }
 
@@ -236,8 +370,10 @@ TEST_CASE("secret scan: a release export with a secret fails and writes nothing;
     bool secretWarned = false, artWarned = false;
     for (const std::string& w : dev->warnings) {
         CHECK(w.find(secret) == std::string::npos);
-        if (w.find("scripts/net.js") != std::string::npos && w.find("github-token") != std::string::npos) secretWarned = true;
-        if (w.find("art/hero.psd") != std::string::npos && w.find("export.exclude") != std::string::npos) artWarned = true;
+        if (w.find("scripts/net.js") != std::string::npos && w.find("github-token") != std::string::npos)
+            secretWarned = true;
+        if (w.find("art/hero.psd") != std::string::npos && w.find("export.exclude") != std::string::npos)
+            artWarned = true;
     }
     CHECK(secretWarned);
     CHECK(artWarned);
@@ -254,7 +390,8 @@ TEST_CASE("secret scan: a release export with a secret fails and writes nothing;
     testing::write_all(stdfs::path(proj) / "scripts" / "net.js", "const t = '" + secret + "';\n");
     const stdfs::path file = stdfs::path(proj) / "factoria.json";
     auto j = parse_json(testing::read_all(file), "factoria.json");
-    (*j)["export"]["secretScan"]["allow"] = Json::array({Json::object({{"path", "scripts/net.js"}, {"rule", "github-token"}})});
+    (*j)["export"]["secretScan"]["allow"] =
+        Json::array({Json::object({{"path", "scripts/net.js"}, {"rule", "github-token"}})});
     testing::write_all(file, j->dump(2));
     CHECK(export_project(options_for(tmp, proj, true)).ok());
     (*j)["export"].erase("secretScan");
@@ -269,7 +406,8 @@ TEST_CASE("secret scan: project.validate reports the same findings before any ex
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
     CHECK(validate_project(proj).warnings.empty());
-    testing::write_all(stdfs::path(proj) / "scripts" / "net.js", "const t = '" + std::string("ghp_") + kAlnum36 + "';\n");
+    testing::write_all(stdfs::path(proj) / "scripts" / "net.js",
+                       "const t = '" + std::string("ghp_") + kAlnum36 + "';\n");
     testing::write_all(stdfs::path(proj) / "art" / "hero.kra", "x");
     const ValidationReport r = validate_project(proj);
     bool secret = false, art = false;
@@ -295,7 +433,8 @@ TEST_CASE("secret scan: the engine's examples and templates have no findings") {
         for (const SecretFinding& f : r->findings) FAIL_CHECK(label << ": " << f.message());
     };
     for (const auto& d : stdfs::directory_iterator(stdfs::path(FA_REPO_ROOT) / "examples", ec))
-        if (d.is_directory(ec) && stdfs::exists(d.path() / "factoria.json")) scan_tree(d.path(), d.path().filename().string());
+        if (d.is_directory(ec) && stdfs::exists(d.path() / "factoria.json"))
+            scan_tree(d.path(), d.path().filename().string());
     testing::TempDir tmp;
     for (const TemplateInfo& t : list_templates()) {
         ScaffoldOptions so;

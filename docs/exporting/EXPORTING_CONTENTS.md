@@ -121,10 +121,11 @@ kind of export follows). Two kinds of finding:
 - **Secrets**: PEM and OpenSSH private keys, AWS, GitHub, GitLab, Slack, Stripe (live) and Google API keys, `sk-` AI keys,
   `api_key` / `secret` / `token` / `password` assigned a long random-looking string, any other 40 to 128 character token
   that looks random (Shannon entropy), and the files that exist to hold credentials: `.jks`, `.keystore`, `.p12`, `.pfx`
-  (also a Java keystore by its first bytes), `.key`, `.p8`, `id_rsa`-style keys, `.mobileprovision` and `.env` files.
+  (also a Java keystore by its first bytes), `.p8`, `id_rsa`-style private keys (`id_rsa`, `id_ed25519`, `id_rsa.bak`; never the `.pub`), `.mobileprovision` and `.env` files.
   In a `--release` export a secret is an **error** and nothing is written. In a development export it is a warning.
-- **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.ase`, `.blend`, `.kra`,
-  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar). The import produces the PNG, glTF or WAV the game
+- **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
+  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma` and `.mdp`, which other programs
+  also use, only when the file's first bytes say it is that format). The import produces the PNG, glTF or WAV the game
   loads, so the source only adds weight and shows how the work was made. It is a **warning** in every export.
 
 Every finding names the file, the line, the rule and a masked excerpt (the first four characters and the length, never the
@@ -134,8 +135,9 @@ secret), says why it must not ship and gives the line that fixes it: leave the f
 { "export": { "exclude": ["art/hero.psd"] } }
 ```
 
-or, when the finding is not a secret (a hash, an id, a public test key), accept it with `export.secretScan.allow`: a glob
-(every rule) or `{path, rule}` (the rule name is in the message):
+or, when the finding is not a secret (a hash, an id, a public test key) or the source art ships on purpose, accept it with
+`export.secretScan.allow`: a glob (every rule) or `{path, rule}` (the rule name is in the message). Like `export.exclude`,
+the globs are case-sensitive:
 
 ```json
 { "export": { "secretScan": { "allow": [{ "path": "data/ids.json", "rule": "high-entropy-string" }, "docs/**"] } } }
@@ -146,10 +148,20 @@ it at its provider, then keep it out of the project (read it at run time from th
 `google-services.json` and `GoogleService-Info.plist` are meant to ship in apps: their API keys are not findings, only a
 private key pasted into them is.
 
-The scan reads text files up to 1 MiB each and 32 MiB in all, and keeps at most 200 findings; every other file (a video, a
-texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs nothing. When a cap stops
-the scan a warning says so. `ExportReport.secretScan` (`project.export` JSON) lists every finding; hidden files and folders
-(`.env`, `.git`), `tools/`, `tests/` and everything in `export.exclude` are not shipped and so not scanned.
+The scan reads text files in 1 MiB chunks (a long line is joined across the cut, so a secret on a chunk boundary is
+seen) up to 32 MiB of text in all, and keeps at most 200 findings of each kind (secrets and source art count apart, so many
+source files never hide a secret). UTF-16 text (with a byte order mark) is read as text. Every other file (a video, a
+texture, a model, a pack) is looked at by its name and its first bytes only, so a 2 GB file costs nothing. When a cap
+stops the scan, a warning says so and names the files that were not read to the end, in `project.export` and in
+`project.validate`; a release export still fails on every secret found before the cap. The random-token rule ignores
+public material it would otherwise mistake for a secret: the lines of a `-----BEGIN CERTIFICATE-----` (or any non-private
+PEM) block, `sha512-...` integrity hashes, tokens alone on a line (wrapped base64) and lines with `base64`, `integrity`,
+`checksum` or `digest` in them.
+
+`project.export` with `dryRun` runs the same scan and adds `secretScan` and its warnings to the plan; with `release` a
+secret fails the dry run too, as the real export would. `ExportReport.secretScan` (`project.export` JSON) lists every
+finding; hidden files and folders (`.env`, `.git`), `tools/`, `tests/`, everything in `export.exclude` and the folders of
+earlier exports (a folder with a `.factoria-export` marker) are not shipped and so not scanned.
 
 ## Replacing an earlier export
 

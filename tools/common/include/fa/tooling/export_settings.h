@@ -18,8 +18,8 @@
 
 #include "fa/core/compress.h"
 #include "fa/core/json.h"
-#include "fa/tooling/secret_scan.h"
 #include "fa/core/types.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa {
 

@@ -593,7 +593,34 @@ static std::vector<std::string> files_for_secret_scan(const Project& p, const st
         !keystore.empty() && !stdfs::path(keystore).is_absolute())
         files.erase(std::remove(files.begin(), files.end(), generic(stdfs::path(keystore).lexically_normal())),
                     files.end());
+    // An earlier export kept inside the project (dist/, out/): its folder holds the marker an export writes, and what it
+    // holds is not what the next export would ship.
+    std::map<std::string, bool> isExport;  // folder (project-relative) -> it or a parent holds the marker
+    std::function<bool(const std::string&)> inExport = [&](const std::string& dir) {
+        if (dir.empty()) return false;
+        if (auto it = isExport.find(dir); it != isExport.end()) return it->second;
+        std::error_code ec;
+        bool r = stdfs::exists(os_path(p.dir / fs::path_from_utf8(dir) / kExportMarkerFile), ec);
+        if (!r) r = inExport(dir.find('/') == std::string::npos ? std::string() : dir.substr(0, dir.rfind('/')));
+        return isExport[dir] = r;
+    };
+    files.erase(std::remove_if(files.begin(), files.end(),
+                               [&](const std::string& f) {
+                                   const std::size_t slash = f.rfind('/');
+                                   return slash != std::string::npos && inExport(f.substr(0, slash));
+                               }),
+                files.end());
     return files;
+}
+
+// The error of a release export that would ship secrets, with the way out of each one.
+static Error secret_scan_release_failure(const SecretScanResult& found) {
+    return Error{
+        secret_scan_release_error(found),
+        "Each line says how to fix it: leave the file out with export.exclude, or accept a false positive with "
+        "export.secretScan.allow. Rotate a real secret: it is in the repository history and on every machine "
+        "that built the game (docs/exporting/EXPORTING_CONTENTS.md, \"Nothing private in the pack\"). There is "
+        "no switch to skip the scan."};
 }
 
 std::atomic<std::uint64_t> g_scriptCheckScans{0};
@@ -1193,14 +1220,17 @@ Json ExportPlan::to_json() const {
     return j;
 }
 
-Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir) {
+Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir, const std::string& outDir) {
     ExportOptions o;
     o.projectDir = projectDir;
     std::vector<std::string> ignored;
     auto project = load_and_validate(o, "linux", ignored);
     if (!project.ok()) return project.error();
     const Project& p = project.value();
-    return scan_for_secrets(p.dir, files_for_secret_scan(p, {}), p.settings.secretScanAllow);
+    std::error_code ec;
+    const stdfs::path outAbs =
+        outDir.empty() ? stdfs::path() : stdfs::weakly_canonical(stdfs::absolute(outDir, ec), ec);
+    return scan_for_secrets(p.dir, files_for_secret_scan(p, outAbs), p.settings.secretScanAllow);
 }
 
 Result<ExportPlan> plan_export(const ExportOptions& options) {
@@ -1257,41 +1287,8 @@ Result<ExportReport> export_project(const ExportOptions& options) {
             scan_for_secrets(p.dir, files_for_secret_scan(p, plan.outParent == p.dir ? outRoot : plan.outParent),
                              p.settings.secretScanAllow);
         report.secretScan = found;
-        if (options.release && found.secrets() > 0) {
-            std::string message = "export: --release stops because the export would ship " +
-                                  std::to_string(found.secrets()) + " secret" + (found.secrets() == 1 ? "" : "s") +
-                                  " (nothing was written):";
-            std::size_t shown = 0;
-            for (const SecretFinding& f : found.findings) {
-                if (!f.is_secret()) continue;
-                if (++shown > 10) {
-                    message += "\n  ... and " + std::to_string(found.secrets() - 10) +
-                               " more (project.validate lists them all)";
-                    break;
-                }
-                message += "\n  " + f.message();
-            }
-            return err(message,
-                       "Each line says how to fix it: leave the file out with export.exclude, or accept a false "
-                       "positive with export.secretScan.allow. Rotate a real secret: it is in the repository "
-                       "history and on every machine that built the game (docs/exporting/EXPORTING_CONTENTS.md, "
-                       "\"Nothing private in the pack\"). There is no switch to skip the scan.");
-        }
-        std::size_t shown = 0;
-        for (const SecretFinding& f : found.findings) {
-            if (++shown > 20) {
-                report.warnings.push_back(
-                    "... and " + std::to_string(found.findings.size() - 20) +
-                    " more findings of the scan for secrets and source art (the report lists all)");
-                break;
-            }
-            report.warnings.push_back((f.is_secret() ? "Secret in the export: " : "Source file in the export: ") +
-                                      f.message());
-        }
-        if (found.truncated)
-            report.warnings.push_back(
-                "The scan for secrets stopped at its size or count cap: the files after it were not "
-                "looked at. Leave large text files out with export.exclude");
+        if (options.release && found.secrets() > 0) return secret_scan_release_failure(found);
+        for (std::string& w : secret_scan_warnings(found)) report.warnings.push_back(std::move(w));
     }
 
     // Image documents are the source of their PNGs: bake the ones not baked (or stale) so that the game ships the picture.
@@ -1511,7 +1508,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "singleFileMaxMb":{"type":"number","minimum":1,"maximum":256,"description":"With singleFile: the biggest page to write, in megabytes (1 MB = 1048576 bytes; a fraction such as 1.5 is accepted, rounded to the nearest byte), from 1 to 256 (below 1 is refused); the size is worked out from the files BEFORE the page is built, so a game over it fails fast. Default 64. Browsers get slow with pages over about 100 MB, a page of 256 MB is about the biggest string a browser's JavaScript can hold, and base64 makes every file a third bigger. The CLI flag is --single-file-max-mb."},
         "allowMissingPlugins":{"type":"boolean","description":"Leave out a native plugin whose build for the target platform is missing (plugins/<name>/<platform>/, see docs_read EXTENDING.md) instead of stopping the export. Works for optional and non-optional plugins: a warning names each one and the result lists them in pluginsLeftOut[]. The exported game runs without the plugin (scripts that call it fail unless it is \"optional\" in factoria.json and they check for it). A plugin is built only for the computer you build it on (platform.add_backend and CMake): get the other platforms' builds from CI or another machine. The CLI flag is --allow-missing-plugins.","default":false},
         "allowPlayerMismatch":{"type":"boolean","description":"Bundle the player (the desktop factoria_player, the web factoria_player.wasm, the prebuilt Android and iOS libraries) even when it was built from another commit than this factoria (its build fingerprint differs or is missing). By default that export stops with an error, because an old player may lack what the game uses (components, script API) or fail to start; the CLI flag is --allow-player-mismatch. Rebuild both from one checkout instead when you can.","default":false},
-        "dryRun":{"type":"boolean","description":"Only check whether the export can run (project, player or mobile mode, output folder): returns the plan or the error, writes nothing.","default":false}
+        "dryRun":{"type":"boolean","description":"Only check whether the export can run (project, player or mobile mode, output folder, and the scan for secrets: with release a secret is the error a real export gives): returns the plan or the error, writes nothing.","default":false}
       }})");
     registry.add(info, [projectDir](const Json& args) {
         ExportOptions o;
@@ -1564,7 +1561,18 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         if (tooling_detail::arg_bool(args, "dryRun", false)) {
             auto plan = plan_export(o);
             if (!plan.ok()) throw CommandError("failed", plan.error().message, plan.error().hint);
-            return plan->to_json();
+            // The scan is part of what a real export checks first (a release stops on a secret): a dry run reports it too.
+            auto found = scan_project_for_secrets(projectDir, o.outDir);
+            Json out = plan->to_json();
+            if (found.ok()) {
+                if (o.release && found->secrets() > 0) {
+                    const Error e = secret_scan_release_failure(*found);
+                    throw CommandError("failed", e.message, e.hint);
+                }
+                out["secretScan"] = found->to_json();
+                for (std::string& w : secret_scan_warnings(*found)) out["warnings"].push_back(std::move(w));
+            }
+            return out;
         }
         auto r = export_project(o);
         if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);

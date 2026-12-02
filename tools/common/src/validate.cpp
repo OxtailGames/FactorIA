@@ -1003,21 +1003,27 @@ void check_secret_scan(Ctx& c) {
     auto found = scan_project_for_secrets(c.dir);
     if (!found.ok()) return;  // an unreadable project has its own errors
     for (const SecretFinding& f : found->findings) {
+        const std::string exclude = "add " + dump_json(Json(f.exclude)) + " to export.exclude in factoria.json";
         const std::string hint =
-            f.is_secret() ? "A --release export stops on it. Fix: add " + dump_json(Json(f.exclude)) +
-                                " to export.exclude, or, if it is not a secret, add " + f.allow +
-                                " to export.secretScan.allow in factoria.json."
-                          : "Fix: add " + dump_json(Json(f.exclude)) + " to export.exclude in factoria.json.";
+            f.is_secret()
+                ? "A --release export stops on it. Fix: " + exclude + ", or, if it is not a secret, add " + f.allow +
+                      " to export.secretScan.allow."
+                : "Fix: " + exclude + ", or to ship it anyway add " + f.allow + " to export.secretScan.allow.";
         c.warn(f.file, "",
                (f.is_secret() ? "Secret in what the export ships: " : "Source file in what the export ships: ") +
                    (f.line > 0 ? "line " + std::to_string(f.line) + ", " : std::string()) + f.rule + " (" + f.excerpt +
                    "): " + f.why + ".",
                hint);
     }
-    if (found->truncated)
+    if (found->truncated) {
+        std::string files;
+        for (std::size_t i = 0; i < found->notFullyScanned.size() && i < 5; ++i)
+            files += " " + found->notFullyScanned[i];
         c.warn(kProjectFileName, "/export",
-               "The scan for secrets stopped at its size or count cap: later files were not looked at.",
-               "Leave large text files out with export.exclude.");
+               "The scan for secrets stopped at a cap (32 MiB of text in all, 200 findings of a kind)" +
+                   (files.empty() ? std::string() : "; not read to the end:" + files) + ".",
+               "A secret in what was not read would not be found. Leave large text files out with export.exclude.");
+    }
 }
 
 // The "platform" catalog: every problem with how to fix it (the messages of fa_services), and a "backend" that names a

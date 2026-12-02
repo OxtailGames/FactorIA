@@ -35,9 +35,11 @@ struct SecretScanAllow {
 
 // Work caps, all byte or item counts (never time): the result does not depend on how fast the machine is.
 struct SecretScanLimits {
-    std::uint64_t maxTextFileBytes = 1024 * 1024;       // a text file over this is not read (counted in filesTooBig)
-    std::uint64_t maxTotalBytes = 32ull * 1024 * 1024;  // text read in all; the rest is not scanned (`truncated`)
-    std::size_t maxFindings = 200;                      // the scan stops after this many (`truncated`)
+    std::uint64_t maxTextFileBytes = 1024 * 1024;  // a text file is read in chunks of this size (a line that spans two
+                                                   // chunks is still seen whole)
+    std::uint64_t maxTotalBytes = 32ull * 1024 * 1024;  // text read in all; what is left is not scanned (`truncated`,
+                                                        // and the files are listed in `notFullyScanned`)
+    std::size_t maxFindings = 200;  // kept per kind (secrets, source art): source art never hides a secret
 };
 
 struct SecretFinding {
@@ -48,7 +50,7 @@ struct SecretFinding {
     std::string excerpt;  // masked: the first 4 characters and the length, never the secret
     std::string why;
     std::string exclude;  // the export.exclude line that fixes it, e.g. "assets/art/hero.psd"
-    std::string allow;    // the export.secretScan.allow entry for a false positive, as JSON text ("" for source art)
+    std::string allow;    // the export.secretScan.allow entry that accepts it, as JSON text
     bool is_secret() const { return kind == "secret"; }
     std::string message() const;  // one teaching sentence: file:line, rule, why, both fixes
     Json to_json() const;
@@ -58,22 +60,27 @@ struct SecretScanResult {
     std::vector<SecretFinding> findings;  // sorted by file, line, rule
     std::uint64_t filesScanned = 0;       // text files read
     std::uint64_t bytesScanned = 0;
-    std::uint64_t filesTooBig = 0;  // text files over maxTextFileBytes, not read
-    bool truncated = false;         // a cap stopped the scan: later files were not looked at
+    std::vector<std::string> notFullyScanned;  // text files a cap stopped before their end (or before their start)
+    bool truncated = false;                    // a cap stopped the scan: some files or findings were not looked at
     std::size_t secrets() const;
     std::size_t sourceArt() const;
     Json to_json() const;
 };
 
-// Scans `files` (project-relative paths, as `collect_game_files` lists them) under `root`. Text files up to the cap are read;
+// Scans `files` (project-relative paths, as `collect_game_files` lists them) under `root`. Text files are read, in chunks, up to the total cap;
 // every other file only by its name and its first bytes (a keystore by extension and magic), so a 2 GB video costs a 4 KiB
 // read. Deterministic: the same files give the same findings.
 SecretScanResult scan_for_secrets(const std::filesystem::path& root, const std::vector<std::string>& files,
                                   const std::vector<SecretScanAllow>& allow, const SecretScanLimits& limits = {});
 
 // Scans what an export of the project in `projectDir` would ship (its own file list, export.exclude and
-// export.secretScan.allow applied). Fails only when the project cannot be read.
-Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir);
+// export.secretScan.allow applied; `outDir` = the output folder of an export, which is never scanned). Fails only when the project cannot be read.
+Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir, const std::string& outDir = {});
+
+// The text that stops a --release export when `r` holds secrets (up to 10 lines, each a finding's message); "" without any.
+std::string secret_scan_release_error(const SecretScanResult& r);
+// The warnings an export or validate reports for `r`: one per finding (at most 20) and one for a cap.
+std::vector<std::string> secret_scan_warnings(const SecretScanResult& r);
 
 // Shannon entropy of `text` in bits per character.
 double secret_scan_entropy(const std::string& text);

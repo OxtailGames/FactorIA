@@ -24,8 +24,9 @@ constexpr std::size_t kHeadBytes = 8192;  // read of every file: enough for magi
 // ---- the rule table ---------------------------------------------------------------------------------
 
 std::vector<SecretScanRule> make_rules() {
-    const std::string rotate = "Rotate the key at its provider (it is in every copy of the game once shipped), keep it out of "
-                               "the project and read it at run time from the player's machine or your server";
+    const std::string rotate =
+        "Rotate the key at its provider (it is in every copy of the game once shipped), keep it out of "
+        "the project and read it at run time from the player's machine or your server";
     std::vector<SecretScanRule> r;
     auto secret = [&](const char* id, const char* what, const char* why, const std::string& fix) {
         r.push_back({id, "secret", what, why, fix});
@@ -54,9 +55,10 @@ std::vector<SecretScanRule> make_rules() {
            "a name that says secret holding a value that looks random is almost always a real credential", rotate);
     secret("high-entropy-string", "a long (40-128 characters) random-looking token in a text file",
            "a string of that shape is a key, a token or a hash of a secret", rotate);
-    secret("keystore-file", "a keystore (.jks, .keystore, .p12, .pfx, or a Java keystore by its first bytes)",
-           "it holds the keys that sign your app: whoever has it can publish apps as you",
-           "Keep the keystore outside the project folder and point export.android.signing.keystore at its absolute path");
+    secret(
+        "keystore-file", "a keystore (.jks, .keystore, .p12, .pfx, or a Java keystore by its first bytes)",
+        "it holds the keys that sign your app: whoever has it can publish apps as you",
+        "Keep the keystore outside the project folder and point export.android.signing.keystore at its absolute path");
     secret("private-key-file", "a private key file (.key, .p8, id_rsa, id_ed25519, ...)",
            "it is a private key for a server, a store or a signing service", rotate);
     secret("provisioning-profile", "an Apple provisioning profile (.mobileprovision)",
@@ -69,14 +71,14 @@ std::vector<SecretScanRule> make_rules() {
                  ".logicx, .ptx ...)",
                  "no game reads it (the import produced the file the game loads), so it only makes the game bigger and "
                  "gives away how the art or music was made",
-                 "Exclude it: the game needs the PNG, glTF or WAV the import produced"});
+                 "Exclude it: the game needs the PNG, glTF or WAV the import produced (or accept it with "
+                 "export.secretScan.allow)"});
     return r;
 }
 
-const SecretScanRule& rule_of(const std::string& id) {
-    static const SecretScanRule unknown{id, "secret", "", "", ""};
+SecretScanRule rule_of(const std::string& id) {
     const SecretScanRule* r = find_secret_scan_rule(id);
-    return r ? *r : unknown;
+    return r ? *r : SecretScanRule{id, "secret", "", "", ""};
 }
 
 // ---- characters -------------------------------------------------------------------------------------
@@ -103,11 +105,31 @@ bool all_hex(std::string_view s) {
 
 bool has_class(std::string_view s, bool (*pred)(char)) { return std::any_of(s.begin(), s.end(), pred); }
 
+char lower_char(char c) { return is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c; }
+
+// `s` holds `needle` (lower case), ignoring case, without copying `s`.
+bool contains_ci(std::string_view s, std::string_view needle) {
+    if (needle.size() > s.size()) return false;
+    for (std::size_t i = 0; i + needle.size() <= s.size(); ++i) {
+        std::size_t k = 0;
+        while (k < needle.size() && lower_char(s[i + k]) == needle[k]) ++k;
+        if (k == needle.size()) return true;
+    }
+    return false;
+}
+
+// `s` ends with `suffix` (lower case), ignoring case.
+bool ends_with_ci(std::string_view s, std::string_view suffix) {
+    if (suffix.size() > s.size()) return false;
+    for (std::size_t k = 0; k < suffix.size(); ++k)
+        if (lower_char(s[s.size() - suffix.size() + k]) != suffix[k]) return false;
+    return true;
+}
+
 bool looks_like_placeholder(std::string_view v) {
-    const std::string l = to_lower(std::string(v));
     for (const char* p : {"example", "your", "xxxx", "changeme", "placeholder", "dummy", "sample", "<", ">", "${", "{{",
                           "process.env", "0000000"})
-        if (l.find(p) != std::string::npos) return true;
+        if (contains_ci(v, p)) return true;
     return false;
 }
 
@@ -140,27 +162,24 @@ struct TextScan {
     }
 };
 
-const std::array<const char*, 12> kSecretSuffixes = {"apikey",   "api_key", "api-key",    "secret",   "secretkey",
-                                                     "secret_key", "token",   "accesstoken", "access_token", "authtoken",
-                                                     "password",  "passwd"};
+const std::array<const char*, 12> kSecretSuffixes = {"apikey",       "api_key",    "api-key",  "secret",
+                                                     "secretkey",    "secret_key", "token",    "accesstoken",
+                                                     "access_token", "authtoken",  "password", "passwd"};
 
-bool secret_name(const std::string& lower) {
-    for (const char* s : kSecretSuffixes) {
-        const std::size_t n = std::strlen(s);
-        if (lower.size() >= n && lower.compare(lower.size() - n, n, s) == 0) return true;
-    }
-    for (const char* s : {"privatekey", "private_key", "private-key", "clientsecret", "client_secret"}) {
-        const std::size_t n = std::strlen(s);
-        if (lower.size() >= n && lower.compare(lower.size() - n, n, s) == 0) return true;
-    }
+bool secret_name(std::string_view name) {
+    for (const char* s : kSecretSuffixes)
+        if (ends_with_ci(name, s)) return true;
+    for (const char* s : {"privatekey", "private_key", "private-key", "clientsecret", "client_secret"})
+        if (ends_with_ci(name, s)) return true;
     return false;
 }
 
-// The assignment `<name> [quote] (:|=) [quote] value [quote]` whose name starts at `i` and ends at `end`. Returns true when
-// a rule fired.
+// The assignment `<name> [quote] (:|=) [quote] value [quote]` whose name starts at `i` and ends at `end`; adds a hit when
+// a rule fires.
 void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::size_t i, std::size_t end) {
-    const std::string name = to_lower(std::string(line.substr(i, end - i)));
-    const bool aws = name.find("secret_access_key") != std::string::npos || name.find("secretaccesskey") != std::string::npos;
+    const std::string_view name = line.substr(i, end - i);
+    if (name.size() < 5) return;
+    const bool aws = contains_ci(name, "secret_access_key") || contains_ci(name, "secretaccesskey");
     if (!aws && !secret_name(name)) return;
     std::size_t k = end;
     if (k < line.size() && (line[k] == '"' || line[k] == '\'')) ++k;
@@ -175,9 +194,8 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
     const std::string_view value = line.substr(k, n);
     if (aws) {
         // Unquoted is how ~/.aws/credentials and .env write it.
-        if (n >= 40 && (n == 40 || !is_alnum(line[k + 40])) && run_length(line, k, [](char c) {
-                return is_alnum(c) || c == '/' || c == '+';
-            }) == 40 &&
+        if (n >= 40 && (n == 40 || !is_alnum(line[k + 40])) &&
+            run_length(line, k, [](char c) { return is_alnum(c) || c == '/' || c == '+'; }) == 40 &&
             !looks_like_placeholder(value.substr(0, 40)))
             scan.add("aws-secret-access-key", lineNo, secret_scan_mask(std::string(value.substr(0, 40))));
         return;
@@ -224,7 +242,8 @@ void check_prefixes(TextScan& scan, std::string_view line, int lineNo, std::size
             if (n >= 20) fire("gitlab-token", 6 + n);
         }
     } else if (c == 'x') {
-        if (starts_with_at(line, i, "xox") && i + 5 <= line.size() && std::strchr("bpaors", line[i + 3]) && line[i + 4] == '-') {
+        if (starts_with_at(line, i, "xox") && i + 5 <= line.size() && std::strchr("bpaors", line[i + 3]) &&
+            line[i + 4] == '-') {
             const std::size_t n = run_length(line, i + 5, is_ident);
             if (n >= 10 && has_class(line.substr(i + 5, n), is_digit)) fire("slack-token", 5 + n);
         }
@@ -241,18 +260,30 @@ void check_prefixes(TextScan& scan, std::string_view line, int lineNo, std::size
     }
 }
 
+// The net under the other rules: a long random-looking token in quotes or after `=` / `:`. A digest ("sha512-..."), a
+// token alone on its line (wrapped base64, a certificate) and the base64 of a data: URI are not credentials.
 void check_entropy(TextScan& scan, std::string_view line, int lineNo, std::size_t i) {
     const std::size_t n = run_length(line, i, is_token);
     if (n < 40 || n > 128) return;
     const std::string_view t = line.substr(i, n);
     if (all_hex(t)) return;
+    for (const char* digest : {"sha1-", "sha256-", "sha384-", "sha512-", "md5-"})
+        if (starts_with_at(t, 0, digest)) return;
+    std::size_t before = i;  // the first character before the token that is not a space
+    while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) --before;
+    if (before == 0) return;  // alone on its line (or after indentation)
+    const char c = line[before - 1];
+    if (c != '"' && c != '\'' && c != '`' && c != '=' && c != ':') return;
+    if (contains_ci(line, "integrity") || contains_ci(line, "checksum") || contains_ci(line, "digest") ||
+        contains_ci(line, "base64"))
+        return;
     if (!has_class(t, is_lower) || !has_class(t, is_upper) || !has_class(t, is_digit)) return;
     if (std::count(t.begin(), t.end(), '/') > 1) return;
     if (secret_scan_entropy(std::string(t)) < 4.5) return;
     scan.add("high-entropy-string", lineNo, secret_scan_mask(std::string(t)));
 }
 
-void scan_line(TextScan& scan, std::string_view line, int lineNo) {
+void scan_line(TextScan& scan, std::string_view line, int lineNo, bool entropy) {
     if (line.size() < 8) return;
     // The few rules that are not token-shaped.
     if (const std::size_t d = line.find("-----BEGIN "); d != std::string_view::npos) {
@@ -265,12 +296,13 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo) {
     }
     if (const std::size_t h = line.find("hooks.slack.com/services/"); h != std::string_view::npos) {
         const std::size_t k = h + 25;
-        if (k < line.size() && line[k] == 'T' && run_length(line, k, [](char c) { return is_alnum(c) || c == '/'; }) >= 30)
+        if (k < line.size() && line[k] == 'T' &&
+            run_length(line, k, [](char c) { return is_alnum(c) || c == '/'; }) >= 30)
             scan.add("slack-token", lineNo, "hooks.slack.com/services/T... (webhook)");
     }
     for (std::size_t i = 0; i < line.size(); ++i) {
         const bool tokenStart = is_token(line[i]) && (i == 0 || !is_token(line[i - 1]));
-        if (tokenStart) check_entropy(scan, line, lineNo, i);
+        if (tokenStart && entropy) check_entropy(scan, line, lineNo, i);
         if (!is_ident(line[i]) || (i > 0 && is_ident(line[i - 1]))) continue;  // only at the start of a word
         const std::size_t end = i + run_length(line, i, is_ident);
         check_assignment(scan, line, lineNo, i, end);
@@ -278,47 +310,72 @@ void scan_line(TextScan& scan, std::string_view line, int lineNo) {
     }
 }
 
-TextScan scan_text(std::string_view text, bool firebaseConfig) {
-    TextScan scan;
-    scan.firebaseConfig = firebaseConfig;
+// What a scan keeps from one chunk of a file to the next.
+struct TextState {
     int lineNo = 1;
+    bool inPublicBlock = false;  // inside -----BEGIN CERTIFICATE----- ...: wrapped base64, not a token
+};
+
+// Scans `text`; a last line without '\n' is scanned but does not count as a line (the next chunk goes on with it).
+void scan_text(TextScan& scan, TextState& state, std::string_view text) {
     std::size_t start = 0;
-    while (start <= text.size()) {
+    while (start < text.size()) {
         std::size_t nl = text.find('\n', start);
-        if (nl == std::string_view::npos) nl = text.size();
+        const bool terminated = nl != std::string_view::npos;
+        if (!terminated) nl = text.size();
         std::string_view line = text.substr(start, nl - start);
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        if (firebaseConfig) {
+        if (line.find("-----BEGIN ") != std::string_view::npos &&
+            line.find("PRIVATE KEY-----") == std::string_view::npos)
+            state.inPublicBlock = true;
+        else if (line.find("-----END ") != std::string_view::npos)
+            state.inPublicBlock = false;
+        if (scan.firebaseConfig) {
             // Only the private-key shapes matter in a Firebase config (a service account pasted into it).
-            if (line.find("PRIVATE KEY-----") != std::string_view::npos) scan_line(scan, line, lineNo);
+            if (line.find("PRIVATE KEY-----") != std::string_view::npos) scan_line(scan, line, state.lineNo, false);
         } else {
-            scan_line(scan, line, lineNo);
+            scan_line(scan, line, state.lineNo, !state.inPublicBlock);
         }
+        if (terminated) ++state.lineNo;
         start = nl + 1;
-        ++lineNo;
     }
-    // The entropy rule is the net under the others: a token another rule already named is reported once, by that rule.
+}
+
+// The entropy rule is the net under the others: a token another rule already named is reported once, by that rule.
+void drop_named_entropy_hits(TextScan& scan) {
     std::set<int> named;
     for (const Hit& h : scan.hits)
         if (h.rule != "high-entropy-string") named.insert(h.line);
-    scan.hits.erase(std::remove_if(scan.hits.begin(), scan.hits.end(),
-                                   [&](const Hit& h) { return h.rule == "high-entropy-string" && named.count(h.line); }),
-                    scan.hits.end());
-    return scan;
+    scan.hits.erase(
+        std::remove_if(scan.hits.begin(), scan.hits.end(),
+                       [&](const Hit& h) { return h.rule == "high-entropy-string" && named.count(h.line); }),
+        scan.hits.end());
 }
 
 // ---- files ------------------------------------------------------------------------------------------
 
+// Extensions only the tools of art, 3D and music use. A name a game may use for its own files (.ai, .ase, .song, .band,
+// .max, .ma, .key, .clip ...) is not here: source_art_by_magic names those by what the file holds.
 const std::set<std::string>& source_art_extensions() {
     static const std::set<std::string> e = {
         // image and animation
-        ".psd", ".psb", ".aseprite", ".ase", ".kra", ".xcf", ".sketch", ".afdesign", ".afphoto", ".clip", ".procreate",
-        ".pdn", ".mdp", ".ora", ".spp", ".sbs", ".ai", ".fig",
+        ".psd", ".psb", ".aseprite", ".kra", ".xcf", ".sketch", ".afdesign", ".afphoto", ".procreate", ".pdn", ".ora",
+        ".spp", ".fig",
         // 3D
-        ".blend", ".blend1", ".max", ".ma", ".mb", ".c4d", ".ztl", ".zpr", ".hip", ".hipnc", ".skp", ".3dm",
+        ".blend", ".blend1", ".mb", ".c4d", ".ztl", ".zpr", ".hipnc", ".skp", ".3dm",
         // audio and music projects
-        ".flp", ".als", ".rpp", ".logicx", ".ptx", ".ptf", ".cpr", ".npr", ".song", ".rns", ".band", ".mmpz", ".reapeaks"};
+        ".flp", ".als", ".rpp", ".logicx", ".ptx", ".ptf", ".cpr", ".npr", ".mmpz", ".reapeaks"};
     return e;
+}
+
+// A file whose extension is ambiguous is source art when its first bytes say so.
+bool source_art_by_magic(const std::string& ext, const std::string& head) {
+    if (ext == ".ai") return head.compare(0, 4, "%PDF") == 0;                           // Illustrator
+    if (ext == ".ase") return head.size() >= 6 && head.compare(4, 2, "\xA5\xE0") == 0;  // Aseprite header magic
+    if (ext == ".max") return head.compare(0, 4, "\xD0\xCF\x11\xE0") == 0;              // 3ds Max (OLE file)
+    if (ext == ".ma") return head.compare(0, 12, "//Maya ASCII") == 0;                  // Maya ASCII
+    if (ext == ".mdp") return head.compare(0, 7, "mdipack") == 0;                       // FireAlpaca
+    return false;
 }
 
 std::string lower_ext(const std::string& rel) {
@@ -336,9 +393,9 @@ std::string rule_by_name(const std::string& rel) {
     const std::string ext = lower_ext(rel), base = lower_base(rel);
     if (source_art_extensions().count(ext)) return "source-art";
     if (ext == ".jks" || ext == ".keystore" || ext == ".p12" || ext == ".pfx") return "keystore-file";
-    if (ext == ".key" || ext == ".p8") return "private-key-file";
+    if (ext == ".p8") return "private-key-file";  // a .key file is found by the key it holds, not by its name
     for (const char* p : {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
-        if (base.rfind(p, 0) == 0 && ext != ".pub") return "private-key-file";
+        if ((base == p || base.rfind(std::string(p) + ".", 0) == 0) && ext != ".pub") return "private-key-file";
     if (ext == ".mobileprovision") return "provisioning-profile";
     if (ext == ".env" || base.rfind(".env.", 0) == 0) return "env-file";
     return {};
@@ -388,23 +445,24 @@ std::string secret_scan_mask(const std::string& value) {
 }
 
 std::string SecretFinding::message() const {
-    std::string m = file + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + rule + " (" + excerpt + "): " +
-                    why + ". To fix it, add " + json_text(exclude) + " to export.exclude in factoria.json";
-    if (is_secret())
-        m += "; if it is not a secret, accept it with an entry of export.secretScan.allow: " + allow;
+    std::string m = file + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + rule + " (" + excerpt +
+                    "): " + why + ". To fix it, add " + json_text(exclude) + " to export.exclude in factoria.json";
+    m += is_secret() ? "; if it is not a secret, accept it with an entry of export.secretScan.allow: " + allow
+                     : "; to ship it anyway, accept it with an entry of export.secretScan.allow: " + allow;
     return m;
 }
 
 Json SecretFinding::to_json() const {
-    Json j = Json::object({{"file", file}, {"rule", rule}, {"kind", kind}, {"excerpt", excerpt}, {"why", why},
-                           {"exclude", exclude}});
+    Json j = Json::object(
+        {{"file", file}, {"rule", rule}, {"kind", kind}, {"excerpt", excerpt}, {"why", why}, {"exclude", exclude}});
     if (line > 0) j["line"] = line;
     if (!allow.empty()) j["allow"] = allow;
     return j;
 }
 
 std::size_t SecretScanResult::secrets() const {
-    return static_cast<std::size_t>(std::count_if(findings.begin(), findings.end(), [](const SecretFinding& f) { return f.is_secret(); }));
+    return static_cast<std::size_t>(
+        std::count_if(findings.begin(), findings.end(), [](const SecretFinding& f) { return f.is_secret(); }));
 }
 std::size_t SecretScanResult::sourceArt() const { return findings.size() - secrets(); }
 
@@ -414,20 +472,23 @@ Json SecretScanResult::to_json() const {
     return Json::object({{"findings", a},
                          {"filesScanned", filesScanned},
                          {"bytesScanned", bytesScanned},
-                         {"filesTooBig", filesTooBig},
+                         {"notFullyScanned", notFullyScanned},
                          {"truncated", truncated}});
 }
 
 SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std::string>& files,
                                   const std::vector<SecretScanAllow>& allow, const SecretScanLimits& limits) {
     SecretScanResult out;
+    std::size_t secrets = 0, art = 0;
     auto add = [&](const std::string& file, int line, const std::string& rule, std::string excerpt) {
         if (allowed(allow, file, rule)) return;
-        if (out.findings.size() >= limits.maxFindings) {
+        const SecretScanRule r = rule_of(rule);
+        std::size_t& kept = r.kind == "secret" ? secrets : art;
+        if (kept >= limits.maxFindings) {  // each kind has its own room: source art never hides a secret
             out.truncated = true;
             return;
         }
-        const SecretScanRule& r = rule_of(rule);
+        ++kept;
         SecretFinding f;
         f.file = file;
         f.line = line;
@@ -436,13 +497,15 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         f.excerpt = std::move(excerpt);
         f.why = r.why;
         f.exclude = file;
-        if (r.kind == "secret")
-            f.allow = "{\"path\": " + json_text(file) + ", \"rule\": " + json_text(rule) + "}";
+        f.allow = "{\"path\": " + json_text(file) + ", \"rule\": " + json_text(rule) + "}";
         out.findings.push_back(std::move(f));
     };
 
     for (const std::string& rel : files) {
-        if (out.truncated && out.findings.size() >= limits.maxFindings) break;
+        if (secrets >= limits.maxFindings && art >= limits.maxFindings) {
+            out.truncated = true;  // both kinds are full: the rest of the files is not looked at
+            break;
+        }
         const std::string byName = rule_by_name(rel);
         if (byName == "source-art") {
             add(rel, 0, byName, lower_ext(rel) + " file");
@@ -454,40 +517,116 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         std::string head(kHeadBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(head.size()));
         head.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-        const bool pem = lower_ext(rel) == ".pem";
-        if (!byName.empty() && !pem) {
+        const std::string ext = lower_ext(rel);
+        if (!byName.empty() && ext != ".pem") {
             add(rel, 0, byName, "file by its name");
             continue;
         }
-        if (head.size() >= 4 && ((head.compare(0, 4, "\xFE\xED\xFE\xED") == 0) || head.compare(0, 4, "\xCE\xCE\xCE\xCE") == 0)) {
+        if (source_art_by_magic(ext, head)) {
+            add(rel, 0, "source-art", ext + " file");
+            continue;
+        }
+        if (head.size() >= 4 &&
+            (head.compare(0, 4, "\xFE\xED\xFE\xED") == 0 || head.compare(0, 4, "\xCE\xCE\xCE\xCE") == 0)) {
             add(rel, 0, "keystore-file", "Java keystore by its first bytes");
             continue;
         }
-        if (head.find('\0') != std::string::npos) continue;  // binary: only its name and magic count
+        // UTF-16 text (a BOM): the zero bytes between its letters are dropped, and the rules read the letters.
+        const bool utf16 =
+            head.size() >= 2 && ((head[0] == '\xFF' && head[1] == '\xFE') || (head[0] == '\xFE' && head[1] == '\xFF'));
+        if (!utf16 && head.find('\0') != std::string::npos) continue;  // binary: only its name and magic count
+
+        // Text is read in chunks up to the total cap. Each chunk ends at a line end, and the rest of the line is carried to
+        // the next chunk, so a line that spans two chunks is seen whole (a line longer than a chunk is cut, with an
+        // overlap of 256 bytes so that a token on the cut is still seen).
         in.clear();
-        in.seekg(0, std::ios::end);
-        const std::uint64_t size = static_cast<std::uint64_t>(std::max<std::streamoff>(in.tellg(), 0));
-        if (size > limits.maxTextFileBytes) {
-            ++out.filesTooBig;
-            continue;
-        }
-        if (out.bytesScanned + size > limits.maxTotalBytes) {
-            out.truncated = true;
-            continue;
-        }
-        std::string text(static_cast<std::size_t>(size), '\0');
         in.seekg(0);
-        in.read(text.data(), static_cast<std::streamsize>(text.size()));
-        text.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-        ++out.filesScanned;
-        out.bytesScanned += text.size();
         const std::string base = lower_base(rel);
-        const TextScan scan = scan_text(text, base == "google-services.json" || base == "googleservice-info.plist");
+        TextScan scan;
+        scan.firebaseConfig = base == "google-services.json" || base == "googleservice-info.plist";
+        TextState state;
+        std::string carry;
+        bool cut = false, first = true;
+        const std::uint64_t chunkBytes = std::max<std::uint64_t>(limits.maxTextFileBytes, 4096);
+        ++out.filesScanned;
+        for (;;) {
+            const std::uint64_t room =
+                limits.maxTotalBytes > out.bytesScanned ? limits.maxTotalBytes - out.bytesScanned : 0;
+            const std::uint64_t want = std::min(chunkBytes, room);
+            std::string chunk(static_cast<std::size_t>(want), '\0');
+            if (want > 0) in.read(chunk.data(), static_cast<std::streamsize>(want));
+            chunk.resize(static_cast<std::size_t>(want > 0 ? std::max<std::streamsize>(in.gcount(), 0) : 0));
+            out.bytesScanned += chunk.size();
+            const bool atEnd = in.fail() || in.peek() == std::char_traits<char>::eof();
+            cut = !atEnd && want == room;  // the total cap is spent and the file goes on
+            if (utf16) {
+                chunk.erase(std::remove(chunk.begin(), chunk.end(), '\0'), chunk.end());
+                if (first && chunk.size() >= 2) chunk.erase(0, 2);  // the BOM
+            }
+            first = false;
+            std::string text = carry + chunk;
+            carry.clear();
+            const bool last = atEnd || cut;
+            if (!last) {
+                if (const std::size_t nl = text.rfind('\n'); nl != std::string::npos) {
+                    carry = text.substr(nl + 1);
+                    text.resize(nl + 1);
+                } else if (text.size() > 256) {
+                    carry = text.substr(text.size() - 256);
+                }
+            }
+            scan_text(scan, state, text);
+            if (last) break;
+        }
+        if (cut) {
+            out.truncated = true;
+            out.notFullyScanned.push_back(rel);
+        }
+        drop_named_entropy_hits(scan);
         for (const Hit& h : scan.hits) add(rel, h.line, h.rule, h.excerpt);
     }
     std::sort(out.findings.begin(), out.findings.end(), [](const SecretFinding& a, const SecretFinding& b) {
         return std::tie(a.file, a.line, a.rule) < std::tie(b.file, b.line, b.rule);
     });
+    return out;
+}
+
+std::string secret_scan_release_error(const SecretScanResult& r) {
+    if (r.secrets() == 0) return {};
+    std::string message = "export: --release stops because the export would ship " + std::to_string(r.secrets()) +
+                          " secret" + (r.secrets() == 1 ? "" : "s") + " (nothing was written):";
+    std::size_t shown = 0;
+    for (const SecretFinding& f : r.findings) {
+        if (!f.is_secret()) continue;
+        if (++shown > 10) {
+            message += "\n  ... and " + std::to_string(r.secrets() - 10) + " more (project.validate lists them all)";
+            break;
+        }
+        message += "\n  " + f.message();
+    }
+    return message;
+}
+
+std::vector<std::string> secret_scan_warnings(const SecretScanResult& r) {
+    std::vector<std::string> out;
+    std::size_t shown = 0;
+    for (const SecretFinding& f : r.findings) {
+        if (++shown > 20) {
+            out.push_back("... and " + std::to_string(r.findings.size() - 20) +
+                          " more findings of the scan for secrets and source art (the report lists all)");
+            break;
+        }
+        out.push_back((f.is_secret() ? "Secret in the export: " : "Source file in the export: ") + f.message());
+    }
+    if (r.truncated) {
+        std::string m = "The scan for secrets stopped at a cap (32 MiB of text in all, 200 findings of a kind)";
+        if (!r.notFullyScanned.empty()) {
+            m += ": these files were not read to the end:";
+            for (std::size_t i = 0; i < r.notFullyScanned.size() && i < 5; ++i) m += " " + r.notFullyScanned[i];
+            if (r.notFullyScanned.size() > 5) m += " and " + std::to_string(r.notFullyScanned.size() - 5) + " more";
+        }
+        out.push_back(m + ". A secret in them would not be found: leave large text files out with export.exclude");
+    }
     return out;
 }
 
