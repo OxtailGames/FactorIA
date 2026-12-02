@@ -575,6 +575,11 @@ jobs:
 
       # Visual Studio ignores compiler launchers, so MSBuild runs ccache as cl.exe (CLToolPath), one source per call
       # in parallel (UseMultiToolTask). MSBuild reads both from the environment. ccache supports MSVC since 4.13.
+      # CCACHE_COMPILERCHECK=content: ccache hashes the real cl.exe it finds on PATH (the shim only masquerades as it), by default
+      # its size and modification time, and a new runner image reinstalls Visual Studio with new file times: the same MSVC then
+      # missed every object (30 hits of 2008 in main run 46736265007, attempt 2 on image 20261123 with the cache of attempt 1
+      # on 20261129). The content of cl.exe (one small file, hashed per call) changes with the MSVC version and not with the image.
+      # Every job that installs the shim must set the same value, or its objects are hashed apart (ci_workflow_test.cpp).
       - name: Install ccache
         shell: bash
         run: |
@@ -582,7 +587,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache
         id: ccache-restore
@@ -1132,6 +1137,7 @@ jobs:
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-${{ matrix.ccache }}-
 
+      # The shim and CCACHE_COMPILERCHECK=content as in the `windows` job: the cache it restores is hashed with that value.
       - name: Install ccache (windows)
         if: matrix.os == 'windows'
         shell: bash
@@ -1140,7 +1146,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'
@@ -1217,6 +1223,7 @@ jobs:
           key: ccache-${{ runner.os }}-${{ matrix.ccache }}-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-${{ matrix.ccache }}-
 
+      # The shim and CCACHE_COMPILERCHECK=content as in the `windows` job: the cache it restores is hashed with that value.
       - name: Install ccache (windows)
         if: matrix.os == 'windows'
         shell: bash
@@ -1225,7 +1232,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       - name: Restore ccache (windows)
         if: matrix.os == 'windows'

@@ -674,3 +674,33 @@ TEST_CASE("release workflow: every job that reads a secret names the environment
     }
     CHECK(inJobs > 0);
 }
+
+// .github/workflows/ci.yml and release.yml: a job that runs ccache as cl.exe (the Windows shim, CLToolPath) sets
+// CCACHE_COMPILERCHECK=content on the line that exports the shim (docs/design/BUILDING_CI.md, "Continuous integration
+// (local, no GitHub minutes)"). ccache's default hashes the modification time of the real cl.exe, and a new runner image gives the same MSVC new file times: every
+// object of the cache missed (30 hits of 2008 in main run 46736265007). One job with another value also writes and reads
+// entries the others never find, since the cache is shared by prefix.
+TEST_CASE("ci workflows: every job with the Windows ccache shim hashes the compiler by its content") {
+    std::size_t shims = 0;
+    for (const char* file : {"ci.yml", "release.yml"}) {
+        std::string yaml = testing::read_all(stdfs::path(FA_REPO_ROOT) / ".github" / "workflows" / file);
+        std::erase(yaml, '\r');
+        for (const std::string& name : job_names(yaml)) {
+            const std::string job = job_of(yaml, name);
+            const std::string needle = "echo \"CLToolPath=";
+            for (std::size_t at = job.find(needle); at != std::string::npos;
+                 at = job.find(needle, at + needle.size())) {
+                ++shims;
+                const std::size_t from = job.rfind('\n', at);
+                const std::size_t to = job.find('\n', at);
+                const std::string line = job.substr(from == std::string::npos ? 0 : from + 1,
+                                                    to == std::string::npos ? std::string::npos : to - from - 1);
+                INFO(file << ", job `" << name << "`: the line that exports CLToolPath must export "
+                          << "CCACHE_COMPILERCHECK=content too: " << line);
+                CHECK(has_text(line, "echo \"CCACHE_COMPILERCHECK=content\""));
+            }
+        }
+    }
+    // ci.yml: windows, bench-baselines, perf-baselines; release.yml: package. Fewer means the search found nothing.
+    CHECK(shims >= 4);
+}
