@@ -168,6 +168,9 @@ struct ExportProtection {
     bool encrypt = false;
     bool sign = false;
     ProjectKeys keys;
+    // File name of each player file of the export -> its SHA-256, filled by record_player_hashes; pack_game writes it into a signed
+    // pack as kPlayerHashFile (fa/core/integrity.h).
+    std::map<std::string, std::string> playerHashes;
     bool active() const { return encrypt || sign; }
 };
 // The protection of this export: ensure_project_keys when it is on (a teaching Error when the keys cannot be had), and
@@ -181,6 +184,8 @@ PackOpenOptions protection_open_options(const ExportProtection& protection);
 // removes the signature the change voided (`signatureRemoved`). Patch AFTER the icon and version patches, BEFORE any signing.
 Result<void> protect_player_file(const ExportProtection& protection, const stdfs::path& file,
                                  const std::string& platform, bool& signatureRemoved);
+// Hashes (SHA-256) every player file of a desktop export, as they are after protect_player_file, into protection.playerHashes.
+Result<void> record_player_hashes(ExportProtection& protection, const std::vector<stdfs::path>& playerFiles);
 // Web: reads the .wasm `source`, puts the keys into its slot and writes `dest`. The slot is found in the raw bytes or the export
 // fails with an Error that says how to get a player that has one.
 Result<void> protect_wasm_copy(const ExportProtection& protection, const stdfs::path& source, const stdfs::path& dest);

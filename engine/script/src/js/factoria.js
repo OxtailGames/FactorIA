@@ -2387,6 +2387,18 @@
     // The props the running scene was started with (scene.load(path, props), `factoria run --props`, game.load(path, props)): a
     // fresh plain object every call, {} when there are none. Valid from the first onStart.
     sceneProps() { return N.sceneProps(); },
+    // What this copy of the game can tell about its own files: { pack: { present, encrypted, signed, signatureVerified, keyId?, release },
+    // executable: { checkedBy: "system" | "hash" | "none", ok, detail }, installer?: (Android only) { packageName, installerPackage,
+    // signingCertSha256 }, checkedAt: { frame, time } }. Synchronous: the executable is checked once, in a background thread the
+    // player starts at launch; a call in the first frames waits for it (about 0.1 s at most). A fresh frozen object each call. A
+    // modified client can lie: a server must not trust this alone (docs/platform/PLATFORM_API.md, "game.integrity()").
+    integrity() {
+      const deepFreeze = (o) => {
+        if (o !== null && typeof o === "object") for (const k of Object.keys(o)) deepFreeze(o[k]);
+        return Object.freeze(o);
+      };
+      return deepFreeze(N.integrity());
+    },
     // The calendar date: { year, month, day, weekday (0 = Sunday), hour, minute, second (the local time of day), utcOffsetMinutes,
     // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards) }. The player's
     // real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed date

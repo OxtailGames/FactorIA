@@ -2660,6 +2660,29 @@
     },
     {
      "kind": "interface",
+     "name": "GameIntegrity",
+     "doc": "What the running game can tell about its own files (game.integrity()). Made by the game itself: a modified client can lie, so a server must not trust it alone (see the doc of game.integrity).",
+     "members": [
+      {
+       "sig": "readonly pack: { readonly present: boolean; readonly encrypted: boolean; readonly signed: boolean; readonly signatureVerified: boolean; readonly keyId?: string; readonly release: boolean }",
+       "doc": "The game pack the player mounted. present: false in a development run from a folder (`factoria run`, the editor): nothing is packed, so nothing to verify. encrypted: the files are sealed with the game's key. signed: the pack carries a signature. signatureVerified: the signature verified against the public key this player carries (exported with it); a player exported with signing refuses a pack that is signed by another key or was changed, so it does not start, and a game that runs under one reads true here. keyId: the signer's key id (16 hex characters, the same as protect.keyId in the export report), only when the signature verified. release: exported with --release."
+      },
+      {
+       "sig": "readonly executable: { readonly checkedBy: \"system\" | \"hash\" | \"none\"; readonly ok: boolean; readonly detail: string }",
+       "doc": "The program the game runs from. checkedBy \"system\": the operating system verified the code signature (macOS: a valid signature, ad hoc included; Windows: a valid Authenticode signature; iOS: the system only runs signed code and checks it as it loads, the game does not ask again). \"hash\": the SHA-256 of the executable was compared with the one the export recorded inside the signed pack (Linux, an unsigned Windows .exe, an unsigned Mac app). \"none\": nothing was checked (a development run, an unsigned pack, an export before 0.43, the web where the browser serves the code, Android where the system checked the APK at install: read `installer`). ok is true ONLY when a check ran and passed: \"none\" is never ok, so test checkedBy first. detail is one sentence that says what was checked or why nothing was; log it, do not branch on its text."
+      },
+      {
+       "sig": "readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string }",
+       "doc": "Android only (absent elsewhere): packageName of the app, installerPackage (the package that installed it, \"com.android.vending\" for Google Play; null when the system names none, e.g. a sideloaded APK) and signingCertSha256 (the SHA-256, lower-case hex, of each certificate the APK is signed with: what `apksigner` prints, for your server to compare with the certificate you publish with). detail says what could not be read. Send these to your server together with a Play Integrity token (platform.integrity.token), which is what proves them."
+      },
+      {
+       "sig": "readonly checkedAt: { readonly frame: number; readonly time: number }",
+       "doc": "The engine's frame number and time in seconds when this object was made (not the wall clock). The executable is checked once, in the background; the object is rebuilt on each call."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "GameAPI",
      "members": [
       {
@@ -2673,6 +2696,10 @@
       {
        "sig": "sceneProps(): Json",
        "doc": "The props the current scene was started with: scene.load(path, props), factoria run --props, or the scene.load command's props. A plain object, {} when none were given; available from the first onStart. A reload keeps them, a load without props drops them. A fresh copy each call. Example: const level = game.sceneProps().level ?? 1."
+      },
+      {
+       "sig": "integrity(): GameIntegrity",
+       "doc": "What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: \"system\" | \"hash\" | \"none\", ok, detail }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates) and checkedAt ({ frame, time }). Synchronous: the executable is checked once, in a background thread the player starts at launch (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe), so the call returns at once afterwards and waits only for what is still running if you call it in the first frames. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false and executable.checkedBy \"none\". WHAT IT DOES NOT PROVE: the report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show(\"This copy of the game was changed\");"
       },
       {
        "sig": "today(): { readonly year: number; readonly month: number; readonly day: number; readonly weekday: number; readonly hour: number; readonly minute: number; readonly second: number; readonly utcOffsetMinutes: number; readonly iso: string; readonly utc: { readonly year: number; readonly month: number; readonly day: number; readonly iso: string } }",

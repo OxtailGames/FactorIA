@@ -14314,6 +14314,33 @@ declare module "factoria" {
     readonly safeArea: Rect;
   }
 
+  /**
+   * What the running game can tell about its own files (game.integrity()). Made by the game itself: a modified client can lie, so a server must not trust it alone (see the doc of game.integrity).
+   * @since unreleased
+   */
+  export interface GameIntegrity {
+    /**
+     * The game pack the player mounted. present: false in a development run from a folder (`factoria run`, the editor): nothing is packed, so nothing to verify. encrypted: the files are sealed with the game's key. signed: the pack carries a signature. signatureVerified: the signature verified against the public key this player carries (exported with it); a player exported with signing refuses a pack that is signed by another key or was changed, so it does not start, and a game that runs under one reads true here. keyId: the signer's key id (16 hex characters, the same as protect.keyId in the export report), only when the signature verified. release: exported with --release.
+     * @since unreleased
+     */
+    readonly pack: { readonly present: boolean; readonly encrypted: boolean; readonly signed: boolean; readonly signatureVerified: boolean; readonly keyId?: string; readonly release: boolean };
+    /**
+     * The program the game runs from. checkedBy "system": the operating system verified the code signature (macOS: a valid signature, ad hoc included; Windows: a valid Authenticode signature; iOS: the system only runs signed code and checks it as it loads, the game does not ask again). "hash": the SHA-256 of the executable was compared with the one the export recorded inside the signed pack (Linux, an unsigned Windows .exe, an unsigned Mac app). "none": nothing was checked (a development run, an unsigned pack, an export before 0.43, the web where the browser serves the code, Android where the system checked the APK at install: read `installer`). ok is true ONLY when a check ran and passed: "none" is never ok, so test checkedBy first. detail is one sentence that says what was checked or why nothing was; log it, do not branch on its text.
+     * @since unreleased
+     */
+    readonly executable: { readonly checkedBy: "system" | "hash" | "none"; readonly ok: boolean; readonly detail: string };
+    /**
+     * Android only (absent elsewhere): packageName of the app, installerPackage (the package that installed it, "com.android.vending" for Google Play; null when the system names none, e.g. a sideloaded APK) and signingCertSha256 (the SHA-256, lower-case hex, of each certificate the APK is signed with: what `apksigner` prints, for your server to compare with the certificate you publish with). detail says what could not be read. Send these to your server together with a Play Integrity token (platform.integrity.token), which is what proves them.
+     * @since unreleased
+     */
+    readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
+    /**
+     * The engine's frame number and time in seconds when this object was made (not the wall clock). The executable is checked once, in the background; the object is rebuilt on each call.
+     * @since unreleased
+     */
+    readonly checkedAt: { readonly frame: number; readonly time: number };
+  }
+
   export interface GameAPI {
     /**
      * Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on("quit"). In a test it only sets game.quitRequested. Example: if (input.pressed("quit")) game.quit();
@@ -14328,6 +14355,11 @@ declare module "factoria" {
      * @since 0.3.0
      */
     sceneProps(): Json;
+    /**
+     * What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: "system" | "hash" | "none", ok, detail }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates) and checkedAt ({ frame, time }). Synchronous: the executable is checked once, in a background thread the player starts at launch (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe), so the call returns at once afterwards and waits only for what is still running if you call it in the first frames. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false and executable.checkedBy "none". WHAT IT DOES NOT PROVE: the report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show("This copy of the game was changed");
+     * @since unreleased
+     */
+    integrity(): GameIntegrity;
     /**
      * The calendar date: year, month (1-12), day, weekday (0 = Sunday .. 6 = Saturday), hour, minute and second (the local time of day), utcOffsetMinutes (minutes east of UTC), iso ("YYYY-MM-DD") and utc ({ year, month, day, iso }: the date of the same moment in UTC; pass utc.iso as the leaderboards' options.day for one daily board worldwide). THE way to read the date: never use `Date`, whose wall clock makes a run differ from the next (like Math.random, see rng). A game with a window gets the player's real local date and time, read again about once a minute and when the app comes back (game.on("dayChanged") says when the day changes); `factoria test`, headless runs, `factoria call` and the MCP server get a fixed date, 2026-01-01 at 00:00:00 unless --date says another; a replay (--input) plays with the date and time it was recorded on. Tests set it with game.setDate("2026-10-23T23:59:30"). Example: const t = game.today(); rng.seed(t.year * 10000 + t.month * 100 + t.day); for a different challenge every day.
      * @since 0.3.0

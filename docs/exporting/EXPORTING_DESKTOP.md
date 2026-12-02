@@ -587,6 +587,13 @@ player with one that does not check (or patches the check out) can run a changed
 the player it was exported with. Scripts compiled to bytecode can still be decompiled, and the assets are in memory in the clear
 while the game runs. Protection makes copying and changing the files of a game take effort; it does not make it impossible.
 
+**What the game can see.** `game.integrity()` tells a script whether its pack's signature verified, and whether the running
+executable passed the operating system's code-signature check or matches the SHA-256 the export recorded in the signed pack (a
+`.player-hash` entry, written on a signed export after the player was patched with the keys). That lets an online game refuse a
+changed client politely; it is made by the client itself, so a server must not trust it alone
+([game.integrity()](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files), which also says
+how it pairs with the store's integrity service).
+
 **What it costs.** Opening a block takes a ChaCha20-Poly1305 decryption (encrypted) and a SHA-256 (signed), on top of the
 decompression that was there already. The export measures it on your machine: right after the pack is written it reads every file
 once through the protected pack and, for comparison, through an unprotected pack of the same files (a pack over 256 MiB is not

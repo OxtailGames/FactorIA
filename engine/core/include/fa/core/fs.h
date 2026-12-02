@@ -27,7 +27,8 @@
 
 namespace fa {
 struct PackOpenOptions;  // fa/core/pack.h
-}
+class PackReader;        // fa/core/pack.h
+}  // namespace fa
 
 namespace fa::fs {
 
@@ -102,6 +103,8 @@ Result<void> mount_pack(const std::filesystem::path& packFile);
 Result<void> mount_pack(const std::filesystem::path& packFile, const PackOpenOptions& options);
 void unmount_pack();
 bool pack_mounted();
+// The mounted pack's reader (null when none is mounted): what game.integrity() reports about the pack (fa/core/integrity.h).
+std::shared_ptr<const PackReader> mounted_pack();
 
 // Platform backends (called once by fa_platform at startup on mobile).
 void set_android_asset_manager(void* aassetManager);
