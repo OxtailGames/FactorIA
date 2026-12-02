@@ -56,18 +56,20 @@ using StageCompiler =
 // `compile` and stores the result. `keyBase` says what every blob of this run depends on ("d3d11|<version>|<flags>"); the
 // source, entry and target are added to it. Returns false when the stage could not be compiled. `cache` may be disabled
 // (then it only compiles). Counts into `stats`.
-bool cached_stage_bytecode(const std::filesystem::path& cacheDir, std::string_view keyBase, std::string_view label,
-                           std::string_view stage, const gpu::ShaderFunction& fn, const StageCompiler& compile,
-                           std::vector<std::uint8_t>& out, ShaderBuildStats& stats);
+bool cached_stage_bytecode(const std::filesystem::path& cacheDir, std::string_view keyBase, std::string_view stage,
+                           const gpu::ShaderFunction& fn, const StageCompiler& compile, std::vector<std::uint8_t>& out,
+                           ShaderBuildStats& stats);
 
-// A cache file name for a program label and stage: letters, digits, '.', '_' and '-' only, bounded, unique per label.
-// `variant` (a few hex characters of the hash of the whole cache key: engine version, flags, source) is appended, so two
-// engine versions, or two games with a material of the same path, keep separate files instead of replacing each other's
-// entry on every start. The folder grows by one small file per shader per version; deleting it is always safe.
-std::string shader_cache_file_name(std::string_view label, std::string_view stage, std::string_view variant = {});
+// The cache file name of a stage: "shader-<stage>-<first 16 hex characters of the hash of the whole key>" (engine version,
+// flags, source, entry, target), letters, digits and '-' only. It names the content, not the program: two programs with the
+// same stage source (a material's mesh and mesh_skin share their fragment shader, two materials made from one twin share
+// every stage) read one file, so the 125 KB lighting shader of a mesh material, 15 s of D3DCompile, is compiled once.
+// Two engine versions or two games keep separate files instead of replacing each other's entry on every start; the
+// folder grows by one small file per distinct stage per version; deleting it is always safe.
+std::string shader_cache_file_name(std::string_view stage, std::string_view keyHash);
 
-// Device::make_shader through the cache layer. `label` names the program in the cache file and logs (desc.label when
-// null or empty).
+// Device::make_shader through the cache layer. `label` names the program for the caller (desc.label when null or empty);
+// the cache files are named by content (shader_cache_file_name).
 gpu::Shader make_shader(gpu::Device& device, const gpu::ShaderDesc& desc, const char* label = nullptr);
 // The cache layer itself, for a caller that makes the program some other way: `make` is called
 // once, with the desc to make (`prepared`: the stages compiled to bytecode on D3D11 and D3D12, decoded SPIR-V on Vulkan) or nullptr for `desc` itself

@@ -835,7 +835,8 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
     REQUIRE(fn != std::string::npos);
     const std::string body = glsl.substr(fn, glsl.find("\n}\n", fn) - fn);
     CHECK(body.find("fa_ct_b.z > 0.5") != std::string::npos);
-    CHECK(body.find("min(rt.g, fa_shadow_sun(") != std::string::npos);
+    // The cascades are asked at ONE place (D3D's compiler inlines every call), and the darker of the two wins there.
+    CHECK(body.find("min(rt_vis, sun)") != std::string::npos);
     // The depth match between the mask's pixel and the fragment follows the surface's slope (MSAA grazing angles): no
     // pixel flips between the mask and the cascades.
     // The slope is taken once per fragment, at the start of main (fa_cluster_begin), never inside a light's branch (a

@@ -236,4 +236,6 @@ missing the whole cache.
 
 With the Visual Studio presets CMake cannot launch ccache: copy `ccache.exe` (not a Chocolatey or Scoop shim) as
 `cl.exe` into an empty folder and set the environment variables `CLToolPath=<that folder>` and `UseMultiToolTask=true`
-before building, as the Windows CI job does.
+before building, as the Windows CI job does. The CI jobs also set `CCACHE_COMPILERCHECK=content`: ccache then hashes the
+bytes of the real `cl.exe` instead of its modification time, so a cache survives a reinstall of the same Visual Studio
+(docs/design/BUILDING_CI.md, "Continuous integration (local, no GitHub minutes)").

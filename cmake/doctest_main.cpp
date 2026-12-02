@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The test executables of fa_authoring and of every module above it (tooling, mcp, dap, ai, editor, cli) see the header of
@@ -147,7 +149,76 @@ struct TrustFile {
     }
 };
 
+// A run whose test cases took at least kSlowestMinSeconds in all ends by listing its slowest cases and source files, one
+// "[fa-slowest] ..." line each, on stdout. ctest hides the output of a passing test but keeps it in LastTest.log, where
+// scripts/ci-perf-warnings.sh finds these lines and shows them in the CI job's log and summary, so a suite that got slow on
+// a CI machine (a software GPU, a slow disk) says which cases to look at. FA_TEST_SLOWEST=<n> lists n of each (default
+// 10; 0 turns the list off), FA_TEST_SLOWEST_MIN_S=<seconds> changes the 60 s threshold (0 lists them after any run).
+constexpr double kSlowestMinSeconds = 60.0;
+
+struct SlowestCases : doctest::IReporter {
+    struct Case {
+        double seconds;
+        std::string name, file;
+        int line;
+    };
+    std::vector<Case> cases;
+    const doctest::TestCaseData* current = nullptr;
+
+    explicit SlowestCases(const doctest::ContextOptions&) {}
+
+    static std::string base_name(const char* path) {
+        const std::string s = path;
+        const std::size_t slash = s.find_last_of("/\\");
+        return slash == std::string::npos ? s : s.substr(slash + 1);
+    }
+    void test_case_start(const doctest::TestCaseData& tc) override { current = &tc; }
+    void test_case_end(const doctest::CurrentTestCaseStats& st) override {
+        if (current)
+            cases.push_back({st.seconds, current->m_name, base_name(current->m_file.c_str()), static_cast<int>(current->m_line)});
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        int count = 10;
+        if (const char* v = std::getenv("FA_TEST_SLOWEST"); v && *v) count = std::atoi(v);
+        double total = 0;
+        for (const Case& c : cases) total += c.seconds;
+        double minSeconds = kSlowestMinSeconds;
+        if (const char* v = std::getenv("FA_TEST_SLOWEST_MIN_S"); v && *v) minSeconds = std::atof(v);
+        if (count <= 0 || cases.empty() || total < minSeconds) return;
+        std::vector<Case> byCase = cases;
+        std::sort(byCase.begin(), byCase.end(), [](const Case& a, const Case& b) { return a.seconds > b.seconds; });
+        std::vector<std::pair<std::string, std::pair<double, int>>> byFile;
+        for (const Case& c : cases) {
+            auto it = std::find_if(byFile.begin(), byFile.end(), [&](const auto& f) { return f.first == c.file; });
+            if (it == byFile.end()) it = byFile.insert(byFile.end(), {c.file, {0.0, 0}});
+            it->second.first += c.seconds;
+            it->second.second += 1;
+        }
+        std::sort(byFile.begin(), byFile.end(), [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
+        std::printf("[fa-slowest] %.1f s in %zu test cases; the slowest files and cases (FA_TEST_SLOWEST=0 hides this):\n", total,
+                    cases.size());
+        for (std::size_t i = 0; i < byFile.size() && i < static_cast<std::size_t>(count); ++i)
+            std::printf("[fa-slowest] file %8.2f s %5d cases  %s\n", byFile[i].second.first, byFile[i].second.second,
+                        byFile[i].first.c_str());
+        for (std::size_t i = 0; i < byCase.size() && i < static_cast<std::size_t>(count); ++i)
+            std::printf("[fa-slowest] case %8.2f s  %s:%d  %s\n", byCase[i].seconds, byCase[i].file.c_str(), byCase[i].line,
+                        byCase[i].name.c_str());
+        std::fflush(stdout);
+    }
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
 }  // namespace
+
+DOCTEST_REGISTER_LISTENER("fa_slowest", 1, SlowestCases);
 
 // A --release export signs game.pak with the project's key (export.protect). Tests that export without asking for it must not
 // write a key store into the home folder of whoever runs them, so the test process gets fixed test keys in the environment

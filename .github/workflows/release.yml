@@ -367,6 +367,7 @@ jobs:
         run: brew install ninja ccache
 
       # As in ci.yml: MSBuild runs ccache as cl.exe (CLToolPath), one source per call in parallel (UseMultiToolTask).
+      # CCACHE_COMPILERCHECK=content too: the CI caches this job reads were hashed with it (ci.yml, job `windows`).
       - name: Install ccache (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -374,7 +375,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/ccache-cl"
           cp "$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" "$RUNNER_TEMP/ccache-cl/cl.exe"
-          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; } >> "$GITHUB_ENV"
+          { echo "CLToolPath=$RUNNER_TEMP\ccache-cl"; echo "UseMultiToolTask=true"; echo "CCACHE_COMPILERCHECK=content"; } >> "$GITHUB_ENV"
 
       # The CI runs on main fill these caches (ci.yml); a release only reads them.
       - name: Restore ccache
@@ -713,6 +714,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Restores what ci.yml's "Android APK" job saved (main's newest cache: a tag's own scope has none), so the export
+      # downloads little from Maven Central, which answers 429 to a runner that asks for everything on every run. Never
+      # saved here: a tag's cache is visible to nothing but that tag.
+      - name: Restore Gradle cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-release-${{ github.run_id }}
+          restore-keys: gradle-${{ runner.os }}-
+
       # `factoria export --platform android` from the unpacked package, outside the checkout (whose path is compiled into
       # factoria, so the report must say "prebuilt"). It also builds the APK, with the Gradle wrapper it wrote into the
       # project and only the runner's Android SDK: the NDK and CMake folders are moved away (and the NDK variables are
@@ -740,8 +754,9 @@ jobs:
             cat "$tmp/android-report.json"
             cat "$tmp/android-export.err" >&2
             [[ "$status" == 0 ]] && break
-            if [[ "$attempt" == 1 ]] && grep -Eiqs 'could not (resolve|get|head|download)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code 5|sslhandshake' "$tmp/android-report.json" "$tmp/android-export.err"; then
-              echo "::warning::the Android export could not download a Gradle dependency; running it once more"
+            if [[ "$attempt" == 1 ]] && grep -Eiqs 'could not (resolve|get|head|download)|read timed out|connect timed out|connection (reset|timed out)|remote host terminated|premature end of content-length|received status code (429|5)|sslhandshake' "$tmp/android-report.json" "$tmp/android-export.err"; then
+              echo "::warning::the Android export could not download a Gradle dependency; waiting 120 s, then running it once more"
+              sleep 120
               continue
             fi
             exit "$status"

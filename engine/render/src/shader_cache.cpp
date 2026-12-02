@@ -163,24 +163,21 @@ Json ShaderBuildStats::to_json(const char* backend) const {
     return j;
 }
 
-std::string shader_cache_file_name(std::string_view label, std::string_view stage, std::string_view variant) {
-    std::string safe;
-    for (char c : label) {
-        const bool ok =
-            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
-        safe += ok ? c : '_';
-        if (safe.size() >= 60) break;
+std::string shader_cache_file_name(std::string_view stage, std::string_view keyHash) {
+    std::string name = "shader-";
+    for (char c : stage) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        name += ok ? c : '_';
+        if (name.size() >= 16) break;
     }
-    // Two labels that differ only in characters mapped to '_' (or past the limit) must not share a file.
-    const std::string hash = sha256_hex(label).substr(0, 8);
-    std::string name = "shader-" + safe + "-" + hash + "-" + std::string(stage);
-    if (!variant.empty()) name += "-" + std::string(variant.substr(0, 8));
+    name += "-";
+    for (char c : keyHash.substr(0, 16)) name += ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) ? c : '_';
     return name;
 }
 
-bool cached_stage_bytecode(const stdfs::path& cacheDir, std::string_view keyBase, std::string_view label,
-                           std::string_view stage, const gpu::ShaderFunction& fn, const StageCompiler& compile,
-                           std::vector<std::uint8_t>& out, ShaderBuildStats& stats) {
+bool cached_stage_bytecode(const stdfs::path& cacheDir, std::string_view keyBase, std::string_view stage,
+                           const gpu::ShaderFunction& fn, const StageCompiler& compile, std::vector<std::uint8_t>& out,
+                           ShaderBuildStats& stats) {
     ++stats.stages;
     Sha256 h;
     h.update(fn.source ? std::string_view(fn.source) : std::string_view());
@@ -190,7 +187,7 @@ bool cached_stage_bytecode(const stdfs::path& cacheDir, std::string_view keyBase
     h.update(fn.d3d11Target ? std::string_view(fn.d3d11Target) : std::string_view());
     const std::string key = std::string(keyBase) + "|src:" + h.finish_hex();
     const BlobCache cache(cacheDir, key);
-    const std::string name = shader_cache_file_name(label, stage, sha256_hex(key));
+    const std::string name = shader_cache_file_name(stage, sha256_hex(key));
     const BlobCache::Status status = cache.load(name, out);
     if (status == BlobCache::Status::Hit) {
         ++stats.cacheHits;
@@ -229,8 +226,10 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
     // keys of their own.
     const bool d3d12 = backend == gpu::Backend::D3d12;
     if (backend == gpu::Backend::D3d11 || d3d12) {
+        // The cache files are named by content: a program under another label (a material's mesh and mesh_skin, two
+        // materials with the same twin) reads the bytecode the first one stored.
+        (void)label;
         const bool cached = !fs::cache_dir().empty();
-        const std::string name = label && *label ? label : desc.label && *desc.label ? desc.label : "shader";
         const std::string keyBase =
             std::string(d3d12 ? "d3d12|" : "d3d11|") + FA_ENGINE_VERSION + "|" + kCompileFlagsText;
         gpu::ShaderDesc copy = desc;
@@ -254,8 +253,8 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
             if (!st.fn || st.fn->bytecode.ptr || !st.fn->source)
                 continue;  // given as bytecode already, or no such stage
             std::string error;
-            const bool made = cached ? cached_stage_bytecode(fs::cache_dir() / "shaders", keyBase, name, st.name,
-                                                             *st.fn, d3d_compile_stage, *st.bytes, g_stats)
+            const bool made = cached ? cached_stage_bytecode(fs::cache_dir() / "shaders", keyBase, st.name, *st.fn,
+                                                             d3d_compile_stage, *st.bytes, g_stats)
                                      : d3d_compile_stage(*st.fn, *st.bytes, error);
             if (!made) {
                 viaCache = false;  // the backend compiles it and reports what is wrong
