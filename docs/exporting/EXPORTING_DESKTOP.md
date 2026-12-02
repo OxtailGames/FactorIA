@@ -497,9 +497,10 @@ compress is stored as it is, and the report has a warning that counts them (the 
 With `export.scriptBytecode` on (the default; set `"export": { "scriptBytecode": false }` in `factoria.json` to turn it off), the
 `.js` and `.mjs` files go into the pack compiled to QuickJS bytecode, with the QuickJS of the player that ships with the game. They keep
 their paths (`scripts/player.js`), so `Script` components, `import`s between scripts and JSON imports are unchanged, and a pack can
-mix compiled and plain scripts. The source text is not shipped, but the file names and line numbers are: an error in the
-shipped game still reads `scripts/player.js:12:7: TypeError: ...` and the log and `script.errors` give the same file and line as in
-development. Loading a compiled script skips parsing, so large scripts start faster.
+mix compiled and plain scripts. The source text is never shipped. Whether the file names and line numbers are shipped depends on
+`export.scriptDebugInfo`: a release export leaves them out by default ([Scripts without their map](#scripts-without-their-map)); with
+`"scriptDebugInfo": true` an error in the shipped game still reads `scripts/player.js:12:7: TypeError: ...` and the log and
+`script.errors` give the same file and line as in development. Loading a compiled script skips parsing, so large scripts start faster.
 
 Bytecode only runs on the FactorIA that wrote it. Each compiled script carries the FactorIA and QuickJS versions, and a game that
 meets a script from another one says so instead of crashing:
@@ -519,6 +520,33 @@ them before you export). Without `--release`, and on Android and iOS, the settin
 Not shipped, so not compiled: `tools/` (JS tool modules, which are for development) and `tests/`. The player never reloads
 files while it runs (hot reload belongs to `factoria run` and the editor, which work on the project folder), and a compiled module keeps
 the name it was compiled under, so a pack is a fixed game: change a script, export again.
+
+#### Scripts without their map
+
+`export.scriptDebugInfo` decides whether the compiled scripts carry their file names and line tables. It is off in a release
+export (`factoria export --release`, the one that writes `game.pak`) and on in any other; set `"export": { "scriptDebugInfo": true }`
+in `factoria.json` to ship them in a release too. With it off, the pack holds bytecode with no source text, no file name and no line
+table: a player who opens the pack finds no path of your project in the scripts (QuickJS still keeps the names of functions and
+variables and the string literals, which the bytecode needs), and the scripts are smaller.
+
+A stack trace of such a game names the function and nothing else: `at onUpdate (<null>:0:1)`. The export therefore writes a MAP file
+beside the export, never inside the pack or the bundle: `<slug>-<platform>.scriptmap.json` (`<slug>-web.scriptmap.json` for the web
+export), listed in the export report as `scriptMap` and in `nextSteps`. Keep it with the build: it is the only way to read a player's
+stack trace. The map holds, per script, its path, the scripts it imports and every function with the line and column where it is
+defined, and a build id. The game logs the id once at start, `script build <id> (keep the export's .scriptmap.json to read stack
+traces)`, without any path, so a log says which map reads it.
+
+Turn a trace from a player's log into files with the command `script.symbolicate`:
+
+```
+factoria call script.symbolicate '{"map":"build/mygame-linux.scriptmap.json","trace":"<the log text>"}'
+```
+
+Every `(<null>:0:1)` frame is rewritten to the file and line where its function is defined (`player.js:16`). What the map cannot
+give is the line that failed inside the function (the line table is gone), and a name shared by several functions (two `onStart`) is
+narrowed by the frame that called it and otherwise listed as candidates. A map of another build is refused when the trace or the log
+carries a build id. A script that uses `import()` or `import.meta` keeps its file name and lines in the pack (QuickJS resolves
+those against the file name), and the export warning says which one.
 
 ### Icon and settings per platform
 

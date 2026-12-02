@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.41](chang
 
 ## Unreleased
 
+- **Scripts without their map.** A release export compiles its scripts with no file names and no line tables (`export.scriptDebugInfo`, off in a release export and on otherwise). The export writes a `<slug>-<platform>.scriptmap.json` beside the game (never inside the pack), and the new command `script.symbolicate` turns a stack trace from a player's log back into files and lines with it, refusing the map of another build (the game logs its build id at start). Scripts that use `import()` or `import.meta` keep their debug info, with a warning.
+
 ## 0.42.1
 
 The first release published since 0.39.0. The release builds of 0.40.0, 0.41.0 and 0.42.0 stopped just before publishing (the step that signs the list of checksums could not start on the publishing machine), so those versions never reached the download page or the editor's update: this release carries everything the notes of 0.42.0, 0.41.0 and 0.40.0 below and in `changelog/` describe, and nothing else changes in the engine. The signing step now installs the libraries it needs, says which one is missing if that fails, and runs on every change to the release workflow with a throwaway key, so a break shows before a release day; the release builds also retry the downloads and the Android export that failed on a network error (GitHub's release assets, the Steam Runtime image used to build the Linux package, Gradle), without relaxing any check of what is downloaded.

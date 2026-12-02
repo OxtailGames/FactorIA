@@ -166,6 +166,9 @@ struct ExportReport {
                        // export of a desktop game lists game.pak, not the files in it
     std::string pack;  // release desktop export: the game's pack, as a path relative to the folder it is in
                        // (game.pak: next to the executable, in Contents/Resources of a macOS app); else empty
+    std::string
+        scriptMap;  // release export without script debug info: the absolute path of the script map written NEXT TO the
+                    // export folder (never inside the pack); `script.symbolicate` reads it. Empty otherwise
     std::vector<std::string> packed;  // release desktop export: the project-relative paths in the pack, sorted
     std::vector<ExportPackCodec>
         packCodecs;                   // a pack was written (desktop --release, web): each codec that holds files

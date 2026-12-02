@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <set>
 
 #include <cctype>
 
@@ -15,6 +16,7 @@
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/pe_icon.h"
 #include "fa/tooling/plugin_manifest.h"
+#include "fa/tooling/script_map.h"
 #include "fa/tooling/setup.h"
 
 namespace fa::export_detail {
@@ -298,7 +300,7 @@ Result<void> install_player(const Project& p, const stdfs::path& player, const s
 // (pack_default_codec, or the one export.pack.codec names); the files go in the order play sessions first read them (fa/tooling/load_order.h) unless
 // export.pack.useLoadOrder is false or nothing was recorded.
 Result<void> pack_game(const Project& p, const std::string& platform, const std::vector<std::string>& files,
-                       const stdfs::path& packFile, ExportReport& report) {
+                       const stdfs::path& packFile, const stdfs::path& mapFile, ExportReport& report) {
     PackWriter writer;
     writer.set_flags(kPackFlagRelease);  // pack_game is only for release exports (desktop --release, web)
     const PackExportSettings& pack = p.settings.pack;
@@ -316,6 +318,11 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (auto it = pack.codecs.find(fs::extension(path)); it != pack.codecs.end()) return it->second;
         return std::nullopt;  // the writer picks pack_default_codec
     };
+    // export.scriptDebugInfo (off for a release export unless the project says so): the scripts are compiled without file
+    // names and line tables, and the map that gives them back is written beside the export, never into the pack.
+    const bool keepDebugInfo = p.settings.script_debug_info(true);
+    ScriptMap scriptMap;
+    std::vector<std::pair<std::string, std::string>> compiledScripts;
     for (const std::string& f : files) {
         const auto staged = p.staged.find(f);
         const stdfs::path from = staged != p.staged.end() ? staged->second : p.dir / f;
@@ -323,8 +330,28 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (p.settings.scriptBytecode && (ext == ".js" || ext == ".mjs")) {
             auto source = read_file(from);
             if (!source) return err("export: cannot read '" + f + "' to pack it (" + generic(from) + ")");
-            auto bytecode = compile_script_bytecode(*source, f);
+            bool keep = keepDebugInfo;
+            if (!keep && script_needs_module_location(*source)) {
+                keep = true;
+                scriptMap.keptDebugInfo.push_back(f);
+                report.warnings.push_back(
+                    "'" + f +
+                    "' uses import() or import.meta, which QuickJS can only run in a module that knows its own "
+                    "file name: its file name and line numbers stay in the pack (its stack frames are readable as they "
+                    "are, and the script map does not list it)");
+            }
+            std::vector<std::string> imports;
+            ScriptBytecodeOptions compileOptions;
+            compileOptions.debugInfo = keep;
+            compileOptions.imports = &imports;
+            auto bytecode = compile_script_bytecode(*source, f, compileOptions);
             if (bytecode.ok()) {
+                compiledScripts.emplace_back(f, std::string(bytecode->begin(), bytecode->end()));
+                if (!keep) {
+                    std::string warning;
+                    scriptMap.modules.push_back(make_script_map_module(f, *source, imports, warning));
+                    if (!warning.empty()) report.warnings.push_back(warning);
+                }
                 if (auto r = writer.add_bytes(f, std::move(bytecode.value()), codec_for(f)); !r.ok())
                     return err("export: " + r.error().message, r.error().hint);
                 continue;
@@ -336,6 +363,26 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         }
         if (auto r = writer.add_file(f, from, codec_for(f)); !r.ok())
             return err("export: " + r.error().message, r.error().hint);
+    }
+    std::error_code mapEc;
+    if (!scriptMap.modules.empty()) {
+        // Only the modules the map lists import each other for the map's purposes.
+        std::set<std::string> listed;
+        for (const ScriptMapModule& m : scriptMap.modules) listed.insert(m.file);
+        for (ScriptMapModule& m : scriptMap.modules)
+            std::erase_if(m.imports, [&](const std::string& i) { return !listed.count(i); });
+        scriptMap.game = p.name;
+        scriptMap.engine = script_bytecode_tag();
+        scriptMap.buildId = script_build_id(compiledScripts);
+        if (auto r = writer.add_bytes(kScriptBuildFile,
+                                      std::vector<std::uint8_t>(scriptMap.buildId.begin(), scriptMap.buildId.end()),
+                                      std::nullopt);
+            !r.ok())
+            return err("export: " + r.error().message, r.error().hint);
+        if (auto r = write_text(mapFile, scriptMap.to_json().dump(2) + "\n"); !r.ok()) return r;
+        report.scriptMap = generic(mapFile);
+    } else {
+        stdfs::remove(os_path(mapFile), mapEc);  // a map of an earlier export is not this build's
     }
     report.packOrder = "path";
     if (pack.useLoadOrder) {
@@ -363,6 +410,7 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
                                   st.firstCompressError + "): the game reads them fine, the pack is only bigger");
     report.pack = generic(packFile.filename());
     report.packed = files;
+    if (!scriptMap.modules.empty()) report.packed.push_back(kScriptBuildFile);  // the pack holds the build id too
     report.packBytes = st.packBytes;
     report.packFileBytes = st.bytes;
     report.packOrderedFiles = st.orderedFiles;
@@ -450,9 +498,19 @@ Result<void> copy_vendor_sdks(const ExportOptions& options, const Project& p, co
 
 }  // namespace
 
+std::string script_map_next_step(const ExportReport& report) {
+    return "Keep " + report.scriptMap +
+           ": it is the script map of this build. The scripts in the pack have no file names and no line numbers, so "
+           "a stack trace in a player's log reads \"at onUpdate (<null>)\"; `factoria call script.symbolicate "
+           "'{\"map\":\"" +
+           report.scriptMap +
+           "\",\"trace\":\"<the trace or the log>\"}'` turns it back into files and the lines where the functions are "
+           "defined. It is not part of the game: never ship it, and keep the map of every build you release";
+}
+
 Result<void> pack_project(const Project& p, const std::vector<std::string>& files, const stdfs::path& packFile,
-                          ExportReport& report) {
-    return pack_game(p, "web", files, packFile, report);
+                          const stdfs::path& mapFile, ExportReport& report) {
+    return pack_game(p, "web", files, packFile, mapFile, report);
 }
 
 // The entitlements of a signed macOS app, from the plugins' manifests: Xcode's build settings ($(TeamIdentifierPrefix),
@@ -546,7 +604,8 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     // The pack sits where the game/ folder would: next to the executable, in Contents/Resources of a macOS app.
     const stdfs::path packFile = gameDest.parent_path() / kPackFileName;
     if (options.release) {
-        if (auto r = pack_game(p, platform, files, packFile, report); !r.ok()) return r;
+        const stdfs::path mapFile = outRoot.parent_path() / (slug + "-" + platform + ".scriptmap.json");
+        if (auto r = pack_game(p, platform, files, packFile, mapFile, report); !r.ok()) return r;
         if (platform == "windows" && p.settings.pack.directStorage)
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {
@@ -666,6 +725,7 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
             (p.settings.scriptBytecode ? ", scripts compiled to bytecode" : ", scripts as source") + "), next to the " +
             (platform == "macos" ? "app's executable inside the .app" : "executable") +
             "; there is no game/ folder. Ship them together");
+    if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
     // After the next steps above, which they join: the vendors' DLLs and license texts, their obligations.
     if (platform == "windows")
         if (auto r = copy_vendor_sdks(options, p, exeDest.parent_path(), report); !r.ok()) return r;

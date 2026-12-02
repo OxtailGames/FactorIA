@@ -1133,6 +1133,7 @@ Json ExportReport::to_json() const {
                                        {"order", packOrder},
                                        {"orderedFiles", packOrderedFiles}});
     }
+    if (!scriptMap.empty()) j["scriptMap"] = scriptMap;
     if (!materials.empty()) j["materials"] = materials;
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
