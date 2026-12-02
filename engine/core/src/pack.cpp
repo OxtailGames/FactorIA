@@ -98,7 +98,97 @@ std::string hex_flags(std::uint32_t v) {
 }
 const char* const kAgain = "Export the game again with this FactorIA version (`factoria export --release`).";
 
+// ---- Format 3 (encryption and signature), shared by the writer and the reader -----------------------------------------
+constexpr std::size_t kSaltSize = 16, kKeyCheckSize = 8, kSaltAt = 16, kKeyCheckAt = 32;
+constexpr std::size_t kSealOverhead = crypto::kTagSize;  // a sealed block is this much larger than what it holds
+constexpr std::size_t kShaSize = crypto::kDigestSize;
+constexpr std::uint8_t kDomainBlock = 0, kDomainIndex = 1;
+constexpr const char kSignDomain[] = "FactorIA pack signature v3\n";
+const char* const kInstallAgain =
+    "Install the game again (or verify its files in the store you got it from). If this comes back, the drive or the "
+    "download is damaged.";
+
+struct KeyGuard {  // a key on the stack, wiped when it goes away
+    crypto::Key key{};
+    KeyGuard() = default;
+    KeyGuard(const KeyGuard&) = delete;
+    KeyGuard& operator=(const KeyGuard&) = delete;
+    ~KeyGuard() { crypto::secure_zero(key); }
+};
+
+// The key of one pack: HKDF-SHA256(project key, the header's salt, "FactorIA pack data key v3").
+Result<crypto::Key> derive_data_key(const crypto::Key& projectKey, crypto::ByteView salt) {
+    auto okm = crypto::hkdf_sha256(projectKey, salt, crypto::as_bytes("FactorIA pack data key v3"), crypto::kKeySize);
+    if (!okm.ok()) return okm.error();
+    crypto::Key key;
+    std::copy(okm.value().begin(), okm.value().end(), key.begin());
+    crypto::secure_zero(okm.value().data(), okm.value().size());
+    return key;
+}
+
+// What the header holds so a wrong key is told from a damaged pack: salt-free, so a changed salt is not "a wrong key".
+// A failed derivation is an error for the caller to report (never all zeros: a zero check would match another zero check).
+Result<std::array<std::uint8_t, kKeyCheckSize>> key_check_of(const crypto::Key& projectKey) {
+    auto okm = crypto::hkdf_sha256(projectKey, {}, crypto::as_bytes("FactorIA pack key check"), kKeyCheckSize);
+    if (!okm.ok()) return okm.error();
+    if (okm.value().size() != kKeyCheckSize)
+        return make_error("Cannot derive the pack's key check: the key derivation returned " +
+                              std::to_string(okm.value().size()) + " bytes instead of " + std::to_string(kKeyCheckSize),
+                          "This is a bug in the engine; report it.");
+    std::array<std::uint8_t, kKeyCheckSize> out{};
+    std::copy(okm.value().begin(), okm.value().end(), out.begin());
+    return out;
+}
+
+crypto::Nonce make_nonce(std::uint8_t domain, std::uint64_t counter) {
+    crypto::Nonce n{};
+    n[0] = domain;
+    for (int i = 0; i < 8; ++i) n[4 + std::size_t(i)] = std::uint8_t(counter >> (8 * i));
+    return n;
+}
+
+std::vector<std::uint8_t> block_aad(std::span<const std::uint8_t> header, std::uint32_t blockIndex, bool raw) {
+    std::vector<std::uint8_t> aad(header.begin(), header.end());
+    aad.push_back('B');
+    put_u32(aad, blockIndex);
+    aad.push_back(raw ? 1 : 0);
+    return aad;
+}
+
+std::vector<std::uint8_t> index_aad(std::span<const std::uint8_t> header) {
+    std::vector<std::uint8_t> aad(header.begin(), header.end());
+    aad.push_back('I');
+    return aad;
+}
+
+// What the signature covers: a domain string, the header, the index offset, the index bytes as stored.
+std::vector<std::uint8_t> signed_message(std::span<const std::uint8_t> header, std::uint64_t indexOffset,
+                                         std::span<const std::uint8_t> indexStored) {
+    std::vector<std::uint8_t> m(kSignDomain, kSignDomain + sizeof kSignDomain - 1);
+    m.insert(m.end(), header.begin(), header.end());
+    put_u64(m, indexOffset);
+    m.insert(m.end(), indexStored.begin(), indexStored.end());
+    return m;
+}
+
+Error pack_problem(const char* text, const std::string& name, const std::string& detail, std::string hint) {
+    return make_error(std::string(text) + " (" + name + ": " + detail + ")", std::move(hint));
+}
+Error tampered_pack(const std::string& name, const std::string& detail) {
+    return pack_problem(kPackTamperedText, name, detail, kInstallAgain);
+}
+
 }  // namespace
+
+PackErrorKind pack_error_kind(const Error& error) {
+    const auto starts = [&](const char* text) { return error.message.rfind(text, 0) == 0; };
+    if (starts(kPackTamperedText)) return PackErrorKind::Tampered;
+    if (starts(kPackKeyMissingText)) return PackErrorKind::KeyMissing;
+    if (starts(kPackWrongKeyText) || starts(kPackNotEncryptedText)) return PackErrorKind::WrongKey;
+    if (starts(kPackNotSignedText)) return PackErrorKind::NotSigned;
+    if (starts(kPackUntrustedText)) return PackErrorKind::UntrustedSigner;
+    return PackErrorKind::Other;
+}
 
 std::uint32_t pack_checksum(std::span<const std::uint8_t> data) { return xxh32(data.data(), data.size()); }
 
@@ -178,6 +268,18 @@ Result<void> PackWriter::add_file(std::string path, stdfs::path source, std::opt
 
 void PackWriter::set_order(std::vector<std::string> paths) { order_ = std::move(paths); }
 
+void PackWriter::set_encryption(const crypto::Key& key) {
+    clear_encryption();
+    key_ = key;
+}
+
+void PackWriter::clear_encryption() {
+    if (key_) crypto::secure_zero(*key_);
+    key_.reset();
+}
+
+PackWriter::~PackWriter() { clear_encryption(); }
+
 Result<PackStats> PackWriter::write(const stdfs::path& out) const {
     std::vector<const Item*> sorted;
     sorted.reserve(items_.size());
@@ -209,6 +311,46 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
             if (!placed.count(item)) dataOrder.push_back(item);
     }
 
+    // Format 3 (encryption and/or signature): the header carries the salt and the key check; a plain pack stays format 2.
+    const bool encrypted = key_.has_value(), signing = bool(sign_), v3 = encrypted || signing;
+    if (flags_ & (kPackFlagEncrypted | kPackFlagSigned))
+        return make_error("Cannot write the pack: set_flags was given the encrypted or signed bit",
+                          "Call PackWriter::set_encryption(key) and PackWriter::set_signer(sign) instead.");
+    const std::uint32_t flags = flags_ | (encrypted ? kPackFlagEncrypted : 0u) | (signing ? kPackFlagSigned : 0u);
+    KeyGuard dataKey;  // the key of this pack, wiped when write() returns
+    std::vector<std::uint8_t> header(kHeaderMagic, kHeaderMagic + 8);
+    put_u32(header, v3 ? kPackFormatVersion3 : kPackFormatVersion);
+    put_u32(header, flags);
+    if (v3) {
+        std::array<std::uint8_t, kSaltSize> salt{};
+        std::array<std::uint8_t, kKeyCheckSize> check{};
+        if (encrypted) {
+            if (auto r = crypto::random_bytes(salt); !r.ok()) return r.error();
+            auto derived = derive_data_key(*key_, salt);
+            if (!derived.ok()) return derived.error();
+            dataKey.key = derived.value();
+            crypto::secure_zero(derived.value());
+            auto keyCheck = key_check_of(*key_);
+            if (!keyCheck.ok()) return keyCheck.error();
+            check = keyCheck.value();
+        }
+        header.insert(header.end(), salt.begin(), salt.end());
+        header.insert(header.end(), check.begin(), check.end());
+    }
+    // The table index of each file's first block (the nonce and the AAD of a sealed block name it): blocks per file are
+    // known from its size, so this is the same numbering the index gets below.
+    std::unordered_map<const Item*, std::uint64_t> firstBlockOf;
+    {
+        std::uint64_t next = 0;
+        for (const Item* item : sorted) {
+            firstBlockOf.emplace(item, next);
+            next += item->size / kPackBlockSize + (item->size % kPackBlockSize != 0 ? 1 : 0);
+        }
+        if (next > 0xffffffffu)
+            return make_error("Cannot write the pack: it would have more than 4294967295 blocks",
+                              "Split the game's data.");
+    }
+
     stdfs::path tmp = out;
     tmp += ".tmp";
     const stdfs::path osTmp = fs::os_path(tmp);
@@ -227,15 +369,15 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
         position += size;
     };
 
-    std::vector<std::uint8_t> header(kHeaderMagic, kHeaderMagic + 8);
-    put_u32(header, kPackFormatVersion);
-    put_u32(header, flags_);
     put(header.data(), header.size());
+    stats.encrypted = encrypted;
+    stats.isSigned = signing;
 
     struct Written {
         Codec codec = Codec::Store;
         std::uint64_t offset = 0, stored = 0;
         std::vector<std::uint32_t> blockStored, blockChecksum;  // stored size (with kRawBit), checksum
+        std::vector<crypto::Digest> blockSha;                   // signed pack: SHA-256 of the stored bytes
     };
     std::unordered_map<const Item*, Written> written;
     written.reserve(sorted.size());
@@ -281,10 +423,20 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
                     keptRaw++;
                 }
             }
-            const std::span<const std::uint8_t> storedSpan = keep ? std::span<const std::uint8_t>(packed) : rawSpan;
+            std::span<const std::uint8_t> storedSpan = keep ? std::span<const std::uint8_t>(packed) : rawSpan;
+            std::vector<std::uint8_t> sealed;
+            if (encrypted) {  // compress, then seal: the stored block is the ciphertext and its tag
+                const auto tableIndex = std::uint32_t(firstBlockOf[item] + done / kPackBlockSize);
+                auto s = crypto::aead_seal(dataKey.key, make_nonce(kDomainBlock, tableIndex),
+                                           block_aad(header, tableIndex, !keep), storedSpan);
+                if (!s.ok()) return fail("Cannot encrypt '" + item->path + "': " + s.error().message, s.error().hint);
+                sealed = std::move(s.value());
+                storedSpan = sealed;
+            }
             put(storedSpan.data(), storedSpan.size());
             w.blockStored.push_back(std::uint32_t(storedSpan.size()) | (keep ? 0u : kRawBit));
-            w.blockChecksum.push_back(xxh32(storedSpan.data(), storedSpan.size()));
+            w.blockChecksum.push_back(signing ? 0u : xxh32(storedSpan.data(), storedSpan.size()));
+            if (signing) w.blockSha.push_back(crypto::sha256(storedSpan));
             w.stored += storedSpan.size();
             anyCompressed = anyCompressed || keep;
             done += want;
@@ -333,11 +485,29 @@ Result<PackStats> PackWriter::write(const stdfs::path& out) const {
         const Written& w = written[item];
         for (std::size_t b = 0; b < w.blockStored.size(); ++b) {
             put_u32(index, w.blockStored[b]);
-            put_u32(index, w.blockChecksum[b]);
+            if (signing)
+                index.insert(index.end(), w.blockSha[b].begin(), w.blockSha[b].end());
+            else
+                put_u32(index, w.blockChecksum[b]);
         }
     }
-    put_u32(index, xxh32(index.data(), index.size()));
+    if (!v3) put_u32(index, xxh32(index.data(), index.size()));  // format 3: the tag or the signature covers the index
+    if (encrypted) {
+        auto s = crypto::aead_seal(dataKey.key, make_nonce(kDomainIndex, 0), index_aad(header), index);
+        if (!s.ok()) return fail("Cannot encrypt the index: " + s.error().message, s.error().hint);
+        index = std::move(s.value());
+    }
     put(index.data(), index.size());
+    if (signing) {
+        auto signature = sign_(signed_message(header, indexOffset, index));
+        if (!signature.ok()) return fail("Cannot sign the pack: " + signature.error().message, signature.error().hint);
+        if (signature.value().size() != crypto::kSignatureFileSize ||
+            !crypto::parse_signature_file(signature.value()).ok())
+            return fail("Cannot sign the pack: the signer returned " + std::to_string(signature.value().size()) +
+                            " bytes that are not a signature file",
+                        "A signer returns crypto::encode_signature_file(keyId, signature): 78 bytes.");
+        put(signature.value().data(), signature.value().size());
+    }
     std::vector<std::uint8_t> footer;
     put_u64(footer, indexOffset);
     put_u64(footer, index.size());
@@ -387,6 +557,7 @@ struct PackReader::Direct {
 };
 
 PackReader::~PackReader() {
+    crypto::secure_zero(dataKey_);
     direct_.reset();  // DirectStorage's handle of the file goes first, so the registry below is right about it too
     if (!inMemory_) detail::pack_unmap(map_, mapSize_, mapping_);  // open_memory's bytes are not a mapping
     detail::pack_close(native_);
@@ -421,7 +592,8 @@ Result<std::shared_ptr<const PackReader>> PackReader::open(const stdfs::path& fi
     return finish_open(std::move(pack), name, fileSize, &file, options);
 }
 
-Result<std::shared_ptr<const PackReader>> PackReader::open_memory(std::vector<std::uint8_t> bytes, std::string name) {
+Result<std::shared_ptr<const PackReader>> PackReader::open_memory(std::vector<std::uint8_t> bytes, std::string name,
+                                                                  const PackOpenOptions& options) {
     std::shared_ptr<PackReader> pack(new PackReader());
     pack->file_ = fs::path_from_utf8(name);
     pack->inMemory_ = true;
@@ -429,7 +601,7 @@ Result<std::shared_ptr<const PackReader>> PackReader::open_memory(std::vector<st
     pack->map_ = pack->memory_.data();
     pack->mapSize_ = pack->memory_.size();
     const std::uint64_t size = pack->mapSize_;
-    return finish_open(std::move(pack), "'" + name + "'", size, nullptr, {});
+    return finish_open(std::move(pack), "'" + name + "'", size, nullptr, options);
 }
 
 Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_ptr<PackReader> pack,
@@ -437,7 +609,7 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                                                                   const stdfs::path* file,
                                                                   const PackOpenOptions& options) {
     const std::string again = kAgain;
-    std::uint8_t header[kHeaderSize];
+    std::uint8_t header[kPackHeaderSizeV3];
     if (fileSize < kHeaderSize + kFooterSize || !pack->read_at(0, header, kHeaderSize))
         return make_error("The game pack " + name + " is too small to be a pack (" + std::to_string(fileSize) +
                               " bytes)",
@@ -447,28 +619,58 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                               " is not a FactorIA game pack (it does not start with the pack signature)",
                           "Pass the game.pak that `factoria export --release` wrote, or a game folder.");
     const auto version = std::uint32_t(get_le(header + 8, 4));
-    if (version != 1 && version != kPackFormatVersion)
+    if (version < 1 || version > kPackFormatVersion3)
         return make_error("The game pack " + name + " has format version " + std::to_string(version) +
-                              "; this FactorIA reads versions 1 and " + std::to_string(kPackFormatVersion),
+                              "; this FactorIA reads versions 1, 2 and " + std::to_string(kPackFormatVersion3),
                           again);
     pack->version_ = version;
-    if (version == 2) {  // format 1 had a reserved word that was never read: it stays 0 for us
+    const bool v3 = version == kPackFormatVersion3;
+    if (v3) {
+        if (fileSize < kPackHeaderSizeV3 + kFooterSize ||
+            !pack->read_at(kHeaderSize, header + kHeaderSize, kPackHeaderSizeV3 - kHeaderSize))
+            return make_error("The game pack " + name + " is too small to be a pack (" + std::to_string(fileSize) +
+                                  " bytes)",
+                              "It was probably cut short while it was copied or downloaded. " + again);
+        std::copy(header, header + kPackHeaderSizeV3, pack->header_.begin());
+        pack->headerSize_ = kPackHeaderSizeV3;
+    }
+    if (version >= 2) {  // format 1 had a reserved word that was never read: it stays 0 for us
         const auto flags = std::uint32_t(get_le(header + 12, 4));
-        if (flags & ~kPackKnownFlags)
+        const std::uint32_t known = v3 ? kPackKnownFlags : std::uint32_t(kPackFlagRelease);
+        if (flags & ~known)
             return make_error("The game pack " + name + " uses pack flags this FactorIA does not know (0x" +
-                                  hex_flags(flags & ~kPackKnownFlags) + ")",
+                                  hex_flags(flags & ~known) + ")",
                               "It was made by a newer FactorIA. Export the game again with this version, or update the "
                               "player.");
+        if (v3 && !(flags & (kPackFlagEncrypted | kPackFlagSigned)))
+            return make_error("The game pack " + name +
+                                  " is damaged (a format 3 pack is encrypted or signed, and its "
+                                  "header says neither)",
+                              again);
         pack->flags_ = flags;
     }
+    const bool encrypted = (pack->flags_ & kPackFlagEncrypted) != 0, signedPack = (pack->flags_ & kPackFlagSigned) != 0;
+    const std::uint64_t headerSize = pack->headerSize_;
+    const std::uint64_t tail = kFooterSize + (signedPack ? crypto::kSignatureFileSize : 0);
     std::uint8_t footer[kFooterSize];
     if (!pack->read_at(fileSize - kFooterSize, footer, kFooterSize) || std::memcmp(footer + 16, kFooterMagic, 8) != 0)
         return make_error("The game pack " + name + " is incomplete (its end marker is missing)",
                           "It was probably cut short while it was copied or downloaded. " + again);
+    if (encrypted && !options.key)
+        return pack_problem(
+            kPackKeyMissingText, name, "the pack is encrypted",
+            "Install the game again if this copy is incomplete. A developer opens it with the project's "
+            "key (PackOpenOptions::key).");
+    if (options.requireSignature && !signedPack)
+        return pack_problem(kPackNotSignedText, name, "this copy of the game only runs signed files",
+                            "Install the game again from where you got it. A developer exports it with signing on.");
+    if (options.requireEncryption && !encrypted)
+        return pack_problem(kPackNotEncryptedText, name, "this copy of the game only runs encrypted files",
+                            "Install the game again from where you got it. A developer exports it with encryption on.");
     const std::uint64_t indexOffset = get_le(footer, 8), indexSize = get_le(footer + 8, 8);
-    const std::uint64_t minIndex = version == 1 ? 4 : 16;
-    if (indexOffset < kHeaderSize || indexSize < minIndex || indexOffset > fileSize - kFooterSize ||
-        indexSize != fileSize - kFooterSize - indexOffset)
+    const std::uint64_t minIndex = version == 1 ? 4 : v3 ? (encrypted ? 12 + kSealOverhead : 12) : 16;
+    if (fileSize < headerSize + tail || indexOffset < headerSize || indexSize < minIndex ||
+        indexOffset > fileSize - tail || indexSize != fileSize - tail - indexOffset)
         return make_error("The game pack " + name + " is damaged (its index is outside the file)", again);
     if (indexSize > std::uint64_t(SIZE_MAX / 2))
         return make_error("The game pack " + name + " has an index too big for this device (" +
@@ -479,6 +681,72 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
     index.resize(std::size_t(indexSize));
     if (!pack->read_at(indexOffset, index.data(), indexSize))
         return make_error("Cannot read the index of the game pack " + name, "Check that the file can be read.");
+    if (signedPack) {
+        // The signature covers the header and the index as stored, before anything of it is decrypted or parsed.
+        std::uint8_t sig[crypto::kSignatureFileSize];
+        if (!pack->read_at(indexOffset + indexSize, sig, sizeof sig))
+            return make_error("Cannot read the signature of the game pack " + name, "Check that the file can be read.");
+        auto parsed = crypto::parse_signature_file(crypto::ByteView(sig, sizeof sig));
+        if (!parsed.ok()) return tampered_pack(name, "its signature is damaged: " + parsed.error().message);
+        pack->signer_ = parsed.value().keyId;
+        const std::vector<std::uint8_t> message = signed_message(pack->header_, indexOffset, index);
+        bool known = false, good = false;
+        for (const crypto::Ed25519PublicKey& key : options.trustedKeys) {
+            if (crypto::key_id_of(key) != parsed.value().keyId) continue;
+            known = true;
+            if (crypto::ed25519_check(key, message, parsed.value().signature) == crypto::VerifyStatus::Ok) {
+                good = true;
+                break;
+            }
+        }
+        if (known && !good)
+            return tampered_pack(name, "its signature (key " + crypto::hex_encode(parsed.value().keyId) +
+                                           ") does not match its files");
+        if (!known && options.requireSignature)
+            return pack_problem(kPackUntrustedText, name,
+                                "it was signed with key " + crypto::hex_encode(parsed.value().keyId) +
+                                    (options.trustedKeys.empty() ? ", and this copy has no trusted key" : ""),
+                                "Install the game again from where you got it, or update the game: this copy only runs "
+                                "files signed by its own publisher.");
+        pack->verified_ = good;
+    }
+    if (encrypted) {
+        const auto check = key_check_of(*options.key);
+        if (!check.ok()) return check.error();
+        if (!crypto::constant_time_equal(check.value(),
+                                         crypto::ByteView(pack->header_.data() + kKeyCheckAt, kKeyCheckSize))) {
+            // A key check that differs is a wrong key, or a header that was changed: told apart by the index. The index's
+            // AAD holds the header bytes, so it is opened with the header as it would be with THIS key's check; if it
+            // authenticates, the pack was written with this key and only the check bytes were changed (a signature
+            // from a trusted signer, when options ask for one or name a trusted key, caught any change of the header before
+            // this point; an unsigned pack, or one whose signer is not trusted, has no such guard). The check is not secret and the probe
+            // gives a holder of the wrong key nothing: the index does not open under another key.
+            KeyGuard probeKey;
+            auto probeDerived =
+                derive_data_key(*options.key, crypto::ByteView(pack->header_.data() + kSaltAt, kSaltSize));
+            if (!probeDerived.ok()) return probeDerived.error();
+            probeKey.key = probeDerived.value();
+            crypto::secure_zero(probeDerived.value());
+            auto expectedHeader = pack->header_;
+            std::copy(check.value().begin(), check.value().end(), expectedHeader.begin() + kKeyCheckAt);
+            auto probed =
+                crypto::aead_open(probeKey.key, make_nonce(kDomainIndex, 0), index_aad(expectedHeader), index);
+            const bool probeOk = probed.ok();
+            if (probeOk) crypto::secure_zero(probed.value().data(), probed.value().size());
+            if (probeOk) return tampered_pack(name, "its key check was changed");
+            return pack_problem(kPackWrongKeyText, name, "its key check does not match",
+                                "This copy of the game was built with another key than the one its files were exported "
+                                "with. Install the game again; a developer exports it again with the project's key.");
+        }
+        auto derived = derive_data_key(*options.key, crypto::ByteView(pack->header_.data() + kSaltAt, kSaltSize));
+        if (!derived.ok()) return derived.error();
+        pack->dataKey_ = derived.value();
+        crypto::secure_zero(derived.value());
+        auto plain = crypto::aead_open(pack->dataKey_, make_nonce(kDomainIndex, 0), index_aad(pack->header_), index);
+        if (!plain.ok()) return tampered_pack(name, "its index does not decrypt");
+        index = std::move(plain.value());
+    }
+    const std::uint64_t plainIndexSize = index.size();
     auto cut = [&] { return make_error("The game pack " + name + " is damaged (its index is cut short)", again); };
     std::size_t at = 0;
     std::uint64_t count = 0, blockTotal = 0;
@@ -486,12 +754,14 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         count = get_le(index.data(), 4);
         at = 4;
     } else {
-        const std::size_t body = index.size() - 4;
-        if (xxh32(index.data(), body) != read32(index.data() + body))
-            return make_error("The game pack " + name + " is damaged (its index does not match its checksum)",
-                              "The file changed after it was written (a bad copy, a damaged drive or download). " +
-                                  again);
-        index.resize(body);
+        if (version == 2) {
+            const std::size_t body = index.size() - 4;
+            if (xxh32(index.data(), body) != read32(index.data() + body))
+                return make_error("The game pack " + name + " is damaged (its index does not match its checksum)",
+                                  "The file changed after it was written (a bad copy, a damaged drive or download). " +
+                                      again);
+            index.resize(body);
+        }
         count = get_le(index.data(), 4);
         pack->blockSize_ = read32(index.data() + 4);
         blockTotal = get_le(index.data() + 8, 4);
@@ -501,8 +771,10 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                                   std::to_string(pack->blockSize_) + " is not possible)",
                               again);
     }
-    pack->entries_.reserve(std::size_t(std::min<std::uint64_t>(count, indexSize / 18)));
+    pack->entries_.reserve(std::size_t(std::min<std::uint64_t>(count, plainIndexSize / 18)));
     const std::uint64_t entryTail = version == 1 ? 16 : 29;  // the bytes after the path
+    const std::uint64_t tableEntry = signedPack ? 4 + kShaSize : 8;
+    const std::uint64_t overhead = encrypted ? kSealOverhead : 0;
     std::uint64_t nextBlock = 0;
     for (std::uint64_t i = 0; i < count; ++i) {
         if (at + 2 > index.size()) return cut();
@@ -541,7 +813,7 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
             nextBlock += blocks;
         }
         at += std::size_t(entryTail);
-        if (e.offset < kHeaderSize || e.offset > indexOffset || e.stored > indexOffset - e.offset)
+        if (e.offset < headerSize || e.offset > indexOffset || e.stored > indexOffset - e.offset)
             return make_error("The game pack " + name + " is damaged ('" + e.path + "' lies outside the file)", again);
         if (!pack->entries_.empty() && !(pack->entries_.back().path < e.path))
             return make_error("The game pack " + name + " is damaged (its index is not sorted at '" + e.path + "')",
@@ -552,17 +824,23 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         if (at != index.size())
             return make_error("The game pack " + name + " is damaged (its index has bytes after the last file)", again);
     } else {
-        if (nextBlock != blockTotal || index.size() - at != blockTotal * 8)
+        if (nextBlock != blockTotal || index.size() - at != blockTotal * tableEntry)
             return make_error("The game pack " + name + " is damaged (its block table does not match its files)",
                               again);
         pack->blocks_.resize(std::size_t(blockTotal));
+        if (signedPack) pack->hashes_.resize(std::size_t(blockTotal));
         for (const Entry& e : pack->entries_) {
             std::uint64_t offset = e.offset, sum = 0;
             for (std::uint32_t k = 0; k < e.blockCount; ++k) {
                 Block& b = pack->blocks_[e.firstBlock + k];
                 const std::uint32_t word = read32(&index[at]);
-                b.checksum = read32(&index[at + 4]);
-                at += 8;
+                if (signedPack) {
+                    std::copy(index.begin() + std::ptrdiff_t(at + 4), index.begin() + std::ptrdiff_t(at + 4 + kShaSize),
+                              pack->hashes_[e.firstBlock + k].begin());
+                } else {
+                    b.checksum = read32(&index[at + 4]);
+                }
+                at += std::size_t(tableEntry);
                 b.raw = (word & kRawBit) != 0;
                 b.stored = word & ~kRawBit;
                 b.offset = offset;
@@ -570,9 +848,13 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
                     std::min<std::uint64_t>(pack->blockSize_, e.size - std::uint64_t(k) * pack->blockSize_);
                 // A compressed block must be smaller than what it decodes to, and able to hold it: checked here, so no
                 // read allocates or decodes a size the block could never give (a hostile index with a right checksum).
-                const bool fits = b.raw ? b.stored == decoded
-                                        : (b.stored > 0 && b.stored < decoded &&
-                                           decoded <= codec::max_decoded_size(e.codec, b.stored));
+                // A sealed block holds `overhead` more bytes (the tag) than what it carries.
+                const bool sealedOk = b.stored >= overhead;
+                const std::uint64_t payload = sealedOk ? b.stored - overhead : 0;
+                const bool fits =
+                    sealedOk && (b.raw ? payload == decoded
+                                       : (payload > 0 && payload < decoded &&
+                                          decoded <= codec::max_decoded_size(e.codec, std::size_t(payload))));
                 if (!fits || (e.codec == Codec::Store && !b.raw))
                     return make_error("The game pack " + name + " is damaged (block " + std::to_string(k + 1) +
                                           " of '" + e.path + "' has an impossible size)",
@@ -598,7 +880,7 @@ Result<std::shared_ptr<const PackReader>> PackReader::finish_open(std::shared_pt
         const bool gdeflate = std::any_of(pack->entries_.begin(), pack->entries_.end(), [](const Entry& e) {
             return e.codec == Codec::GDeflate && e.blockCount > 0;
         });
-        if (gdeflate) pack->direct_ = std::make_shared<Direct>();
+        if (gdeflate && pack->direct_storage_possible()) pack->direct_ = std::make_shared<Direct>();
     }
     return std::shared_ptr<const PackReader>(std::move(pack));
 }
@@ -643,10 +925,38 @@ Codec PackReader::codec_of(std::string_view path) const {
 }
 
 Error PackReader::damaged(const Entry& e, std::uint32_t block, const std::string& what) const {
+    if (version_ ==
+        kPackFormatVersion3)  // a player's wording: the files were changed (the path and block are for the log)
+        return tampered_pack(quoted(file_), "block " + std::to_string(block + 1) + " of " +
+                                                std::to_string(e.blockCount) + " of '" + e.path + "' " + what);
     return make_error("The game pack " + quoted(file_) + " is damaged: block " + std::to_string(block + 1) + " of " +
                           std::to_string(e.blockCount) + " of '" + e.path + "' " + what,
                       std::string("The file changed after it was written (a bad copy, a damaged drive or download). ") +
                           kAgain);
+}
+
+bool PackReader::stored_ok(std::size_t blockIndex, const Block& b, const std::uint8_t* bytes) const {
+    if (version_ == kPackFormatVersion3 && is_signed()) {
+        // Also for an encrypted AND signed pack, where the AEAD tag authenticates the block again: the hash is NOT
+        // redundant. The tag proves the block was sealed by someone who holds the pack key, and that key ships inside the
+        // game (crypto.h: it stops casual editing, not a determined person), so whoever extracted it can seal other bytes
+        // under the same nonce and AAD and the tag still opens. Only this hash, which the signed index carries, ties the
+        // block to the publisher's signature. Skipping it would make the signature of such a pack cover the index and
+        // nothing of the data. (tests: "a block sealed again with the pack key is refused in a signed pack".)
+        hashed_.fetch_add(b.stored, std::memory_order_relaxed);
+        const crypto::Digest d = crypto::sha256(crypto::ByteView(bytes, b.stored));
+        return crypto::constant_time_equal(d, hashes_[blockIndex]);
+    }
+    return xxh32(bytes, b.stored) == b.checksum;
+}
+
+Result<std::vector<std::uint8_t>> PackReader::open_block(std::size_t blockIndex, const Block& b,
+                                                         const std::uint8_t* bytes) const {
+    auto plain =
+        crypto::aead_open(dataKey_, make_nonce(kDomainBlock, blockIndex),
+                          block_aad(header_, std::uint32_t(blockIndex), b.raw), crypto::ByteView(bytes, b.stored));
+    if (plain.ok()) decrypted_.fetch_add(plain.value().size(), std::memory_order_relaxed);
+    return plain;
 }
 
 void PackReader::count(std::uint64_t bytes, std::uint64_t stored) const {
@@ -656,6 +966,7 @@ void PackReader::count(std::uint64_t bytes, std::uint64_t stored) const {
 }
 
 bool PackReader::direct_range(const Entry& e, std::uint64_t from, std::span<std::uint8_t> out) const {
+    if (!direct_storage_possible()) return false;  // encrypted or signed: the CPU path decrypts and verifies
     Direct& d = *direct_;
     if (d.off.load(std::memory_order_acquire)) return false;
     std::call_once(d.opened, [&] {
@@ -761,8 +1072,9 @@ Result<void> PackReader::decode_range(const Entry& e, std::uint64_t from, std::s
         return {};
     }
     const std::uint64_t B = blockSize_, end = from + out.size();
-    std::vector<std::uint8_t> storedBuf,
-        decodedBuf;  // at most one block each, only when the block cannot go to `out` directly
+    const bool sealed = is_encrypted();
+    std::vector<std::uint8_t> storedBuf, decodedBuf,
+        plainBuf;  // at most one block each, only when the block cannot go to `out` directly
     for (std::uint64_t k = from / B; k * B < end; ++k) {
         const Block& b = blocks_[std::size_t(e.firstBlock + k)];
         const std::uint64_t blockStart = k * B;
@@ -774,7 +1086,7 @@ Result<void> PackReader::decode_range(const Entry& e, std::uint64_t from, std::s
         const std::uint8_t* src = nullptr;
         if (map_) {
             src = map_ + b.offset;
-        } else if (b.raw && whole) {
+        } else if (b.raw && whole && !sealed) {
             if (!read_at(b.offset, dest, b.stored)) return readError();
             src = dest;
         } else {
@@ -782,12 +1094,23 @@ Result<void> PackReader::decode_range(const Entry& e, std::uint64_t from, std::s
             if (!read_at(b.offset, storedBuf.data(), b.stored)) return readError();
             src = storedBuf.data();
         }
-        if (xxh32(src, b.stored) != b.checksum) return damaged(e, std::uint32_t(k), "does not match its checksum");
+        const std::size_t blockIndex = std::size_t(e.firstBlock + k);
+        if (!stored_ok(blockIndex, b, src))
+            return damaged(e, std::uint32_t(k),
+                           is_signed() ? "does not match its SHA-256" : "does not match its checksum");
+        std::size_t payload = b.stored;
+        if (sealed) {  // the stored bytes are the ciphertext and its tag: open them, then carry on with the plain bytes
+            auto plain = open_block(blockIndex, b, src);
+            if (!plain.ok()) return damaged(e, std::uint32_t(k), "does not decrypt (it was changed)");
+            plainBuf = std::move(plain.value());
+            src = plainBuf.data();
+            payload = plainBuf.size();
+        }
         if (b.raw) {
             if (src != dest) std::memcpy(dest, src + (partStart - blockStart), std::size_t(partEnd - partStart));
             continue;
         }
-        const std::span<const std::uint8_t> block(src, b.stored);
+        const std::span<const std::uint8_t> block(src, payload);
         if (whole) {
             if (auto d = decompress_into(e.codec, block, std::span<std::uint8_t>(dest, std::size_t(blockLen))); !d.ok())
                 return damaged(e, std::uint32_t(k), "cannot be decoded (" + d.error().message + ")");
@@ -841,10 +1164,11 @@ Result<fs::FileView> PackReader::view(std::string_view path) const {
     auto found = find_file(path);
     if (!found.ok()) return found.error();
     const Entry& e = *found.value();
-    if (map_ && e.codec == Codec::Store && e.size > 0) {
+    if (map_ && e.codec == Codec::Store && e.size > 0 && !is_encrypted()) {
         for (std::uint32_t k = 0; k < e.blockCount; ++k) {
             const Block& b = blocks_[std::size_t(e.firstBlock) + k];
-            if (xxh32(map_ + b.offset, b.stored) != b.checksum) return damaged(e, k, "does not match its checksum");
+            if (!stored_ok(std::size_t(e.firstBlock) + k, b, map_ + b.offset))
+                return damaged(e, k, is_signed() ? "does not match its SHA-256" : "does not match its checksum");
         }
         count(e.size, e.stored);
         return fs::FileView(shared_from_this(), map_ + e.offset, std::size_t(e.size), true);
@@ -868,10 +1192,13 @@ std::vector<std::string> PackReader::data_order() const {
 }
 
 PackReader::Counters PackReader::counters() const {
-    return Counters{reads_.load(std::memory_order_relaxed), bytesRead_.load(std::memory_order_relaxed),
+    return Counters{reads_.load(std::memory_order_relaxed),
+                    bytesRead_.load(std::memory_order_relaxed),
                     storedRead_.load(std::memory_order_relaxed),
                     (direct_ ? direct_->blocks.load(std::memory_order_relaxed) : 0) +
-                        directExternal_.load(std::memory_order_relaxed)};
+                        directExternal_.load(std::memory_order_relaxed),
+                    decrypted_.load(std::memory_order_relaxed),
+                    hashed_.load(std::memory_order_relaxed)};
 }
 
 void PackReader::count_external(std::uint64_t bytes, std::uint64_t stored, std::uint64_t directBlocks) const {
@@ -881,6 +1208,15 @@ void PackReader::count_external(std::uint64_t bytes, std::uint64_t stored, std::
 
 Result<PackReader::RangeLayout> PackReader::range_layout(std::string_view path, std::uint64_t offset,
                                                          std::uint64_t size) const {
+    if (!direct_storage_possible())
+        return make_error("Not available: the game pack " + quoted(file_) +
+                              " is encrypted or signed, so its bytes cannot be read straight into GPU memory",
+                          "Read it with PackReader::read or read_range, which decrypt and verify every block.");
+    return make_layout(path, offset, size);
+}
+
+Result<PackReader::RangeLayout> PackReader::make_layout(std::string_view path, std::uint64_t offset,
+                                                        std::uint64_t size) const {
     auto found = find_file(path);
     if (!found.ok()) return found.error();
     const Entry& e = *found.value();
@@ -904,7 +1240,7 @@ Result<PackReader::RangeLayout> PackReader::range_layout(std::string_view path, 
 }
 
 Result<void> PackReader::check_stored(std::string_view path, std::uint64_t offset, std::uint64_t size) const {
-    auto layout = range_layout(path, offset, size);
+    auto layout = make_layout(path, offset, size);
     if (!layout.ok()) return layout.error();
     auto found = find_file(path);
     if (!found.ok()) return found.error();
@@ -916,8 +1252,10 @@ Result<void> PackReader::check_stored(std::string_view path, std::uint64_t offse
         if (!read_at(b.offset, stored.data(), b.stored))
             return make_error("Failed while reading '" + found.value()->path + "' from the game pack " + quoted(file_),
                               "The pack may be damaged or on a drive that went away. Export the game again.");
-        if (xxh32(stored.data(), b.stored) != b.checksum)
-            return damaged(*found.value(), k, "does not match its checksum");
+        if (!stored_ok(std::size_t(found.value()->firstBlock) + k, blocks_[std::size_t(found.value()->firstBlock) + k],
+                       stored.data()))
+            return damaged(*found.value(), k,
+                           is_signed() ? "does not match its SHA-256" : "does not match its checksum");
     }
     return {};
 }

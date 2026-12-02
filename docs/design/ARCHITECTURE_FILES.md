@@ -10,7 +10,7 @@ archive (`core/pack.h`) that `fa::fs::mount_pack` mounts, which is how a `--rele
 ([EXPORTING.md](../exporting/EXPORTING_DESKTOP.md#release-build-gamepak)). While a pack is mounted it answers every project-relative path alone
 (`read_*`, `exists`, `is_directory`, `file_size`, `modified_time`, `list`); absolute paths and writes still go to the host.
 So engine code must not open a game file with `std::ifstream` or `std::filesystem` on a path it built from the project
-folder: use `fs::`, or the file will be missing from a packed game. A pack (format 2) holds each file in checksummed blocks of
+folder: use `fs::`, or the file will be missing from a packed game. A pack (format 2; format 3 when encrypted or signed, below) holds each file in checksummed blocks of
 256 KiB, each compressed with the file type's codec (`core/compress.h`: store, lz4, zstd, gdeflate). On 64-bit desktops it is
 memory-mapped once; elsewhere (32-bit, web, `FA_PACK_MAP=0`) it reads positionally (no shared file offset), so it is safe from
 any thread either way. `fs::read_view(path)` answers an `fs::FileView` instead of a vector: no copy for a file of a mapped
@@ -119,6 +119,61 @@ builds each provider's list (`tools/ai/src/ai_env.h`) and the user extends it wi
 floor against leaking a secret by accident, not a barrier: a child that runs with no sandbox (a shell, an agent in a permission
 mode without checks) runs as the user and can read `ai.json`, the keychain and the files itself. A signed export run through the
 stdio `factoria mcp` gets no `FACTORIA_*_PASSWORD` for the same reason: signing passwords are not in any allow-list.
+
+### Encrypted and signed packs (format 3, M148)
+
+`PackWriter::set_encryption(key)` and `PackWriter::set_signer(sign)` make the pack format 3; with neither, the writer
+still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full layout is the comment at the top of
+`core/pack.h`; in short:
+
+- **Header, 40 bytes:** the format-2 header (version 3, flags `kPackFlagEncrypted` / `kPackFlagSigned`), a 16-byte random salt
+  (zeros when not encrypted, so a signed-only pack is reproducible) and an 8-byte key check.
+- **Encryption.** Each block is compressed, then sealed with ChaCha20-Poly1305 under `HKDF-SHA256(project key, salt, "FactorIA
+  pack data key v3")`; a sealed block is 16 bytes (the tag) larger. The nonce is never random: it is the block's index in the
+  block table (domain byte 0), and the index's own nonce has domain byte 1. The AAD binds the 40 header bytes, the block's table
+  index and its raw bit, so a block cannot be swapped with another, moved, or kept after a header bit changes. The file table
+  (paths, sizes, codecs, offsets) is inside the sealed index, so nothing in the file names a path. The key check is
+  `HKDF(key, no salt, "FactorIA pack key check")` truncated to 8 bytes and does not depend on the salt: a different key fails
+  there (`PackErrorKind::WrongKey`), and an index that does not open with the right key (or a changed salt) is a changed pack
+  (`Tampered`). The one case that reads as `WrongKey` is an UNSIGNED encrypted pack whose salt and key check were both changed: the reader cannot tell it from a pack written with another key (a trusted signature, when the game requires one, catches it as `Tampered`). When the check differs, the reader opens the index once more with the header as THIS key's check would have
+  written it: if that authenticates, the pack was written with this key and only the check bytes (header 32..39) were changed,
+  so it is `Tampered`, not `WrongKey` (without a trusted signature this is the only guard on the header). The check reveals nothing the tag does not. A key derivation that fails is an error of
+  its own, never a check of zeros.
+- **Signing.** The block table holds the SHA-256 of each block's stored bytes (after encryption) instead of the XXH32, and 78
+  bytes of detached `FASG` signature (`core/crypto.h`) sit between the index and the footer. The signature covers a domain
+  string, the header, the index offset and the index bytes as stored, so it covers every block through the table. `engine/core`
+  has no signing code: the writer calls the `PackSignFn` the caller passes (tools wrap `fa/tooling/crypto_sign.h`).
+- **Reading.** `PackOpenOptions` (also taken by `PackReader::open_memory` and `fs::mount_pack(path, options)`) holds the 32-byte
+  key, the trusted Ed25519 public keys, `requireSignature` and `requireEncryption` (an unencrypted pack is refused as `WrongKey`:
+  "The game's files are not encrypted"). `fs::mount_pack(std::shared_ptr<const PackReader>)` mounts a reader that is already open
+  (the player opens its pack once to test it and mounts that one). `fs::set_pack_tamper_handler(fn)` is told every time a read
+  through `fs` (`read_bytes`, `read_view`, `read_text`, a stream) finds a `Tampered` block, after the result is made and with no
+  `fs` lock held, from whichever thread read; the player installs one that says so and ends the process, so a changed block
+  read mid-game stops the game (the tools install none). The order at open: header and flags, footer, key missing, signature
+  required, signature verified (by key id, before anything is decrypted: a signature that does not verify is always refused, a
+  signer that is not trusted only with `requireSignature`), key check, index decrypted. Every block is checked each time it is
+  read: SHA-256 (signed) or XXH32 (encrypted only), then the tag, then decompression. The derived key is wiped when the
+  reader goes away; no key is ever put into an error or the log.
+- **Errors.** `pack_error_kind(error)` tells `Tampered`, `KeyMissing`, `WrongKey`, `NotSigned` and `UntrustedSigner` from other
+  errors by the first words of the message (`kPackTamperedText` and friends). A block that fails is "The game's files were
+  changed or damaged (... block 2 of 4 of 'assets/hero.png' ...)" with the hint to install the game again: words for a player,
+  the path and block for the log.
+- **Cost.** `Counters::bytesDecrypted` and `bytesHashed` count the work. A read decrypts into one buffer per block (no
+  zero-copy view of an encrypted pack; a signed-only pack still maps and hashes in place), and DirectStorage is not used
+  (`direct_storage_possible()` is false and `range_layout` answers "not available"): its reads would reach the GPU without
+  decryption or the hash check, so a gdeflate file of such a pack is decoded on the CPU like lz4 or zstd.
+  An encrypted and signed pack hashes every block too, although the tag already authenticates it: the tag proves only that
+  someone holding the pack key sealed the block, and that key ships with the game, so the SHA-256 in the signed index is the
+  only thing that ties the block to the publisher (a test seals a different block with the right key and expects `Tampered`).
+- **Limits.** The key lives in the game, so this stops casual extraction and editing of files, not a determined person with the
+  binary (the note at the top of `core/crypto.h`); the signature proves the files are the publisher's.
+  The block check and the use of the block are two reads when the pack is mapped (the default on 64-bit desktops): the SHA-256
+  is computed over the mapping, and the block is then decoded, copied or handed out as a `view` from the same mapping, so a
+  process that can write to the pack file while the game runs could change the bytes in between (time of check to time of
+  use). Nothing of FactorIA writes into a pack (it is replaced by rename), so the window needs another writer of that file;
+  a game that runs from a folder others can write opens with `PackOpenOptions::map = false` (or `FA_PACK_MAP=0`), and every
+  block is then hashed and used from one private copy. It is documented, not closed, on the default path: closing it would
+  copy every block that is read.
 
 ## Block codecs: LZ4, Zstandard and GDeflate (`core/compress.h`)
 `fa::compress` / `fa::decompress` / `fa::decompress_into` (`Codec::Store`, `Lz4`, `Zstd`, `GDeflate`) are the engine's own
@@ -339,3 +394,41 @@ first (the current folder, a folder on PATH, next to the executable) is not load
   never imported. A MinGW build (CI's
   cross-build) cannot do this: GNU ld has no equivalent of the switch, so there a DLL named like one of those imports next
   to the executable is still loaded. An MSVC build links the C++ runtime statically, so there is no runtime DLL to plant.
+
+## The player slot
+
+`engine/core/include/fa/core/player_slot.h`, `engine/core/src/player_slot.cpp`; the patcher is `tools/common/include/fa/tooling/player_slot_patch.h`.
+
+A release export has to put two values into the player it ships: the pack key (32 bytes, decrypts `game.pak`) and the Ed25519
+public key that signs the game's packs. They go into a fixed 256-byte block of the player's own data, the **slot**, found in the
+bytes of the executable by a 16-byte marker (layout, version and flags: the table at the top of `player_slot.h`). The patcher works
+on bytes, so one function serves a Windows `.exe`, a Mach-O, an ELF, the `libfactoria_player.so` of an APK and a `.wasm`.
+
+- **One copy of the marker.** The slot is `extern "C"` data, initialised by a `consteval` function, so the marker literal exists once
+  in any binary. The code that recognises the slot reads the version and flags, never the marker; the patcher (a developer tool that
+  links the slot too) copies the marker from its own slot (`player_slot_marker()`). `fa_player_slot_data` is `used` and `retain`,
+  has an MSVC `/include`, every read goes through `volatile`, and the player's entry points call `player_slot_fields()` once, so
+  neither the compiler (LTO included), nor `--gc-sections` / `/OPT:REF` / `-dead_strip` drops it. The patcher refuses a file with 0 or
+  2 or more markers, with an error that names the file and says what to do.
+- **No zero byte in an unpatched slot** (filler `0xA5`, version and flags one byte each): a Web build's `wasm-opt` memory packing
+  may split a data segment at long runs of zeros, and the patcher needs the slot in one piece. (No Emscripten toolchain was
+  available when this was written: that a `.wasm` stores the slot raw is not yet checked on a real Web build.)
+- **A universal macOS player has one slot per slice.** `factoria setup players` installs a fat Mach-O (x86_64 and arm64, `0xCAFEBABE`
+  or `0xCAFEBABF`); the patcher finds exactly one marker inside each slice and none outside the slices, patches every slice (each
+  with its own mask) and `read_player_slot` requires the slices to agree. Any other file must hold exactly one marker.
+- **The mask is obfuscation.** The pack key is stored XOR a random mask that changes on every patch: `strings` and a grep for
+  random-looking bytes do not find it, a debugger does. Protecting the files of a game against being copied out of its pack at a
+  glance is what it is for.
+- **Order.** Patching changes the file and so breaks a code signature: patch first, sign afterwards. On macOS arm64 a patched file
+  that was signed does not start until it is signed again (`codesign --force -s -`), which the test of the patcher does.
+- **Writing.** `patch_player_slot(path, values)` writes through `fs::write_bytes` (a temporary file in the same folder, the mode of
+  the old file copied, `fs::replace_file`), so the executable bit survives and a reader never sees a half-written player. A file
+  with the read-only attribute on Windows is made writable for the swap and put back. The 120 reserved bytes are left as found.
+- **Tests.** `tools/common/tests/player_slot_patch_test.cpp` patches bytes made by the test, then a COPY OF A REAL linked program
+  (`fa_player_slot_probe`, `tools/common/test_tools/`, which prints what its own slot says) and runs it; it also reads the slot of
+  the real player. They run in Debug and Release builds.
+
+The keys come from the project key store (`tools/common/include/fa/tooling/project_keys.h`, the command `project.keys`): per
+project, outside the project, in `~/.factoria/keys/projects/<name>/` (docs/exporting/EXPORTING_SETUP.md, "Release keys").
+`ensure_project_keys` makes the missing ones under a lock; the environment (`FACTORIA_PACK_KEY`, `FACTORIA_PACK_SIGNING_SEED`) wins
+over the files, key by key. The player only links the slot for now: nothing reads the pack key yet.

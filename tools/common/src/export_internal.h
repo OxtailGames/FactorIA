@@ -21,12 +21,14 @@
 
 #include "fa/core/fs.h"  // os_path
 #include "fa/core/image.h"
+#include "fa/core/pack.h"
 #include "fa/core/strings.h"  // replace_all
 #include "fa/core/types.h"
 #include "fa/runtime/plugins.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
+#include "fa/tooling/project_keys.h"
 #include "util.h"
 
 namespace fa::export_detail {
@@ -158,6 +160,38 @@ Result<std::vector<TemplateFile>> load_templates(const MobileSetup& m, const std
 // (export.cpp) Keeps or drops the {{#source}} ... {{/source}} sections of a template for the mode.
 Result<std::string> select_sections(const std::string& text, bool source, const std::string& where);
 
+// ---- release protection (export_protect.cpp) --------------------------------------------------------
+
+// What export.protect asks of a release export, with the keys it needs (found or made in the key store, or taken from the
+// environment). Not active for a development export, whatever export.protect says.
+struct ExportProtection {
+    bool encrypt = false;
+    bool sign = false;
+    ProjectKeys keys;
+    bool active() const { return encrypt || sign; }
+};
+// The protection of this export: ensure_project_keys when it is on (a teaching Error when the keys cannot be had), and
+// report.protect (encrypted, signed, keyId, keysCreated) filled in. Inactive without options.release.
+Result<ExportProtection> prepare_protection(const ExportOptions& options, const Project& p, ExportReport& report);
+// Turns encryption and signing on in the writer. `protection` must outlive the write.
+void apply_protection(const ExportProtection& protection, PackWriter& writer);
+// How to open the pack that was written under `protection`: the pack key, the public key, requireSignature (what the player does).
+PackOpenOptions protection_open_options(const ExportProtection& protection);
+// Writes the keys into the player's slot (`file` is a copy of the player in the export). Windows: also refreshes the checksum and
+// removes the signature the change voided (`signatureRemoved`). Patch AFTER the icon and version patches, BEFORE any signing.
+Result<void> protect_player_file(const ExportProtection& protection, const stdfs::path& file,
+                                 const std::string& platform, bool& signatureRemoved);
+// Web: reads the .wasm `source`, puts the keys into its slot and writes `dest`. The slot is found in the raw bytes or the export
+// fails with an Error that says how to get a player that has one.
+Result<void> protect_wasm_copy(const ExportProtection& protection, const stdfs::path& source, const stdfs::path& dest);
+// The load cost: reads the whole pack at `packFile` once with protection_open_options and again, for comparison, a pack the
+// writer `plainWriter` (the same files, before apply_protection) writes in the system's temp folder (not for a pack over 64 MiB). Fills report.protect.
+Result<void> measure_protection(const ExportProtection& protection, const PackWriter& plainWriter,
+                                const stdfs::path& packFile, ExportReport& report);
+// The next steps a protected export adds: back up the new keys, sign the player only after the export.
+void protection_next_steps(const ExportReport& report, const std::string& platform, bool playerSlotPatched,
+                           std::vector<std::string>& nextSteps);
+
 // ---- desktop (export_desktop.cpp) ------------------------------------------------------------------
 
 Result<stdfs::path> find_player(const ExportOptions& o, const std::string& platform);
@@ -201,8 +235,14 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
 
 // Packs `files` (project-relative; p.staged applies) into the pack `packFile`, scripts as bytecode unless
 // export.scriptBytecode is false (the release build of a desktop export, and every web export).
+// `mapFile` is where the script map goes when the scripts are compiled without debug info (export.scriptDebugInfo): beside the
+// export, never in the pack; ExportReport::scriptMap says so.
+// `protection` (prepare_protection; nullptr = none) encrypts and signs the pack and measures what that costs (report.protect).
 Result<void> pack_project(const Project& p, const std::vector<std::string>& files, const stdfs::path& packFile,
-                          ExportReport& report);
+                          const stdfs::path& mapFile, ExportReport& report,
+                          const ExportProtection* protection = nullptr);
+// The next step that tells the developer to keep report.scriptMap.
+std::string script_map_next_step(const ExportReport& report);
 
 // ---- web (export_web.cpp) ---------------------------------------------------------------------------
 

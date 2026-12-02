@@ -44,7 +44,7 @@ ExportOptions options_for(const testing::TempDir& tmp, const std::string& proj) 
     o.platform = "linux";
     o.outDir = tmp.sub("out");
     o.playerBinary = tmp.sub("fake_player/factoria_player");
-    testing::write_all(o.playerBinary, "#!/bin/sh\nexit 0\n");
+    testing::write_all(o.playerBinary, testing::fake_player_script());
     return o;
 }
 

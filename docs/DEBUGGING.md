@@ -326,3 +326,9 @@ plugin) can launch `factoria dap` with the same launch arguments.
 
 [SCRIPTING.md](SCRIPTING.md) (behaviours and tests), [EDITOR.md](EDITOR.md) (the Setup window, the Console),
 [CLI.md](CLI.md) (`factoria dap`, `factoria setup vscode`), [AI_GUIDE.md](AI_GUIDE.md).
+
+## Stack traces from a release build
+
+A release export strips the source text, the file name each function records and the line tables from its scripts (`export.scriptDebugInfo`; module names and import specifiers stay in the bytecode), so a player's log shows frames
+such as `at onUpdate (<null>:0:1)`. `script.symbolicate` reads them with the MAP file the export wrote beside the game: see
+[Scripts without their map](exporting/EXPORTING_DESKTOP.md#scripts-without-their-map).

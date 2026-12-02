@@ -129,6 +129,9 @@ struct ExportOptions {
     const AndroidToolchainSearch* androidSearch =
         nullptr;  // where to look for the JDK and SDK, the environment variables
                   // and ~/.factoria/export.json (nullptr = this machine); only tests change it
+    // A release export with export.protect: the environment the project's keys are found in (FACTORIA_PACK_KEY,
+    // FACTORIA_PACK_SIGNING_SEED, FACTORIA_HOME, HOME); empty = this process's. Only tests change it.
+    ExportEnvLookup keyEnv;
     const SetupContext* setup =
         nullptr;  // linux appimage: which computer this is, where the AppImage tools are installed and how
                   // programs are run; windows with export.pack.directStorage: where the DirectStorage DLLs are
@@ -152,6 +155,28 @@ struct ExportPackCodec {
     std::uint64_t storedBytes = 0;  // what they take in the pack
 };
 
+// What a release export did to its pack and player under export.protect (fa/core/pack.h "Format 3", fa/core/player_slot.h).
+struct ExportProtect {
+    bool encrypted = false;   // game.pak is encrypted and the exported player carries the pack key
+    bool signedPack = false;  // game.pak is signed and the exported player carries the public key (and demands it)
+    std::string keyId;        // the signing key's id (16 hex characters), "" when the pack is not signed
+    std::vector<std::string>
+        keysCreated;  // what this export created in the key store, one sentence each (back them up)
+    // The load cost, measured on this machine right after the pack was written (wall-clock, rounded): the whole pack read
+    // once through the protected reader and, for comparison, the same files in an unprotected pack. A player on another
+    // machine differs; the numbers show the order of magnitude.
+    bool measured = false;
+    std::uint64_t readBytes = 0;        // decoded bytes of every file, read once
+    std::uint64_t decryptedBytes = 0;   // stored bytes opened with ChaCha20-Poly1305 (0 when not encrypted)
+    std::uint64_t hashedBytes = 0;      // stored bytes checked with SHA-256 (0 when not signed)
+    std::uint64_t protectedReadMs = 0;  // reading all of it through the protected pack
+    bool plainMeasured = false;         // the comparison was made (not for a pack of over 64 MiB)
+    std::uint64_t plainReadMs = 0;      // reading all of it through an unprotected pack of the same files
+    bool directStorageSkipped =
+        false;  // the pack has gdeflate files, which a Windows player would hand to DirectStorage
+    bool active() const { return encrypted || signedPack; }
+};
+
 struct ExportReport {
     std::string outputDir;  // absolute folder that was written
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
@@ -167,6 +192,9 @@ struct ExportReport {
                        // export of a desktop game lists game.pak, not the files in it
     std::string pack;  // release desktop export: the game's pack, as a path relative to the folder it is in
                        // (game.pak: next to the executable, in Contents/Resources of a macOS app); else empty
+    std::string
+        scriptMap;  // release export without script debug info: the absolute path of the script map written NEXT TO the
+                    // export folder (never inside the pack); `script.symbolicate` reads it. Empty otherwise
     std::vector<std::string> packed;  // release desktop export: the project-relative paths in the pack, sorted
     std::vector<ExportPackCodec>
         packCodecs;                   // a pack was written (desktop --release, web): each codec that holds files
@@ -194,6 +222,7 @@ struct ExportReport {
         0;  // web export: their total, about gzip (the deflate size of the zip plus the 18 bytes of a gzip frame)
     SecretScanResult secretScan;  // what the scan for secrets and source art found in the files that ship (a release
     // export with a secret stops before this; development exports list it as warnings too)
+    ExportProtect protect;  // release desktop and web export with export.protect encrypt or sign; inactive otherwise
     std::vector<std::string> nextSteps;  // what the user does next, in order
     std::vector<std::string> warnings;   // non-fatal problems
     // The size report as text lines (what `factoria export` prints): the largest folders and, for the web, the files and the download

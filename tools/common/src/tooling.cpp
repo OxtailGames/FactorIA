@@ -12,6 +12,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/perf.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/agent_cost.h"
@@ -33,6 +34,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_material_graph_commands(registry, projectDir);
     register_translation_commands(registry, projectDir);
     register_export_commands(registry, projectDir);
+    register_project_keys_commands(registry, projectDir);
     register_serve_web_commands(registry, projectDir);
     register_publish_commands(registry, projectDir);
     register_ios_sim_commands(registry, projectDir);
@@ -47,6 +49,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_perf_commands(registry, projectDir);
     register_play_auto_commands(registry, projectDir);
     register_script_trace_commands(registry, projectDir);
+    register_script_map_commands(registry, projectDir);
     register_checkpoint_commands(registry, projectDir);
     register_examples_commands(registry);
     register_platform_setup_commands(registry, projectDir);

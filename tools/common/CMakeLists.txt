@@ -172,6 +172,15 @@ if(FA_BUILD_TESTS)
             set_property(SOURCE tests/sign_macos_store_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_PLAYER_EXE="$<TARGET_FILE:factoria_player>")
             add_dependencies(fa_test_tooling factoria_player)
         endif()
+        # player_slot_patch_test.cpp copies this program, patches the copy and runs it; it links fa_core only, as a player does.
+        add_executable(fa_player_slot_probe test_tools/player_slot_probe.cpp)
+        target_link_libraries(fa_player_slot_probe PRIVATE fa_core fa_warnings)
+        add_dependencies(fa_test_tooling fa_player_slot_probe)
+        set_property(SOURCE tests/player_slot_patch_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_PLAYER_SLOT_PROBE="$<TARGET_FILE:fa_player_slot_probe>")
+        if(TARGET factoria_player AND NOT FA_PLATFORM STREQUAL "android" AND NOT FA_PLATFORM STREQUAL "web" AND NOT IOS)  # the real player carries exactly one slot
+            set_property(SOURCE tests/player_slot_patch_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_PLAYER_EXE_FOR_SLOT="$<TARGET_FILE:factoria_player>")
+            add_dependencies(fa_test_tooling factoria_player)
+        endif()
         # publish_test.cpp runs this stand-in for steamcmd, butler... (no test talks to a real store).
         add_executable(fa_fake_store_tool test_tools/fake_store_tool.cpp)
         target_link_libraries(fa_fake_store_tool PRIVATE fa_warnings)

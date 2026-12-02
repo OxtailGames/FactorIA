@@ -43,6 +43,12 @@ std::string make_project(const testing::TempDir& tmp) {
     so.id = "com.example.scantest";
     auto r = create_project(dir, "2d-platformer", so);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    // The fake player has no key slot: these tests are about the scan, not about export.protect.
+    const stdfs::path file = stdfs::path(dir) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["protect"] = Json::object({{"sign", false}});
+    testing::write_all(file, j->dump(2));
     return dir;
 }
 

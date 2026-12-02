@@ -25,6 +25,11 @@
 
 #include "fa/core/types.h"
 
+namespace fa {
+struct PackOpenOptions;  // fa/core/pack.h
+class PackReader;        // fa/core/pack.h
+}  // namespace fa
+
 namespace fa::fs {
 
 void set_project_root(const std::filesystem::path& root);
@@ -92,7 +97,20 @@ Result<std::filesystem::path> make_temp_dir_until_exit(std::string_view prefix);
 // project folder. Absolute paths are not affected, and neither are writes: write_text and write_bytes still go to
 // <project root>/<path> on disk, where save games and other files the game makes live. One pack at a time; mounting again
 // replaces the mounted one. `packFile` is opened and its index read now (errors say what is wrong with the file).
+// The second form passes the key of an encrypted pack, the trusted public keys and requireSignature (PackOpenOptions in
+// fa/core/pack.h; fa::pack_error_kind(error) tells a missing or wrong key and "the game's files were changed" apart).
 Result<void> mount_pack(const std::filesystem::path& packFile);
+Result<void> mount_pack(const std::filesystem::path& packFile, const PackOpenOptions& options);
+// Mounts a pack that is open already (PackReader::open), so a player that opened it to look at its header does not open
+// and verify it a second time. A null reader is an error.
+Result<void> mount_pack(std::shared_ptr<const PackReader> pack);
+// A game that must not run on changed files (a protected player) installs this: it is called when a read of the mounted
+// pack fails with PackErrorKind::Tampered, i.e. a block that does not decrypt or verify (a block is checked when it is
+// read, so a changed asset shows up the first time something loads it, maybe in the middle of the game). The error is the
+// pack's own (message for the log). It may come from any thread, with no fs lock held, and is expected not to return (the
+// player shows its message and exits); when it does return the read fails with the error as before. Empty = no handler
+// (the default: tools and tests see the error). Survives mount and unmount.
+void set_pack_tamper_handler(std::function<void(const Error&)> handler);
 void unmount_pack();
 bool pack_mounted();
 

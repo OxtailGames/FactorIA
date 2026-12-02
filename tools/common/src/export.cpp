@@ -1125,6 +1125,25 @@ std::vector<std::string> ExportReport::size_lines() const {
                 "Pack order: by path (no play session recorded the order of first use yet, or export.pack.useLoadOrder "
                 "is false: play the game once in the editor or with `factoria run`, then export again)");
     }
+    if (protect.active()) {
+        std::string line = std::string("Protection: pack ") +
+                           (protect.encrypted && protect.signedPack ? "encrypted and signed"
+                            : protect.encrypted                     ? "encrypted"
+                                                                    : "signed") +
+                           (protect.signedPack ? " (key id " + protect.keyId + ")" : std::string());
+        if (protect.measured) {
+            line += "; reading all of it once takes " + std::to_string(protect.protectedReadMs) + " ms for " +
+                    size_text(protect.readBytes);
+            if (protect.plainMeasured) line += " (" + std::to_string(protect.plainReadMs) + " ms without protection)";
+            line += " on this machine";
+        }
+        out.push_back(line);
+        if (protect.directStorageSkipped)
+            out.push_back(
+                "Protection and DirectStorage: an encrypted or signed pack is read on the CPU (its blocks are checked "
+                "before they are used), so the DirectStorage GPU path is not used for it; export.pack.directStorage "
+                "only ships its DLLs");
+    }
     if (!webFiles.empty()) {
         std::string line = "Web download (raw / about gzip):";
         for (const ExportSize& f : webFiles)
@@ -1163,6 +1182,27 @@ Json ExportReport::to_json() const {
                                        {"order", packOrder},
                                        {"orderedFiles", packOrderedFiles}});
     }
+    if (protect.active()) {
+        Json pj = Json::object({{"encrypted", protect.encrypted},
+                                {"signed", protect.signedPack},
+                                {"keyId", protect.keyId},
+                                {"keysCreated", Json::array()}});
+        for (const std::string& c : protect.keysCreated) pj["keysCreated"].push_back(c);
+        if (protect.measured) {
+            const auto mb = [](std::uint64_t bytes) { return std::round(double(bytes) / 1048576.0 * 10.0) / 10.0; };
+            Json cost = Json::object({{"readMB", mb(protect.readBytes)},
+                                      {"decryptedMB", mb(protect.decryptedBytes)},
+                                      {"hashedMB", mb(protect.hashedBytes)},
+                                      {"protectedReadMs", protect.protectedReadMs}});
+            if (protect.plainMeasured) cost["plainReadMs"] = protect.plainReadMs;
+            pj["loadCost"] = std::move(cost);
+        }
+        if (protect.directStorageSkipped)
+            pj["directStorage"] =
+                "an encrypted or signed pack is read on the CPU: DirectStorage's GPU path is not used";
+        j["protect"] = std::move(pj);
+    }
+    if (!scriptMap.empty()) j["scriptMap"] = scriptMap;
     if (!materials.empty()) j["materials"] = materials;
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
@@ -1390,6 +1430,28 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
     if (platform == "android" || platform == "ios") {
+        // export.protect is for the desktop and the web players for now: a mobile export ships the game as plain files.
+        if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) {
+            const bool encrypt = p.settings.protect.encrypt_for(true);
+            const bool sign = p.settings.protect.sign_for(true);
+            const std::string what = encrypt && sign ? "encrypt and sign"
+                                     : encrypt       ? "encrypt"
+                                                     : "sign (on by default for a release)";
+            report.warnings.push_back(
+                "export.protect (" + what + ") applies to desktop and web only in this version: this " +
+                (platform == "android" ? "Android" : "iOS") + " export does not " +
+                (encrypt && sign ? "encrypt or sign the game"
+                 : encrypt       ? "encrypt the game"
+                                 : "sign the game") +
+                ", its files ship as plain files in the app, and export.protect is ignored here. " +
+                (sign && !encrypt
+                     ? "\"export\": {\"protect\": {\"sign\": false}} stops this warning, but it also turns off the "
+                       "signing "
+                       "of this project's desktop and web release exports: there is no per-platform setting yet."
+                     : "There is no per-platform setting yet: the warning goes only with \"encrypt\": false and "
+                       "\"sign\": "
+                       "false, which also turn both off for the desktop and web release exports of this project."));
+        }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
         r = platform == "android" ? export_android(p, plan.mobile, plan.android, outRoot, files, report)
                                   : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
@@ -1421,10 +1483,17 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
-            report.warnings.push_back("The app bundle is not signed as a whole (" + why +
-                                      "), so macOS will call it "
-                                      "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
-                                      app + "', or sign it with your Developer ID (next steps)");
+            report.warnings.push_back(
+                "The app bundle is not signed as a whole (" + why +
+                "), so macOS will call it "
+                "damaged once it is downloaded. On a Mac: codesign --force --sign - '" +
+                app + "', or sign it with your Developer ID (next steps)" +
+                (report.protect.active()
+                     ? ". This matters more than usual here: the game's keys are written into the "
+                       "player, which breaks the ad-hoc signature it came with (the hashes of its "
+                       "pages), and on Apple silicon macOS kills a program whose signature does not "
+                       "match, so the app does not start until it is signed on a Mac"
+                     : std::string()));
         }
     }
     report.outputDir = generic(outRoot);
@@ -1470,7 +1539,22 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; "
         "the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and "
         "reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: "
-        "[{codec, files, bytes, storedBytes}], order: \"firstUse\"|\"path\", orderedFiles}. ios: the game "
+        "[{codec, files, bytes, storedBytes}], order: \"firstUse\"|\"path\", orderedFiles}. A release export of a "
+        "desktop game or a web page also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is "
+        "true "
+        "(export.protect.sign false turns the signature off): the pack's key and the public key of its signature go "
+        "into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are "
+        "the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / "
+        "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
+        "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs, "
+        "and android and ios exports ignore export.protect (a warning says so). Code-sign the player AFTER the export "
+        "(it carries the keys). Those scripts have no line "
+        "tables "
+        "unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes "
+        "<out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported "
+        "as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a "
+        "player's log "
+        "(on the web, the browser's developer console). ios: the game "
         "plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "
         "\"prebuilt\" (the engine is the ready-made player in the mobile/ folder next to the factoria binary "
         "of the FactorIA download: no engine source, and for Android no NDK or CMake) or \"source\" (the "

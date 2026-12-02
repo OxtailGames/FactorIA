@@ -60,6 +60,11 @@ struct PeVersionPatch {
 // is not a PE file or its resource table is damaged, and `exe` is unchanged.
 Result<PeVersionPatch> patch_pe_version(std::vector<std::uint8_t>& exe, const PeVersionInfo& info);
 
+// For a change made by another tool (the player slot of fa/tooling/player_slot_patch.h): removes the Authenticode signature of
+// the PE image `exe`, which the change made void, and recomputes the checksum. True when the file carried a signature. An Error
+// means `exe` is not a PE file; `exe` is unchanged then.
+Result<bool> refresh_pe_after_patch(std::vector<std::uint8_t>& exe);
+
 // The PE checksum of `bytes`: the sum of its 16-bit words (the 4 bytes at `checksumOffset` counted as zero) with the
 // carries folded back in, plus the length of the file. checksumOffset is the file offset of the CheckSum field
 // (the optional header + 64).

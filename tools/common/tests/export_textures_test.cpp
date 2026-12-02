@@ -69,7 +69,7 @@ struct TextureFixture {
     TextureFixture() {
         auto r = create_project(proj, "2d-platformer");
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-        testing::write_all(player, "#!/bin/sh\nexit 0\n");
+        testing::write_all(player, testing::fake_player_script());
         for (const char* abi : {"arm64-v8a", "x86_64"})
             testing::write_all(stdfs::path(mobile) / "android" / "jniLibs" / abi / "libfactoria_player.so", abi);
     }
