@@ -171,9 +171,9 @@ game as its own asset, plus one manifest. The pieces and where they live:
 ### Code signing
 
 Both are optional and each one is on only while its secrets exist (secrets of the environment `release`, Settings >
-Environments > release, which only a `v*` tag run of the `package` job reaches; repository secrets until the owner moves
-them, see "Account and repository settings" below): without them the signing step prints a notice (`::notice`) and the
-packages come out unsigned, as they do in every pull request and "Run workflow" run once the secrets are moved.
+Environments > release, which only a `v*` tag run of the `package` job reaches; the repository keeps no copy, see
+"Account and repository settings" below): without them the signing step prints a notice (`::notice`) and the packages
+come out unsigned, as they do in every pull request and "Run workflow" run.
 `scripts/sign-windows.sh` and `scripts/sign-macos.sh` do the work and can be read for the exact commands.
 
 State on 2026-11-09 (`gh secret list`, and the logs of the v0.19.0 release run): the five Apple secrets below are set
@@ -284,7 +284,7 @@ never signed and the check skips them.
 
 | What | Where |
 |---|---|
-| `FA_RELEASE_SIGNING_KEY` | Secret of the environment `release` (a repository secret until the owner moves it): the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY --env release < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
+| `FA_RELEASE_SIGNING_KEY` | Secret of the environment `release` (the repository has no copy): the private key of the current release key (`release-1`) as 64 hex characters, the text `crypto.keygen` writes to its key file (`gh secret set FA_RELEASE_SIGNING_KEY --env release < release-1.key`; never paste it into a chat, a log or a file of the repository). The owner set it; the workflow maps it to the environment of the signing step only. |
 | Public keys | `tools/common/src/release_keys.cpp`: `release-1` (current, key id `f2c47a90b888d83f`) and `release-2` (next, key id `cd4dd5207c33b706`). `docs/GETTING_STARTED.md`, "Check your download", prints the current one; `release.yml`'s verify step has it too; a test (`release_keys_test.cpp`, `ci_workflow_test.cpp`) keeps the three equal. |
 | The next key | `release-2`'s private key is not a GitHub secret: the maintainers keep it offline (a password manager or a hardware token, with a second copy). It has never signed anything. |
 
