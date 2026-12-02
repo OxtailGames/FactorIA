@@ -2351,6 +2351,8 @@ constexpr const char* kSchemaText =
             }
           }
         },
+)JSON"
+    R"JSON(
         "macos": {
           "type": "object",
           "description": "macOS export settings (factoria export --platform macos): fields of the app's Info.plist.",
