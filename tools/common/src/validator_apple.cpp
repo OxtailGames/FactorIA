@@ -139,7 +139,10 @@ Verified verify_apple_jws(const crypto::Bytes& root, std::string_view compact, s
     std::int64_t at = nowMs / 1000;
     if (std::int64_t signedDate = 0; read_integer(payload, "signedDate", signedDate) && signedDate > 0)
         at = std::min(at, signedDate / 1000);
-    auto chain = crypto::verify_chain(jws->x5c, root, at, {kOidReceiptSigningLeaf, kOidDeveloperRelationsIntermediate});
+    // the markers are critical extensions Apple's certificates carry: the receipt-signing one on the leaf, the developer-relations
+    // one on the intermediate (read below)
+    auto chain =
+        crypto::verify_chain(jws->x5c, root, at, {{kOidReceiptSigningLeaf}, {kOidDeveloperRelationsIntermediate}});
     if (!chain)
         return failed(refusal(
             "untrusted_certificate_chain",

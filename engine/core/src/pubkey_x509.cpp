@@ -452,7 +452,7 @@ Result<void> verify_certificate_signature(const Certificate& cert, const PublicK
 }
 
 Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now,
-                                              const std::vector<std::string>& handledCriticalOids) {
+                                              const std::vector<std::vector<std::string>>& handledCriticalOids) {
     if (chain.empty())
         return make_error("the certificate chain is empty",
                           "Give the leaf certificate, then the intermediates (an x5c array).");
@@ -471,6 +471,10 @@ Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, Byte
                               c.error().hint);
         certs.push_back(std::move(*c));
     }
+    if (certs.front().der == root->der)
+        return make_error("the leaf certificate of the chain is the pinned root itself",
+                          "At least one certificate must stand below the root: a chain of [leaf, intermediate] or of "
+                          "[leaf, intermediate, root] is accepted, the root alone is not.");
     const bool endsWithRoot = certs.back().der == root->der;
     std::vector<const Certificate*> all;
     for (const Certificate& c : certs) all.push_back(&c);
@@ -493,7 +497,10 @@ Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, Byte
             if (!x.critical) continue;
             bool known = false;
             for (const char* p : kProcessed) known = known || x.oid == p;
-            for (const std::string& handled : handledCriticalOids) known = known || x.oid == handled;
+            // the OIDs the caller named for this position of `chain` (never for the pinned root)
+            const bool isRoot = i >= certs.size() || (endsWithRoot && i + 1 == certs.size());
+            if (!isRoot && i < handledCriticalOids.size())
+                for (const std::string& handled : handledCriticalOids[i]) known = known || x.oid == handled;
             if (!known)
                 return make_error(who + " has the critical extension " + x.oid + ", which this code does not process",
                                   "A critical extension must be understood; the chain is refused.");

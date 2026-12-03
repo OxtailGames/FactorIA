@@ -5,6 +5,7 @@
 
 #include "fa/core/detail/bignum.h"
 #include "fa/core/json.h"
+#include "fa/core/strings.h"
 
 namespace fa {
 
@@ -24,7 +25,7 @@ Error key_error(std::string message, std::string hint) { return Error{std::move(
 // Everything the signing computes with, on the heap and overwritten by the destructor. The numbers are `Num`s (kMaxLimbs limbs
 // each, zero above their value); `L` is the length of the modulus in limbs and `H` the length of each prime.
 struct Work {
-    Num n{}, p{}, q{}, dp{}, dq{}, qinv{}, e{}, m{}, r{}, rinv{}, c{}, s{}, pm2{}, qm2{}, t1{}, t2{}, t3{}, t4{};
+    Num n{}, p{}, q{}, dp{}, dq{}, qinv{}, e{}, m{}, r{}, rinv{}, c{}, s{}, t1{}, t2{}, t3{}, t4{};
     Mont mn, mp, mq;
     std::size_t L = 0, H = 0, k = 0, nBits = 0, pBits = 0, qBits = 0, eBits = 0;
 
@@ -36,8 +37,9 @@ struct Work {
     Result<void> load(const RsaPrivateKey& key);
     // out (L limbs) = the number that is `sp` mod p and `sq` mod q (Garner's formula).
     void garner(Limb* out, const Limb* sp, const Limb* sq);
-    // out = `base`^(p - 2) mod p for a number below p (plain, not Montgomery): the inverse by Fermat's little theorem.
-    void invert_mod_p(Limb* out, const Limb* base, bool useQ);
+    // out (L limbs) = x^-1 mod n for 0 < x < n, plain numbers: the binary extended GCD with a fixed number of rounds and no
+    // branch or memory access that depends on x. When x shares a factor with n, `out` is not an inverse (the caller checks).
+    void invert_mod_n(Limb* out, const Limb* x);
 };
 
 Result<void> Work::load(const RsaPrivateKey& key) {
@@ -64,7 +66,11 @@ Result<void> Work::load(const RsaPrivateKey& key) {
     if (H == 0 || hq == 0 || H != hq || 2 * H > kMaxLimbs)
         return key_error("the RSA key's two primes do not have the same size",
                          "A normal RSA key has two primes of the same length.");
-    // Mont::init rejects even numbers and 1; p and q are then odd and above 1.
+    // The primes are secret: mark before init, whose doublings run on values derived from them (they leave nothing on the
+    // stack). Mont::init rejects even numbers and 1; p and q are then odd and above 1.
+    mn.mark_secret();
+    mp.mark_secret();
+    mq.mark_secret();
     if (!mp.init(p.data(), H) || !mq.init(q.data(), H))
         return key_error("an RSA prime is even or too small", "The key is damaged.");
     if (num_cmp_vartime(p.data(), q.data(), H) == 0)
@@ -83,13 +89,6 @@ Result<void> Work::load(const RsaPrivateKey& key) {
     if (num_cmp_vartime(prod.data(), n.data(), 2 * H) != 0)
         return key_error("the RSA key's modulus is not the product of its primes", "The key is damaged.");
     if (!mn.init(n.data(), L)) return key_error("the RSA modulus cannot be used", "The key is damaged.");
-    mn.mark_secret();
-    mp.mark_secret();
-    mq.mark_secret();
-    pm2 = p;
-    num_sub_small(pm2.data(), H, 2);
-    qm2 = q;
-    num_sub_small(qm2.data(), H, 2);
     return {};
 }
 
@@ -112,16 +111,63 @@ void Work::garner(Limb* out, const Limb* sp, const Limb* sq) {
     crypto::secure_zero(&sqExt, sizeof sqExt);
 }
 
-void Work::invert_mod_p(Limb* out, const Limb* base, bool useQ) {
-    const Mont& mont = useQ ? mq : mp;
-    const Num& exp = useQ ? qm2 : pm2;
-    const std::size_t bits = useQ ? qBits : pBits;
-    Num b{};
-    mont.reduce(b.data(), base, L);  // `base` is the blinding number r, fresh for each signature
-    mont.to_mont(b.data(), b.data());
-    mont.pow(out, b.data(), exp.data(), H, bits);
-    mont.from_mont(out, out);
+void Work::invert_mod_n(Limb* out, const Limb* x) {
+    // Invariants: a = x * ua (mod n) and b = x * ub (mod n), b odd (n is), ua and ub below n. Each round makes a even
+    // (subtracting the smaller from the larger when a is odd, swapping the pairs first when a < b) and halves it, so bits(a) +
+    // bits(b) falls by at least one per round: 2 * nBits rounds end with a = 0 and b = gcd(x, n), whose ub is x^-1 when it is 1.
+    Num a{}, b{}, ua{}, ub{}, d{}, h{};
+    for (std::size_t i = 0; i < L; ++i) {
+        a[i] = x[i];
+        b[i] = n[i];
+    }
+    ua[0] = 1;
+    for (std::size_t round = 0; round < 2 * nBits; ++round) {
+        const Limb aOdd = a[0] & 1;
+        Limb borrow = 0;  // the borrow of a - b: 1 when a < b
+        for (std::size_t i = 0; i < L; ++i) {
+            const std::uint64_t v = std::uint64_t(a[i]) - b[i] - borrow;
+            borrow = Limb((v >> 32) & 1);
+        }
+        const Limb swap = Limb(0) - (aOdd & borrow);
+        for (std::size_t i = 0; i < L; ++i) {
+            const Limb ta = (a[i] ^ b[i]) & swap, tu = (ua[i] ^ ub[i]) & swap;
+            a[i] ^= ta;
+            b[i] ^= ta;
+            ua[i] ^= tu;
+            ub[i] ^= tu;
+        }
+        // a odd: a -= b (a >= b now) and ua -= ub (mod n); the subtraction of the modulus is a mask inside Mont::sub
+        const Limb sub = Limb(0) - aOdd;
+        mn.sub(d.data(), ua.data(), ub.data());
+        Limb bw = 0;
+        for (std::size_t i = 0; i < L; ++i) {
+            const std::uint64_t v = std::uint64_t(a[i]) - (b[i] & sub) - bw;
+            a[i] = Limb(v);
+            bw = Limb((v >> 32) & 1);
+            ua[i] = (d[i] & sub) | (ua[i] & ~sub);
+        }
+        // a is even: a /= 2; ua = ua / 2 mod n (ua + n when ua is odd, then halved with the carry as the top bit)
+        const Limb odd = Limb(0) - (ua[0] & 1);
+        std::uint64_t carry = 0;
+        for (std::size_t i = 0; i < L; ++i) {
+            const std::uint64_t v = std::uint64_t(ua[i]) + (n[i] & odd) + carry;
+            h[i] = Limb(v);
+            carry = v >> 32;
+        }
+        for (std::size_t i = 0; i < L; ++i) {
+            const Limb nextH = i + 1 < L ? h[i + 1] : Limb(carry);
+            ua[i] = (h[i] >> 1) | (nextH << 31);
+            const Limb nextA = i + 1 < L ? a[i + 1] : 0;
+            a[i] = (a[i] >> 1) | (nextA << 31);
+        }
+    }
+    for (std::size_t i = 0; i < L; ++i) out[i] = ub[i];
+    crypto::secure_zero(&a, sizeof a);
     crypto::secure_zero(&b, sizeof b);
+    crypto::secure_zero(&ua, sizeof ua);
+    crypto::secure_zero(&ub, sizeof ub);
+    crypto::secure_zero(&d, sizeof d);
+    crypto::secure_zero(&h, sizeof h);
 }
 
 constexpr std::uint8_t kSha256DigestInfo[] = {0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
@@ -285,8 +331,7 @@ Result<Bytes> sign_pkcs1_digest(const RsaPrivateKey& key, ByteView digestInfoPre
     std::copy(digest.begin(), digest.end(), em.end() - std::ptrdiff_t(digest.size()));
     num_from_be(w->m, em);
 
-    // Blinding number r and its inverse mod n: r^-1 mod p and mod q by Fermat, joined by Garner. r is below 2^(8 (k - 1)), so
-    // below n.
+    // Blinding number r and its inverse mod n (a binary extended GCD). r is below 2^(8 (k - 1)), so below n.
     bool blinded = false;
     for (int attempt = 0; attempt < 8 && !blinded; ++attempt) {
         Bytes rnd(k, 0);
@@ -300,13 +345,8 @@ Result<Bytes> sign_pkcs1_digest(const RsaPrivateKey& key, ByteView digestInfoPre
         num_from_be(w->r, rnd);
         wipe_bytes(rnd);
         if (num_is_zero(w->r.data(), L)) continue;
-        Num ip{}, iq{};
-        w->invert_mod_p(ip.data(), w->r.data(), false);
-        w->invert_mod_p(iq.data(), w->r.data(), true);
         w->rinv.fill(0);
-        w->garner(w->rinv.data(), ip.data(), iq.data());
-        crypto::secure_zero(&ip, sizeof ip);
-        crypto::secure_zero(&iq, sizeof iq);
+        w->invert_mod_n(w->rinv.data(), w->r.data());
         // r * r^-1 must be 1 (it is not when r shares a factor with n, which has no practical chance)
         w->mn.to_mont(w->t1.data(), w->r.data());
         w->mn.to_mont(w->t2.data(), w->rinv.data());
@@ -384,6 +424,11 @@ Result<std::string> jwt_sign_rs256(const RsaPrivateKey& key, std::string_view cl
         return key_error(
             "the JWT claims are not a JSON object",
             "Give an object such as {\"iss\":\"...\",\"scope\":\"...\",\"aud\":\"...\",\"iat\":0,\"exp\":0}.");
+    // Json::dump throws on text that is not UTF-8 (nlohmann type_error 316): say it here, with the way out.
+    if (!is_valid_utf8(kid))
+        return key_error("the JWT key id (kid) is not valid UTF-8 text",
+                         "A kid is the key's identifier from the service account file (text such as a hex string); "
+                         "check that it was read as UTF-8 and not cut inside a character.");
     Json header = Json::object();
     header["alg"] = "RS256";
     header["typ"] = "JWT";

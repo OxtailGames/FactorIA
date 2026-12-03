@@ -272,7 +272,28 @@ TEST_CASE("rsa_sign: jwt_sign_rs256 builds a token that jws_parse and jws_verify
     const std::size_t dot = tampered.find('.');
     tampered[dot + 3] = tampered[dot + 3] == 'A' ? 'B' : 'A';
     auto tamperedParsed = crypto::jws_parse(tampered);
-    if (tamperedParsed) CHECK(!crypto::jws_verify(*tamperedParsed, key->public_key()));
+    REQUIRE(bool(tamperedParsed));
+    CHECK(!crypto::jws_verify(*tamperedParsed, key->public_key()));
+}
+
+TEST_CASE("rsa_sign: jwt_sign_rs256 refuses a key id that is not UTF-8 instead of throwing") {
+    auto key = rsa_private_key_from_der(unhex(kRsa2048Pkcs8));
+    REQUIRE(bool(key));
+    const std::string claims = R"({"iss":"a"})";
+    const std::string badKids[] = {std::string("ab\xff"
+                                               "cd"),
+                                   std::string("\xc3"), std::string("\xed\xa0\x80")};
+    for (const std::string& kid : badKids) {
+        auto token = jwt_sign_rs256(*key, claims, kid);
+        REQUIRE(!token);
+        CHECK(token.error().message.find("UTF-8") != std::string::npos);
+    }
+    // an accented kid in UTF-8 is fine
+    auto accented = jwt_sign_rs256(*key, claims, "cl\xc3\xa9-1");
+    REQUIRE_MESSAGE(bool(accented), (accented ? std::string() : accented.error().message));
+    auto parsed = crypto::jws_parse(*accented);
+    REQUIRE(bool(parsed));
+    CHECK(parsed->kid == "cl\xc3\xa9-1");
 }
 
 TEST_CASE("rsa_sign: jwt_sign_rs256 refuses claims that are not a JSON object") {
