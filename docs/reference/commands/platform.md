@@ -116,7 +116,7 @@ The product leaves purchases.restore() and its unfinished transaction is dropped
 
 ## `platform.serve_validator` (modifies state)
 
-Not released yet (on main after 0.43.0).
+Since 0.44.0.
 
 Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.
 

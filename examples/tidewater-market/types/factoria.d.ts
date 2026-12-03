@@ -2639,7 +2639,7 @@ declare module "factoria" {
     readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
     /**
      * What the game noticed about itself while it ran, made by the same program, so a modified client can hide it: only a signal. secure: how many game.secure() values failed their check so far (each value counts once; the first failure of each also raises game.on("tampered") with kind "secure"). speed: the comparison of the engine's clocks, run only by a player with a window (never in headless runs, tests or replays): suspected is true when two independent monotonic clocks disagreed by more than 25 percent over two windows of 10 seconds in a row (a speed-up tool hooks the clock a game reads and misses another one), ratio is how fast the game's clock ran compared with the other one in the last window (1 = they agree, rounded to 3 decimals; below 1 means it ran slow), at is { frame, time } (engine's) when suspected last became true, or null. Sleeping, pausing, a debugger break, a long frame hitch and the user or NTP setting the clock are not counted. Decide yourself what to do (a warning, no leaderboard score, a flag for your server); a debugger or a modified game defeats both checks.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly tamper: { readonly secure: number; readonly speed: { readonly suspected: boolean; readonly ratio: number; readonly at: { readonly frame: number; readonly time: number } | null } };
     /**
@@ -2651,37 +2651,37 @@ declare module "factoria" {
 
   /**
    * A number kept masked in memory by game.secure(). Serialises as the plain number (JSON.stringify, saves).
-   * @since unreleased
+   * @since 0.44.0
    */
   export interface SecureNumber {
     /**
      * The number: read it, or assign a finite number (it is stored masked again on every read and write). Reading after the stored words were edited raises game.on("tampered") once and returns the last good value.
-     * @since unreleased
+     * @since 0.44.0
      */
     value: number;
     /**
      * Adds n (negative subtracts) and returns the new value; throws when n is not a finite number. Example: coins.add(-price).
-     * @since unreleased
+     * @since 0.44.0
      */
     add(n: number): number;
     /**
      * The name given to game.secure(), "" when there is none.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly name: string;
     /**
      * True once a read of this value found its check failed.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly tampered: boolean;
     /**
      * The number, so a secure value works in arithmetic and comparisons: coins + 1, coins >= 50.
-     * @since unreleased
+     * @since 0.44.0
      */
     valueOf(): number;
     /**
      * The plain number: what JSON.stringify and the saves write.
-     * @since unreleased
+     * @since 0.44.0
      */
     toJSON(): number;
   }
@@ -2707,7 +2707,7 @@ declare module "factoria" {
     integrity(): GameIntegrity;
     /**
      * A number that resists a memory editor (Cheat Engine, GameGuardian and the like): a score, coins, lives, health, a currency. The number is never kept as itself: its bits are XOR-masked with random masks that change on every read and write, beside a keyed check value and a second masked copy, so a scanner that looks for the number, for changed or unchanged values, or that freezes an address finds nothing useful. When the check of the first copy fails (someone edited the stored words) the game event "tampered" is raised once for that value with { kind: "secure", detail: name }, game.integrity().tamper.secure counts it, and the last good value comes back from the second copy (0 when both copies were edited). Read and write `.value` (`coins.value += 5`), or `coins.add(5)`; the object also works in arithmetic (`coins + 1`), in template strings and in JSON (it serialises as the plain number, so saves, the inspector and state dumps work). It is an object, not a number: `typeof coins` is "object" and `coins === 5` is false, so compare `coins.value === 5` (`>=`, `<` and `==` do read the number). Only numbers (finite; ints and floats); `name` is optional and goes into the event. Reads and writes cost no native call. The masks come from the system's random source and never touch rng, so a replay plays the same. WHAT IT STOPS: the common memory scanners and trainers. WHAT IT DOES NOT: a debugger, a modified game or a program that calls the game's own functions; keep what must be right on a server. Example: const coins = game.secure(0, "coins"); coins.add(10); if (coins.value >= 50) shop.open();
-     * @since unreleased
+     * @since 0.44.0
      */
     secure(value: number, name?: string): SecureNumber;
     /**
@@ -3448,22 +3448,22 @@ declare module "factoria" {
     readonly corrupt: boolean;
     /**
      * The sealed values the secret store did not let open at the first use of storage in this run, one entry per key: the reason (see set), and a message that says what happened and what to do. The files stay where they are (a keyring unlocked later opens them on the next start; they are not set aside like a damaged file) and storage.corrupt is true. A game decides: tell the player, ask them to unlock the keyring, or start fresh with storage.resetProtection. Until it does, set and setAsync of a key listed here throw or reject with that reason and write nothing (an empty value must not replace a save that only did not open); resetProtection(key) or remove(key) lifts it. Reasons beyond the store's: "notSignedIn" and "otherAccount" (a `{cloud: true}` save and nobody, or another account, is signed in: it opens by itself when the right account signs in: when the player signs in or out, or another account signs in, every account-bound value in memory is dropped and read again, so a value of account A never stays readable or writable for account B), and "damaged" (a sealed file failed authentication and was kept aside; the key may be written again). `cloud: true` says the player's cloud holds a copy of that key (asked of the platform at the load and again when the player signs in or out, so it can turn true a moment later): storage.restoreFromCloud(key) brings it back. Empty when everything opened (always in a test and in a memory run).
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly problems: { key: string, reason: 'keyLost' | 'counterLost' | 'rolledBack' | 'unavailable' | 'busy' | 'notSignedIn' | 'otherAccount' | 'damaged', message: string, cloud: boolean }[];
     /**
      * Brings back the player's cloud copy of `key` (a save made with `{ encrypt: true, cloud: true }` while the player was signed in; storage.problems lists `cloud: true` for a failed key the cloud holds a copy of). The copy is opened like any load, with the key of the account that is signed in now and the rollback counter: another account's copy, a copy older than this device's counter, or one that was changed is refused with `.reason` ("otherAccount", "rolledBack", "damaged"...) and nothing changes. The cloud entry must be a save bound to the account (written by `storage.set(key, value, { encrypt: true, cloud: true })`): a plain or device-sealed entry is refused as "damaged". The local file it replaces is kept aside as a copy (storage.corrupt.json, or storage.corrupt.2.json, .3... when one is there; the file is replaced only after the copy is made), whether it did not open or `force` replaced a healthy one. It throws unless the key is in storage.problems or absent from storage: a value that opened fine is replaced only with `{ force: true }` (ask the player first: the cloud copy may be older). It rejects without a reason when the platform has no cloud saves or holds no copy. It is the game's own explicit call: a script that awaits it must check that its scene is still the current one before it touches UI. Example: if (storage.problems.some((p) => p.key === "slot1" && p.cloud)) await storage.restoreFromCloud("slot1");
-     * @since unreleased
+     * @since 0.44.0
      */
     restoreFromCloud(key: string, options?: { force?: boolean }): Promise<void>;
     /**
      * Reads the player's cloud copy of `key` (a save made with `{ encrypt: true, cloud: true }`) WITHOUT changing anything: resolves with its value, or undefined when the cloud holds none. The copy is opened with the key of the account that is signed in now; this device's rollback counters are not asked (the copy may come from another device, whose counter is not comparable), so a game that wants to know whether the cloud holds a newer save compares a counter of its own inside the value, as the Slots kit does. It rejects with `.reason` ("otherAccount", "notSignedIn", "damaged"...) when the copy does not open with this account, and without a reason when the platform has no cloud saves. A script that awaits it must check that its scene is still the current one before it touches UI. Example: const cloud = await storage.peekCloud("slot1"); if (cloud && cloud.counter > local.counter) offerRestore();
-     * @since unreleased
+     * @since 0.44.0
      */
     peekCloud(key: string): Promise<any>;
     /**
      * The game's choice after a lost key or counter. With a key: for a value refused as "unavailable" or "busy" it reads the file again (nothing is erased: the store may be back); otherwise it forgets that key's counter in the secret store (the next write starts counting again) and opens the file that was refused as "counterLost" or "rolledBack" now, without the check (a v1 file refused after the device moved to the store's key is accepted too, and sealed again with the store's key at once). With no argument: removes the save key from the secret store, so the next sealed write makes a new key; the sealed files of the lost key can never open again and are kept aside like damaged files (storage.corrupt.json), and storage.problems drops them. It throws unless storage.problems has a "keyLost" entry, because it makes every sealed save of this device unreadable; `storage.resetProtection({ force: true })` does it anyway (a game's own "delete everything"). Never run it without asking the player first: it accepts whatever file is in the folder. It does nothing when the project has no secret store here. Throws with `.reason` when the store itself fails ("unavailable", "busy").
-     * @since unreleased
+     * @since 0.44.0
      */
     resetProtection(key?: string, options?: { force?: boolean }): void;
   }
@@ -4152,27 +4152,27 @@ declare module "factoria" {
     readonly status: "purchased" | "pending" | "cancelled" | "revoked" | "failed";
     /**
      * Only when pending because of the purchase validator: why the answer is not there yet (no connection, a timeout, the server asked to try later). Show it or log it; the purchase is delivered again by itself.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly reason?: string;
     /**
      * Only when failed: the validator's explanation of the refusal. `code` is its stable name.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly message?: string;
     /**
      * Only when failed: the validator's error code ("invalid_receipt", "store_disabled"...).
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly code?: string;
     /**
      * With platform.purchases.validate on: true when the validator granted this purchase (and `entitlement` is its signed payload), false while it did not. Absent when validation is off.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly validated?: boolean;
     /**
      * Only when validated: what the validator granted, checked against this game's key: store, productId, transactionId, type ("consumable", "nonConsumable", "subscription"), quantity, expiresAt (subscriptions, UTC ms), environment, duplicate (this transaction was granted before), grantedAt. Grant `quantity` of the product, not what the client asked for.
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly entitlement?: Record<string, unknown>;
     /**
@@ -4569,17 +4569,17 @@ declare module "factoria" {
 
   /**
    * Currency kept on the game's validator (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server"): the player's balance is a number only the server changes, so a save file cannot hold it. A consumable whose product has a "currency" in the validator's validator.json credits it when the validator validates the purchase; the game reads and spends it here. Needs factoria.json platform.validator.url (platform.has("wallet")); without it the calls reject with code "unavailable". With Steam the player is proved by their session ticket (platform.integrity.token, fetched for you), checked by the validator with Steam; with another store the validator keeps a balance for the platform.player.id the game sends ONLY when its validator.json says wallet.unverifiedPlayers, which proves nothing about who sends it.
-   * @since unreleased
+   * @since 0.44.0
    */
   export interface PlatformWalletAPI {
     /**
      * The player's balances now, as the validator signed them (a currency the player never held is absent). `verified` is true when a store proved who the player is (Steam), false for an unverified wallet. Rejects with code "player_not_verified" when the validator knows no proven player and keeps no unverified wallet, "wallet_not_configured" when its validator.json has no currency, "network" when it could not be reached.
-     * @since unreleased
+     * @since 0.44.0
      */
     balance(): Promise<{ balances: { [currency: string]: number }; verified: boolean }>;
     /**
      * Takes `amount` (a whole number from 1 to 1000000000) of `currency` from the player's balance, once per idempotency `key` (1 to 128 letters, digits and . _ : -). `balance` is what is left of that currency. The SAME key asked again with the same currency and amount takes nothing more and answers the first spend (`duplicate: true`): when a call rejects with code "network" nothing is known, so ask the same spend with the same key again (keep the key until the call answered, e.g. "shop-" plus a counter in the save). A key used with another amount or currency rejects with "idempotency_conflict". The balance never goes below zero: "insufficient_funds" says nothing was taken. `reason` (at most 128 bytes) goes to the server's journal. Mistakes in the arguments reject with a message that says how to fix them. Example: const r = await platform.wallet.spend("gems", 30, "shop-" + save.shopCount++, "sword"); hud.gems = r.balance;
-     * @since unreleased
+     * @since 0.44.0
      */
     spend(currency: string, amount: number, key: string, reason?: string): Promise<{ balance: number; balances: { [currency: string]: number }; duplicate: boolean; verified: boolean }>;
   }
@@ -4671,7 +4671,7 @@ declare module "factoria" {
      */
     readonly remotePlay: PlatformRemotePlayAPI;
     /**
-     * @since unreleased
+     * @since 0.44.0
      */
     readonly wallet: PlatformWalletAPI;
     /**
@@ -13499,27 +13499,27 @@ declare module "factoria:test" {
     readonly focused: boolean;
     /**
      * Damages the stored words of a game.secure() value as a memory editor would: the next read raises game.on("tampered") once and returns the last good value. Example: game.tamperSecure(coins); expect(coins.value).toBe(10);
-     * @since unreleased
+     * @since 0.44.0
      */
     tamperSecure(s: SecureNumber): void;
     /**
      * The words a game.secure() value currently stores (masked: they change on every read and write and never hold the number). For a test that checks the masking.
-     * @since unreleased
+     * @since 0.44.0
      */
     secureBits(s: SecureNumber): number[];
     /**
      * Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on("tampered") with kind "speed" (voter, when given, is the clock the wall clock sided with, "steady" or "platform", and goes into the event detail; "none" or nothing: it sided with neither, as always on the web). Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8, "platform").
-     * @since unreleased
+     * @since 0.44.0
      */
     speedVerdict(suspected: boolean, ratio?: number, voter?: "steady" | "platform" | "none"): void;
     /**
      * Real time passes on the invented device that game.today({ source: "guarded" }) reads: its wall clock (the date game.today() answers) and its monotonic clock move forward together by `seconds`, and the day changes as in game.setDate ("dayChanged"). From the first call on, the guarded clock compares the two clocks: game.setDate() afterwards moves only the wall clock, as a player who sets the clock does, so game.today({ source: "guarded" }).clock.status is "wentBack" or "jumped" and its date keeps counting from the monotonic clock. game.today({ source: "validator" }) answers the time the device really has (what advanceClock made it). A test starts without any of this. Example: game.setDate("2026-10-23T10:00"); game.advanceClock(3600); game.setDate("2026-10-20T11:00"); expect(game.today({ source: "guarded" }).clock.status).toBe("wentBack").
-     * @since unreleased
+     * @since 0.44.0
      */
     advanceClock(seconds: number): void;
     /**
      * The invented device restarts: a new boot, its monotonic clock from 0. The guarded clock can then only check that the wall clock is not before the last time it saw (status "unknown", or "wentBack" when it is). Example: game.advanceClock(60); game.rebootClock(); expect(game.today({ source: "guarded" }).clock.status).toBe("unknown").
-     * @since unreleased
+     * @since 0.44.0
      */
     rebootClock(): void;
     /**
