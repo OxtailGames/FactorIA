@@ -233,8 +233,8 @@ std::string hex_of(const std::uint8_t* data, std::size_t n) {
 }
 
 // How long a ticket request waits for Steam, and how long a ticket handed to the game stays valid (the game sends it to
-// its validator within seconds; the script side reuses one for 60 s and never past 240 s, so the lifetime is longer). FA_STEAM_TICKET_WAIT_MS
-// and FA_STEAM_TICKET_LIVE_MS replace them: the tests shorten them, nothing else sets them.
+// its validator within seconds, and the script side reuses one for 60 s, so the lifetime is longer).
+// FA_STEAM_TICKET_WAIT_MS and FA_STEAM_TICKET_LIVE_MS replace them: the tests shorten them, nothing else sets them.
 std::chrono::milliseconds ticket_limit(const char* variable, long long fallbackMs) {
     if (const char* text = std::getenv(variable)) {
         char* end = nullptr;
@@ -243,6 +243,8 @@ std::chrono::milliseconds ticket_limit(const char* variable, long long fallbackM
     }
     return std::chrono::milliseconds(fallbackMs);
 }
+
+constexpr std::size_t kMaxLiveTickets = 64;  // tickets handed to the game and still valid; the oldest ends past this
 
 void cancel_ticket(u32 ticket) {
     SteamApi& s = steam();
@@ -291,7 +293,16 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
                "Check that Steam is online and offer the player a retry.");
         return;
     }
-    // The game gets this ticket. Tickets given before stay valid: another caller may still be about to send one.
+    // The game gets this ticket. Tickets given before stay valid: another caller may still be about to send one. Only
+    // kMaxLiveTickets of them, though: past that the oldest ends (a game that asks for tickets in a loop never holds
+    // more than that many sessions open in Steam).
+    while (b.liveTickets.size() >= kMaxLiveTickets) {
+        auto oldest = b.liveTickets.begin();  // the lowest handle wins a tie of times
+        for (auto it = b.liveTickets.begin(); it != b.liveTickets.end(); ++it)
+            if (it->second < oldest->second) oldest = it;
+        cancel_ticket(oldest->first);
+        b.liveTickets.erase(oldest);
+    }
     b.liveTickets[t.authTicket] = std::chrono::steady_clock::now();
     resolve(request, Json::object().set("token", hex_of(t.ticket, static_cast<std::size_t>(length))));
 }
@@ -324,6 +335,8 @@ void expire_tickets() {
     }
 }
 
+// Every ticket this plugin holds, cancelled once (the process is ending: on_exit in plugin.cpp, not on Windows, where Steam
+// releases them when the process ends).
 void cancel_all_tickets() {
     Backend& b = backend();
     for (const auto& entry : b.tickets) cancel_ticket(entry.first);

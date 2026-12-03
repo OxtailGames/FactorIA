@@ -891,11 +891,16 @@ TEST_CASE("google online: Google's HTTP errors are a refusal the game can act on
         earlier.nowMs -= 1000;
         CHECK(rig.check(earlier).refusal.code == "store_unavailable");
         CHECK(world.google.tokenRequests == 1);
+        // A wall clock that stepped back by an hour is not held by the failure of the old time: it asks again at once.
+        CheckContext stepped = context("");
+        stepped.nowMs -= 3600 * 1000;
+        CHECK(rig.check(stepped).ok());
+        CHECK(world.google.tokenRequests == 2);
         // ...and then it asks again, and works when Google is back.
         CheckContext later = context("");
         later.nowMs += 6000;
         CHECK(rig.check(later).ok());
-        CHECK(world.google.tokenRequests == 2);
+        CHECK(world.google.tokenRequests == 3);
     }
     SUBCASE("nothing of a secret is in a refusal") {
         world.google.answer(path, 403, "{}");

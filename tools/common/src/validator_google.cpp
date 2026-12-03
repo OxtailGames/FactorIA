@@ -56,6 +56,7 @@ constexpr long long kMaxQuantity = 100000;
 constexpr std::int64_t kExpiredMemoryMs = 5000;     // an expired subscription's refusal is answered again for this long
 constexpr std::size_t kExpiredMemoryEntries = 256;  // ... for at most this many purchase tokens
 constexpr std::int64_t kTokenFailureMemoryMs = 5000;  // after a failed token request, answer at once for this long
+constexpr std::int64_t kTokenFailureSlackMs = 30000;  // a reading this much older than the failure is a clock step back
 
 std::mutex& hooks_mutex() {
     static std::mutex m;
@@ -570,14 +571,19 @@ private:
                 return std::nullopt;
             }
             // The last request for a token failed a moment ago: the threads that waited for it do not each try again
-            // (with Google down that is up to the request timeout for every one of them), they answer at once. There is
-            // no lower bound: a request that began before the failure (its nowMs is older) waited for it too.
-            if (nowMs < tokenFailedAtMs_ + kTokenFailureMemoryMs) return store_unavailable();
+            // (with Google down that is up to the request timeout for every one of them), they answer at once. A request
+            // that began a little before the failure (its nowMs is older) waited for it too, so the lower bound is loose:
+            // a wall clock that stepped back by more than kTokenFailureSlackMs must not pin store_unavailable until the
+            // old time comes round again.
+            if (nowMs < tokenFailedAtMs_ + kTokenFailureMemoryMs && nowMs > tokenFailedAtMs_ - kTokenFailureSlackMs)
+                return store_unavailable();
         }
         std::optional<CheckOutcome> failure = request_token(nowMs, out);
         if (failure) {
             std::lock_guard<std::mutex> lock(tokenMutex_);
-            tokenFailedAtMs_ = std::max(tokenFailedAtMs_, nowMs);  // a request that started earlier never moves it back
+            // A request that started a little earlier never moves it back; a clock that stepped back far does.
+            tokenFailedAtMs_ =
+                nowMs < tokenFailedAtMs_ - kTokenFailureSlackMs ? nowMs : std::max(tokenFailedAtMs_, nowMs);
         }
         return failure;
     }

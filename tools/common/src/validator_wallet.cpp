@@ -1,5 +1,5 @@
-// The server-kept currency (fa/tooling/validator_wallet.h): the journal of balances and the routes POST /v1/wallet/balance and
-// POST /v1/wallet/spend.
+// The server-kept currency (fa/tooling/validator_wallet.h): the journal of balances and the routes
+// POST /v1/wallet/balance and POST /v1/wallet/spend.
 #include "fa/tooling/validator_wallet.h"
 
 #include <algorithm>
@@ -31,6 +31,7 @@ namespace {
 
 constexpr const char* kWalletFile = "wallet.jsonl";
 constexpr const char* kWalletLock = "wallet.lock";
+constexpr std::uint32_t kKeepAliveBlocks = 64;  // 64 blocks of 16 KiB = 1 MiB read between two refreshes
 
 std::string key_of(const std::string& player, const std::string& what) { return player + "\n" + what; }
 
@@ -62,7 +63,6 @@ std::string text_of(const Json& j, const char* key) {
 }
 
 // The balances above zero (a currency spent down to nothing is not "held": the balance and the spend answer the same).
-
 Json balances_json(const WalletBalances& b) {
     Json j = Json::object();
     for (const auto& [currency, amount] : b)
@@ -103,6 +103,28 @@ Result<std::unique_ptr<ValidatorWallet>> ValidatorWallet::open(const std::string
                               "Check that the server may write in " + dataDir + ".");
         std::fclose(f);
     }
+#ifndef _WIN32
+    {
+        // The file is created readable by its owner only, but one that already exists keeps the mode it has (it holds
+        // player ids): close it to the others and say so, like the grants journal.
+        std::error_code permissionError;
+        const auto status = stdfs::status(fs::os_path(dir / kWalletFile), permissionError);
+        const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
+        if (!permissionError && (status.permissions() & others) != stdfs::perms::none) {
+            stdfs::permissions(fs::os_path(dir / kWalletFile), others, stdfs::perm_options::remove, permissionError);
+            const std::string text = permissionError ? "The wallet journal " + w->path_ +
+                                                           " can be read by other users and its permissions could "
+                                                           "not be changed (" +
+                                                           permissionError.message() +
+                                                           "): it holds player ids; run chmod 600 on it."
+                                                     : "The wallet journal " + w->path_ +
+                                                           " could be read by other users: its permissions are now "
+                                                           "owner-only (it holds player ids).";
+            FA_WARN("validator", "{}", text);
+            if (warnings) warnings->push_back(text);
+        }
+    }
+#endif
     // Read under the file lock like every later catch-up: another validator process may be appending right now.
     ShareLock fileLock(share_env(), dir, -1, kWalletLock);
     if (!fileLock.held())
@@ -197,11 +219,15 @@ Result<void> ValidatorWallet::catch_up_locked(std::vector<std::string>* warnings
     bool oversize = false;
     char block[16 * 1024];
     std::uint64_t consumed = 0;
+    std::uint32_t blocks = 0;
     while (in) {
         in.read(block, sizeof block);
         const std::streamsize n = in.gcount();
         if (n <= 0) break;
         consumed += static_cast<std::uint64_t>(n);
+        // A huge file takes seconds to read: refresh the file lock's time every kKeepAliveBlocks blocks (1 MiB, a few
+        // ms of work; the call is one stat) so another process never takes the lock over from a live reader.
+        if (++blocks % kKeepAliveBlocks == 0) ShareLock::keep_alive();
         for (std::streamsize i = 0; i < n; ++i) {
             if (block[i] == '\n') {
                 take_line(line, oversize);
@@ -444,14 +470,12 @@ Result<void> check_wallet_credit_setup(const ValidatorServerSettings& settings, 
         "validator.json: the products " + join(products, ", ") + " have a \"currency\" (/products/" + products.front() +
             "/currency) and are sold through " + join(unprovable, ", ") +
             ", which cannot tell the validator whose balance to credit: only a Steam session ticket proves who the "
-            "player "
-            "is. A purchase would be granted and never credited (the player pays and gets nothing).",
+            "player is. A purchase would be granted and never credited (the player pays and gets nothing).",
         "Either set \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the playerId the game sends "
         "(nothing proves it: anyone who knows an id can read and spend that balance, so use it only when the currency "
-        "is "
-        "worth nothing outside the game), or remove the \"currency\" of those products, or disable the stores that "
-        "cannot prove "
-        "the player (\"enabled\": false). docs/platform/PLATFORM_VALIDATOR.md, \"Currency kept on the server\".");
+        "is worth nothing outside the game), or remove the \"currency\" of those products, or disable the stores that "
+        "cannot prove the player (\"enabled\": false). docs/platform/PLATFORM_VALIDATOR.md, \"Currency kept on the "
+        "server\".");
 }
 
 PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* product, const GrantRecord& grant) {
@@ -542,13 +566,10 @@ std::string text_field(const Json& body, const char* key, std::size_t maxBytes, 
     return s;
 }
 
-constexpr
-
-    const char* kWalletBodies = "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, "
-                                "playerId?}; POST /v1/wallet/spend takes {v, gameId, "
-                                "nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} "
-                                "(docs/platform/PLATFORM_VALIDATOR.md, \"Currency "
-                                "kept on the server\").";
+constexpr const char* kWalletBodies =
+    "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, playerId?}; POST /v1/wallet/spend takes "
+    "{v, gameId, nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} "
+    "(docs/platform/PLATFORM_VALIDATOR.md, \"Currency kept on the server\").";
 
 // Whose balance this request is about. A Steam ticket is asked of Steam (never the body's id); without a ticket only a validator
 // that says "unverifiedPlayers" takes the game's own playerId.

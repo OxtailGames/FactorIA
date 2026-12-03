@@ -5,17 +5,13 @@
 // sends each store purchase here; the validator checks it against the store (a StoreChecker per store), remembers what
 // it granted (the journal) and answers with an entitlement signed with the project's key, which the game checks before
 // it grants anything.
-//   - Plain HTTP. TLS belongs to a terminator in front of it (nginx,
-//     Caddy, a cloud load balancer): the game refuses a validator
-//     address that is not https unless it is loopback.
-//   - Limits, all counts: head 32 KB, body 64 KB, 8 connections
-//     served at a time and 32 waiting (more are closed), a request
-//     that does not arrive within 5 s (a byte) / 10 s (the whole head)
-//     is closed, and at most `rateLimit` requests per address
-//     per `rateWindowMs` (429, signed, retryable), plus a much higher
-//     ceiling for all addresses together. Behind a terminator on
-//     this machine (a trusted proxy) the client address is the one
-//     X-Forwarded-For names, so each player has their own window.
+//   - Plain HTTP. TLS belongs to a terminator in front of it (nginx, Caddy, a cloud load balancer): the game refuses a
+//     validator address that is not https unless it is loopback.
+//   - Limits, all counts: head 32 KB, body 64 KB, 8 connections served at a time and 32 waiting (more are closed), a
+//     request that does not arrive within 5 s (a byte) / 10 s (the whole head) is closed, and at most `rateLimit`
+//     requests per address per `rateWindowMs` (429, signed, retryable), plus a much higher ceiling for all addresses
+//     together. Behind a terminator on this machine (a trusted proxy) the client address is the one X-Forwarded-For
+//     names, so each player has their own window.
 //   - One request per connection ("Connection: close").
 //
 // The pieces, each in its own header: validator_core.h (request, response, signer), validator_routes.h (the route
@@ -88,17 +84,15 @@ private:
 // The server calls handle(); tests call it directly.
 class ValidatorApp {
 public:
-    // Loads the key and the game id, the config and the journal.
-    // `warnings` gets what the start should say (a torn journal line, no store configured). The error says what stopped
-    // the start.
+    // Loads the key and the game id, the config and the journal. `warnings` gets what the start should say (a torn
+    // journal line, no store configured). The error says what stopped the start.
     static Result<std::unique_ptr<ValidatorApp>> create(const ValidatorOptions& options,
                                                         std::vector<std::string>* warnings);
     ~ValidatorApp();
     // Answers one request: `bodyText` is the raw body of a POST (at most options.maxBodyBytes: the server checks that
-    // first).
-    // `monotonicMs` feeds the rate limiter. `forwardedFor` (the X-Forwarded-For headers joined with ",") and `realIp`
-    // are believed only when `peer` is one of the trusted proxies (validator.json server.trustedProxies, default:
-    // loopback); then the rate limit counts the client address they name. Never throws.
+    // first). `monotonicMs` feeds the rate limiter. `forwardedFor` (the X-Forwarded-For headers joined with ",") and
+    // `realIp` are believed only when `peer` is one of the trusted proxies (validator.json server.trustedProxies,
+    // default: loopback); then the rate limit counts the client address they name. Never throws.
     ValidatorResponse handle(const std::string& method, const std::string& path, const std::string& bodyText,
                              const std::string& peer, std::int64_t monotonicMs, const std::string& forwardedFor = {},
                              const std::string& realIp = {});

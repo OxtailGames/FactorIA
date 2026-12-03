@@ -273,10 +273,18 @@ Result<Listener> listen_tcp_on(const std::string& host, int port, int backlog) {
         if (port != 0) {
             close_socket(s);
             const std::string where = host + ":" + std::to_string(port);
-            if (inUse)
-                return make_error("Cannot listen on " + where + ": the port is in use.",
-                                  "Another program (another copy of this server) may be using port " +
-                                      std::to_string(port) + ": stop it, or pick another port (--port).");
+            if (inUse) {
+                std::string hint = "Another program (another copy of this server) may be using port " +
+                                   std::to_string(port) + ": stop it, or pick another port (--port).";
+#ifdef _WIN32
+                // "Access denied" also answers a port that Windows keeps for itself (Hyper-V, WSL, Docker).
+                if (bindError == WSAEACCES)
+                    hint = "Another program (another copy of this server) may be using port " + std::to_string(port) +
+                           ", or Windows may have reserved it (`netsh int ipv4 show excludedportrange protocol=tcp` "
+                           "lists the reserved ranges): stop the program, or pick another port (--port).";
+#endif
+                return make_error("Cannot listen on " + where + ": the port is in use.", hint);
+            }
             if (notOurAddress)
                 return make_error(
                     "Cannot listen on " + where + ": this computer has no address \"" + host + "\".",

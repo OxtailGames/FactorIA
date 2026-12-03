@@ -684,8 +684,7 @@ TEST_CASE("validator: behind a trusted proxy each forwarded address has its own 
     CHECK(app->client_address("127.0.0.1", "garbage", "") == "127.0.0.1");
     CHECK(app->client_address("127.0.0.1", "", "") == "127.0.0.1");
     // A balancer that writes ip:port: the port is not part of the address (each connection has its own, so it would be
-    // a new
-    // rate bucket every time).
+    // a new rate bucket every time).
     CHECK(app->client_address("127.0.0.1", "203.0.113.5:49152", "") == "203.0.113.5");
     CHECK(app->client_address("127.0.0.1", "", "203.0.113.5:49153") == "203.0.113.5");
     // A peer that is not a proxy cannot choose its address.
@@ -790,8 +789,7 @@ TEST_CASE("validator server: a POST without Content-Length or with a chunked bod
     server.stop();
 #ifndef _WIN32
     // Linux and macOS: SO_REUSEADDR lets the port be bound again at once. Windows may keep it for a moment after a
-    // close
-    // (the exclusive bind), so the same check there would be a race.
+    // close (the exclusive bind), so the same check there would be a race.
     o.dataDir = (f.tmp.path / "data").string();
     const auto again = second.start(o);
     REQUIRE_MESSAGE(again.ok(), (again.ok() ? "" : again.error().to_string()));
@@ -1137,10 +1135,12 @@ TEST_CASE("validator server: one address cannot take every worker, a trusted pro
         idle.push_back(net::connect_loopback(static_cast<std::uint16_t>(port)));
         REQUIRE(idle.back() != net::kNoSocket);
     }
-    // The fifth is closed by the server at once, not queued behind the idle ones.
+    // The fifth is closed by the server at once, not queued behind the idle ones. The probe waits for that close for up
+    // to 20 s, not 4: the wait ends the moment the server closes (milliseconds), so the limit only matters on a loaded
+    // 4-vCPU CI VM whose accept thread is slow to be scheduled.
     net::Socket fifth = net::connect_loopback(static_cast<std::uint16_t>(port));
     REQUIRE(fifth != net::kNoSocket);
-    net::set_io_timeouts(fifth, 4000, 4000);
+    net::set_io_timeouts(fifth, 20000, 4000);
     char byte;
     CHECK(net::recv_some(fifth, &byte, 1) == 0);
     net::close_socket(fifth);

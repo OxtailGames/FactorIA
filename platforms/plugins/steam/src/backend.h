@@ -61,7 +61,8 @@ struct Backend {
     std::map<u32, PendingTicket> tickets;
     // The tickets handed to the game, and when each was given: every one stays valid for the server to verify (the purchase
     // gate, the script's wallet and score calls and the game itself each ask for their own, so a new ticket never ends
-    // another caller's) and is cancelled only when its lifetime is over or the game exits (methods_store.cpp).
+    // another caller's) and is cancelled only when its lifetime is over, when 64 are live and it is the oldest, or when the
+    // game exits (not on Windows, where Steam releases them when the process ends; methods_store.cpp).
     std::map<u32, std::chrono::steady_clock::time_point> liveTickets;
 
     // The platform keyboard (text_input.cpp): which of Steam's keyboards is up for the focused TextField.
