@@ -1897,6 +1897,28 @@ void ScriptSystem::set_clock_date(const CalendarDate& now) {
     dispatch_events();
 }
 
+void ScriptSystem::report_tamper(std::string_view kind, std::string_view detail) {
+    Impl& I = *impl_;
+    if (kind == "secure") ++I.tamperSecure;
+    if (!I.host) return;
+    I.host->world().events().game.push_back(GameEvent{
+        "app.tampered", Json::object({{"kind", std::string(kind)}, {"detail", std::string(detail)}}), kNullEntity});
+}
+
+void ScriptSystem::set_speed_verdict(bool suspected, double ratio) {
+    Impl& I = *impl_;
+    I.speedRatio = ratio;
+    if (suspected == I.speedSuspected) return;
+    I.speedSuspected = suspected;
+    if (!suspected) return;
+    if (I.host) {
+        I.speedAt = Json::object(
+            {{"frame", static_cast<std::uint64_t>(I.host->world().frame())}, {"time", I.host->world().time()}});
+    }
+    report_tamper("speed", std::format("the clocks differ: steady/platform ratio {:.2f}", ratio));
+    if (I.initialized) dispatch_events();
+}
+
 bool ScriptSystem::app_focused() const { return impl_->appFocused; }
 bool ScriptSystem::app_suspended() const { return impl_->appSuspended; }
 

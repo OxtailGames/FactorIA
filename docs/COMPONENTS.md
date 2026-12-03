@@ -14355,10 +14355,52 @@ declare module "factoria" {
      */
     readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
     /**
+     * What the game noticed about itself while it ran, made by the same program, so a modified client can hide it: only a signal. secure: how many game.secure() values failed their check so far (each value counts once; the first failure of each also raises game.on("tampered") with kind "secure"). speed: the comparison of the engine's clocks, run only by a player with a window (never in headless runs, tests or replays): suspected is true when two independent monotonic clocks disagreed by more than 25 percent over two windows of 10 seconds in a row (a speed-up tool hooks the clock a game reads and misses another one), ratio is how fast the game's clock ran compared with the other one in the last window (1 = they agree, rounded to 3 decimals; below 1 means it ran slow), at is { frame, time } (engine's) when suspected last became true, or null. Sleeping, pausing, a debugger break, a long frame hitch and the user or NTP setting the clock are not counted. Decide yourself what to do (a warning, no leaderboard score, a flag for your server); a debugger or a modified game defeats both checks.
+     * @since unreleased
+     */
+    readonly tamper: { readonly secure: number; readonly speed: { readonly suspected: boolean; readonly ratio: number; readonly at: { readonly frame: number; readonly time: number } | null } };
+    /**
      * The engine's frame number and time in seconds when this object was made (not the wall clock). The executable is checked once, in the background, from the first call; the object is rebuilt on each call.
      * @since 0.43.0
      */
     readonly checkedAt: { readonly frame: number; readonly time: number };
+  }
+
+  /**
+   * A number kept masked in memory by game.secure(). Serialises as the plain number (JSON.stringify, saves).
+   * @since unreleased
+   */
+  export interface SecureNumber {
+    /**
+     * The number: read it, or assign a finite number (it is stored masked again on every read and write). Reading after the stored words were edited raises game.on("tampered") once and returns the last good value.
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * Adds n (negative subtracts) and returns the new value; throws when n is not a finite number. Example: coins.add(-price).
+     * @since unreleased
+     */
+    add(n: number): number;
+    /**
+     * The name given to game.secure(), "" when there is none.
+     * @since unreleased
+     */
+    readonly name: string;
+    /**
+     * True once a read of this value found its check failed.
+     * @since unreleased
+     */
+    readonly tampered: boolean;
+    /**
+     * The number, so a secure value works in arithmetic and comparisons: coins + 1, coins >= 50.
+     * @since unreleased
+     */
+    valueOf(): number;
+    /**
+     * The plain number: what JSON.stringify and the saves write.
+     * @since unreleased
+     */
+    toJSON(): number;
   }
 
   export interface GameAPI {
@@ -14380,6 +14422,11 @@ declare module "factoria" {
      * @since 0.43.0
      */
     integrity(): GameIntegrity;
+    /**
+     * A number that resists a memory editor (Cheat Engine, GameGuardian and the like): a score, coins, lives, health, a currency. The number is never kept as itself: its bits are XOR-masked with random masks that change on every read and write, beside a keyed check value and a second masked copy, so a scanner that looks for the number, for changed or unchanged values, or that freezes an address finds nothing useful. When the check of the first copy fails (someone edited the stored words) the game event "tampered" is raised once for that value with { kind: "secure", detail: name }, game.integrity().tamper.secure counts it, and the last good value comes back from the second copy (0 when both copies were edited). Read and write `.value` (`coins.value += 5`), or `coins.add(5)`; the object also works in arithmetic (`coins + 1`), in template strings and in JSON (it serialises as the plain number, so saves, the inspector and state dumps work). Only numbers (finite; ints and floats); `name` is optional and goes into the event. Reads and writes cost no native call. The masks come from the system's random source and never touch rng, so a replay plays the same. WHAT IT STOPS: the common memory scanners and trainers. WHAT IT DOES NOT: a debugger, a modified game or a program that calls the game's own functions; keep what must be right on a server. Example: const coins = game.secure(0, "coins"); coins.add(10); if (coins.value >= 50) shop.open();
+     * @since unreleased
+     */
+    secure(value: number, name?: string): SecureNumber;
     /**
      * The calendar date: year, month (1-12), day, weekday (0 = Sunday .. 6 = Saturday), hour, minute and second (the local time of day), utcOffsetMinutes (minutes east of UTC), iso ("YYYY-MM-DD") and utc ({ year, month, day, iso }: the date of the same moment in UTC; pass utc.iso as the leaderboards' options.day for one daily board worldwide). THE way to read the date: never use `Date`, whose wall clock makes a run differ from the next (like Math.random, see rng). A game with a window gets the player's real local date and time, read again about once a minute and when the app comes back (game.on("dayChanged") says when the day changes); `factoria test`, headless runs, `factoria call` and the MCP server get a fixed date, 2026-01-01 at 00:00:00 unless --date says another; a replay (--input) plays with the date and time it was recorded on. Tests set it with game.setDate("2026-10-23T23:59:30"). Example: const t = game.today(); rng.seed(t.year * 10000 + t.month * 100 + t.day); for a different challenge every day.
      * @since 0.3.0
@@ -14419,6 +14466,11 @@ declare module "factoria" {
      * @since 0.3.0
      */
     on(event: "originShifted", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void;
+    /**
+     * Listens for the game noticing a tampering signal: kind "secure" (a game.secure() value failed its check; detail is its name, "" when it has none) or "speed" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio). Raised once per value or per change of the speed verdict, at the start of the next frame step, never in the middle of a script call. The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on("tampered", (e) => analytics.event("tampered", { kind: e.kind }));
+     * @since 0.3.0
+     */
+    on(event: "tampered", fn: (e: { readonly kind: "secure" | "speed"; readonly detail: string }) => void): () => void;
     readonly screenSize: Vec2;
     /**
      * The third-party software inside the FactorIA runtime that every game ships (the parts whose full license texts `factoria export` writes to FACTORIA_NOTICES.txt next to the game), FactorIA first. Show it on a credits or licenses screen: e.g. game.notices().map((n) => `${n.name} (${n.license})`).
@@ -25088,6 +25140,21 @@ declare module "factoria:test" {
      * @since 0.3.0
      */
     readonly focused: boolean;
+    /**
+     * Damages the stored words of a game.secure() value as a memory editor would: the next read raises game.on("tampered") once and returns the last good value. Example: game.tamperSecure(coins); expect(coins.value).toBe(10);
+     * @since unreleased
+     */
+    tamperSecure(s: SecureNumber): void;
+    /**
+     * The words a game.secure() value currently stores (masked: they change on every read and write and never hold the number). For a test that checks the masking.
+     * @since unreleased
+     */
+    secureBits(s: SecureNumber): number[];
+    /**
+     * Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on("tampered") with kind "speed" at the next step. Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8).
+     * @since unreleased
+     */
+    speedVerdict(suspected: boolean, ratio?: number): void;
     /**
      * Sets the date game.today() answers, "YYYY-MM-DD" or with a time "YYYY-MM-DDTHH:MM[:SS]" (midnight without one), until the test ends (the next test starts from the run's date again). options.utcOffsetMinutes sets the time zone (minutes east of UTC; the current one is kept otherwise), which decides game.today().utc. Moving to another local day sends "dayChanged" to the game.on listeners once, so a test crosses midnight with game.setDate("2026-10-23T23:59:59") then game.setDate("2026-10-24T00:00:01"). An impossible date or time throws with what is wrong and how to fix it. Example: game.setDate("2026-10-23"); expect(game.today().weekday).toBe(5).
      * @since 0.3.0

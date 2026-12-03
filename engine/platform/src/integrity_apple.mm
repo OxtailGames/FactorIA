@@ -11,6 +11,8 @@
 
 #include <string>
 
+#include <mach/mach_time.h>
+
 #include "fa/platform/integrity.h"
 
 namespace fa {
@@ -83,5 +85,17 @@ CodeSignatureResult running_code_signature() {
 std::optional<ExecutableIntegrity> platform_executable_answer() { return std::nullopt; }
 
 std::optional<InstallerIntegrity> installer_integrity() { return std::nullopt; }
+
+// mach_continuous_time keeps counting while the machine sleeps; std::chrono::steady_clock (CLOCK_UPTIME_RAW) does not. A sleep makes
+// them disagree, which SpeedWatch drops as a long step; a hook of one of them is seen as a disagreement the rest of the time.
+double platform_clock_seconds() {
+    static const mach_timebase_info_data_t tb = [] {
+        mach_timebase_info_data_t t{};
+        mach_timebase_info(&t);
+        return t;
+    }();
+    if (tb.denom == 0) return -1.0;
+    return double(mach_continuous_time()) * double(tb.numer) / double(tb.denom) * 1e-9;
+}
 
 }  // namespace fa

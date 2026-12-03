@@ -176,6 +176,8 @@ It returns a new frozen object each call (`game.integrity()` is on `GameAPI`; th
 | `executable.detail` | One sentence that says what was checked, or why nothing was (an unsigned pack, a run from a folder, an executable that is not one the export shipped), with the code the system gave when it gave one. Log it; do not branch on its text: use `checkedBy`, `ok` and `signer`. |
 | `installer` | Android only (absent elsewhere): `packageName`, `installerPackage` (`"com.android.vending"` for Google Play, `null` for a sideloaded APK) and `signingCertSha256` (the SHA-256 of each certificate the APK is signed with, lower-case hex, as `apksigner` prints it). |
 | `checkedAt` | `{ frame, time }` in the engine's clock (the frame and the time in seconds when the call was made), never the wall clock. |
+| `tamper.secure` | How many [`game.secure()`](../scripting/SCRIPTING_RENDER_SERVICES.md#values-that-resist-a-memory-editor-gamesecure) values failed their check so far (each value counts once). |
+| `tamper.speed` | The speed-up check: `{ suspected, ratio, at }`. A player with a window compares how far two independent monotonic clocks moved (`steady_clock` and the platform's own: `mach_continuous_time` on macOS and iOS, `GetTickCount64` on Windows, `CLOCK_BOOTTIME` on Linux and Android, `Date.now()` on the web) over windows of 10 seconds, with the wall clock as a third voter that never decides. `suspected` becomes `true` when two windows in a row differ by more than 25 percent (a speed tool hooks the clock the game reads and misses another), and back to `false` after a window that agrees. `ratio` is the game's clock over the other one in the last window (1 = they agree; rounded to 3 decimals), `at` is `{ frame, time }` of the engine when `suspected` last became `true`, or `null`. A sleep or a suspend, a pause, a debugger break (any step over one second is dropped, not measured), a long frame hitch, the app in the background and the user or NTP setting the clock are not counted. Headless runs, tests, replays and the editor never run it, so `suspected` is always `false` there; tests drive it with `game.speedVerdict(true, 1.8)`. |
 
 Where the check comes from:
 
@@ -195,6 +197,8 @@ about 0.1 s on a desktop disk and up to a second on a slow one); every later cal
 different pack is mounted. So call it once, at a loading screen or when the game connects, and keep the result; do not
 call it in the middle of play for the first time. The report describes this machine and this copy of the files, so it is not
 recorded in a replay (`--input`): a replay asks again on the machine that plays it.
+
+**Tampering signals.** `tamper` is what the game noticed about itself while it ran, the other half of "files unchanged". Both signals also reach the game as an event, `game.on("tampered", (e) => ...)` with `e.kind` `"secure"` or `"speed"` and a `detail` string (the value's name, or the ratio), raised once per value and once per change of the speed verdict. The engine does not act on them: the game decides (a warning, no leaderboard score, a flag for the server). They are made by the program they describe, like the rest of the report: they stop the common memory scanners and speed tools, not a debugger or a modified game, and a server must not trust them alone.
 
 **What it proves.** That the executable and the pack are unchanged since they were signed or exported: a game whose files were
 changed after the export shows `signatureVerified: false` or `ok: false`, and an honest game can refuse it.

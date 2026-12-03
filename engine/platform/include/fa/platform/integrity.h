@@ -21,6 +21,7 @@
 
 #include "fa/core/integrity.h"
 #include "fa/core/json.h"
+#include "fa/core/speed_watch.h"
 
 namespace fa {
 
@@ -41,6 +42,13 @@ struct IntegrityReport {
 
 // The report for the pack mounted now (fs::mounted_pack()); computed once per mounted pack, see "Cost" above.
 IntegrityReport integrity_report();
+// ---- The speed-up check (fa/core/speed_watch.h) -------------------------------------------------------------------------------
+// A monotonic clock in seconds that is NOT std::chrono::steady_clock, on the source a speed tool usually leaves alone (macOS:
+// mach_continuous_time, Windows: GetTickCount64, Linux and Android: CLOCK_BOOTTIME, the web: Date.now); < 0 when there is none.
+double platform_clock_seconds();
+// The three clocks now (steady, the platform's, the wall clock), for SpeedWatch::feed. Read only by the windowed player.
+ClockSample sample_clocks();
+
 // The script's object: { pack, executable, installer?, checkedAt: {frame, time} }. `frame` and `time` are the engine's, not the
 // wall clock.
 Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, double time);

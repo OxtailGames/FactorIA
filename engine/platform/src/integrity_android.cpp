@@ -6,6 +6,8 @@
 
 #include "android_jni.h"
 #include "fa/core/crypto.h"
+#include <time.h>
+
 #include "fa/platform/integrity.h"
 
 namespace fa {
@@ -128,6 +130,13 @@ std::optional<InstallerIntegrity> installer_integrity() {
     env->DeleteLocalRef(packageJ);
     if (out.signingCertSha256.empty()) out.detail = "the APK's signing certificates could not be read";
     return out;
+}
+
+// CLOCK_BOOTTIME counts the time asleep too; std::chrono::steady_clock is CLOCK_MONOTONIC.
+double platform_clock_seconds() {
+    timespec ts{};
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return -1.0;
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
 }
 
 }  // namespace fa

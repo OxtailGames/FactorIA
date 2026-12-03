@@ -12,11 +12,13 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/process.h"
+#include "fa/core/speed_watch.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
 #include "fa/core/strings.h"
 #include "fa/platform/accessibility.h"
 #include "fa/platform/gamepad.h"
+#include "fa/platform/integrity.h"
 #include "fa/platform/local_date.h"
 #include "fa/services/fake_platform.h"
 #include "fa/runtime/play_session.h"
@@ -53,6 +55,10 @@ struct WindowedState {
     bool deviceWindow = false;
     bool firstGameFrame = true;
     bool startupLogged = false;
+    // The speed-up check (fa/core/speed_watch.h): compares the monotonic clocks while a player with a window runs. Host-side only:
+    // headless runs, tests and a window that plays an input replay never feed it.
+    SpeedWatch speedWatch;
+    std::uint64_t speedWindows = 0;  // windows of speedWatch already told to the scripts
 };
 
 void apply_input_requests(WindowedState& st) {
@@ -292,6 +298,14 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
         // The clock is read again about once a minute (outside the simulation, like the first read) so game.today() moves on.
         if (st->clockDate && std::chrono::steady_clock::now() - st->clockRead >= std::chrono::seconds(60))
             refresh_clock_date(*st);
+        if (st->replay.empty() && !st->cfg.editorMode) {
+            st->speedWatch.feed(sample_clocks());
+            const SpeedVerdict& v = st->speedWatch.verdict();
+            if (v.windows != st->speedWindows) {
+                st->speedWindows = v.windows;
+                st->engine.scripts().set_speed_verdict(v.suspected, v.ratio);
+            }
+        }
         if (AppWindowControl* window = st->engine.runtime_impl().appWindow.get())
             window->throttle();  // window.frameCap
         apply_safe_insets(*st);  // before the frame: layout and drawing read it
@@ -382,6 +396,7 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
                 FA_INFO("player", "resumed");
                 refresh_system_accessibility();
                 st->framesSinceResume = 0;
+                st->speedWatch.reset_window();
                 refresh_clock_date(*st);
                 st->engine.scripts().app_event(ScriptSystem::AppLifecycle::Resume);
                 break;

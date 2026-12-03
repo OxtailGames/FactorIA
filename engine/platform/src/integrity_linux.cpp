@@ -3,6 +3,8 @@
 #include <string>
 #include <system_error>
 
+#include <time.h>
+
 #include "fa/platform/integrity.h"
 
 namespace fa {
@@ -31,5 +33,12 @@ CodeSignatureResult running_code_signature() {
 std::optional<ExecutableIntegrity> platform_executable_answer() { return std::nullopt; }
 
 std::optional<InstallerIntegrity> installer_integrity() { return std::nullopt; }
+
+// CLOCK_BOOTTIME counts the time asleep too; std::chrono::steady_clock is CLOCK_MONOTONIC.
+double platform_clock_seconds() {
+    timespec ts{};
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return -1.0;
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+}
 
 }  // namespace fa

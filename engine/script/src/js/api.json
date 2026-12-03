@@ -2676,8 +2676,43 @@
        "doc": "Android only (absent elsewhere): packageName of the app, installerPackage (the package that installed it, \"com.android.vending\" for Google Play; null when the system names none, e.g. a sideloaded APK) and signingCertSha256 (the SHA-256, lower-case hex, of each certificate the APK is signed with: what `apksigner` prints, for your server to compare with the certificate you publish with). detail says what could not be read. Send these to your server together with a Play Integrity token (platform.integrity.token), which is what proves them."
       },
       {
+       "sig": "readonly tamper: { readonly secure: number; readonly speed: { readonly suspected: boolean; readonly ratio: number; readonly at: { readonly frame: number; readonly time: number } | null } }",
+       "doc": "What the game noticed about itself while it ran, made by the same program, so a modified client can hide it: only a signal. secure: how many game.secure() values failed their check so far (each value counts once; the first failure of each also raises game.on(\"tampered\") with kind \"secure\"). speed: the comparison of the engine's clocks, run only by a player with a window (never in headless runs, tests or replays): suspected is true when two independent monotonic clocks disagreed by more than 25 percent over two windows of 10 seconds in a row (a speed-up tool hooks the clock a game reads and misses another one), ratio is how fast the game's clock ran compared with the other one in the last window (1 = they agree, rounded to 3 decimals; below 1 means it ran slow), at is { frame, time } (engine's) when suspected last became true, or null. Sleeping, pausing, a debugger break, a long frame hitch and the user or NTP setting the clock are not counted. Decide yourself what to do (a warning, no leaderboard score, a flag for your server); a debugger or a modified game defeats both checks."
+      },
+      {
        "sig": "readonly checkedAt: { readonly frame: number; readonly time: number }",
        "doc": "The engine's frame number and time in seconds when this object was made (not the wall clock). The executable is checked once, in the background, from the first call; the object is rebuilt on each call."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "SecureNumber",
+     "doc": "A number kept masked in memory by game.secure(). Serialises as the plain number (JSON.stringify, saves).",
+     "members": [
+      {
+       "sig": "value: number",
+       "doc": "The number: read it, or assign a finite number (it is stored masked again on every read and write). Reading after the stored words were edited raises game.on(\"tampered\") once and returns the last good value."
+      },
+      {
+       "sig": "add(n: number): number",
+       "doc": "Adds n (negative subtracts) and returns the new value; throws when n is not a finite number. Example: coins.add(-price)."
+      },
+      {
+       "sig": "readonly name: string",
+       "doc": "The name given to game.secure(), \"\" when there is none."
+      },
+      {
+       "sig": "readonly tampered: boolean",
+       "doc": "True once a read of this value found its check failed."
+      },
+      {
+       "sig": "valueOf(): number",
+       "doc": "The number, so a secure value works in arithmetic and comparisons: coins + 1, coins >= 50."
+      },
+      {
+       "sig": "toJSON(): number",
+       "doc": "The plain number: what JSON.stringify and the saves write."
       }
      ]
     },
@@ -2700,6 +2735,10 @@
       {
        "sig": "integrity(): GameIntegrity",
        "doc": "What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: \"system\" | \"hash\" | \"none\", ok, detail, signer }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates) and checkedAt ({ frame, time }). Synchronous: nothing is read until the first call; that call starts the check of the executable in a background thread and waits for it (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe, more on a slow disk), and every later call returns at once, so call it once at a loading screen and keep the result. A game that never calls it pays nothing. The report describes this machine and this copy, so it is not recorded in a replay (--input) and a replay does not reproduce it. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false, and executable.checkedBy \"system\" where the OS checks the running program (macOS, iOS, a signed Windows .exe) and \"none\" where only the pack's hash could (Linux, an unsigned Windows .exe). WHAT IT DOES NOT PROVE: ok says the files are unchanged since they were signed or exported, not that they are yours (a re-signed or re-exported copy is ok too: compare pack.keyId with your export's key id and executable.signer with your signer). The report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show(\"This copy of the game was changed\");"
+      },
+      {
+       "sig": "secure(value: number, name?: string): SecureNumber",
+       "doc": "A number that resists a memory editor (Cheat Engine, GameGuardian and the like): a score, coins, lives, health, a currency. The number is never kept as itself: its bits are XOR-masked with random masks that change on every read and write, beside a keyed check value and a second masked copy, so a scanner that looks for the number, for changed or unchanged values, or that freezes an address finds nothing useful. When the check of the first copy fails (someone edited the stored words) the game event \"tampered\" is raised once for that value with { kind: \"secure\", detail: name }, game.integrity().tamper.secure counts it, and the last good value comes back from the second copy (0 when both copies were edited). Read and write `.value` (`coins.value += 5`), or `coins.add(5)`; the object also works in arithmetic (`coins + 1`), in template strings and in JSON (it serialises as the plain number, so saves, the inspector and state dumps work). Only numbers (finite; ints and floats); `name` is optional and goes into the event. Reads and writes cost no native call. The masks come from the system's random source and never touch rng, so a replay plays the same. WHAT IT STOPS: the common memory scanners and trainers. WHAT IT DOES NOT: a debugger, a modified game or a program that calls the game's own functions; keep what must be right on a server. Example: const coins = game.secure(0, \"coins\"); coins.add(10); if (coins.value >= 50) shop.open();"
       },
       {
        "sig": "today(): { readonly year: number; readonly month: number; readonly day: number; readonly weekday: number; readonly hour: number; readonly minute: number; readonly second: number; readonly utcOffsetMinutes: number; readonly iso: string; readonly utc: { readonly year: number; readonly month: number; readonly day: number; readonly iso: string } }",
@@ -2732,6 +2771,10 @@
       {
        "sig": "on(event: \"originShifted\", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void",
        "doc": "Listens for the floating origin moving (factoria.json floatingOrigin when the player or the camera gets far from the zero, or the world.rebase command). fn gets { offset, origin }: offset is how far the origin moved, in doubles (every position of a root entity, the physics, the audio and the particles already moved by -offset when fn runs) and origin is the new origin. Fires once per rebase, on the fixed step that rebased. Positions a script keeps in variables (a Vec3 copied from worldPosition, a waypoint list, a timer's target) are NOT shifted: subtract offset from them here, or keep entity.absolutePosition and convert when you use it. Running tweens of a root entity's position follow the shift on their own. Listeners end with the scene, like world.on. Example: game.on(\"originShifted\", ({ offset }) => { waypoint.x -= offset[0]; waypoint.y -= offset[1]; waypoint.z -= offset[2]; });"
+      },
+      {
+       "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\"; readonly detail: string }) => void): () => void",
+       "doc": "Listens for the game noticing a tampering signal: kind \"secure\" (a game.secure() value failed its check; detail is its name, \"\" when it has none) or \"speed\" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio). Raised once per value or per change of the speed verdict, at the start of the next frame step, never in the middle of a script call. The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on(\"tampered\", (e) => analytics.event(\"tampered\", { kind: e.kind }));"
       },
       {
        "sig": "readonly screenSize: Vec2",
@@ -6427,6 +6470,18 @@
       {
        "sig": "readonly focused: boolean",
        "doc": "Same as the script `game.focused`."
+      },
+      {
+       "sig": "tamperSecure(s: SecureNumber): void",
+       "doc": "Damages the stored words of a game.secure() value as a memory editor would: the next read raises game.on(\"tampered\") once and returns the last good value. Example: game.tamperSecure(coins); expect(coins.value).toBe(10);"
+      },
+      {
+       "sig": "secureBits(s: SecureNumber): number[]",
+       "doc": "The words a game.secure() value currently stores (masked: they change on every read and write and never hold the number). For a test that checks the masking."
+      },
+      {
+       "sig": "speedVerdict(suspected: boolean, ratio?: number): void",
+       "doc": "Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on(\"tampered\") with kind \"speed\" at the next step. Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8)."
       },
       {
        "sig": "setDate(iso: string, options?: { utcOffsetMinutes?: number }): void",

@@ -200,6 +200,30 @@ the time zone, and moving to another local day sends `dayChanged` once, so a tes
 (`"2026-03-14T23:59:59"`, then `"2026-03-15T00:00:01"`). An impossible date or time throws an error that says which part is
 wrong.
 
+### Values that resist a memory editor: `game.secure`
+
+A number a player would like to edit (coins, lives, a score, a currency) can live in a `game.secure()` object. The number is never stored as itself: its two 32-bit halves are XOR-masked with random masks, a keyed check value sits beside them, and a second masked copy (other masks, other layout, own check) holds the last good value. The masks change on every read and every write, so a scanner that looks for 100, for "the value that changed" or for "the value that did not", or that freezes an address, finds words that mean nothing a moment later.
+
+```js
+import { analytics, game, storage } from "factoria";
+
+const coins = game.secure(0, "coins");   // a finite number (int or float); the name is optional and goes into the event
+coins.value += 5;                         // or coins.add(5); both return/hold the new value
+if (coins.value >= 50 && coins + 1 > 0) shop.open();   // it works in arithmetic, comparisons and template strings
+storage.set("coins", coins);              // JSON and the saves see the plain number: JSON.stringify({ coins }) is {"coins":5}
+
+game.on("tampered", (e) => {              // e.kind "secure" | "speed", e.detail: the name of the value, or a sentence with the clock ratio
+  analytics.event("tampered", { kind: e.kind });
+});
+```
+
+When a read finds that the first copy no longer matches its check (someone edited the stored words), the value comes back from the second copy (`0` if both were edited), the first copy is written again, `coins.tampered` becomes `true`, `game.integrity().tamper.secure` counts it and `game.on("tampered")` fires once for that value (never again for it). The engine does nothing else: the game decides what to do.
+
+- **What a scanner sees.** Only masked words in the script heap: the number itself exists only in the variables your own code copies it into (`const n = coins.value`), not in the object. Editing one word breaks the check; editing the word, its mask and its check together is possible only for someone who has understood the scheme, which means a debugger or a modified game.
+- **What it does NOT stop.** A debugger, a modified game, a program that calls your own functions (`coins.add(1e9)`). It stops the common tools, not an attacker who reads this page. Keep what must be right (purchases, leaderboards, anything shared) on a server.
+- **Cost and determinism.** No native call per read or write (a few integer operations); a value is one small object. The masks come from the operating system's random source, which no simulation reads, so replays and tests behave the same. Only numbers are supported; a string or a list is not.
+- **The speed check.** A player with a window also compares two independent clocks to notice a speed-up tool, and reports it in `game.integrity().tamper.speed` and as `game.on("tampered")` with `kind: "speed"` ([details](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)). Tests use `game.tamperSecure(coins)` to damage a value like a memory editor, `game.secureBits(coins)` to read the stored words and `game.speedVerdict(true, 1.8)` to play the speed verdict.
+
 ### rng (deterministic, seeded per run)
 `rng.seed(n)` reseeds the world RNG (seed → level determinism from tools/tests) · `rng.float()` [0,1) · `rng.range(a, b)` · `rng.int(a, b)` (inclusive) · `rng.chance(p)` · `rng.pick(array)` · `rng.shuffle(array)` (a shuffled copy)
 

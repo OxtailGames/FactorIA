@@ -1,9 +1,12 @@
 // fa_platform's game.integrity(): the report of this very test program, with and without a mounted signed pack.
 #include <doctest.h>
 
+#include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 
 #include "fa/core/crypto.h"
 #include "fa/core/detail/ed25519_internal.h"
@@ -122,4 +125,16 @@ TEST_CASE("integrity: the executable is judged by the signed pack's hash where t
         }
     }
     CHECK_FALSE(integrity_report().pack.present);  // the cache follows the mounted pack
+}
+
+TEST_CASE("sample_clocks: three clocks that move forward together") {
+    const ClockSample a = sample_clocks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const ClockSample b = sample_clocks();
+    CHECK(b.steady >= a.steady);
+    CHECK(b.wall > 1.0e9);  // seconds since 1970
+    if (a.platform >= 0) {  // a platform with a second clock: it moves with the steady one (to a few ms, not equal)
+        CHECK(b.platform >= a.platform);
+        CHECK(std::abs((b.platform - a.platform) - (b.steady - a.steady)) < 5.0);  // loose: a loaded CI VM
+    }
 }
