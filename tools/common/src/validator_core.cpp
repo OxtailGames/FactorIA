@@ -118,7 +118,10 @@ bool ValidatorCheckers::known(const std::string& store) const { return factories
 
 std::unique_ptr<StoreChecker> ValidatorCheckers::create(const std::string& store) const {
     const auto it = factories_.find(store);
-    return it == factories_.end() ? nullptr : it->second();
+    if (it == factories_.end()) return nullptr;
+    std::unique_ptr<StoreChecker> checker = it->second();
+    if (checker && env_) checker->set_environment(env_);
+    return checker;
 }
 
 void ValidatorCheckers::install(std::unique_ptr<StoreChecker> checker) {
