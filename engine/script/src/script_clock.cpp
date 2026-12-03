@@ -23,6 +23,11 @@ void ScriptClock::set_live(std::function<ClockReading()> reader) {
     live_ = std::move(reader);
     anchorLoaded_ = false;
     anchor_ = ClockAnchor{};
+    saved_ = ClockAnchor{};
+    savedKnown_ = false;
+    writeFailed_ = false;
+    writeFailedWarned_ = false;
+    failedAtUtcMs_ = 0;
 }
 
 ClockReading ScriptClock::test_reading(const CalendarDate& date) const {

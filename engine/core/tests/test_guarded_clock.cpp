@@ -149,6 +149,44 @@ TEST_CASE("guarded clock: a drift of a few seconds an hour over a day is ok at e
     }
 }
 
+TEST_CASE("guarded clock: the proportional part of the tolerance stops at 30 minutes") {
+    constexpr std::int64_t kUptime = 60 * kDay;
+    ClockAnchor a;
+    guard_clock(a, reading(kT0, 0));
+    // A crystal 50 ppm off for 60 days is 4 minutes and a bit: ok.
+    GuardedTime g = guard_clock(a, reading(kT0 + kUptime + kUptime / 20000, kUptime));
+    CHECK(g.verdict == ClockVerdict::Ok);
+    // The same uptime and a clock pushed two hours forward: with 0.2 % uncapped (2 hours 53 minutes) it would pass.
+    ClockAnchor b;
+    guard_clock(b, reading(kT0, 0));
+    g = guard_clock(b, reading(kT0 + kUptime + 2 * kHour, kUptime));
+    CHECK(g.verdict == ClockVerdict::Jumped);
+    CHECK(g.utcMs == kT0 + kUptime);
+}
+
+TEST_CASE("guarded clock: a process session id stands in for a boot id: checks work within a run, a new run is another "
+          "boot") {
+    ClockAnchor a;
+    guard_clock(a, reading(kT0, 5000, "process-1111"));
+    // Within the run: a clock set forward two hours is seen.
+    GuardedTime g = guard_clock(a, reading(kT0 + 2 * kHour + kMin, 5000 + kMin, "process-1111"));
+    CHECK(g.verdict == ClockVerdict::Jumped);
+    // A new run (another id, even with a monotonic clock that kept going): only "not before the last time seen".
+    g = guard_clock(a, reading(kT0 + 3 * kHour, 5000 + 2 * kMin, "process-2222"));
+    CHECK(g.verdict == ClockVerdict::Unknown);
+    // No id at all (the web): every read is another boot, so the verdict is never ok and a forward step passes.
+    ClockAnchor w;
+    guard_clock(w, reading(kT0, 5000, ""));
+    g = guard_clock(w, reading(kT0 + kMin, 5000 + kMin, ""));
+    CHECK(g.verdict == ClockVerdict::Unknown);
+    g = guard_clock(w, reading(kT0 + 5 * kHour, 5000 + 2 * kMin, ""));
+    CHECK(g.verdict == ClockVerdict::Unknown);
+    CHECK(g.utcMs == kT0 + 5 * kHour);
+    g = guard_clock(w, reading(kT0, 5000 + 3 * kMin, ""));  // set back: still caught by lastSeen
+    CHECK(g.verdict == ClockVerdict::WentBack);
+    CHECK(g.utcMs == kT0 + 5 * kHour);
+}
+
 TEST_CASE("guarded clock: a new boot only checks that the time is not before the last time seen") {
     ClockAnchor a;
     guard_clock(a, reading(kT0, 0, "boot-a"));

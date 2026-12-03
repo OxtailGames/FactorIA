@@ -2404,7 +2404,7 @@
     // The player's real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed
     // date (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay. options.source chooses where it
     // comes from: "device" (the default: the device's clock as it is), "guarded" (the device's clock checked against the device's
-    // monotonic clock: it never goes back and a clock set forward does not count until time has passed) or "validator" (a time the
+    // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
     // project's validator signed). clock.status says how far to trust it.
     today(options) {
       let source = "device";

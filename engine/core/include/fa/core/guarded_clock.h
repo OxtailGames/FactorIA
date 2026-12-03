@@ -18,19 +18,27 @@
 //                                    the tolerance by its second or third step.
 //             drift < -tolerance:    WentBack. The time is `expected` (never before lastSeen): it keeps moving with the monotonic
 //                                    clock from the anchor.
-//             drift >  tolerance:    Jumped. The same: a forward jump counts only as the monotonic clock catches up with it.
-//             The anchor stays in both, so the verdict stays until the wall clock agrees with `expected` again (or the device restarts).
+//             drift >  tolerance:    Jumped. The same: the date does not follow the jump. It stays behind the wall
+//                                    clock by the jump (expected and wall advance together) until the wall clock is
+//                                    corrected or the device restarts.
+//             The anchor stays in both, so the verdict stays until the wall clock agrees with `expected` again (or the
+//             device restarts).
 //   another boot (or no boot id, or the monotonic clock went back): only "not before the last time seen" can be checked.
 //             wall >= lastSeen:      Unknown. The time is the wall clock and it becomes the anchor.
-//             wall <  lastSeen:      WentBack. The time is lastSeen (it never goes back) and it becomes the anchor, so the time moves on
-//                                    with the monotonic clock from there.
+//             wall <  lastSeen:      WentBack. The time is lastSeen (it never goes back) and it becomes the anchor, so
+//                                    the time moves on with the monotonic clock from there.
 //   no anchor (first run, deleted save): Unknown, the wall clock.
 //
-// tolerance = kClockToleranceMs + 0.2 % of `elapsed`: two clocks that both run fine disagree by a little more the longer they run
-// apart (a quartz crystal is off by up to 0.05 %), and a game that reads the clock once a day must not call that a jump.
-// What it cannot do: tell a player who sets the clock forward and then restarts the device (nothing shows the jump on the next boot;
-// that needs a time the device does not own: the validator source), see a clock that was wrong when the boot began and was later
-// corrected (the correction is a Jumped or WentBack until the next boot), or see anything after the save folder's clock.json is deleted.
+// tolerance = kClockToleranceMs + min(0.2 % of `elapsed`, kClockProportionalCapMs): two clocks that both run fine
+// disagree by a little more the longer they run apart (a crystal without network time is off by tens of ppm: minutes
+// in two months), and a game that reads the clock once a day must not call that a jump; the proportional part stops
+// at 30 minutes so that a long uptime does not let hours through. The anchor is saved, so a game that starts again in
+// the same boot (same boot id) meets the same verdict.
+//
+// What it cannot do: tell a player who sets the clock forward and then restarts the device (nothing shows the jump on
+// the next boot; that needs a time the device does not own: the validator source), see a clock that was wrong when the
+// boot began and was later corrected (the correction is a Jumped or WentBack until the next boot), or see anything
+// after the save folder's clock.json is edited or deleted (no more than a reboot with the clock set forward).
 #pragma once
 
 #include <cstdint>
@@ -65,7 +73,9 @@ struct ClockAnchor {
     std::int64_t lastSeenUtcMs = 0;
 };
 
-inline constexpr std::int64_t kClockToleranceMs = 5 * 60 * 1000;  // 5 minutes, plus 0.2 % of the time since the anchor
+inline constexpr std::int64_t kClockToleranceMs =
+    5 * 60 * 1000;  // 5 minutes, plus 0.2 % of the time since the anchor...
+inline constexpr std::int64_t kClockProportionalCapMs = 30 * 60 * 1000;  // ...that part at most 30 minutes
 
 struct GuardedTime {
     std::int64_t utcMs = 0;  // the time to use, never before an earlier answer

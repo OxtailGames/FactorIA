@@ -327,6 +327,12 @@ TEST_CASE(
     TodayReading r;
     CHECK_NOTHROW(r = h.scripts.today(ClockSource::Guarded));
     CHECK(r.status == "unknown");
+
+    // Text that is not JSON at all is a first run too.
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "not json {{{ \x01\x02";
+    h.scripts.set_live_clock(dev.reader());
+    CHECK_NOTHROW(r = h.scripts.today(ClockSource::Guarded));
+    CHECK(r.status == "unknown");
 }
 
 TEST_CASE("clock sources: a save folder that cannot be written is tried again a minute of trusted time later, not at "

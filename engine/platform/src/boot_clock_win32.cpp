@@ -1,9 +1,10 @@
-// Windows: GetTickCount64 counts the time the machine slept or hibernated (10-16 ms steps). The boot id is the memory manager's boot
-// counter (it is the same for the whole life of one kernel session and one more after the next boot); the system's boot TIME is
-// not used because Windows moves it when the clock is set. UNTESTED here: compiled only by the Windows CI job.
+// Windows: GetTickCount64 is the interrupt time since the system started; the documentation counts the time the machine
+// slept or hibernated (10-16 ms steps). UNTESTED here: compiled only by the Windows CI job; check on a Windows machine
+// that a sleep and a hibernation add to it. The boot id is the process session id, not the registry's
+// PrefetchParameters BootId: that counter belongs to the prefetcher, may be absent or stop counting with it (SysMain)
+// off, and a stale id would make two boots one. The system's boot time is not used either: Windows moves it when the
+// clock is set.
 #include <windows.h>
-
-#include <string>
 
 #include "fa/platform/boot_clock.h"
 
@@ -12,24 +13,7 @@ namespace fa {
 BootClockReading boot_clock_now() {
     BootClockReading r;
     r.monotonicMs = std::int64_t(GetTickCount64());
-    // The boot id does not change while the process runs: read it once. The key is absent when the prefetcher (SysMain) is off:
-    // the id is then empty and only "not before the last time seen" can be checked after a restart.
-    static const std::string bootId = [] {
-        std::string id;
-        HKEY key = nullptr;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                          L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters",
-                          0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
-            DWORD value = 0, size = sizeof value, type = 0;
-            if (RegQueryValueExW(key, L"BootId", nullptr, &type, reinterpret_cast<LPBYTE>(&value), &size) ==
-                    ERROR_SUCCESS &&
-                type == REG_DWORD)
-                id = "bootid-" + std::to_string(value);
-            RegCloseKey(key);
-        }
-        return id;
-    }();
-    r.bootId = bootId;
+    r.bootId = process_session_id();
     return r;
 }
 

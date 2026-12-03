@@ -40,7 +40,8 @@ GuardedTime guard_clock(ClockAnchor& a, const ClockReading& now, std::int64_t to
         const std::int64_t elapsed = mono - a.monotonicMs;
         const std::int64_t expected = a.utcMs + elapsed;
         const std::int64_t drift = wall - expected;
-        const std::int64_t tolerance = toleranceMs + elapsed / 500;  // + 0.2 %
+        const std::int64_t tolerance =
+            toleranceMs + std::min(elapsed / 500, kClockProportionalCapMs);  // + 0.2 %, at most 30 minutes
         if (abs64(drift) <= tolerance) {
             // The anchor stays where the boot (or the last Unknown read) put it: the tolerance is for the whole time since the anchor,
             // not for each read, so a clock moved a few minutes at every read cannot add up to a day.

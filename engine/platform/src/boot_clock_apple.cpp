@@ -32,7 +32,7 @@ BootClockReading boot_clock_now() {
         size = sizeof boot;
         int mib[2] = {CTL_KERN, KERN_BOOTTIME};
         if (sysctl(mib, 2, &boot, &size, nullptr, 0) == 0) return "boottime-" + std::to_string(boot.tv_sec);
-        return std::string();
+        return process_session_id();
     }();
     r.bootId = bootId;
     return r;

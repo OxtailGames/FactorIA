@@ -15,8 +15,17 @@ TEST_CASE("boot clock: the monotonic clock moves with time, never goes back and 
     CHECK(b.monotonicMs >= a.monotonicMs);
     CHECK(b.monotonicMs - a.monotonicMs < 60 * 1000);  // a safety net far above a 60 ms sleep on a loaded machine
     CHECK(a.bootId == b.bootId);
-#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
-    CHECK_FALSE(a.bootId.empty());  // the kernel (or macOS) names its boot
+    CHECK_FALSE(
+        a.bootId.empty());  // the system names its boot, or the process session id stands in (never empty off the web)
+}
+
+TEST_CASE("boot clock: the process session id is made once and looks like one") {
+    const std::string& a = process_session_id();
+    CHECK(a.rfind("process-", 0) == 0);
+    CHECK(a.size() == 8 + 16);
+    CHECK(&process_session_id() == &a);
+#if defined(_WIN32)
+    CHECK(boot_clock_now().bootId == a);  // Windows uses it as the boot id
 #endif
 }
 

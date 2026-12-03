@@ -17,7 +17,7 @@ BootClockReading boot_clock_now() {
         std::ifstream f("/proc/sys/kernel/random/boot_id");
         std::string id;
         if (f && std::getline(f, id) && id.size() <= 64) return id;
-        return std::string();
+        return process_session_id();  // no boot id (an app that may not read it): the session of this process
     }();
     r.bootId = bootId;
     return r;

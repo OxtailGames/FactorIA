@@ -207,7 +207,7 @@ wrong.
 | `source` | The date is | Use it for |
 |---|---|---|
 | `"device"` (default) | The device's clock as it is. Same answer as `game.today()`. | Anything the player may bend: the daily challenge's seed, a clock on screen. |
-| `"guarded"` | The device's clock checked against the device's monotonic clock (below). It never goes back, and a clock set forward does not count until time has really passed. | A daily reward, a timer that runs while the game is closed: it needs no server. |
+| `"guarded"` | The device's clock checked against the device's monotonic clock (below). It never goes back, and a clock moved by more than a few minutes is noticed (`jumped`, `wentBack`) and the date does not follow it (not on the web: below). | A daily reward, a timer that runs while the game is closed: it needs no server. |
 | `"validator"` | A time the project's validator signed (`platform.validator` in factoria.json, PLATFORM_VALIDATOR.md, "Signed time"), advanced with the monotonic clock. | A reward worth real money, where a player who sets the clock forward and restarts the device must not win. |
 
 The object has one more field, `clock: { source, status }`. `status` is `"unchecked"` (the device source), `"ok"`, `"unknown"`,
@@ -246,33 +246,50 @@ function claimStrict() {
 }
 ```
 
-**The guarded rule.** The engine remembers an anchor: the device's boot id, its monotonic clock, the trusted time and the latest
+**The guarded rule.** The engine remembers an anchor: the boot id, the device's monotonic clock, the trusted time and the latest
 time ever handed out. It is saved in `clock.json` in the game's save folder (about once a minute while the game runs, and on the
 first read and each new boot; when the folder cannot be written the log says so once and it tries again a minute later), so it also
 covers the time between two runs of the same boot. The anchor is set by a first run or a new boot, and by nothing else: a read that
 agrees with it does not move it. Every read compares the wall clock with `anchor time + the monotonic time elapsed since the anchor`;
-the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed time since the anchor, so it is the total a
-clock may be off, not the size of one step: a clock pushed 4 minutes forward at every read is `jumped` by its second or third
-step, and the same backwards is `wentBack` while the date keeps advancing with the monotonic clock.
+the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed time since the anchor (that part at most 30
+minutes: a crystal without network time is off by minutes in two months, never hours). It is the total a clock may be off, not the
+size of one step: a clock pushed 4 minutes forward at every read is `jumped` by its second or third step, and the same backwards is
+`wentBack` while the date keeps advancing with the monotonic clock.
 
 | Situation | Status | The date is |
 |---|---|---|
 | Same boot, drift within the tolerance: NTP steps and corrections, a few minutes of drift, a change of time zone or daylight saving (the clock is compared in UTC; the local date only changes its offset) | `ok` | The wall clock, never before the last time handed out. |
 | Same boot, the wall clock is behind by more than the tolerance | `wentBack` | The time the monotonic clock says: it keeps moving from the anchor. |
-| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: a forward jump counts only as real time catches up with it. The status stays until the wall clock agrees with the anchor again, or the device restarts. |
-| Another boot (the device restarted, or the platform has no boot id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
+| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: the date does not follow the jump. It stays behind the clock by the size of the jump until the clock is corrected or the device restarts. |
+| Another boot (the device restarted, or the game started again where the platform has only a per-run id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
 | Another boot, wall clock before the last time handed out | `wentBack` | The last time handed out; it moves on with the monotonic clock. |
-| First run, or the save folder was erased or `clock.json` is damaged | `unknown` | The wall clock. |
+| First run, or `clock.json` is missing or damaged | `unknown` | The wall clock. |
+
+The verdict comes from the saved anchor, so it persists in `clock.json` across runs of the game in the same boot: a `jumped` is still
+`jumped` when the game starts again. An honest player meets the same thing when a virtual machine is resumed, when a clock that was
+wrong at start-up is corrected (by the network time or by hand) and when the clock is fixed by hand after a mistake: the date then
+lags or waits as above until the device restarts. A clock first read in the future and then corrected stays `wentBack` until real
+time reaches the future time that was handed out, because the date never goes back.
 
 What it cannot see: a player who sets the clock forward and then restarts the device (the new boot shows nothing to compare with
-except "not before the last time seen", which a forward jump satisfies) and a player who erases the game's save folder (deleting
-`clock.json` resets the guard). Those need a time the device does not own: the `"validator"` source. Two honest cases look odd: a
-clock that was wrong when the device started and is corrected later (by the network time, or by the player) is `jumped` or
-`wentBack` until the next restart of the device, and a clock first read in the future and then corrected stays `wentBack` until real time
-reaches the future time that was handed out, because the date never goes back. A platform with no boot id (the web, and Windows
-with the prefetcher off) checks only "not before the last time seen" after each restart or reload. The monotonic clock is the one the system keeps from boot and counts the time
-the device sleeps; on Windows, Linux and Android that is `GetTickCount64`, `CLOCK_BOOTTIME`; on macOS and iOS `mach_continuous_time`;
-on the web it is the page's `performance.now()`, which several browsers stop while the computer sleeps, so the web has no boot id and a tab left open overnight is never called a jump (the engine's design notes, "The clock the game can trust", list what each platform lacks; repository only, not in the binary).
+except "not before the last time seen", which a forward jump satisfies), and a player who edits or deletes `clock.json` (no more than
+a restart with the clock set forward). Those need a time the device does not own: the `"validator"` source.
+
+Where the guard has the boot id and the sleeping monotonic clock, per platform:
+
+| Platform | Monotonic clock (counts sleep) | Boot id |
+|---|---|---|
+| Linux | `CLOCK_BOOTTIME` | `/proc/sys/kernel/random/boot_id` |
+| Android | `CLOCK_BOOTTIME` | the same; a random per-run id when the app may not read it |
+| macOS, iOS | `mach_continuous_time` | `kern.bootsessionuuid` |
+| Windows | `GetTickCount64` (not yet checked across hibernation) | a random per-run id (the registry's BootId belongs to the prefetcher and may be stale or absent) |
+| Web | `performance.now()`, which several browsers stop in sleep | none |
+
+A per-run id gives every check within one run (`ok`, `jumped`, `wentBack`) and makes each new run of the game "another boot": between
+two runs only "not before the last time seen" is checked. **The web has no id at all**: every read is "another boot", so the status
+is always `unknown` (never `ok`), only "the date does not go back" is checked, and a clock set forward in the middle of a session
+counts at once. A web game that needs protection uses the `"validator"` source (the engine's design notes, "The clock the game can
+trust", repository only, not in the binary).
 
 **The validator source.** The first read starts a request to `POST /v1/time`, answered without blocking a frame; until it arrives
 `today()` answers the guarded date with `clock.status` `"pending"`. When it fails (no `platform.validator`, the server is down, or it is
