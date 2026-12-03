@@ -118,9 +118,11 @@ private:
     std::map<std::string, std::unique_ptr<StoreChecker>> installed_;
 };
 
-// The `fake` checker (validator_fake.cpp) and the one place that registers every checker (validator_builtin.cpp).
+// The `fake` checker (validator_fake.cpp), the `apple` checker (validator_apple.cpp) and the one place that registers every checker
+// (validator_builtin.cpp).
 void register_fake_checker(ValidatorCheckers& checkers);
 void register_google_checker(ValidatorCheckers& checkers);  // validator_google.cpp
+void register_apple_checker(ValidatorCheckers& checkers);   // validator_apple.cpp
 void register_builtin_validator_parts(ValidatorCheckers& checkers, class ValidatorRoutes& routes);
 
 }  // namespace fa

@@ -451,7 +451,8 @@ Result<void> verify_certificate_signature(const Certificate& cert, const PublicK
     return {};
 }
 
-Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now) {
+Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now,
+                                              const std::vector<std::string>& handledCriticalOids) {
     if (chain.empty())
         return make_error("the certificate chain is empty",
                           "Give the leaf certificate, then the intermediates (an x5c array).");
@@ -492,6 +493,7 @@ Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, Byte
             if (!x.critical) continue;
             bool known = false;
             for (const char* p : kProcessed) known = known || x.oid == p;
+            for (const std::string& handled : handledCriticalOids) known = known || x.oid == handled;
             if (!known)
                 return make_error(who + " has the critical extension " + x.oid + ", which this code does not process",
                                   "A critical extension must be understood; the chain is refused.");

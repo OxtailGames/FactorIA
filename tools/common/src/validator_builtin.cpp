@@ -8,6 +8,7 @@ namespace fa {
 void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRoutes& routes) {
     register_fake_checker(checkers);
     register_google_checker(checkers);
+    register_apple_checker(checkers);
     register_health_route(routes);
     register_purchase_route(routes);
     register_time_route(routes);

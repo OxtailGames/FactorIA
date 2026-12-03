@@ -200,6 +200,10 @@ promises.
   the bignum (the same memory accesses for every secret value, a masked final subtraction in each Montgomery product, scratch
   buffers wiped after use), the Chinese remainder theorem, a blinded message, and it checks the signature with the public
   exponent before it returns it: a key whose numbers do not fit gives an Error and never a signature.
+  `fa/tooling/ecdsa_sign.h` is its P-256 twin (`ecdsa_sign_p256_sha256`, `jwt_sign_es256`, the PKCS#8 and SEC1 readers): RFC 6979
+  nonces, the complete addition formulas of Renes, Costello and Batina over the same constant-time Montgomery code with a masked
+  choice per step, a blinded scalar, Fermat's inverse and the same check with the public key. Its first user is the validator's Apple
+  checker (`validator_apple.cpp`, which pins Apple Root CA - G3 and signs the App Store Server API's token with it).
 - **What is read, and how strictly.** DER is read as DER: shortest lengths, no indefinite length, no tag numbers of 31 or more,
   INTEGERs in their shortest form, BIT STRINGs with the unused bits zero. Caps, in `der_read` and its helpers: 1 MiB per
   document, 16 nested levels (the 17th is refused), 4096 children of one element, 100000 elements in all. An ECDSA signature in
