@@ -155,7 +155,10 @@ Digest512 sha512(ByteView data);
 // programming error and gives garbage). The state is wiped when the object goes away.
 class Sha512 {
 public:
-    Sha512();
+    // Sha384 is SHA-512 with other start values and a digest cut to 48 bytes: `finish` of a Sha384 object returns the
+    // full 64 bytes, of which only the first 48 are the SHA-384 digest (use `sha384`, below, unless you stream).
+    enum class Variant { Sha512, Sha384 };
+    explicit Sha512(Variant variant = Variant::Sha512);
     ~Sha512();
     Sha512(const Sha512&) = delete;
     Sha512& operator=(const Sha512&) = delete;
@@ -169,6 +172,18 @@ private:
     std::size_t bufLen_ = 0;
     std::uint64_t total_ = 0;
 };
+
+inline constexpr std::size_t kDigest384Size = 48;
+inline constexpr std::size_t kDigest1Size = 20;
+using Digest384 = std::array<std::uint8_t, kDigest384Size>;
+using Digest1 = std::array<std::uint8_t, kDigest1Size>;
+
+// SHA-384 (FIPS 180-4) of `data`: what ES384 and the P-384 certificates of Apple's chain are signed over.
+Digest384 sha384(ByteView data);
+
+// SHA-1 (FIPS 180-4) of `data`. BROKEN for collisions: it is here only because Google Play signs purchases with
+// SHA1withRSA, and `pubkey.h` refuses it for certificates. Never use it to make something new.
+Digest1 sha1(ByteView data);
 
 // ---- Signatures: Ed25519 (RFC 8032, 5.1), verifying only -------------------------------------------------------------
 //

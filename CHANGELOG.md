@@ -6,6 +6,15 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
+  strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,
+  SHA-384) signature checks, certificate chains up to a pinned root at a time the caller gives, and JWS tokens (ES256, ES384,
+  RS256, with a key or an `x5c` chain; `none`, HMAC and `crit` are refused). `sha1` and `sha384` join the hashes of
+  `fa/core/crypto.h`. It has no library behind it and no revocation, name or policy checks. `fa_tooling` gets
+  `fa/tooling/rsa_sign.h`: RSA PKCS#1 v1.5 SHA-256 signing from a PKCS#8 or PKCS#1 key (constant-time arithmetic, blinding, a
+  check with the public key before the signature is returned) and `jwt_sign_rs256` for a service-account token. Two new fuzz
+  targets, `der_x509` and `jws`.
+
 ## 0.43.0
 
 Protected game files (M148): a release export encrypts and signs the game's pack on desktop, Android, iOS and the web, with keys the player carries in a slot patched at export; a changed or damaged file stops the game with a message that asks to install it again; `game.integrity()` tells a game what was checked about its own files and its program; release builds ship scripts without their source map, and `script.symbolicate` turns a release stack trace back into file and line; and `project.export` and `project.validate` scan what a game is about to ship for secrets and source art. On Windows, mesh materials compile their shaders about twice as fast.

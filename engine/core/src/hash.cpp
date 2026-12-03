@@ -165,13 +165,18 @@ void Sha1::update(const void* data, std::size_t size) {
     if (size > 0) std::memcpy(buf_.data(), p, size), bufLen_ = size;
 }
 
-std::string Sha1::finish_hex() {
+std::array<std::uint8_t, 20> Sha1::finish() {
     const std::uint64_t total = total_;
     pad_and_finish(*this, total);
-    std::uint8_t out[20];
+    std::array<std::uint8_t, 20> out;
     for (int i = 0; i < 5; ++i)
-        for (int j = 0; j < 4; ++j) out[4 * i + j] = std::uint8_t(h_[i] >> (24 - 8 * j));
-    return to_hex(out, sizeof out);
+        for (int j = 0; j < 4; ++j) out[std::size_t(4 * i + j)] = std::uint8_t(h_[std::size_t(i)] >> (24 - 8 * j));
+    return out;
+}
+
+std::string Sha1::finish_hex() {
+    const auto out = finish();
+    return to_hex(out.data(), out.size());
 }
 
 // ---- convenience --------------------------------------------------------------------------------------------

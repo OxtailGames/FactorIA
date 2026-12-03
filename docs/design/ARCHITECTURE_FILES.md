@@ -183,6 +183,48 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   block is then hashed and used from one private copy. It is documented, not closed, on the default path: closing it would
   copy every block that is read.
 
+## Public-key signatures: certificates, ECDSA, RSA and JWS (`core/pubkey.h`, M150)
+
+The pack signature above is Ed25519 and uses a key the engine itself makes. The signatures other parties make (the App Store's
+signed transactions, Google Play's purchase data and the service-account token a game server sends to Google) use ECDSA and
+RSA inside X.509 certificates and JWS tokens, so `fa/core/pubkey.h` reads and checks them. It is our own code with no library
+behind it (`src/pubkey_*.cpp`; the arithmetic is `fa/core/detail/bignum.h`, `src/bignum.cpp`), in two halves with different
+promises.
+
+- **The engine only verifies.** Everything a game checks is public (certificates, public keys, signatures, messages), so the
+  checks take variable time. What they must never do is crash, loop for long or read out of bounds on bytes an attacker chose;
+  the fuzz targets `der_x509` and `jws` (`tools/fuzz/`) run exactly that. SHA-1 (`sha1`) and SHA-384 (`sha384`) joined SHA-256
+  and SHA-512 in `core/crypto.h` for it (`Sha1::finish()` of `core/hash.h` returns the digest as an array).
+- **Signing is a tool's job.** `fa/tooling/rsa_sign.h` (`rsa_sign_pkcs1_sha256`, `jwt_sign_rs256`, the PEM and DER readers of an
+  RSA private key) is in `fa_tooling`, so a game's binary never links a secret-key routine. It uses the constant-time half of
+  the bignum (the same memory accesses for every secret value, a masked final subtraction in each Montgomery product, scratch
+  buffers wiped after use), the Chinese remainder theorem, a blinded message, and it checks the signature with the public
+  exponent before it returns it: a key whose numbers do not fit gives an Error and never a signature.
+- **What is read, and how strictly.** DER is read as DER: shortest lengths, no indefinite length, no tag numbers of 31 or more,
+  INTEGERs in their shortest form, BIT STRINGs with the unused bits zero. Caps, in `der_read` and its helpers: 1 MiB per
+  document, 16 nested levels (the 17th is refused), 4096 children of one element, 100000 elements in all. An ECDSA signature in
+  DER is exactly `SEQUENCE { INTEGER r, INTEGER s }` with r and s in [1, n-1]; a JWS carries it raw (`r || s`). The curves are
+  P-256 and P-384 (the public point must be on the curve). An RSA key is 2048 to 4096 bits; an RSA signature is as long as the
+  modulus and below it, and the verifier builds the whole expected PKCS#1 v1.5 block and compares it, so no padding variant
+  (Bleichenbacher's cube-root forgery with e = 3 included) and no trailing bytes pass. SHA-1 RSA signatures verify only through
+  `rsa_pkcs1_verify` (Google Play signs purchases with SHA1withRSA); certificates and JWS never accept SHA-1.
+- **Chains.** `parse_certificate` takes X.509 v3 only (the inner and the outer algorithm identifier must be identical).
+  `verify_chain(chain, pinnedRoot, now)` takes the time as a parameter (Unix seconds, no clock inside): every validity period
+  must contain it, issuer and subject names are compared byte for byte, each issuer is a CA (`basicConstraints`) whose
+  `keyUsage`, when present, has keyCertSign, `pathLenConstraint` counts, a critical extension the code does not process fails
+  the chain, and it ends at ONE pinned root (compared by DER, or the signature checked with its key). At most 8 certificates.
+  It does not check revocation, names or policies; a caller reads `Certificate::extensions` and `subject` for those (App Store
+  receipts: Apple's marker extensions on the leaf and the intermediate).
+- **JWS.** `jws_parse` never verifies; `jws_verify` takes the algorithm from the KEY (an ES256 token needs a P-256 key), never
+  from the token, and `none`, HMAC names and `crit` are refused. `jws_verify_x5c` checks the token's own `x5c` chain against a
+  pinned root and then the signature with the leaf's key.
+- **Tests.** `engine/core/tests/test_pubkey.cpp` with the known answers of `pubkey_vectors.h`: signatures made with openssl
+  (ECDSA P-256 and P-384 over SHA-256 and SHA-384, RSA 2048, 3072 and 4096), edge cases whose every vector was accepted by
+  openssl before it was written down (digests of zero and all-ones, nonces 1, 2, n-1, n-2, padding variants, an e = 3 key
+  with a forged signature), test PKIs with the awkward certificates (SHA-1, v1, expired, a critical unknown extension, a
+  wrong keyUsage), Apple Root CA - G3 with its WWDR G6 intermediate, and two real RSA roots. `tools/common/tests/rsa_sign_test.cpp`
+  signs with the same keys and compares with openssl's bytes (PKCS#1 v1.5 is deterministic).
+
 ## Block codecs: LZ4, Zstandard and GDeflate (`core/compress.h`)
 `fa::compress` / `fa::decompress` / `fa::decompress_into` (`Codec::Store`, `Lz4`, `Zstd`, `GDeflate`) are the engine's own
 implementations of public formats (GDeflate has its own section below), with no outside library: the LZ4 **block** format (no frame; levels 1 to 12) and
