@@ -21,6 +21,7 @@ namespace fa {
 
 class ValidatorJournal;
 class ValidatorCheckers;
+struct ValidatorCatalog;
 
 // Signs payloads with the project's key. gameId is factoria.json's `id`.
 class ValidatorSigner {
@@ -63,6 +64,8 @@ struct ValidatorContext {
     const ValidatorCheckers* checkers = nullptr;
     std::function<std::int64_t()> nowMs;  // the server's UTC clock in milliseconds (tests set their own)
     std::vector<std::string> configuredStores;
+    const ValidatorCatalog* catalog =
+        nullptr;  // the "products" of validator.json (null: none; the routes treat it as absent)
 
     // The signed answer: `fields` plus kind, gameId, nonce (the request's) and issuedAt.
     ValidatorResponse ok(const ValidatorRequest& request, const std::string& kind, Json fields = Json::object()) const;

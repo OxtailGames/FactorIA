@@ -153,9 +153,37 @@ or, for the App Store:
 | Section | Settings |
 |---|---|
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
+| `products` | Not a store: the catalog (below). |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
 | `google` | Google Play: `enabled` (boolean, default true), `packageName`, `licenseKey` and `developerApi` (`{"serviceAccountEnv": "<variable>"}`). Needs `packageName` and at least one of the other two; see "Google Play" below. |
 | `apple` | The App Store (StoreKit 2). `bundleId` (text, required unless `enabled` is false) is the app's bundle id; `enabled` (boolean, default true); `allowSandbox` (boolean, default false) accepts sandbox and TestFlight purchases, for a validator used for testing; `serverApi` (object, optional) turns on the online check: `issuerId`, `keyId` and `privateKeyEnv`, the NAME of the environment variable that holds the App Store Connect key. See "Apple" below. |
+
+#### `products`: what the validator sells
+
+The purchase route believes the server's catalog, never the request. A patched game that bought a cheap item could otherwise send
+the expensive product's id with the cheap item's store id and receipt, and every check would pass.
+
+```json
+{ "apple": { "bundleId": "com.example.game" },
+  "products": {
+    "gems_100":   { "type": "consumable", "apple": "com.example.gems100", "google": "gems_100_gp" },
+    "remove_ads": { "type": "nonConsumable" },
+    "vip":        { "type": "subscription", "apple": "com.example.vip.monthly", "google": "vip_monthly" } } }
+```
+
+The key is the game's product id (the `id` of `platform.products`). `type` (required) is `"consumable"`, `"nonConsumable"` or
+`"subscription"`. Each store key (`apple`, `google`, `steam`, `fake`) is the id that store sells the product under and defaults to
+the game's id. Unknown keys, a missing `type` and a value of the wrong type stop the start with the JSON pointer and a "did you mean".
+
+For every purchase the route takes the store id and the type from this entry, never from the body: a product that is not in the
+catalog is a signed `unknown_product` (its message names only the id the client sent; the server's log lists the ids that exist), a
+receipt for another store id than the catalog's is `product_mismatch`, and so is a receipt whose proven kind (a store receipt or answer
+decides it) differs from the catalog's `type`. The `storeProductId` and `productType` that `platform.products` makes the game send are
+still accepted, so a game built before this change keeps talking to the server, but the server ignores both.
+
+A `validator.json` without `products` keeps working only for the `fake` store (tests; it then takes the request's fields as before). Any
+real store is refused with a signed `no_catalog` that says to add `products`, and the start logs that once (and puts it in the status
+`warnings`); the server still starts, so `/v1/health`, `/v1/time` and the fake store stay available while the file is fixed.
 
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
@@ -202,8 +230,8 @@ Users and permissions, invite the service account's email with access to the app
 hours to apply). With both settings the receipt is checked first (a forged one costs no call to Google) and Google's answer decides; the
 online check also works without a receipt.
 
-**What the product is does not come from the game.** The game sends `productType` and `storeProductId` with the request, and a patched
-game can send anything, so they only say which question to ask first. A signed receipt that has `autoRenewing` is a subscription's whatever
+**What the product is does not come from the game.** The route takes the product's type from the `products` catalog of `validator.json`
+(never from the request's `productType`), and a patched game could send anything, so the type only says which question to ask first. A signed receipt that has `autoRenewing` is a subscription's whatever
 the game says (without `developerApi` it is refused with `developer_api_required`, never granted as a consumable that does not end).
 Online, the validator asks the endpoint the type points to, and when Google does not know the token there, asks the other one; what
 is granted is what Google answered for (a subscription with its `expiresAt`, or a one-time product). A consumable's
