@@ -323,6 +323,17 @@ void prepare_proof(const Json& in, const PlatformLeaderboard& l, Json& out) {
     out["proof"] = proof;
     if (!level.empty()) out["level"] = level;
     if (timeMs) out["timeMs"] = *timeMs;
+    // With Steam the validator asks Steam who the player is: the session ticket (platform.integrity.token) and the challenge it was
+    // made for ride with a proved score (the game's script adds them; they never reach the store backend).
+    for (const char* name : {"ticket", "identity"}) {
+        const auto it = in.find(name);
+        if (it == in.end() || it->is_null()) continue;
+        if (!it->is_string() || it->get_ref<const std::string&>().size() > 16 * 1024)
+            throw Bad{std::string("\"") + name + "\" must be a string of at most 16 KB, got " +
+                          describe_json_value(*it),
+                      "It is the Steam session ticket (platform.integrity.token) and the challenge it was made for."};
+        out[name] = *it;
+    }
 }
 
 // The arguments a backend receives for `method` (the table of docs/PLATFORM.md), from the ones the script gave.
@@ -1275,6 +1286,8 @@ struct PlatformSink::State {
         r.periodKey = a.value("periodKey", std::string());
         if (player.is_object() && player.value("signedIn", false) && player.contains("id") && player["id"].is_string())
             r.playerId = player["id"].get<std::string>();
+        r.ticket = a.value("ticket", std::string());
+        r.identity = a.value("identity", std::string());
         r.frame = job.frame;
         return r;
     }
@@ -1994,6 +2007,8 @@ void PlatformServices::pump_scores() {
                                                          {"verified", job.verdict.verified},
                                                          {"forwarded", false}})};
             s.pending[s.scoreForward.front()] = std::move(p);
+            job.args.erase("ticket");  // the validator's business: the store backend never sees the session ticket
+            job.args.erase("identity");
             forwards.push_back({s.scoreForward.front(), std::move(job.args)});
         }
     }

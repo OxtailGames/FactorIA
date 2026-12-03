@@ -43,8 +43,8 @@ public:
     static constexpr std::size_t kMaxLineBytes = 64 * 1024;
 
     // Opens <dataDir>/wallet.jsonl (creating it) and loads it. `warnings` gets one sentence per skipped line.
-    static Result<std::unique_ptr<ValidatorWallet>> open(const std::string& dataDir, const ValidatorWalletSettings& settings,
-                                                         std::vector<std::string>* warnings);
+    static Result<std::unique_ptr<ValidatorWallet>>
+    open(const std::string& dataDir, const ValidatorWalletSettings& settings, std::vector<std::string>* warnings);
     ~ValidatorWallet();
 
     struct Credit {
@@ -56,8 +56,8 @@ public:
     };
     struct CreditResult {
         WalletBalances balances;  // the player's balances after the credit
-        bool duplicate = false;   // the ref was credited before: nothing was written (`credited` says what it gave then)
-        bool full = false;        // nothing was written: a currency would pass maxBalance
+        bool duplicate = false;  // the ref was credited before: nothing was written (`credited` says what it gave then)
+        bool full = false;       // nothing was written: a currency would pass maxBalance
         std::string fullCurrency;
         Credit credited;  // what the journal holds for the ref
     };
@@ -68,7 +68,7 @@ public:
     enum class SpendOutcome { Spent, Duplicate, Insufficient, KeyConflict };
     struct SpendResult {
         SpendOutcome outcome = SpendOutcome::Spent;
-        WalletBalances balances;  // after the spend (or as they are now when nothing was taken)
+        WalletBalances balances;     // after the spend (or as they are now when nothing was taken)
         long long balanceAfter = 0;  // the balance of the currency right after the spend the key names
         long long spentAmount = 0;   // Duplicate / KeyConflict: what the first spend with this key took
         std::string spentCurrency;
@@ -86,9 +86,10 @@ public:
 
 private:
     ValidatorWallet() = default;
-    Result<void> catch_up_locked(std::vector<std::string>* warnings);  // the mutex is held; so is the file lock when appending
-    bool apply_line(const Json& line);                                 // the mutex is held
-    Result<void> append_locked(const Json& line);                      // the mutex and the file lock are held
+    Result<void>
+    catch_up_locked(std::vector<std::string>* warnings);  // the mutex is held; so is the file lock when appending
+    bool apply_line(const Json& line);                    // the mutex is held
+    Result<void> append_locked(const Json& line);         // the mutex and the file lock are held
 
     struct SpendRecord {
         std::string currency;
@@ -124,5 +125,17 @@ struct PurchaseCredit {
     Json fields;  // null: the product credits nothing
 };
 PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* product, const GrantRecord& grant);
+
+// Asked BEFORE a purchase is granted: a consumable whose product has a "currency" but whose player the validator cannot name (see
+// wallet_player_for_purchase) would be granted and never credited, so the route refuses it with this answer (`failed`, retryable:
+// nothing is written, the game asks again with the player's id). Nothing when the purchase credits nothing or has a player.
+std::optional<PurchaseCredit> purchase_credit_blocker(const ValidatorContext& ctx, const ValidatorProduct* product,
+                                                      const std::string& store, PurchaseKind kind,
+                                                      const std::string& playerId);
+
+// At start: a validator whose enabled stores (other than Steam) cannot name the player, with products that credit a currency and
+// without "wallet": {"unverifiedPlayers": true}, would take the players' money and credit nothing. An error that names the
+// products, the stores and the three ways out.
+Result<void> check_wallet_credit_setup(const ValidatorServerSettings& settings, const ValidatorCheckers& checkers);
 
 }  // namespace fa

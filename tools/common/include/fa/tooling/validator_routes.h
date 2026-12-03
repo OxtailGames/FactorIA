@@ -8,6 +8,7 @@
 // ctx.ok(...) or ctx.error(...); an exception it lets through is a signed internal_error (500).
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -47,6 +48,12 @@ void register_health_route(ValidatorRoutes& routes);
 void register_purchase_route(ValidatorRoutes& routes);
 void register_time_route(ValidatorRoutes& routes);
 void register_steam_routes(ValidatorRoutes& routes);  // POST /v1/steam/init (validator_steam.cpp)
-void register_score_route(ValidatorRoutes& routes);  // validator_scores.h: POST /v1/score
+void register_score_route(ValidatorRoutes& routes);   // validator_scores.h: POST /v1/score
+
+struct ValidatorCatalog;
+// One warning per 10 s for the products a client asks for that validator.json's catalog does not have (a client can send them as
+// fast as the rate limit lets it); the others are counted and named in the next line. `productId` is the client's text: the log line
+// keeps it short and free of control characters. Thread-safe.
+void validator_warn_unknown_product(const std::string& productId, const ValidatorCatalog& catalog, std::int64_t nowMs);
 
 }  // namespace fa

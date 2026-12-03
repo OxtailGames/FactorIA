@@ -132,6 +132,7 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
         if (auto r = load_validator_config(options.configPath, app->checkers_, &app->settings_); !r.ok())
             return r.error();
     }
+    if (auto r = check_wallet_credit_setup(app->settings_, app->checkers_); !r.ok()) return r.error();
     if (app->settings_.globalRateLimit > 0) app->options_.globalRateLimit = app->settings_.globalRateLimit;
     std::vector<std::string> local;
     std::vector<std::string>& out = warnings ? *warnings : local;

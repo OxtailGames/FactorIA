@@ -133,6 +133,7 @@ public:
         std::string itemId = "1001";
         long long qty = 1, amount = 99;
         int itemCount = 1;
+        std::string currency = "USD";
     };
     struct Seen {
         std::string method, path, key;
@@ -203,7 +204,9 @@ public:
     bool finalizeRaces = false;  // FinalizeTxn answers a Steam error, but another request finalised the order meanwhile
     int httpStatus = 200;        // every answer is this HTTP status with a body that is not the API's (Steam down: 503)
     std::string queryError;      // QueryTxn answers this Steam error text instead of the order
-    std::string initError;       // InitTxn answers this Steam error text
+    int queryErrorCode =
+        8;  // ... with this Steam error code (8 is the one Steam's documentation shows for an unknown order)
+    std::string initError;  // InitTxn answers this Steam error text
 
 private:
     void serve(net::Socket s) {
@@ -294,11 +297,12 @@ private:
             o.itemId = req.params.count("itemid[0]") ? req.params.at("itemid[0]") : std::string();
             o.qty = std::atoll(req.params.count("qty[0]") ? req.params.at("qty[0]").c_str() : "1");
             o.amount = std::atoll(req.params.count("amount[0]") ? req.params.at("amount[0]").c_str() : "0");
+            if (req.params.count("currency")) o.currency = req.params.at("currency");
             orders[orderId] = o;
             return {200, ok(Json::object({{"orderid", orderId}, {"transid", "999"}}))};
         }
         if (method == "QueryTxn/v3/" && req.method == "GET") {
-            if (!queryError.empty()) return {200, error_body(queryError)};
+            if (!queryError.empty()) return {200, error_body(queryError, queryErrorCode)};
             const auto it = orders.find(orderId);
             if (it == orders.end()) return {200, error_body("Order not found")};
             const Order& o = it->second;
@@ -313,7 +317,7 @@ private:
                                           {"transid", "999"},
                                           {"steamid", o.steamId},
                                           {"status", o.status},
-                                          {"currency", "USD"},
+                                          {"currency", o.currency},
                                           {"country", "US"},
                                           {"items", items}}))};
         }
@@ -391,7 +395,7 @@ struct Rig {
     }
     const StoreChecker* steam() const { return checkers.find("steam"); }
     CheckContext context(const std::string& productId, const std::string& order = kOrder,
-                         const std::string& ticket = std::string(), const std::string& identity = std::string()) const {
+                         const std::string& ticket = kTicket, const std::string& identity = "challenge-1") const {
         CheckContext c;
         c.gameId = "game";
         c.productId = productId;
@@ -679,8 +683,7 @@ TEST_CASE("steam checker: every refusal says its code and what to do") {
     // The order is for another item or has a different price than the catalog says: the route's product_mismatch and our price check.
     order("5", "Succeeded", "1002");
     o = rig.check(rig.context("gems_100", "5"));
-    REQUIRE(o.ok());
-    CHECK(o.purchase->productId == "1002");  // the route compares it with the catalog's id and refuses product_mismatch
+    CHECK(o.refusal.code == "product_mismatch");
     order("6", "Succeeded", "1001", 1);
     o = rig.check(rig.context("gems_100", "6"));
     CHECK(o.refusal.code == "amount_mismatch");
@@ -719,6 +722,16 @@ TEST_CASE("steam checker: every refusal says its code and what to do") {
     o = rig.check(rig.context("gems_100", "1"));
     CHECK(o.refusal.code == "store_unavailable");
     world.steam.queryError.clear();
+    // "Order not found" under another error code is not taken for an unknown order: asked again (V4: the text alone is not enough).
+    world.steam.queryError = "Order not found";
+    world.steam.queryErrorCode = 2;
+    o = rig.check(rig.context("gems_100", "1"));
+    CHECK(o.refusal.code == "store_unavailable");
+    CHECK(o.refusal.retryable);
+    world.steam.queryErrorCode = 8;
+    o = rig.check(rig.context("gems_100", "1"));
+    CHECK(o.refusal.code == "transaction_not_found");
+    world.steam.queryError.clear();
     const Rig wrongKey(config_text(), key_env("another-key"));
     o = wrongKey.check(wrongKey.context("gems_100", "1"));
     CHECK(o.refusal.code == "store_unavailable");
@@ -733,6 +746,48 @@ TEST_CASE("steam checker: every refusal says its code and what to do") {
     CHECK(o.refusal.retryable);
 }
 
+TEST_CASE("steam checker: an order that is not the product's is refused before Steam charges the player") {
+    SteamWorld world;
+    const Rig rig;
+    REQUIRE(rig.error.empty());
+    // The wrong item, the wrong price, the wrong currency and two lines: every one is an Approved order that FinalizeTxn would
+    // charge, and none is finalised.
+    world.steam.set_order("11", {kPlayer, "Approved", "1002", 1, 99});
+    CHECK(rig.check(rig.context("gems_100", "11")).refusal.code == "product_mismatch");
+    world.steam.set_order("12", {kPlayer, "Approved", "1001", 1, 1});
+    CHECK(rig.check(rig.context("gems_100", "12")).refusal.code == "amount_mismatch");
+    FakeSteam::Order euro{kPlayer, "Approved", "1002", 1, 399};  // gems_500 is sold in EUR
+    euro.currency = "USD";
+    world.steam.set_order("13", euro);
+    CHECK(rig.check(rig.context("gems_500", "13")).refusal.code == "amount_mismatch");
+    FakeSteam::Order two;
+    two.status = "Approved";
+    two.itemCount = 2;
+    world.steam.set_order("14", two);
+    CHECK(rig.check(rig.context("gems_100", "14")).refusal.code == "unsupported_order");
+    CHECK(world.steam.count("FinalizeTxn") == 0);
+    for (const auto& id : {"11", "12", "13", "14"}) CHECK(world.steam.order(id).status == "Approved");
+    // The right currency is granted (and finalised once).
+    euro.currency = "EUR";
+    world.steam.set_order("15", euro);
+    const CheckOutcome ok = rig.check(rig.context("gems_500", "15"));
+    REQUIRE_MESSAGE(ok.ok(), refusal_text(ok));
+    CHECK(world.steam.count("FinalizeTxn") == 1);
+}
+
+TEST_CASE("steam checker: a purchase without the player's session ticket is refused, and nothing is asked of Steam") {
+    SteamWorld world;
+    const Rig rig;
+    REQUIRE(rig.error.empty());
+    world.steam.set_order(kOrder, {kPlayer, "Approved", "1001", 1, 99});
+    const CheckOutcome o = rig.check(rig.context("gems_100", kOrder, "", ""));
+    CHECK(o.refusal.code == "invalid_ticket");
+    CHECK(o.refusal.httpStatus == 403);
+    CHECK(o.refusal.hint.find("integrityToken") != std::string::npos);
+    CHECK(world.steam.count("QueryTxn") == 0);
+    CHECK(world.steam.count("FinalizeTxn") == 0);
+}
+
 TEST_CASE("steam checker: the sandbox switch uses ISteamMicroTxnSandbox and says so") {
     SteamWorld world;
     world.steam.sandbox = true;
@@ -743,7 +798,9 @@ TEST_CASE("steam checker: the sandbox switch uses ISteamMicroTxnSandbox and says
     const CheckOutcome o = rig.check(rig.context("gems_100", kOrder));
     REQUIRE_MESSAGE(o.ok(), refusal_text(o));
     CHECK(o.purchase->environment == "sandbox");
-    for (const auto& s : world.steam.requests()) CHECK(s.path.find("ISteamMicroTxnSandbox") != std::string::npos);
+    for (const auto& s : world.steam.requests())
+        if (s.path.find("MicroTxn") != std::string::npos)
+            CHECK(s.path.find("ISteamMicroTxnSandbox") != std::string::npos);
     // A production checker does not find a sandbox order: Steam's interface for it does not exist there.
     const Rig production;
     CHECK_FALSE(production.check(production.context("gems_100", kOrder)).ok());
@@ -954,6 +1011,10 @@ TEST_CASE(
     CHECK(g.world.steam.order(orderId).status == "Succeeded");
     CHECK(g.world.steam.count("FinalizeTxn") == 1);
     CHECK(g.server.status().journalEntries == 1);
+    // The journal keeps the grant, never the player's session ticket (a leaked ticket can be replayed until Steam expires it).
+    const std::string journal = testing::read_text(g.tmp.path / "data" / "grants.jsonl");
+    CHECK(journal.find(orderId) != std::string::npos);
+    CHECK(journal.find(kTicket) == std::string::npos);
 
     // 4. The same event again (Steam may deliver the callback twice): the journal answers, nothing is granted or finalised twice.
     g.backend->authorize(orderId, "1001");
@@ -974,6 +1035,9 @@ TEST_CASE("steam end to end: the start of an order refuses what it cannot sell, 
     ValidatorResult r = init(Json::object({{"productId", "nope"}, {"ticket", "c0de"}}));
     CHECK(r.failure == ValidatorFailure::Refused);
     CHECK(r.code == "unknown_product");
+    r = init(Json::object({{"productId", "gems_10"}, {"ticket", "c0de"}}));  // one letter short of a product
+    CHECK(r.code == "unknown_product");
+    CHECK(r.hint.find("gems_100") != std::string::npos);
     r = init(Json::object({{"productId", "no_ads"}, {"ticket", "c0de"}}));  // the string form has no price
     CHECK(r.code == "product_not_on_steam");
     r = init(Json::object({{"productId", "gems_100"}, {"ticket", "zz"}}));
@@ -987,7 +1051,8 @@ TEST_CASE("steam end to end: the start of an order refuses what it cannot sell, 
     g.world.steam.initError = "User is not eligible";
     r = init(Json::object({{"productId", "gems_100"}, {"ticket", "c0de"}}));
     CHECK(r.code == "steam_order_refused");
-    CHECK(r.hint.find("User is not eligible") != std::string::npos);
+    CHECK(r.hint.find("User is not eligible") == std::string::npos);  // Steam's words are for the validator's log
+    CHECK(r.message.find("User is not eligible") == std::string::npos);
     g.world.steam.initError.clear();
     g.world.down = true;
     r = init(Json::object({{"productId", "gems_100"}, {"ticket", "c0de"}}));

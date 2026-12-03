@@ -3155,13 +3155,31 @@
   }
   const noResult = () => undefined;
   // With Steam the player is proved by a session ticket (the validator asks Steam who it belongs to); every other store sends none.
-  let walletChallengeCounter = 0;
-  async function walletProof() {
+  // A ticket is kept for a minute and the calls in that minute share it: each one would otherwise start a ticket in Steam that
+  // stays alive on the player's account (the steam plugin cancels the one a new ticket replaces, and the last one after a few minutes).
+  const STEAM_PROOF_REUSE_MS = 60000;
+  let steamChallengeCounter = 0;
+  let steamProofKept = null;  // { player, at, proof: { ticket, identity } }
+  let steamProofAsking = null;  // { player, promise }: a ticket that Steam is still making
+  async function steamTicketProof() {
     const info = N.platformInfo();
     if (info.backend !== "steam" || !info.services.includes("integrity")) return {};
-    const challenge = `factoria-wallet-${++walletChallengeCounter}-${info.player && info.player.id ? info.player.id : "x"}`;
-    const r = await platformCall("integrity.token", "platform.wallet (Steam ticket)", { challenge });
-    return { ticket: r.token, identity: challenge };
+    const player = info.player && info.player.id ? info.player.id : "x";
+    if (steamProofKept && steamProofKept.player === player && N.nowMs() - steamProofKept.at < STEAM_PROOF_REUSE_MS) return steamProofKept.proof;
+    if (steamProofAsking && steamProofAsking.player === player) return steamProofAsking.promise;
+    const challenge = `factoria-wallet-${++steamChallengeCounter}-${player}`;
+    const asking = { player, promise: null };
+    asking.promise = platformCall("integrity.token", "platform.wallet (Steam ticket)", { challenge }).then((r) => {
+      if (steamProofAsking === asking) steamProofAsking = null;
+      const proof = { ticket: r.token, identity: challenge };
+      steamProofKept = { player, at: N.nowMs(), proof };
+      return proof;
+    }, (e) => {
+      if (steamProofAsking === asking) steamProofAsking = null;
+      throw e;
+    });
+    steamProofAsking = asking;
+    return asking.promise;
   }
   // A backend answers the entries of a daily or weekly board as { entries, periodStart, periodEnd } when its store says when the
   // period runs; the game still gets the array, with those two as properties of it (ISO 8601 UTC text).
@@ -3256,7 +3274,14 @@
       // default: the store takes the score as submitted). options.level and options.timeMs (the run's time) feed the limits.
       submit(id, score, options = {}) {
         const o = isObj(options) ? options : {};
-        return platformCall("leaderboards.submit", platformLabel("leaderboards.submit", [id, score]), { id, score, day: o.day, proof: o.proof, level: o.level, timeMs: o.timeMs });
+        const args = { id, score, day: o.day, proof: o.proof, level: o.level, timeMs: o.timeMs };
+        const label = platformLabel("leaderboards.submit", [id, score]);
+        const info = N.platformInfo();
+        // With Steam a proved score carries the player's session ticket: the validator asks Steam whose score it is. A ticket that
+        // cannot be made only leaves it out (a score without proof does not need one; the validator says so for one that does).
+        if (info.backend === "steam" && info.services.includes("integrity"))
+          return steamTicketProof().then((proof) => platformCall("leaderboards.submit", label, Object.assign(args, proof)), () => platformCall("leaderboards.submit", label, args));
+        return platformCall("leaderboards.submit", label, args);
       },
       // range: "top" (default), "around" (the player's neighbours) or "friends"; count 1..100 (default 10); day: "YYYY-MM-DD" on a
       // daily board (the board of that day instead of today's, keyed as submit wrote it).
@@ -3325,9 +3350,9 @@
       // amount, key, reason?) resolves { balance, balances, duplicate, verified } and rejects with code "insufficient_funds",
       // "idempotency_conflict", "player_not_verified", "network" (nothing is known: ask the same spend again with the same key)...
       // `key` names ONE spend: the same key asked again takes nothing more, so keep it until the call answered.
-      async balance() { return platformCall("wallet.balance", "platform.wallet.balance()", await walletProof()); },
+      async balance() { return platformCall("wallet.balance", "platform.wallet.balance()", await steamTicketProof()); },
       async spend(currency, amount, key, reason) {
-        const proof = await walletProof();
+        const proof = await steamTicketProof();
         return platformCall("wallet.spend", platformLabel("wallet.spend", [currency, amount, key, reason]), Object.assign({ currency, amount, key, reason }, proof));
       },
     },
@@ -5030,7 +5055,8 @@
     // to another local day sends the "dayChanged" event to game.on listeners once.
     // Test hooks of game.secure and the speed check: tamperSecure(s) damages the first masked copy of `s` as a memory editor would,
     // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio, voter) says what the
-    // windowed player's clock comparison would (voter: "steady" or "platform", the clock the wall clock sided with).
+    // windowed player's clock comparison would (voter: "steady" or "platform", the clock the wall clock sided with, or "none": neither,
+    // which is always the case on the web).
     tamperSecure(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.tamperSecure(s) expects a value made by game.secure(), but got ${inspect(s)}`); st.a0 ^= 0x5a5a5a5a; },
     secureBits(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.secureBits(s) expects a value made by game.secure(), but got ${inspect(s)}`); return [st.a0, st.a1, st.ac]; },
     speedVerdict(suspected, ratio = 2, voter = "") { N.testSpeedVerdict(!!suspected, ratio, String(voter)); },

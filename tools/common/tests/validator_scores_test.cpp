@@ -24,6 +24,7 @@
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/validator.h"
 #include "fa/tooling/validator_scores.h"
+#include "fa/tooling/validator_steam.h"
 #include "test_helpers.h"
 
 using namespace fa;
@@ -191,6 +192,13 @@ struct Fixture {
     std::string steamKey = kSteamKey;
     std::unique_ptr<ValidatorApp> app;
     int nonceCounter = 0;
+    bool hooked = false;
+
+    ~Fixture() {
+        if (hooked) set_steam_hooks({});
+    }
+    Fixture(const Fixture&) = delete;
+    Fixture& operator=(const Fixture&) = delete;
 
     Fixture() {
         argsFile = tmp.path / "args.txt";
@@ -252,11 +260,41 @@ struct Fixture {
     }
 
     void start(bool withSteam = false) {
-        if (withSteam)
+        if (withSteam && !scores.contains("steam"))
             scores["steam"] =
                 Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:9"}, {"boards", Json::object()}});
-        write_text(tmp.path / "validator.json",
-                   Json::object({{"fake", Json::object({{"enabled", true}})}, {"scores", scores}}).dump());
+        Json config = Json::object({{"fake", Json::object({{"enabled", true}})}, {"scores", scores}});
+        if (scores.contains("steam") && !steamKey.empty()) {
+            // The store's own Steam section: a score for Steam names its player by the session ticket (the fake Web API
+            // below answers a ticket with the SteamID64 it is made of).
+            config["steam"] = Json::object({{"appId", "480"}, {"publisherKeyEnv", "STEAM_PUBLISHER_KEY"}});
+            SteamHooks hooks;
+            hooks.baseUrl = "http://steam.invalid";
+            hooks.transport = [](const HttpRequest& r) {
+                HttpResponse out;
+                out.ok = true;
+                out.status = 200;
+                const auto at = r.url.find("ticket=");
+                std::string ticket = at == std::string::npos ? std::string() : r.url.substr(at + 7);
+                ticket = ticket.substr(0, ticket.find('&'));
+                if (r.url.find("AuthenticateUserTicket") == std::string::npos || ticket.rfind("7656", 0) != 0 ||
+                    ticket.size() != 18) {
+                    out.body = R"({"response":{"error":{"errorcode":3,"errordesc":"Invalid ticket"}}})";
+                    return out;
+                }
+                out.body = Json::object({{"response",
+                                          Json::object({{"params", Json::object({{"result", "OK"},
+                                                                                 {"steamid", ticket.substr(0, 17)},
+                                                                                 {"ownersteamid", ticket.substr(0, 17)},
+                                                                                 {"vacbanned", false},
+                                                                                 {"publisherbanned", false}})}})}})
+                               .dump();
+                return out;
+            };
+            set_steam_hooks(std::move(hooks));
+            hooked = true;
+        }
+        write_text(tmp.path / "validator.json", config.dump());
         ValidatorOptions o;
         o.dataDir = fs::path_to_utf8(tmp.path / "data");
         o.configPath = fs::path_to_utf8(tmp.path / "validator.json");
@@ -306,7 +344,15 @@ struct Fixture {
         return b;
     }
 
-    ValidatorResponse post(const Json& body) { return app->handle("POST", "/v1/score", body.dump(), "10.0.0.1", 0); }
+    // A score for Steam carries the session ticket of its player; the fake Web API takes the SteamID64 and a "0" as the ticket. A request that
+    // names a player and no ticket gets that player's ticket, so the cases about something else keep reading as they did.
+    ValidatorResponse post(const Json& body) {
+        Json b = body;
+        if (b.value("store", std::string()) == "steam" && !b.contains("ticket") &&
+            !b.value("playerId", std::string()).empty())
+            b["ticket"] = b["playerId"].get<std::string>() + "0";
+        return app->handle("POST", "/v1/score", b.dump(), "10.0.0.1", 0);
+    }
 
     static ValidatorResult verify(const ValidatorResponse& r, const Json& body, const std::string& kind) {
         return validator_verify_answer(r.body, public_key(), kind, body["nonce"].get<std::string>(), kGame);
@@ -681,9 +727,9 @@ TEST_CASE("scores: Steam refusals, missing player and a store that is down") {
         if (!player.empty()) b["playerId"] = player;
         return b;
     };
-    {  // no player: Steam needs a SteamID64
+    {  // no player and no ticket: the validator cannot tell whose score it is
         const Json b = steam_body("");
-        Fixture::expect_refused(f.post(b), b, 400, "player_required", false);
+        Fixture::expect_refused(f.post(b), b, 403, "invalid_ticket", false);
     }
     {
         f.steam->setStatus = 503;
@@ -725,6 +771,39 @@ TEST_CASE("scores: Steam refusals, missing player and a store that is down") {
     }
 }
 
+TEST_CASE("scores: a Steam score belongs to the player of the session ticket, never to the id of the body") {
+    Fixture f;
+    f.start(true);
+    const std::string mine = "76561198000000001", other = "76561198000000002";
+    // The body claims another player: the ticket decides.
+    Json b = f.request("main", 42);
+    b["store"] = "steam";
+    b["playerId"] = other;
+    b["ticket"] = mine + "0";
+    b["identity"] = "challenge-0000000000";
+    auto r = f.post(b);
+    REQUIRE(r.status == 200);
+    REQUIRE(f.steam->count("SetLeaderboardScore") == 1);
+    HttpRequest set;
+    for (const auto& q : f.steam->requests)
+        if (q.url.find("SetLeaderboardScore") != std::string::npos) set = q;
+    CHECK(set.body.find("steamid=" + mine) != std::string::npos);
+    CHECK(set.body.find("steamid=" + other) == std::string::npos);
+
+    // No ticket, or a ticket Steam does not know: refused before the replay, nothing is sent.
+    Json none = f.request("main", 42);
+    none["store"] = "steam";
+    none["playerId"] = other;
+    auto refused = f.app->handle("POST", "/v1/score", none.dump(), "10.0.0.1", 0);
+    Fixture::expect_refused(refused, none, 403, "invalid_ticket", false);
+    Json bad = f.request("main", 42);
+    bad["store"] = "steam";
+    bad["ticket"] = "dead";
+    refused = f.post(bad);
+    Fixture::expect_refused(refused, bad, 403, "invalid_ticket", false);
+    CHECK(f.steam->count("SetLeaderboardScore") == 1);
+}
+
 TEST_CASE("scores: a Steam validator without the publisher key refuses and puts nothing on the board") {
     Fixture f;
     f.steamKey.clear();
@@ -732,7 +811,8 @@ TEST_CASE("scores: a Steam validator without the publisher key refuses and puts 
     Json b = f.request("main", 42);
     b["store"] = "steam";
     b["playerId"] = "76561198000000001";
-    Fixture::expect_refused(f.post(b), b, 500, "store_not_configured", false);
+    // No key and so no "steam" store section either: the player cannot be told, and nothing is sent to Steam.
+    Fixture::expect_refused(f.post(b), b, 403, "store_not_configured", false);
     CHECK(f.steam->count("SetLeaderboardScore") == 0);
 }
 
@@ -749,7 +829,7 @@ TEST_CASE("scores: the Steam forward over real HTTP against a local fake of the 
     Fixture f;
     f.scores["steam"] =
         Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:" + std::to_string(server.port())}});
-    f.start();
+    f.start(true);
     f.app->scores()->set_http_client(client);
     Json b = f.request("main", 42);
     b["store"] = "steam";

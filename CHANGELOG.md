@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **Validator polish (money and Steam).** A consumable with `currency` sold through a store that cannot prove the player is refused at start
+  (and at run time before the grant is written) unless `wallet.unverifiedPlayers` is set; `wallet_full` on a purchase is retryable; Steam
+  purchases and proved scores need the session ticket, the order is checked (item, amount, currency) before `FinalizeTxn`, the ticket is not
+  stored in the grants journal, and the Steam plugin cancels tickets it replaces and reuses one for a minute
+  (docs/platform/PLATFORM_VALIDATOR_STORES.md).
 - **Currency kept on the validator: a balance a save file cannot edit.** A consumable of the validator's catalog may say `"currency": {"gems": 100}`; a purchase the validator validates credits it once per transaction (the purchase answer carries a `wallet` object), and the game reads and spends it with `platform.wallet.balance()` and `platform.wallet.spend(currency, amount, key, reason?)` (`platform.has("wallet")` when the project has a `platform.validator.url`). Two new routes, `POST /v1/wallet/balance` and `/v1/wallet/spend`, answer signed with the game's nonce; a spend is idempotent by its key (asking again after a lost answer takes nothing more), a balance never goes below zero, and the journal `wallet.jsonl` is append-only under the same file rules as `grants.jsonl`. With Steam the player comes from the session ticket, never from the body; for the other stores nothing proves who sends a request, so they are refused unless `validator.json` says `"wallet": {"unverifiedPlayers": true}`, which keeps a balance for the id the game sends and protects nothing ([Currency kept on the server](docs/platform/PLATFORM_VALIDATOR.md#currency-kept-on-the-server)). The validator's page was over the size budget: the store checks moved to `docs/platform/PLATFORM_VALIDATOR_STORES.md`.
 - **The validator checks Steam microtransactions.** A `steam` section in `validator.json` (`appId`, `publisherKeyEnv` (the NAME of the
   variable that holds the publisher Web API key), `sandbox`, `currency`, `language`) adds the Steam checker: `POST /v1/steam/init` starts an

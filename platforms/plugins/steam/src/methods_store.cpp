@@ -1,7 +1,9 @@
 // The Steam methods about the store: purchases (Steam's in-game purchases are DLC), the overlay and rich presence
 // (docs/PLATFORM.md lists every method with its arguments and result).
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cstdlib>
 
 #include "backend.h"
 
@@ -230,6 +232,23 @@ std::string hex_of(const std::uint8_t* data, std::size_t n) {
     return out;
 }
 
+// How long a ticket request waits for Steam, and how long the ticket handed to the game stays valid (the game sends it to
+// its validator within seconds; the script side reuses one for 60 s, so the lifetime is longer). FA_STEAM_TICKET_WAIT_MS
+// and FA_STEAM_TICKET_LIVE_MS replace them: the tests shorten them, nothing else sets them.
+std::chrono::milliseconds ticket_limit(const char* variable, long long fallbackMs) {
+    if (const char* text = std::getenv(variable)) {
+        char* end = nullptr;
+        const long long ms = std::strtoll(text, &end, 10);
+        if (end != text && *end == '\0' && ms > 0 && ms < 3600000) return std::chrono::milliseconds(ms);
+    }
+    return std::chrono::milliseconds(fallbackMs);
+}
+
+void cancel_ticket(u32 ticket) {
+    SteamApi& s = steam();
+    if (ticket != 0 && s.SteamAPI_ISteamUser_CancelAuthTicket) s.SteamAPI_ISteamUser_CancelAuthTicket(s.user, ticket);
+}
+
 // integrity.token {challenge}: a Steam session ticket for the game's server (GetAuthTicketForWebApi, with the challenge as
 // the identity the server names when it verifies the ticket). The token is the ticket as hex.
 void integrity_token(FaRequest* r, const Json& a) {
@@ -250,7 +269,10 @@ void integrity_token(FaRequest* r, const Json& a) {
                    "Steam is not ready (the player may be offline). Try again in a moment.");
         return;
     }
-    backend().tickets[ticket] = r;  // GetTicketForWebApiResponse_t resolves it
+    Backend::PendingTicket pending;
+    pending.request = r;
+    pending.since = std::chrono::steady_clock::now();
+    backend().tickets[ticket] = pending;  // GetTicketForWebApiResponse_t resolves it
 }
 
 }  // namespace
@@ -259,16 +281,44 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
     Backend& b = backend();
     auto it = b.tickets.find(t.authTicket);
     if (it == b.tickets.end()) return;  // a ticket nobody here asked for
-    FaRequest* request = it->second;
+    FaRequest* request = it->second.request;
     b.tickets.erase(it);
     const int length = std::clamp<int>(t.ticketLength, 0, kMaxWebApiTicket);
     if (t.result != kResultOk || length == 0) {
+        cancel_ticket(t.authTicket);
         reject(request, t.result == kResultNoConnection || t.result == kResultTimeout ? "network" : "failed",
                "Steam could not give a session ticket (EResult " + std::to_string(t.result) + ")",
                "Check that Steam is online and offer the player a retry.");
         return;
     }
+    // The game gets this ticket; the one before it is no longer needed.
+    if (b.liveTicket != 0 && b.liveTicket != t.authTicket) cancel_ticket(b.liveTicket);
+    b.liveTicket = t.authTicket;
+    b.liveSince = std::chrono::steady_clock::now();
     resolve(request, Json::object().set("token", hex_of(t.ticket, static_cast<std::size_t>(length))));
+}
+
+void expire_tickets() {
+    Backend& b = backend();
+    if (b.tickets.empty() && b.liveTicket == 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto wait = ticket_limit("FA_STEAM_TICKET_WAIT_MS", 30000);
+    for (auto it = b.tickets.begin(); it != b.tickets.end();) {
+        if (now - it->second.since < wait) {
+            ++it;
+            continue;
+        }
+        FaRequest* request = it->second.request;
+        const u32 ticket = it->first;
+        it = b.tickets.erase(it);
+        cancel_ticket(ticket);
+        reject(request, "network", "Steam did not answer the session ticket request in time",
+               "Check that Steam is online and offer the player a retry.");
+    }
+    if (b.liveTicket != 0 && now - b.liveSince >= ticket_limit("FA_STEAM_TICKET_LIVE_MS", 300000)) {
+        cancel_ticket(b.liveTicket);
+        b.liveTicket = 0;
+    }
 }
 
 // plugins.steam.expectOrder(orderId, itemId): the game announces an order the validator started (its steamInit answer has
