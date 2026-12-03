@@ -40,6 +40,8 @@ public:
     void update(const void* data, std::size_t size);
     void update(std::string_view data) { update(data.data(), data.size()); }
     std::string finish_hex();
+    // The 20 raw bytes of the digest. Call once, instead of finish_hex().
+    std::array<std::uint8_t, 20> finish();
 
 private:
     void block(const std::uint8_t* p);
