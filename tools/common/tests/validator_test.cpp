@@ -2,6 +2,8 @@
 // socket); one case runs the server on an ephemeral port and one runs the command. Nothing waits on a fixed sleep.
 #include <doctest.h>
 
+#include <chrono>
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -473,6 +475,35 @@ Reply http_post(int port, const std::string& path, const std::string& body) {
 }
 
 }  // namespace
+
+TEST_CASE("validator server: a client that trickles the large body of /v1/score is dropped, not served for the whole "
+          "deadline") {
+    Fixture f;
+    net::SocketRuntime sockets;
+    ValidatorServer server;
+    auto st = server.start(f.options());
+    REQUIRE_MESSAGE(st.ok(), (st.ok() ? "" : st.error().to_string()));
+    net::Socket s = net::connect_loopback(static_cast<std::uint16_t>(server.status().port));
+    REQUIRE(s != net::kNoSocket);
+    net::set_io_timeouts(s, 400, 5000);
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(
+        net::send_all(s, "POST /v1/score HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n{"));
+    bool dropped = false;
+    char buf[256];
+    for (int i = 0; i < 30 && !dropped; ++i) {  // one byte per ~0.4 s: far under 8 KB/s
+        if (!net::send_all(s, "x")) {
+            dropped = true;
+            break;
+        }
+        dropped = net::recv_some(s, buf, sizeof buf) >= 0;  // 0: closed; a negative number is this recv's own timeout
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    net::close_socket(s);
+    CHECK(dropped);
+    CHECK(seconds < 10.0);  // not the 60 s deadline
+    server.stop();
+}
 
 TEST_CASE("validator server: answers over a socket, caps the body at 64 KB and stops") {
     Fixture f;

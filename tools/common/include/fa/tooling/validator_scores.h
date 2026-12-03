@@ -5,7 +5,7 @@
 //      from the request) and reads the board's declaration from that copy's factoria.json (proof, limits),
 //   2. refuses what the declared limits make impossible (a score above maxScore, a run shorter than minTimeMs) without any replay,
 //   3. for a replay: unpacks the recording (bounded), runs `factoria run <build> --headless --frames N --input F --seed S --json` in
-//      a child process of its own (wall-clock and CPU limits, a memory cap on Linux, at most `maxConcurrent` at a time: more is
+//      a child process of its own (wall-clock and CPU limits, a memory cap on Linux, at most `maxConcurrent` replays and Steam forwards at a time: more is
 //      "busy", retryable) and accepts only when the run's own report lists a submit of EXACTLY this board, score, level, time and
 //      frame,
 //   4. puts an accepted score on the store's board through the store's server-side API where there is one (Steam's
@@ -16,7 +16,7 @@
 // The "scores" section of validator.json:
 //   { "scores": { "builds": { "1.0.0": "../builds/1.0.0" },        // version -> folder (relative to validator.json)
 //                 "factoria": "/usr/local/bin/factoria",           // the child program (default: this program)
-//                 "maxConcurrent": 2, "wallSeconds": 30, "cpuSeconds": 30, "memoryMB": 4096, "maxFrames": 108000,
+//                 "maxConcurrent": 2, "wallSeconds": 30, "cpuSeconds": 30, "memoryMB": 8192, "maxFrames": 108000,
 //                 "steam": { "appId": "480", "keyEnv": "STEAM_PUBLISHER_KEY", "baseUrl": "https://partner.steam-api.com",
 //                            "boards": { "High score": 1234 } } } }
 #pragma once
@@ -41,14 +41,15 @@
 namespace fa {
 
 // The connections the server answers at the same time (validator_server.cpp). A replay holds one of them for up to
-// `wallSeconds`, so replays take at most kScoresMaxConcurrent of them: /v1/purchase and /v1/health always find a free worker.
+// `wallSeconds` and a Steam forward for up to 40 s, so the two together take at most kScoresMaxConcurrent of them: /v1/purchase and /v1/health always find a free worker.
 inline constexpr int kValidatorServerWorkers = 8;
 inline constexpr int kScoresMaxConcurrent = kValidatorServerWorkers - 2;
 
 struct ValidatorScoresSettings {
     std::map<std::string, std::filesystem::path> builds;  // version -> the project folder the child runs
     std::string factoria;                                 // the child program, UTF-8; "" = this program
-    int maxConcurrent = 2;   // children at a time (1..kScoresMaxConcurrent); more is "busy"
+    int maxConcurrent =
+        2;  // /v1/score requests at a time that run a child or call Steam (1..kScoresMaxConcurrent); more is "busy"
     int wallSeconds = 30;    // a child that runs longer is killed (1..600)
     int cpuSeconds = 30;     // POSIX: the child's CPU limit (ulimit -t), 0 = none
     int memoryMB = 8192;     // Linux: the child's address-space limit (ulimit -v), 0 = none
@@ -78,7 +79,7 @@ public:
     // The HTTP client of the store calls (default: the system's). Tests give a fake.
     void set_http_client(std::shared_ptr<HttpClient> http);
     const ValidatorScoresSettings& settings() const { return settings_; }
-    int running() const { return running_.load(); }  // children now
+    int running() const { return running_.load(); }  // requests now that hold a slot (a replay, a Steam forward)
     // The server is stopping: the children that run are ended at once and the next request answers a retryable 503.
     void cancel() { cancel_.store(true); }
 

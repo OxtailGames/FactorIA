@@ -88,8 +88,17 @@ public:
                 r.body = setBody;
             }
         }
+        if (hold->load()) {  // answer later, from another thread, when the test lets go (never more than 20 s)
+            std::thread([done = std::move(done), r = std::move(r), hold = hold]() mutable {
+                for (int i = 0; i < 4000 && hold->load(); ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                done(std::move(r));
+            }).detach();
+            return;
+        }
         done(std::move(r));
     }
+    std::shared_ptr<std::atomic<bool>> hold = std::make_shared<std::atomic<bool>>(false);
     std::mutex mutex;
     std::vector<HttpRequest> requests;
     int lookupStatus = 200, setStatus = 200;
@@ -879,13 +888,19 @@ TEST_CASE(
         f.scores["steam"]["baseUrl"] = "http://127.0.0.1:1";
         CHECK(create(f).ok());
     }
-    {  // a recording an earlier run left behind is removed at start
+    {  // an orphan recording of a crashed run is removed at start; a fresh one is a sibling validator's replay and stays
         Fixture f;
-        write_text(f.tmp.path / "data" / "scores" / "run-0-abc.json", "{}");
-        write_text(f.tmp.path / "data" / "scores" / "keep.txt", "x");
+        const stdfs::path dir = f.tmp.path / "data" / "scores";
+        write_text(dir / "run-0-old.json", "{}");
+        write_text(dir / "run-1-fresh.json", "{}");
+        write_text(dir / "keep.txt", "x");
+        std::error_code ec;
+        stdfs::last_write_time(dir / "run-0-old.json", stdfs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+        REQUIRE_FALSE(ec);
         REQUIRE(create(f).ok());
-        CHECK_FALSE(stdfs::exists(f.tmp.path / "data" / "scores" / "run-0-abc.json"));
-        CHECK(stdfs::exists(f.tmp.path / "data" / "scores" / "keep.txt"));
+        CHECK_FALSE(stdfs::exists(dir / "run-0-old.json"));
+        CHECK(stdfs::exists(dir / "run-1-fresh.json"));
+        CHECK(stdfs::exists(dir / "keep.txt"));
     }
 }
 
@@ -909,6 +924,49 @@ TEST_CASE("scores: stopping the validator kills a running replay at once and ans
     CHECK(f.app->scores()->running() == 0);
     const Json second = f.request("main", 42);  // and a request after the stop is not run
     Fixture::expect_refused(f.post(second), second, 503, "shutting_down", true);
+}
+
+TEST_CASE("scores: the child's lines about its limits are warnings of the validator, not the replay's words") {
+    Fixture f;
+    f.set_child("echo fa-validator-limit-not-set:cpu >&2\necho fa-validator-limit-not-set:memory >&2\necho the "
+                "recording is broken >&2\nexit 3\n");
+    f.start();
+    const Json body = f.request("main", 42);
+    const auto r = f.post(body);
+    Fixture::expect_refused(r, body, 422, "replay_failed", false);
+    const std::string message = Fixture::verify(r, body, "error").message;
+    CHECK(message.find("the recording is broken") != std::string::npos);
+    CHECK(message.find("fa-validator-limit-not-set") == std::string::npos);
+}
+
+TEST_CASE("scores: a Steam forward holds a slot of the pool, and stopping ends its wait at once") {
+    Fixture f;
+    f.scores["maxConcurrent"] = 1;
+    f.start(true);
+    f.steam->hold->store(true);
+    Json first = f.request("lim", 5, "limits");
+    first["store"] = "steam";
+    first["playerId"] = "76561198000000001";
+    const auto t0 = std::chrono::steady_clock::now();
+    auto forwarding = std::async(std::launch::async, [&] { return f.post(first); });
+    const auto deadline = t0 + std::chrono::seconds(20);
+    while (f.app->scores()->running() < 1 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(f.app->scores()->running() == 1);
+    Json second = f.request("lim", 5, "limits");
+    second["store"] = "steam";
+    second["playerId"] = "76561198000000001";
+    Fixture::expect_refused(f.post(second), second, 503, "busy", true);
+    const Json other = f.request("lim", 5, "limits");  // a score for another store does not wait for the pool
+    CHECK(f.post(other).status == 200);
+
+    f.app->cancel_work();
+    const auto r = forwarding.get();
+    f.steam->hold->store(false);
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() <
+          15.0);  // not the 15 s of the HTTP call
+    Fixture::expect_refused(r, first, 503, "shutting_down", true);
+    CHECK(f.app->scores()->running() == 0);
 }
 
 #endif

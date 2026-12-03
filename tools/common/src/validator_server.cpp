@@ -30,6 +30,9 @@ constexpr int kRecvTimeoutMs = 5000;               // a connection that sends no
 constexpr int kSendTimeoutMs = 30000;
 constexpr int kReadDeadlineMs = 10000;       // the whole head, and then the whole body, must arrive within this
 constexpr int kLargeBodyDeadlineMs = 60000;  // ... for a route with a larger body cap (a score's recording: up to 4 MB)
+constexpr int kLargeBodyGraceMs = 2000;      // a large body may start slowly for this long, then it must average
+constexpr std::size_t kLargeBodyMinBytesPerSec =
+    8192;  // this rate (a trickle is not worth a worker; the deadline bounds the rest)
 constexpr std::size_t kDefaultBodyBytes = 64 * 1024;
 constexpr int kAcceptPollMs = 200;  // how often the accept thread looks at the stop flag
 
@@ -180,8 +183,19 @@ struct ValidatorServer::Impl {
             const auto bodyDeadline =
                 Clock::now() +
                 std::chrono::milliseconds(bodyLimit > kDefaultBodyBytes ? kLargeBodyDeadlineMs : kReadDeadlineMs);
+            const auto bodyStart = Clock::now();
+            const std::size_t bodyAtStart = body.size();
             while (body.size() < head.contentLength) {
-                if (Clock::now() > bodyDeadline) return false;
+                const auto now = Clock::now();
+                if (now > bodyDeadline) return false;
+                if (bodyLimit > kDefaultBodyBytes) {
+                    // A client that sends a byte every few seconds would hold a worker for the whole deadline.
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - bodyStart).count();
+                    if (ms > kLargeBodyGraceMs && static_cast<unsigned long long>(body.size() - bodyAtStart) * 1000ull <
+                                                      static_cast<unsigned long long>(kLargeBodyMinBytesPerSec) *
+                                                          static_cast<unsigned long long>(ms))
+                        return false;
+                }
                 const std::ptrdiff_t n =
                     net::recv_some(s, chunk, std::min(sizeof chunk, head.contentLength - body.size()));
                 if (n <= 0) return false;

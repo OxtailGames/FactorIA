@@ -185,7 +185,7 @@ Every limit is a count, not a measure of how fast the machine is.
 | Request head | 32 KB (`431`). |
 | Request body | 64 KB (`413`, answered before the body is read); `POST /v1/score` takes 4 MB (a run's recording). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
 | Served at the same time | 8 connections, 32 more waiting; further ones are closed. |
-| A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it). |
+| A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it, and is dropped after 2 s if it arrives slower than 8 KB/s on average). |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
 
@@ -282,7 +282,7 @@ scoreChanged?}`. The refusals are signed errors (`ok: false`) whose `code` says 
 | 400 `unknown_board` | The board is not in that build's catalog (the hint lists the boards). | no |
 | 400 `bad_period_key` | The board is daily or weekly and `periodKey` is not a valid date of the current periods (above). | no |
 | 500 `build_invalid` | The build's catalog changed after the validator started and now has an error. | no |
-| 503 `shutting_down` | The validator is stopping; a replay that was running was ended. | yes |
+| 503 `shutting_down` | The validator is stopping; a replay that was running was ended, or a Steam forward was given up (it may or may not have reached Steam: submit again, Steam keeps the better score). | yes |
 | 403 `proof_required`, `no_limits`, `replay_not_declared` | The call's proof is not the one the board declares, or the board declares no limits. | no |
 | 422 `score_over_limit`, `score_under_limit`, `unknown_level`, `time_required`, `time_under_limit` | A limit refused it. Limits are checked first, for both proofs. | no |
 | 413 `recording_too_long`, 400 `bad_recording` | The recording is over the caps or is not a recording. | no |
@@ -305,9 +305,10 @@ factoria run <build folder> --headless --frames <recording frames + 1> --input <
 The extra frame is the one in which the game's submit reaches the proof gate. It accepts a score that matches on board, number,
 proof, `level`, `timeMs` and `frame`. The recording file is removed after the run, whatever happened. The child:
 
-- is **never in the server's process**; at most `scores.maxConcurrent` run at once (default 2, 1 to 6, a counter); the next request
-  gets `503 busy` at once, it does not queue. A replay holds one of the server's 8 workers for its whole run (and a Steam forward
-  holds one for up to two lookups of 15 s), so the ceiling leaves two workers for `/v1/health` and the other routes;
+- is **never in the server's process**; at most `scores.maxConcurrent` `/v1/score` requests that run a child or call Steam at once (default 2, 1 to 6, a counter: a replay
+  counts from its start to its answer, a `"limits"` score for Steam while its forward runs, up to 40 s; the other limits checks do
+  not count); the next request gets `503 busy` at once, it does not queue. Each holds one of the server's 8 workers, so the ceiling
+  leaves two for `/v1/health` and the other routes;
 - is ended after `scores.wallSeconds` of wall time (default 30, 1 to 600) on every system. On Linux and macOS it also has
   `scores.cpuSeconds` of processor time (default 30, 0 to 600, 0 is no limit; `ulimit -t`), and on Linux only `scores.memoryMB` of
   address space (default 8192, 0 is no limit; `ulimit -v`: macOS does not enforce it; it limits virtual address space, which a Mesa
@@ -315,12 +316,13 @@ proof, `level`, `timeMs` and `frame`. The recording file is removed after the ru
   hard limit lower than the setting, a shell without it) the replay still runs and the validator logs a warning that names which
   one is missing, once per replay; **Windows has the wall limit only.** Run the
   validator on Linux for the full set;
-- starts in its own session. A server that stops (`SIGINT`, `SIGTERM`, Ctrl-C) ends the children at once and answers their requests
-  `503 shutting_down`. A server that is killed without a chance to run (`SIGKILL`, a crash, the machine's out-of-memory killer)
-  leaves a running child to the limits above: on Linux and macOS until its `cpuSeconds` of processor time or its `maxFrames` end it
-  (this build does not set the Linux parent-death signal), on Windows the job object of the child ends it with the server. The
-  environment that holds
-  neither the Steam key nor the signing seed (only `PATH`, `HOME`, `TMPDIR` and the like);
+- starts in its own session, with an environment that holds neither the Steam key nor the signing seed (only `PATH`, `HOME`,
+  `TMPDIR` and the like). A server that stops (`SIGINT`, `SIGTERM`, Ctrl-C) ends the children at once and answers their requests
+  `503 shutting_down`. A server that dies without a chance to run (`SIGKILL`, a crash, the out-of-memory killer) takes the child
+  with it **on Linux** (the child asks for `SIGKILL` when its parent thread ends: `prctl(PR_SET_PDEATHSIG)`) and **on Windows** (the
+  job object). **On macOS nothing ends it**: an orphan child plays on to its end of recording, and one that hangs or sleeps stays
+  until someone kills it (its wall limit belongs to the dead server; the processor limit does not count a sleeping process), so after a
+  crash look for `factoria run ... --headless` processes;
 - cannot play more than `scores.maxFrames` frames (default and ceiling 108,000) and its report is read up to 16 MB (a longer one is
   `replay_failed`).
 
@@ -328,7 +330,7 @@ A replay runs `factoria` with the game's own scripts: **a validator that replays
 `scores.builds` to builds you made. The child writes a cache file (`.factoria/cache/load-order.json`) in the build folder, so give the
 validator's user a folder it can write to; the write is atomic, so two children of one build do not damage it. At start the validator
 reads every build's `platform` section and **refuses to start when it has an error** (a limit that is not a number would otherwise
-leave the board with a weaker policy), and removes the `run-*.json` recordings a crashed run left in `<dataDir>/scores/`.
+leave the board with a weaker policy), and removes the `run-*.json` recordings a crashed run left in `<dataDir>/scores/` when they are over 15 minutes old (a validator that shares the data folder may be replaying one now).
 
 **Forwarding to a store.** Steam has a server-side API for leaderboards (`ISteamLeaderboards/SetLeaderboardScore`), so the validator
 submits an accepted score itself: the answer says `forwarded: true`, the game's own call is not sent to Steam. Other stores have none,

@@ -29,6 +29,8 @@ namespace stdfs = std::filesystem;
 
 // The child's report (`factoria run --json`) is read up to this size; a longer one is cut and the replay is refused as unreadable.
 constexpr std::size_t kMaxReportBytes = 16u << 20;
+// A recording older than this is an orphan of a crashed run: the longest replay is 600 s (the ceiling of wallSeconds), plus a margin.
+constexpr int kOrphanRecordingSeconds = 600 + 300;
 
 struct Bad {
     std::string pointer, message;
@@ -105,7 +107,9 @@ std::string trim_text(std::string s, std::size_t maxChars) {
     return s;
 }
 
-HttpResponse send_sync(HttpClient& client, HttpRequest request, double seconds) {
+// Waits for the answer, up to `seconds` + 5; `cancel` set (the server is stopping) ends the wait at once with `cancelled`.
+HttpResponse send_sync(HttpClient& client, HttpRequest request, double seconds, const CancelFlag& cancel,
+                       bool& cancelled) {
     auto promise = std::make_shared<std::promise<HttpResponse>>();
     auto future = promise->get_future();
     request.timeoutSec = seconds;
@@ -115,8 +119,16 @@ HttpResponse send_sync(HttpClient& client, HttpRequest request, double seconds) 
         } catch (const std::future_error&) {  // answered twice: the first one stands
         }
     });
-    if (future.wait_for(std::chrono::milliseconds(static_cast<long long>((seconds + 5.0) * 1000.0))) !=
-        std::future_status::ready) {
+    const auto until =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>((seconds + 5.0) * 1000.0));
+    while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        if (cancel.load()) {
+            cancelled = true;
+            HttpResponse r;
+            r.error = "the validator is stopping";
+            return r;
+        }
+        if (std::chrono::steady_clock::now() < until) continue;
         HttpResponse r;
         r.error = "no answer in " + std::to_string(static_cast<int>(seconds)) + " s";
         r.timedOut = true;
@@ -222,7 +234,16 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
             std::vector<stdfs::path> stale;
             for (stdfs::directory_iterator d(scoresDir, ec), end; !ec && d != end; d.increment(ec)) {
                 const std::string name = fs::path_to_utf8(d->path().filename());
-                if (name.rfind("run-", 0) == 0 && d->path().extension() == ".json") stale.push_back(d->path());
+                if (name.rfind("run-", 0) != 0 || d->path().extension() != ".json") continue;
+                // Another validator may share the data folder and be replaying right now: only a file older than the longest
+                // replay (wallSeconds at most 600 s) plus a margin is an orphan.
+                const auto written = stdfs::last_write_time(d->path(), ec);
+                if (ec) {
+                    ec.clear();
+                    continue;
+                }
+                if (stdfs::file_time_type::clock::now() - written > std::chrono::seconds(kOrphanRecordingSeconds))
+                    stale.push_back(d->path());
             }
             for (const stdfs::path& f : stale) stdfs::remove(f, ec);
         }
@@ -394,6 +415,19 @@ std::optional<Refusal> check_limits(const PlatformLeaderboard& board, long long 
 // What the wrapper prints on stderr when `ulimit` refuses a limit.
 constexpr const char* kLimitMarker = "fa-validator-limit-not-set:";
 
+// The child's wrapper says on stderr which `ulimit` it could not set (one line each): takes those lines out of `text` (they are
+// not the replay's words) and returns what they name, "CPU" and/or "memory".
+std::vector<std::string> take_limit_markers(std::string& text) {
+    std::vector<std::string> limits;
+    const std::string marker = kLimitMarker;
+    for (std::size_t at; (at = text.find(marker)) != std::string::npos;) {
+        const std::size_t end = text.find('\n', at);
+        limits.push_back(text.compare(at + marker.size(), 3, "cpu") == 0 ? "CPU" : "memory");
+        text.erase(at, end == std::string::npos ? std::string::npos : end + 1 - at);
+    }
+    return limits;
+}
+
 // `factoria run`'s own program line, limited: POSIX runs it through `sh -c 'ulimit ...; exec "$0" "$@"'`.
 std::vector<std::string> child_argv(const ValidatorScoresSettings& st, const std::string& program,
                                     std::vector<std::string> args) {
@@ -556,6 +590,32 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
     if (auto r = check_limits(*board, p.score, p.level, p.timeMs))
         return ctx.error(req, r->status, r->code, r->message, r->hint, r->retryable);
 
+    // The pool counts every request that holds one of the server's workers for long: a replay (its child, and the forward after
+    // it) and a Steam forward of a score with limits only. Taken once per request, given back when the request ends.
+    struct Slot {
+        std::atomic<int>* n = nullptr;
+        ~Slot() {
+            if (n) --*n;
+        }
+    } slot;
+    const auto take_slot = [&]() -> std::optional<ValidatorResponse> {
+        int cur = running_.load();
+        for (;;) {
+            if (cur >= settings_.maxConcurrent) {
+                ValidatorResponse busy =
+                    ctx.error(req, 503, "busy",
+                              "The validator is working on " + std::to_string(cur) + " scores already (at most " +
+                                  std::to_string(settings_.maxConcurrent) + " at a time).",
+                              "Try again in a few seconds.", true);
+                busy.headers.emplace_back("Retry-After", "5");
+                return busy;
+            }
+            if (running_.compare_exchange_weak(cur, cur + 1)) break;
+        }
+        slot.n = &running_;
+        return std::nullopt;
+    };
+
     // 3. The replay.
     if (p.proof == "replay") {
         if (p.recordingFrames == 0 || p.recordingFrames > static_cast<std::size_t>(settings_.maxFrames))
@@ -584,23 +644,7 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
             return ctx.error(req, 400, "bad_recording", "The recording is not an input replay (a JSON object).",
                              "It is the result of input.record / Engine::recorded_input().");
 
-        int cur = running_.load();
-        for (;;) {
-            if (cur >= settings_.maxConcurrent) {
-                ValidatorResponse busy =
-                    ctx.error(req, 503, "busy",
-                              "The validator is replaying " + std::to_string(cur) + " runs already (at most " +
-                                  std::to_string(settings_.maxConcurrent) + " at a time).",
-                              "Try again in a few seconds.", true);
-                busy.headers.emplace_back("Retry-After", "5");
-                return busy;
-            }
-            if (running_.compare_exchange_weak(cur, cur + 1)) break;
-        }
-        struct Slot {
-            std::atomic<int>& n;
-            ~Slot() { --n; }
-        } slot{running_};
+        if (auto busy = take_slot()) return *busy;
 
         // The recording goes to a file of its own, removed afterwards.
         std::error_code ec;
@@ -637,6 +681,7 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         po.inheritEnv = child_env_allow({});  // never the Steam key or the signing seed of this process
         po.timeoutSeconds = settings_.wallSeconds;
         po.endWithChild = true;
+        po.dieWithParent = true;  // Linux: a server killed with SIGKILL takes the replay with it
         po.newSession = true;
         po.maxCapture = kMaxReportBytes;
         po.cancel = &cancel_;  // the server is stopping: the child ends now
@@ -648,11 +693,11 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         if (run->cancelled)
             return ctx.error(req, 503, "shutting_down", "The validator is stopping; the replay was ended.",
                              "Try again when it is back.", true);
-        if (const std::size_t at = run->stderrText.find(kLimitMarker); at != std::string::npos)
+        for (const std::string& limit : take_limit_markers(run->stderrText))
             FA_WARN("validator",
                     "the replay child ran without its {} limit: the system refused `ulimit` (is a lower hard limit "
                     "already set?)",
-                    run->stderrText.compare(at + std::string(kLimitMarker).size(), 3, "cpu") == 0 ? "CPU" : "memory");
+                    limit);
         if (run->timedOut) {
             ValidatorResponse r =
                 ctx.error(req, 503, "replay_timeout",
@@ -715,6 +760,8 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
                 false);
         return refuse_or_forward(req, ctx, p, true);
     }
+    if (settings_.steam.enabled && p.store == "steam")
+        if (auto busy = take_slot()) return *busy;
     return refuse_or_forward(req, ctx, p, false);
 }
 
@@ -800,7 +847,10 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
         rq.method = "GET";
         rq.url = base + "/ISteamLeaderboards/GetLeaderboardsForGame/v2/?key=" + form_encode(key) +
                  "&appid=" + form_encode(settings_.steam.appId);
-        const HttpResponse r = send_sync(*client, std::move(rq), 15.0);
+        bool stopping = false;
+        const HttpResponse r = send_sync(*client, std::move(rq), 15.0, cancel_, stopping);
+        if (stopping)
+            return fail(503, "shutting_down", "The validator is stopping.", "Try again when it is back.", true);
         if (!r.ok)
             return fail(502, "store_unreachable", "Steam did not answer the board lookup: " + r.error,
                         "Try again later.", true);
@@ -845,7 +895,11 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
     rq.body = "key=" + form_encode(key) + "&appid=" + form_encode(settings_.steam.appId) +
               "&leaderboardid=" + std::to_string(boardNumber) + "&steamid=" + form_encode(p.playerId) +
               "&score=" + std::to_string(p.score) + "&scoremethod=KeepBest";
-    const HttpResponse r = send_sync(*client, std::move(rq), 15.0);
+    bool stopping = false;
+    const HttpResponse r = send_sync(*client, std::move(rq), 15.0, cancel_, stopping);
+    if (stopping)
+        return fail(503, "shutting_down", "The validator is stopping; the score may or may not have reached Steam.",
+                    "Submit it again when the validator is back: Steam keeps the better score.", true);
     if (!r.ok)
         return fail(502, "store_unreachable", "Steam did not answer: " + r.error,
                     "The score was proved but not put on the board; try again later.", true);
