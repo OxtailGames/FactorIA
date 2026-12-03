@@ -282,7 +282,7 @@ Where the guard has the boot id and the sleeping monotonic clock, per platform:
 | Linux | `CLOCK_BOOTTIME` | `/proc/sys/kernel/random/boot_id` |
 | Android | `CLOCK_BOOTTIME` | the same; a random per-run id when the app may not read it |
 | macOS, iOS | `mach_continuous_time` | `kern.bootsessionuuid` |
-| Windows | `GetTickCount64` (not yet checked across hibernation) | a random per-run id (the registry's BootId belongs to the prefetcher and may be stale or absent) |
+| Windows | the interrupt time, read from the kernel's shared page (not yet checked across hibernation) | a random per-run id (the registry's BootId belongs to the prefetcher and may be stale or absent) |
 | Web | `performance.now()`, which several browsers stop in sleep | none |
 
 A per-run id gives every check within one run (`ok`, `jumped`, `wentBack`) and makes each new run of the game "another boot": between

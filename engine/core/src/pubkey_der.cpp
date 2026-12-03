@@ -115,6 +115,8 @@ Result<Bytes> pem_decode(std::string_view pem, std::string_view label) {
         return make_error("the PEM block '" + std::string(label) + "' has no '" + endMark + "' line",
                           "Check that the text was not cut.");
     std::string body;
+    body.reserve(e -
+                 bodyStart);  // one allocation: growing the string would leave freed copies of the key's base64 behind
     for (std::size_t i = bodyStart; i < e; ++i) {
         const char c = pem[i];
         if (c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;

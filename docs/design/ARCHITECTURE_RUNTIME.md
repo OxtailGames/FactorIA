@@ -239,14 +239,15 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
 
 ## The clock the game can trust
 `game.today({ source })` (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Where the date comes from") has three sources and one rule for tests.
-- **The device clocks** are `fa_platform` (`fa/platform/boot_clock.h`: `boot_clock_now()` and `device_clock_reading()`, one
+- **The device clocks** are `fa_platform` (`fa/platform/boot_clock.h`: `boot_clock_now()`, `boot_clock_ms()` (the clock without the id, for the per-frame speed check) and `device_clock_reading()`, one
   `boot_clock_<platform>` file each, like `local_date.h` a place where the engine reads the real time). The monotonic clock counts
-  the time the device sleeps: Linux and Android `CLOCK_BOOTTIME`, macOS and iOS `mach_continuous_time`, Windows `GetTickCount64`
-  (10 to 16 ms), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
+  the time the device sleeps: Linux and Android `CLOCK_BOOTTIME`, macOS and iOS `mach_continuous_time`, Windows the interrupt time
+  read from the kernel's shared page, `KUSER_SHARED_DATA` (up to 15.6 ms; an API hook on `GetTickCount64` does not see it, which is
+  why it is not that call; `GetTickCount64` only when the page reads 0), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
   `/proc/sys/kernel/random/boot_id` on Linux and Android, `kern.bootsessionuuid` (else `kern.boottime`) on Apple systems.
   Where the system gives none (an Android app that may not read boot_id) and always on Windows (the registry's
   `PrefetchParameters` `BootId` belongs to the prefetcher: it may be absent or stop counting with SysMain off, and a
-  stale id would make two boots one; that `GetTickCount64` keeps counting across hibernation is to be checked on a
+  stale id would make two boots one; that the interrupt time keeps counting across hibernation is to be checked on a
   Windows machine), `process_session_id()` stands in: random, made once per process, so a run is checked inside and
   every new run is another boot. The web has no id (browsers stop `performance.now()` in sleep, so a page cannot tell
   that from a reload): every read there is "another boot", status `unknown`, and only the last time seen is checked.

@@ -6512,8 +6512,8 @@
        "doc": "The words a game.secure() value currently stores (masked: they change on every read and write and never hold the number). For a test that checks the masking."
       },
       {
-       "sig": "speedVerdict(suspected: boolean, ratio?: number, voter?: \"steady\" | \"platform\"): void",
-       "doc": "Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on(\"tampered\") with kind \"speed\" (voter, when given, is the clock the wall clock sided with: it goes into the event detail). Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8, \"platform\")."
+       "sig": "speedVerdict(suspected: boolean, ratio?: number, voter?: \"steady\" | \"platform\" | \"none\"): void",
+       "doc": "Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on(\"tampered\") with kind \"speed\" (voter, when given, is the clock the wall clock sided with, \"steady\" or \"platform\", and goes into the event detail; \"none\" or nothing: it sided with neither, as always on the web). Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8, \"platform\")."
       },
       {
        "sig": "advanceClock(seconds: number): void",

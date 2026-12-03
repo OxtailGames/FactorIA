@@ -22,8 +22,9 @@ void wipe_bytes(Bytes& b) {
 
 Error key_error(std::string message, std::string hint) { return Error{std::move(message), std::move(hint)}; }
 
-// Everything the signing computes with, on the heap and overwritten by the destructor. The numbers are `Num`s (kMaxLimbs limbs
-// each, zero above their value); `L` is the length of the modulus in limbs and `H` the length of each prime.
+// Everything the signing computes with, on the heap and overwritten by the destructor. The numbers are `Num`s
+// (kMaxLimbs limbs each, zero above their value); `L` is the length of the modulus in limbs and `H` the length of each
+// prime.
 struct Work {
     Num n{}, p{}, q{}, dp{}, dq{}, qinv{}, e{}, m{}, r{}, rinv{}, c{}, s{}, t1{}, t2{}, t3{}, t4{};
     Mont mn, mp, mq;
@@ -113,8 +114,9 @@ void Work::garner(Limb* out, const Limb* sp, const Limb* sq) {
 
 void Work::invert_mod_n(Limb* out, const Limb* x) {
     // Invariants: a = x * ua (mod n) and b = x * ub (mod n), b odd (n is), ua and ub below n. Each round makes a even
-    // (subtracting the smaller from the larger when a is odd, swapping the pairs first when a < b) and halves it, so bits(a) +
-    // bits(b) falls by at least one per round: 2 * nBits rounds end with a = 0 and b = gcd(x, n), whose ub is x^-1 when it is 1.
+    // (subtracting the smaller from the larger when a is odd, swapping the pairs first when a < b) and halves it, so
+    // bits(a) + bits(b) falls by at least one per round: 2 * nBits rounds end with a = 0 and b = gcd(x, n), whose ub is
+    // x^-1 when it is 1.
     Num a{}, b{}, ua{}, ub{}, d{}, h{};
     for (std::size_t i = 0; i < L; ++i) {
         a[i] = x[i];

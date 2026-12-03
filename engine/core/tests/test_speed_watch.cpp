@@ -15,8 +15,9 @@ struct Rig {
     double real = 1000.0;  // the true elapsed time
     double steady = 5000.0, platform = 90000.0, wall = 1.7e9;
     int changes = 0;
+    bool wallIndependent = true;
     void sample() {
-        if (watch.feed({steady, platform, wall})) ++changes;
+        if (watch.feed({steady, platform, wall, wallIndependent})) ++changes;
     }
     void run(double seconds, double dt, double rateSteady = 1, double ratePlatform = 1, double rateWall = 1) {
         const int n = int(seconds / dt + 0.5);
@@ -65,6 +66,15 @@ TEST_CASE("speed watch: a slowed clock is found too, and the platform clock may 
     CHECK(r.watch.verdict().suspected);
     CHECK(r.watch.verdict().ratio == doctest::Approx(1.0 / 1.6).epsilon(0.01));
     CHECK(r.watch.verdict().voter == "steady");
+}
+
+TEST_CASE("speed watch: a wall clock that reads the platform clock's source never votes (the web)") {
+    Rig r;
+    r.wallIndependent = false;
+    r.sample();
+    r.run(30, 1.0 / 30.0, 1.0, 1.6, 1.6);  // the wall clock repeats the platform clock, as Date.now() does on the web
+    CHECK(r.watch.verdict().suspected);
+    CHECK(r.watch.verdict().voter == "none");
 }
 
 TEST_CASE("speed watch: a ratio under the threshold is not suspected") {

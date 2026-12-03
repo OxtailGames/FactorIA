@@ -7,18 +7,19 @@
 // the fuzz targets `der_x509` and `jws` check exactly that. The only RSA signing the project has is in fa_tooling
 // (`fa/tooling/rsa_sign.h`), which uses the constant-time half of `fa/core/detail/bignum.h`.
 //
-// STRICTNESS: DER is read as DER (shortest lengths, no indefinite length, no high tag numbers, INTEGERs in their shortest
-// form, BIT STRINGs with the unused bits zero); an ECDSA signature in DER must be exactly `SEQUENCE { INTEGER r, INTEGER s }`;
-// an RSA signature must be exactly as long as the modulus and its padding must be exactly the one PKCS#1 v1.5 defines
-// (the expected block is built and compared, so no padding variant or trailing garbage passes); r and s must be in
-// [1, n-1]; a public point must be on its curve; certificate times are UTC with seconds. A JWS whose `alg` is `none`, an
-// HMAC, or anything but the three accepted names is refused, and the key decides what the algorithm may be (an ES256
-// token needs a P-256 key), never the token.
+// STRICTNESS: DER is read as DER (shortest lengths, no indefinite length, no high tag numbers, INTEGERs in their
+// shortest form, BIT STRINGs with the unused bits zero); an ECDSA signature in DER must be exactly
+// `SEQUENCE { INTEGER r, INTEGER s }`; an RSA signature must be exactly as long as the modulus and its padding must be
+// exactly the one PKCS#1 v1.5 defines (the expected block is built and compared, so no padding variant or trailing
+// garbage passes); r and s must be in [1, n-1]; a public point must be on its curve; certificate times are UTC with
+// seconds. A JWS whose `alg` is `none`, an HMAC, or anything but the three accepted names is refused, and the key
+// decides what the algorithm may be (an ES256 token needs a P-256 key), never the token.
 //
 // WHAT IT DOES NOT DO: no revocation (the chain is as good as the pinned root and the clock), no name or policy checks
 // (a caller reads `Certificate::extensions` and `subject`), no name constraints (a critical extension the code does not
-// process fails the chain), no RSASSA-PSS, no Ed25519 certificates, no curves but P-256 and P-384, no RSA below 2048 bits or
-// above 4096. `now` is always a parameter (Unix seconds, UTC), so a test or a caller with a trusted clock decides.
+// process fails the chain), no RSASSA-PSS, no Ed25519 certificates, no curves but P-256 and P-384, no RSA below 2048
+// bits or above 4096. `now` is always a parameter (Unix seconds, UTC), so a test or a caller with a trusted clock
+// decides.
 #pragma once
 
 #include <cstddef>
@@ -243,9 +244,9 @@ Result<Jws> jws_parse(std::string_view compact);
 // bytes, RS256 an RSA key. The token's `alg` never overrides the key's kind.
 Result<void> jws_verify(const Jws& jws, const PublicKey& key);
 
-// Verifies a token that carries its own certificates: `x5c` must be present, `verify_chain` accepts it up to the pinned root
-// at time `now` (an `x5c` that already ends with the root is fine; one that is only the root is refused), and the signature verifies with the leaf's key. Returns
-// the parsed chain of `verify_chain` (the leaf first).
+// Verifies a token that carries its own certificates: `x5c` must be present, `verify_chain` accepts it up to the pinned
+// root at time `now` (an `x5c` that already ends with the root is fine; one that is only the root is refused), and the
+// signature verifies with the leaf's key. Returns the parsed chain of `verify_chain` (the leaf first).
 Result<std::vector<Certificate>> jws_verify_x5c(const Jws& jws, ByteView pinnedRootDer, std::int64_t now);
 
 }  // namespace fa::crypto

@@ -198,8 +198,8 @@ promises.
 - **Signing is a tool's job.** `fa/tooling/rsa_sign.h` (`rsa_sign_pkcs1_sha256`, `jwt_sign_rs256`, the PEM and DER readers of an
   RSA private key) is in `fa_tooling`, so a game's binary never links a secret-key routine. It uses the constant-time half of
   the bignum (the same memory accesses for every secret value, a masked final subtraction in each Montgomery product, scratch
-  buffers wiped after use), the Chinese remainder theorem, a blinded message (its inverse mod n by a constant-time binary extended GCD) and it checks the signature with the public
-  exponent before it returns it: a key whose numbers do not fit gives an Error and never a signature.
+  buffers wiped after use), the Chinese remainder theorem, a blinded message (its inverse mod n by a constant-time binary
+  extended GCD) and it checks the signature with the public exponent before it returns it: a key whose numbers do not fit gives an Error and never a signature.
   `fa/tooling/ecdsa_sign.h` is its P-256 twin (`ecdsa_sign_p256_sha256`, `jwt_sign_es256`, the PKCS#8 and SEC1 readers): RFC 6979
   nonces, the complete addition formulas of Renes, Costello and Batina over the same constant-time Montgomery code with a masked
   choice per step, a blinded scalar, Fermat's inverse and the same check with the public key. Its first user is the validator's Apple

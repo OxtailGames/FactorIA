@@ -25,6 +25,9 @@ struct ClockSample {
     double steady = 0;    // seconds on the language runtime's monotonic clock (std::chrono::steady_clock)
     double platform = 0;  // seconds on another monotonic clock the platform offers (< 0: there is none here)
     double wall = 0;      // seconds on the system (wall) clock; may jump
+    // false when `platform` reads the same source as `wall` (the web: both are Date.now()): the wall clock then cannot
+    // vote, its vote would only repeat the platform clock's, so the voter is always "none".
+    bool wallIsIndependent = true;
 };
 
 struct SpeedVerdict {
