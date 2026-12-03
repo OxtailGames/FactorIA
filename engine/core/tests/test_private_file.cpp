@@ -417,3 +417,34 @@ TEST_CASE("remove_tree refuses an empty path and touches nothing") {
     CHECK(stdfs::exists(holder / "keep.txt"));
     stdfs::remove_all(holder, ec);
 }
+
+TEST_CASE(
+    "write_private_new: creates a complete file once, refuses an existing one, cleans a crashed write's temp file") {
+    TempFolder dir;
+    const stdfs::path file = dir.path / stdfs::path(u8"clé.key");
+    // A temporary file a crash left between create and publish (it would hold the key): removed by the next write.
+    const stdfs::path stale = dir.path / stdfs::path(u8"clé.key.fa-tmp999_0");
+    {
+        std::ofstream(stale, std::ios::binary) << "old secret";
+    }
+    const stdfs::path other = dir.path / stdfs::path(u8"other.key.fa-tmp999_0");  // another target's: kept
+    {
+        std::ofstream(other, std::ios::binary) << "x";
+    }
+
+    REQUIRE(fs::write_private_new(fs::path_to_utf8(file), "first").ok());
+    CHECK(fs::read_text(fs::path_to_utf8(file)).value() == "first");
+    CHECK(!stdfs::exists(stale));
+    CHECK(stdfs::exists(other));
+    CHECK(leftovers(dir.path) == 1);  // only the other target's
+
+    auto again = fs::write_private_new(fs::path_to_utf8(file), "second");
+    CHECK(!again.ok());
+    CHECK(fs::read_text(fs::path_to_utf8(file)).value() == "first");
+    CHECK(leftovers(dir.path) == 1);
+#ifndef _WIN32
+    struct stat st{};
+    REQUIRE(::stat(file.c_str(), &st) == 0);
+    CHECK((st.st_mode & 0777) == 0600);
+#endif
+}

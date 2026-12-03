@@ -3,6 +3,7 @@
 #include <atomic>
 #include <filesystem>
 #include <string>
+#include <vector>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -54,6 +55,29 @@ Result<void> write_private(std::string_view path, std::string_view bytes) {
     return {};
 }
 
+namespace {
+
+// Removes "<target>.fa-tmp*" files next to `target` (the temporary files of a write that crashed). Best effort.
+void remove_stale_temps(const stdfs::path& target) {
+    stdfs::path prefix = target.filename();
+    prefix += ".fa-tmp";
+    const auto& wanted = prefix.native();
+    std::error_code ec;
+    const stdfs::path folder = target.has_parent_path() ? target.parent_path() : stdfs::path(".");
+    stdfs::directory_iterator it(os_path(folder), ec);
+    if (ec) return;
+    std::vector<stdfs::path> stale;
+    for (; it != stdfs::directory_iterator(); it.increment(ec)) {
+        if (ec) break;
+        const stdfs::path fileName = it->path().filename();  // keep the path alive: native() refers into it
+        const auto& name = fileName.native();
+        if (name.size() > wanted.size() && name.compare(0, wanted.size(), wanted) == 0) stale.push_back(it->path());
+    }
+    for (const stdfs::path& file : stale) stdfs::remove(file, ec);
+}
+
+}  // namespace
+
 Result<void> write_private_new(std::string_view path, std::string_view bytes) {
     const stdfs::path target = path_from_utf8(path);
     if (target.empty()) return make_error("Cannot write a private file: the path is empty", "Give the file's path.");
@@ -63,8 +87,24 @@ Result<void> write_private_new(std::string_view path, std::string_view bytes) {
         return make_error("Cannot create the folder of '" + std::string(path) + "': " + ec.message(),
                           "Check the folder can be written to.");
     }
-    const stdfs::path osTarget = os_path(target);
-    if (std::string problem = detail::create_private_file(osTarget, bytes); !problem.empty()) {
+    // A complete private temporary file first, then published under the target name only if nothing is there: a reader
+    // (or a crash) never finds a short file at the target. A crash between the two leaves a temporary file holding the
+    // bytes (a key): those of this target are removed first.
+    remove_stale_temps(target);
+    static std::atomic<unsigned> counter{0};
+#ifdef _WIN32
+    const long long pid = _getpid();
+#else
+    const long long pid = static_cast<long long>(::getpid());
+#endif
+    stdfs::path tmp = target;
+    tmp += ".fa-tmp" + std::to_string(pid) + "_" + std::to_string(counter++);
+    const stdfs::path osTarget = os_path(target), osTmp = os_path(tmp);
+    std::string problem = detail::create_private_file(osTmp, bytes);
+    if (problem.empty()) problem = detail::publish_new(osTmp, osTarget);
+    if (!problem.empty()) {
+        std::error_code ignored;
+        stdfs::remove(osTmp, ignored);
         return make_error(
             "Cannot write '" + std::string(path) + "': " + problem,
             "Check the folder exists and is writable, that the disk is not full, and that no file is there already.");

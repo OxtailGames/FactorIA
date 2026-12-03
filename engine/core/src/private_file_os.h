@@ -14,4 +14,9 @@ std::string create_private_file(const std::filesystem::path& file, std::string_v
 // Restricts the existing file to its owner. "" on success, else what went wrong.
 std::string restrict_to_owner(const std::filesystem::path& file);
 
+// Gives the complete file `tmp` the name `target` only when nothing is there (POSIX: fsync, then link() and unlink() of the
+// temporary name; Windows: MoveFileExW without MOVEFILE_REPLACE_EXISTING). "" on success, "a file is there already" when
+// the name is taken, else what went wrong. `tmp` stays on failure: the caller removes it.
+std::string publish_new(const std::filesystem::path& tmp, const std::filesystem::path& target);
+
 }  // namespace fa::detail
