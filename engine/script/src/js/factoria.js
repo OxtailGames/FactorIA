@@ -2663,9 +2663,21 @@
     get corrupt() { return N.storageCorrupt(); },
     // The sealed values the secret store did not let open at the load: [{ key, reason, message }] (docs: "Encrypted saves").
     get problems() { return N.storageProblems(); },
-    resetProtection(key) {
-      if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?): key must be a non-empty string or nothing, but got ${inspect(key)}`);
-      storageThrow(N.storageResetProtection(key === undefined ? "" : key));
+    resetProtection(key, options) {
+      if (isObj(key) && options === undefined) { options = key; key = undefined; }  // resetProtection({ force: true })
+      if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?, options?): key must be a non-empty string or nothing, but got ${inspect(key)}`);
+      let force = false;
+      if (options !== undefined && options !== null) {
+        if (!isObj(options)) throw new Error(`storage.resetProtection(key?, options?): the options must be an object like { force: true }, but got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "force") continue;
+          const sug = closest(k, ["force"]);
+          throw new Error(`storage.resetProtection(key?, options?): unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The only option is force.`);
+        }
+        if (options.force !== undefined && typeof options.force !== "boolean") throw new Error(`storage.resetProtection(key?, options?): force must be true or false, but got ${inspect(options.force)}`);
+        force = options.force === true;
+      }
+      storageThrow(N.storageResetProtection(key === undefined ? "" : key, force));
     },
   };
 

@@ -453,14 +453,62 @@ storage_files::KeyMaterial Impl::storage_material() const {
         m.appId = host->storage_secret_store_app();
     }
     m.cache = &storeCache;
+    m.acceptV1 = &storageAcceptV1;
     return m;
+}
+
+namespace {
+// Whether the file of `key` on disk is a v2 file (sealed with the store's key): "keyVersion": 2 in its text. A file that cannot be
+// read is not.
+bool file_is_v2(const std::filesystem::path& file) {
+    bool ok = false;
+    const std::string text = read_whole_file(file, ok);
+    return ok && text.find("\"keyVersion\": 2") != std::string::npos;
+}
+}  // namespace
+
+bool Impl::storage_v2_locked(const std::string& key) const {
+    for (const StorageProblem& p : storageProblems)
+        if (p.key == key) return true;
+    if (const auto m = storageMeta.find(key);
+        m != storageMeta.end() && m->second.encrypted && m->second.keyVersion == 2)
+        return true;
+    return storageMode == StorageMode::Persistent && file_is_v2(storage_files::dir() / storage_files::file_name(key));
 }
 
 bool Impl::storage_plan_seal(const std::string& key, bool rollback, storage_files::SealPlan& plan,
                              storage_files::Reason& reason, std::string& error) {
+    // A key that was written with rollback protection stays protected: a file without its number would be refused at the next
+    // start as an older copy, and the player's save with it.
+    if (!rollback) {
+        const auto m = storageMeta.find(key);
+        if (m != storageMeta.end() && m->second.rollback) {
+            error =
+                "'" + key +
+                "' was written with rollback protection, and a save without a number would be refused as an older "
+                "copy at the next start. Pass { encrypt: true, rollback: true } again, or drop the protection first "
+                "with storage.resetProtection('" +
+                key + "')";
+            return false;
+        }
+    }
     const auto planned = storageCounters.find(key);
     auto r = storage_files::plan_seal(storage_material(), key, rollback,
                                       planned == storageCounters.end() ? 0 : planned->second, reason);
+    if (!r && reason == storage_files::Reason::Unavailable && !rollback) {
+        // The store does not answer. A key with no v2 save yet is sealed with the project's secret alone (said in the log, and
+        // sealed again with the store's key at the first load that finds the store), but a key that has a v2 save is never
+        // made over: that would replace the player's save by one the next start cannot tell from a downgrade.
+        if (storage_v2_locked(key)) {
+            error = r.error().message + ". The v2 save of '" + key +
+                    "' is not overwritten with a weaker key while the store does not answer: try again when it does "
+                    "(storage.resetProtection('" +
+                    key + "') opens it again), or drop that save with storage.remove('" + key + "')";
+            return false;
+        }
+        r = storage_files::plan_seal_v1(storage_material(), key, r.error().message);
+        reason = storage_files::Reason::None;
+    }
     if (!r) {
         error = r.error().message + (r.error().hint.empty() ? "" : ". " + r.error().hint);
 #if defined(__EMSCRIPTEN__)
@@ -492,9 +540,13 @@ void Impl::storage_write(const std::string& key, bool compress, storage_files::S
         sealing.version = seal->version;
         sealing.counter = seal->counter;
     }
+    // The key stays until the end (a number another copy took meanwhile is written again, finish_sealed_write), then it is zeroed.
+    const auto done = [&] {
+        if (seal) seal->key.reset();
+    };
     auto encoded = storage_files::encode_sealed(key, valueText, compress, sealing);
-    if (seal) seal->key.reset();  // zeroes the key
     if (!encoded) {
+        done();
         const std::string what = "cannot encode storage key '" + key + "'";
         const Error& e = encoded.error();
         if (encodeError)
@@ -503,29 +555,33 @@ void Impl::storage_write(const std::string& key, bool compress, storage_files::S
             log(LogLevel::Warn, "script", what + ": " + e.message);
         return;
     }
-    const std::string& text = encoded.value();
+    std::string text = std::move(encoded.value());
     const std::filesystem::path file = storage_files::dir() / storage_files::file_name(key);
     auto r = fs::write_bytes(file.generic_string(), text.data(), text.size());  // temporary file, then rename: atomic
     if (!r) {
+        done();
         log(LogLevel::Warn, "script",
             "cannot write " + file.string() + " for storage key '" + key + "': " + r.error().message);
         return;
     }
     const bool sealed = seal && sealing.key;
+    std::string message;
+    storage_files::Reason why = storage_files::Reason::None;
+    if (sealing.counter) {  // the store's counter follows the file (see Writer::run)
+        message = storage_files::finish_sealed_write(file, key, valueText, compress, sealing, seal->appId,
+                                                     seal->counterName, text, why);
+        storageCounters[key] = sealing.counter;
+    }
+    done();
     storageMeta[key] = {compress, static_cast<std::int64_t>(text.size()), sealed,
                         false,    sealed ? sealing.version : 1,           sealing.counter != 0};
     fs::user_dir_changed();  // the web build copies the save folder to the browser's storage
-    if (sealing.counter) {   // the store's counter follows the file (see Writer::run)
-        storage_files::Reason why = storage_files::Reason::None;
-        const std::string message =
-            storage_files::raise_counter(seal->appId, seal->counterName, sealing.counter, key, why);
-        if (!message.empty()) {
-            if (reason) *reason = why;
-            if (encodeError)
-                *encodeError = message;
-            else
-                log(LogLevel::Warn, "script", "storage key '" + key + "': " + message);
-        }
+    if (!message.empty()) {
+        if (reason) *reason = why;
+        if (encodeError)
+            *encodeError = message;
+        else
+            log(LogLevel::Warn, "script", "storage key '" + key + "': " + message);
     }
 }
 
@@ -534,16 +590,22 @@ void Impl::prepare_secret_store() {
     if (!host || storageMode != StorageMode::Persistent) return;
     const std::string app = host->storage_secret_store_app();
     if (app.empty()) return;  // no store for this project
-    // The counters of the saves that carry one, from the file names' keys (a file is small and read once, at the start).
-    std::vector<std::string> counters;
+    {
+        std::string secret, gameId;
+        host->storage_key_material(secret, gameId);
+        if (secret.empty()) return;  // the game seals nothing: no key to make in the browser, no warnings
+    }
+    // The counters of the sealed saves (a rollback counter is checked for every sealed file, with a number or without), and the
+    // migration marker. The key names come from the files' "key" (a file is read once, here).
+    std::vector<std::string> counters{storage_files::kMigratedCounter};
     std::error_code ec;
     for (std::filesystem::directory_iterator it(storage_files::dir(), ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file(ec) || it->path().extension() != ".json") continue;
         bool ok = false;
         const std::string text = read_whole_file(it->path(), ok);
-        if (!ok || text.find("\"counter\"") == std::string::npos) continue;
+        if (!ok || text.find("\"enc\"") == std::string::npos) continue;
         Json j = parse_json_lenient(text);
-        if (j.is_object() && j.contains("counter") && j.contains("key") && j["key"].is_string())
+        if (j.is_object() && j.contains("key") && j["key"].is_string())
             counters.push_back(storage_files::counter_name(j["key"].get<std::string>()));
     }
     std::weak_ptr<bool> alive = storeAlive;
@@ -557,19 +619,18 @@ void Impl::prepare_secret_store() {
                                                 derived.error().message);
                                     auto reopen = [this, alive] {
                                         if (alive.expired()) return;
-                                        // What the first load refused for want of the prepared store opens now; nothing else is touched.
+                                        // What the first load refused for want of the prepared store opens now; nothing else is
+                                        // touched. A key the game wrote since stays as the game wrote it.
                                         std::vector<std::filesystem::path> again;
                                         std::erase_if(storageProblems, [&](const StorageProblem& p) {
-                                            const bool mine = p.reason == "unavailable";
-                                            if (mine) again.push_back(p.file);
-                                            return mine;
+                                            if (p.reason != "unavailable") return false;
+                                            if (!storage.contains(p.key)) again.push_back(p.file);
+                                            return true;
                                         });
                                         for (const std::filesystem::path& f : again) load_storage_file(f);
+                                        migrate_storage();  // the v1 files the first load could not seal again
+                                        if (storageProblems.empty() && !storageDamage) storageCorrupt = false;
                                     };
-                                    if (counters.empty()) {
-                                        reopen();
-                                        return;
-                                    }
                                     secret_store_prepare(app, counters, [reopen, alive](Result<void>) {
                                         if (!alive.expired()) reopen();
                                     });
@@ -604,11 +665,12 @@ void Impl::load_storage_file(const std::filesystem::path& file) {
                     ") was left where it is and its value is missing: storage.problems says why");
             return;
         }
+        storageDamage = true;
         keep_damaged(file, text, "the storage file " + file.filename().string() + " (" + problem + ")");
         return;
     }
-    storageMeta[d.key] = {d.compressed,  static_cast<std::int64_t>(text.size()), d.encrypted, true, d.keyVersion,
-                          d.counter != 0};
+    storageMeta[d.key] = {
+        d.compressed, static_cast<std::int64_t>(text.size()), d.encrypted, true, d.keyVersion, d.counter != 0, file};
     if (d.counter) storageCounters[d.key] = d.counter;
     if (d.raiseTo) {  // the store's counter is behind the file (see Writer::run): catch it up, one store write
         storage_files::Reason why = storage_files::Reason::None;
@@ -626,9 +688,20 @@ void Impl::load_storage() {
     storage = Json::object();
     storageMeta.clear();
     storageCorrupt = false;
-    storeCache.clear();  // a load asks the secret store again: its key may have changed since the last one
+    storageDamage = false;
+    storeCache.clear();               // a load asks the secret store again: its key may have changed since the last one
+    storeCache.cacheFailures = true;  // ... but a store that fails is asked once for the whole load
+    struct EndOfLoad {
+        storage_files::StoreCache& cache;
+        ~EndOfLoad() {
+            cache.cacheFailures = false;
+            cache.failure.reset();
+            cache.counterDown = false;
+        }
+    } endOfLoad{storeCache};
     storageProblems.clear();
     storageCounters.clear();
+    storageAcceptV1.clear();
     const bool hooked = storageTextHook.has_value();
     if (storageMode == StorageMode::Memory && !hooked) return;
     if (hooked) {  // a test: the text stands for an old storage.json; nothing is on disk to read or keep
@@ -651,6 +724,7 @@ void Impl::load_storage() {
         if (it->is_regular_file(ec) && it->path().extension() == ".json") files.push_back(it->path());
     std::sort(files.begin(), files.end());
     for (const std::filesystem::path& file : files) load_storage_file(file);
+    migrate_storage();
     // An older storage.json (every key in one file) is split into key files, then set aside: keys that already have a
     // file keep it. The old file is renamed only after every key file is written, so an interruption loses nothing.
     const std::filesystem::path legacy = fs::user_dir() / "storage.json";
@@ -661,6 +735,7 @@ void Impl::load_storage() {
     Json j = parse_json_lenient(text);
     if (!j.is_object()) {
         storageCorrupt = true;
+        storageDamage = true;
         keep_damaged(legacy, text, "storage.json");
         return;
     }
@@ -682,6 +757,56 @@ void Impl::load_storage() {
             "storage.json was split into one file per key in " + storage_files::dir().string() +
                 "; the old file is now storage.migrated.json");
     fs::user_dir_changed();
+}
+
+void Impl::migrate_storage() {
+    if (storageMode != StorageMode::Persistent || storageTextHook || !host) return;
+    const storage_files::KeyMaterial material = storage_material();
+    if (material.appId.empty() || material.secret.empty()) return;  // no store here: v1 files open as before
+    std::vector<std::string> v1Keys;
+    for (const auto& [key, m] : storageMeta)
+        if (m.encrypted && m.keyVersion == 1 && storage.contains(key)) v1Keys.push_back(key);
+    std::size_t pending = 0;
+    std::string why;
+    for (const std::string& key : v1Keys) {
+        const Impl::StorageMeta before = storageMeta[key];
+        storage_files::Reason reason = storage_files::Reason::None;
+        auto plan = storage_files::plan_seal(material, key, false, 0, reason);
+        std::string error;
+        if (plan) {
+            storage_files::SealPlan sealPlan = std::move(plan.value());
+            storage_write(key, before.compressed, &sealPlan, &error, &reason);
+            const auto after = storageMeta.find(key);
+            if (error.empty() && after != storageMeta.end() && after->second.keyVersion == 2) {
+                // A file under another name than its key's is replaced by the new one, so the old v1 file does not stay.
+                std::error_code ec;
+                const std::filesystem::path now = storage_files::dir() / storage_files::file_name(key);
+                if (!before.file.empty() && before.file != now) fs::remove_file(before.file, ec);
+                continue;
+            }
+            if (error.empty()) error = "the file could not be written";
+        } else {
+            error = plan.error().message;
+        }
+        ++pending;
+        if (why.empty()) why = "storage key '" + key + "': " + error;
+    }
+    if (pending > 0) {
+        log(LogLevel::Warn, "script",
+            std::to_string(pending) +
+                " save(s) are still sealed with the project's secret alone (the v1 key) and open as before; "
+                "the next start seals them again with the secret store's key (" +
+                why + ")");
+        return;
+    }
+    // Every sealed save is a v2 save (or none is): this device has moved, and v1 files stop opening. Only when the store
+    // answered in this load (a project that seals nothing never asks it).
+    if (!storeCache.secret) return;
+    const std::string marker = storage_files::ensure_migration_marker(material);
+    if (!marker.empty())
+        log(LogLevel::Warn, "script",
+            "the secret store could not note that the saves moved to its key (a v1 file is accepted until it does): " +
+                marker);
 }
 
 Json Impl::storage_report() {
@@ -4757,11 +4882,31 @@ NATIVE(storageIsEncrypted) {  // (key) -> true / false, undefined when the key i
 }
 // The typed failure of a protected save, as scripts get it: { reason, message }. The JS side turns it into an Error with a
 // `reason` property (storage.set throws it, storage.setAsync rejects with it).
-JSValue storage_failure(JSContext* ctx, storage_files::Reason reason, const std::string& message) {
+JSValue storage_failure(JSContext* ctx, const char* reason, const std::string& message) {
     JSValue o = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, o, "reason", JS_NewString(ctx, storage_files::reason_name(reason)));
+    JS_SetPropertyStr(ctx, o, "reason", JS_NewString(ctx, reason));
     JS_SetPropertyStr(ctx, o, "message", JS_NewString(ctx, message.c_str()));
     return o;
+}
+JSValue storage_failure(JSContext* ctx, storage_files::Reason reason, const std::string& message) {
+    return storage_failure(ctx, storage_files::reason_name(reason), message);
+}
+// A key whose sealed save did not open at the load (storage.problems) is never written over: the game starting fresh on an
+// empty value would replace the player's save. The answer for a write that touches one, or undefined when `key` has no problem.
+std::optional<JSValue> storage_problem_refusal(JSContext* ctx, Impl* I, const std::string& key,
+                                               const std::string& what) {
+    for (const Impl::StorageProblem& p : I->storageProblems) {
+        if (p.key != key) continue;
+        const std::string how =
+            p.reason == "keyLost"
+                ? "storage.resetProtection() starts over with a new key (the old saves are kept aside)"
+                : "storage.resetProtection('" + key + "') tries it again or accepts it";
+        return storage_failure(ctx, p.reason.c_str(),
+                               what + ": the saved value of '" + key + "' did not open (" + p.message +
+                                   "), so it is not written over. Decide first: " + how + ", or storage.remove('" +
+                                   key + "') drops it.");
+    }
+    return std::nullopt;
 }
 
 NATIVE(
@@ -4777,6 +4922,7 @@ NATIVE(
                              (encrypt ? (rollback ? ", {encrypt: true, rollback: true}" : ", {encrypt: true}") : "") +
                              ")";
     I->storage_drain();  // an earlier setAsync of this key must not land after this write
+    if (auto refused = storage_problem_refusal(ctx, I, key, what)) return *refused;
     storage_files::SealPlan plan;
     if (encrypt) {  // nothing changes when the project cannot encrypt (also in a memory run: the same game must work on disk)
         if (I->storageMode == StorageMode::Persistent) {
@@ -4784,7 +4930,7 @@ NATIVE(
             std::string error;
             if (!I->storage_plan_seal(key, rollback, plan, reason, error)) {
                 if (reason != storage_files::Reason::None) return storage_failure(ctx, reason, what + ": " + error);
-                return throw_err(ctx, what + ": " + error);
+                return throw_long(ctx, what + ": " + error);
             }
         } else if (auto e = storage_files::check_secret(I->storage_material())) {
             return throw_err(ctx, what + ": " + e->message + ". " + e->hint);
@@ -4826,6 +4972,7 @@ NATIVE(
     const std::string what = std::string("storage.setAsync(key, value") +
                              (encrypt ? (rollback ? ", {encrypt: true, rollback: true}" : ", {encrypt: true}") : "") +
                              ")";
+    if (auto refused = storage_problem_refusal(ctx, I, key, what)) return *refused;
     storage_files::Job job;
     storage_files::SealPlan plan;
     const bool persist = I->storageMode == StorageMode::Persistent;
@@ -4835,7 +4982,7 @@ NATIVE(
             std::string error;
             if (!I->storage_plan_seal(key, rollback, plan, reason, error)) {
                 if (reason != storage_files::Reason::None) return storage_failure(ctx, reason, what + ": " + error);
-                return throw_err(ctx, what + ": " + error);
+                return throw_long(ctx, what + ": " + error);
             }
             job.sealKey = std::move(plan.key);
             job.keyVersion = plan.version;
@@ -4916,13 +5063,38 @@ NATIVE(storageProblems) {  // [{key, reason, message}]: the sealed values the se
         list.push_back(Json::object({{"key", p.key}, {"reason", p.reason}, {"message", p.message}}));
     return I->from_json(list);
 }
-NATIVE(storageResetProtection) {  // (key?) -> undefined, or {reason, message}
+NATIVE(storageResetProtection) {  // (key, force) -> undefined, or {reason, message}
     SETUP;
     I->load_storage();
     I->storage_drain();
     const std::string key = arg_str(ctx, argc, argv, 0);
+    const bool force = arg_bool(ctx, argc, argv, 1, false);
     const std::string appId = I->host ? I->host->storage_secret_store_app() : std::string();
     if (appId.empty() || I->storageMode != StorageMode::Persistent) return JS_UNDEFINED;  // no store, nothing to reset
+    if (key.empty() && !force &&
+        std::none_of(I->storageProblems.begin(), I->storageProblems.end(),
+                     [](const Impl::StorageProblem& p) { return p.reason == "keyLost"; }))
+        return throw_long(
+            ctx, "storage.resetProtection(): this deletes the save key of the secret store, and no sealed save "
+                 "reported keyLost (storage.problems has no such entry), so every sealed save of this device "
+                 "would stop opening for nothing. Call it when storage.problems says keyLost; storage.resetProtection("
+                 "{ force: true }) does it anyway (a game's own \"delete everything\" button), and "
+                 "storage.resetProtection('key') only forgets one key's counter.");
+    // A value the store would not answer for (unavailable, busy) is read again, and nothing is erased: the store may be back.
+    std::vector<std::filesystem::path> retry;
+    if (!key.empty()) {
+        std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) {
+            const bool mine = p.key == key && (p.reason == "unavailable" || p.reason == "busy");
+            if (mine) retry.push_back(p.file);
+            return mine;
+        });
+        if (!retry.empty()) {
+            I->storeCache.clear();
+            for (const std::filesystem::path& f : retry) I->load_storage_file(f);
+            I->migrate_storage();
+            return JS_UNDEFINED;
+        }
+    }
     const std::string name = key.empty() ? std::string(storage_files::kStoreKeyName) : storage_files::counter_name(key);
     auto erased = secret_store_erase(appId, name);
     if (!erased) {
@@ -4950,7 +5122,10 @@ NATIVE(storageResetProtection) {  // (key?) -> undefined, or {reason, message}
         I->storageProblems = std::move(keep);
     } else {
         I->storageCounters.erase(key);
-        // A value refused for its counter is read again now: without the counter it opens (and the store counts from it).
+        I->storageAcceptV1.insert(key);
+        if (const auto m = I->storageMeta.find(key); m != I->storageMeta.end()) m->second.rollback = false;
+        // A value refused for its counter or its age is read again now: without the counter it opens (and the store counts
+        // from it, or not at all when it has no number).
         std::vector<std::filesystem::path> again;
         std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) {
             const bool mine = p.key == key && (p.reason == "rolledBack" || p.reason == "counterLost");
@@ -4958,6 +5133,7 @@ NATIVE(storageResetProtection) {  // (key?) -> undefined, or {reason, message}
             return mine;
         });
         for (const std::filesystem::path& f : again) I->load_storage_file(f);
+        I->migrate_storage();  // an accepted v1 file is sealed with the store's key now
     }
     return JS_UNDEFINED;
 }

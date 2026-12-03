@@ -360,7 +360,8 @@ struct ScriptSystem::Impl {
     Json storage = Json::object();
     bool storageLoaded = false;
     StorageMode storageMode = StorageMode::Persistent;
-    bool storageCorrupt = false;                 // the save data did not parse at the last load (storage.corrupt)
+    bool storageCorrupt = false;  // the save data did not parse at the last load (storage.corrupt)
+    bool storageDamage = false;   // ... because a file was damaged (kept aside), not only for a store problem
     std::optional<std::string> storageTextHook;  // game.setStorageText: what the next load reads instead of the file
     // What is known of each key's file: whether it is compressed and its size in bytes (-1: not measured yet, storage.size does it).
     struct StorageMeta {
@@ -371,12 +372,16 @@ struct ScriptSystem::Impl {
             false;  // the value was read from a file at the load (and not written since): storage.get(.., {encrypted: true}) judges it
         int keyVersion = 1;     // 2: sealed with the secret store's bytes too
         bool rollback = false;  // the file carries a save number the store's counter checks
+        std::filesystem::path
+            file;  // where it was read from (a value read from disk), empty for one written in this run
     };
     std::map<std::string, StorageMeta> storageMeta;
     // What the secret store gave this run (the bytes of the save key), and the highest save number given to each key whose write
     // may still be on its way to the store (setAsync).
     mutable storage_files::StoreCache storeCache;
     std::map<std::string, std::uint64_t> storageCounters;
+    std::set<std::string>
+        storageAcceptV1;  // keys whose v1 file the game accepted after the move to v2 (resetProtection(key))
     bool storageFallbackLogged = false;
     // A sealed value the secret store did not let open at the load (storage.problems): its file is left where it is.
     struct StorageProblem {
@@ -395,6 +400,12 @@ struct ScriptSystem::Impl {
     // is not None when the store is the cause.
     bool storage_plan_seal(const std::string& key, bool rollback, storage_files::SealPlan& plan,
                            storage_files::Reason& reason, std::string& error);
+    // True when `key` has a v2 save the store's key is needed for (it is in storageProblems, was read or written as v2, or its
+    // file on disk is v2): a write may not make it over with the v1 key.
+    bool storage_v2_locked(const std::string& key) const;
+    // Seals every v1 file this run read again with the store's key, one atomic write each, and when none is left raises the
+    // store's migration marker: from then on a v1 file is refused. Nothing happens while the store does not answer.
+    void migrate_storage();
     void load_storage_file(
         const std::filesystem::path& file);  // one key file: loaded, kept aside, or listed in storageProblems
     storage_files::KeyMaterial storage_material() const;  // the project's encryption secret and game id (the host's)

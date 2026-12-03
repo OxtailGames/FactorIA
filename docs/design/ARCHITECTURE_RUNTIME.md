@@ -203,6 +203,12 @@ script API reaches it, the rest is C++ for the engine's own features.
   Developer ID signature keeps access across updates, an ad hoc one changes with every build, so macOS may ask the player
   to allow access after an update. A sandboxed Mac App Store build reaches the keychain through its team's access group;
   its app data folder is inside its container.
+- **Which store a run uses.** `ScriptHost::storage_secret_store_app()` is empty by default (a script test: no store); the
+  `Engine` returns `project.id`, so the editor, `factoria run` and `storage.list` use the real OS store under the project's
+  id when `FA_SECRET_STORE_DIR` is unset, and a dev machine's saves are sealed for that machine. A local macOS build is ad hoc
+  signed, so after a rebuild the Keychain may ask once more (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves", on your own machine).
+  Saves: a v1 file is sealed again as v2 at load and the store counter `sv-migrated` marks the device as moved (a v1 file is
+  refused as `rolledBack` after it); a plain `set` never replaces a v2 file or a key with a problem with a v1 one.
 - **Tests never touch the real store.** The library never reads the environment. The hosts do: the doctest main of every
   test executable and the `factoria` binary call `secret_store_use_directory` with `FA_SECRET_STORE_DIR` when it is set
   (ctest gives each test its own `<build>/test-cache/secret-store/<test>`, `base_child_env` passes it to child processes;

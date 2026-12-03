@@ -177,6 +177,10 @@ bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& proble
         out = *material.cache->secret;
         return true;
     }
+    if (material.cache && material.cache->failure) {  // this load already asked: the answer is the same for every file
+        problem = *material.cache->failure;
+        return false;
+    }
     if (material.appId.empty()) {
         problem = {Reason::Unavailable,
                    "this host has no secret store (a tool or test that runs the game without one), so a save sealed "
@@ -186,6 +190,7 @@ bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& proble
     auto r = secret_store_derive(material.appId, kStoreKeyName, kStoreKeyInfo);
     if (!r) {
         problem = problem_from_store(r.error(), "the save key");
+        if (material.cache && material.cache->cacheFailures) material.cache->failure = problem;
         return false;
     }
     out = r.value();
@@ -201,14 +206,6 @@ Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, 
     SecretBytes storeBytes{};
     Problem problem;
     if (!store_secret(material, storeBytes, problem)) {
-        if (problem.reason == Reason::Unavailable && !rollback) {  // no store here: today's key, said in the log
-            auto k = derive_key(material, key);
-            if (!k) return k.error();
-            plan.key = KeyBox(new crypto::Key(k.value()));
-            crypto::secure_zero(k.value());
-            plan.fallbackNote = problem.message;
-            return plan;
-        }
         reason = problem.reason;
         return Error{problem.message, ""};
     }
@@ -233,6 +230,26 @@ Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, 
     return plan;
 }
 
+Result<SealPlan> plan_seal_v1(const KeyMaterial& material, const std::string& key, const std::string& note) {
+    auto k = derive_key(material, key);
+    if (!k) return k.error();
+    SealPlan plan;
+    plan.key = KeyBox(new crypto::Key(k.value()));
+    crypto::secure_zero(k.value());
+    plan.fallbackNote = note;
+    return plan;
+}
+
+std::string ensure_migration_marker(const KeyMaterial& material) {
+    if (material.appId.empty()) return "this host has no secret store";
+    auto c = secret_store_counter(material.appId, kMigratedCounter);
+    if (!c) return problem_from_store(c.error(), "the migration marker").message;
+    if (c.value().value_or(0) > 0) return {};
+    auto r = secret_store_raise_counter(material.appId, kMigratedCounter, 1);
+    if (!r) return problem_from_store(r.error(), "the migration marker").message;
+    return {};
+}
+
 std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
                           const std::string& key, Reason& reason) {
     reason = Reason::None;
@@ -248,6 +265,29 @@ std::string raise_counter(const std::string& appId, const std::string& counterNa
     const Problem p = problem_from_store(r.error(), "the rollback counter of storage key '" + key + "'");
     reason = p.reason;
     return p.message;
+}
+
+std::string finish_sealed_write(const std::filesystem::path& file, const std::string& key, const std::string& valueText,
+                                bool compress, Seal& seal, const std::string& appId, const std::string& counterName,
+                                std::string& text, Reason& reason) {
+    std::string message = raise_counter(appId, counterName, seal.counter, key, reason);
+    if (message.empty() || reason != Reason::RolledBack) return message;
+    // Another copy of the game saved number `seal.counter` or more while this file was being written, and this write is the
+    // newest data: give it the number after the store's, so the next start does not take it for an older copy.
+    auto c = secret_store_counter(appId, counterName);
+    if (!c) return message;
+    const std::uint64_t last = c.value().value_or(0);
+    if (last == UINT64_MAX || last < seal.counter) return message;
+    Seal again = seal;
+    again.counter = last + 1;
+    auto encoded = encode_sealed(key, valueText, compress, again);
+    if (!encoded) return message;
+    auto written = fs::write_bytes(file.generic_string(), encoded.value().data(), encoded.value().size());
+    if (!written)
+        return message + " (writing the save again with the next number failed: " + written.error().message + ")";
+    seal.counter = again.counter;
+    text = std::move(encoded.value());
+    return raise_counter(appId, counterName, seal.counter, key, reason);
 }
 
 std::string too_deep_problem(const std::string& key, const std::string& valueText) {
@@ -287,6 +327,49 @@ std::string blob_aad(bool zlibbed, int version, std::uint64_t counter) {
     const char* format = zlibbed ? "zlib" : "json";
     if (version < 2) return format;
     return std::string("factoria.save.v2;") + format + ";counter=" + (counter ? std::to_string(counter) : "none");
+}
+
+// A sealed file that carries no save number, once it has authenticated: it is refused when
+//  - the store holds a counter for its key (the key was written with rollback protection: this is an older copy, or a file made
+//    from the project's secret alone, which skips the counter), or
+//  - it is a v1 file and this device has moved to v2 keys (the migration marker): a v1 file needs only the secret that ships in
+//    the game, so after the move none is accepted.
+// A store that cannot be asked changes nothing (the file opens, as before the store existed); a counter that was made and is gone
+// is counterLost. Needs a store (`material.appId`).
+Problem counterless_problem(const KeyMaterial& material, const std::string& key, int keyVersion) {
+    StoreCache* cache = material.cache;
+    if (cache && cache->counterDown) return {};
+    auto c = secret_store_counter(material.appId, counter_name(key));
+    if (!c) {
+        const Problem p = problem_from_store(c.error(), "the rollback counter of storage key '" + key + "'");
+        if (p.reason == Reason::CounterLost) return p;
+        if (cache && cache->cacheFailures) cache->counterDown = true;  // do not ask once per file
+        return {};
+    }
+    if (c.value().value_or(0) > 0)
+        return {Reason::RolledBack, "this file has no save number, but this device counted the saves of '" + key +
+                                        "' (up to number " + std::to_string(*c.value()) +
+                                        "): it is an older copy from before the key was rollback-protected, or a file "
+                                        "made from the project's secret alone. The game can accept it with "
+                                        "storage.resetProtection('" +
+                                        key + "')"};
+    if (keyVersion == 1 && !(material.acceptV1 && material.acceptV1->count(key))) {
+        auto marker = secret_store_counter(material.appId, kMigratedCounter);
+        if (!marker) {
+            if (cache && cache->cacheFailures && secret_store_last_failure() != SecretStoreFailure::CounterLost)
+                cache->counterDown = true;
+            return {};
+        }
+        if (marker.value().value_or(0) > 0)
+            return {
+                Reason::RolledBack,
+                "this is a v1 save (sealed with the project's secret alone), and this device has moved to the secret "
+                "store's key: it is an older copy or a downgraded file, and it stays where it is. The game can accept "
+                "it "
+                "with storage.resetProtection('" +
+                    key + "') or drop it with storage.remove('" + key + "')"};
+    }
+    return {};
 }
 }  // namespace
 
@@ -443,6 +526,13 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
             }
             if (!last || counter > *last) out.raiseTo = counter;
             out.counter = counter;
+        } else if (!material->appId.empty()) {
+            const Problem p = counterless_problem(*material, out.key, keyVersion);
+            if (p.reason != Reason::None) {
+                out.reason = p.reason;
+                problem = p.message;
+                return false;
+            }
         }
         out.keyVersion = keyVersion;
         body = std::move(opened.value());
@@ -514,30 +604,39 @@ void Writer::run(Job& job) {
     seal.version = job.keyVersion;
     seal.counter = job.counter;
     auto encoded = encode_sealed(job.key, job.valueText, job.compress, seal);
-    job.sealKey.reset();  // zeroes the key
     if (!encoded) {
+        job.sealKey.reset();  // zeroes the key
         job.ok = false;
         job.error = encoded.error().message;
         return;
     }
-    const std::string& text = encoded.value();
+    std::string text = std::move(encoded.value());
     job.bytes = text.size();
-    if (!job.persist) return;
+    if (!job.persist) {
+        job.sealKey.reset();
+        return;
+    }
     auto r = fs::write_bytes(job.file.generic_string(), text.data(), text.size());  // temporary file, then rename
     if (!r) {
+        job.sealKey.reset();
         job.ok = false;
         job.error = r.error().message;
         return;
     }
     // The counter follows the file: a write that fails leaves the store where it was, so the older file that stays is not
     // taken for a rolled back one. A crash in between leaves a file numbered above the store's, which the next load accepts.
+    // The key stays until here: a number that another copy took meanwhile gets the next one and the file is written again.
     if (job.counter) {
-        const std::string why = raise_counter(job.counterApp, job.counterName, job.counter, job.key, job.reason);
+        const std::string why = finish_sealed_write(job.file, job.key, job.valueText, job.compress, seal,
+                                                    job.counterApp, job.counterName, text, job.reason);
+        job.counter = seal.counter;
+        job.bytes = text.size();
         if (!why.empty()) {
             job.ok = false;
             job.error = why;
         }
     }
+    job.sealKey.reset();
 }
 
 void Writer::submit(Job job, bool threaded) {

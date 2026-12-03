@@ -17,6 +17,16 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
   Also: a private file write (`fs::write_private_new`) deletes only the leftover temporary files of a crashed write that are a minute
   old, never another writer's file in flight; the Android store publishes its security level without a data race; the Apple store
   forgets which keychain it last used at every call.
+- **Sealed saves: no silent downgrade.** A plain `storage.set(key, value, {encrypt: true})` never replaces a `keyVersion` 2 save
+  (or a key listed in `storage.problems`) with a v1 one when the store does not answer: it throws, and `setAsync` rejects, with
+  the typed `.reason`, and only `storage.resetProtection(key)` or `storage.remove(key)` lift it. A file of a `rollback` key
+  without a save number is refused as `rolledBack`. Once the store answers, every v1 file is sealed again as v2 at load and the
+  store counter `sv-migrated` marks the device as moved: a v1 file dropped in afterwards is refused as `rolledBack` (the game
+  accepts it with `storage.resetProtection(key)`); with no store nothing changes. `storage.resetProtection()` with no key is
+  refused unless `storage.problems` has a `keyLost` entry or `{force: true}` is passed. A write whose counter another copy of the
+  game raised meanwhile is written again once with the next number. A store that fails is asked once per load. Web: the store is
+  prepared in `Engine::init` and not at all for a game with no secret; the first `rollback` write of a key answers `unavailable`
+  once.
 
 - **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
   strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,

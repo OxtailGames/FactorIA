@@ -2824,8 +2824,15 @@ TEST_CASE("saves v2: a v1 file still opens, a new one is written with the store'
     CHECK(slurp_file(dir / "old.json").find("keyVersion") == std::string::npos);
     h.storeApp = store.app;
     restart_storage(h);
-    CHECK(ev_ok(h, "storage.get('old').gold") == 1);  // a v1 file always opens
+    CHECK(ev_ok(h, "storage.get('old').gold") == 1);  // a v1 file opens the first time on a device with a store ...
     CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(slurp_file(dir / "old.json").find("\"keyVersion\": 2") !=
+          std::string::npos);  // ... and is sealed again with its key
+    {
+        auto marker = secret_store_counter(store.app, storage_files::kMigratedCounter);
+        REQUIRE(marker.ok());
+        CHECK(marker.value().value_or(0) == 1);  // this device has moved
+    }
     ev_ok(h, "storage.set('fresh', {gold: 2}, {encrypt: true, compress: true})");
     const std::string text = slurp_file(dir / "fresh.json");
     CHECK(text.find("\"keyVersion\": 2") != std::string::npos);
@@ -2836,17 +2843,17 @@ TEST_CASE("saves v2: a v1 file still opens, a new one is written with the store'
     CHECK(ev_ok(h, "storage.get('old').gold") == 1);
     for (const Json& row : h.scripts.storage_list()["keys"]) {
         if (row["key"] == "fresh") CHECK(row["keyVersion"] == 2);
-        if (row["key"] == "old") CHECK(row["keyVersion"] == 1);
+        if (row["key"] == "old") CHECK(row["keyVersion"] == 2);
     }
-    // a host with no store cannot open a v2 file, says why and leaves it where it is; the v1 file opens
+    // a host with no store cannot open a v2 file, says why and leaves it where it is
     h.storeApp.clear();
     restart_storage(h);
     CHECK(ev_ok(h, "storage.get('fresh')").is_null());
-    CHECK(ev_ok(h, "storage.get('old').gold") == 1);
+    CHECK(ev_ok(h, "storage.get('old')").is_null());
     CHECK(ev_ok(h, "storage.corrupt") == true);
-    CHECK(ev_ok(h, "storage.problems.length") == 1);
-    CHECK(ev_ok(h, "storage.problems[0].key") == "fresh");
-    CHECK(ev_ok(h, "storage.problems[0].reason") == "unavailable");
+    CHECK(ev_ok(h, "storage.problems.length") == 2);
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") ==
+          "fresh:unavailable,old:unavailable");
     CHECK(std::filesystem::exists(dir / "fresh.json"));
     h.storeApp = store.app;  // the store is back: the same file opens
     restart_storage(h);
@@ -3070,4 +3077,278 @@ TEST_CASE("saves v2: a memory run and a project with no store app never touch th
     ev_ok(h, "storage.set('m', {n: 1}, {encrypt: true, rollback: true})");
     CHECK(ev_ok(h, "storage.get('m').n") == 1);
     CHECK(!std::filesystem::exists(store.folder()));
+}
+
+// ======================================================================================================================
+// The fix round of the secret store saves: no overwrite of a v2 save, downgrades refused, the move from v1 to v2
+// ======================================================================================================================
+namespace {
+// The store's folder is a plain file: nothing can be made there (a locked keyring, a refused permission).
+void store_down(const PdStore& store) {
+    std::filesystem::rename(store.appDir, store.aside());
+    write_text(store.appDir, "not a folder");
+}
+void store_up(const PdStore& store) {
+    std::error_code ec;
+    std::filesystem::remove(store.appDir, ec);
+    std::filesystem::rename(store.aside(), store.appDir, ec);
+    REQUIRE(!ec);
+}
+std::uint64_t migrated_marker(const PdStore& store) {
+    auto c = secret_store_counter(store.app, storage_files::kMigratedCounter);
+    REQUIRE(c.ok());
+    return c.value().value_or(0);
+}
+}  // namespace
+
+TEST_CASE("saves v2: a v2 save the store would not open is never made over with the v1 key") {
+    PdStore store("noover");
+    TestHost h("pd2noover", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    const auto dir = h.root / "save" / "storage";
+    ev_ok(h, "storage.set('a', {n: 1}, {encrypt: true})");
+    const std::string before = slurp_file(dir / "a.json");
+    store_down(store);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems[0].reason") == "unavailable");
+    // a game that sees an empty value and starts fresh: refused, with the reason, and nothing changes
+    CHECK(reason_of(h, "storage.set('a', {n: 2}, {encrypt: true})") == "unavailable");
+    CHECK(reason_of(h, "storage.set('a', {n: 2})") == "unavailable");  // not even in plain
+    CHECK(slurp_file(dir / "a.json") == before);
+    ev_ok(h, "globalThis.pdReason = 'pending'; "
+             "storage.setAsync('a', {n: 3}, {encrypt: true}).catch((e) => { globalThis.pdReason = e.reason; }); 1");
+    CHECK(ev_ok(h, "globalThis.pdReason") == "unavailable");
+    CHECK(slurp_file(dir / "a.json") == before);
+    CHECK(ev_ok(h, "storage.get('a')").is_null());
+    // a v1 key next to it still writes (no v2 save to protect), with the key of before
+    ev_ok(h, "storage.set('b', {n: 5}, {encrypt: true})");
+    CHECK(slurp_file(dir / "b.json").find("keyVersion") == std::string::npos);
+    // while the store is away, retrying the key says so and keeps it
+    ev_ok(h, "storage.resetProtection('a')");
+    CHECK(ev_ok(h, "storage.problems[0].reason") == "unavailable");
+    store_up(store);
+    ev_ok(h, "storage.resetProtection('a')");  // the store is back: the file opens now
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(ev_ok(h, "storage.get('a').n") == 1);
+    ev_ok(h, "storage.set('a', {n: 4}, {encrypt: true})");
+    // storage.remove lifts it too
+    store_down(store);
+    restart_storage(h);
+    CHECK(reason_of(h, "storage.set('a', {n: 6}, {encrypt: true})") == "unavailable");
+    ev_ok(h, "storage.remove('a')");
+    CHECK(!std::filesystem::exists(dir / "a.json"));
+    ev_ok(h, "storage.set('a', {n: 7}, {encrypt: true})");
+    store_up(store);
+    restart_storage(h);
+    // the device has moved to the store's key (the marker): the v1 file written while the store was away is refused, until the
+    // game accepts it; the other one was sealed again when the store answered
+    CHECK(ev_ok(h, "storage.get('b').n") == 5);
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "a:rolledBack");
+    ev_ok(h, "storage.resetProtection('a')");
+    CHECK(ev_ok(h, "storage.get('a').n") == 7);
+    CHECK(slurp_file(dir / "a.json").find("\"keyVersion\": 2") != std::string::npos);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('a').n") == 7);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+}
+
+TEST_CASE(
+    "saves v2: a file without a save number is refused for a key the store counts, and a key keeps its protection") {
+    PdStore store("nonumber");
+    TestHost h("pd2nonumber", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, rollback: true})");
+    // a write without rollback would be refused at the next start: it is refused now, with a fix
+    const std::string err = ev_err(h, "storage.set('slot', {n: 2}, {encrypt: true})");
+    CHECK(err.find("rollback protection") != std::string::npos);
+    CHECK(slurp_file(file).find("\"counter\": 1") != std::string::npos);
+    // the player's copy of a file made before the key counted: sealed, with no number
+    ev_ok(h, "storage.resetProtection('slot')");
+    ev_ok(h, "storage.set('slot', {n: 3}, {encrypt: true})");
+    CHECK(slurp_file(file).find("\"counter\"") == std::string::npos);
+    REQUIRE(secret_store_raise_counter(store.app, storage_files::counter_name("slot"), 4).ok());
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('slot')").is_null());
+    CHECK(ev_ok(h, "storage.problems[0].reason") == "rolledBack");
+    CHECK(ev_ok(h, "storage.problems[0].message").get<std::string>().find("no save number") != std::string::npos);
+    CHECK(std::filesystem::exists(file));
+    ev_ok(h, "storage.resetProtection('slot')");  // the game accepts it
+    CHECK(ev_ok(h, "storage.get('slot').n") == 3);
+    // a v1 file (the project's secret alone) for a counted key is refused the same way
+    h.storeApp.clear();
+    restart_storage(h);
+    ev_ok(h, "storage.set('old', {n: 1}, {encrypt: true})");
+    h.storeApp = store.app;
+    REQUIRE(secret_store_raise_counter(store.app, storage_files::counter_name("old"), 2).ok());
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('old')").is_null());
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "old:rolledBack");
+}
+
+TEST_CASE("saves v2: the move from v1 to v2: files are sealed again, then a v1 file is refused") {
+    PdStore store("migrate");
+    TestHost h("pd2migrate", encrypted_settings());
+    REQUIRE(h.start());  // no store: the keys of before
+    const auto dir = h.root / "save" / "storage";
+    ev_ok(h, "storage.set('p', {n: 1}, {encrypt: true}); storage.set('q', {n: 2}, {encrypt: true, compress: true}); "
+             "storage.set('plain', 3)");
+    const std::string v1Text = slurp_file(dir / "p.json");
+    REQUIRE(v1Text.find("keyVersion") == std::string::npos);
+    h.storeApp = store.app;
+    CHECK(!std::filesystem::exists(store.folder()));
+    restart_storage(h);  // the upgrade: both open, both are v2 now, the marker says so
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(ev_ok(h, "storage.get('p').n") == 1);
+    CHECK(ev_ok(h, "storage.get('q').n") == 2);
+    CHECK(slurp_file(dir / "p.json").find("\"keyVersion\": 2") != std::string::npos);
+    CHECK(slurp_file(dir / "q.json").find("\"keyVersion\": 2") != std::string::npos);
+    CHECK(slurp_file(dir / "q.json").find("\"z\": \"zlib\"") != std::string::npos);  // compression is kept
+    CHECK(migrated_marker(store) == 1);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('p').n") == 1);  // the next start has nothing left to do
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    // a v1 file dropped in later (an old backup, or a file made from the project's secret alone) is refused
+    write_text(dir / "p.json", v1Text);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('p')").is_null());
+    CHECK(ev_ok(h, "storage.get('q').n") == 2);
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "p:rolledBack");
+    CHECK(ev_ok(h, "storage.problems[0].message").get<std::string>().find("v1") != std::string::npos);
+    CHECK(slurp_file(dir / "p.json") == v1Text);                                  // left where it is
+    CHECK(reason_of(h, "storage.set('p', 9, {encrypt: true})") == "rolledBack");  // not written over either
+    ev_ok(h, "storage.remove('p')");
+    ev_ok(h, "storage.set('p', {n: 9}, {encrypt: true})");
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('p').n") == 9);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    // the game can accept such a file (a save written while the store was away): it is sealed again
+    write_text(dir / "p.json", v1Text);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems.length") == 1);
+    ev_ok(h, "storage.resetProtection('p')");
+    CHECK(ev_ok(h, "storage.get('p').n") == 1);
+    CHECK(slurp_file(dir / "p.json").find("\"keyVersion\": 2") != std::string::npos);
+}
+
+TEST_CASE("saves v2: a v1 file that cannot be sealed again keeps the move pending and opens as before") {
+    PdStore store("migratefail");
+    TestHost h("pd2migfail", encrypted_settings());
+    REQUIRE(h.start());
+    const auto dir = h.root / "save" / "storage";
+    ev_ok(h, "storage.set('odd', {n: 1}, {encrypt: true}); storage.set('ok', {n: 2}, {encrypt: true})");
+    const std::string oddFile = storage_files::file_name("odd");
+    // the file lives under another name, and a folder sits where its own file would go: the new file cannot be written
+    std::filesystem::rename(dir / oddFile, dir / "other-name.json");
+    std::filesystem::create_directories(dir / oddFile);
+    h.storeApp = store.app;
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('odd').n") == 1);  // still opens
+    CHECK(ev_ok(h, "storage.get('ok').n") == 2);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(slurp_file(dir / "ok.json").find("\"keyVersion\": 2") != std::string::npos);  // the other one moved
+    CHECK(slurp_file(dir / "other-name.json").find("keyVersion") == std::string::npos);
+    CHECK(migrated_marker(store) == 0);  // pending: v1 files are still accepted
+    // the obstacle goes: the next start finishes the move, the old file under the other name is gone
+    std::filesystem::remove_all(dir / oddFile);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('odd').n") == 1);
+    CHECK(slurp_file(dir / oddFile).find("\"keyVersion\": 2") != std::string::npos);
+    CHECK(!std::filesystem::exists(dir / "other-name.json"));
+    CHECK(migrated_marker(store) == 1);
+}
+
+TEST_CASE("saves v2: with a store that does not answer nothing moves and v1 files open as before") {
+    PdStore store("migratedown");
+    TestHost h("pd2migdown", encrypted_settings());
+    REQUIRE(h.start());
+    const auto dir = h.root / "save" / "storage";
+    ev_ok(h, "storage.set('p', {n: 1}, {encrypt: true})");
+    const std::string v1Text = slurp_file(dir / "p.json");
+    h.storeApp = store.app;
+    REQUIRE(secret_store_derive(store.app, "save", "factoria.storage.v2").ok());  // the store's folder exists
+    store_down(store);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('p').n") == 1);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(slurp_file(dir / "p.json") == v1Text);  // not sealed again
+    store_up(store);
+    CHECK(migrated_marker(store) == 0);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('p').n") == 1);                                        // the load moves it
+    CHECK(slurp_file(dir / "p.json").find("\"keyVersion\": 2") != std::string::npos);  // the store is back: it moves
+    CHECK(migrated_marker(store) == 1);
+}
+
+TEST_CASE("saves v2: resetProtection() without a keyLost problem needs force") {
+    PdStore store("force");
+    TestHost h("pd2force", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    ev_ok(h, "storage.set('a', {n: 1}, {encrypt: true})");
+    CHECK(std::filesystem::exists(store.folder() / "save.key"));
+    const std::string err = ev_err(h, "storage.resetProtection()");
+    CHECK(err.find("keyLost") != std::string::npos);
+    CHECK_MESSAGE(err.find("force") != std::string::npos, err);
+    CHECK(std::filesystem::exists(store.folder() / "save.key"));  // nothing was deleted
+    CHECK(ev_err(h, "storage.resetProtection({ forse: true })").find("did you mean 'force'") != std::string::npos);
+    CHECK(ev_err(h, "storage.resetProtection({ force: 1 })").find("true or false") != std::string::npos);
+    ev_ok(h, "storage.resetProtection({ force: true })");
+    CHECK(!std::filesystem::exists(store.folder() / "save.key"));
+}
+
+TEST_CASE("saves v2: a number another copy of the game took is written again with the next one") {
+    PdStore store("renumber");
+    const std::string app = store.app;
+    const std::string key = "slot";
+    const std::string counterName = storage_files::counter_name(key);
+    REQUIRE(secret_store_raise_counter(app, counterName, 5).ok());
+    crypto::Key k{};
+    for (std::size_t i = 0; i < k.size(); ++i) k[i] = static_cast<unsigned char>(i + 1);
+    storage_files::Seal seal;
+    seal.key = &k;
+    seal.version = 2;
+    seal.counter = 3;  // planned before the other copy saved number 5
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fa-test-renumber";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path file = dir / "slot.json";
+    auto first = storage_files::encode_sealed(key, "{\"n\":1}", false, seal);
+    REQUIRE(first.ok());
+    write_text(file, first.value());
+    std::string text = first.value();
+    storage_files::Reason reason = storage_files::Reason::None;
+    const std::string why =
+        storage_files::finish_sealed_write(file, key, "{\"n\":1}", false, seal, app, counterName, text, reason);
+    CHECK(why.empty());
+    CHECK(seal.counter == 6);
+    CHECK(store.counter(key) == 6);
+    CHECK(slurp_file(file) == text);
+    CHECK(text.find("\"counter\": 6") != std::string::npos);
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("saves v2: a store that fails is asked once for a whole load") {
+    PdStore store("failcache");
+    REQUIRE(secret_store_derive(store.app, "save", "factoria.storage.v2").ok());
+    store_down(store);
+    storage_files::StoreCache cache;
+    storage_files::KeyMaterial material;
+    material.secret = "0123456789abcdef0123456789abcdef";
+    material.gameId = "g";
+    material.appId = store.app;
+    material.cache = &cache;
+    cache.cacheFailures = true;
+    SecretBytes bytes{};
+    storage_files::Problem problem;
+    CHECK(!storage_files::store_secret(material, bytes, problem));
+    CHECK(problem.reason == storage_files::Reason::Unavailable);
+    store_up(store);  // the store is back, but this load already knows it failed
+    CHECK(!storage_files::store_secret(material, bytes, problem));
+    cache.clear();  // the next load asks again
+    cache.cacheFailures = false;
+    CHECK(storage_files::store_secret(material, bytes, problem));
 }

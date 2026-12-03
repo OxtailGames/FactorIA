@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,14 +43,28 @@ const char* reason_name(Reason reason);
 // Per saved key the counters are named counter_name(key). The names are part of the file format: never change them.
 inline constexpr const char* kStoreKeyName = "save";
 inline constexpr const char* kStoreKeyInfo = "factoria.storage.v2";
+// The store's counter that says "this device has moved to v2 keys": raised to 1 once every v1 file of the folder was sealed again
+// with the store's key. From then on a v1 file (the project's secret alone, which ships in the game) is refused.
+inline constexpr const char* kMigratedCounter = "sv-migrated";
 // The store's counter name of a storage key: "sv-" and 32 hex characters of the key's SHA-256 (a storage key may hold any
 // characters and be long; a store name may not).
 std::string counter_name(const std::string& key);
+
+// A secret store problem: the typed reason and a message that says what to do.
+struct Problem {
+    Reason reason = Reason::None;
+    std::string message;
+};
 
 // What the secret store gave this run, kept so a game with many sealed keys asks the store once, not once per file. Zeroed
 // by clear() and the destructor. One per script system; not thread safe (main thread only).
 struct StoreCache {
     std::optional<SecretBytes> secret;
+    // While `cacheFailures` (one load of the save folder): the first failure of the store is kept and answers every later
+    // file, so a keyring that hangs is asked once, not once per file; and a counter read that failed stops the counter reads.
+    bool cacheFailures = false;
+    std::optional<Problem> failure;
+    bool counterDown = false;
     StoreCache() = default;
     StoreCache(const StoreCache&) = delete;
     StoreCache& operator=(const StoreCache&) = delete;
@@ -57,6 +72,8 @@ struct StoreCache {
     void clear() {
         if (secret) crypto::secure_zero(secret->data(), secret->size());
         secret.reset();
+        failure.reset();
+        counterDown = false;
     }
 };
 
@@ -68,6 +85,8 @@ struct KeyMaterial {
     std::string gameId;
     std::string appId;
     StoreCache* cache = nullptr;  // optional: the store's answer kept between calls
+    // Keys whose v1 file the game chose to accept after the move to v2 (storage.resetProtection(key)); optional.
+    const std::set<std::string>* acceptV1 = nullptr;
 };
 // An Error that teaches when the project has no secret (or one that is too short to be a random value); empty otherwise.
 std::optional<Error> check_secret(const KeyMaterial& material);
@@ -76,11 +95,6 @@ std::optional<Error> check_secret(const KeyMaterial& material);
 // An Error that teaches when the project has no secret (or one that is too short to be a random value).
 Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& key);
 
-// A secret store problem: the typed reason and a message that says what to do.
-struct Problem {
-    Reason reason = Reason::None;
-    std::string message;
-};
 // The bytes the secret store derives for this game (kStoreKeyName, kStoreKeyInfo), from `material.cache` when it has them.
 // False with `problem` set when the store cannot give them (KeyLost, Busy, Unavailable).
 bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& problem);
@@ -155,17 +169,30 @@ struct SealPlan {
     std::string
         fallbackNote;  // not empty: the secret store could not be used and the key is the v1 one: say it in the log
 };
-// Chooses the key for sealing storage key `key`. v2 when the store answers; v1 (with `fallbackNote`) when the store is
-// unavailable and no rollback protection is asked for. With `rollback` the save number is the larger of the store's counter and
-// `plannedBefore` (the last number this run gave the key, for writes still on their way to the store), plus 1. Fails
-// with `reason` set for KeyLost, CounterLost, Busy, and for Unavailable when `rollback` is asked; an Error without a reason is the
-// project's missing or short secret.
+// Chooses the key for sealing storage key `key`: the v2 key, from the store's bytes. With `rollback` the save number is the
+// larger of the store's counter and `plannedBefore` (the last number this run gave the key, for writes still on their way to the
+// store), plus 1. Fails with `reason` set when the store is the cause (KeyLost, CounterLost, Busy, Unavailable); an Error without
+// a reason is the project's missing or short secret. It never falls back to the v1 key: that is plan_seal_v1, which the caller
+// may use for a key that has no v2 save to protect.
 Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, bool rollback,
                            std::uint64_t plannedBefore, Reason& reason);
+// The v1 key (the project's secret alone) for a key written while the store does not answer; `note` (why) goes in the plan's
+// fallbackNote for the log.
+Result<SealPlan> plan_seal_v1(const KeyMaterial& material, const std::string& key, const std::string& note);
 // Raises the store's counter `counterName` to `value` once the file that carries that number is written. "" on success;
 // otherwise the message (the file is written and stays valid: a number above the store's is accepted at the next load) and `reason`.
 std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
                           const std::string& key, Reason& reason);
+// What a sealed write needs once its file is on disk: raises the store's counter to `seal.counter`. When another copy of the game
+// took that number in between (the store refuses it: `reason` RolledBack), the file is written again, once, with the number after
+// the store's (the same key seals it: a number is not part of the key) and the counter is raised to that; `seal.counter` and
+// `text` then hold what the file says. "" on success; otherwise the message (the file stays as it was written last).
+std::string finish_sealed_write(const std::filesystem::path& file, const std::string& key, const std::string& valueText,
+                                bool compress, Seal& seal, const std::string& appId, const std::string& counterName,
+                                std::string& text, Reason& reason);
+// The migration marker (kMigratedCounter): "" when it is set, or was just raised; otherwise why it could not be (the store does
+// not answer): the migration stays pending and the next load tries again.
+std::string ensure_migration_marker(const KeyMaterial& material);
 
 // One write that setAsync asked for.
 struct Job {
