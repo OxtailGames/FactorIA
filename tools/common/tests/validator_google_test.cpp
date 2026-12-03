@@ -885,6 +885,12 @@ TEST_CASE("google online: Google's HTTP errors are a refusal the game can act on
         CHECK(check().refusal.code == "store_unavailable");
         CHECK(check().refusal.retryable);
         CHECK(world.google.tokenRequests == 1);
+        // A request that began before the failure (an older clock reading) waited for it too: it answers at once as
+        // well.
+        CheckContext earlier = context("");
+        earlier.nowMs -= 1000;
+        CHECK(rig.check(earlier).refusal.code == "store_unavailable");
+        CHECK(world.google.tokenRequests == 1);
         // ...and then it asks again, and works when Google is back.
         CheckContext later = context("");
         later.nowMs += 6000;
@@ -904,9 +910,13 @@ TEST_CASE("google online: a subscription is granted until its period ends") {
     GoogleWorld world;
     Rig rig(online_section());
     REQUIRE(rig.google != nullptr);
+    std::int64_t later =
+        0;  // the refusal of an ended period is remembered for a few seconds: each question gets its own time
     const auto outcome = [&](const std::string& state, const std::string& expiry = kFuture) {
         world.google.answer_subscription(subscription_answer(state, expiry));
-        return rig.check(subscription_context());
+        CheckContext c = subscription_context();
+        c.nowMs += later;
+        return rig.check(c);
     };
     const auto out = outcome("SUBSCRIPTION_STATE_ACTIVE");
     REQUIRE_MESSAGE(out.ok(), refusal_text(out));
@@ -932,17 +942,27 @@ TEST_CASE("google online: a subscription is granted until its period ends") {
     CHECK(*offset.purchase->expiresAtMs == 1702592000000LL);
     CHECK(*outcome("SUBSCRIPTION_STATE_ACTIVE", "2023-12-14T22:13:20.5Z").purchase->expiresAtMs == 1702592000500LL);
     // Refusals.
+    later = 100000;
+    later += 6000;
     const auto expired = outcome("SUBSCRIPTION_STATE_EXPIRED");
     CHECK(expired.refusal.code == "subscription_expired");
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_ACTIVE", kPast).refusal.code == "subscription_expired");
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_CANCELED", kPast).refusal.code == "subscription_expired");
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_ON_HOLD").refusal.code == "subscription_on_hold");
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_PAUSED").refusal.code == "subscription_on_hold");
+    later += 6000;
     const auto pending = outcome("SUBSCRIPTION_STATE_PENDING");
     CHECK(pending.refusal.code == "pending");
     CHECK(pending.refusal.retryable);
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED").refusal.code == "purchase_voided");
+    later += 6000;
     CHECK(outcome("SUBSCRIPTION_STATE_NEW_ONE").refusal.code == "invalid_receipt");
+    later += 6000;
     const auto badExpiry = outcome("SUBSCRIPTION_STATE_ACTIVE", "tomorrow");
     CHECK(badExpiry.refusal.code == "store_unavailable");
     CHECK(badExpiry.refusal.retryable);
@@ -953,6 +973,25 @@ TEST_CASE("google online: a subscription is granted until its period ends") {
     test["testPurchase"] = Json::object();
     world.google.answer_subscription(test);
     CHECK(rig.check(subscription_context()).purchase->environment == "sandbox");
+}
+
+TEST_CASE(
+    "google online: an expired subscription's refusal is remembered a few seconds, and Google is asked again after") {
+    GoogleWorld world;
+    Rig rig(online_section());
+    REQUIRE(rig.google != nullptr);
+    world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE", kPast));
+    CheckContext c = subscription_context();
+    CHECK(rig.check(c).refusal.code == "subscription_expired");
+    const std::size_t asked = world.google.requests().size();
+    CHECK(rig.check(c).refusal.code == "subscription_expired");  // a game that resends the receipt: no new question
+    CHECK(rig.check(c).refusal.code == "subscription_expired");
+    CHECK(world.google.requests().size() == asked);
+    // After the memory's few seconds Google is asked again, and a renewal is seen.
+    world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE", kFuture));
+    c.nowMs += 6000;
+    CHECK(rig.check(c).ok());
+    CHECK(world.google.requests().size() > asked);  // Google was asked again
 }
 
 TEST_CASE("google online: with a licence key too, the signature is checked first and the Developer API decides") {

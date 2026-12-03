@@ -18,9 +18,11 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -103,10 +105,18 @@ Verified failed(CheckRefusal r) {
     return v;
 }
 
+// A whole number that fits a signed 64-bit integer: a JSON integer above INT64_MAX is held as unsigned and would wrap
+// to a negative number through get<std::int64_t>().
+bool fits_int64(const Json& value) {
+    return value.is_number_integer() &&
+           (!value.is_number_unsigned() ||
+            value.get<std::uint64_t>() <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
+}
+
 // A whole number in the payload (Apple's dates are milliseconds).
 bool read_integer(const Json& payload, const char* key, std::int64_t& out) {
     const auto it = payload.find(key);
-    if (it == payload.end() || it->is_null() || !it->is_number_integer()) return false;
+    if (it == payload.end() || it->is_null() || !fits_int64(*it)) return false;
     out = it->get<std::int64_t>();
     return true;
 }
@@ -193,14 +203,14 @@ Result<Transaction> read_transaction(const Json& payload) {
           {"revocationDate", &t.revocationDateMs}}) {
         const auto it = payload.find(key);
         if (it == payload.end() || it->is_null()) continue;
-        if (!it->is_number_integer())
-            return make_error(std::string("the transaction's ") + key + " is not a whole number",
+        if (!fits_int64(*it))
+            return make_error(std::string("the transaction's ") + key + " is not a whole number that fits 64 bits",
                               "Apple's dates are whole milliseconds since 1970 (UTC).");
         *out = it->get<std::int64_t>();
     }
     read_integer(payload, "revocationReason", t.revocationReason);
     if (const auto it = payload.find("quantity"); it != payload.end() && !it->is_null()) {
-        if (!it->is_number_integer() || it->get<std::int64_t>() < 1 || it->get<std::int64_t>() > 1000000)
+        if (!fits_int64(*it) || it->get<std::int64_t>() < 1 || it->get<std::int64_t>() > 1000000)
             return make_error("the transaction's quantity is not a whole number from 1 to 1000000",
                               "Apple sends the number of units bought; this receipt is damaged.");
         t.quantity = it->get<std::int64_t>();
@@ -502,13 +512,21 @@ private:
             crypto::secure_zero(pem.data(), pem.size());
             pem = std::move(fixed);
         }
+        // A .env file or a hosting panel often keeps the value in quotes: "-----BEGIN ...-----\n...". Take one pair
+        // off.
+        if (pem.size() >= 2 && (pem.front() == '"' || pem.front() == '\'') && pem.back() == pem.front()) {
+            std::string unquoted = pem.substr(1, pem.size() - 2);
+            crypto::secure_zero(pem.data(), pem.size());
+            pem = std::move(unquoted);
+        }
         auto key = ec_private_key_from_pem(pem);
         if (!key)
             return make_error(pointer + "/privateKeyEnv: the key in " + privateKeyEnv_ +
                                   " cannot be used: " + key.error().message,
                               key.error().hint + " It must be the .p8 file of an App Store Connect In-App Purchase "
                                                  "key, as text (a value written on one "
-                                                 "line with \\n between the lines is accepted too).");
+                                                 "line with \\n between the lines, or inside one pair of quotes, "
+                                                 "is accepted too).");
         serverApi_ = std::make_shared<EcPrivateKey>(std::move(*key));
         return {};
     }

@@ -45,7 +45,6 @@ void write_text(const stdfs::path& p, const std::string& text) {
     out << text;
 }
 
-
 ValidatorWalletSettings settings(bool unverified = false, long long max = kWalletMaxAmount) {
     ValidatorWalletSettings s;
     s.enabled = true;
@@ -348,15 +347,17 @@ TEST_CASE("wallet routes: a purchase credits the player once, the balance and th
     CHECK(sd.payload["duplicate"] == true);
 
     int status = 0;
-    auto over = rig.post("/v1/wallet/spend",
-                         rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 1000}, {"key", "k"}})),
-                         "error", &status);
+    auto over =
+        rig.post("/v1/wallet/spend",
+                 rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 1000}, {"key", "k"}})),
+                 "error", &status);
     CHECK(over.code == "insufficient_funds");
     CHECK(status == 409);
     CHECK_FALSE(over.retryable);
-    over = rig.post("/v1/wallet/spend",
-                    rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 41}, {"key", "shop-1"}})),
-                    "error", &status);
+    over = rig.post(
+        "/v1/wallet/spend",
+        rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 41}, {"key", "shop-1"}})),
+        "error", &status);
     CHECK(over.code == "idempotency_conflict");
     over = rig.post("/v1/wallet/spend",
                     rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", -3}, {"key", "k"}})),
@@ -364,11 +365,38 @@ TEST_CASE("wallet routes: a purchase credits the player once, the balance and th
     CHECK(over.code == "bad_request");
     CHECK(status == 400);
     CHECK(over.message.find("/amount") != std::string::npos);
-    over = rig.post("/v1/wallet/spend",
-                    rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 1}, {"key", "bad key!"}})),
-                    "error", &status);
+    over = rig.post(
+        "/v1/wallet/spend",
+        rig.body(Json::object({{"playerId", "alice"}, {"currency", "gems"}, {"amount", 1}, {"key", "bad key!"}})),
+        "error", &status);
     CHECK(over.code == "bad_request");
     CHECK(over.message.find("/key") != std::string::npos);
+}
+
+TEST_CASE("wallet routes: a currency spent down to nothing is not listed, by the spend or by the balance") {
+    Rig rig(kFakeConfig);
+    REQUIRE(rig.buy("t1", "alice").ok);
+    const auto all = rig.spend(game_player("alice"), "gems", 100, "all");
+    REQUIRE_MESSAGE(all.ok, all.message);
+    CHECK(all.payload["balance"] == 0);
+    REQUIRE(all.payload.contains("balances"));
+    CHECK_FALSE(all.payload["balances"].contains("gems"));
+    const auto bal = rig.balance(game_player("alice"));
+    REQUIRE_MESSAGE(bal.ok, bal.message);
+    CHECK_FALSE(bal.payload["balances"].contains("gems"));
+}
+
+TEST_CASE("wallet: asking about players the journal does not know writes and keeps nothing") {
+    testing::TempDir tmp;
+    auto w = open_wallet(tmp.path, settings());
+    for (int i = 0; i < 50; ++i) {
+        const std::string who = "steam:" + std::to_string(1000 + i);
+        CHECK(w->balances(who)->empty());
+        auto s = w->spend(who, "gems", 1, "k", "", i);
+        REQUIRE(s.ok());
+        CHECK(s->outcome == ValidatorWallet::SpendOutcome::Insufficient);
+    }
+    CHECK(w->entries() == 0);
 }
 
 TEST_CASE("wallet routes: the balance survives a restart of the validator") {
@@ -433,13 +461,13 @@ struct SteamWorld {
                 out.body = R"({"response":{"error":{"errorcode":3,"errordesc":"Invalid ticket"}}})";
                 return out;
             }
-            out.body = Json::object({{"response",
-                                      Json::object({{"params", Json::object({{"result", "OK"},
-                                                                             {"steamid", t->second},
-                                                                             {"ownersteamid", t->second},
-                                                                             {"vacbanned", false},
-                                                                             {"publisherbanned", false}})}})}})
-                           .dump();
+            out.body =
+                Json::object({{"response", Json::object({{"params", Json::object({{"result", "OK"},
+                                                                                  {"steamid", t->second},
+                                                                                  {"ownersteamid", t->second},
+                                                                                  {"vacbanned", false},
+                                                                                  {"publisherbanned", false}})}})}})
+                    .dump();
             return out;
         };
         set_steam_hooks(std::move(hooks));
@@ -480,8 +508,8 @@ TEST_CASE("wallet identity: a Steam ticket names the player, the body's playerId
     auto bad = rig.post("/v1/wallet/balance", rig.body(Json::object({{"ticket", "dead"}})), "error", &status);
     CHECK(bad.code == "invalid_ticket");
     bad = rig.post("/v1/wallet/spend",
-                   rig.body(Json::object({{"ticket", "dead"}, {"currency", "gems"}, {"amount", 1}, {"key", "k"}})), "error",
-                   &status);
+                   rig.body(Json::object({{"ticket", "dead"}, {"currency", "gems"}, {"amount", 1}, {"key", "k"}})),
+                   "error", &status);
     CHECK(bad.code == "invalid_ticket");
     // No ticket and no unverifiedPlayers: refused, even with a playerId that looks like a Steam id.
     bad = rig.post("/v1/wallet/balance", rig.body(game_player(kSteamPlayer)), "error", &status);

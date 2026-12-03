@@ -57,13 +57,14 @@ struct PlatformLeaderboard : PlatformEntry {
     std::string order = "descending";  // "descending": higher is better; "ascending": lower is better (times)
     // "allTime" (never starts over), "daily" (a board per calendar day of game.today()) or "weekly" (per week, Monday to Sunday).
     std::string period = "allTime";
-    // How a score of this board is proved (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): "none" (the default: the store takes
-    // what the game submits), "replay" (the game sends the run's input recording and the validator plays it again headless) or
-    // "limits" (the validator refuses scores the declared `limits` make impossible, without a replay). A board that declares
-    // "replay" makes the engine record the run's input from the first frame.
+    // How a score of this board is proved (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): "none" (the default: the
+    // store takes what the game submits), "replay" (the game sends the run's input recording and the validator plays it
+    // again headless) or "limits" (the validator refuses scores the declared `limits` make impossible, without a
+    // replay). A board that declares "replay" makes the engine record the run's input from the first frame.
     std::string proof = "none";
-    // The impossible scores: a score above `maxScore` or below `minScore`, or a run shorter than `minTimeMs` (a number for every
-    // level, or {"<level>": ms}), is refused. The validator reads them from ITS copy of the build, never from the request.
+    // The impossible scores: a score above `maxScore` or below `minScore`, or a run shorter than `minTimeMs` (a number
+    // for every level, or {"<level>": ms}), is refused. The validator reads them from ITS copy of the build, never from
+    // the request.
     struct Limits {
         std::optional<long long> maxScore, minScore, minTimeMs;
         std::map<std::string, long long> minTimeMsByLevel;
@@ -105,8 +106,10 @@ struct PlatformCatalog {
     bool adsTrackingPrompt = false;
     std::string adsTrackingDescription, adsTrackingDescriptionKey;
 
-    // The purchase validator (docs/platform/PLATFORM_VALIDATOR.md): platform.validator {url, timeoutMs} and platform.purchases.validate.
-    // With validatePurchases on, a store purchase reaches the game as purchased only after the validator's signed entitlement verifies.
+    // The purchase validator (docs/platform/PLATFORM_VALIDATOR.md): platform.validator {url, timeoutMs} and
+    // platform.purchases.validate.
+    // With validatePurchases on, a store purchase reaches the game as purchased only after the validator's signed
+    // entitlement verifies.
     std::string validatorUrl;
     int validatorTimeoutMs = 10000;
     bool validatePurchases = false;
@@ -222,13 +225,13 @@ inline constexpr double kPlatformAdsFlowTimeoutSeconds = 600.0;
 inline constexpr std::size_t kPlatformMaxWatchedPurchases = 64;
 // Purchases that may wait for the validator at once (a count): past it a purchase is answered "pending" at once.
 inline constexpr std::size_t kPlatformMaxGatedJobs = 64;
-// A purchase handed to the gate is closed as pending when no verdict came within the validator's timeoutMs plus this many seconds
-// (a gate whose HTTP client never calls back must not leave buy() waiting for ever).
+// A purchase handed to the gate is closed as pending when no verdict came within the validator's timeoutMs plus this
+// many seconds (a gate whose HTTP client never calls back must not leave buy() waiting for ever).
 inline constexpr double kPlatformGateGraceSeconds = 15.0;
 // Proof submits that may wait for the score gate at once (a count): past it a submit is rejected "network" at once.
 inline constexpr std::size_t kPlatformMaxScoreJobs = 16;
-// A score handed to the gate is closed as "network" when no verdict came within this many seconds (a replay takes the validator up to
-// its wall limit, 30 s by default, and a busy one answers at once: the game must not wait for ever).
+// A score handed to the gate is closed as "network" when no verdict came within this many seconds (a replay takes the
+// validator up to its wall limit, 30 s by default, and a busy one answers at once: the game must not wait for ever).
 inline constexpr double kPlatformScoreGateSeconds = 150.0;
 // Wallet calls that may wait for the validator at once (a count): past it a call is rejected "network" at once.
 inline constexpr std::size_t kPlatformMaxWalletJobs = 16;
@@ -291,12 +294,12 @@ std::unique_ptr<PlatformBackend> make_none_backend();
 class FakeBackend;
 
 // ------------------------------------------------------------------------------------------------- purchase gate --
-// With `platform.purchases.validate` on, a store purchase reaches the game only after a validator (the developer's server,
-// docs/platform/PLATFORM_VALIDATOR.md) confirmed it: PlatformServices holds the `purchased` answer of purchases.buy, the
-// entries of purchases.restore and the `purchase` events back, hands each to the gate, and delivers it with
-// `validated: true` and the signed `entitlement` once the gate says Granted. The transaction is remembered (so the game can
-// finish it) only then. The gate lives in the runtime (it needs an HTTP client and the project's key); the services only
-// know this interface.
+// With `platform.purchases.validate` on, a store purchase reaches the game only after a validator (the developer's
+// server, docs/platform/PLATFORM_VALIDATOR.md) confirmed it:
+// PlatformServices holds the `purchased` answer of purchases.buy, the entries of purchases.restore and the `purchase`
+// events back, hands each to the gate, and delivers it with `validated: true` and the signed `entitlement` once the
+// gate says Granted. The transaction is remembered (so the game can finish it) only then. The gate lives in the runtime
+// (it needs an HTTP client and the project's key); the services only know this interface.
 struct PurchaseGateRequest {
     std::string store;           // the backend's name ("fake", "steam", "apple", "google"...)
     std::string productId;       // the catalog id
@@ -323,22 +326,25 @@ struct PurchaseGateVerdict {
 class PurchaseGate {
 public:
     virtual ~PurchaseGate() = default;
-    // A fresh challenge for platform.integrity.token (16 to 500 URL-safe Base64 characters); "" = do not ask for a token.
+    // A fresh challenge for platform.integrity.token (16 to 500 URL-safe Base64 characters); "" = do not ask for a
+    // token.
     virtual std::string make_challenge() { return {}; }
     // Verifies one purchase. `done` is called exactly once, on any thread, also inside check(); never block the caller.
     virtual void check(PurchaseGateRequest request, std::function<void(PurchaseGateVerdict)> done) = 0;
 };
 
 // ------------------------------------------------------------------------------------------------- score gate --
-// A leaderboards.submit with a proof ({proof: "replay"} or {proof: "limits"}, docs/platform/PLATFORM_VALIDATOR.md, "Scores") does not
-// go to the store from the game: PlatformServices holds it, hands it to the score gate (the runtime's client of the validator's
-// POST /v1/score, which adds the build identity and the run's input recording) and acts on the verdict:
+// A leaderboards.submit with a proof ({proof: "replay"} or {proof: "limits"}, docs/platform/PLATFORM_VALIDATOR.md,
+// "Scores") does not go to the store from the game: PlatformServices holds it, hands it to the score gate (the
+// runtime's client of the validator's POST /v1/score, which adds the build identity and the run's input recording) and
+// acts on the verdict:
 //   Accepted + forwarded   the validator put the score on the store's board itself: the game's answer says so and nothing is sent
 //                          to the store from here;
 //   Accepted               the game submits the score to the store as it always did (the same request, after the signed accept);
 //   Refused                the validator said no: the submit rejects with its words, nothing reaches the store;
 //   Pending                the validator could not be reached or was busy ("try later"): the submit rejects with code "network".
-// With no gate set the proof submit rejects with "unavailable" (it fails closed: an unproved score never passes for a proved one).
+// With no gate set the proof submit rejects with "unavailable" (it fails closed: an unproved score never passes for a
+// proved one).
 struct ScoreGateRequest {
     std::string store;         // the backend's name ("fake", "steam", ...)
     std::string boardId;       // the catalog id
@@ -369,9 +375,10 @@ public:
 };
 
 // ------------------------------------------------------------------------------------------------- wallet gate --
-// platform.wallet.balance and platform.wallet.spend (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server") are not store
-// services: the balance lives on the developer's validator. PlatformServices hands each call to the wallet gate (the runtime's client of
-// POST /v1/wallet/balance and /v1/wallet/spend) and answers the game with its verdict. With no gate set the calls reject "unavailable".
+// platform.wallet.balance and platform.wallet.spend (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the
+// server") are not store services: the balance lives on the developer's validator.
+// PlatformServices hands each call to the wallet gate (the runtime's client of POST /v1/wallet/balance and
+// /v1/wallet/spend) and answers the game with its verdict. With no gate set the calls reject "unavailable".
 struct WalletGateRequest {
     std::string method;    // "balance" | "spend"
     std::string currency;  // spend
@@ -498,15 +505,16 @@ public:
     std::size_t pending() const;
     // Forgets requests, answers, events and transactions, and resets the fake (a new test file starts like this).
     void reset_session();
-    // The gate that checks store purchases when the catalog's `validatePurchases` is on. With it on and no gate set, every
-    // purchase stays "pending" with the reason (it fails closed: nothing is granted without a check).
+    // The gate that checks store purchases when the catalog's `validatePurchases` is on. With it on and no gate set,
+    // every purchase stays "pending" with the reason (it fails closed: nothing is granted without a check).
     void set_purchase_gate(std::shared_ptr<PurchaseGate> gate);
     // Purchases handed to the gate whose verdict has not come yet (they count in pending() too).
     std::size_t gated() const;
-    // The gate that judges leaderboards.submit calls with a proof (see ScoreGate). Without one they reject "unavailable".
+    // The gate that judges leaderboards.submit calls with a proof (see ScoreGate). Without one they reject
+    // "unavailable".
     void set_score_gate(std::shared_ptr<ScoreGate> gate);
-    // The gate that answers platform.wallet.* (see WalletGate). Without one they reject "unavailable"; platform.has("wallet") is true
-    // while one is set.
+    // The gate that answers platform.wallet.* (see WalletGate). Without one they reject "unavailable";
+    // platform.has("wallet") is true while one is set.
     void set_wallet_gate(std::shared_ptr<WalletGate> gate);
     // Proof submits that wait for the gate or for the store after an accept (they count in pending() too).
     std::size_t scoring() const;

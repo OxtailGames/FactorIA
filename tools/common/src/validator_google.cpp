@@ -23,7 +23,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -51,6 +53,8 @@ constexpr std::size_t kMaxAnswerBytes = 256 * 1024;
 constexpr std::int64_t kTokenSkewMs = 60 * 1000;  // an access token is replaced this long before it expires
 constexpr std::int64_t kGraceGrantMs = 24LL * 3600 * 1000;
 constexpr long long kMaxQuantity = 100000;
+constexpr std::int64_t kExpiredMemoryMs = 5000;     // an expired subscription's refusal is answered again for this long
+constexpr std::size_t kExpiredMemoryEntries = 256;  // ... for at most this many purchase tokens
 constexpr std::int64_t kTokenFailureMemoryMs = 5000;  // after a failed token request, answer at once for this long
 
 std::mutex& hooks_mutex() {
@@ -191,8 +195,31 @@ CheckOutcome store_unavailable() {
     return refuse("store_unavailable", "Google Play cannot be asked right now.",
                   "The game keeps the purchase and asks again later; nothing was granted.", true, 503);
 }
+// With Google down, every purchase would write the same line: one line per interval, and the next one says how many it
+// held back. (A log's rate only; the answers never depend on it.)
+void log_unavailable(const std::string& detail, const std::string& operatorHint) {
+    constexpr std::chrono::seconds kInterval(10);
+    static std::mutex mutex;
+    static std::chrono::steady_clock::time_point lastLogged{};
+    static std::uint64_t held = 0;
+    std::uint64_t before = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (lastLogged != std::chrono::steady_clock::time_point{} && now - lastLogged < kInterval) {
+            ++held;
+            return;
+        }
+        lastLogged = now;
+        before = std::exchange(held, 0);
+    }
+    FA_WARN("validator", "Google Play checker: {}{}{}{}", detail, operatorHint.empty() ? "" : " ", operatorHint,
+            before > 0 ? " (" + std::to_string(before) + " more like it in the last " +
+                             std::to_string(kInterval.count()) + " s were not logged)"
+                       : std::string());
+}
 CheckOutcome unavailable(const std::string& detail, const std::string& operatorHint = std::string()) {
-    FA_WARN("validator", "Google Play checker: {}{}{}", detail, operatorHint.empty() ? "" : " ", operatorHint);
+    log_unavailable(detail, operatorHint);
     return store_unavailable();
 }
 
@@ -465,7 +492,12 @@ private:
         p.store = "google";
         p.productId = productId;
         p.transactionId = c.transactionId;
-        // Only a subscription's purchase JSON has "autoRenewing" (Play Billing's Purchase.isAutoRenewing).
+        // Only a subscription's purchase JSON has "autoRenewing". Source: Google's reference of the purchase data (the
+        // Play Billing Library's Purchase JSON / INAPP_PURCHASE_DATA of the older billing API) lists "autoRenewing" as
+        // the field that says whether a SUBSCRIPTION renews, and a one-time product's purchase has none
+        // (Purchase.isAutoRenewing() reads it from there). The receipt is signed, so a player cannot add the field; a
+        // store that wrote it for a one-time product would make this checker read it as a subscription (a refusal
+        // later, when its type does not match the catalog).
         isSubscription = purchase.contains("autoRenewing");
         p.kind = isSubscription ? PurchaseKind::Subscription : kind;
         p.quantity = clamp_quantity(integer_of(purchase, "quantity").value_or(1));
@@ -532,15 +564,15 @@ private:
                 out = token_;
                 return std::nullopt;
             }
-            // The last request for a token failed a moment ago: the threads that waited for it do not each try again (with
-            // Google down that is up to the request timeout for every one of them), they answer at once.
-            if (nowMs >= tokenFailedAtMs_ && nowMs < tokenFailedAtMs_ + kTokenFailureMemoryMs)
-                return store_unavailable();
+            // The last request for a token failed a moment ago: the threads that waited for it do not each try again
+            // (with Google down that is up to the request timeout for every one of them), they answer at once. There is
+            // no lower bound: a request that began before the failure (its nowMs is older) waited for it too.
+            if (nowMs < tokenFailedAtMs_ + kTokenFailureMemoryMs) return store_unavailable();
         }
         std::optional<CheckOutcome> failure = request_token(nowMs, out);
         if (failure) {
             std::lock_guard<std::mutex> lock(tokenMutex_);
-            tokenFailedAtMs_ = nowMs;
+            tokenFailedAtMs_ = std::max(tokenFailedAtMs_, nowMs);  // a request that started earlier never moves it back
         }
         return failure;
     }
@@ -641,6 +673,7 @@ private:
     // lies about the type must not decide what is checked), and what is granted is what Google answered for.
     CheckOutcome check_online(const CheckContext& c, const std::string& productId, PurchaseKind kind,
                               bool kindFixed) const {
+        if (std::optional<CheckOutcome> recent = recent_expiry_refusal(c, productId)) return *recent;
         bool subscription = kind == PurchaseKind::Subscription;
         Fetched first = fetch(c, productId, subscription);
         if (first.failure) return *first.failure;
@@ -653,6 +686,31 @@ private:
             }
         }
         return answer_of(c, productId, subscription, kind, first.http);
+    }
+
+    // A game that resends an expired subscription's receipt (every start of the app, say) asks Google each time for the
+    // same answer: the refusal is kept a few seconds per purchase token and product, and answered from here. Only the
+    // refusal of an ended period is kept (an answer Google may change within the seconds, such as a renewal, is asked
+    // again after them).
+    std::optional<CheckOutcome> recent_expiry_refusal(const CheckContext& c, const std::string& productId) const {
+        std::lock_guard<std::mutex> lock(expiredMutex_);
+        const auto it = expired_.find(c.transactionId + "\n" + productId);
+        if (it == expired_.end()) return std::nullopt;
+        const std::int64_t age = c.nowMs - it->second.first;
+        if (age < 0 || age >= kExpiredMemoryMs) return std::nullopt;
+        return it->second.second;
+    }
+    void remember_expiry_refusal(const CheckContext& c, const std::string& productId,
+                                 const CheckOutcome& refusal) const {
+        std::lock_guard<std::mutex> lock(expiredMutex_);
+        if (expired_.size() >=
+            kExpiredMemoryEntries) {  // the ones that ended go first; a table that is still full waits
+            for (auto it = expired_.begin(); it != expired_.end();)
+                it = c.nowMs - it->second.first >= kExpiredMemoryMs || c.nowMs < it->second.first ? expired_.erase(it)
+                                                                                                  : std::next(it);
+            if (expired_.size() >= kExpiredMemoryEntries) return;
+        }
+        expired_[c.transactionId + "\n" + productId] = {c.nowMs, refusal};
     }
 
     CheckOutcome answer_of(const CheckContext& c, const std::string& productId, bool subscription, PurchaseKind hint,
@@ -772,10 +830,13 @@ private:
             // A subscription that is still ACTIVE or CANCELED past its expiry is a clock that disagrees, or an answer that
             // is catching up: refuse. In its grace period Google keeps the access on although the period ended: granted for
             // a day at a time, then the game asks again.
-            if (!grace)
-                return refuse("subscription_expired",
-                              "Google says this subscription ended at " + shorten(*expiry) + ".",
-                              "Ask the player to subscribe again.");
+            if (!grace) {
+                CheckOutcome refusal =
+                    refuse("subscription_expired", "Google says this subscription ended at " + shorten(*expiry) + ".",
+                           "Ask the player to subscribe again.");
+                remember_expiry_refusal(c, productId, refusal);
+                return refusal;
+            }
             until = c.nowMs + kGraceGrantMs;
         }
         CheckedPurchase p;
@@ -795,7 +856,9 @@ private:
     std::unique_ptr<Account> account_;
     GoogleCheckerHooks hooks_;
     StoreEnvLookup env_;
-    mutable std::mutex tokenMutex_, refreshMutex_;
+    mutable std::mutex tokenMutex_, refreshMutex_, expiredMutex_;
+    mutable std::map<std::string, std::pair<std::int64_t, CheckOutcome>>
+        expired_;  // purchase token + product -> when, refusal
     mutable std::string token_;
     mutable std::int64_t tokenValidUntilMs_ = 0;
     mutable std::int64_t tokenFailedAtMs_ = -2 * kTokenFailureMemoryMs;

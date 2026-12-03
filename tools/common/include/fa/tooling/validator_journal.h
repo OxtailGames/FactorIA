@@ -41,7 +41,10 @@ struct GrantRecord {
     std::optional<std::int64_t> expiresAtMs;
     std::string environment;
     std::string playerId;        // what the game sent, "" when nothing
-    std::string integrityToken;  // what the game sent, "" when nothing (kept as received, not judged)
+    std::string integrityToken;  // what the game sent, "" when nothing (kept as received, not judged); in the file only
+    // SHA-256 of integrityToken ("" when there was none). The journal keeps this in memory instead of the token (up to
+    // 16 KB each, a million grants would be gigabytes); the token stays in the file.
+    std::string integrityTokenHash;
     std::string integrityChallenge;
     // SHA-256 (64 hex characters) of the receipt the grant was made for; "" for a line written without one. Never the receipt
     // itself. A transaction asked again answers from this record only when the new receipt has the same hash; otherwise the
@@ -62,7 +65,9 @@ struct GrantResult {
 
 class ValidatorJournal {
 public:
-    // Maximum entries kept (a safety net: a journal that large is a problem to look at, not to keep growing).
+    // Maximum entries kept (a safety net: a journal that large is a problem to look at, not to keep growing). Each one
+    // is a few hundred bytes in memory (the integrity token is not kept, only its hash), and the whole file is read at
+    // start.
     static constexpr std::size_t kMaxEntries = 2'000'000;
     static constexpr std::size_t kMaxLineBytes = 64 * 1024;
 
@@ -88,8 +93,12 @@ public:
 
 private:
     ValidatorJournal() = default;
-    // Reads what was appended since `offset_` (by this process or another). The lock of the file is held by the caller.
+    // Reads what was appended since `offset_` (by this process or another). The file lock and `mutex_` are held by the
+    // caller. A file that is shorter than what was read, or whose first or last bytes read earlier are not the same any
+    // more (it was replaced), is read from its start again.
     Result<void> catch_up_locked(std::vector<std::string>* warnings);
+    // Remembers the first and the last bytes of what was read (a fingerprint of the file) once `offset_` has moved.
+    void remember_fingerprint_locked();
     bool apply_update(const Json& line);  // the mutex is held
     std::string path_, dir_;
     mutable std::mutex mutex_;
@@ -97,6 +106,7 @@ private:
     std::uint64_t offset_ = 0;                   // bytes of the file already read
     std::uint64_t lineNumber_ = 0;
     bool endsWithNewline_ = true;
+    std::string head_, tail_;  // the first and the last (up to 128) bytes of the first `offset_` bytes of the file
 };
 
 }  // namespace fa

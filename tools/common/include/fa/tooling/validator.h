@@ -1,19 +1,26 @@
-// `platform.serve_validator`: the purchase validator, part of the `factoria` binary (docs/platform/PLATFORM_VALIDATOR.md).
+// `platform.serve_validator`: the purchase validator, part of the `factoria` binary
+// (docs/platform/PLATFORM_VALIDATOR.md).
 //
-// A small HTTP/1.1 server the developer runs on their own machine or server. A game with platform.purchases.validate on sends
-// each store purchase here; the validator checks it against the store (a StoreChecker per store), remembers what it granted
-// (the journal) and answers with an entitlement signed with the project's key, which the game checks before it grants anything.
-//
-//   - Plain HTTP. TLS belongs to a terminator in front of it (nginx, Caddy, a cloud load balancer): the game refuses a validator
+// A small HTTP/1.1 server the developer runs on their own machine or server. A game with platform.purchases.validate on
+// sends each store purchase here; the validator checks it against the store (a StoreChecker per store), remembers what
+// it granted (the journal) and answers with an entitlement signed with the project's key, which the game checks before
+// it grants anything.
+//   - Plain HTTP. TLS belongs to a terminator in front of it (nginx,
+//     Caddy, a cloud load balancer): the game refuses a validator
 //     address that is not https unless it is loopback.
-//   - Limits, all counts: head 32 KB, body 64 KB, 8 connections served at a time and 32 waiting (more are closed), a request
-//     that does not arrive within 5 s (a byte) / 10 s (the whole head) is closed, and at most `rateLimit` requests per address
-//     per `rateWindowMs` (429, signed, retryable), plus a much higher ceiling for all addresses together. Behind a terminator on
-//     this machine (a trusted proxy) the client address is the one X-Forwarded-For names, so each player has their own window.
+//   - Limits, all counts: head 32 KB, body 64 KB, 8 connections
+//     served at a time and 32 waiting (more are closed), a request
+//     that does not arrive within 5 s (a byte) / 10 s (the whole head)
+//     is closed, and at most `rateLimit` requests per address
+//     per `rateWindowMs` (429, signed, retryable), plus a much higher
+//     ceiling for all addresses together. Behind a terminator on
+//     this machine (a trusted proxy) the client address is the one
+//     X-Forwarded-For names, so each player has their own window.
 //   - One request per connection ("Connection: close").
 //
-// The pieces, each in its own header: validator_core.h (request, response, signer), validator_routes.h (the route registry),
-// validator_checker.h (store checkers), validator_config.h (validator.json), validator_journal.h (the grants).
+// The pieces, each in its own header: validator_core.h (request, response, signer), validator_routes.h (the route
+// registry), validator_checker.h (store checkers), validator_config.h (validator.json), validator_journal.h (the
+// grants).
 #pragma once
 
 #include <cstdint>
@@ -49,8 +56,8 @@ struct ValidatorOptions {
     int rateWindowMs = 60000;  // the window
     int maxAddresses =
         4096;  // addresses the limiter remembers at once; past it, new addresses wait for the window to end
-    // The ceiling for ALL addresses together (POST requests per window), so a flood from many addresses cannot starve the host;
-    // validator.json's server.globalRateLimit overrides it.
+    // The ceiling for ALL addresses together (POST requests per window), so a flood from many addresses cannot starve
+    // the host; validator.json's server.globalRateLimit overrides it.
     int globalRateLimit = 6000;
     std::size_t maxBodyBytes = kValidatorMaxBodyBytes;
     // Tests and embedding.
@@ -62,7 +69,8 @@ struct ValidatorOptions {
 class ValidatorRateLimiter {
 public:
     ValidatorRateLimiter(int limit, int windowMs, int maxAddresses);
-    // True when `address` may make one more request at `nowMs` (a monotonic clock); false: retryAfterSec (optional) says when.
+    // True when `address` may make one more request at `nowMs` (a monotonic clock); false: retryAfterSec (optional)
+    // says when.
     bool allow(const std::string& address, std::int64_t nowMs, int* retryAfterSec = nullptr);
     std::size_t addresses() const;
 
@@ -76,27 +84,33 @@ private:
     std::map<std::string, Window> windows_;
 };
 
-// Everything but the sockets: the signer, the journal, the checkers and the routes, and the common rules of a request. The
-// server calls handle(); tests call it directly.
+// Everything but the sockets: the signer, the journal, the checkers and the routes, and the common rules of a request.
+// The server calls handle(); tests call it directly.
 class ValidatorApp {
 public:
-    // Loads the key and the game id, the config and the journal. `warnings` gets what the start should say (a torn journal
-    // line, no store configured). The error says what stopped the start.
+    // Loads the key and the game id, the config and the journal.
+    // `warnings` gets what the start should say (a torn journal line, no store configured). The error says what stopped
+    // the start.
     static Result<std::unique_ptr<ValidatorApp>> create(const ValidatorOptions& options,
                                                         std::vector<std::string>* warnings);
     ~ValidatorApp();
-    // Answers one request: `bodyText` is the raw body of a POST (at most options.maxBodyBytes: the server checks that first).
-    // `monotonicMs` feeds the rate limiter. `forwardedFor` (the X-Forwarded-For headers joined with ",") and `realIp` are believed
-    // only when `peer` is one of the trusted proxies (validator.json server.trustedProxies, default: loopback); then the rate
-    // limit counts the client address they name. Never throws.
+    // Answers one request: `bodyText` is the raw body of a POST (at most options.maxBodyBytes: the server checks that
+    // first).
+    // `monotonicMs` feeds the rate limiter. `forwardedFor` (the X-Forwarded-For headers joined with ",") and `realIp`
+    // are believed only when `peer` is one of the trusted proxies (validator.json server.trustedProxies, default:
+    // loopback); then the rate limit counts the client address they name. Never throws.
     ValidatorResponse handle(const std::string& method, const std::string& path, const std::string& bodyText,
                              const std::string& peer, std::int64_t monotonicMs, const std::string& forwardedFor = {},
                              const std::string& realIp = {});
-    // The address a request counts as for the rate limit (public for tests): `peer`, or the one a trusted proxy forwarded.
+    // The address a request counts as for the rate limit (public for tests): `peer`, or the one a trusted proxy
+    // forwarded.
     std::string client_address(const std::string& peer, const std::string& forwardedFor,
                                const std::string& realIp) const;
-    // The body a request to `method path` may have, in bytes: the route's own cap (a score takes the input recording) or the
-    // options' one. The server checks it before it reads the body.
+    // True when `peer` is one of the trusted proxies (validator.json server.trustedProxies, default: loopback): the
+    // server does not count its connections per address, because every player's connection comes from it.
+    bool is_trusted_proxy(const std::string& peer) const { return settings_.is_trusted(peer); }
+    // The body a request to `method path` may have, in bytes: the route's own cap (a score takes the input recording)
+    // or the options' one. The server checks it before it reads the body.
     std::size_t body_limit(const std::string& method, const std::string& path) const;
     ValidatorRoutes& routes() { return routes_; }
     ValidatorScores* scores() { return scores_.get(); }
@@ -150,7 +164,6 @@ public:
     void stop();  // closes every connection; a no-op when not running
     bool running() const;
     ValidatorStatus status() const;
-    ValidatorApp* app() const;  // null when not running; valid until stop() (tests)
 
 private:
     struct Impl;

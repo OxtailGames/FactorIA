@@ -61,11 +61,20 @@ std::string text_of(const Json& j, const char* key) {
     return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+// The balances above zero (a currency spent down to nothing is not "held": the balance and the spend answer the same).
+
 Json balances_json(const WalletBalances& b) {
     Json j = Json::object();
-    for (const auto& [currency, amount] : b) j[currency] = amount;
+    for (const auto& [currency, amount] : b)
+        if (amount > 0) j[currency] = amount;
     return j;
 }
+
+// What the answer says when the journal's text may not be written: a failed fsync leaves the line in the file (and in
+// the next catch-up), so asking again with the same key or ref finds it.
+const char* const kWrittenMaybe = "The line may or may not have reached the disk: ask again with the same key (a "
+                                  "spend) or the same purchase (a credit), "
+                                  "which finds it if it did and writes it if not.";
 
 }  // namespace
 
@@ -94,9 +103,22 @@ Result<std::unique_ptr<ValidatorWallet>> ValidatorWallet::open(const std::string
                               "Check that the server may write in " + dataDir + ".");
         std::fclose(f);
     }
+    // Read under the file lock like every later catch-up: another validator process may be appending right now.
+    ShareLock fileLock(share_env(), dir, -1, kWalletLock);
+    if (!fileLock.held())
+        return make_error("Cannot take the wallet's lock: " + (fileLock.error().empty()
+                                                                   ? std::string("the lock file could not be created")
+                                                                   : fileLock.error()),
+                          "Another validator process may hold it; try again in a few seconds.");
     std::lock_guard<std::mutex> lock(w->mutex_);
     if (auto r = w->catch_up_locked(warnings); !r.ok()) return r.error();
     return w;
+}
+
+const WalletBalances& ValidatorWallet::balances_of_locked(const std::string& player) const {
+    static const WalletBalances none;
+    const auto it = players_.find(player);
+    return it == players_.end() ? none : it->second;
 }
 
 bool ValidatorWallet::apply_line(const Json& line) {
@@ -208,7 +230,8 @@ Result<void> ValidatorWallet::append_locked(const Json& line) {
     std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
     text.push_back('\n');
     if (text.size() > kMaxLineBytes)
-        return make_error("The wallet entry is " + std::to_string(text.size()) + " bytes, over the journal's line limit.",
+        return make_error("The wallet entry is " + std::to_string(text.size()) +
+                              " bytes, over the journal's line limit.",
                           "The player id or the idempotency key is too long.");
     std::FILE* f = open_append(fs::path_from_utf8(path_));
     if (!f)
@@ -217,9 +240,13 @@ Result<void> ValidatorWallet::append_locked(const Json& line) {
     const std::string all = (endsWithNewline_ ? std::string() : std::string("\n")) + text;
     const bool written = std::fwrite(all.data(), 1, all.size(), f) == all.size() && flush_to_disk(f);
     std::fclose(f);
-    if (!written)
+    if (!written) {
+        // A failed write may have left a complete line in the file (a failed flush after it): the next catch-up reads
+        // it, so the state in memory is not changed here, and a request asked again is answered from the line when it
+        // is there.
         return make_error("Cannot write the wallet journal '" + path_ + "' (disk full?).",
-                          "Free space in the data folder; nothing was changed.");
+                          std::string("Free space in the data folder. ") + kWrittenMaybe);
+    }
     offset_ += all.size();
     ++lineNumber_;
     endsWithNewline_ = true;
@@ -235,7 +262,7 @@ Result<ValidatorWallet::CreditResult> ValidatorWallet::credit(const Credit& cred
         CreditResult r;
         r.duplicate = true;
         r.credited = it->second;
-        r.balances = players_[credit.player];
+        r.balances = balances_of_locked(credit.player);
         return r;
     };
     if (auto r = existing()) return *r;
@@ -247,7 +274,7 @@ Result<ValidatorWallet::CreditResult> ValidatorWallet::credit(const Credit& cred
                           "Another validator process may hold it; try again in a few seconds.");
     if (auto r = catch_up_locked(nullptr); !r.ok()) return r.error();
     if (auto r = existing()) return *r;
-    const WalletBalances& current = players_[credit.player];
+    const WalletBalances& current = balances_of_locked(credit.player);
     for (const auto& [currency, amount] : credit.amounts) {
         const auto have = current.find(currency);
         const long long now = have == current.end() ? 0 : have->second;
@@ -271,14 +298,14 @@ Result<ValidatorWallet::CreditResult> ValidatorWallet::credit(const Credit& cred
     if (auto r = append_locked(line); !r.ok()) return r.error();
     apply_line(line);
     CreditResult r;
-    r.credited = credits_[key];
-    r.balances = players_[credit.player];
+    r.credited = credits_.at(key);
+    r.balances = balances_of_locked(credit.player);
     return r;
 }
 
 Result<ValidatorWallet::SpendResult> ValidatorWallet::spend(const std::string& player, const std::string& currency,
-                                                             long long amount, const std::string& key,
-                                                             const std::string& reason, std::int64_t atMs) {
+                                                            long long amount, const std::string& key,
+                                                            const std::string& reason, std::int64_t atMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string k = key_of(player, key);
     const auto earlier = [&]() -> std::optional<SpendResult> {
@@ -287,7 +314,7 @@ Result<ValidatorWallet::SpendResult> ValidatorWallet::spend(const std::string& p
         SpendResult r;
         r.outcome = it->second.currency == currency && it->second.amount == amount ? SpendOutcome::Duplicate
                                                                                    : SpendOutcome::KeyConflict;
-        r.balances = players_[player];
+        r.balances = balances_of_locked(player);
         r.balanceAfter = it->second.balanceAfter;
         r.spentAmount = it->second.amount;
         r.spentCurrency = it->second.currency;
@@ -302,7 +329,7 @@ Result<ValidatorWallet::SpendResult> ValidatorWallet::spend(const std::string& p
                           "Another validator process may hold it; try again in a few seconds.");
     if (auto r = catch_up_locked(nullptr); !r.ok()) return r.error();
     if (auto r = earlier()) return *r;
-    const WalletBalances& current = players_[player];
+    const WalletBalances& current = balances_of_locked(player);
     const auto have = current.find(currency);
     const long long balance = have == current.end() ? 0 : have->second;
     if (balance < amount) {
@@ -323,8 +350,8 @@ Result<ValidatorWallet::SpendResult> ValidatorWallet::spend(const std::string& p
     if (auto r = append_locked(line); !r.ok()) return r.error();
     apply_line(line);
     SpendResult r;
-    r.balances = players_[player];
-    r.balanceAfter = spends_[k].balanceAfter;
+    r.balances = balances_of_locked(player);
+    r.balanceAfter = spends_.at(k).balanceAfter;
     r.spentAmount = amount;
     r.spentCurrency = currency;
     return r;
@@ -390,10 +417,11 @@ PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* pr
             grant.store == "steam"
                 ? "Steam did not say who the player is"
                 : "the validator cannot tell whose balance this is: " +
-                      std::string(ctx.wallet->settings().unverifiedPlayers
-                                      ? "the request has no playerId"
-                                      : "only a Steam player is known to it (validator.json \"wallet\": "
-                                        "{\"unverifiedPlayers\": true} keeps a balance for the playerId the game sends)");
+                      std::string(
+                          ctx.wallet->settings().unverifiedPlayers
+                              ? "the request has no playerId"
+                              : "only a Steam player is known to it (validator.json \"wallet\": "
+                                "{\"unverifiedPlayers\": true} keeps a balance for the playerId the game sends)");
         FA_WARN("validator", "purchase {} of \"{}\" granted but not credited to a wallet: {}", grant.transactionId,
                 grant.productId, out.fields["reason"].get<std::string>());
         return out;
@@ -459,10 +487,13 @@ std::string text_field(const Json& body, const char* key, std::size_t maxBytes, 
     return s;
 }
 
-const char* kWalletBodies =
-    "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, playerId?}; POST /v1/wallet/spend takes {v, gameId, "
-    "nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} (docs/platform/PLATFORM_VALIDATOR.md, \"Currency "
-    "kept on the server\").";
+constexpr
+
+    const char* kWalletBodies = "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, "
+                                "playerId?}; POST /v1/wallet/spend takes {v, gameId, "
+                                "nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} "
+                                "(docs/platform/PLATFORM_VALIDATOR.md, \"Currency "
+                                "kept on the server\").";
 
 // Whose balance this request is about. A Steam ticket is asked of Steam (never the body's id); without a ticket only a validator
 // that says "unverifiedPlayers" takes the game's own playerId.
@@ -498,23 +529,26 @@ std::optional<ValidatorResponse> resolve_player(const ValidatorRequest& req, Val
         out.verified = false;
         return std::nullopt;
     }
-    return ctx.error(req, 403, "player_not_verified",
-                     "The validator cannot tell whose balance this is: the request has no store-verified player.",
-                     "Send the player's Steam session ticket (\"ticket\", from platform.integrity.token). A game without "
-                     "Steam sets validator.json \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the "
-                     "playerId the game sends and proves nothing about who sends it.");
+    return ctx.error(
+        req, 403, "player_not_verified",
+        "The validator cannot tell whose balance this is: the request has no store-verified player.",
+        "Send the player's Steam session ticket (\"ticket\", from platform.integrity.token). A game without "
+        "Steam sets validator.json \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the "
+        "playerId the game sends and proves nothing about who sends it.");
 }
 
 std::optional<ValidatorResponse> need_wallet(const ValidatorRequest& req, ValidatorContext& ctx) {
     if (ctx.wallet) return std::nullopt;
-    return ctx.error(req, 403, "wallet_not_configured", "This validator keeps no currency.",
-                     "Add a \"wallet\" section to the server's validator.json ({\"wallet\": {}}), or a \"currency\" to a "
-                     "consumable of its \"products\" ({\"currency\": {\"gems\": 100}}).");
+    return ctx.error(
+        req, 403, "wallet_not_configured", "This validator keeps no currency.",
+        "Add a \"wallet\" section to the server's validator.json ({\"wallet\": {}}), or a \"currency\" to a "
+        "consumable of its \"products\" ({\"currency\": {\"gems\": 100}}).");
 }
 
 ValidatorResponse wallet_unavailable(const ValidatorRequest& req, ValidatorContext& ctx, const Error& e) {
-    return ctx.error(req, 503, "wallet_unavailable", "The validator could not read or write the wallet: " + e.message,
-                     "Nothing was changed; ask again. " + e.hint, true);
+    return ctx.error(
+        req, 503, "wallet_unavailable", "The validator could not read or write the wallet: " + e.message,
+        "Ask again: a spend with the same key and a credit of the same purchase take effect once. " + e.hint, true);
 }
 
 ValidatorResponse balance_route(const ValidatorRequest& req, ValidatorContext& ctx) {
@@ -532,8 +566,8 @@ ValidatorResponse balance_route(const ValidatorRequest& req, ValidatorContext& c
 
 bool valid_spend_key(const std::string& key) {
     return !key.empty() && key.size() <= 128 && std::all_of(key.begin(), key.end(), [](unsigned char c) {
-               return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-';
-           });
+        return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-';
+    });
 }
 
 ValidatorResponse spend_route(const ValidatorRequest& req, ValidatorContext& ctx) {
@@ -552,16 +586,18 @@ ValidatorResponse spend_route(const ValidatorRequest& req, ValidatorContext& ctx
                          kWalletBodies);
     }
     if (!valid_currency_name(currency))
-        return ctx.error(req, 400, "bad_request", "The wallet request's /currency \"" + currency + "\" is not a currency name.",
-                         "Use 1 to 32 letters, digits, '_' or '-': the name of the product's \"currency\" in validator.json.");
+        return ctx.error(
+            req, 400, "bad_request", "The wallet request's /currency \"" + currency + "\" is not a currency name.",
+            "Use 1 to 32 letters, digits, '_' or '-': the name of the product's \"currency\" in validator.json.");
     if (amount < 1 || amount > kWalletMaxAmount)
         return ctx.error(req, 400, "bad_request",
                          "The wallet request's /amount " + std::to_string(amount) + " is out of range.",
                          "A spend takes a whole number from 1 to " + std::to_string(kWalletMaxAmount) + ".");
     if (!valid_spend_key(key))
-        return ctx.error(req, 400, "bad_request", "The wallet request's /key is not an idempotency key.",
-                         "Use 1 to 128 letters, digits, '.', '_', ':' or '-': the same key asked again takes nothing more "
-                         "(a purchase of the game in the shop: \"shop-<n>\").");
+        return ctx.error(
+            req, 400, "bad_request", "The wallet request's /key is not an idempotency key.",
+            "Use 1 to 128 letters, digits, '.', '_', ':' or '-': the same key asked again takes nothing more "
+            "(a purchase of the game in the shop: \"shop-<n>\").");
     Player who;
     if (auto r = resolve_player(req, ctx, who)) return *r;
     auto spent = ctx.wallet->spend(who.key, currency, amount, key, reason, ctx.nowMs());
