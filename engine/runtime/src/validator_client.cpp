@@ -144,6 +144,11 @@ bool ValidatorClient::configured(std::string* why) const {
 }
 
 void ValidatorClient::post(const std::string& route, Json fields, const std::string& expectedKind, Done done) {
+    post(route, std::move(fields), expectedKind, std::move(done), PostLimits{});
+}
+
+void ValidatorClient::post(const std::string& route, Json fields, const std::string& expectedKind, Done done,
+                           const PostLimits& limits) {
     std::string why;
     if (!configured(&why)) {
         done(fail(ValidatorFailure::NotConfigured, "not_configured", "The validator cannot be asked: " + why + ".",
@@ -169,12 +174,12 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
     request.headers.emplace_back("Content-Type", "application/json");
     request.headers.emplace_back("Accept", "application/json");
     request.body = fields.dump(-1, ' ', false, Json::error_handler_t::replace);
-    request.timeoutSec = std::max(1, config_.timeoutMs) / 1000.0;
+    request.timeoutSec = std::max(1, limits.timeoutMs > 0 ? limits.timeoutMs : config_.timeoutMs) / 1000.0;
     request.maxResponseBytes = kValidatorMaxAnswerBytes;
-    if (request.body.size() > kValidatorMaxBodyBytes) {
+    if (request.body.size() > limits.maxBodyBytes) {
         done(fail(ValidatorFailure::NotConfigured, "too_large",
                   "The request is " + std::to_string(request.body.size()) + " bytes; the validator takes at most " +
-                      std::to_string(kValidatorMaxBodyBytes) + ".",
+                      std::to_string(limits.maxBodyBytes) + ".",
                   "A store receipt that large is not expected: check what the backend returned."));
         return;
     }

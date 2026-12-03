@@ -592,6 +592,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     EngineConfig config = configIn;
     config.headless = true;
     config.audioDevice = false;
+    config.captureScores =
+        true;  // a score proof's replay: leaderboards.submit with a proof is kept for report["scores"]
     Json report = Json::object();
     report["frames"] = 0;
     report["scriptErrors"] = Json::array();
@@ -820,6 +822,9 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     }
     report["frames"] = ran;
     report["screenshots"] = shotPaths;
+    // The scores the game submitted with a proof ({boardId, score, proof, frame, ...}): what the validator's replay reads.
+    if (Json scores = engine.captured_scores(); scores.is_array() && !scores.empty())
+        report["scores"] = std::move(scores);
     sample_render();
     {
         const FrameStats cpu = compute_frame_stats(cpuMs);

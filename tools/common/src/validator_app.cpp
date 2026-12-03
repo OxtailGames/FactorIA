@@ -3,11 +3,13 @@
 #include <cctype>
 #include <chrono>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/validator.h"
 #include "fa/tooling/validator_config.h"
+#include "fa/tooling/validator_scores.h"
 
 namespace fa {
 
@@ -170,6 +172,18 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
         }
     }
 
+    if (app->settings_.scores.is_object()) {
+        namespace stdfs = std::filesystem;
+        stdfs::path baseDir =
+            options.configPath.empty() ? stdfs::path(".") : fs::path_from_utf8(options.configPath).parent_path();
+        if (baseDir.empty()) baseDir = ".";
+        auto scores =
+            ValidatorScores::create(app->settings_.scores, options.configPath, baseDir, gameId, options.dataDir, env);
+        if (!scores.ok()) return scores.error();
+        app->scores_ = std::move(*scores);
+        FA_INFO("validator", "{}", app->scores_->describe());
+    }
+
     auto journal = ValidatorJournal::open(options.dataDir, &out);
     if (!journal.ok()) return journal.error();
     app->journal_ = std::move(*journal);
@@ -181,11 +195,22 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     app->context_.signer = app->signer_.get();
     app->context_.journal = app->journal_.get();
     app->context_.checkers = &app->checkers_;
+    app->context_.scores = app->scores_.get();
     app->context_.catalog = &app->settings_.catalog;
     app->context_.nowMs = options.nowMs ? options.nowMs : std::function<std::int64_t()>(system_now_ms);
     for (const std::string& name : app->checkers_.installed())
         if (app->checkers_.find(name)->enabled()) app->context_.configuredStores.push_back(name);
     return app;
+}
+
+void ValidatorApp::cancel_work() {
+    if (scores_) scores_->cancel();
+}
+
+std::size_t ValidatorApp::body_limit(const std::string& method, const std::string& path) const {
+    const ValidatorRoute* route = routes_.find(method, path);
+    return route && route->maxBodyBytes > 0 ? std::max(route->maxBodyBytes, options_.maxBodyBytes)
+                                            : options_.maxBodyBytes;
 }
 
 std::uint64_t ValidatorApp::requests() const {

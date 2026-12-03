@@ -264,6 +264,59 @@ Json product_args(const PlatformProduct& p, const std::string& backend, bool wit
 
 const char* kAchievementExample = "{\"id\": \"first_win\", \"name\": \"First win\"}";
 
+// leaderboards.submit's proof options (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): `proof` ("none", "replay" or "limits"; the
+// board's own `proof` when the call has none), `level` and `timeMs`. Only a proved submit puts "proof" in `out`: a call without
+// the option stays as it always was.
+void prepare_proof(const Json& in, const PlatformLeaderboard& l, Json& out) {
+    static const std::vector<std::string> proofs = {"none", "replay", "limits"};
+    std::string proof = l.proof;
+    if (auto it = in.find("proof"); it != in.end() && !it->is_null()) {
+        if (!it->is_string() || !contains(proofs, it->get<std::string>())) {
+            const std::string best = it->is_string() ? closest_match(it->get<std::string>(), proofs) : std::string();
+            throw Bad{"\"proof\" must be \"none\", \"replay\" or \"limits\", got " + describe_json_value(*it) +
+                          (best.empty() ? std::string() : " (did you mean " + in_quotes(best) + "?)"),
+                      "\"replay\" sends the run's input recording to the validator, \"limits\" lets it refuse an "
+                      "impossible score without one, \"none\" submits as before."};
+        }
+        proof = it->get<std::string>();
+    }
+    std::string level;
+    if (auto it = in.find("level"); it != in.end() && !it->is_null()) {
+        const bool ok = it->is_string() && !it->get<std::string>().empty() && it->get<std::string>().size() <= 64 &&
+                        it->get<std::string>().find_first_not_of(
+                            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") == std::string::npos;
+        if (!ok)
+            throw Bad{"\"level\" must be a name of 1 to 64 letters, digits, '_', '.' or '-', got " +
+                          describe_json_value(*it),
+                      "It names the level the score was made in, as factoria.json limits.minTimeMs does: { level: "
+                      "\"forest_2\" }."};
+        level = it->get<std::string>();
+    }
+    std::optional<long long> timeMs;
+    if (auto it = in.find("timeMs"); it != in.end() && !it->is_null()) {
+        const double t = it->is_number() ? it->get<double>() : -1.0;
+        if (!(t >= 0.0) || !is_whole(t) || t > 9e12)
+            throw Bad{"\"timeMs\" must be a whole number of milliseconds from 0, got " + describe_json_value(*it),
+                      "It is how long the run took (game.time * 1000, rounded): { timeMs: 83450 }."};
+        timeMs = static_cast<long long>(t);
+    }
+    if (proof == "none") return;
+    if (proof == "replay" && l.proof != "replay")
+        throw Bad{
+            "the leaderboard " + in_quotes(l.id) + " does not declare \"proof\": \"replay\", so the engine does " +
+                "not record the run to send it",
+            "Add \"proof\": \"replay\" to this leaderboard in factoria.json platform.leaderboards (the engine then "
+            "records the input from the first frame), or submit with { proof: \"none\" }."};
+    if (proof == "limits" && !l.limits.any())
+        throw Bad{"the leaderboard " + in_quotes(l.id) +
+                      " declares no \"limits\", so there is nothing to check a score against",
+                  "Add \"limits\": {\"maxScore\": 50000, \"minTimeMs\": {\"level1\": 30000}} to this leaderboard in "
+                  "factoria.json platform.leaderboards."};
+    out["proof"] = proof;
+    if (!level.empty()) out["level"] = level;
+    if (timeMs) out["timeMs"] = *timeMs;
+}
+
 // The arguments a backend receives for `method` (the table of docs/PLATFORM.md), from the ones the script gave.
 Json prepare(const std::string& method, const Json& in, const PrepareContext& c) {
     const PlatformCatalog& cat = c.catalog;
@@ -368,6 +421,7 @@ Json prepare(const std::string& method, const Json& in, const PrepareContext& c)
                     "\"score\" must be a whole number, got " + describe_json_value(in["score"]),
                     "Stores keep integer scores: submit a time in milliseconds (1234) instead of seconds (1.234)."};
             out["score"] = static_cast<long long>(score);
+            prepare_proof(in, l, out);
         } else {
             std::string range = "top";
             if (auto it = in.find("range"); it != in.end() && !it->is_null()) {
@@ -699,7 +753,8 @@ struct PlatformSink::State {
         double seconds = 0.0;  // the time the request was given, for the message
         int route = 0;         // who got it: 0 the store backend, 1 the ads backend, 2 the http backend
         std::uint64_t gateKey =
-            0;  // an integrity.token the purchase gate asked for (its answer goes to that job, not to the game)
+            0;       // an integrity.token the purchase gate asked for (its answer goes to that job, not to the game)
+        Json merge;  // fields added to a successful answer (a proved score the validator accepted: proof, verified)
     };
     std::map<std::uint64_t, Pending> pending;
     // The http log (log_http): requests in the order they were made, each with its answer once it has one.
@@ -973,6 +1028,8 @@ struct PlatformSink::State {
         a.ok = ok;
         if (ok) {
             fix_result(p, result);
+            if (p.merge.is_object() && result.is_object())
+                for (auto m = p.merge.begin(); m != p.merge.end(); ++m) result[m.key()] = m.value();
             if (catalog.validatePurchases && start_gate_for_answer_locked(id, p, result)) return;
             a.result = std::move(result);
         } else {
@@ -1081,6 +1138,85 @@ struct PlatformSink::State {
         gateInbox.clear();
         gateReady.clear();
         markGateKey = 0;
+        scoreJobs.clear();
+        scoreInbox.clear();
+        scoreForward.clear();
+    }
+
+    // ---- the score gate (ScoreGate in platform.h) ----
+    struct ScoreJob {
+        Json args;  // leaderboards.submit as prepared (the backend gets it unchanged after an accept)
+        std::uint64_t frame = 0;
+        enum class Phase { Waiting, Sent, Forwarding } phase = Phase::Waiting;
+        double sentAt = 0.0;
+        ScoreGateVerdict verdict;
+    };
+    std::shared_ptr<ScoreGate> scoreGate;
+    std::map<std::uint64_t, ScoreJob> scoreJobs;  // by request id: the game waits on each
+    std::deque<std::uint64_t> scoreInbox;         // jobs to hand to the gate
+    std::deque<std::uint64_t> scoreForward;       // accepted jobs to send to the store
+
+    ScoreGateRequest score_request_locked(const ScoreJob& job) const {
+        ScoreGateRequest r;
+        const Json& a = job.args;
+        r.store = backendName;
+        r.boardId = a.value("id", std::string());
+        r.storeBoardId = a.value("storeId", r.boardId);
+        r.score = a.value("score", 0LL);
+        r.proof = a.value("proof", std::string());
+        r.level = a.value("level", std::string());
+        if (auto t = a.find("timeMs"); t != a.end() && t->is_number_integer()) r.timeMs = t->get<long long>();
+        r.order = a.value("order", std::string());
+        r.period = a.value("period", std::string());
+        r.periodKey = a.value("periodKey", std::string());
+        if (player.is_object() && player.value("signedIn", false) && player.contains("id") && player["id"].is_string())
+            r.playerId = player["id"].get<std::string>();
+        r.frame = job.frame;
+        return r;
+    }
+
+    // The gate answered. An accept that the validator did not forward goes on to the store (pump_scores); everything else is the game's
+    // answer now. The lock is held.
+    void score_verdict_locked(std::uint64_t id, ScoreGateVerdict verdict) {
+        const auto it = scoreJobs.find(id);
+        if (it == scoreJobs.end() || it->second.phase != ScoreJob::Phase::Sent) return;
+        ScoreJob& job = it->second;
+        using Outcome = ScoreGateVerdict::Outcome;
+        if (verdict.outcome == Outcome::Accepted && !verdict.forwarded) {
+            job.verdict = std::move(verdict);
+            job.phase = ScoreJob::Phase::Forwarding;
+            scoreForward.push_back(id);
+            return;
+        }
+        PlatformAnswer a;
+        a.id = id;
+        a.method = "leaderboards.submit";
+        const std::string board = job.args.value("id", std::string());
+        const std::string why = verdict.message.empty() ? std::string("the validator gave no reason") : verdict.message;
+        if (verdict.outcome == Outcome::Accepted) {
+            Json r = Json::object({{"id", board},
+                                   {"score", job.args.value("score", 0LL)},
+                                   {"proof", job.args.value("proof", std::string())},
+                                   {"verified", verdict.verified},
+                                   {"forwarded", true}});
+            if (verdict.info.is_object())
+                if (auto b = verdict.info.find("best"); b != verdict.info.end() && b->is_number_integer())
+                    r["best"] = *b;
+            a.result = std::move(r);
+        } else if (verdict.outcome == Outcome::Refused) {
+            a.ok = false;
+            a.error = {"failed", "the validator refused the score for " + in_quotes(board) + ": " + why,
+                       "Nothing reached the store" +
+                           (verdict.code.empty() ? std::string() : " (" + verdict.code + ")") +
+                           ". A refusal is final for this recording: play the run again."};
+        } else {
+            a.ok = false;
+            a.error = {"network", "the score for " + in_quotes(board) + " could not be proved: " + why,
+                       "Nothing reached the store. Try again later" +
+                           (verdict.code.empty() ? std::string() : " (" + verdict.code + ")") + "."};
+        }
+        scoreJobs.erase(it);
+        push_answer_locked(std::move(a));
     }
 
     // Takes a job: the game's answer or event waits until every entry has a verdict. The lock is held.
@@ -1504,6 +1640,27 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
             out.answer = std::move(a);
             return out;
         }
+        if (offered && method == "leaderboards.submit" && !prepared.value("proof", std::string()).empty()) {
+            // A proved score waits for the score gate; the store gets it only after the accept (pump_scores).
+            if (s.scoreJobs.size() >= kPlatformMaxScoreJobs) {
+                PlatformAnswer a;
+                a.id = out.id;
+                a.method = method;
+                a.ok = false;
+                a.error = {"network",
+                           "too many proved scores are waiting for the validator (" +
+                               std::to_string(kPlatformMaxScoreJobs) + ")",
+                           "Wait for the earlier submits to settle before sending another."};
+                out.answer = std::move(a);
+                return out;
+            }
+            PlatformSink::State::ScoreJob job;
+            job.args = prepared;
+            job.frame = s.frameClock ? *s.frameClock : 0;
+            s.scoreJobs[out.id] = std::move(job);
+            s.scoreInbox.push_back(out.id);
+            return out;
+        }
         if (offered) {
             // The deadline: none for the fake backend (its answers are scripted and counted in frames, and a test must not depend on the speed
             // of the machine); the others get request_timeout() seconds from now.
@@ -1518,7 +1675,8 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
                                  viaAds    ? 1
                                  : viaHttp ? 2
                                            : 0,
-                                 s.markGateKey};
+                                 s.markGateKey,
+                                 Json()};
             if (s.logHttp && method == "http.fetch") s.httpLog.emplace_back(out.id, std::nullopt);
             s.startingId = out.id;
             s.startingThread = std::this_thread::get_id();
@@ -1661,11 +1819,134 @@ void PlatformServices::pump_gate() {
     }
 }
 
+void PlatformServices::pump_scores() {
+    PlatformSink::State& s = *state_;
+    struct Send {
+        std::uint64_t id;
+        ScoreGateRequest request;
+    };
+    struct Forward {
+        std::uint64_t id;
+        Json args;
+    };
+    std::vector<Send> sends;
+    std::vector<Forward> forwards;
+    std::shared_ptr<ScoreGate> gate;
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.scoreInbox.empty() && s.scoreForward.empty()) return;
+        gate = s.scoreGate;
+        generation = s.generation;
+        for (; !s.scoreInbox.empty(); s.scoreInbox.pop_front()) {
+            const auto it = s.scoreJobs.find(s.scoreInbox.front());
+            if (it == s.scoreJobs.end() || it->second.phase != PlatformSink::State::ScoreJob::Phase::Waiting) continue;
+            it->second.phase = PlatformSink::State::ScoreJob::Phase::Sent;
+            it->second.sentAt = s.now();
+            sends.push_back({it->first, s.score_request_locked(it->second)});
+        }
+        // An accepted score the validator did not put on the store's board: the game's own request goes now, as it always did.
+        for (; !s.scoreForward.empty(); s.scoreForward.pop_front()) {
+            const auto it = s.scoreJobs.find(s.scoreForward.front());
+            if (it == s.scoreJobs.end()) continue;
+            PlatformSink::State::ScoreJob job = std::move(it->second);
+            s.scoreJobs.erase(it);
+            const double seconds = s.timeout_for("leaderboards.submit", job.args);
+            const bool timed = dynamic_cast<FakeBackend*>(backend_.get()) == nullptr;
+            PlatformSink::State::Pending p{"leaderboards.submit",
+                                           job.args,
+                                           s.frameClock ? *s.frameClock : 0,
+                                           timed ? s.now() + seconds : -1.0,
+                                           seconds,
+                                           0,
+                                           0,
+                                           Json::object({{"proof", job.args.value("proof", std::string())},
+                                                         {"verified", job.verdict.verified},
+                                                         {"forwarded", false}})};
+            s.pending[s.scoreForward.front()] = std::move(p);
+            forwards.push_back({s.scoreForward.front(), std::move(job.args)});
+        }
+    }
+    for (Send& send : sends) {
+        auto done = [weak = std::weak_ptr<PlatformSink::State>(state_), generation,
+                     id = send.id](ScoreGateVerdict verdict) {
+            const auto st = weak.lock();
+            if (!st) return;
+            std::lock_guard<std::mutex> lock(st->mutex);
+            if (st->generation == generation) st->score_verdict_locked(id, std::move(verdict));
+        };
+        if (!gate) {
+            ScoreGateVerdict v;
+            v.outcome = ScoreGateVerdict::Outcome::Pending;
+            v.code = "no_validator";
+            v.message = "no validator is set up in this run (platform.validator.url in factoria.json)";
+            // Not retryable by waiting: say so with the code the game can switch on.
+            std::lock_guard<std::mutex> lock(s.mutex);
+            if (s.generation == generation) {
+                const auto it = s.scoreJobs.find(send.id);
+                if (it != s.scoreJobs.end()) {
+                    PlatformAnswer a;
+                    a.id = send.id;
+                    a.method = "leaderboards.submit";
+                    a.ok = false;
+                    a.error = {"unavailable",
+                               "the score for " + in_quotes(send.request.boardId) + " cannot be proved: " + v.message,
+                               "Set \"platform\": {\"validator\": {\"url\": \"https://...\"}} "
+                               "(docs/platform/PLATFORM_VALIDATOR.md, "
+                               "\"Scores\"), or submit with { proof: \"none\" }. Nothing reached the store."};
+                    s.scoreJobs.erase(it);
+                    s.push_answer_locked(std::move(a));
+                }
+            }
+            continue;
+        }
+        try {
+            gate->submit(std::move(send.request), done);
+        } catch (const std::exception& e) {  // a gate must not throw; the score is not proved
+            ScoreGateVerdict v;
+            v.message = std::string("the score gate failed: ") + e.what();
+            done(std::move(v));
+        }
+    }
+    const PlatformSink handle = sink();
+    for (Forward& f : forwards) {
+        try {
+            backend_->request(f.id, "leaderboards.submit", f.args, handle);
+        } catch (const std::exception& e) {
+            handle.fail(f.id, {"failed",
+                               std::string("the ") + in_quotes(s.backendName) +
+                                   " backend threw while handling leaderboards.submit: " + e.what(),
+                               {}});
+        }
+    }
+}
+
 void PlatformServices::frame() {
     backend_->frame();
     if (adsBackend_) adsBackend_->frame();
     if (httpBackend_) httpBackend_->frame();
     pump_gate();
+    pump_scores();
+    {
+        // A proved score the gate never answered (its HTTP client lost the callback): closed as "network", so submit() does not wait for ever.
+        PlatformSink::State& s = *state_;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.scoreJobs.empty()) {
+            const double now = s.now();
+            std::vector<std::uint64_t> overdue;
+            for (const auto& [id, job] : s.scoreJobs)
+                if (job.phase == PlatformSink::State::ScoreJob::Phase::Sent &&
+                    now - job.sentAt >= kPlatformScoreGateSeconds)
+                    overdue.push_back(id);
+            for (const std::uint64_t id : overdue) {
+                ScoreGateVerdict v;
+                v.code = "timeout";
+                v.message = "the validator did not answer in " +
+                            std::to_string(static_cast<int>(kPlatformScoreGateSeconds)) + " s";
+                s.score_verdict_locked(id, std::move(v));
+            }
+        }
+    }
     {
         // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not wait for ever.
         PlatformSink::State& s = *state_;
@@ -1783,12 +2064,22 @@ Json PlatformServices::player() const {
 
 std::size_t PlatformServices::pending() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    return state_->pending.size() + state_->gateJobs.size();
+    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size();
 }
 
 std::size_t PlatformServices::gated() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->gateJobs.size();
+}
+
+std::size_t PlatformServices::scoring() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->scoreJobs.size();
+}
+
+void PlatformServices::set_score_gate(std::shared_ptr<ScoreGate> gate) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->scoreGate = std::move(gate);
 }
 
 void PlatformServices::set_purchase_gate(std::shared_ptr<PurchaseGate> gate) {

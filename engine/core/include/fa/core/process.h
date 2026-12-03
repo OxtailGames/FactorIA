@@ -53,6 +53,10 @@ struct ProcessOptions {
     // endWithChild still signal the whole tree (SIGTERM, SIGKILL after 2 s). Windows: does nothing (a child has no controlling
     // terminal there to begin with; its job object already ends the whole tree).
     bool newSession = false;
+    // Linux: the program gets SIGKILL when the thread that started it ends (prctl PR_SET_PDEATHSIG), so a parent that is
+    // killed or crashes leaves no child behind; the thread must outlive the run (a worker that waits for it does). Other
+    // systems: does nothing (macOS has no such call; on Windows the job object ends the child with its parent).
+    bool dieWithParent = false;
     bool captureStdout = true;  // keep stdout in ProcessResult (capped at maxCapture)
     std::size_t maxCapture = 8u << 20;
 };

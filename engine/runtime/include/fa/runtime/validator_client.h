@@ -90,6 +90,15 @@ public:
     // POSTs `fields` (an object) to `route` ("/v1/purchase") with v, gameId and a fresh random nonce added, and verifies the
     // answer: `expectedKind` is the kind of a good answer. Game thread only; `done` exactly once, on any thread.
     void post(const std::string& route, Json fields, const std::string& expectedKind, Done done);
+    // The same with limits of its own: a route whose request is bigger than a receipt or whose answer takes longer than
+    // config().timeoutMs (POST /v1/score sends a run's input recording and waits for the validator to play it again).
+    struct PostLimits {
+        std::size_t maxBodyBytes =
+            kValidatorMaxBodyBytes;  // the client sends no more (the server's own cap for that route)
+        int timeoutMs = 0;           // 0: config().timeoutMs
+    };
+    void post(const std::string& route, Json fields, const std::string& expectedKind, Done done,
+              const PostLimits& limits);
 
     // A fresh nonce: 16 random bytes as 32 lower-case hex characters. Empty when the system has no random bytes to give.
     static std::string make_nonce();

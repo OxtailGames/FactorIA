@@ -26,6 +26,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
+#include "fa/runtime/score_gate.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
@@ -157,6 +158,11 @@ struct Engine::Impl {
     std::shared_ptr<ValidatorTimeSource>
         validatorTime;       // game.today({ source: "validator" }); live clock runs with platform.validator.url
     InputRecorder recorder;  // the Input observer; records only between start_input_recording and stop_input_recording
+    // A board with "proof": "replay" makes the engine record the run's input from its first frame (score_recording), up to
+    // kScoreMaxFrames; a longer run stops the recording and score_recording_overflow says so (the proof submit then rejects).
+    bool scoreRecording = false;
+    bool scoreRecordingOverflow = false;
+    std::shared_ptr<ScoreCaptureGate> scoreCapture;  // EngineConfig::captureScores
 
     // Scene props (scene.load(path, {props}), `factoria run --props`): the running scene's, and the ones the next load takes.
     // A load takes `nextProps` when there are some; else a reload (keepProps) keeps the current ones; else a load gives {}.

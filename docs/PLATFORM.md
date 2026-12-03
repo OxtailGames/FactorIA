@@ -69,7 +69,7 @@ error with a "did you mean", not a silent failure inside a store SDK. Every sect
 | `ids` | The id each store uses for the same thing: `{"steam": "ACH_WIN_ONE_GAME"}`. The key is the backend's name; without an entry the store id is `id`. |
 | achievements | `name` (required unless `nameKey`), `nameKey`, `description`, `descriptionKey`, `hidden` (default false). |
 | stats | `type`: `"int"` (default) or `"float"`. An int stat takes whole numbers. |
-| leaderboards | `name` (required unless `nameKey`), `nameKey`, `order`: `"descending"` (higher is better, default) or `"ascending"` (lower is better: times), `period`: `"allTime"` (default), `"daily"` or `"weekly"` (below). |
+| leaderboards | `name` (required unless `nameKey`), `nameKey`, `order`: `"descending"` (higher is better, default) or `"ascending"` (lower is better: times), `period`: `"allTime"` (default), `"daily"` or `"weekly"` (below), `proof`: `"none"` (default), `"replay"` or `"limits"` and `limits`: `{ "maxScore", "minScore", "minTimeMs" }` (the validator checks a score before the store sees it: [Scores](platform/PLATFORM_VALIDATOR.md#scores-a-leaderboard-entry-with-a-proof)). |
 | `ads.placements` | `id` (where the game offers an ad), `type`: `"rewarded"` (the only kind so far), `description` (for you), `ids` (the ad unit id per network and platform: `{"admob": "ca-app-pub-1234567890123456/1234567890", "admob_ios": "ca-app-pub-1234567890123456/0987654321"}`, Android's and iOS's units are different ones). [Ads](platform/PLATFORM_API.md#ads). |
 | `ads.appIds` | The ad network's app id per platform: `{"android": "ca-app-pub-1234567890123456~1234567890", "ios": "ca-app-pub-1234567890123456~0987654321"}` (AdMob's, with a tilde; an app on each platform has its own). A release export writes it into the Android manifest or the iOS Info.plist (`GADApplicationIdentifier`). [Section 8](platform/PLATFORM_ADS.md#8-ads-google-admob-and-consent-on-android-and-ios). |
 | `ads.trackingPrompt` | `true` to ask for Apple's App Tracking Transparency (the "Allow tracking" sheet) on iOS; default `false`. The sheet comes after the consent form, never for a game for children. [Ads on iOS](platform/PLATFORM_ADS.md#ads-on-ios). |
@@ -82,7 +82,7 @@ error with a "did you mean", not a silent failure inside a store SDK. Every sect
 ### The catalog from scripts
 
 `game.project.platform` is the section as written in factoria.json, read only: `game.project.platform.products`
-(`{ id, type, title, titleKey, price... }`), `.achievements`, `.stats`, `.leaderboards` (`{ id, name, nameKey, order, period }`) and `.ads.placements`.
+(`{ id, type, title, titleKey, price... }`), `.achievements`, `.stats`, `.leaderboards` (`{ id, name, nameKey, order, period, proof, limits }`) and `.ads.placements`.
 Use it instead of a second table of ids and product types in the code (is `remove_ads` a consumable?), and translate a
 `nameKey` with `i18n.t(entry.nameKey)` for a screen of your own. It is absent when the game declares no `"platform"`.
 `platform.state()` in tests lists only the ids.

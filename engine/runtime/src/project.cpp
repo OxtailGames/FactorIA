@@ -2051,6 +2051,46 @@ constexpr const char* kSchemaText =
                 "default": "allTime",
                 "description": "How often the board starts over: \"allTime\" (never), \"daily\" (a new board every calendar day of game.today()) or \"weekly\" (every Monday). Scores are kept per period; the fake backend implements it, real stores' recurring boards come with M12 (docs/PLATFORM.md, \"Leaderboard periods\")."
               },
+              "proof": {
+                "enum": [
+                  "none",
+                  "replay",
+                  "limits"
+                ],
+                "default": "none",
+                "description": "How a score of this board is proved (docs/platform/PLATFORM_VALIDATOR.md, \"Scores\"): \"none\" (the store takes what the game submits), \"replay\" (the engine records the run's input from the first frame; platform.leaderboards.submit sends it to the validator, which plays it again headless and accepts only the same score) or \"limits\" (the validator refuses what \"limits\" makes impossible, without a replay)."
+              },
+              "limits": {
+                "type": "object",
+                "description": "The impossible scores of this board, checked by the validator against ITS copy of this file (never against the request): a score above maxScore or below minScore, or a run shorter than minTimeMs, is refused.",
+                "properties": {
+                  "maxScore": {
+                    "type": "integer",
+                    "description": "The highest score a run can have: a higher one is refused."
+                  },
+                  "minScore": {
+                    "type": "integer",
+                    "description": "The lowest score a run can have: a lower one is refused (on an ascending board of times, the shortest possible time)."
+                  },
+                  "minTimeMs": {
+                    "description": "The least time a run takes, in milliseconds: a number for every level, or an object {\"<level>\": ms} read with submit's options.level (a level that is not listed is refused). submit must pass timeMs (and level, with an object) or the score is refused.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
               "ids": {
                 "type": "object",
                 "description": "The id each store uses for this entry, keyed by backend name: {\"steam\": \"ACH_WIN_ONE_GAME\", \"apple\": \"com.studio.game.first_win\"}. Without an entry for a backend, the id is used as it is.",

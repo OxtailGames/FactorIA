@@ -37,6 +37,9 @@ Result<ProcessResult> run_process(const ProcessOptions& opt) {
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <unistd.h>
 
 #include "child_env.h"
@@ -143,6 +146,7 @@ Result<ProcessResult> run_process(const ProcessOptions& opt) {
     const char* cwd = opt.workingDir.empty() ? nullptr : opt.workingDir.c_str();
     const bool hasSlash = opt.argv[0].find('/') != std::string::npos;
 
+    [[maybe_unused]] const pid_t parentPid = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         int e = errno;
@@ -162,6 +166,14 @@ Result<ProcessResult> run_process(const ProcessOptions& opt) {
             setsid();
         else
             setpgid(0, 0);
+#if defined(__linux__)
+        if (opt.dieWithParent) {
+            // prctl is a plain system call (async-signal-safe). The parent may have gone before it was set: then nobody
+            // will signal.
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            if (getppid() != parentPid) _exit(1);
+        }
+#endif
         if (inFd >= 0)
             dup2(inFd, 0);
         else {

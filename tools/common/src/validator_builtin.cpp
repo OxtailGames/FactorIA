@@ -14,6 +14,7 @@ void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRout
     register_purchase_route(routes);
     register_steam_routes(routes);
     register_time_route(routes);
+    register_score_route(routes);
 }
 
 }  // namespace fa

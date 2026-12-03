@@ -1,6 +1,7 @@
 // The "platform" section of factoria.json: parsing with errors that teach, and lookups by id.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 #include "fa/core/strings.h"
@@ -130,6 +131,57 @@ struct Parser {
             return;
         }
         dst = it->get<bool>();
+    }
+
+    // A whole number in [lo, hi] (a limit of a leaderboard).
+    bool limit_number(const Json& v, const std::string& pointer, long long lo, long long& dst) {
+        constexpr double kMax = 9.0e15;  // exact in a double and far above any score
+        if (!v.is_number() || !std::isfinite(v.get<double>()) || v.get<double>() != std::floor(v.get<double>()) ||
+            v.get<double>() < static_cast<double>(lo) || v.get<double>() > kMax) {
+            issue(pointer,
+                  "expected a whole number of at least " + std::to_string(lo) + ", got " + describe_json_value(v),
+                  "Write a whole number, e.g. 5000.");
+            return false;
+        }
+        dst = static_cast<long long>(v.get<double>());
+        return true;
+    }
+
+    // "limits" of a leaderboard: {"maxScore": n, "minScore": n, "minTimeMs": n | {"<level>": n}}.
+    void read_limits(const Json& obj, const std::string& pointer, PlatformLeaderboard::Limits& dst) {
+        auto it = obj.find("limits");
+        if (it == obj.end() || it->is_null()) return;
+        const std::string lp = pointer + "/limits";
+        if (!it->is_object()) {
+            issue(lp,
+                  "expected an object like {\"maxScore\": 5000, \"minTimeMs\": 30000}, got " + describe_json_value(*it),
+                  "Declare the best possible score and the least possible time of a run "
+                  "(docs/platform/PLATFORM_VALIDATOR.md, \"Scores\").");
+            return;
+        }
+        unknown_keys(*it, lp, {"maxScore", "minScore", "minTimeMs"});
+        long long v = 0;
+        if (auto m = it->find("maxScore"); m != it->end() && !m->is_null()) {
+            if (limit_number(*m, lp + "/maxScore", -9000000000000000LL, v)) dst.maxScore = v;
+        }
+        if (auto m = it->find("minScore"); m != it->end() && !m->is_null()) {
+            if (limit_number(*m, lp + "/minScore", -9000000000000000LL, v)) dst.minScore = v;
+        }
+        if (auto m = it->find("minTimeMs"); m != it->end() && !m->is_null()) {
+            if (m->is_object()) {
+                for (auto li = m->begin(); li != m->end(); ++li) {
+                    if (limit_number(li.value(), lp + "/minTimeMs/" + li.key(), 0, v))
+                        dst.minTimeMsByLevel[li.key()] = v;
+                }
+            } else if (limit_number(*m, lp + "/minTimeMs", 0, v)) {
+                dst.minTimeMs = v;
+            }
+        }
+        if (dst.maxScore && dst.minScore && *dst.minScore > *dst.maxScore)
+            issue(lp + "/minScore",
+                  "minScore (" + std::to_string(*dst.minScore) + ") is above maxScore (" +
+                      std::to_string(*dst.maxScore) + "): no score would pass",
+                  "Make minScore at most maxScore.");
     }
 
     // An enum string; `dst` keeps its default when the key is absent. `required`: absent is an error.
@@ -448,6 +500,19 @@ const PlatformPlacement* PlatformCatalog::find_placement(const std::string& id) 
     return find_by_id(placements, id);
 }
 
+Json PlatformLeaderboard::Limits::to_json() const {
+    Json j = Json::object();
+    if (maxScore) j["maxScore"] = *maxScore;
+    if (minScore) j["minScore"] = *minScore;
+    if (minTimeMs) j["minTimeMs"] = *minTimeMs;
+    if (!minTimeMsByLevel.empty()) {
+        Json m = Json::object();
+        for (const auto& [k, v] : minTimeMsByLevel) m[k] = v;
+        j["minTimeMs"] = m;
+    }
+    return j;
+}
+
 Json PlatformCatalog::ids_json() const {
     return Json::object({{"achievements", ids_of(achievements)},
                          {"stats", ids_of(stats)},
@@ -499,11 +564,17 @@ PlatformCatalogParse parse_platform_catalog(const Json& section) {
     p.read_section<PlatformLeaderboard>(
         section, "leaderboards", "leaderboard",
         [&](const Json& e, const std::string& ptr, PlatformLeaderboard& l) {
-            p.unknown_keys(e, ptr, {"id", "name", "nameKey", "order", "period", "ids"});
+            p.unknown_keys(e, ptr, {"id", "name", "nameKey", "order", "period", "ids", "proof", "limits"});
             p.text_or_key(e, ptr, "name", "nameKey", l.name, l.nameKey, true,
                           "\"High score\" (or \"nameKey\": a locale key)");
             p.read_enum(e, ptr, "order", {"descending", "ascending"}, "a leaderboard order", l.order, false);
             p.read_enum(e, ptr, "period", {"allTime", "daily", "weekly"}, "a leaderboard period", l.period, false);
+            p.read_enum(e, ptr, "proof", {"none", "replay", "limits"}, "a score proof", l.proof, false);
+            p.read_limits(e, ptr, l.limits);
+            if (l.proof == "limits" && !l.limits.any())
+                p.issue(
+                    ptr + "/limits", "\"proof\": \"limits\" needs limits that refuse something",
+                    "Add \"limits\": {\"maxScore\": 5000} (and/or minScore, minTimeMs), or use \"proof\": \"replay\".");
             p.read_ids(e, ptr, l);
         },
         p.out.catalog.leaderboards);
@@ -562,6 +633,17 @@ PlatformCatalogParse parse_platform_catalog(const Json& section) {
     }
 
     p.read_validator(section);
+    // A board that is proved by the validator needs one to ask.
+    if (p.out.catalog.validatorUrl.empty()) {
+        for (std::size_t i = 0; i < p.out.catalog.leaderboards.size(); ++i)
+            if (p.out.catalog.leaderboards[i].proof != "none")
+                p.issue("/platform/leaderboards/" + std::to_string(i) + "/proof",
+                        "the leaderboard " + in_quotes(p.out.catalog.leaderboards[i].id) + " declares \"proof\": " +
+                            in_quotes(p.out.catalog.leaderboards[i].proof) + " but platform.validator.url is not set",
+                        "Add \"validator\": {\"url\": \"https://validator.example.com\"} to \"platform\" (run the "
+                        "validator with "
+                        "`factoria validator`, docs/platform/PLATFORM_VALIDATOR.md, \"Scores\"), or remove the proof.");
+    }
     return std::move(p.out);
 }
 

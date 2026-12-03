@@ -310,6 +310,11 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
                 return r.error();
             continue;
         }
+        if (it.key() ==
+            "scores") {  // read by ValidatorScores (validator_scores.h): it needs the game and the file's folder
+            if (settings) settings->scores = it.value();
+            continue;
+        }
         if (it.key() == "products") {
             ValidatorServerSettings local;
             // A store key is any store this validator can check, or "steam", which has its section in a later checker.
@@ -322,11 +327,13 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
             continue;
         }
         if (!checkers.known(it.key())) {
-            std::vector<std::string> sections = names;  // the stores and the two sections that are not stores
+            std::vector<std::string> sections = names;  // the stores and the sections that are not stores
             sections.push_back("products");
             sections.push_back("server");
+            sections.push_back("scores");
             return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a section this validator knows.",
-                              "The sections of validator.json are store names, \"server\" and \"products\". " +
+                              "The sections of validator.json are store names, \"server\", \"products\" and "
+                              "\"scores\". " +
                                   did_you_mean(it.key(), sections));
         }
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());

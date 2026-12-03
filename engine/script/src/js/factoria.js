@@ -3241,9 +3241,12 @@
     leaderboards: {
       // options.day: "YYYY-MM-DD" on a daily board, to write the board of another day (default: the local date, game.today().iso;
       // game.today().utc.iso, passed to submit and entries alike, gives one board worldwide).
+      // options.proof: "replay" (the validator plays the run's input recording again and accepts only the same score; the board
+      // declares "proof": "replay"), "limits" (it refuses scores the board's declared limits make impossible) or "none" (the
+      // default: the store takes the score as submitted). options.level and options.timeMs (the run's time) feed the limits.
       submit(id, score, options = {}) {
         const o = isObj(options) ? options : {};
-        return platformCall("leaderboards.submit", platformLabel("leaderboards.submit", [id, score]), { id, score, day: o.day });
+        return platformCall("leaderboards.submit", platformLabel("leaderboards.submit", [id, score]), { id, score, day: o.day, proof: o.proof, level: o.level, timeMs: o.timeMs });
       },
       // range: "top" (default), "around" (the player's neighbours) or "friends"; count 1..100 (default 10); day: "YYYY-MM-DD" on a
       // daily board (the board of that day instead of today's, keyed as submit wrote it).
