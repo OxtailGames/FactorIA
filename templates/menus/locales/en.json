@@ -267,7 +267,7 @@
     "confirmOverwrite": "Overwrite it",
     "confirmUseCloud": "Use the cloud copy",
     "keepLocal": "Keep this device's copy",
-    "saveFailed": "Slot {n} could not be saved: {reason}",
+    "saveFailed": "Slot {n} could not be saved. Try again in a moment, or pick another slot.",
     "problemKeyLost": "This device lost the key its saves were sealed with. Delete the slot, or restore the key from a backup.",
     "problemCounterLost": "This device lost the counter that checks the slot is the latest save. Delete the slot, or restore it from the cloud.",
     "problemRolledBack": "The slot file is older than the last save this device made (an older copy was put back).",

@@ -290,9 +290,10 @@ export class SlotScreen {
       try {
         record = this.write(d.id, world.find("save_name").get("TextField").text, d.overwrite === true);
       } catch (e) {
-        failure = e.message; // the secret store refused the write (a key it would not open, nobody signed in...): the screen says so
+        failure = e.message; // the secret store refused the write, or the slot has to be compared first: the log has the developer's message, the screen a text for the player
+        console.warn(`slot screen: slot ${JSON.stringify(d.id)} was not saved: ${e.message}`);
       }
-      this.message = failure ? i18n.t("slots.saveFailed", { n: d.id, reason: failure }) : record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
+      this.message = failure ? i18n.t("slots.saveFailed", { n: d.id }) : record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
     } else {
       this.slots.remove(d.id);
       this.message = "";

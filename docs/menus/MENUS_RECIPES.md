@@ -74,7 +74,7 @@ copy changes (`slots.keepLocal(id)`).
 **What the kit guarantees with `cloud`.** The engine copies each save up the moment `storage.set` writes it, so a save over a slot
 whose cloud copy is newer would lose the newer save. `slots.write(id, save)` therefore never saves over such a slot: it **throws**
 (`e.reason` is `"cloudNewer"`, the message names the three answers) when the slot has a newer cloud copy, and (`"cloudUnchecked"`) when
-the slot's cloud copy was not compared for the account signed in now, which closes the start of the game and a late sign-in: call
+no comparison of the slot's cloud copy was started for the account signed in now, which closes the start of the game and a late sign-in: call
 `await slots.syncCloud()` at start **and again after every sign-in or account change** (`platform.on("player", ...)`; the slot screen
 does it every time it opens), or `await slots.checkCloud(id)` for one slot, before the write. A comparison counts only when the
 cloud answered and the same account was signed in before and after it; a sign-out, a sign-in or another account makes it stale. With nobody signed in there is no account and nothing is uploaded, so writes
@@ -92,16 +92,22 @@ because the cloud copy may be older than the player expects. With `cloud` the ki
 `rollback: true`: the counter is per device, so a newer save from another device would be refused as an older copy. Without `cloud` the
 kit keeps its own plain-text copies as before.
 
-**Offline.** A player who is signed in but cannot reach the cloud (airplane mode, a store that is down) still saves: when the
-comparison of a slot was tried for this account and got no answer (a network error, or none within `CLOUD_WAIT`, 5 seconds of
-`time.elapsed`), `write` stores the save on **this device only** (`storage.set(..., { cloud: true, upload: false })`: sealed for the
-account, not copied up) and does not throw. The slot stays "not compared". The next `syncCloud()` or `checkCloud(id)` that the cloud
-answers uploads it when this device's record counter is higher than the cloud copy's (or the cloud has none), and marks the slot
-`cloudNewer` when the cloud copy is newer: the offline save is still on the device and the player chooses as above, so nothing is
-lost. A device-only save gets the next counter of this device, above every slot here, so the later comparison is the same as between
-two devices. `write` still throws `cloudUnchecked` when nobody tried to compare the slot (no `syncCloud()` ran for this account), and
-`cloudNewer` when a mark exists, offline or not. After a scene load the kit registers its `player` listener again at the next
-`syncCloud()`; every kit call also drops comparisons made for another account.
+**Offline.** A player who is signed in but cannot reach the cloud (airplane mode, a store that is down, an answer that has not come
+yet) still saves: while the comparison of a slot has been started for this account and is not answered, `write` stores the save on
+**this device only** (`storage.set(..., { cloud: true, upload: false })`: sealed for the account, not copied up) and does not throw.
+`write` throws `cloudUnchecked` only when no comparison of that slot was ever started for the account (no `syncCloud()` ran), and
+`cloudNewer` when the slot has a mark, offline or not. What happens when the cloud answers is decided by the **base**, not by the
+counters (they are per device and say nothing about which save came later): per slot and account the kit keeps in `storage`, under
+`cloudBases` (the option `baseKey`; it survives a restart), the identities of the cloud copies this device has seen or written. When
+the cloud copy is the one here, or one of those, nobody else saved since, and the save made offline is uploaded with no question.
+When it is another one (another device saved since, or this device has no base yet: a first run, a game updated from a build without
+bases) the slot is marked `cloudNewer` and the player chooses, with the offline save still on the device: nothing is replaced
+silently, and two devices that both saved are both asked. The kit compares a device-only slot again by itself: `write` does it once
+`RETRY_FIRST` (5) seconds of game time passed, doubling up to `RETRY_MAX` (60) while the cloud does not answer, and every `syncCloud()`
+does it; the kit has no timer, so a game that wants it on a clock calls `slots.retryDeviceOnly()` from an `onUpdate`. After a scene
+load the kit registers its `player` listener again at the next `syncCloud()`; every kit call also drops comparisons made for another
+account. A save error on the slot screen shows a text for the player (`slots.saveFailed` in the locales); the developer's message goes
+to the log.
 
 The files are read with `docs.read menu-kit` (see "The files" below). `tests/slots.test.js` builds its own scene, so it passes in any game with the part.
 

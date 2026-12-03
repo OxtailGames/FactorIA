@@ -380,7 +380,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     account, an older one or a changed one is refused with `.reason` and nothing changes; the local file it replaces is kept aside
     as `storage.corrupt.json` (`.2.json`, `.3`... when one is there). It rejects without a reason when the platform has no cloud saves or no copy.
     `await storage.peekCloud(key)` only reads the copy (its value, `undefined` without one, `.reason` when it does not open with
-    this account) and ignores this device's counters, so a game can compare a counter of its own: the Slots kit does it. A script that awaits it checks that its scene is still the current
+    this account) and ignores this device's counters, so a game can compare it with what it saw before (the Slots kit keeps a base of the copies it saw). A script that awaits it checks that its scene is still the current
     one before it touches UI. The reason `"damaged"` is new in `storage.problems`: a sealed file failed authentication (it was
     kept aside) and the key can be written again or restored from the cloud.
   - **A key the save folder does not hold (secret store, `keyVersion` 2).** Where the engine can reach the operating system's
