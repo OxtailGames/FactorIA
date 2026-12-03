@@ -1,14 +1,16 @@
-// game.integrity(): what the running game can tell about its own files, in one report (docs/platform/PLATFORM_API.md, "game.integrity()").
-// The portable part (the pack's flags, the recorded player hashes, the decision "system / hash / none") is fa/core/integrity.h;
-// this adds what only the operating system knows: the code signature of the running executable (macOS: SecStaticCodeCheckValidity,
-// Windows: WinVerifyTrust) and, on Android, who installed the app and which certificates signed it.
+// game.integrity(): what the running game can tell about its own files, in one report (docs/platform/PLATFORM_API.md,
+// "game.integrity()"). The portable part (the pack's flags, the recorded player hashes, the decision "system / hash /
+// none") is fa/core/integrity.h; this adds what only the operating system knows: the code signature of the running
+// executable (macOS: SecStaticCodeCheckValidity, Windows: WinVerifyTrust) and, on Android, who installed the app and
+// which certificates signed it.
 //
-// Cost. Nothing is read until the first integrity_report() (a game that never asks pays nothing: no hash at launch). That first
-// request starts the check of the executable in a worker thread and waits for it: the system's signature check takes a few ms;
-// where the system cannot check it (Linux, an unsigned Windows .exe) and the signed pack records a hash, the whole executable
-// (tens of MB) is read and hashed with SHA-256, ~0.1 s on a desktop disk, ~1 s on a slow one. The answer is then cached for the
-// mounted pack (a second call returns at once). A script that cares calls game.integrity() at a loading screen, not in the middle
-// of play. The worker is detached and the cache is never destroyed, so replacing the pack or quitting never waits for it.
+// Cost. Nothing is read until the first integrity_report() (a game that never asks pays nothing: no hash at launch).
+// That first request starts the check of the executable in a worker thread and waits for it: the system's signature
+// check takes a few ms; where the system cannot check it (Linux, an unsigned Windows .exe) and the signed pack records
+// a hash, the whole executable (tens of MB) is read and hashed with SHA-256, ~0.1 s on a desktop disk, ~1 s on a slow
+// one. The answer is then cached for the mounted pack (a second call returns at once). A script that cares calls
+// game.integrity() at a loading screen, not in the middle of play. The worker is detached and the cache is never
+// destroyed, so replacing the pack or quitting never waits for it.
 //
 // WHAT IT IS NOT: the report comes from the program it describes; a modified client can lie (see fa/core/integrity.h).
 #pragma once
@@ -42,11 +44,18 @@ struct IntegrityReport {
 
 // The report for the pack mounted now (fs::mounted_pack()); computed once per mounted pack, see "Cost" above.
 IntegrityReport integrity_report();
-// ---- The speed-up check (fa/core/speed_watch.h) -------------------------------------------------------------------------------
-// A monotonic clock in seconds that is NOT std::chrono::steady_clock, on the source a speed tool usually leaves alone (macOS:
-// mach_continuous_time, Windows: GetTickCount64, Linux and Android: CLOCK_BOOTTIME, the web: Date.now); < 0 when there is none.
-double platform_clock_seconds();
-// The three clocks now (steady, the platform's, the wall clock), for SpeedWatch::feed. Read only by the windowed player.
+
+// ---- The speed-up check (fa/core/speed_watch.h) ---------------------------------------------------------------------
+// The three clocks now, for SpeedWatch::feed: std::chrono::steady_clock (what the game's own clock reads), a second
+// monotonic clock the platform offers and the wall clock. Read only by the windowed player. The second clock is the
+// boot clock of fa/platform/boot_clock.h, the one the guarded clock uses, because a speed tool usually hooks the clock
+// a game reads and leaves another one alone:
+//   macOS, iOS  mach_continuous_time          (steady_clock is CLOCK_UPTIME_RAW)
+//   Windows     GetTickCount64                (steady_clock is QueryPerformanceCounter)
+//   Linux       CLOCK_BOOTTIME                (steady_clock is CLOCK_MONOTONIC)
+//   Android     CLOCK_BOOTTIME                (steady_clock is CLOCK_MONOTONIC)
+//   Web         Date.now()                    (steady_clock reads performance.now(), which is the boot clock there)
+// `platform` is < 0 where the system gives no boot clock: SpeedWatch then compares nothing.
 ClockSample sample_clocks();
 
 // The script's object: { pack, executable, installer?, checkedAt: {frame, time} }. `frame` and `time` are the engine's, not the

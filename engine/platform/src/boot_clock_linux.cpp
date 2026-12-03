@@ -1,4 +1,5 @@
-// Linux: CLOCK_BOOTTIME counts the time the machine slept; the kernel's boot_id names this start.
+// Linux: CLOCK_BOOTTIME counts the time the machine slept; the kernel's boot_id names this start (without it, the
+// process session id does).
 #include <time.h>
 
 #include <fstream>

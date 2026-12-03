@@ -4971,11 +4971,11 @@
     // The string may carry a time ("2026-10-23T23:59:30"; midnight otherwise) and options.utcOffsetMinutes sets the time zone. A move
     // to another local day sends the "dayChanged" event to game.on listeners once.
     // Test hooks of game.secure and the speed check: tamperSecure(s) damages the first masked copy of `s` as a memory editor would,
-    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio) says what the
-    // windowed player's clock comparison would.
+    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio, voter) says what the
+    // windowed player's clock comparison would (voter: "steady" or "platform", the clock the wall clock sided with).
     tamperSecure(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.tamperSecure(s) expects a value made by game.secure(), but got ${inspect(s)}`); st.a0 ^= 0x5a5a5a5a; },
     secureBits(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.secureBits(s) expects a value made by game.secure(), but got ${inspect(s)}`); return [st.a0, st.a1, st.ac]; },
-    speedVerdict(suspected, ratio = 2) { N.testSpeedVerdict(!!suspected, ratio); },
+    speedVerdict(suspected, ratio = 2, voter = "") { N.testSpeedVerdict(!!suspected, ratio, String(voter)); },
     setDate(iso, options = {}) {
       if (typeof iso !== "string") throw new Error(`game.setDate(iso) expects a string like "2026-10-23" or "2026-10-23T23:59:30", but got ${inspect(iso)}`);
       const off = isObj(options) ? options.utcOffsetMinutes : undefined;

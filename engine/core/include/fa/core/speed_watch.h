@@ -2,18 +2,18 @@
 // functions a game reads time from. The tools usually hook the popular ones (QueryPerformanceCounter, GetTickCount,
 // timeGetTime, clock_gettime on the monotonic clock) and miss one. SpeedWatch compares how far two independent
 // monotonic clocks moved over a window of seconds and says "suspected" when one ran clearly faster than the other for
-// long enough. The wall clock is a third voter: it only says which of the two it sides with (and never decides, because
-// the user or NTP can set it).
+// long enough. The wall clock is a third voter: it only says which of the two it sides with (SpeedVerdict::voter, which
+// the "tampered" event's detail repeats) and never decides, because the user or NTP can set it.
 //
-// It is a host-side observer, not simulation state: only the windowed player feeds it (fa_runtime's run_windowed with the
-// samples of fa_platform's sample_clocks()); headless runs, tests and replays never do, so a simulation never depends on
-// the machine's clocks. The class itself takes its samples as arguments and reads no clock, so it is tested with
-// injected ones.
+// It is a host-side observer, not simulation state: only the windowed player feeds it (fa_runtime's run_windowed with
+// the samples of fa_platform's sample_clocks()); headless runs, tests and replays never do, so a simulation never
+// depends on the machine's clocks. The class itself takes its samples as arguments and reads no clock, so it is
+// tested with injected ones.
 //
 // What it does NOT count as a speed-up (each has a test): a sleep or suspend (the clocks disagree about the time spent
 // asleep: any step longer than kMaxStep is dropped, not measured), a debugger break (same), a long frame hitch (both
-// clocks run the same), the user setting the wall clock or NTP stepping it (the wall clock never decides), an app in the
-// background (no frames, no samples), and a short burst: it takes two windows in a row beyond the threshold.
+// clocks run the same), the user setting the wall clock or NTP stepping it (the wall clock never decides), an app in
+// the background (no frames, no samples), and a short burst: it takes two windows in a row beyond the threshold.
 #pragma once
 
 #include <cstdint>
@@ -30,7 +30,7 @@ struct ClockSample {
 struct SpeedVerdict {
     bool suspected = false;
     double ratio = 1.0;  // steady / platform over the last full window (1 = they agree); > 1: the steady clock ran fast
-    std::string voter;   // which clock the wall clock sided with in that window: "steady", "platform" or "none"
+    std::string voter;   // the clock the wall clock sided with in that window: "steady", "platform" or "none"
     std::uint64_t windows = 0;  // full windows measured so far (a window that reached kWindow seconds of valid steps)
 };
 

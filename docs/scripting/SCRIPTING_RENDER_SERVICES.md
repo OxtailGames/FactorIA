@@ -260,7 +260,7 @@ size of one step: a clock pushed 4 minutes forward at every read is `jumped` by 
 |---|---|---|
 | Same boot, drift within the tolerance: NTP steps and corrections, a few minutes of drift, a change of time zone or daylight saving (the clock is compared in UTC; the local date only changes its offset) | `ok` | The wall clock, never before the last time handed out. |
 | Same boot, the wall clock is behind by more than the tolerance | `wentBack` | The time the monotonic clock says: it keeps moving from the anchor. |
-| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: the date does not follow the jump. It stays behind the clock by the size of the jump until the clock is corrected or the device restarts. |
+| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: the date does not follow the jump. It stays behind the clock by the size of the jump until the clock is corrected or the boot changes (the device restarts; where the id is per run, the game starts again). |
 | Another boot (the device restarted, or the game started again where the platform has only a per-run id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
 | Another boot, wall clock before the last time handed out | `wentBack` | The last time handed out; it moves on with the monotonic clock. |
 | First run, or `clock.json` is missing or damaged | `unknown` | The wall clock. |
@@ -268,11 +268,11 @@ size of one step: a clock pushed 4 minutes forward at every read is `jumped` by 
 The verdict comes from the saved anchor, so it persists in `clock.json` across runs of the game in the same boot: a `jumped` is still
 `jumped` when the game starts again. An honest player meets the same thing when a virtual machine is resumed, when a clock that was
 wrong at start-up is corrected (by the network time or by hand) and when the clock is fixed by hand after a mistake: the date then
-lags or waits as above until the device restarts. A clock first read in the future and then corrected stays `wentBack` until real
+lags or waits as above until the boot changes (the device restarts; on Windows, and on Android without a boot id, the game starts again). A clock first read in the future and then corrected stays `wentBack` until real
 time reaches the future time that was handed out, because the date never goes back.
 
 What it cannot see: a player who sets the clock forward and then restarts the device (the new boot shows nothing to compare with
-except "not before the last time seen", which a forward jump satisfies), and a player who edits or deletes `clock.json` (no more than
+except "not before the last time seen", which a forward jump satisfies; on Windows, and on Android when the app may not read the boot id, closing and reopening the game is enough, because every run is another boot there), and a player who edits or deletes `clock.json` (no more than
 a restart with the clock set forward). Those need a time the device does not own: the `"validator"` source.
 
 Where the guard has the boot id and the sleeping monotonic clock, per platform:
@@ -326,8 +326,9 @@ When a read finds that the first copy no longer matches its check (someone edite
 
 - **What a scanner sees.** Only masked words in the script heap: the number itself exists only in the variables your own code copies it into (`const n = coins.value`), not in the object. Editing one word breaks the check; editing the word, its mask and its check together is possible only for someone who has understood the scheme, which means a debugger or a modified game.
 - **What it does NOT stop.** A debugger, a modified game, a program that calls your own functions (`coins.add(1e9)`). It stops the common tools, not an attacker who reads this page. Keep what must be right (purchases, leaderboards, anything shared) on a server.
+- **It is an object, not a number.** `typeof coins` is `"object"` and `coins === 5` is `false` even when the value is 5: compare `coins.value === 5`. The comparisons `>=`, `<` and `==` and arithmetic do read the number.
 - **Cost and determinism.** No native call per read or write (a few integer operations); a value is one small object. The masks come from the operating system's random source, which no simulation reads, so replays and tests behave the same. Only numbers are supported; a string or a list is not.
-- **The speed check.** A player with a window also compares two independent clocks to notice a speed-up tool, and reports it in `game.integrity().tamper.speed` and as `game.on("tampered")` with `kind: "speed"` ([details](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)). Tests use `game.tamperSecure(coins)` to damage a value like a memory editor, `game.secureBits(coins)` to read the stored words and `game.speedVerdict(true, 1.8)` to play the speed verdict.
+- **The speed check.** A player with a window also compares two independent clocks to notice a speed-up tool, and reports it in `game.integrity().tamper.speed` and as `game.on("tampered")` with `kind: "speed"` ([details](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)); the event's `detail` carries the ratio and, when the wall clock sided with one of the two clocks, which. Tests use `game.tamperSecure(coins)` to damage a value like a memory editor, `game.secureBits(coins)` to read the stored words and `game.speedVerdict(true, 1.8)` to play the speed verdict.
 
 ### rng (deterministic, seeded per run)
 `rng.seed(n)` reseeds the world RNG (seed → level determinism from tools/tests) · `rng.float()` [0,1) · `rng.range(a, b)` · `rng.int(a, b)` (inclusive) · `rng.chance(p)` · `rng.pick(array)` · `rng.shuffle(array)` (a shuffled copy)

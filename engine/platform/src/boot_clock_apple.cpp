@@ -1,6 +1,6 @@
-// macOS and iOS: mach_continuous_time counts the time the machine slept (mach_absolute_time does not). kern.bootsessionuuid is a uuid the
-// system makes at each boot; kern.boottime is the fallback, but the system moves it when the clock is set, so it is used only without
-// the uuid.
+// macOS and iOS: mach_continuous_time counts the time the machine slept (mach_absolute_time does not).
+// kern.bootsessionuuid is a uuid the system makes at each boot; kern.boottime is the fallback, but the system moves it
+// when the clock is set, so it is used only without the uuid.
 #include <mach/mach_time.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
