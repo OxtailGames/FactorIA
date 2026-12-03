@@ -32,6 +32,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/date.h"
+#include "fa/core/guarded_clock.h"
 #include "fa/core/image.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
@@ -391,6 +392,23 @@ private:
 
 // Where `storage.*` keeps its data. Persistent: <user dir>/storage.json (default). Memory: never touches disk
 // (headless runs, tests). Test runs always use a fresh in-memory storage per test file, whatever the mode.
+// Where game.today() takes the date from (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "The date"): the device's clock as it is, the
+// device's clock checked against its monotonic clock (fa/core/guarded_clock.h), or the time the project's validator signed.
+enum class ClockSource { Device, Guarded, Validator };
+// A date and how far to trust it: "unchecked" (the device source), "ok", "unknown", "wentBack", "jumped" (the guarded source's
+// verdicts), "pending" and "unavailable" (the validator has not answered yet, or cannot be reached: the date is then the guarded one).
+struct TodayReading {
+    CalendarDate date;
+    std::string status;
+};
+// What the validator's time source knows now (fa/runtime/validator_clock.h makes it). Ok: utcMs is the signed time advanced to now.
+struct ValidatorTimeReading {
+    enum class State { Pending, Ok, Unavailable };
+    State state = State::Pending;
+    std::int64_t utcMs = 0;
+    std::string message;  // Unavailable: what is wrong and how to fix it
+};
+
 enum class StorageMode { Persistent, Memory };
 
 struct ScriptError {
@@ -644,6 +662,18 @@ public:
     // The date is an input of the run: the host sets it once with set_start_date (EngineConfig::date), a test changes it with
     // set_date (game.setDate) and every test starts from the start date again. Nothing here reads the clock.
     CalendarDate today() const;
+    // game.today({ source }): "device" is today() (status "unchecked"); "guarded" and "validator" answer as described in script_clock.h.
+    // Without a live clock (tests, headless runs, replays) every source answers the run's date with status "ok".
+    TodayReading today(ClockSource source);
+    // The host has a window with the player's real clock (EngineConfig::liveClock): `reader` gives the device's wall and boot clocks
+    // (fa_platform's device_clock_reading) and the guarded clock keeps its anchor in the save folder (clock.json).
+    void set_live_clock(std::function<ClockReading()> reader);
+    // The time source of the "validator" clock source; without one that source says "unavailable" (and why) in a live run.
+    void set_validator_time(std::function<ValidatorTimeReading()> reader);
+    // game.advanceClock / game.rebootClock in tests: real time passes on an invented device (the wall clock and the monotonic clock
+    // together), or it restarts (new boot, monotonic clock from 0). "" when done, else the teaching error. A test starts without one.
+    std::string advance_clock(double seconds);
+    void reboot_clock();
     void set_start_date(const CalendarDate& date);
     // game.setDate: "" when done, else the teaching error of parse_calendar_date. `iso` may carry a time ("2026-03-14T23:59:30");
     // utcOffsetMinutes keeps the current offset unless one is given. Moving to another local day sends "app.dayChanged".

@@ -200,6 +200,85 @@ the time zone, and moving to another local day sends `dayChanged` once, so a tes
 (`"2026-03-14T23:59:59"`, then `"2026-03-15T00:00:01"`). An impossible date or time throws an error that says which part is
 wrong.
 
+#### Where the date comes from: `source`, and a daily reward a player cannot move
+`game.today()` reads the device's clock, and the player owns that clock: set it a day forward and a daily reward is ready again.
+`game.today({ source })` chooses how far to trust it:
+
+| `source` | The date is | Use it for |
+|---|---|---|
+| `"device"` (default) | The device's clock as it is. Same answer as `game.today()`. | Anything the player may bend: the daily challenge's seed, a clock on screen. |
+| `"guarded"` | The device's clock checked against the device's monotonic clock (below). It never goes back, and a clock set forward does not count until time has really passed. | A daily reward, a timer that runs while the game is closed: it needs no server. |
+| `"validator"` | A time the project's validator signed (`platform.validator` in factoria.json, PLATFORM_VALIDATOR.md, "Signed time"), advanced with the monotonic clock. | A reward worth real money, where a player who sets the clock forward and restarts the device must not win. |
+
+The object has one more field, `clock: { source, status }`. `status` is `"unchecked"` (the device source), `"ok"`, `"unknown"`,
+`"wentBack"`, `"jumped"`, `"pending"` or `"unavailable"`. A wrong `source` throws with the three names and a "did you mean".
+
+```js
+import { game, storage } from "factoria";
+
+// A daily reward the player cannot get twice by changing the clock.
+function claimDaily() {
+  const now = game.today({ source: "guarded" });
+  if (now.clock.status === "wentBack" || now.clock.status === "jumped") {
+    console.log("The device's clock changed: the reward is ready at the usual time.");   // the date below is still the trusted one
+  }
+  const last = storage.get("lastDaily", "");
+  if (now.iso <= last) return false;     // the guarded date never goes back, so a clock set back cannot repeat the day
+  storage.set("lastDaily", now.iso);
+  return true;
+}
+```
+
+A game that must be strict asks the validator and waits for its answer, because a pending answer is not a time to grant a reward on:
+
+```js
+function claimStrict() {
+  const now = game.today({ source: "validator" });
+  if (now.clock.status === "pending") return false;           // the first request is in flight: look again next frame
+  if (now.clock.status === "unavailable") { console.log("Cannot reach the game server. Try again later."); return false; }
+  // status "ok": now.iso is the local calendar date of the validator's time
+  const last = storage.get("lastDaily", "");
+  if (now.iso <= last) return false;
+  storage.set("lastDaily", now.iso);
+  return true;
+}
+```
+
+**The guarded rule.** The engine remembers an anchor: the device's boot id, its monotonic clock, the trusted time and the latest
+time ever handed out. It is saved in `clock.json` in the game's save folder (about once a minute while the game runs, and on the
+first read and each new boot), so it also covers the time between two runs. Every read compares the wall clock with
+`anchor time + the monotonic time elapsed`; the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed
+time (two clocks that run well still disagree a little the longer they run apart).
+
+| Situation | Status | The date is |
+|---|---|---|
+| Same boot, drift within the tolerance: NTP steps and corrections, a few minutes of drift, a change of time zone or daylight saving (the clock is compared in UTC; the local date only changes its offset) | `ok` | The wall clock, never before the last time handed out. |
+| Same boot, the wall clock is behind by more than the tolerance | `wentBack` | The time the monotonic clock says: it keeps moving from the anchor. |
+| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: a forward jump counts only as real time catches up with it. The status stays until the clock is right again. |
+| Another boot (the device restarted, or the platform has no boot id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
+| Another boot, wall clock before the last time handed out | `wentBack` | The last time handed out; it moves on with the monotonic clock. |
+| First run, or the save folder was erased or `clock.json` is damaged | `unknown` | The wall clock. |
+
+What it cannot see: a player who sets the clock forward and then restarts the device (the new boot shows nothing to compare with
+except "not before the last time seen", which a forward jump satisfies) and a player who erases the game's save folder. Those need a
+time the device does not own: the `"validator"` source. The monotonic clock is the one the system keeps from boot and counts the time
+the device sleeps; on Windows, Linux and Android that is `GetTickCount64`, `CLOCK_BOOTTIME`; on macOS and iOS `mach_continuous_time`;
+on the web it is the page's `performance.now()` with no boot id, so a reload is a new boot there (the engine's design notes, "The clock the game can trust", list what each platform lacks; repository only, not in the binary).
+
+**The validator source.** The first read starts a request to `POST /v1/time`, answered without blocking a frame; until it arrives
+`today()` answers the guarded date with `clock.status` `"pending"`. When it fails (no `platform.validator`, the server is down, or it is
+not this game's validator) the answer is the guarded date with `"unavailable"` and the log says what to fix; the request is made
+again 30 seconds later. Once an answer verified against the project's key arrives, `today()` is that signed time plus the monotonic
+time since it came (`"ok"`), asked again every hour to follow the server's clock; a refresh that fails keeps the signed time
+running. The time is accurate to the round trip of the request (it takes the middle of it).
+
+In `factoria test`, `factoria run --headless`, `call`, `session`, `mcp` and replays every source answers the run's date and
+`clock.status` is `"ok"` (`"unchecked"` for `"device"`), so tests keep their fixed date. A test of the guard itself moves an invented
+device: `game.advanceClock(seconds)` lets real time pass on it (its wall clock and monotonic clock together), `game.setDate(...)` then
+moves the wall clock alone, like a player who sets it, and `game.rebootClock()` restarts it. Until a test calls `advanceClock` or
+`rebootClock` the sources just answer the test's date. In a test the `"validator"` source answers the time the invented device really
+has (what `advanceClock` made it), with status `"ok"`: it is the clock `setDate` cannot move.
+
 ### rng (deterministic, seeded per run)
 `rng.seed(n)` reseeds the world RNG (seed → level determinism from tools/tests) · `rng.float()` [0,1) · `rng.range(a, b)` · `rng.int(a, b)` (inclusive) · `rng.chance(p)` · `rng.pick(array)` · `rng.shuffle(array)` (a shuffled copy)
 

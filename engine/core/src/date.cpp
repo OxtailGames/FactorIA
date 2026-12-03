@@ -69,6 +69,27 @@ CalendarDate calendar_date_from_days(long z) {
     return c;
 }
 
+CalendarDate calendar_date_from_unix_ms(std::int64_t utcMs, int utcOffsetMinutes) {
+    const std::int64_t local = utcMs + std::int64_t(utcOffsetMinutes) * 60000;
+    std::int64_t days = local / 86400000;
+    std::int64_t rem = local % 86400000;
+    if (rem < 0) {  // floor, also before 1970
+        rem += 86400000;
+        --days;
+    }
+    CalendarDate c = calendar_date_from_days(static_cast<long>(days));
+    c.utcOffsetMinutes = utcOffsetMinutes;
+    c.hour = int(rem / 3600000);
+    c.minute = int(rem / 60000 % 60);
+    c.second = int(rem / 1000 % 60);
+    return c;
+}
+
+std::int64_t unix_ms_from_calendar_date(const CalendarDate& d) {
+    return (std::int64_t(d.days_since_epoch()) * 86400 + d.hour * 3600LL + d.minute * 60LL + d.second) * 1000 -
+           std::int64_t(d.utcOffsetMinutes) * 60000;
+}
+
 Result<CalendarDate> parse_calendar_date(std::string_view text, std::string_view what) {
     const std::string who(what);
     const std::string shown(text);

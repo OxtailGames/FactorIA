@@ -18,6 +18,7 @@
 #include "fa/core/crypto.h"
 #include "fa/platform/http.h"
 #include "fa/runtime/validator_client.h"
+#include "fa/runtime/validator_clock.h"
 #include "fa/services/fake_platform.h"
 #include "fa/services/platform.h"
 #include "fa/tooling/crypto_sign.h"
@@ -612,4 +613,81 @@ TEST_CASE("validator end to end: a receipt the checker refuses fails the purchas
     CHECK(answers[0].error.code == "failed");
     CHECK(answers[0].error.message.find("fake backend") != std::string::npos);
     CHECK(e.server.status().journalEntries == 0);
+}
+
+// ---- the validator as a clock source (game.today({ source: "validator" }), engine/runtime/validator_clock.h)
+
+namespace {
+
+std::shared_ptr<ValidatorClient> time_client(const std::shared_ptr<HttpClient>& http, const std::string& url) {
+    ValidatorClientConfig vc;
+    vc.url = url;
+    vc.gameId = kGame;
+    vc.hasPublicKey = true;
+    vc.publicKey = public_of(kSeedHex);
+    vc.network.hosts = {"127.0.0.1"};
+    return std::make_shared<ValidatorClient>(http, vc);
+}
+
+ValidatorTimeReading read_until_not_pending(ValidatorTimeSource& source) {
+    // A deadline far above a loopback request: only a safety net.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    ValidatorTimeReading r = source.read();
+    while (r.state == ValidatorTimeReading::State::Pending && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        r = source.read();
+    }
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("validator time source: the signed time of the server arrives, then advances with the monotonic clock") {
+    EndToEnd e;
+    auto mono = std::make_shared<std::atomic<std::int64_t>>(5000);
+    ValidatorTimeSource source(time_client(e.http, e.url), [mono] { return mono->load(); });
+
+    const ValidatorTimeReading first = read_until_not_pending(source);
+    REQUIRE_MESSAGE(first.state == ValidatorTimeReading::State::Ok, first.message);
+    const std::int64_t nowMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    CHECK(std::llabs(first.utcMs - nowMs) < 10LL * 60 * 1000);  // the validator runs on this machine: the same clock
+
+    mono->fetch_add(10800);  // 10.8 s of the monotonic clock
+    const ValidatorTimeReading later = source.read();
+    CHECK(later.state == ValidatorTimeReading::State::Ok);
+    CHECK(later.utcMs - first.utcMs == 10800);
+    CHECK(e.http->sent == 1);  // the refresh interval (an hour) has not passed: one request
+
+    mono->fetch_add(kValidatorTimeRefreshMs);  // an hour later it asks again, and keeps answering meanwhile
+    const ValidatorTimeReading refresh = source.read();
+    CHECK(refresh.state == ValidatorTimeReading::State::Ok);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (e.http->sent < 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK(e.http->sent == 2);
+}
+
+TEST_CASE("validator time source: a validator that is down is Unavailable with a message, and it is asked again after "
+          "the retry time") {
+    EndToEnd e(false);
+    auto mono = std::make_shared<std::atomic<std::int64_t>>(0);
+    // Port 1 on loopback: nothing listens there.
+    ValidatorTimeSource source(time_client(e.http, "http://127.0.0.1:1"), [mono] { return mono->load(); });
+
+    const ValidatorTimeReading first = read_until_not_pending(source);
+    CHECK(first.state == ValidatorTimeReading::State::Unavailable);
+    CHECK_FALSE(first.message.empty());
+    CHECK(e.http->sent == 1);
+
+    CHECK(source.read().state == ValidatorTimeReading::State::Unavailable);  // inside the retry time: no new request
+    CHECK(e.http->sent == 1);
+
+    mono->fetch_add(kValidatorTimeRetryMs);
+    source.read();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (e.http->sent < 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK(e.http->sent == 2);
 }

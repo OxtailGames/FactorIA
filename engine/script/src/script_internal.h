@@ -25,6 +25,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/script/script.h"
 #include "fa/services/platform.h"
+#include "script_clock.h"
 #include "script_storage.h"
 
 namespace fa {
@@ -407,6 +408,7 @@ struct ScriptSystem::Impl {
     // ---- the calendar date and the app's life (script_system.cpp: ScriptSystem::today / app_event)
     CalendarDate startDate;  // what the host set: EngineConfig::date
     CalendarDate date;       // game.today(): startDate, or what game.setDate set in a test
+    ScriptClock clock;       // game.today({ source }): the guarded and validator sources (script_clock.h)
     bool appFocused = true;
     bool appSuspended = false;
     bool pausedBySuspend = false;  // the suspend froze the game (time.scale 0) and will unfreeze it on resume

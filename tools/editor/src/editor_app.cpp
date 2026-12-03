@@ -768,6 +768,7 @@ bool Editor::boot(const std::string& dirIn) {
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();
             cfg.dateUtcOffsetMinutes = today.utcOffsetMinutes;
+            cfg.liveClock = true;
         }
         engine_ = std::make_unique<Engine>();
         GfxEnvironment env = app_gfx_environment();
