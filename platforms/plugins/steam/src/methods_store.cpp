@@ -406,8 +406,10 @@ void expect_order(FaCall* call, const char* argsJson, void*) {
 void micro_txn_authorized(const MicroTxnAuthorizationResponse& r) {
     Backend& b = backend();
     if (r.appId != b.appId) return;  // an order of another app
-    auto it = b.orders.find(r.orderId);
-    const std::string order = std::to_string(r.orderId);
+    const u64 orderId =
+        r.orderId;  // a copy: Steam's callback structs are packed, a reference to the field is misaligned
+    auto it = b.orders.find(orderId);
+    const std::string order = std::to_string(orderId);
     if (it == b.orders.end()) {
         warn_once("order" + order, "Steam reported the order " + order +
                                        " but the game did not announce it with "

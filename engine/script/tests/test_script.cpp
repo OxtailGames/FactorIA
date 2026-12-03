@@ -2841,7 +2841,7 @@ TEST_CASE("saves v2: a v1 file still opens, a new one is written with the store'
     restart_storage(h);
     CHECK(ev_ok(h, "storage.get('fresh').gold") == 2);
     CHECK(ev_ok(h, "storage.get('old').gold") == 1);
-    for (const Json& row : h.scripts.storage_list()["keys"]) {
+    for (const Json list = h.scripts.storage_list(); const Json& row : list["keys"]) {
         if (row["key"] == "fresh") CHECK(row["keyVersion"] == 2);
         if (row["key"] == "old") CHECK(row["keyVersion"] == 2);
     }
@@ -2891,7 +2891,7 @@ TEST_CASE(
     CHECK(store.counter("slot") == 2);
     restart_storage(h);
     CHECK(ev_ok(h, "storage.get('slot').n") == 2);
-    for (const Json& row : h.scripts.storage_list()["keys"])
+    for (const Json list = h.scripts.storage_list(); const Json& row : list["keys"])
         if (row["key"] == "slot") CHECK(row["rollback"] == true);
 
     // an empty store counter (a first run on this device, or after resetProtection) is accepted and counts from the file
@@ -3421,7 +3421,7 @@ TEST_CASE("cloud saves: sealed for the account, copied to the cloud, nobody sign
     restart_storage(h);
     CHECK(ev_ok(h, "storage.get('slot').name") == "Zelda");
     CHECK(ev_ok(h, "storage.problems.length") == 0);
-    for (const Json& row : h.scripts.storage_list()["keys"])
+    for (const Json list = h.scripts.storage_list(); const Json& row : list["keys"])
         if (row["key"] == "slot") CHECK(row["keyVersion"] == 3);
     CHECK(ev_ok(h, "storage.size('slot')").get<double>() > 0);
     // a key keeps its choice: a save without cloud: true would leave the cloud copy behind

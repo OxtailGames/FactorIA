@@ -1,6 +1,9 @@
 #include "script_clock.h"
 
 #include <algorithm>
+#include <exception>
+#include <filesystem>
+#include <system_error>
 #include <iterator>
 
 #include "fa/core/fs.h"
@@ -12,10 +15,18 @@ namespace {
 constexpr std::int64_t kSaveEveryMs =
     60 * 1000;  // the anchor file is rewritten at most once a minute of trusted time, or at a new boot
 
+// An anchor that cannot be read (missing, a folder in its place, a read error) is no anchor: never throws (libstdc++'s
+// filebuf throws from a read of a folder, which opens fine on Linux).
 std::string read_text_file(const std::filesystem::path& file) {
-    fa::fs::ReadStream f(file, std::ios::binary);
-    if (!f) return {};
-    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return {};
+    try {
+        fa::fs::ReadStream f(file, std::ios::binary);
+        if (!f) return {};
+        return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 }  // namespace
 
