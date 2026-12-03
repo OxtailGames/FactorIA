@@ -7,7 +7,8 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 ## Unreleased
 
 - **Slots kit, cloud saves.** `slots.keepLocal(id)` now uploads the save that is on this device at once (also one that
-  was saved while the cloud did not answer), and the slot stays device-only until the player chooses. The slot row, the
+  was saved while the cloud did not answer); the slot stays device-only only when that upload fails visibly, and the player is
+  not asked again about the copy they replaced. The slot row, the
   dialog and the notes say "a different copy is in the cloud" (the cloud copy can be older after a failed upload), in
   English, Spanish and Arabic. A base that cannot be stored (a full disk) is logged and no longer makes `write` throw
   after the save landed, and a cloud copy that does not open here is logged with its slot.

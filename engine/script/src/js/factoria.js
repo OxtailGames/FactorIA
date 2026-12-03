@@ -5143,7 +5143,8 @@
     // the "guarded" source says "wentBack" or "jumped" and keeps counting from the monotonic clock. rebootClock(): the device restarts (a
     // new boot, the monotonic clock from 0), so only "not before the last time seen" can be checked. Every test starts without them:
     // the "guarded" and "validator" sources answer the test's date with status "ok" until one is called; the "validator" source then
-    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change.
+    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change. It also ages the
+    // Steam ticket that platform.wallet keeps (60 s of reuse).
     advanceClock(seconds) {
       if (typeof seconds !== "number") throw new Error(`game.advanceClock(seconds) expects a number of seconds, like 3600 for an hour, but got ${inspect(seconds)}`);
       const err = N.testAdvanceClock(seconds);
@@ -5589,7 +5590,7 @@
       N.setTimeScale(1); pausedScale = null; tweens.reset();
       N.feelCancel(null); N.feelSet("reduceMotion", null); N.feelSet("reducedEffects", null);  // no effect, hit-stop or accessibility choice carries over
       N.testAppReset();
-      steamClockSkewMs = 0;
+      steamClockSkewMs = 0; steamProofKept = null; steamProofAsking = null;  // no ticket kept with a skewed time leaks into the next test
       // The fake's test ad ends "watched" and the consent sheets say granted again (the rest of the fake lasts the file).
       try { fa.call("platform.set_ad", { outcome: "watched", gdpr: "granted", tracking: "authorized" }); } catch (e) { /* a real backend: nothing to reset */ }
       const start = N.nowMs();

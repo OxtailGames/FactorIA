@@ -1115,3 +1115,17 @@ test("cloud: a cloud copy that does not open counts as none and the console says
   expect(warnings.some((w) => w.includes("slot 1") && w.includes("does not open here"))).toBe(true);
   clean();
 });
+
+test("cloud: keepLocal whose upload does not arrive is not asked about again, and the next comparison sends the save", async () => {
+  if (!hasSecret()) return;
+  const { slots, newer } = await olderThanTheCloud(); // here "Chapter 5", the cloud holds "Chapter 7", no base
+  expect(await slots.checkCloud(1)).toBe(true);
+  game.platform.respond("cloud.save", { error: "network" }, 1);
+  slots.keepLocal(1); // the engine's copy-up fails: the storage.set itself does not throw
+  await settle();
+  expect(await platform.cloud.load("save.slot1")).toBe(newer); // nothing arrived
+  expect(await slots.checkCloud(1)).toBe(false); // the cloud copy is the one the player replaced: no second question
+  await settle();
+  expect(JSON.parse((await slots.cloudCopy(1)).text).name).toBe("Chapter 5"); // this device's save went up silently
+  clean();
+});

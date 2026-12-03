@@ -22,11 +22,11 @@
 // A slot the secret store would not open (slots.peek says "damaged" with `problem`: a lost key or counter, an older file put back,
 // another account) shows why in the note under the title (the string table's "slots.problem..." keys). When the cloud holds a copy
 // of it (Slots option `cloud`), the row says so and picking it in load mode restores that copy. A slot that opened but whose cloud
-// copy has a higher counter (slots.peek says `cloudNewer`: another device saved later) says "a newer copy is in the cloud" on its row:
+// copy is not one this device saw or wrote (slots.peek says `cloudNewer`: usually another device saved later) says "a different copy is in the cloud" on its row:
 // picking it asks which copy to use (load mode: the cloud copy replaces this device's; "keep" loads this device's and asks no more
-// until the cloud copy changes) or asks before a save overwrites it (the engine copies a save up at once, so the newer cloud copy
+// until the cloud copy changes) or asks before a save overwrites it (the engine copies a save up at once, so the other cloud copy
 // would be lost): the screen then saves with { overwriteNewer: true }. A `save` callback of the host gets `overwriteNewer` in its
-// second argument and passes it on to slots.write; Slots.write throws without it while the slot has a newer cloud copy.
+// second argument and passes it on to slots.write; Slots.write throws without it while the slot has a different cloud copy.
 import { ui, i18n, world, scene, render } from "factoria";
 import { MenuStack } from "./menu_stack.js";
 import OnScreenKeyboard from "./keyboard.js";
@@ -257,7 +257,7 @@ export class SlotScreen {
     ui.focus(world.find(kind === "name" ? "save_name" : "dialog_cancel")); // a destructive choice starts on Cancel
   }
 
-  /** The Cancel button: in load mode the "newer copy in the cloud" question's other answer is to keep this device's copy. */
+  /** The Cancel button: in load mode the "different copy in the cloud" question's other answer is to keep this device's copy. */
   decline() {
     const d = this.dialog;
     if (d && d.kind === "cloud" && this.mode === "load") this.slots.keepLocal(d.id);
@@ -279,7 +279,7 @@ export class SlotScreen {
         this.restore(d.id, true);
         return;
       }
-      this.menus.back(); // the player chose to overwrite the newer copy: the name dialog follows
+      this.menus.back(); // the player chose to overwrite the cloud copy: the name dialog follows
       this.openDialog("name", d.id);
       this.dialog.overwrite = true;
       return;
