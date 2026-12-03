@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <thread>
 
 #include "fa/platform/boot_clock.h"
@@ -36,10 +37,16 @@ TEST_CASE("boot clock: boot_clock_ms and boot_clock_now read the same clock") {
 #if defined(_WIN32)
     // Catches a wrong address or unit in the read of the kernel's shared page: GetTickCount64 counts the same time
     // (both step at the clock tick, up to 15.6 ms; a hook on it is not what this test runs under).
-    const std::int64_t tick = std::int64_t(GetTickCount64());
-    const std::int64_t now = boot_clock_ms();
-    CHECK(now - tick < 100);
-    CHECK(tick - now < 100);
+    // The two reads are a few microseconds apart, but a loaded VM can pause this thread between them: the closest of a few
+    // tries is compared, with a margin that still tells a wrong unit (seconds, 100 ns ticks) from the right one.
+    std::int64_t closest = INT64_MAX;
+    for (int i = 0; i < 20 && closest >= 100; ++i) {
+        const std::int64_t tick = std::int64_t(GetTickCount64());
+        const std::int64_t now = boot_clock_ms();
+        const std::int64_t gap = now > tick ? now - tick : tick - now;
+        if (gap < closest) closest = gap;
+    }
+    CHECK(closest < 100);
 #endif
 }
 

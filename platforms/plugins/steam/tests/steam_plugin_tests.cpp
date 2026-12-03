@@ -955,25 +955,26 @@ TEST_CASE("steam services: microtransactions give a session ticket and turn the 
     expect_clean(s, mock);
 }
 
-TEST_CASE("steam services: a session ticket is cancelled when the next one replaces it, when it expires and when Steam "
-          "never answers") {
+TEST_CASE(
+    "steam services: a session ticket is cancelled when it expires and when Steam never answers, never when the next "
+    "one is made") {
     SteamGame& game = services_game();
     Mock& mock = *game.mock;
     mock.reset();
     Session s(game);
 
-    // The first ticket stays valid for the server; the second one replaces it, so the first is cancelled (handles count
-    // from 7001 after a reset).
+    // Every ticket stays valid for the server (the purchase gate, the wallet and the game each hold their own): a second
+    // ticket does not cancel the first (handles count from 7001 after a reset).
     CHECK(settle(s.engine, "platform.integrity.token('challenge-first-0000000')")["ok"] == true);
-    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
     CHECK(settle(s.engine, "platform.integrity.token('challenge-second-0000000')")["ok"] == true);
-    CHECK(mock.called("CancelAuthTicket 7001"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
     CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
 
-    // A ticket whose answer carries an error is cancelled at once (7003); the live one (7002) stays.
+    // A ticket whose answer carries an error is cancelled at once (7003); the live ones stay.
     mock.set(Json{{"ticketResult", 3}});
     CHECK(settle(s.engine, "platform.integrity.token('challenge-offline-0000000')")["code"] == "network");
     CHECK(mock.called("CancelAuthTicket 7003"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
     CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
     mock.set(Json{{"ticketResult", 1}});
 
@@ -986,13 +987,15 @@ TEST_CASE("steam services: a session ticket is cancelled when the next one repla
     CHECK(silent["code"] == "network");
     CHECK(mock.called("CancelAuthTicket 7004"));
 
-    // The live ticket (7002) is cancelled once its lifetime is over (shortened here), and only once.
+    // Each live ticket is cancelled once its lifetime is over (shortened here), and only once.
     set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     pump(s.engine);
     clear_environment("FA_STEAM_TICKET_LIVE_MS");
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
     CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
     pump(s.engine);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
     CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
     expect_clean(s, mock);
 }

@@ -43,8 +43,8 @@ public:
     static constexpr std::size_t kMaxLineBytes = 64 * 1024;
 
     // Opens <dataDir>/wallet.jsonl (creating it) and loads it. `warnings` gets one sentence per skipped line.
-    static Result<std::unique_ptr<ValidatorWallet>>
-    open(const std::string& dataDir, const ValidatorWalletSettings& settings, std::vector<std::string>* warnings);
+    static Result<std::unique_ptr<ValidatorWallet>> open(const std::string& dataDir, const ValidatorWalletSettings& settings,
+                                                         std::vector<std::string>* warnings);
     ~ValidatorWallet();
 
     struct Credit {
@@ -56,8 +56,8 @@ public:
     };
     struct CreditResult {
         WalletBalances balances;  // the player's balances after the credit
-        bool duplicate = false;  // the ref was credited before: nothing was written (`credited` says what it gave then)
-        bool full = false;       // nothing was written: a currency would pass maxBalance
+        bool duplicate = false;   // the ref was credited before: nothing was written (`credited` says what it gave then)
+        bool full = false;        // nothing was written: a currency would pass maxBalance
         std::string fullCurrency;
         Credit credited;  // what the journal holds for the ref
     };
@@ -68,7 +68,7 @@ public:
     enum class SpendOutcome { Spent, Duplicate, Insufficient, KeyConflict };
     struct SpendResult {
         SpendOutcome outcome = SpendOutcome::Spent;
-        WalletBalances balances;     // after the spend (or as they are now when nothing was taken)
+        WalletBalances balances;  // after the spend (or as they are now when nothing was taken)
         long long balanceAfter = 0;  // the balance of the currency right after the spend the key names
         long long spentAmount = 0;   // Duplicate / KeyConflict: what the first spend with this key took
         std::string spentCurrency;
@@ -86,10 +86,9 @@ public:
 
 private:
     ValidatorWallet() = default;
-    Result<void>
-    catch_up_locked(std::vector<std::string>* warnings);  // the mutex is held; so is the file lock when appending
-    bool apply_line(const Json& line);                    // the mutex is held
-    Result<void> append_locked(const Json& line);         // the mutex and the file lock are held
+    Result<void> catch_up_locked(std::vector<std::string>* warnings);  // the mutex is held; so is the file lock when appending
+    bool apply_line(const Json& line);                                 // the mutex is held
+    Result<void> append_locked(const Json& line);                      // the mutex and the file lock are held
 
     struct SpendRecord {
         std::string currency;

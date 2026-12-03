@@ -59,10 +59,10 @@ struct Backend {
         std::chrono::steady_clock::time_point since;
     };
     std::map<u32, PendingTicket> tickets;
-    // The last ticket handed to the game: it stays valid for the server to verify, and is cancelled when the next one
-    // replaces it or after its lifetime (methods_store.cpp, expire_tickets).
-    u32 liveTicket = 0;
-    std::chrono::steady_clock::time_point liveSince;
+    // The tickets handed to the game, and when each was given: every one stays valid for the server to verify (the purchase
+    // gate, the script's wallet and score calls and the game itself each ask for their own, so a new ticket never ends
+    // another caller's) and is cancelled only when its lifetime is over or the game exits (methods_store.cpp).
+    std::map<u32, std::chrono::steady_clock::time_point> liveTickets;
 
     // The platform keyboard (text_input.cpp): which of Steam's keyboards is up for the focused TextField.
     enum class Keyboard { None, Floating, Modal };
@@ -141,9 +141,11 @@ const std::map<std::string, Handler>& remote_play_methods();       // remote_pla
 void expect_order(FaCall* call, const char* argsJson, void* user);
 void micro_txn_authorized(const MicroTxnAuthorizationResponse& r);
 void web_api_ticket_ready(const GetTicketForWebApiResponse& r);
-// Every frame: tickets Steam never answered are cancelled and their requests rejected; the live ticket is cancelled once
-// its lifetime is over.
+// Every frame: tickets Steam never answered are cancelled and their requests rejected; a ticket handed to the game is
+// cancelled once its lifetime is over.
 void expire_tickets();
+// Cancels every ticket the plugin still holds (the game exits).
+void cancel_all_tickets();
 
 // Remote Play Together (remote_play.cpp): the description of a connected session, as the remotePlay events and
 // remotePlay.sessions give it; the callbacks Steam sends; and the sessions already connected when the plugin starts.

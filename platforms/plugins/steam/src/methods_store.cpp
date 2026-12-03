@@ -232,8 +232,8 @@ std::string hex_of(const std::uint8_t* data, std::size_t n) {
     return out;
 }
 
-// How long a ticket request waits for Steam, and how long the ticket handed to the game stays valid (the game sends it to
-// its validator within seconds; the script side reuses one for 60 s, so the lifetime is longer). FA_STEAM_TICKET_WAIT_MS
+// How long a ticket request waits for Steam, and how long a ticket handed to the game stays valid (the game sends it to
+// its validator within seconds; the script side reuses one for 60 s and never past 240 s, so the lifetime is longer). FA_STEAM_TICKET_WAIT_MS
 // and FA_STEAM_TICKET_LIVE_MS replace them: the tests shorten them, nothing else sets them.
 std::chrono::milliseconds ticket_limit(const char* variable, long long fallbackMs) {
     if (const char* text = std::getenv(variable)) {
@@ -291,16 +291,14 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
                "Check that Steam is online and offer the player a retry.");
         return;
     }
-    // The game gets this ticket; the one before it is no longer needed.
-    if (b.liveTicket != 0 && b.liveTicket != t.authTicket) cancel_ticket(b.liveTicket);
-    b.liveTicket = t.authTicket;
-    b.liveSince = std::chrono::steady_clock::now();
+    // The game gets this ticket. Tickets given before stay valid: another caller may still be about to send one.
+    b.liveTickets[t.authTicket] = std::chrono::steady_clock::now();
     resolve(request, Json::object().set("token", hex_of(t.ticket, static_cast<std::size_t>(length))));
 }
 
 void expire_tickets() {
     Backend& b = backend();
-    if (b.tickets.empty() && b.liveTicket == 0) return;
+    if (b.tickets.empty() && b.liveTickets.empty()) return;
     const auto now = std::chrono::steady_clock::now();
     const auto wait = ticket_limit("FA_STEAM_TICKET_WAIT_MS", 30000);
     for (auto it = b.tickets.begin(); it != b.tickets.end();) {
@@ -315,10 +313,23 @@ void expire_tickets() {
         reject(request, "network", "Steam did not answer the session ticket request in time",
                "Check that Steam is online and offer the player a retry.");
     }
-    if (b.liveTicket != 0 && now - b.liveSince >= ticket_limit("FA_STEAM_TICKET_LIVE_MS", 300000)) {
-        cancel_ticket(b.liveTicket);
-        b.liveTicket = 0;
+    const auto live = ticket_limit("FA_STEAM_TICKET_LIVE_MS", 300000);
+    for (auto it = b.liveTickets.begin(); it != b.liveTickets.end();) {
+        if (now - it->second < live) {
+            ++it;
+            continue;
+        }
+        cancel_ticket(it->first);
+        it = b.liveTickets.erase(it);
     }
+}
+
+void cancel_all_tickets() {
+    Backend& b = backend();
+    for (const auto& entry : b.tickets) cancel_ticket(entry.first);
+    for (const auto& entry : b.liveTickets) cancel_ticket(entry.first);
+    b.tickets.clear();
+    b.liveTickets.clear();
 }
 
 // plugins.steam.expectOrder(orderId, itemId): the game announces an order the validator started (its steamInit answer has

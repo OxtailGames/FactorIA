@@ -2,6 +2,11 @@
 // (fa_services) through the script test host. The dispatcher and the fake have their own tests in engine/services.
 #include <doctest.h>
 
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include "test_host.h"
 
 using namespace fa;
@@ -665,4 +670,52 @@ test("a spend with a bad amount or key rejects with the fix", async () => {
     MESSAGE(rep.summary());
     CHECK(rep.ok());
     CHECK(rep.passed == 2);
+}
+
+namespace {
+// A wallet gate that answers every call and keeps the tickets it was given.
+class RecordingWalletGate final : public WalletGate {
+public:
+    std::vector<std::string> tickets;
+    void call(WalletGateRequest request, std::function<void(WalletGateVerdict)> done) override {
+        tickets.push_back(request.ticket);
+        WalletGateVerdict v;
+        v.ok = true;
+        v.result = Json::object({{"balances", Json::object()}, {"balance", 0}});
+        done(std::move(v));
+    }
+};
+}  // namespace
+
+TEST_CASE("platform api: with Steam the wallet calls of one minute share one session ticket") {
+    TestHost h("platform_steam_ticket", settings());
+    h.use_steam_like_platform_backend();
+    auto gate = std::make_shared<RecordingWalletGate>();
+    h.platformServices.set_wallet_gate(gate);
+    h.file("tests/ticket.test.js", R"(
+import { test, expect, game } from "factoria:test";
+import { platform } from "factoria";
+
+// The wallet's answers come with the frames (the gate is pumped by them): step while the call is in flight.
+async function settled(call) {
+  const p = call();
+  for (let i = 0; i < 6; i++) { game.step(1); await Promise.resolve(); }
+  return p;
+}
+
+test("balance and spend reuse the ticket they asked Steam for, concurrent calls ask once", async () => {
+  expect(platform.backend).toBe("steam");
+  expect(platform.has("integrity")).toBe(true);
+  await settled(() => platform.wallet.balance());
+  await settled(() => platform.wallet.spend("gems", 1, "shop-1"));
+  await settled(() => Promise.all([platform.wallet.balance(), platform.wallet.balance()]));
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/ticket.test.js"});
+    MESSAGE(rep.summary());
+    CHECK(rep.ok());
+    CHECK(h.steamLikeBackend->tickets == 1);
+    REQUIRE(gate->tickets.size() == 4);
+    for (const std::string& ticket : gate->tickets) CHECK(ticket == "ticket-1");
 }

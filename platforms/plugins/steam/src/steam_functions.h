@@ -81,7 +81,7 @@ struct CallbackMsg;  // steam_types.h
 //   ISteamRemotePlay                  Remote Play Together guests (SDK 1.49 and newer); all six functions or the service is off.
 //   ISteamUser::GetAuthTicketForWebApi  the session ticket a game server verifies (SDK 1.57 and newer): without it the
 //                                     "integrity" service is not offered and microtransactions cannot be checked.
-//   ISteamUser::CancelAuthTicket      ends a session ticket the plugin issued (replaced, expired or never answered); without
+//   ISteamUser::CancelAuthTicket      ends a session ticket the plugin issued (expired or never answered); without
 //                                     it the ticket lives until the game exits.
 #define STEAM_OPTIONAL_FUNCTIONS(X)                                                                                    \
     X(SteamAPI_InitFlat, int, (char*))                                                                                 \

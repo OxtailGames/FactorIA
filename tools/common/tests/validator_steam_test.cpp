@@ -201,6 +201,8 @@ public:
     std::vector<Seen> seen;
     bool sandbox = false;        // which interface exists: ISteamMicroTxn or ISteamMicroTxnSandbox
     bool finalizeFails = false;  // FinalizeTxn answers a Steam error and leaves the order as it is
+    bool finalizeConverts =
+        false;  // FinalizeTxn succeeds and the order then reports the player's wallet currency and amount
     bool finalizeRaces = false;  // FinalizeTxn answers a Steam error, but another request finalised the order meanwhile
     int httpStatus = 200;        // every answer is this HTTP status with a body that is not the API's (Steam down: 503)
     std::string queryError;      // QueryTxn answers this Steam error text instead of the order
@@ -328,6 +330,10 @@ private:
             if (finalizeFails || finalizeRaces) return {200, error_body("Transaction already finalized", 9)};
             if (it->second.status != "Approved") return {200, error_body("Order not approved", 9)};
             it->second.status = "Succeeded";
+            if (finalizeConverts) {
+                it->second.currency = "EUR";
+                it->second.amount = 85;
+            }
             return {200, ok(Json::object({{"orderid", orderId}, {"transid", "999"}}))};
         }
         return {404, "{}"};
@@ -684,9 +690,10 @@ TEST_CASE("steam checker: every refusal says its code and what to do") {
     order("5", "Succeeded", "1002");
     o = rig.check(rig.context("gems_100", "5"));
     CHECK(o.refusal.code == "product_mismatch");
+    // A Succeeded order was paid already: its amount (Steam converts it to the player's wallet currency) is logged, never refused.
     order("6", "Succeeded", "1001", 1);
     o = rig.check(rig.context("gems_100", "6"));
-    CHECK(o.refusal.code == "amount_mismatch");
+    CHECK_MESSAGE(o.ok(), refusal_text(o));
     FakeSteam::Order two;
     two.itemCount = 2;
     two.status = "Succeeded";
@@ -767,12 +774,27 @@ TEST_CASE("steam checker: an order that is not the product's is refused before S
     CHECK(rig.check(rig.context("gems_100", "14")).refusal.code == "unsupported_order");
     CHECK(world.steam.count("FinalizeTxn") == 0);
     for (const auto& id : {"11", "12", "13", "14"}) CHECK(world.steam.order(id).status == "Approved");
-    // The right currency is granted (and finalised once).
+    // The right currency is granted (and finalised once). The order Steam reports after finalising may be in the player's wallet
+    // currency and another amount: it was charged, so it is granted (the amount and the currency were judged before).
+    world.steam.finalizeConverts = true;
+    world.steam.set_order("16", {kPlayer, "Approved", "1001", 1, 99});
+    const CheckOutcome converted = rig.check(rig.context("gems_100", "16"));
+    REQUIRE_MESSAGE(converted.ok(), refusal_text(converted));
+    CHECK(world.steam.order("16").currency == "EUR");
+    world.steam.finalizeConverts = false;
+    CHECK(world.steam.count("FinalizeTxn") == 1);
+    // A retry of a finished order that Steam reports in another currency is granted too.
+    FakeSteam::Order done{kPlayer, "Succeeded", "1001", 1, 85};
+    done.currency = "EUR";
+    world.steam.set_order("17", done);
+    const CheckOutcome retry = rig.check(rig.context("gems_100", "17"));
+    CHECK_MESSAGE(retry.ok(), refusal_text(retry));
+    // The right currency is granted (and finalised once more).
     euro.currency = "EUR";
     world.steam.set_order("15", euro);
     const CheckOutcome ok = rig.check(rig.context("gems_500", "15"));
     REQUIRE_MESSAGE(ok.ok(), refusal_text(ok));
-    CHECK(world.steam.count("FinalizeTxn") == 1);
+    CHECK(world.steam.count("FinalizeTxn") == 2);
 }
 
 TEST_CASE("steam checker: a purchase without the player's session ticket is refused, and nothing is asked of Steam") {

@@ -3156,7 +3156,8 @@
   const noResult = () => undefined;
   // With Steam the player is proved by a session ticket (the validator asks Steam who it belongs to); every other store sends none.
   // A ticket is kept for a minute and the calls in that minute share it: each one would otherwise start a ticket in Steam that
-  // stays alive on the player's account (the steam plugin cancels the one a new ticket replaces, and the last one after a few minutes).
+  // stays alive on the player's account (the steam plugin cancels every ticket five minutes after it gave it, so a ticket reused for
+  // one minute is always far inside its life; keep this well under the plugin's 300 s).
   const STEAM_PROOF_REUSE_MS = 60000;
   let steamChallengeCounter = 0;
   let steamProofKept = null;  // { player, at, proof: { ticket, identity } }

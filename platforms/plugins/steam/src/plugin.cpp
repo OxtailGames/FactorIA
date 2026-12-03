@@ -40,6 +40,7 @@ void on_exit() {
     Backend& b = backend();
     if (!b.started) return;
     b.started = false;
+    cancel_all_tickets();
     if (b.statsDirty && b.stats == Backend::Stats::Ready)
         b.steam.SteamAPI_ISteamUserStats_StoreStats(b.steam.userStats);
     b.steam.SteamAPI_Shutdown();

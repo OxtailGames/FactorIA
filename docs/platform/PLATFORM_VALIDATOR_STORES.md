@@ -208,8 +208,8 @@ the product.
    Steam overlay. Steam sends `MicroTxnAuthorizationResponse_t`; the plugin turns it into a `purchase` event (`transactionId` and
    `receipt` are the order id). With `platform.purchases.validate` on, the event goes through the validator like any purchase:
    `POST /v1/purchase` with `store: "steam"`, which carries a ticket the same way (`integrityToken`, and the challenge as
-   `integrityChallenge`; the script reuses one ticket for about a minute, the plugin cancels it when the next replaces it and after five
-   minutes). **A Steam purchase without a ticket is refused** (`invalid_ticket`). A declined order is a `failed` event with
+   `integrityChallenge`; the script reuses one ticket for about a minute, the plugin cancels each ticket five minutes after it
+   gave it, and a new ticket never cancels another one). **A Steam purchase without a ticket is refused** (`invalid_ticket`). A declined order is a `failed` event with
    `code: "cancelled"`.
 3. The checker calls `QueryTxn`. When the order is `Approved` it calls `FinalizeTxn` (Steam charges the player then) and asks again; it
    grants only an order Steam reports as `Succeeded`, for the player of the order (the grant's `playerId`). A retry of a finished order
@@ -222,9 +222,12 @@ exist yet: a game writes the three steps above in its script (`http.fetch` for t
 from Steam, and the type and the item id from the catalog. The ticket of the purchase request is required and must belong to the
 order's player (the order id alone, which a screenshot or a log can show, never has an order finalised). **Everything about the
 order is judged before `FinalizeTxn`, so a player is never charged for an order that is then refused:** it must hold exactly one item,
-the item must be the product's `itemId` (`product_mismatch`), an order of one unit must have paid exactly the catalog's `amount` (a
-quantity above one is not compared: Steam's amount is the line's total), and when Steam reports a currency it must be the
-product's (`amount_mismatch`).
+the item must be the product's `itemId` (`product_mismatch`), and, for an order that is still `Approved` (the one this validator
+started with the catalog's price), an order of one unit must have paid exactly the catalog's `amount` (a quantity above one is not
+compared: Steam's amount is the line's total) and when Steam reports a currency it must be the product's (`amount_mismatch`). After
+`FinalizeTxn`, and for an order that is already `Succeeded` when first asked about (a retry of a purchase that was charged), only the
+item and the player are checked again: Steam converts the amount to the player's wallet currency as the transaction is finalised, so a
+different amount or currency there is written to the log and never refused. The sandbox test should show what `QueryTxn` reports.
 
 | Refusal `code` | When | Retryable |
 |---|---|---|
@@ -240,7 +243,7 @@ product's (`amount_mismatch`).
 | `purchase_failed` | Steam says the order failed: nobody was charged. | no |
 | `purchase_voided` | Refunded, partly refunded or charged back. | no |
 | `unsupported_order` | The order does not hold exactly one item. | no |
-| `amount_mismatch` | The order paid another amount, or in another currency, than the catalog says. | no |
+| `amount_mismatch` | An order not yet finalised has another amount, or another currency, than the catalog says. | no |
 | `unknown_product` | (init) The product is not in the catalog; the hint says the closest ids, and the validator's log (rate limited) lists the known ones. | no |
 | `steam_order_refused` | (init) Steam refused `InitTxn`. The hint is generic; what Steam answered is in the validator's log only. | no |
 | `store_unavailable` | Steam did not answer, answered 5xx or 429, or refused the publisher key (`503`). What happened goes to the log only. | yes |

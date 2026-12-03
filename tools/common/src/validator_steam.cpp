@@ -219,10 +219,15 @@ public:
                           "Send the session ticket of the player who approved the order.");
         std::string status = text_of(order, "status");
         // What the order holds is judged before Steam charges the player: an order that cannot be granted is never finalised.
-        // (The statuses that are no purchase answer with their own refusal below.)
+        // (The statuses that are no purchase answer with their own refusal below.) Only an Approved order is the one this
+        // validator started with the catalog's price, so only there are the amount and the currency compared: Steam converts
+        // them to the player's wallet currency as the transaction is finalised, and the player has paid already for an order
+        // that is Succeeded when first asked about (a retry), so a difference there is logged and never refused.
         OrderItem item;
+        bool finalised = false;
         if (status == "Approved" || status == "Succeeded") {
-            if (std::optional<CheckOutcome> failure = judge_item(c, order, item)) return std::move(*failure);
+            if (std::optional<CheckOutcome> failure = judge_item(c, order, item, status == "Approved"))
+                return std::move(*failure);
         }
         if (status == "Approved") {
             // The player approved it: finalising is what charges them. A failed finalise may be a second request that got
@@ -236,6 +241,7 @@ public:
             }
             if (std::optional<CheckOutcome> failure = query(c.transactionId, order)) return std::move(*failure);
             status = text_of(order, "status");
+            finalised = true;
         }
 
         if (status == "Init")
@@ -255,8 +261,14 @@ public:
             return refuse(steam_unavailable("an order status this checker does not know"));
         }
 
-        // Finalising may have changed what the order says: judged again on the answer the grant is made from.
-        if (std::optional<CheckOutcome> failure = judge_item(c, order, item)) return std::move(*failure);
+        // The grant is made from the answer after finalising: the item and the player must still be the ones judged (the
+        // amount and the currency are not compared again, see above).
+        if (finalised) {
+            if (text_of(order, "steamid") != orderPlayer)
+                return refuse("order_not_yours", "This Steam order belongs to another player.",
+                              "Send the session ticket of the player who approved the order.");
+            if (std::optional<CheckOutcome> failure = judge_item(c, order, item, false)) return std::move(*failure);
+        }
         const std::string& itemId = item.itemId;
         const long long qty = item.qty;
 
@@ -277,9 +289,10 @@ private:
         long long qty = 1;
     };
 
-    // The one item of an order (QueryTxn's params) against what this purchase is: exactly one line, the product's Steam item id,
-    // the catalog's price and the currency the order was started in. Returns the refusal, or nothing and fills `out`.
-    std::optional<CheckOutcome> judge_item(const CheckContext& c, const Json& order, OrderItem& out) const {
+    // The one item of an order (QueryTxn's params) against what this purchase is: exactly one line and the product's Steam item
+    // id; with `money` also the catalog's price and the currency the order was started in (otherwise a difference is only
+    // logged). Returns the refusal, or nothing and fills `out`.
+    std::optional<CheckOutcome> judge_item(const CheckContext& c, const Json& order, OrderItem& out, bool money) const {
         const auto items = order.find("items");
         if (items == order.end() || !items->is_array() || items->size() != 1 || !(*items)[0].is_object())
             return refuse("unsupported_order", "This Steam order does not hold exactly one item.",
@@ -300,8 +313,9 @@ private:
         if (c.product && c.product->steam && out.qty == 1 && amount != c.product->steam->amount) {
             FA_WARN("validator", "Steam checker: order {} paid {} for the product \"{}\", the catalog says {}",
                     c.transactionId, amount, shorten(c.productId), c.product->steam->amount);
-            return refuse("amount_mismatch", "The order's amount is not the product's price in validator.json.",
-                          "Start orders with POST /v1/steam/init, which takes the price from the catalog.");
+            if (money)
+                return refuse("amount_mismatch", "The order's amount is not the product's price in validator.json.",
+                              "Start orders with POST /v1/steam/init, which takes the price from the catalog.");
         }
         // The currency of that price, when the order says one (Steam answers it as an ISO 4217 code).
         if (c.product && c.product->steam) {
@@ -310,9 +324,10 @@ private:
             if (!paidIn.empty() && paidIn != expected) {
                 FA_WARN("validator", "Steam checker: order {} is in {} for the product \"{}\", the catalog says {}",
                         c.transactionId, shorten(paidIn, 8), shorten(c.productId), expected);
-                return refuse("amount_mismatch",
-                              "The order's currency is not the product's currency in validator.json.",
-                              "Start orders with POST /v1/steam/init, which takes the currency from the catalog.");
+                if (money)
+                    return refuse("amount_mismatch",
+                                  "The order's currency is not the product's currency in validator.json.",
+                                  "Start orders with POST /v1/steam/init, which takes the currency from the catalog.");
             }
         }
         return std::nullopt;
@@ -420,9 +435,10 @@ ValidatorResponse steam_init(const ValidatorRequest& req, ValidatorContext& ctx)
         validator_warn_unknown_product(productId, *ctx.catalog, ctx.nowMs());
         std::vector<std::string> known;
         for (const auto& entry : ctx.catalog->products) known.push_back(entry.first);
+        const std::string guess = did_you_mean(productId, known);
         return ctx.error(req, 403, "unknown_product", "The product is not one this validator sells.",
-                         did_you_mean(productId, known) +
-                             " Check the product id of the game; the validator's log lists the ids it knows.");
+                         (guess.empty() ? std::string() : guess + " ") +
+                             "Check the product id of the game; the validator's log lists the ids it knows.");
     }
     if (!product->steam) {
         return ctx.error(

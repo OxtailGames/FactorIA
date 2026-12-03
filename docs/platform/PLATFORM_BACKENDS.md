@@ -158,9 +158,10 @@ has the game's:
 
 - `platform.integrity.token(challenge)` is a Steam session ticket (`GetAuthTicketForWebApi`, hex, with the challenge as its identity),
   which the validator checks to know who the player is. The service `integrity` is declared only when the Steamworks library
-  exports that function (SDK 1.57 or newer). The plugin keeps the last ticket it gave the game valid for five minutes, so the server
-  can verify it, and cancels it (`CancelAuthTicket`) when the next one replaces it or the time is over; a request Steam never answers
-  is rejected with `"network"` after 30 seconds and its ticket cancelled. The game's script reuses one ticket for a minute.
+  exports that function (SDK 1.57 or newer). The plugin keeps every ticket it gave the game valid for five minutes, so the server
+  can verify it (the purchase gate, the script's wallet and score calls and the game's own calls each hold their own; a new ticket
+  never ends another one), and cancels it (`CancelAuthTicket`) when the five minutes are over or the game exits; a request Steam never
+  answers is rejected with `"network"` after 30 seconds and its ticket cancelled. The game's script reuses one ticket for a minute.
 - `plugins.steam.expectOrder(orderId, itemId)` announces an order the validator started (`POST /v1/steam/init` answers both). When the
   player approves or declines it in the overlay (`MicroTxnAuthorizationResponse_t`), the game gets a `purchase` event for the item:
   `status: "purchased"` with the order id as `transactionId` and `receipt`, or `status: "failed"` with `code: "cancelled"`. An approval of
@@ -169,7 +170,8 @@ has the game's:
 
 With `platform.purchases.validate` on, the `purchased` event goes through the validator, which finalises the order before the game
 gets the goods. **With it off, the order stays `Approved` and Steam never charges the player** (nothing calls `FinalizeTxn`) while the
-game has granted the item: keep validation on for a Steam game that sells microtransactions. A single call that does all of it (`buy` for a Steam consumable) does not exist yet. Steam Inventory, Steam's service
+game has granted the item: keep validation on for a Steam game that sells microtransactions.
+A single call that does all of it (`buy` for a Steam consumable) does not exist yet. Steam Inventory, Steam's service
 for items, is not wrapped either.
 
 **Limits worth knowing.** Stat and achievement changes reach Steam when stored (every frame that set one, and at exit on macOS and

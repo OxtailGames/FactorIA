@@ -208,8 +208,7 @@ Result<void> ValidatorWallet::append_locked(const Json& line) {
     std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
     text.push_back('\n');
     if (text.size() > kMaxLineBytes)
-        return make_error("The wallet entry is " + std::to_string(text.size()) +
-                              " bytes, over the journal's line limit.",
+        return make_error("The wallet entry is " + std::to_string(text.size()) + " bytes, over the journal's line limit.",
                           "The player id or the idempotency key is too long.");
     std::FILE* f = open_append(fs::path_from_utf8(path_));
     if (!f)
@@ -278,8 +277,8 @@ Result<ValidatorWallet::CreditResult> ValidatorWallet::credit(const Credit& cred
 }
 
 Result<ValidatorWallet::SpendResult> ValidatorWallet::spend(const std::string& player, const std::string& currency,
-                                                            long long amount, const std::string& key,
-                                                            const std::string& reason, std::int64_t atMs) {
+                                                             long long amount, const std::string& key,
+                                                             const std::string& reason, std::int64_t atMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string k = key_of(player, key);
     const auto earlier = [&]() -> std::optional<SpendResult> {
@@ -444,11 +443,10 @@ PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* pr
             grant.store == "steam"
                 ? "Steam did not say who the player is"
                 : "the validator cannot tell whose balance this is: " +
-                      std::string(
-                          ctx.wallet->settings().unverifiedPlayers
-                              ? "the request has no playerId"
-                              : "only a Steam player is known to it (validator.json \"wallet\": "
-                                "{\"unverifiedPlayers\": true} keeps a balance for the playerId the game sends)");
+                      std::string(ctx.wallet->settings().unverifiedPlayers
+                                      ? "the request has no playerId"
+                                      : "only a Steam player is known to it (validator.json \"wallet\": "
+                                        "{\"unverifiedPlayers\": true} keeps a balance for the playerId the game sends)");
         FA_WARN("validator", "purchase {} of \"{}\" granted but not credited to a wallet: {}", grant.transactionId,
                 grant.productId, out.fields["reason"].get<std::string>());
         return out;
@@ -516,11 +514,10 @@ std::string text_field(const Json& body, const char* key, std::size_t maxBytes, 
     return s;
 }
 
-const char* kWalletBodies = "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, playerId?}; POST "
-                            "/v1/wallet/spend takes {v, gameId, "
-                            "nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} "
-                            "(docs/platform/PLATFORM_VALIDATOR.md, \"Currency "
-                            "kept on the server\").";
+const char* kWalletBodies =
+    "POST /v1/wallet/balance takes {v, gameId, nonce, ticket?, identity?, playerId?}; POST /v1/wallet/spend takes {v, gameId, "
+    "nonce, currency, amount, key, reason?, ticket?, identity?, playerId?} (docs/platform/PLATFORM_VALIDATOR.md, \"Currency "
+    "kept on the server\").";
 
 // Whose balance this request is about. A Steam ticket is asked of Steam (never the body's id); without a ticket only a validator
 // that says "unverifiedPlayers" takes the game's own playerId.
@@ -556,20 +553,18 @@ std::optional<ValidatorResponse> resolve_player(const ValidatorRequest& req, Val
         out.verified = false;
         return std::nullopt;
     }
-    return ctx.error(
-        req, 403, "player_not_verified",
-        "The validator cannot tell whose balance this is: the request has no store-verified player.",
-        "Send the player's Steam session ticket (\"ticket\", from platform.integrity.token). A game without "
-        "Steam sets validator.json \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the "
-        "playerId the game sends and proves nothing about who sends it.");
+    return ctx.error(req, 403, "player_not_verified",
+                     "The validator cannot tell whose balance this is: the request has no store-verified player.",
+                     "Send the player's Steam session ticket (\"ticket\", from platform.integrity.token). A game without "
+                     "Steam sets validator.json \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the "
+                     "playerId the game sends and proves nothing about who sends it.");
 }
 
 std::optional<ValidatorResponse> need_wallet(const ValidatorRequest& req, ValidatorContext& ctx) {
     if (ctx.wallet) return std::nullopt;
-    return ctx.error(
-        req, 403, "wallet_not_configured", "This validator keeps no currency.",
-        "Add a \"wallet\" section to the server's validator.json ({\"wallet\": {}}), or a \"currency\" to a "
-        "consumable of its \"products\" ({\"currency\": {\"gems\": 100}}).");
+    return ctx.error(req, 403, "wallet_not_configured", "This validator keeps no currency.",
+                     "Add a \"wallet\" section to the server's validator.json ({\"wallet\": {}}), or a \"currency\" to a "
+                     "consumable of its \"products\" ({\"currency\": {\"gems\": 100}}).");
 }
 
 ValidatorResponse wallet_unavailable(const ValidatorRequest& req, ValidatorContext& ctx, const Error& e) {
@@ -592,8 +587,8 @@ ValidatorResponse balance_route(const ValidatorRequest& req, ValidatorContext& c
 
 bool valid_spend_key(const std::string& key) {
     return !key.empty() && key.size() <= 128 && std::all_of(key.begin(), key.end(), [](unsigned char c) {
-        return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-';
-    });
+               return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-';
+           });
 }
 
 ValidatorResponse spend_route(const ValidatorRequest& req, ValidatorContext& ctx) {
@@ -612,18 +607,16 @@ ValidatorResponse spend_route(const ValidatorRequest& req, ValidatorContext& ctx
                          kWalletBodies);
     }
     if (!valid_currency_name(currency))
-        return ctx.error(
-            req, 400, "bad_request", "The wallet request's /currency \"" + currency + "\" is not a currency name.",
-            "Use 1 to 32 letters, digits, '_' or '-': the name of the product's \"currency\" in validator.json.");
+        return ctx.error(req, 400, "bad_request", "The wallet request's /currency \"" + currency + "\" is not a currency name.",
+                         "Use 1 to 32 letters, digits, '_' or '-': the name of the product's \"currency\" in validator.json.");
     if (amount < 1 || amount > kWalletMaxAmount)
         return ctx.error(req, 400, "bad_request",
                          "The wallet request's /amount " + std::to_string(amount) + " is out of range.",
                          "A spend takes a whole number from 1 to " + std::to_string(kWalletMaxAmount) + ".");
     if (!valid_spend_key(key))
-        return ctx.error(
-            req, 400, "bad_request", "The wallet request's /key is not an idempotency key.",
-            "Use 1 to 128 letters, digits, '.', '_', ':' or '-': the same key asked again takes nothing more "
-            "(a purchase of the game in the shop: \"shop-<n>\").");
+        return ctx.error(req, 400, "bad_request", "The wallet request's /key is not an idempotency key.",
+                         "Use 1 to 128 letters, digits, '.', '_', ':' or '-': the same key asked again takes nothing more "
+                         "(a purchase of the game in the shop: \"shop-<n>\").");
     Player who;
     if (auto r = resolve_player(req, ctx, who)) return *r;
     auto spent = ctx.wallet->spend(who.key, currency, amount, key, reason, ctx.nowMs());

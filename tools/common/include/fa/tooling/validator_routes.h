@@ -48,7 +48,7 @@ void register_health_route(ValidatorRoutes& routes);
 void register_purchase_route(ValidatorRoutes& routes);
 void register_time_route(ValidatorRoutes& routes);
 void register_steam_routes(ValidatorRoutes& routes);  // POST /v1/steam/init (validator_steam.cpp)
-void register_score_route(ValidatorRoutes& routes);   // validator_scores.h: POST /v1/score
+void register_score_route(ValidatorRoutes& routes);  // validator_scores.h: POST /v1/score
 
 struct ValidatorCatalog;
 // One warning per 10 s for the products a client asks for that validator.json's catalog does not have (a client can send them as
