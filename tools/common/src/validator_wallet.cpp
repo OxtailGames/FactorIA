@@ -401,6 +401,59 @@ std::string wallet_player_for_purchase(const ValidatorWalletSettings& settings, 
     return {};
 }
 
+std::optional<PurchaseCredit> purchase_credit_blocker(const ValidatorContext& ctx, const ValidatorProduct* product,
+                                                      const std::string& store, PurchaseKind kind,
+                                                      const std::string& playerId) {
+    if (!product || product->currency.empty() || kind != PurchaseKind::Consumable || !ctx.wallet) return std::nullopt;
+    if (!wallet_player_for_purchase(ctx.wallet->settings(), store, playerId).empty()) return std::nullopt;
+    PurchaseCredit out;
+    out.failed = true;
+    out.httpStatus = 403;
+    out.retryable = true;
+    out.code = "player_not_verified";
+    out.message = "The purchase would credit \"" + product->currency.begin()->first +
+                  "\" to the player's balance, but the validator cannot tell whose balance this is: " +
+                  (store == "steam"                           ? std::string("Steam did not say who the player is.")
+                   : ctx.wallet->settings().unverifiedPlayers ? std::string("the request has no usable playerId.")
+                                                              : std::string("only a Steam player is known to it."));
+    out.hint =
+        "Nothing was granted and the store has not been asked to finish the purchase: the game keeps it unfinished and "
+        "asks again. " +
+        std::string(ctx.wallet->settings().unverifiedPlayers
+                        ? "Send the player's id as \"playerId\" (platform.player.id, 1 to 200 characters without "
+                          "control characters)."
+                        : "Only a Steam player can be credited: set validator.json \"wallet\": "
+                          "{\"unverifiedPlayers\": true} to keep a balance for the playerId the game sends (nothing "
+                          "proves who sends it), or remove \"currency\" from the product.");
+    return out;
+}
+
+Result<void> check_wallet_credit_setup(const ValidatorServerSettings& settings, const ValidatorCheckers& checkers) {
+    if (settings.wallet.unverifiedPlayers) return {};
+    std::vector<std::string> unprovable;  // enabled stores that never say who the player is
+    for (const std::string& name : checkers.installed()) {
+        const StoreChecker* checker = checkers.find(name);
+        if (name != "steam" && checker && checker->enabled()) unprovable.push_back(name);
+    }
+    if (unprovable.empty()) return {};
+    std::vector<std::string> products;  // the consumables that credit a currency
+    for (const auto& [id, product] : settings.catalog.products)
+        if (!product.currency.empty() && product.type == PurchaseKind::Consumable) products.push_back(id);
+    if (products.empty()) return {};
+    return make_error(
+        "validator.json: the products " + join(products, ", ") + " have a \"currency\" (/products/" + products.front() +
+            "/currency) and are sold through " + join(unprovable, ", ") +
+            ", which cannot tell the validator whose balance to credit: only a Steam session ticket proves who the "
+            "player "
+            "is. A purchase would be granted and never credited (the player pays and gets nothing).",
+        "Either set \"wallet\": {\"unverifiedPlayers\": true}, which keeps a balance for the playerId the game sends "
+        "(nothing proves it: anyone who knows an id can read and spend that balance, so use it only when the currency "
+        "is "
+        "worth nothing outside the game), or remove the \"currency\" of those products, or disable the stores that "
+        "cannot prove "
+        "the player (\"enabled\": false). docs/platform/PLATFORM_VALIDATOR.md, \"Currency kept on the server\".");
+}
+
 PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* product, const GrantRecord& grant) {
     PurchaseCredit out;
     if (!product || product->currency.empty() || grant.kind != PurchaseKind::Consumable) return out;
@@ -448,12 +501,14 @@ PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* pr
     if (result->full) {
         out.failed = true;
         out.httpStatus = 409;
-        out.retryable = false;
+        out.retryable = true;  // the grant is stored and the player paid: the credit is asked again until it fits
         out.code = "wallet_full";
         out.message = "The player's balance of \"" + result->fullCurrency + "\" would pass the limit of " +
                       std::to_string(ctx.wallet->settings().maxBalance) + ".";
-        out.hint = "The purchase is granted but not credited. Raise validator.json \"wallet\".\"maxBalance\" and ask "
-                   "again, or let the player spend first.";
+        out.hint =
+            "The purchase is granted and recorded, and the currency is not credited yet: the game keeps it "
+            "unfinished and asks again, which credits it once the balance has room (let the player spend first, or "
+            "raise validator.json \"wallet\".\"maxBalance\").";
         return out;
     }
     out.fields["credited"] = true;

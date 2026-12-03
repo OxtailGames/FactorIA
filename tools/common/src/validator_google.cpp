@@ -512,7 +512,12 @@ private:
         request.maxResponseBytes = kMaxAnswerBytes;
         if (hooks_.transport) return hooks_.transport(request);
         // The platform client lives as long as the process: a request may still be finishing inside it.
+        // The curl client off Windows: the system client of macOS is for the game thread only (validator_apple.cpp does the same).
+#if defined(_WIN32)
         static HttpClient* client = make_system_http_client().release();
+#else
+        static HttpClient* client = make_curl_http_client().release();
+#endif
         HttpResponse failure;
         if (!client->available()) {
             failure.error = "this machine cannot send HTTP requests: " + client->unavailable_reason();

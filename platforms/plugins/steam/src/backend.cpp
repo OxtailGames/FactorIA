@@ -250,6 +250,7 @@ void run_frame() {
             log(3, "a Steam callback (" + std::to_string(id) + ") failed");
         }
     }
+    expire_tickets();
     flush_stats();
 }
 

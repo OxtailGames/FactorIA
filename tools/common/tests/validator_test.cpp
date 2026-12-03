@@ -243,6 +243,16 @@ TEST_CASE("validator: a purchase is granted, answered signed and a second reques
     const auto v3 = verify(other, "purchase", nonce_of(8));
     CHECK(v3.code == "transaction_mismatch");
     CHECK(app->journal().size() == 1);
+
+    // A request that knows nothing of the first purchase (another receipt) is judged by the store first: a wrong receipt is a bad
+    // receipt, and does not tell the sender that the transaction id exists. Only a valid receipt for another product meets the 409.
+    const auto wrong = post(*app, "/v1/purchase", purchase_body(nonce_of(9), "fake-1", "gems5", "not-a-fake-receipt"));
+    CHECK(wrong.status == 403);
+    CHECK(verify(wrong, "purchase", nonce_of(9)).code == "invalid_receipt");
+    const auto valid = post(*app, "/v1/purchase", purchase_body(nonce_of(10), "fake-1", "gems5", "fake-receipt-2"));
+    CHECK(valid.status == 409);
+    CHECK(verify(valid, "purchase", nonce_of(10)).code == "transaction_mismatch");
+    CHECK(app->journal().size() == 1);
 }
 
 TEST_CASE("validator: the journal is one JSON line per grant and survives a restart") {

@@ -328,7 +328,8 @@ TEST_CASE("wallet routes: a purchase credits the player once, the balance and th
 
     const auto plain = rig.buy("t3", "alice", "no_ads");  // a product without currency: no wallet object
     // (it is not a consumable, so the purchase kind of the request must match the catalog: only the wallet matters here)
-    if (plain.ok) CHECK_FALSE(plain.payload.contains("wallet"));
+    REQUIRE_MESSAGE(plain.ok, plain.message);
+    CHECK_FALSE(plain.payload.contains("wallet"));
 
     const auto bal = rig.balance(game_player("alice"));
     REQUIRE_MESSAGE(bal.ok, bal.message);
@@ -411,18 +412,140 @@ TEST_CASE("wallet routes: the balance survives a restart of the validator") {
     CHECK(rig.spend(game_player("alice"), "gems", 25, "k1").payload["duplicate"] == true);
 }
 
-TEST_CASE("wallet routes: without a verified player the validator says what to send") {
-    Rig rig(R"({"fake":{"enabled":true},"products":{"gems_100":{"type":"consumable","currency":{"gems":100}}}})");
+TEST_CASE("wallet routes: a store that cannot prove the player and a product with currency do not start") {
+    // W1: the player would pay and get nothing, so the configuration is refused at startup, with the way out.
+    testing::TempDir tmp;
+    write_text(tmp.path / "validator.json",
+               R"({"fake":{"enabled":true},"products":{"gems_100":{"type":"consumable","currency":{"gems":100}},
+                                                         "no_ads":{"type":"nonConsumable"}}})");
+    ValidatorOptions o;
+    o.dataDir = fs::path_to_utf8(tmp.path / "data");
+    o.configPath = fs::path_to_utf8(tmp.path / "validator.json");
+    o.gameId = kGame;
+    o.env = [](const std::string& n) -> std::string { return n == kPackSigningSeedEnv ? kSeedHex : ""; };
+    auto r = ValidatorApp::create(o, nullptr);
+    REQUIRE_FALSE(r.ok());
+    const std::string text = r.error().to_string();
+    CHECK(text.find("gems_100") != std::string::npos);
+    CHECK(text.find("no_ads") == std::string::npos);
+    CHECK(text.find("fake") != std::string::npos);
+    CHECK(text.find("unverifiedPlayers") != std::string::npos);
+    CHECK(text.find("currency") != std::string::npos);
+
+    // The same products without that store start, and so does the store with unverifiedPlayers set.
+    write_text(tmp.path / "validator.json",
+               R"({"fake":{"enabled":true},"wallet":{"unverifiedPlayers":true},
+                   "products":{"gems_100":{"type":"consumable","currency":{"gems":100}}}})");
+    CHECK(ValidatorApp::create(o, nullptr).ok());
+}
+
+namespace {
+// A checker of a store that is on and says nothing about who the player is (Google, Apple), or of Steam (which does).
+class NamedChecker final : public StoreChecker {
+public:
+    NamedChecker(std::string name, bool on) : name_(std::move(name)), on_(on) {}
+    std::string store() const override { return name_; }
+    Result<void> configure(const Json&, const std::string&) override { return {}; }
+    bool enabled() const override { return on_; }
+    std::string describe() const override { return name_; }
+    CheckOutcome check(const CheckContext&) const override { return CheckOutcome::refused("test", "test", "test"); }
+
+private:
+    std::string name_;
+    bool on_;
+};
+}  // namespace
+
+TEST_CASE("wallet setup check: Steam alone starts, Google (with or without Steam) does not unless unverifiedPlayers") {
+    ValidatorServerSettings settings;
+    settings.catalog.present = true;
+    ValidatorProduct gems;
+    gems.currency["gems"] = 100;
+    settings.catalog.products["gems_100"] = gems;
+    ValidatorProduct noAds;
+    noAds.type = PurchaseKind::NonConsumable;
+    settings.catalog.products["no_ads"] = noAds;
+
+    ValidatorCheckers steamOnly;
+    steamOnly.install(std::make_unique<NamedChecker>("steam", true));
+    CHECK(check_wallet_credit_setup(settings, steamOnly).ok());
+
+    ValidatorCheckers both;
+    both.install(std::make_unique<NamedChecker>("steam", true));
+    both.install(std::make_unique<NamedChecker>("google", true));
+    auto refused = check_wallet_credit_setup(settings, both);
+    REQUIRE_FALSE(refused.ok());
+    const std::string text = refused.error().to_string();
+    CHECK(text.find("gems_100") != std::string::npos);
+    CHECK(text.find("no_ads") == std::string::npos);
+    CHECK(text.find("google") != std::string::npos);
+    CHECK(text.find("unverifiedPlayers") != std::string::npos);
+
+    // A store that is off proves nothing is sold through it; so does a catalog without a crediting consumable.
+    ValidatorCheckers googleOff;
+    googleOff.install(std::make_unique<NamedChecker>("steam", true));
+    googleOff.install(std::make_unique<NamedChecker>("google", false));
+    CHECK(check_wallet_credit_setup(settings, googleOff).ok());
+    ValidatorServerSettings plain;
+    plain.catalog.present = true;
+    plain.catalog.products["no_ads"] = noAds;
+    CHECK(check_wallet_credit_setup(plain, both).ok());
+
+    settings.wallet.unverifiedPlayers = true;
+    CHECK(check_wallet_credit_setup(settings, both).ok());
+}
+
+TEST_CASE("wallet routes: a purchase that must credit but has no player is refused before the grant is written") {
+    Rig rig(kFakeConfig);  // unverifiedPlayers true: the game's playerId names the wallet
     int status = 0;
-    auto r = rig.post("/v1/wallet/balance", rig.body(game_player("alice")), "error", &status);
-    CHECK(r.code == "player_not_verified");
+    Json fields = Json::object({{"store", "fake"},
+                                {"productId", "gems_100"},
+                                {"transactionId", "t1"},
+                                {"receipt", "fake-receipt-t1"},
+                                {"productType", "consumable"}});
+    auto refused = rig.post("/v1/purchase", rig.body(fields), "error", &status);
+    CHECK(refused.code == "player_not_verified");
     CHECK(status == 403);
-    CHECK(r.hint.find("unverifiedPlayers") != std::string::npos);
-    // A purchase is granted but not credited, and the answer says why.
+    CHECK(refused.retryable);
+    CHECK(refused.hint.find("playerId") != std::string::npos);
+    // Nothing was granted: the same receipt with a player is a first purchase, credited.
     const auto bought = rig.buy("t1", "alice");
     REQUIRE_MESSAGE(bought.ok, bought.message);
-    CHECK(bought.payload["wallet"]["credited"] == false);
-    CHECK(bought.payload["wallet"]["reason"].get<std::string>().find("unverifiedPlayers") != std::string::npos);
+    CHECK(bought.payload["wallet"]["credited"] == true);
+    CHECK(bought.payload["wallet"]["duplicate"] == false);
+    CHECK(bought.payload["wallet"]["balances"]["gems"] == 100);
+    CHECK(rig.balance(game_player("alice")).payload["balances"]["gems"] == 100);
+    // A product without currency needs no player.
+    fields["productId"] = "no_ads";
+    fields["productType"] = "nonConsumable";
+    fields["transactionId"] = "t2";
+    fields["receipt"] = "fake-receipt-t2";
+    const auto plain = rig.post("/v1/purchase", rig.body(fields), "purchase");
+    CHECK_MESSAGE(plain.ok, plain.message);
+}
+
+TEST_CASE("wallet routes: wallet_full after the grant is retryable and says how to make room") {
+    Rig rig(R"({"fake":{"enabled":true},"wallet":{"unverifiedPlayers":true,"maxBalance":150},
+                "products":{"gems_100":{"type":"consumable","currency":{"gems":100}}}})");
+    REQUIRE(rig.buy("t1", "alice").ok);
+    int status = 0;
+    Json fields = Json::object({{"store", "fake"},
+                                {"productId", "gems_100"},
+                                {"transactionId", "t2"},
+                                {"receipt", "fake-receipt-t2"},
+                                {"productType", "consumable"},
+                                {"playerId", "alice"}});
+    const auto full = rig.post("/v1/purchase", rig.body(fields), "error", &status);
+    CHECK(full.code == "wallet_full");
+    CHECK(status == 409);
+    CHECK(full.retryable);
+    CHECK(full.hint.find("spend") != std::string::npos);
+    // The player spends, the game asks again with the same receipt: credited, once.
+    REQUIRE(rig.spend(game_player("alice"), "gems", 60, "room").ok);
+    const auto again = rig.buy("t2", "alice");
+    REQUIRE_MESSAGE(again.ok, again.message);
+    CHECK(again.payload["wallet"]["credited"] == true);
+    CHECK(again.payload["wallet"]["balances"]["gems"] == 140);
 }
 
 TEST_CASE("wallet routes: a validator without wallet settings refuses and says how to add it") {
@@ -486,23 +609,29 @@ const char* kSteamConfig =
 TEST_CASE("wallet identity: a Steam ticket names the player, the body's playerId never does") {
     SteamWorld world;
     Rig rig(kSteamConfig);
-    // Seed player A's balance through the journal (a Steam purchase credit does the same through the checker).
+    // Seed player A's balance through a second wallet on the same folder (a Steam purchase credit writes the same line).
     REQUIRE(rig.app);
     {
+        auto seed = open_wallet(rig.tmp.path / "data", settings());
+        REQUIRE(seed->credit(credit_of(std::string("steam:") + kSteamPlayer, "purchase:steam:seed", 100)).ok());
         const auto a = rig.balance(Json::object({{"ticket", "aa11"}}));
         REQUIRE_MESSAGE(a.ok, a.message);
         CHECK(a.payload["player"] == std::string("steam:") + kSteamPlayer);
         CHECK(a.payload["verified"] == true);
-        CHECK(a.payload["balances"].empty());
+        CHECK(a.payload["balances"]["gems"] == 100);
     }
     // A body that claims another id with A's ticket gets A's balance: the id of the body is ignored.
     const auto claim = rig.balance(Json::object({{"ticket", "aa11"}, {"playerId", kSteamOther}}));
     REQUIRE_MESSAGE(claim.ok, claim.message);
     CHECK(claim.payload["player"] == std::string("steam:") + kSteamPlayer);
-    // The other player's ticket is another balance.
-    const auto b = rig.balance(Json::object({{"ticket", "bb22"}}));
+    CHECK(claim.payload["balances"]["gems"] == 100);
+    // The other player's ticket is another balance: empty, and it cannot spend A's gems, whatever id the body claims.
+    const auto b = rig.balance(Json::object({{"ticket", "bb22"}, {"playerId", kSteamPlayer}}));
     REQUIRE(b.ok);
     CHECK(b.payload["player"] == std::string("steam:") + kSteamOther);
+    CHECK(b.payload["balances"].empty());
+    CHECK(rig.spend(Json::object({{"ticket", "bb22"}, {"playerId", kSteamPlayer}}), "gems", 1, "steal").code ==
+          "insufficient_funds");
     // Steam refuses the ticket: nothing is read or spent.
     int status = 0;
     auto bad = rig.post("/v1/wallet/balance", rig.body(Json::object({{"ticket", "dead"}})), "error", &status);
@@ -515,8 +644,11 @@ TEST_CASE("wallet identity: a Steam ticket names the player, the body's playerId
     bad = rig.post("/v1/wallet/balance", rig.body(game_player(kSteamPlayer)), "error", &status);
     CHECK(bad.code == "player_not_verified");
     CHECK(status == 403);
-    // A spend with A's ticket takes from A only.
-    CHECK(rig.spend(Json::object({{"ticket", "aa11"}}), "gems", 1, "k").code == "insufficient_funds");
+    // A spend with A's ticket takes from A only, and A still has what B could not take.
+    const auto spent = rig.spend(Json::object({{"ticket", "aa11"}}), "gems", 30, "k");
+    REQUIRE_MESSAGE(spent.ok, spent.message);
+    CHECK(spent.payload["balance"] == 70);
+    CHECK(rig.balance(Json::object({{"ticket", "bb22"}})).payload["balances"].empty());
 }
 
 TEST_CASE("wallet identity: a purchase credit goes to the SteamID64 the order proved") {

@@ -12,9 +12,23 @@
 
 namespace fa {
 
+namespace {
+
+// The tick ratio does not change while the process runs: ask once (numer 0 when the system refused).
+const mach_timebase_info_data_t& timebase() {
+    static const mach_timebase_info_data_t tb = [] {
+        mach_timebase_info_data_t t{};
+        if (mach_timebase_info(&t) != KERN_SUCCESS) t = {};
+        return t;
+    }();
+    return tb;
+}
+
+}  // namespace
+
 std::int64_t boot_clock_ms() {
-    mach_timebase_info_data_t tb{};
-    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.denom != 0) {
+    const mach_timebase_info_data_t& tb = timebase();
+    if (tb.denom != 0) {
         // ticks * numer / denom nanoseconds, split so the product cannot overflow 64 bits after many days of uptime.
         const std::uint64_t ticks = mach_continuous_time();
         const std::uint64_t whole = ticks / tb.denom, rest = ticks % tb.denom;

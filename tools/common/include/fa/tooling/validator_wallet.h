@@ -130,4 +130,16 @@ struct PurchaseCredit {
 };
 PurchaseCredit credit_purchase(ValidatorContext& ctx, const ValidatorProduct* product, const GrantRecord& grant);
 
+// Asked BEFORE a purchase is granted: a consumable whose product has a "currency" but whose player the validator cannot name (see
+// wallet_player_for_purchase) would be granted and never credited, so the route refuses it with this answer (`failed`, retryable:
+// nothing is written, the game asks again with the player's id). Nothing when the purchase credits nothing or has a player.
+std::optional<PurchaseCredit> purchase_credit_blocker(const ValidatorContext& ctx, const ValidatorProduct* product,
+                                                      const std::string& store, PurchaseKind kind,
+                                                      const std::string& playerId);
+
+// At start: a validator whose enabled stores (other than Steam) cannot name the player, with products that credit a currency and
+// without "wallet": {"unverifiedPlayers": true}, would take the players' money and credit nothing. An error that names the
+// products, the stores and the three ways out.
+Result<void> check_wallet_credit_setup(const ValidatorServerSettings& settings, const ValidatorCheckers& checkers);
+
 }  // namespace fa

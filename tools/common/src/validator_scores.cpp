@@ -20,6 +20,7 @@
 #include "fa/runtime/score_gate.h"
 #include "fa/services/platform.h"
 #include "fa/tooling/self_update.h"
+#include "fa/tooling/validator_steam.h"
 
 namespace fa {
 
@@ -158,7 +159,8 @@ std::string form_encode(const std::string& s) {
 }  // namespace
 
 struct ValidatorScores::Parsed {
-    std::string store, boardId, storeBoardId, proof, level, order, period, periodKey, playerId, version;
+    std::string store, boardId, storeBoardId, proof, level, order, period, periodKey, playerId, version, ticket,
+        identity;
     long long score = 0;
     std::optional<long long> timeMs;
     std::uint64_t frame = 0, seed = 1;
@@ -506,6 +508,8 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         p.period = text_field(b, "period", 16, false);
         p.periodKey = text_field(b, "periodKey", 32, false);
         p.playerId = text_field(b, "playerId", 256, false);
+        p.ticket = text_field(b, "ticket", 16 * 1024, false);
+        p.identity = text_field(b, "identity", 512, false);
         p.score = *int_field(b, "", "score", -9000000000000000LL, 9000000000000000LL, true);
         p.timeMs = int_field(b, "", "timeMs", 0, 9000000000000LL, false);
         p.frame = static_cast<std::uint64_t>(*int_field(b, "", "frame", 0, 1000000000LL, true));
@@ -592,6 +596,22 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
     // 2. The limits (cheap): also for a replay, where the replay then has to reproduce the level and time it sent.
     if (auto r = check_limits(*board, p.score, p.level, p.timeMs))
         return ctx.error(req, r->status, r->code, r->message, r->hint, r->retryable);
+
+    // The player of a score that goes to Steam is the one Steam's session ticket names, never the id the body claims: a recording
+    // is a proof of the run, not of whose it is. Asked before the replay starts, so a request that Steam refuses costs no child.
+    if (settings_.steam.enabled && p.store == "steam") {
+        if (p.ticket.empty())
+            return ctx.error(
+                req, 403, "invalid_ticket", "A Steam score must carry the player's session ticket.",
+                "Send \"ticket\" (the steam plugin's platform.integrity.token) and \"identity\" (the challenge it "
+                "was made for); the engine's score gate does it when the Steam backend offers the \"integrity\" "
+                "service (Steamworks SDK 1.57 or newer).");
+        const SteamTicketResult who = steam_resolve_ticket(*ctx.checkers, p.ticket, p.identity);
+        if (!who.ok())
+            return ctx.error(req, who.refusal.httpStatus, who.refusal.code, who.refusal.message, who.refusal.hint,
+                             who.refusal.retryable);
+        p.playerId = who.steamId;
+    }
 
     // The pool counts every request that holds one of the server's workers for long: a replay (its child, and the forward after
     // it) and a Steam forward of a score with limits only. Taken once per request, given back when the request ends.

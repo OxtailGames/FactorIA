@@ -4,8 +4,9 @@
 // units, updated at each clock tick: up to 15.6 ms steps), not through GetTickCount64 or QueryPerformanceCounter:
 // the popular speed tools hook those functions, and a hook does not see a plain memory read, so this clock keeps its
 // real speed and the guarded clock and the speed check (fa/core/speed_watch.h) can tell. GetTickCount64 is only the
-// fallback when the page reads 0 or does not settle (a system that does not fill that field: never seen, kept so the
-// clock never reads 0 by a surprise).
+// fallback when the page reads 0 or does not settle (the read gives up after 32 tries, each one a few nanoseconds, so a
+// kernel that keeps writing the field is not waited for; a system that does not fill it: never seen, kept so the clock
+// never reads 0 by a surprise).
 // UNTESTED here: compiled only by the Windows CI job; check on a Windows machine that a sleep and a hibernation add to
 // it. The boot id is the process session id, not the registry's PrefetchParameters BootId: that counter belongs to the
 // prefetcher, may be absent or stop counting with it (SysMain) off, and a stale id would make two boots one. The

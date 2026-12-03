@@ -355,6 +355,9 @@ struct ScoreGateRequest {
     std::optional<long long> timeMs;
     std::string order, period, periodKey;
     std::string playerId;     // the signed-in player's id, "" when unknown
+    // Steam: the session ticket (platform.integrity.token) and the challenge it was made for, "" when the game sent none; the
+    // validator asks Steam who the player is from them and ignores `playerId`.
+    std::string ticket, identity;
     std::uint64_t frame = 0;  // the engine frame the game called submit in (the replay runs up to it)
 };
 

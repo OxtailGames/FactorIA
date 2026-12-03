@@ -36,6 +36,26 @@ public:
     }
 };
 
+// The Steam plugin as far as the script sees it: backend "steam" with the integrity service. A ticket is "ticket-<n>", numbered
+// from 1 as the plugin makes them, so a test counts how many the script asked for.
+class SteamLikeBackend final : public PlatformBackend {
+public:
+    int tickets = 0;
+    std::string name() const override { return "steam"; }
+    std::vector<std::string> services() const override {
+        std::vector<std::string> all = platform_services_all();
+        all.push_back("integrity");
+        return all;
+    }
+    void request(std::uint64_t id, const std::string& method, const Json&, const PlatformSink& sink) override {
+        if (method == "integrity.token") {
+            sink.complete(id, Json::object({{"token", "ticket-" + std::to_string(++tickets)}}));
+            return;
+        }
+        sink.complete(id, Json::object());
+    }
+};
+
 inline void write_file(const std::filesystem::path& root, const std::string& rel, const std::string& text) {
     auto p = root / rel;
     std::filesystem::create_directories(p.parent_path());
@@ -132,6 +152,13 @@ struct TestHost : ScriptHost {
         auto backend = std::make_unique<StoreLikeBackend>();
         storeLikeBackend = backend.get();
         platformServices.set_backend(std::move(backend), "the test host pretends to be a store plugin");
+    }
+    // The backend of the Steam plugin (name "steam", with "integrity") instead of the fake one.
+    SteamLikeBackend* steamLikeBackend = nullptr;
+    void use_steam_like_platform_backend() {
+        auto backend = std::make_unique<SteamLikeBackend>();
+        steamLikeBackend = backend.get();
+        platformServices.set_backend(std::move(backend), "the test host pretends to be the Steam plugin");
     }
     const I18n* i18n() override { return &loc; }
     std::string set_language(std::string_view language) override {  // what Engine::switch_language does

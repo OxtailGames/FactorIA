@@ -86,6 +86,10 @@ public:
         if (!request.level.empty()) fields["level"] = request.level;
         if (request.timeMs) fields["timeMs"] = *request.timeMs;
         if (!request.playerId.empty()) fields["playerId"] = request.playerId;
+        if (!request.ticket.empty()) {
+            fields["ticket"] = request.ticket;
+            if (!request.identity.empty()) fields["identity"] = request.identity;
+        }
         if (request.proof == "replay") {
             std::size_t jsonBytes = 0;
             std::string tooBig;

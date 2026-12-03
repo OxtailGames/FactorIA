@@ -270,12 +270,28 @@ validator, so the number the game shows is the server's.
 credits (a non-consumable or a subscription with `currency` is an error at start, with its JSON pointer). A purchase of quantity 3
 credits three times the amounts. The optional `wallet` section holds `unverifiedPlayers` (boolean, default false, below) and
 `maxBalance` (whole number, default 1,000,000,000): the most one currency of one player may hold. A credit that would pass it is
-refused with `wallet_full` and nothing is credited; the grant stays and the game may ask again. A validator whose file has neither
-a product `currency` nor a `wallet` section keeps no wallet: the wallet routes answer `wallet_not_configured`.
+refused with `wallet_full` (409, **retryable**) and nothing is credited: the purchase is granted and recorded (the player paid), the
+hint says to let the player spend first or raise `maxBalance`, and the game, which keeps the purchase unfinished, asks again with the
+same receipt until the balance has room (the credit is made once). A validator whose file has neither a product `currency` nor a
+`wallet` section keeps no wallet: the wallet routes answer `wallet_not_configured`.
+
+**A consumable with `currency` needs a player to credit.** `factoria validator` does not start when a store that cannot prove who the
+player is (Google Play, Apple or the fake store, below) is enabled, a consumable has `currency` and `wallet.unverifiedPlayers` is
+off: the error names the products and the stores and says the three ways out (set `"wallet": {"unverifiedPlayers": true}` after
+reading what it means below, remove `currency` from those products, or switch those stores off). With `unverifiedPlayers` on, a
+purchase that arrives without a `playerId` is refused **before** it is recorded, with the retryable `player_not_verified` (403): the
+player is never charged for gems nobody can credit; the game sends the purchase again with its `playerId`.
+
+**Adding `currency` to a product already sold.** The credit is made whenever a purchase is validated, so a purchase recorded
+before the product had `currency` is credited when its receipt is sent again (a game that restores purchases does, and the
+credit is keyed by the transaction, so once). Plan for it: add `currency` before the first sale, or accept that a restore pays the
+old buyers. **A refund or a charge-back does not take credited currency back**: the validator only credits and spends, and a
+purchase the store later voids leaves the balance as it is (the gems are not clawed back). A game that must reverse them does it with its own server.
 
 **Credit.** `POST /v1/purchase` answers as always and, for a product with `currency`, adds a `wallet` object to the signed
 entitlement: `{ credited: true, player, duplicate, amounts, balances }`, or `{ credited: false, reason }` when the validator cannot
-say whose balance it is (for example a purchase of a store that proves no player, with `unverifiedPlayers` off). A purchase credits
+say whose balance it is: a grant recorded earlier without a player (before the product had `currency`) that is sent again. A new
+purchase never gets that answer: it is credited or refused first (above). A purchase credits
 once however many times the game asks: the credit is keyed by `purchase:<store>:<transactionId>`, and `duplicate: true` says it was
 credited before. If the journal cannot be written the purchase answer is the retryable `wallet_unavailable` error and nothing is
 half done: the grant stays and the game asks again.
@@ -292,7 +308,7 @@ A **spend is idempotent by its key**: the same key with the same currency and am
 another amount or currency is a `409 idempotency_conflict`. A balance never goes below zero: a spend of more than the balance is a
 `409 insufficient_funds` and takes nothing. Errors, each signed: `wallet_not_configured` (403), `player_not_verified` (403),
 `bad_request` (400, with the field's pointer), `insufficient_funds` (409), `idempotency_conflict` (409), `wallet_unavailable`
-(503, retryable: nothing was changed), `wallet_full`.
+(503, retryable: nothing was changed), `wallet_full` (409, retryable, on `/v1/purchase`).
 
 **Who the player is, and what that proves.** The validator never takes a player from the body when a store can prove one:
 
@@ -303,8 +319,8 @@ another amount or currency is a `409 idempotency_conflict`. A balance never goes
   leaks can be replayed** until Steam's own expiry. It proves whose account it is, not that the request is live, and a leaked
   ticket lets someone read that balance or spend it.
 - **Every other store (Google Play, Apple, fake).** Nothing a store gives the game proves who sends a request today. With
-  `unverifiedPlayers` off (the default) the wallet routes refuse these players with `player_not_verified` and a purchase of theirs
-  credits nothing (`credited: false`). With `"wallet": {"unverifiedPlayers": true}` the validator keeps a balance for the
+  `unverifiedPlayers` off (the default) the wallet routes refuse these players with `player_not_verified`, and the validator does
+  not start when such a store sells a product with `currency` (above). With `"wallet": {"unverifiedPlayers": true}` the validator keeps a balance for the
   `playerId` the game sends (`game:<playerId>`, `verified: false`). **That proves nothing**: anyone who knows or guesses a player
   id can read and spend that balance, and a patched game can credit itself by replaying a receipt of its own. Use it for a game
   where the balance is not worth stealing, or behind your own sign-in; never as protection.
@@ -432,7 +448,8 @@ which is how the validator reads what its child run submitted.
 | `score`, `proof`, `level?`, `timeMs?` | What the call said. |
 | `order`, `period` | The board's order and period, for information, **ignored**: the validator takes both from the build's catalog. |
 | `periodKey` | The date of a daily board (`"2026-10-23"`) or the Monday of a weekly one: the game's claim of which period the run belongs to. Only the catalog's period decides whether it is used (an `allTime` board ignores it), and it must be a valid `YYYY-MM-DD` (a Monday for a weekly board) within the last 7 days (14 for a weekly board) and at most 1 day ahead of the validator's UTC date, else `400 bad_period_key`: a request cannot name a board of another day or one that does not exist. The replay does not know the player's calendar, so inside that window the date is the player's own word. |
-| `playerId?` | The store's id of the player (what `platform.player` says). The game's claim: it is not checked and not part of the match. **Until the validator checks the store's session ticket, anyone who holds a valid recording can post it under another SteamID64**: a proof says the run is real, not whose it is. |
+| `ticket?`, `identity?` | The Steam session ticket (`platform.integrity.token`) and the challenge it was made for. **Required when `store` is `"steam"` and the validator forwards to Steam**: a score without a ticket is refused `403 invalid_ticket`. The validator asks Steam who the ticket belongs to (the same `ISteamUserAuth` check as the purchase routes, so the validator needs the `steam` store section next to `scores.steam`) and the score is posted for that SteamID64. The engine's score gate sends both when the Steam backend offers the `integrity` service. |
+| `playerId?` | The store's id of the player (what `platform.player` says). The game's claim: for a score that goes to Steam it is **ignored** (the ticket's player is used); for another store it is not checked and not part of the match, and a proof says the run is real, not whose it is. |
 | `frame` | The frame the game submitted at. |
 | `build` | `{version}`: the project's `version`, the identity of the build. |
 | `seed` | The run's random seed (the replay starts with it). The player's game chooses it, and the validator accepts whichever it is: **a player can look for a seed that gives a high score offline** (the engine is deterministic, so a seed is a replayable roll). A game whose score does not depend on `game.random` has nothing to search; a game that does should draw its levels from a fixed seed of its own (a constant, or the day's date for a daily board) instead of the run's seed. |
@@ -522,10 +539,10 @@ so the answer says `forwarded: false` and the game submits to the store after th
 | `baseUrl` | The Steam Web API's base (default `https://partner.steam-api.com`). It must be `https` (the publisher key travels in the request), except for a loopback address, which tests point at a local fake. |
 
 The score is sent with `scoremethod=KeepBest` (Steam keeps the better one by the board's own order). Steam's board of a daily or
-weekly period is the one named `<store name> <periodKey>`, as the game's backend makes it; the store name and the period are the build catalog's, the key is the checked `periodKey`. A name the Steam list does not have is answered `unknown_store_board`, and the list is read again at most every 30 s. The score must fit 32 bits and the player's
-`playerId` must be a SteamID64 (`player_required` otherwise). **Steam's answer is read as documented for the partner API (a `result`
-of 1 and `global_rank_new`, `score_changed` when it gives them); that format was not checked against a live Steam.** The `playerId` is
-what the game says it is: the replay proves the run, not whose it was (Steam login tickets are a later step).
+weekly period is the one named `<store name> <periodKey>`, as the game's backend makes it; the store name and the period are the build catalog's, the key is the checked `periodKey`. A name the Steam list does not have is answered `unknown_store_board`, and the list is read again at most every 30 s. The score must fit 32 bits and the player is a SteamID64
+(`player_required` otherwise). **Steam's answer is read as documented for the partner API (a `result`
+of 1 and `global_rank_new`, `score_changed` when it gives them); that format was not checked against a live Steam.** The player is
+the ticket's player (`ISteamUserAuth`), never the body's `playerId`: the replay proves the run, the ticket proves whose it is. A ticket that leaks can be replayed until Steam's own expiry, as for the wallet (above).
 
 **What a proof does not do.** A replay proves that *this build* gives *this score* for *these inputs*. It does not prove that a human
 pressed them: a bot that plays well is a valid recording. It cannot see a save file, the store, the clock or the network, so a game

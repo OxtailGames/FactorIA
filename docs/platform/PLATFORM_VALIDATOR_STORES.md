@@ -207,7 +207,9 @@ the product.
 2. The game announces the order to the plugin, `plugins.steam.expectOrder(order.orderId, order.itemId)`, and the player approves it in the
    Steam overlay. Steam sends `MicroTxnAuthorizationResponse_t`; the plugin turns it into a `purchase` event (`transactionId` and
    `receipt` are the order id). With `platform.purchases.validate` on, the event goes through the validator like any purchase:
-   `POST /v1/purchase` with `store: "steam"`, which carries a fresh ticket the same way. A declined order is a `failed` event with
+   `POST /v1/purchase` with `store: "steam"`, which carries a ticket the same way (`integrityToken`, and the challenge as
+   `integrityChallenge`; the script reuses one ticket for about a minute, the plugin cancels each ticket five minutes after it
+   gave it, and a new ticket never cancels another one). **A Steam purchase without a ticket is refused** (`invalid_ticket`). A declined order is a `failed` event with
    `code: "cancelled"`.
 3. The checker calls `QueryTxn`. When the order is `Approved` it calls `FinalizeTxn` (Steam charges the player then) and asks again; it
    grants only an order Steam reports as `Succeeded`, for the player of the order (the grant's `playerId`). A retry of a finished order
@@ -217,9 +219,15 @@ An engine-driven `platform.purchases.buy` for Steam microtransactions (one call 
 exist yet: a game writes the three steps above in its script (`http.fetch` for the init request, using the signed answer's fields).
 
 **What is checked.** The order id is the only thing of the request that is believed: the player, the item, the quantity and the amount come
-from Steam, and the type and the item id from the catalog. When the ticket of the purchase request is present it must belong to the
-order's player. When the catalog entry has an `amount`, an order of one unit must have paid exactly that (a quantity above one is not
-compared: Steam's amount is the line's total). An order must hold exactly one item.
+from Steam, and the type and the item id from the catalog. The ticket of the purchase request is required and must belong to the
+order's player (the order id alone, which a screenshot or a log can show, never has an order finalised). **Everything about the
+order is judged before `FinalizeTxn`, so a player is never charged for an order that is then refused:** it must hold exactly one item,
+the item must be the product's `itemId` (`product_mismatch`), and, for an order that is still `Approved` (the one this validator
+started with the catalog's price), an order of one unit must have paid exactly the catalog's `amount` (a quantity above one is not
+compared: Steam's amount is the line's total) and when Steam reports a currency it must be the product's (`amount_mismatch`). After
+`FinalizeTxn`, and for an order that is already `Succeeded` when first asked about (a retry of a purchase that was charged), only the
+item and the player are checked again: Steam converts the amount to the player's wallet currency as the transaction is finalised, so a
+different amount or currency there is written to the log and never refused. The sandbox test should show what `QueryTxn` reports.
 
 | Refusal `code` | When | Retryable |
 |---|---|---|
@@ -229,13 +237,15 @@ compared: Steam's amount is the line's total). An order must hold exactly one it
 | `invalid_ticket` | The ticket is empty, not hex, too long, or Steam does not accept it. | no |
 | `player_banned` | Steam says the account is banned from this publisher's games. | no |
 | `order_not_yours` | The ticket belongs to another player than the order. | no |
-| `transaction_not_found` | Steam does not know the order (`404`). | no |
+| `transaction_not_found` | Steam does not know the order (`404`): Steam answered error code 8 with a text that says so. Another error is taken for an outage and asked again. | no |
+| `product_mismatch` | The order is for another item than the product's. | no |
 | `purchase_pending` | The player has not approved the order yet (`409`): ask again after the overlay's answer. | yes |
 | `purchase_failed` | Steam says the order failed: nobody was charged. | no |
 | `purchase_voided` | Refunded, partly refunded or charged back. | no |
 | `unsupported_order` | The order does not hold exactly one item. | no |
-| `amount_mismatch` | The order paid another amount than the catalog's price. | no |
-| `steam_order_refused` | (init) Steam refused `InitTxn`; the hint says Steam's error. | no |
+| `amount_mismatch` | An order not yet finalised has another amount, or another currency, than the catalog says. | no |
+| `unknown_product` | (init) The product is not in the catalog; the hint says the closest ids, and the validator's log (rate limited) lists the known ones. | no |
+| `steam_order_refused` | (init) Steam refused `InitTxn`. The hint is generic; what Steam answered is in the validator's log only. | no |
 | `store_unavailable` | Steam did not answer, answered 5xx or 429, or refused the publisher key (`503`). What happened goes to the log only. | yes |
 
 **The ticket helper.** `steam_resolve_ticket(checkers, ticket, identity)` (`tools/common/include/fa/tooling/validator_steam.h`) returns the
@@ -246,4 +256,11 @@ makes one HTTPS call and blocks up to about 10 seconds, so call it from a route 
 **What runs where.** Everything on the server is covered by tests against a loopback fake of Steam's Web API (`validator_steam_test.cpp`:
 init, query, finalise, refusals, sandbox, the ticket helper, and the whole path from the game's client). The plugin is covered against
 the mock Steamworks library of its tests. What neither shows is Valve's live service: try one order in the sandbox
-(`"sandbox": true`, a Steam account with access to the app, the game started from Steam) before shipping.
+(`"sandbox": true`, a Steam account with access to the app, the game started from Steam) before shipping. That test must confirm
+three things the code relies on and no mock can: `QueryTxn` of an order that does not exist answers error code 8 (a different code makes
+the checker ask again forever instead of answering `transaction_not_found`), `QueryTxn` reports the currency the order was started in
+(a store that reports the player's wallet currency would fail the currency check), and an order is `Succeeded` right after `FinalizeTxn`.
+
+**`platform.purchases.validate` off is not safe for Steam.** The checker is what calls `FinalizeTxn`. With validation off the game
+trusts the plugin's `purchase` event, and the order stays `Approved` at Steam: the player is **never charged** (Steam cancels an
+approved order that is not finalised) while the game has granted the item. Keep validation on for a Steam game that sells items.

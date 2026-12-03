@@ -81,6 +81,8 @@ struct CallbackMsg;  // steam_types.h
 //   ISteamRemotePlay                  Remote Play Together guests (SDK 1.49 and newer); all six functions or the service is off.
 //   ISteamUser::GetAuthTicketForWebApi  the session ticket a game server verifies (SDK 1.57 and newer): without it the
 //                                     "integrity" service is not offered and microtransactions cannot be checked.
+//   ISteamUser::CancelAuthTicket      ends a session ticket the plugin issued (expired or never answered); without
+//                                     it the ticket lives until the game exits.
 #define STEAM_OPTIONAL_FUNCTIONS(X)                                                                                    \
     X(SteamAPI_InitFlat, int, (char*))                                                                                 \
     X(SteamAPI_Init, bool, ())                                                                                         \
@@ -101,7 +103,8 @@ struct CallbackMsg;  // steam_types.h
     X(SteamAPI_ISteamRemotePlay_GetSessionClientFormFactor, int, (void*, u32))                                         \
     X(SteamAPI_ISteamRemotePlay_BGetSessionClientResolution, bool, (void*, u32, int*, int*))                           \
     /* HAuthTicket is a u32; the ticket itself arrives in GetTicketForWebApiResponse_t */                              \
-    X(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))
+    X(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))                                           \
+    X(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))
 
 // The interface accessors of the SDK versions the plugin was checked against, newest first. Each interface is looked up
 // under its candidates in order; the first the library exports wins. Verified against the headers of SDK 1.58a, 1.59, 1.60,

@@ -17,7 +17,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -950,6 +952,51 @@ TEST_CASE("steam services: microtransactions give a session ticket and turn the 
     CHECK(events[1]["productId"] == "gems");
     CHECK(events[1]["transactionId"] == "42");
     CHECK(events[1]["code"] == "cancelled");
+    expect_clean(s, mock);
+}
+
+TEST_CASE(
+    "steam services: a session ticket is cancelled when it expires and when Steam never answers, never when the next "
+    "one is made") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+
+    // Every ticket stays valid for the server (the purchase gate, the wallet and the game each hold their own): a second
+    // ticket does not cancel the first (handles count from 7001 after a reset).
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-first-0000000')")["ok"] == true);
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-second-0000000')")["ok"] == true);
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
+
+    // A ticket whose answer carries an error is cancelled at once (7003); the live ones stay.
+    mock.set(Json{{"ticketResult", 3}});
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-offline-0000000')")["code"] == "network");
+    CHECK(mock.called("CancelAuthTicket 7003"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
+    mock.set(Json{{"ticketResult", 1}});
+
+    // Steam never sends the callback: the request is rejected and the ticket cancelled after the wait (shortened here).
+    mock.set(Json{{"holdTicket", true}});
+    set_environment("FA_STEAM_TICKET_WAIT_MS", "1");
+    Json silent = settle(s.engine, "platform.integrity.token('challenge-silent-0000000')", 5000);
+    clear_environment("FA_STEAM_TICKET_WAIT_MS");
+    mock.set(Json{{"holdTicket", false}});
+    CHECK(silent["code"] == "network");
+    CHECK(mock.called("CancelAuthTicket 7004"));
+
+    // Each live ticket is cancelled once its lifetime is over (shortened here), and only once.
+    set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pump(s.engine);
+    clear_environment("FA_STEAM_TICKET_LIVE_MS");
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
+    pump(s.engine);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
     expect_clean(s, mock);
 }
 
