@@ -89,7 +89,8 @@ Placed placed_of(Where where) { return where == Where::DataProtection ? Placed::
 // Whether this process may use the data protection keychain. iOS: always. macOS: when the running program is signed with an
 // entitlement that names a keychain access group (keychain-access-groups, or the application identifier a provisioning
 // profile gives). A read cannot tell: without the entitlement it answers "not found", and only an add says what is missing.
-bool data_protection_usable() {
+// Only macOS calls it (and the two records below): iOS always uses the data protection keychain.
+[[maybe_unused]] bool data_protection_usable() {
 #if TARGET_OS_OSX
     static const bool entitled = [] {
         SecTaskRef task = SecTaskCreateFromSelf(nullptr);
@@ -109,8 +110,8 @@ bool data_protection_usable() {
 #endif
 }
 
-constexpr const char* kRecordDataProtection = "keychain-dp";
-constexpr const char* kRecordLogin = "keychain-login";
+[[maybe_unused]] constexpr const char* kRecordDataProtection = "keychain-dp";
+[[maybe_unused]] constexpr const char* kRecordLogin = "keychain-login";
 
 // Where the items of the app are looked for, from its record (secret_store_impl.h, Call::record).
 std::vector<Where> places(const Call& call) {
