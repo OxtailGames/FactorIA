@@ -21,10 +21,11 @@ namespace fa::fs {
 // is retried for about a second (fs::replace_file), then reported.
 Result<void> write_private(std::string_view path, std::string_view bytes);
 
-// Creates `path` (parent folders are created) private from its first moment and writes `bytes` to it, and FAILS when anything
-// exists at `path` (O_EXCL / CREATE_NEW: no check-then-write window, a symlink there is never followed). For a secret that must
-// never replace another file. When the write fails half-way (a full disk) the short private file stays: the caller knows
-// what it created and may remove it.
+// Creates `path` (parent folders are created) private from its first moment with `bytes` in it, and FAILS when anything
+// exists at `path` (a symlink there is never followed). For a secret that must never replace another file. The bytes go to a
+// private temporary file next to it, which is flushed to disk and then given the name only if nothing has it (POSIX: link();
+// Windows: MoveFileExW without replace), so the file appears complete or not at all; a failure removes the temporary file.
+// On a file system without hard links (some FUSE and network mounts) the name is checked, then renamed.
 Result<void> write_private_new(std::string_view path, std::string_view bytes);
 
 // Makes an existing FILE readable by its owner only (0600 / the protected DACL above), for a file a tool created with the

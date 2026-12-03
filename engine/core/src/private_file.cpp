@@ -63,8 +63,22 @@ Result<void> write_private_new(std::string_view path, std::string_view bytes) {
         return make_error("Cannot create the folder of '" + std::string(path) + "': " + ec.message(),
                           "Check the folder can be written to.");
     }
-    const stdfs::path osTarget = os_path(target);
-    if (std::string problem = detail::create_private_file(osTarget, bytes); !problem.empty()) {
+    // A complete private temporary file first, then published under the target name only if nothing is there: a reader
+    // (or a crash) never finds a short file at the target.
+    static std::atomic<unsigned> counter{0};
+#ifdef _WIN32
+    const long long pid = _getpid();
+#else
+    const long long pid = static_cast<long long>(::getpid());
+#endif
+    stdfs::path tmp = target;
+    tmp += ".fa-new" + std::to_string(pid) + "_" + std::to_string(counter++);
+    const stdfs::path osTarget = os_path(target), osTmp = os_path(tmp);
+    std::string problem = detail::create_private_file(osTmp, bytes);
+    if (problem.empty()) problem = detail::publish_new(osTmp, osTarget);
+    if (!problem.empty()) {
+        std::error_code ignored;
+        stdfs::remove(osTmp, ignored);
         return make_error(
             "Cannot write '" + std::string(path) + "': " + problem,
             "Check the folder exists and is writable, that the disk is not full, and that no file is there already.");

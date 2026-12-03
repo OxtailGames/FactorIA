@@ -138,6 +138,9 @@ bool bytes_of_hex(const std::string& hex, std::string& out) {
 
 }  // namespace
 
+// The probe below is a blocking D-Bus call: where the Secret Service has to be started and hangs, it takes libsecret's D-Bus
+// timeout (about 25 s). secret_store.cpp asks for the status before it takes its process lock, so only the callers that need
+// the system store wait for it (the magic static makes them wait for the one probe), never one that only waits for the lock.
 const SystemStatus& system_status() {
     static const SystemStatus status = [] {
         SystemStatus s;
@@ -178,6 +181,10 @@ std::filesystem::path system_app_data_base() {
     return home / ".local" / "share";
 }
 
+std::string system_new_record() { return kind_new_record(); }
+
+std::optional<std::string> system_record_status(std::string_view recorded) { return kind_record_status(recorded); }
+
 Result<std::optional<std::string>> system_read(const Call& call, Item item, std::string_view name,
                                                SecretStoreFailure& why) {
     const Library& l = library();
@@ -194,7 +201,7 @@ Result<std::optional<std::string>> system_read(const Call& call, Item item, std:
     if (!found) return std::optional<std::string>();
     std::string text(found);
     l.password_free(found);  // libsecret wipes it
-    if (item == Item::Counter) return std::optional<std::string>(std::move(text));
+    if (item != Item::Key) return std::optional<std::string>(std::move(text));
     std::string key;
     const bool ok = bytes_of_hex(text, key);
     crypto::secure_zero(text.data(), text.size());

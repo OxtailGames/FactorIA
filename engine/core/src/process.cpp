@@ -116,6 +116,7 @@ const std::vector<std::string>& base_child_env() {
         "FACTORIA_CAPABILITIES",
         "FACTORIA_ROLE",  // what the role may do and its name: a `factoria` they run keeps the floor
         "FA_CACHE_DIR",
+        "FA_SECRET_STORE_DIR",  // a test's `factoria` keeps the test's secret store folder (fa/platform/secret_store.h)
         "FA_LANGUAGE",
         "FA_JOB_THREADS",  // the cache folder, the language and the job threads of that `factoria`
         "SOKOL_SHDC",

@@ -1,11 +1,15 @@
 // The secret store on macOS and iOS (secret_store_impl.h): Keychain generic-password items. Service = the app id, account =
-// "factoria.key.<name>" / "factoria.counter.<name>", data = the item's bytes; this device only, never synchronized to iCloud.
+// "factoria.key.<name>" / "factoria.counter.<name>", data = the item's bytes; kSecAttrAccessibleAfterFirstUnlock (not
+// ThisDeviceOnly: an encrypted backup or Migration Assistant carries them to the new device with the app's files, so restored
+// saves still open), never synchronized to iCloud. Key and counter travel together: a restored device has both, an
+// unencrypted backup neither (the marks in Application Support then say KeyLost / CounterLost).
 //
 // macOS has two keychains. The data protection keychain (the iOS one) needs an app signed with a keychain-access-groups (or
 // application-identifier) entitlement; an ad hoc or unsigned build gets errSecMissingEntitlement there and uses the login
 // keychain instead, whose items macOS ties to the code signature of the app that made them (an update with another signature
-// makes macOS ask the player to allow access). Reads look in both, so a game that gains the entitlement in an update still
-// finds the items an earlier build made; a new item goes to the data protection keychain when the app may use it.
+// makes macOS ask the player to allow access). The app's backend record says which one holds its items ("keychain-dp",
+// "keychain-login"): calls look only there, and a build that cannot open the data protection keychain gets Unavailable for an
+// app recorded there instead of a new key in the login keychain. An app without a record yet (its first item) looks in both.
 #include <TargetConditionals.h>
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -97,11 +101,18 @@ bool data_protection_usable() {
 #endif
 }
 
-std::vector<Where> places() {
+constexpr const char* kRecordDataProtection = "keychain-dp";
+constexpr const char* kRecordLogin = "keychain-login";
+
+// Where the items of the app are looked for, from its record (secret_store_impl.h, Call::record).
+std::vector<Where> places(const Call& call) {
 #if TARGET_OS_OSX
+    if (call.record == kRecordDataProtection) return {Where::DataProtection};
+    if (call.record == kRecordLogin) return {Where::Login};
     if (data_protection_usable()) return {Where::DataProtection, Where::Login};
     return {Where::Login};
 #else
+    (void)call;
     return {Where::DataProtection};
 #endif
 }
@@ -140,13 +151,13 @@ const SystemStatus& system_status() {
 #if TARGET_OS_OSX
         s.hardwareBacked = false;
         s.detail = data_protection_usable()
-                       ? "the data protection keychain of this Mac (this device only, never synchronized)"
+                       ? "the data protection keychain of this Mac (carried by encrypted backups, never synchronized)"
                        : "the login keychain of this Mac: the app has no keychain-access-groups entitlement (an ad hoc or "
                          "unsigned build), so macOS may ask the player to allow access after an update with another "
                          "signature";
 #else
         s.hardwareBacked = true;
-        s.detail = "the iOS Keychain (this device only, never synchronized)";
+        s.detail = "the iOS Keychain (carried by encrypted backups, never synchronized)";
 #endif
         return s;
     }();
@@ -159,9 +170,33 @@ std::filesystem::path system_app_data_base() {
     return home / "Library" / "Application Support";
 }
 
+std::string system_new_record() {
+#if TARGET_OS_OSX
+    // Called once the app's first item is stored: g_dataProtectionRefused already says where the add went.
+    return data_protection_usable() ? kRecordDataProtection : kRecordLogin;
+#else
+    return "keychain";
+#endif
+}
+
+std::optional<std::string> system_record_status(std::string_view recorded) {
+#if TARGET_OS_OSX
+    if (recorded == kRecordLogin) return std::string();
+    if (recorded == kRecordDataProtection) {
+        if (data_protection_usable()) return std::string();
+        return std::string("this build cannot open the data protection keychain that holds the app's keys (it is not "
+                           "signed with the keychain-access-groups entitlement of the build that made them)");
+    }
+    return std::nullopt;
+#else
+    if (recorded == "keychain") return std::string();
+    return std::nullopt;
+#endif
+}
+
 Result<std::optional<std::string>> system_read(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
     const std::string account = item_account(item, name);
-    for (Where where : places()) {
+    for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         CFDictionarySetValue((CFMutableDictionaryRef)q.ref, kSecReturnData, kCFBooleanTrue);
         CFDictionarySetValue((CFMutableDictionaryRef)q.ref, kSecMatchLimit, kSecMatchLimitOne);
@@ -191,7 +226,7 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
     const std::string account = item_account(item, name);
     CF data(CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(bytes.data()), static_cast<CFIndex>(bytes.size())));
     // Replace the item where it already is (an item of the login keychain stays there).
-    for (Where where : places()) {
+    for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         CF change(CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
         CFDictionarySetValue((CFMutableDictionaryRef)change.ref, kSecValueData, data.ref);
@@ -202,15 +237,16 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
         return keychain_error("update", call.appId, account, status);
     }
     for (;;) {
-        const Where where = places().front();
+        const Where where = places(call).front();
         CF q(item_query(call.appId, account, where));
         auto add = (CFMutableDictionaryRef)q.ref;
         CFDictionarySetValue(add, kSecValueData, data.ref);
         CF label(cf_string(std::string(call.appId) + " (FactorIA secret store)"));
         CFDictionarySetValue(add, kSecAttrLabel, label.ref);
         if (where == Where::DataProtection) {
-            // The login keychain of macOS has neither attribute: its items never leave the Mac and follow its lock.
-            CFDictionarySetValue(add, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+            // Readable once the device was unlocked after a start, carried by encrypted backups, never synchronized. The login
+            // keychain of macOS has neither attribute: its items follow the Mac's lock and its user folder.
+            CFDictionarySetValue(add, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlock);
             CFDictionarySetValue(add, kSecAttrSynchronizable, kCFBooleanFalse);
         }
         const OSStatus status = SecItemAdd(add, nullptr);
@@ -218,7 +254,7 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
 #if TARGET_OS_OSX
         // The entitlement was there but does not open the data protection keychain (a group of another team): the login
         // keychain then, for this item and every later one of this process.
-        if (status == errSecMissingEntitlement && where == Where::DataProtection) {
+        if (status == errSecMissingEntitlement && where == Where::DataProtection && call.record.empty()) {
             g_dataProtectionRefused = true;
             continue;
         }
@@ -230,7 +266,7 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
 
 Result<void> system_erase(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
     const std::string account = item_account(item, name);
-    for (Where where : places()) {
+    for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         const OSStatus status = SecItemDelete(static_cast<CFDictionaryRef>(q.ref));
         if (status == errSecSuccess || status == errSecItemNotFound || status == errSecMissingEntitlement) continue;

@@ -8,10 +8,13 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 - **A protected secret store for the engine (`fa/platform/secret_store.h`).** Per-app keys and counters kept by the
   operating system: the Keychain on macOS and iOS, DPAPI and the Credential Manager on Windows, the Secret Service
-  (libsecret, loaded at run time) on Linux, and a file fallback readable by the user only where the system has no store
-  (a headless Linux box, Steam Deck's game mode). A caller never gets a key, only HMAC-SHA256 bytes derived from it; a
-  counter only goes up and refuses a lower value. An app's keys stay in the store where they were made. Android and the
-  web have no backend yet (every call reports that). It is the base of save protection; no script API reaches it yet
+  (libsecret, loaded at run time) on Linux, Keystore HMAC keys (StrongBox when the device has it) and signed counter files
+  in the no-backup folder on Android, non-extractable WebCrypto keys in IndexedDB on the web (loaded ahead with
+  `secret_store_prepare` / `secret_store_prepare_derive`), and a file fallback readable by the user only where a desktop
+  has no store (a headless Linux box, Steam Deck's game mode). A caller never gets a key, only HMAC-SHA256 bytes derived
+  from it; a counter only goes up and refuses a lower value. An app's keys stay in the store where they were made, and an
+  item that was made and is gone (removed in the OS's keychain UI, left behind by a backup) is reported as `KeyLost` or
+  `CounterLost`, never replaced by a fresh one. It is the base of save protection; no script API reaches it yet
   ([Secret store](docs/design/ARCHITECTURE_RUNTIME.md#secret-store)).
 
 ## 0.43.0

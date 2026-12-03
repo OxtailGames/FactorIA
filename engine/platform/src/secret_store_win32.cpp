@@ -88,6 +88,10 @@ const SystemStatus& system_status() {
 
 std::filesystem::path system_app_data_base() { return env_path("LOCALAPPDATA"); }
 
+std::string system_new_record() { return kind_new_record(); }
+
+std::optional<std::string> system_record_status(std::string_view recorded) { return kind_record_status(recorded); }
+
 Result<std::optional<std::string>> system_read(const Call& call, Item item, std::string_view name,
                                                SecretStoreFailure& why) {
     if (item == Item::Key) {
