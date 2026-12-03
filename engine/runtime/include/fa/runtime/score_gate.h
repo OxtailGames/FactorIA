@@ -43,7 +43,7 @@ inline constexpr std::size_t kScoreMaxRecordingBytes = 64u * 1024 * 1024;
 // What the engine knows about the run that a score needs. Filled on the game thread, inside ScoreGate::submit.
 struct ScoreEvidence {
     bool ok = false;
-    std::string error;  // !ok: why (the verdict's message), e.g. the run was too long or the recording was restarted
+    std::string error;    // !ok: why (the verdict's message), e.g. the run was too long or the recording was restarted
     std::string version;  // the project's version: the build the validator runs again
     std::uint64_t seed = 1;  // the run's seed (`--seed`)
     Json recording;          // the input replay of the run so far (replay proofs only)

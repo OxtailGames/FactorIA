@@ -17,18 +17,21 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/validator.h"
+#include "fa/tooling/validator_scores.h"
 #include "util.h"
 
 namespace fa {
 
 namespace {
 
-constexpr int kWorkers = 8;              // connections answered at the same time
-constexpr std::size_t kMaxWaiting = 32;  // accepted connections waiting for a worker; more are closed
-constexpr int kRecvTimeoutMs = 5000;     // a connection that sends nothing for this long is closed
+constexpr int kWorkers = kValidatorServerWorkers;  // connections answered at the same time (a replay holds one)
+constexpr std::size_t kMaxWaiting = 32;            // accepted connections waiting for a worker; more are closed
+constexpr int kRecvTimeoutMs = 5000;               // a connection that sends nothing for this long is closed
 constexpr int kSendTimeoutMs = 30000;
-constexpr int kReadDeadlineMs = 10000;  // the whole head, and then the whole body, must arrive within this
-constexpr int kAcceptPollMs = 200;      // how often the accept thread looks at the stop flag
+constexpr int kReadDeadlineMs = 10000;       // the whole head, and then the whole body, must arrive within this
+constexpr int kLargeBodyDeadlineMs = 60000;  // ... for a route with a larger body cap (a score's recording: up to 4 MB)
+constexpr std::size_t kDefaultBodyBytes = 64 * 1024;
+constexpr int kAcceptPollMs = 200;  // how often the accept thread looks at the stop flag
 
 using Clock = std::chrono::steady_clock;
 
@@ -174,7 +177,9 @@ struct ValidatorServer::Impl {
                 return true;
             }
             if (body.size() > head.contentLength) body.resize(head.contentLength);
-            const auto bodyDeadline = Clock::now() + std::chrono::milliseconds(kReadDeadlineMs);
+            const auto bodyDeadline =
+                Clock::now() +
+                std::chrono::milliseconds(bodyLimit > kDefaultBodyBytes ? kLargeBodyDeadlineMs : kReadDeadlineMs);
             while (body.size() < head.contentLength) {
                 if (Clock::now() > bodyDeadline) return false;
                 const std::ptrdiff_t n =
@@ -264,6 +269,7 @@ void ValidatorServer::stop() {
         for (net::Socket s : impl->queue) net::close_socket(s);
         impl->queue.clear();
     }
+    if (impl->app) impl->app->cancel_work();  // the children of a replay end now: the workers below are joined next
     impl->workCv.notify_all();
     if (impl->acceptor.joinable()) impl->acceptor.join();  // it looks at the flag every kAcceptPollMs
     net::close_socket(impl->listener.socket);

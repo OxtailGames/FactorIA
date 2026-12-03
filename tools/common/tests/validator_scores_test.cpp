@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <ctime>
 #include <future>
 #include <mutex>
 #include <string>
@@ -48,6 +49,20 @@ void write_text(const stdfs::path& p, const std::string& text) {
     out << text;
 }
 
+// The UTC date `offsetDays` from today as "YYYY-MM-DD" (the route checks the key against the validator's own clock).
+[[maybe_unused]] std::string utc_date(int offsetDays) {
+    std::time_t t = std::time(nullptr) + static_cast<std::time_t>(offsetDays) * 86400;
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    char buf[16];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
+    return buf;
+}
+
 std::string read_text(const stdfs::path& p) {
     std::ifstream in(p, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -66,7 +81,8 @@ public:
             r.ok = true;
             if (request.url.find("GetLeaderboardsForGame") != std::string::npos) {
                 r.status = lookupStatus;
-                r.body = R"({"response":{"leaderboards":[{"id":77,"name":"main"},{"id":78,"name":"daily 2026-12-03"}]}})";
+                r.body = R"({"response":{"leaderboards":[{"id":77,"name":"main"},{"id":78,"name":")" + dailyName +
+                         R"("}]}})";
             } else {
                 r.status = setStatus;
                 r.body = setBody;
@@ -77,6 +93,7 @@ public:
     std::mutex mutex;
     std::vector<HttpRequest> requests;
     int lookupStatus = 200, setStatus = 200;
+    std::string dailyName = "daily " + utc_date(0);  // the Steam board the test lists for the "daily" board
     std::string setBody = R"({"result":{"result":1,"score_changed":true,"global_rank_new":3}})";
     int count(const std::string& part) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -156,10 +173,10 @@ private:
 
 struct Fixture {
     testing::TempDir tmp;
-    stdfs::path child;       // the stand-in for `factoria`
-    stdfs::path argsFile;    // what it was run with
-    stdfs::path reportFile;  // what it prints
-    stdfs::path releaseFile; // while a "hold" child runs it waits for this file
+    stdfs::path child;        // the stand-in for `factoria`
+    stdfs::path argsFile;     // what it was run with
+    stdfs::path reportFile;   // what it prints
+    stdfs::path releaseFile;  // while a "hold" child runs it waits for this file
     Json scores = Json::object();
     std::shared_ptr<FakeSteam> steam = std::make_shared<FakeSteam>();
     std::string steamKey = kSteamKey;
@@ -203,23 +220,34 @@ struct Fixture {
               Json::object(
                   {{"validator", Json::object({{"url", "https://validator.example.com"}})},
                    {"leaderboards",
-                    Json::array({Json::object({{"id", "main"}, {"name", "main"}, {"proof", "replay"}, {"limits", Json::object({{"maxScore", 100}})}}),
-                                 Json::object({{"id", "run"}, {"name", "run"},
-                                               {"proof", "replay"},
-                                               {"limits", Json::object({{"minTimeMs", Json::object({{"l1", 1000}})}})}}),
-                                 Json::object({{"id", "lim"}, {"name", "lim"},
-                                               {"proof", "limits"},
-                                               {"limits", Json::object({{"maxScore", 1000}, {"minScore", 0}})}}),
-                                 Json::object({{"id", "daily"}, {"name", "daily"}, {"proof", "limits"}, {"period", "daily"},
-                                               {"limits", Json::object({{"maxScore", 1000}})}}),
-                                 Json::object({{"id", "free"}, {"name", "free"}})})}})}});
+                    Json::array(
+                        {Json::object({{"id", "main"},
+                                       {"name", "main"},
+                                       {"proof", "replay"},
+                                       {"limits", Json::object({{"maxScore", 100}})}}),
+                         Json::object({{"id", "run"},
+                                       {"name", "run"},
+                                       {"proof", "replay"},
+                                       {"limits", Json::object({{"minTimeMs", Json::object({{"l1", 1000}})}})}}),
+                         Json::object({{"id", "lim"},
+                                       {"name", "lim"},
+                                       {"proof", "limits"},
+                                       {"limits", Json::object({{"maxScore", 1000}, {"minScore", 0}})}}),
+                         Json::object({{"id", "daily"},
+                                       {"name", "daily"},
+                                       {"proof", "limits"},
+                                       {"period", "daily"},
+                                       {"limits", Json::object({{"maxScore", 1000}})}}),
+                         Json::object({{"id", "free"}, {"name", "free"}})})}})}});
         write_text(tmp.path / "builds" / version / "factoria.json", project.dump(2));
     }
 
     void start(bool withSteam = false) {
         if (withSteam)
-            scores["steam"] = Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:9"}, {"boards", Json::object()}});
-        write_text(tmp.path / "validator.json", Json::object({{"fake", Json::object({{"enabled", true}})}, {"scores", scores}}).dump());
+            scores["steam"] =
+                Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:9"}, {"boards", Json::object()}});
+        write_text(tmp.path / "validator.json",
+                   Json::object({{"fake", Json::object({{"enabled", true}})}, {"scores", scores}}).dump());
         ValidatorOptions o;
         o.dataDir = fs::path_to_utf8(tmp.path / "data");
         o.configPath = fs::path_to_utf8(tmp.path / "validator.json");
@@ -257,8 +285,9 @@ struct Fixture {
         if (proof == "replay") {
             std::size_t bytes = 0;
             std::string why;
-            const Json recording = Json::object({{"frames", Json::object({{"3", Json::object({{"keys", Json::object({{"Space", true}})}})}})},
-                                                 {"timing", Json::array({Json::array({0.0166667, 1})})}});
+            const Json recording = Json::object(
+                {{"frames", Json::object({{"3", Json::object({{"keys", Json::object({{"Space", true}})}})}})},
+                 {"timing", Json::array({Json::array({0.0166667, 1})})}});
             b["recording"] = Json::object({{"encoding", "zlib+base64url"},
                                            {"frames", 10},
                                            {"bytes", 0},
@@ -274,7 +303,8 @@ struct Fixture {
         return validator_verify_answer(r.body, public_key(), kind, body["nonce"].get<std::string>(), kGame);
     }
     // A refusal: its status and the code it carries.
-    static void expect_refused(const ValidatorResponse& r, const Json& body, int status, const std::string& code, bool retryable) {
+    static void expect_refused(const ValidatorResponse& r, const Json& body, int status, const std::string& code,
+                               bool retryable) {
         CHECK(r.status == status);
         const auto v = verify(r, body, "error");
         CHECK(v.code == code);
@@ -402,7 +432,8 @@ TEST_CASE("scores: a recording the replay reproduces is accepted, and the child 
     CHECK(args.find("run ") == 0);
     CHECK(args.find("builds/1.0.0") != std::string::npos);
     CHECK(args.find("--headless") != std::string::npos);
-    CHECK(args.find("--frames 11") != std::string::npos);  // the recording's 10 frames and the one that hands the score to the gate
+    CHECK(args.find("--frames 11") !=
+          std::string::npos);  // the recording's 10 frames and the one that hands the score to the gate
     CHECK(args.find("--seed 7") != std::string::npos);
     CHECK(args.find("--json") != std::string::npos);
     // The recording's file is gone after the run, and nothing of the build is the request's.
@@ -431,7 +462,8 @@ TEST_CASE("scores: an edited score, board, frame or time is refused with what th
     }
 }
 
-TEST_CASE("scores: a build this validator does not know is refused with the builds it has; another build's replay does not match") {
+TEST_CASE("scores: a build this validator does not know is refused with the builds it has; another build's replay does "
+          "not match") {
     Fixture f;
     f.start();
     {
@@ -655,20 +687,22 @@ TEST_CASE("scores: Steam refusals, missing player and a store that is down") {
         const Json b = steam_body("76561198000000001");
         Fixture::expect_refused(f.post(b), b, 403, "store_rejected", false);
     }
-    {  // a board the store does not have
+    {  // a board the store does not have: the name is the catalog's ("lim"), whatever the request says
         f.steam->setBody = R"({"result":{"result":1}})";
         Json b = f.request("lim", 5, "limits");
         b["store"] = "steam";
-        b["storeBoardId"] = "unknown board";
+        b["storeBoardId"] = "main";
         b["playerId"] = "76561198000000001";
-        Fixture::expect_refused(f.post(b), b, 404, "unknown_store_board", false);
+        const auto r = f.post(b);
+        Fixture::expect_refused(r, b, 404, "unknown_store_board", false);
+        CHECK(Fixture::verify(r, b, "error").message.find("\"lim\"") != std::string::npos);
     }
     {  // a daily board is one Steam board per day
+        f.steam->setBody = R"({"result":{"result":1}})";
         Json b = f.request("daily", 5, "limits");
         b["store"] = "steam";
-        b["storeBoardId"] = "daily";
         b["period"] = "daily";
-        b["periodKey"] = "2026-12-03";
+        b["periodKey"] = utc_date(0);
         b["playerId"] = "76561198000000001";
         const auto r = f.post(b);
         REQUIRE(r.status == 200);
@@ -693,7 +727,6 @@ TEST_CASE("scores: a Steam validator without the publisher key refuses and puts 
     CHECK(f.steam->count("SetLeaderboardScore") == 0);
 }
 
-
 TEST_CASE("scores: the Steam forward over real HTTP against a local fake of the Web API") {
 #if defined(_WIN32) || defined(__EMSCRIPTEN__)
     return;
@@ -705,7 +738,8 @@ TEST_CASE("scores: the Steam forward over real HTTP against a local fake of the 
     }
     SteamServer server;
     Fixture f;
-    f.scores["steam"] = Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:" + std::to_string(server.port())}});
+    f.scores["steam"] =
+        Json::object({{"appId", "480"}, {"baseUrl", "http://127.0.0.1:" + std::to_string(server.port())}});
     f.start();
     f.app->scores()->set_http_client(client);
     Json b = f.request("main", 42);
@@ -721,8 +755,160 @@ TEST_CASE("scores: the Steam forward over real HTTP against a local fake of the 
     REQUIRE(seen.size() == 2);
     CHECK(seen[0].find("GET /ISteamLeaderboards/GetLeaderboardsForGame/v2/?key=test-publisher-key&appid=480") == 0);
     CHECK(seen[1].find("POST /ISteamLeaderboards/SetLeaderboardScore/v1/") == 0);
-    CHECK(seen[1].find("leaderboardid=77&steamid=76561198000000001&score=42&scoremethod=KeepBest") != std::string::npos);
+    CHECK(seen[1].find("leaderboardid=77&steamid=76561198000000001&score=42&scoremethod=KeepBest") !=
+          std::string::npos);
 #endif
+}
+
+TEST_CASE("scores: the store's board and period come from the build's catalog, never from the request") {
+    Fixture f;
+    f.start(true);
+    const std::string player = "76561198000000001";
+    const auto last_set = [&]() {
+        HttpRequest set;
+        for (const auto& q : f.steam->requests)
+            if (q.url.find("SetLeaderboardScore") != std::string::npos) set = q;
+        return set;
+    };
+    {  // a valid replay of "main" naming another Steam board still writes to "main"
+        Json b = f.request("main", 42);
+        b["store"] = "steam";
+        b["storeBoardId"] = "daily " + utc_date(0);
+        b["playerId"] = player;
+        REQUIRE(f.post(b).status == 200);
+        CHECK(last_set().body.find("leaderboardid=77") != std::string::npos);
+        CHECK(last_set().body.find("leaderboardid=78") == std::string::npos);
+    }
+    {  // an allTime board sent as "daily" with a key stays the allTime board
+        Json b = f.request("main", 42);
+        b["store"] = "steam";
+        b["period"] = "daily";
+        b["periodKey"] = utc_date(0);
+        b["playerId"] = player;
+        REQUIRE(f.post(b).status == 200);
+        CHECK(last_set().body.find("leaderboardid=77") != std::string::npos);
+    }
+    {  // a daily board sent as allTime still needs its key: the request cannot pick the cheaper board
+        Json b = f.request("daily", 5, "limits");
+        b["store"] = "steam";
+        b["period"] = "none";
+        b["playerId"] = player;
+        Fixture::expect_refused(f.post(b), b, 400, "bad_period_key", false);
+    }
+    for (const char* key : {"12/03/2026", "2026-12-3", "2026-13-01", "daily", "2026-12-03 ", "../../x"}) {
+        Json b = f.request("daily", 5, "limits");
+        b["store"] = "steam";
+        b["periodKey"] = key;
+        b["playerId"] = player;
+        INFO("periodKey " << key);
+        Fixture::expect_refused(f.post(b), b, 400, "bad_period_key", false);
+    }
+    {  // a well-formed date far from today names a board that does not exist: refused before any lookup
+        Json b = f.request("daily", 5, "limits");
+        b["store"] = "steam";
+        b["periodKey"] = utc_date(-60);
+        b["playerId"] = player;
+        const int lookups = f.steam->count("GetLeaderboardsForGame");
+        Fixture::expect_refused(f.post(b), b, 400, "bad_period_key", false);
+        CHECK(f.steam->count("GetLeaderboardsForGame") == lookups);
+    }
+}
+
+TEST_CASE("scores: yesterday's daily board is inside the window") {
+    Fixture f;
+    f.start(true);
+    f.steam->dailyName = "daily " + utc_date(-1);
+    Json b = f.request("daily", 5, "limits");
+    b["store"] = "steam";
+    b["periodKey"] = utc_date(-1);
+    b["playerId"] = "76561198000000001";
+    CHECK(f.post(b).status == 200);
+}
+
+TEST_CASE("scores: a Steam board the store does not list is looked up once per half minute, not once per request") {
+    Fixture f;
+    f.start(true);
+    for (int i = 0; i < 3; ++i) {
+        Json b = f.request("lim", 5, "limits");
+        b["store"] = "steam";
+        b["playerId"] = "76561198000000001";
+        Fixture::expect_refused(f.post(b), b, 404, "unknown_store_board", false);
+    }
+    CHECK(f.steam->count("GetLeaderboardsForGame") == 1);
+}
+
+TEST_CASE(
+    "scores: a build whose catalog has an error does not start the validator, and the section's limits are bounded") {
+    const auto create = [](Fixture& f) {
+        write_text(f.tmp.path / "validator.json", Json::object({{"scores", f.scores}}).dump());
+        ValidatorOptions o;
+        o.dataDir = fs::path_to_utf8(f.tmp.path / "data");
+        o.configPath = fs::path_to_utf8(f.tmp.path / "validator.json");
+        o.gameId = kGame;
+        o.env = [](const std::string& n) -> std::string { return n == kPackSigningSeedEnv ? kSeedHex : ""; };
+        return ValidatorApp::create(o, nullptr);
+    };
+    {  // a limit that is not a number would drop the limit: the board would be served with a weaker policy
+        Fixture f;
+        Json project = Json::parse(read_text(f.tmp.path / "builds" / "1.0.0" / "factoria.json"));
+        project["platform"]["leaderboards"][0]["limits"]["maxScore"] = "one hundred";
+        write_text(f.tmp.path / "builds" / "1.0.0" / "factoria.json", project.dump());
+        const auto r = create(f);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/scores/builds/1.0.0") != std::string::npos);
+        CHECK(r.error().message.find("maxScore") != std::string::npos);
+    }
+    {
+        Fixture f;
+        f.scores["maxConcurrent"] = kScoresMaxConcurrent;
+        CHECK(create(f).ok());
+        f.scores["maxConcurrent"] =
+            kScoresMaxConcurrent + 1;  // the server has 8 workers: two stay free for the other routes
+        const auto r = create(f);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/scores/maxConcurrent") != std::string::npos);
+    }
+    {  // the publisher key never travels in clear text to a remote host
+        Fixture f;
+        f.scores["steam"] = Json::object({{"appId", "480"}, {"baseUrl", "http://partner.steam-api.com"}});
+        const auto r = create(f);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/scores/steam/baseUrl") != std::string::npos);
+        f.scores["steam"]["baseUrl"] = "https://partner.steam-api.com";
+        CHECK(create(f).ok());
+        f.scores["steam"]["baseUrl"] = "http://127.0.0.1:1";
+        CHECK(create(f).ok());
+    }
+    {  // a recording an earlier run left behind is removed at start
+        Fixture f;
+        write_text(f.tmp.path / "data" / "scores" / "run-0-abc.json", "{}");
+        write_text(f.tmp.path / "data" / "scores" / "keep.txt", "x");
+        REQUIRE(create(f).ok());
+        CHECK_FALSE(stdfs::exists(f.tmp.path / "data" / "scores" / "run-0-abc.json"));
+        CHECK(stdfs::exists(f.tmp.path / "data" / "scores" / "keep.txt"));
+    }
+}
+
+TEST_CASE("scores: stopping the validator kills a running replay at once and answers shutting_down") {
+    Fixture f;
+    f.scores["wallSeconds"] = 120;
+    f.set_child("while [ ! -f '" + fs::path_to_utf8(f.releaseFile) + "' ]; do sleep 0.05; done\n");
+    f.start();
+    const Json first = f.request("main", 42);
+    const auto t0 = std::chrono::steady_clock::now();
+    auto running = std::async(std::launch::async, [&] { return f.post(first); });
+    const auto deadline = t0 + std::chrono::seconds(20);
+    while (f.app->scores()->running() < 1 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(f.app->scores()->running() == 1);
+    f.app->cancel_work();
+    const auto r = running.get();
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() <
+          60.0);  // not the 120 s of the wall time
+    Fixture::expect_refused(r, first, 503, "shutting_down", true);
+    CHECK(f.app->scores()->running() == 0);
+    const Json second = f.request("main", 42);  // and a request after the stop is not run
+    Fixture::expect_refused(f.post(second), second, 503, "shutting_down", true);
 }
 
 #endif

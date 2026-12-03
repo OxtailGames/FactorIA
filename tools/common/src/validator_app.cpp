@@ -187,6 +187,10 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     return app;
 }
 
+void ValidatorApp::cancel_work() {
+    if (scores_) scores_->cancel();
+}
+
 std::size_t ValidatorApp::body_limit(const std::string& method, const std::string& path) const {
     const ValidatorRoute* route = routes_.find(method, path);
     return route && route->maxBodyBytes > 0 ? std::max(route->maxBodyBytes, options_.maxBodyBytes)

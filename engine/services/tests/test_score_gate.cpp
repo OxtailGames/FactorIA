@@ -134,7 +134,8 @@ TEST_CASE("score gate: a proof submit is held, handed to the gate at the next fr
     CHECK(g.ps.pending() == 0);
 }
 
-TEST_CASE("score gate: an accepted score the validator did not forward goes to the store from the game, with the proof merged in") {
+TEST_CASE("score gate: an accepted score the validator did not forward goes to the store from the game, with the proof "
+          "merged in") {
     Game g;
     g.start_held(Json::object({{"id", "arcade"}, {"score", 500}}));
     g.ps.frame();
@@ -220,11 +221,13 @@ TEST_CASE("score gate: a bad proof option is refused with a suggestion before an
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("replay") != std::string::npos);
 
-    auto noReplay = g.ps.start("leaderboards.submit", Json::object({{"id", "casual"}, {"score", 5}, {"proof", "replay"}}));
+    auto noReplay =
+        g.ps.start("leaderboards.submit", Json::object({{"id", "casual"}, {"score", 5}, {"proof", "replay"}}));
     REQUIRE_FALSE(noReplay.ok());
     CHECK(noReplay.error().message.find("does not declare") != std::string::npos);
 
-    auto noLimits = g.ps.start("leaderboards.submit", Json::object({{"id", "casual"}, {"score", 5}, {"proof", "limits"}}));
+    auto noLimits =
+        g.ps.start("leaderboards.submit", Json::object({{"id", "casual"}, {"score", 5}, {"proof", "limits"}}));
     REQUIRE_FALSE(noLimits.ok());
     CHECK(noLimits.error().message.find("limits") != std::string::npos);
 
@@ -263,12 +266,14 @@ TEST_CASE("catalog: proof and limits are read, and a mistake names its pointer")
         CHECK_FALSE(p.catalog.find_leaderboard("casual")->limits.any());
     }
     {
-        const auto i = issues(R"({"leaderboards":[{"id":"a","name":"A","proof":"limits"}],"validator":{"url":"https://v.example.com"}})");
+        const auto i = issues(
+            R"({"leaderboards":[{"id":"a","name":"A","proof":"limits"}],"validator":{"url":"https://v.example.com"}})");
         REQUIRE_FALSE(i.empty());
         CHECK(i[0].pointer == "/platform/leaderboards/0/limits");
     }
     {
-        const auto i = issues(R"({"leaderboards":[{"id":"a","name":"A","proof":"reply"}],"validator":{"url":"https://v.example.com"}})");
+        const auto i = issues(
+            R"({"leaderboards":[{"id":"a","name":"A","proof":"reply"}],"validator":{"url":"https://v.example.com"}})");
         REQUIRE_FALSE(i.empty());
         CHECK(i[0].pointer == "/platform/leaderboards/0/proof");
         CHECK(i[0].message.find("replay") != std::string::npos);  // did you mean

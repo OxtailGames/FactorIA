@@ -185,7 +185,7 @@ Every limit is a count, not a measure of how fast the machine is.
 | Request head | 32 KB (`431`). |
 | Request body | 64 KB (`413`, answered before the body is read); `POST /v1/score` takes 4 MB (a run's recording). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
 | Served at the same time | 8 connections, 32 more waiting; further ones are closed. |
-| A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body. |
+| A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it). |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
 
@@ -255,14 +255,18 @@ which is how the validator reads what its child run submitted.
 
 | Field | Meaning |
 |---|---|
-| `store`, `boardId`, `storeBoardId` | The backend's name, the catalog id of the board and the store's id for it (the board's name on Steam). |
+| `store`, `boardId` | The backend's name and the catalog id of the board. |
+| `storeBoardId` | The store's id for the board (the board's name on Steam). Sent for information, **ignored**: the validator takes the store's board from the build's catalog (`ids.steam`, else the board's `id`). |
 | `score`, `proof`, `level?`, `timeMs?` | What the call said. |
-| `order`, `period`, `periodKey` | The board's order and period (`"2026-10-23"` for a daily board). |
-| `playerId?` | The store's id of the player (what `platform.player` says). The game's claim: it is not checked and not part of the match. |
+| `order`, `period` | The board's order and period, for information, **ignored**: the validator takes both from the build's catalog. |
+| `periodKey` | The date of a daily board (`"2026-10-23"`) or the Monday of a weekly one: the game's claim of which period the run belongs to. Only the catalog's period decides whether it is used (an `allTime` board ignores it), and it must be a valid `YYYY-MM-DD` (a Monday for a weekly board) within the last 7 days (14 for a weekly board) and at most 1 day ahead of the validator's UTC date, else `400 bad_period_key`: a request cannot name a board of another day or one that does not exist. The replay does not know the player's calendar, so inside that window the date is the player's own word. |
+| `playerId?` | The store's id of the player (what `platform.player` says). The game's claim: it is not checked and not part of the match. **Until the validator checks the store's session ticket, anyone who holds a valid recording can post it under another SteamID64**: a proof says the run is real, not whose it is. |
 | `frame` | The frame the game submitted at. |
 | `build` | `{version}`: the project's `version`, the identity of the build. |
-| `seed` | The run's random seed (the replay starts with it). |
+| `seed` | The run's random seed (the replay starts with it). The player's game chooses it, and the validator accepts whichever it is: **a player can look for a seed that gives a high score offline** (the engine is deterministic, so a seed is a replayable roll). A game whose score does not depend on `game.random` has nothing to search; a game that does should draw its levels from a fixed seed of its own (a constant, or the day's date for a daily board) instead of the run's seed. |
 | `recording?` | `{encoding: "zlib+base64url", frames, bytes, data}`, only for `"replay"`: the input recording (the JSON `input.record` writes) compressed with zlib and written as base64url, `bytes` its size before compressing. |
+
+**What the recording covers.** The engine records the input of the whole session from frame 0, not of one run: a game that plays several runs in a session (a restart without leaving the scene) sends the recording from the start of the session, and the replay plays all of it from a fresh start, so only the score of a run reproduced that way matches. A game that restarts runs without a new session should submit with `"limits"`, or end the session between runs. Over 108,000 frames the engine stops recording (about 12.5 minutes at 144 steps per second, 30 minutes at 60) and a replay submit after that is rejected at once.
 
 Limits of the recording: at most **108,000 frames**, **64 MB** unpacked, **4 MB** of request body (a recording of a minute of play is
 a few KB: it is mostly repeated frames). A longer run is rejected by the game at once (`"failed"`); the validator answers `413
@@ -275,7 +279,10 @@ scoreChanged?}`. The refusals are signed errors (`ok: false`) whose `code` says 
 | Status, code | Meaning | Retry? |
 |---|---|---|
 | 403 `unknown_build` | `build.version` is not in `scores.builds` (the hint lists them). The recording of another build is never played. | no |
-| 400 `unknown_board` | The board is not in that build's catalog (the hint lists the boards and the first catalog error). | no |
+| 400 `unknown_board` | The board is not in that build's catalog (the hint lists the boards). | no |
+| 400 `bad_period_key` | The board is daily or weekly and `periodKey` is not a valid date of the current periods (above). | no |
+| 500 `build_invalid` | The build's catalog changed after the validator started and now has an error. | no |
+| 503 `shutting_down` | The validator is stopping; a replay that was running was ended. | yes |
 | 403 `proof_required`, `no_limits`, `replay_not_declared` | The call's proof is not the one the board declares, or the board declares no limits. | no |
 | 422 `score_over_limit`, `score_under_limit`, `unknown_level`, `time_required`, `time_under_limit` | A limit refused it. Limits are checked first, for both proofs. | no |
 | 413 `recording_too_long`, 400 `bad_recording` | The recording is over the caps or is not a recording. | no |
@@ -298,19 +305,30 @@ factoria run <build folder> --headless --frames <recording frames + 1> --input <
 The extra frame is the one in which the game's submit reaches the proof gate. It accepts a score that matches on board, number,
 proof, `level`, `timeMs` and `frame`. The recording file is removed after the run, whatever happened. The child:
 
-- is **never in the server's process**; at most `scores.maxConcurrent` run at once (default 2, 1 to 8, a counter); the next request
-  gets `503 busy` at once, it does not queue;
+- is **never in the server's process**; at most `scores.maxConcurrent` run at once (default 2, 1 to 6, a counter); the next request
+  gets `503 busy` at once, it does not queue. A replay holds one of the server's 8 workers for its whole run (and a Steam forward
+  holds one for up to two lookups of 15 s), so the ceiling leaves two workers for `/v1/health` and the other routes;
 - is ended after `scores.wallSeconds` of wall time (default 30, 1 to 600) on every system. On Linux and macOS it also has
   `scores.cpuSeconds` of processor time (default 30, 0 to 600, 0 is no limit; `ulimit -t`), and on Linux only `scores.memoryMB` of
-  address space (default 4096, 0 is no limit; `ulimit -v`: macOS does not enforce it). **Windows has the wall limit only.** Run the
+  address space (default 8192, 0 is no limit; `ulimit -v`: macOS does not enforce it; it limits virtual address space, which a Mesa
+  or llvmpipe child maps far past what it uses, so a small number kills a healthy replay). When a `ulimit` cannot be set (a
+  hard limit lower than the setting, a shell without it) the replay still runs and the validator logs a warning that names which
+  one is missing, once per replay; **Windows has the wall limit only.** Run the
   validator on Linux for the full set;
-- starts in its own session and dies with the server (a stopped validator leaves no child behind), with an environment that holds
+- starts in its own session. A server that stops (`SIGINT`, `SIGTERM`, Ctrl-C) ends the children at once and answers their requests
+  `503 shutting_down`. A server that is killed without a chance to run (`SIGKILL`, a crash, the machine's out-of-memory killer)
+  leaves a running child to the limits above: on Linux and macOS until its `cpuSeconds` of processor time or its `maxFrames` end it
+  (this build does not set the Linux parent-death signal), on Windows the job object of the child ends it with the server. The
+  environment that holds
   neither the Steam key nor the signing seed (only `PATH`, `HOME`, `TMPDIR` and the like);
-- cannot play more than `scores.maxFrames` frames (default and ceiling 108,000) and its answer is read up to 4 MB.
+- cannot play more than `scores.maxFrames` frames (default and ceiling 108,000) and its report is read up to 16 MB (a longer one is
+  `replay_failed`).
 
 A replay runs `factoria` with the game's own scripts: **a validator that replays a build runs that build's code**. Keep
 `scores.builds` to builds you made. The child writes a cache file (`.factoria/cache/load-order.json`) in the build folder, so give the
-validator's user a folder it can write to.
+validator's user a folder it can write to; the write is atomic, so two children of one build do not damage it. At start the validator
+reads every build's `platform` section and **refuses to start when it has an error** (a limit that is not a number would otherwise
+leave the board with a weaker policy), and removes the `run-*.json` recordings a crashed run left in `<dataDir>/scores/`.
 
 **Forwarding to a store.** Steam has a server-side API for leaderboards (`ISteamLeaderboards/SetLeaderboardScore`), so the validator
 submits an accepted score itself: the answer says `forwarded: true`, the game's own call is not sent to Steam. Other stores have none,
@@ -327,10 +345,10 @@ so the answer says `forwarded: false` and the game submits to the store after th
 | `appId` | Steam's app id, as text of digits (required). |
 | `keyEnv` | The environment variable that holds the **publisher Web API key** (default `STEAM_PUBLISHER_KEY`). The key is read from the environment at each forward, never from a file and never repeated in an answer or a log; without it the answer is `store_not_configured` and nothing else about the score is lost. |
 | `boards` | Optional `{ "<Steam board name>": <numeric id> }`. Without an entry the validator asks `GetLeaderboardsForGame` once and keeps the answer. |
-| `baseUrl` | The Steam Web API's base (default `https://partner.steam-api.com`; tests point it at a local fake). |
+| `baseUrl` | The Steam Web API's base (default `https://partner.steam-api.com`). It must be `https` (the publisher key travels in the request), except for a loopback address, which tests point at a local fake. |
 
 The score is sent with `scoremethod=KeepBest` (Steam keeps the better one by the board's own order). Steam's board of a daily or
-weekly period is the one named `<store name> <periodKey>`, as the game's backend makes it. The score must fit 32 bits and the player's
+weekly period is the one named `<store name> <periodKey>`, as the game's backend makes it; the store name and the period are the build catalog's, the key is the checked `periodKey`. A name the Steam list does not have is answered `unknown_store_board`, and the list is read again at most every 30 s. The score must fit 32 bits and the player's
 `playerId` must be a SteamID64 (`player_required` otherwise). **Steam's answer is read as documented for the partner API (a `result`
 of 1 and `global_rank_new`, `score_changed` when it gives them); that format was not checked against a live Steam.** The `playerId` is
 what the game says it is: the replay proves the run, not whose it was (Steam login tickets are a later step).

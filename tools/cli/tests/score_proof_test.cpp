@@ -79,7 +79,8 @@ export default class Run extends Behaviour {
   onStart() { this.steps = 0; this.score = 0; globalThis.RESULT = null; }
   onFixedUpdate() {
     this.steps++;
-    if (input.keyDown("Space")) this.score += )JS" + std::to_string(perStep) + R"JS(;
+    if (input.keyDown("Space")) this.score += )JS" +
+           std::to_string(perStep) + R"JS(;
     if (this.steps === 30) {
       platform.leaderboards.submit("arcade", this.score, { proof: "replay" }).then(
         (r) => { globalThis.RESULT = { ok: true, r }; },
@@ -98,7 +99,8 @@ void make_game(const stdfs::path& dir, const std::string& version, int perStep) 
     auto project = load_json_file(fs::path_to_utf8(dir / "factoria.json"));
     REQUIRE(project.ok());
     (*project)["version"] = version;
-    (*project)["network"] = Json::object({{"hosts", Json::array({"validator.example.com"})}, {"purpose", "Checks scores."}});
+    (*project)["network"] =
+        Json::object({{"hosts", Json::array({"validator.example.com"})}, {"purpose", "Checks scores."}});
     (*project)["platform"] = Json::object(
         {{"validator", Json::object({{"url", "https://validator.example.com"}})},
          {"leaderboards", Json::array({Json::object({{"id", "arcade"}, {"name", "Arcade"}, {"proof", "replay"}})})}});
@@ -113,7 +115,8 @@ void make_game(const stdfs::path& dir, const std::string& version, int perStep) 
 
 }  // namespace
 
-TEST_CASE("score proof: a recorded run is replayed by the real factoria and accepted; an edited score and another build are refused") {
+TEST_CASE("score proof: a recorded run is replayed by the real factoria and accepted; an edited score and another "
+          "build are refused") {
     const char* exe = std::getenv("FA_FACTORIA_EXE");
     if (!exe || !*exe) {
         MESSAGE("FA_FACTORIA_EXE is not set (run this through ctest): the end-to-end score proof is skipped");
@@ -131,10 +134,12 @@ TEST_CASE("score proof: a recorded run is replayed by the real factoria and acce
     make_game(tmp / "other", "2.0.0", 8);  // another build: the same inputs score differently
 
     Json config = Json::object(
-        {{"scores", Json::object({{"builds", Json::object({{"1.0.0", "game"}, {"2.0.0", "other"}})},
-                                  {"factoria", exe},
-                                  {"wallSeconds", 120},
-                                  {"cpuSeconds", 0}})}});
+        {{"scores",
+          Json::object({{"builds", Json::object({{"1.0.0", "game"}, {"2.0.0", "other"}})},
+                        {"factoria", exe},
+                        {"wallSeconds", 120},
+                        {"cpuSeconds", 0},
+                        {"memoryMB", 0}})}});  // no address-space cap: a Mesa/llvmpipe child maps far more than it uses
     REQUIRE(fs::write_text(fs::path_to_utf8(tmp / "validator.json"), config.dump()).ok());
     ValidatorOptions options;
     options.dataDir = fs::path_to_utf8(tmp / "data");
@@ -169,7 +174,8 @@ TEST_CASE("score proof: a recorded run is replayed by the real factoria and acce
             if (frame == 15) engine.apply_input_entry(Json::object({{"release", Json::array({"Space"})}}), problems);
             engine.step(1);
             if (frame >= 31) {
-                const CommandResult r = engine.commands().call("script.eval", Json::object({{"code", "globalThis.RESULT"}}));
+                const CommandResult r =
+                    engine.commands().call("script.eval", Json::object({{"code", "globalThis.RESULT"}}));
                 REQUIRE_MESSAGE(r.ok, r.error.dump());
                 if (r.result["value"].is_object()) {
                     result = r.result["value"];

@@ -1,14 +1,19 @@
 #include "fa/tooling/validator_scores.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <optional>
+#include <tuple>
 
 #include "fa/core/compress.h"
+#include "fa/core/date.h"
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/core/process.h"
 #include "fa/core/pubkey.h"
 #include "fa/core/strings.h"
@@ -22,8 +27,8 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
-// Largest recording that is unpacked on the server (the JSON text); the child reads it from a file, the server never parses it.
-constexpr std::size_t kMaxUnpackedBytes = 64u * 1024 * 1024;
+// The child's report (`factoria run --json`) is read up to this size; a longer one is cut and the replay is refused as unreadable.
+constexpr std::size_t kMaxReportBytes = 16u << 20;
 
 struct Bad {
     std::string pointer, message;
@@ -64,17 +69,16 @@ std::optional<long long> int_field(const Json& body, const std::string& pointer,
         v = it->get<long long>();
     }
     if (v < lo || v > hi)
-        throw Bad{pointer + "/" + key, "is " + std::to_string(v) + "; it must be from " + std::to_string(lo) + " to " +
-                                           std::to_string(hi)};
+        throw Bad{pointer + "/" + key,
+                  "is " + std::to_string(v) + "; it must be from " + std::to_string(lo) + " to " + std::to_string(hi)};
     return v;
 }
 
 bool valid_id(const std::string& s) {
-    return !s.empty() && s.size() <= 64 &&
-           std::all_of(s.begin(), s.end(),
-                       [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.' || c == '-'; });
+    return !s.empty() && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '.' || c == '-';
+    });
 }
-
 
 // ---- the section of validator.json ----
 
@@ -148,13 +152,14 @@ struct ValidatorScores::Parsed {
     PlatformLeaderboard board;
 };
 
-ValidatorScores::~ValidatorScores() = default;
+ValidatorScores::~ValidatorScores() { cancel_.store(true); }
 
 Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& section, const std::string& source,
                                                                  const stdfs::path& baseDir, const std::string& gameId,
                                                                  const std::string& dataDir, ExportEnvLookup env) {
     if (!section.is_object())
-        return section_error(source, "/scores", "the scores section must be an object, got " + describe_json_value(section),
+        return section_error(source, "/scores",
+                             "the scores section must be an object, got " + describe_json_value(section),
                              "Write \"scores\": {\"builds\": {\"1.0.0\": \"builds/1.0.0\"}} "
                              "(docs/platform/PLATFORM_VALIDATOR.md, \"Scores\").");
     static const std::vector<std::string> known = {"builds",     "factoria", "maxConcurrent", "wallSeconds",
@@ -167,14 +172,16 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
     ValidatorScoresSettings& st = s->settings_;
     const auto builds = section.find("builds");
     if (builds == section.end() || !builds->is_object() || builds->empty())
-        return section_error(source, "/scores/builds",
-                             "expected an object that maps each build's version to its folder, e.g. {\"1.0.0\": \"builds/1.0.0\"}",
-                             "Export or copy each build you ship (the project folder with factoria.json and its assets) "
-                             "and list it here: the validator replays runs on THESE copies.");
+        return section_error(
+            source, "/scores/builds",
+            "expected an object that maps each build's version to its folder, e.g. {\"1.0.0\": \"builds/1.0.0\"}",
+            "Export or copy each build you ship (the project folder with factoria.json and its assets) "
+            "and list it here: the validator replays runs on THESE copies.");
     for (auto it = builds->begin(); it != builds->end(); ++it) {
         const std::string pointer = "/scores/builds/" + it.key();
         if (!it->is_string() || it->get<std::string>().empty())
-            return section_error(source, pointer, "expected the build's folder as text, got " + describe_json_value(*it),
+            return section_error(source, pointer,
+                                 "expected the build's folder as text, got " + describe_json_value(*it),
                                  "Write the folder of the project copy, absolute or relative to validator.json.");
         stdfs::path dir = fs::path_from_utf8(it->get<std::string>());
         if (dir.is_relative()) dir = baseDir / dir;
@@ -185,7 +192,8 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
                                  "Point it at the folder of the exported project copy (the one with factoria.json).");
         auto project = load_json_file(fs::path_to_utf8(manifest));
         if (!project.ok())
-            return section_error(source, pointer, "cannot read " + fs::path_to_utf8(manifest) + ": " + project.error().message,
+            return section_error(source, pointer,
+                                 "cannot read " + fs::path_to_utf8(manifest) + ": " + project.error().message,
                                  project.error().hint);
         if (!project->is_object() || project->value("id", std::string()) != gameId)
             return section_error(source, pointer,
@@ -193,7 +201,31 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
                                      (project->is_object() ? project->value("id", std::string()) : std::string()) +
                                      "\", but this validator serves \"" + gameId + "\"",
                                  "Each build must be a copy of this game; check the folder.");
+        // The build's boards are the policy of this validator: a board a typo dropped (a limit that is not a number) would be
+        // served with a weaker policy, so a build whose platform section has an error does not start the validator.
+        const PlatformCatalogParse parsed = parse_platform_catalog(project->value("platform", Json()));
+        for (const PlatformIssue& issue : parsed.issues)
+            if (!issue.warning)
+                return section_error(
+                    source, pointer,
+                    "the platform section of " + fs::path_to_utf8(manifest) + " has an error: " + issue.pointer + " " +
+                        issue.message,
+                    "Fix it in that build's factoria.json (`factoria validate` names every problem): the "
+                    "validator would serve the board with a weaker policy than the game declares. " +
+                        issue.hint);
         st.builds[it.key()] = dir;
+    }
+    {  // what an earlier run left behind (a crash): the recordings are copies, nobody needs them
+        std::error_code ec;
+        const stdfs::path scoresDir = fs::path_from_utf8(dataDir) / "scores";
+        if (stdfs::is_directory(scoresDir, ec)) {
+            std::vector<stdfs::path> stale;
+            for (stdfs::directory_iterator d(scoresDir, ec), end; !ec && d != end; d.increment(ec)) {
+                const std::string name = fs::path_to_utf8(d->path().filename());
+                if (name.rfind("run-", 0) == 0 && d->path().extension() == ".json") stale.push_back(d->path());
+            }
+            for (const stdfs::path& f : stale) stdfs::remove(f, ec);
+        }
     }
     if (const auto f = section.find("factoria"); f != section.end() && !f->is_null()) {
         if (!f->is_string() || f->get<std::string>().empty())
@@ -201,11 +233,12 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
                                  "Leave it out to run this program as the child.");
         st.factoria = f->get<std::string>();
     }
-    for (auto [key, lo, hi, dst] : {std::tuple<const char*, int, int, int*>{"maxConcurrent", 1, 8, &st.maxConcurrent},
-                                    {"wallSeconds", 1, 600, &st.wallSeconds},
-                                    {"cpuSeconds", 0, 600, &st.cpuSeconds},
-                                    {"memoryMB", 0, 1 << 20, &st.memoryMB},
-                                    {"maxFrames", 1, static_cast<int>(kScoreMaxFrames), &st.maxFrames}}) {
+    for (auto [key, lo, hi, dst] :
+         {std::tuple<const char*, int, int, int*>{"maxConcurrent", 1, kScoresMaxConcurrent, &st.maxConcurrent},
+          {"wallSeconds", 1, 600, &st.wallSeconds},
+          {"cpuSeconds", 0, 600, &st.cpuSeconds},
+          {"memoryMB", 0, 1 << 20, &st.memoryMB},
+          {"maxFrames", 1, static_cast<int>(kScoreMaxFrames), &st.maxFrames}}) {
         auto v = read_int(section, source, key, lo, hi, *dst);
         if (!v.ok()) return v.error();
         *dst = *v;
@@ -213,24 +246,28 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
     if (const auto steam = section.find("steam"); steam != section.end() && !steam->is_null()) {
         const std::string sp = "/scores/steam";
         if (!steam->is_object())
-            return section_error(source, sp, "expected an object like {\"appId\": \"480\"}, got " + describe_json_value(*steam),
+            return section_error(source, sp,
+                                 "expected an object like {\"appId\": \"480\"}, got " + describe_json_value(*steam),
                                  "See docs/platform/PLATFORM_VALIDATOR.md, \"Scores\".");
         static const std::vector<std::string> steamKeys = {"appId", "keyEnv", "baseUrl", "boards"};
         for (auto it = steam->begin(); it != steam->end(); ++it)
             if (std::find(steamKeys.begin(), steamKeys.end(), it.key()) == steamKeys.end())
                 return section_error(source, sp + "/" + it.key(), "unknown key of the steam section.",
-                                     "The keys are " + join(steamKeys, ", ") + ". " + did_you_mean(it.key(), steamKeys));
+                                     "The keys are " + join(steamKeys, ", ") + ". " +
+                                         did_you_mean(it.key(), steamKeys));
         st.steam.enabled = true;
         const auto text = [&](const char* key, std::string& dst, bool required) -> Result<void> {
             const auto it = steam->find(key);
             if (it == steam->end() || it->is_null()) {
                 if (required)
                     return section_error(source, sp + "/" + key, "missing",
-                                         std::string("Add \"") + key + "\" (the app id of the game on Steam, as text).");
+                                         std::string("Add \"") + key +
+                                             "\" (the app id of the game on Steam, as text).");
                 return {};
             }
             if (!it->is_string() || it->get<std::string>().empty())
-                return section_error(source, sp + "/" + key, "expected a non-empty string, got " + describe_json_value(*it), "");
+                return section_error(source, sp + "/" + key,
+                                     "expected a non-empty string, got " + describe_json_value(*it), "");
             dst = it->get<std::string>();
             return {};
         };
@@ -240,12 +277,19 @@ Result<std::unique_ptr<ValidatorScores>> ValidatorScores::create(const Json& sec
         if (!std::all_of(st.steam.appId.begin(), st.steam.appId.end(), [](unsigned char c) { return std::isdigit(c); }))
             return section_error(source, sp + "/appId", "the app id must be digits, got \"" + st.steam.appId + "\"",
                                  "It is the number in the game's Steam store address.");
-        if (auto u = parse_http_url(st.steam.baseUrl); !u.ok())
+        if (auto u = parse_http_url(st.steam.baseUrl); !u.ok()) {
             return section_error(source, sp + "/baseUrl", u.error().message, u.error().hint);
+        } else if (u->scheme != "https" && !NetworkPolicy::is_loopback(u->host)) {
+            return section_error(
+                source, sp + "/baseUrl",
+                "\"" + st.steam.baseUrl + "\" is not https: the publisher key travels in the request",
+                "Use https://partner.steam-api.com (http is accepted for a loopback address only: tests).");
+        }
         while (!st.steam.baseUrl.empty() && st.steam.baseUrl.back() == '/') st.steam.baseUrl.pop_back();
         if (const auto b = steam->find("boards"); b != steam->end() && !b->is_null()) {
             if (!b->is_object())
-                return section_error(source, sp + "/boards", "expected an object {\"<board name on Steam>\": <numeric id>}",
+                return section_error(source, sp + "/boards",
+                                     "expected an object {\"<board name on Steam>\": <numeric id>}",
                                      "Optional: without it the validator looks the ids up by name.");
             for (auto it = b->begin(); it != b->end(); ++it) {
                 if (!it->is_number_integer() || it->get<long long>() <= 0)
@@ -304,10 +348,12 @@ std::optional<Refusal> check_limits(const PlatformLeaderboard& board, long long 
                                     const std::optional<long long>& timeMs) {
     const auto& l = board.limits;
     if (l.maxScore && score > *l.maxScore)
-        return Refusal{422, "score_over_limit",
-                       "The score " + std::to_string(score) + " is above the most this board allows (" +
-                           std::to_string(*l.maxScore) + ").",
-                       "A score that high is impossible in this build (factoria.json platform.leaderboards limits.maxScore).", false};
+        return Refusal{
+            422, "score_over_limit",
+            "The score " + std::to_string(score) + " is above the most this board allows (" +
+                std::to_string(*l.maxScore) + ").",
+            "A score that high is impossible in this build (factoria.json platform.leaderboards limits.maxScore).",
+            false};
     if (l.minScore && score < *l.minScore)
         return Refusal{422, "score_under_limit",
                        "The score " + std::to_string(score) + " is below the least this board allows (" +
@@ -319,12 +365,14 @@ std::optional<Refusal> check_limits(const PlatformLeaderboard& board, long long 
         if (it == l.minTimeMsByLevel.end()) {
             std::vector<std::string> levels;
             for (const auto& [name, ms] : l.minTimeMsByLevel) levels.push_back(name);
-            return Refusal{422, "unknown_level",
-                           level.empty() ? std::string("The board declares a least time per level, and the request names no level.")
-                                         : "The board declares no least time for the level \"" + level + "\".",
-                           "Submit with {level: ...} one of " + join(levels, ", ") + ". " +
-                               (level.empty() ? std::string() : did_you_mean(level, levels)),
-                           false};
+            return Refusal{
+                422, "unknown_level",
+                level.empty()
+                    ? std::string("The board declares a least time per level, and the request names no level.")
+                    : "The board declares no least time for the level \"" + level + "\".",
+                "Submit with {level: ...} one of " + join(levels, ", ") + ". " +
+                    (level.empty() ? std::string() : did_you_mean(level, levels)),
+                false};
         }
         minTime = it->second;
     }
@@ -334,13 +382,17 @@ std::optional<Refusal> check_limits(const PlatformLeaderboard& board, long long 
                            "The board declares a least time for a run, and the request has no timeMs.",
                            "Submit with {timeMs: <the run's time in milliseconds>}.", false};
         if (*timeMs < *minTime)
-            return Refusal{422, "time_under_limit",
-                           "A run of " + std::to_string(*timeMs) + " ms is shorter than the least this board allows (" +
-                               std::to_string(*minTime) + " ms" + (level.empty() ? std::string() : " on " + level) + ").",
-                           "No run is that fast in this build (factoria.json platform.leaderboards limits.minTimeMs).", false};
+            return Refusal{
+                422, "time_under_limit",
+                "A run of " + std::to_string(*timeMs) + " ms is shorter than the least this board allows (" +
+                    std::to_string(*minTime) + " ms" + (level.empty() ? std::string() : " on " + level) + ").",
+                "No run is that fast in this build (factoria.json platform.leaderboards limits.minTimeMs).", false};
     }
     return std::nullopt;
 }
+
+// What the wrapper prints on stderr when `ulimit` refuses a limit.
+constexpr const char* kLimitMarker = "fa-validator-limit-not-set:";
 
 // `factoria run`'s own program line, limited: POSIX runs it through `sh -c 'ulimit ...; exec "$0" "$@"'`.
 std::vector<std::string> child_argv(const ValidatorScoresSettings& st, const std::string& program,
@@ -351,9 +403,15 @@ std::vector<std::string> child_argv(const ValidatorScoresSettings& st, const std
     argv.push_back(program);
 #else
     std::string script;
-    if (st.cpuSeconds > 0) script += "ulimit -t " + std::to_string(st.cpuSeconds) + " 2>/dev/null; ";
+    // A limit the system refuses (a lower hard limit is already in force, a container) leaves the run unlimited in that respect:
+    // the marker on stderr is logged by the route, so the operator sees it.
+    if (st.cpuSeconds > 0)
+        script += "ulimit -t " + std::to_string(st.cpuSeconds) + " 2>/dev/null || echo " + std::string(kLimitMarker) +
+                  "cpu >&2; ";
 #if defined(__linux__)
-    if (st.memoryMB > 0) script += "ulimit -v " + std::to_string(static_cast<long long>(st.memoryMB) * 1024) + " 2>/dev/null; ";
+    if (st.memoryMB > 0)
+        script += "ulimit -v " + std::to_string(static_cast<long long>(st.memoryMB) * 1024) + " 2>/dev/null || echo " +
+                  std::string(kLimitMarker) + "memory >&2; ";
 #endif
     script += "exec \"$0\" \"$@\"";
     argv = {"/bin/sh", "-c", script, program};
@@ -362,9 +420,41 @@ std::vector<std::string> child_argv(const ValidatorScoresSettings& st, const std
     return argv;
 }
 
+// The board of a period is named by the catalog's period and a date: the request's `period` and `storeBoardId` are never used,
+// and `periodKey` (the date of the player's day, or of the Monday of the week) is accepted in that shape only, within the
+// boards of the last days: a request cannot name a board of another game day, or one that does not exist (each unknown name
+// would be a lookup at Steam). It is the player's claim inside that window: the replay does not know the player's calendar.
+std::optional<Refusal> check_period_key(const PlatformLeaderboard& board, std::string& key, std::int64_t nowMs) {
+    if (board.period != "daily" && board.period != "weekly") {
+        key.clear();  // an allTime board has no period, whatever the request says
+        return std::nullopt;
+    }
+    const bool weekly = board.period == "weekly";
+    const std::string what = std::string("The board \"") + board.id + "\" is " + board.period + ": its periodKey is ";
+    auto date = parse_calendar_date(key, "periodKey");
+    if (key.size() != 10 || !date.ok())
+        return Refusal{400, "bad_period_key", what + "a date \"YYYY-MM-DD\", got \"" + trim_text(key, 40) + "\".",
+                       "Submit through platform.leaderboards.submit, which writes the key of the period.", false};
+    if (weekly && date->weekday() != 1)
+        return Refusal{400, "bad_period_key", what + "the Monday of the week, and " + key + " is not a Monday.",
+                       "Submit through platform.leaderboards.submit, which writes the key of the period.", false};
+    const long long msPerDay = 86400000LL;
+    const long long today = nowMs >= 0 ? nowMs / msPerDay : -((-nowMs + msPerDay - 1) / msPerDay);
+    const long long day = date->days_since_epoch();
+    const long long back = weekly ? 14 : 7;
+    if (day > today + 1 || day < today - back)
+        return Refusal{400, "bad_period_key",
+                       what + "a date within the last " + std::to_string(back) +
+                           " days (a player's calendar is at most a day ahead of UTC); " + key + " is not.",
+                       "The validator takes the boards of the current periods only.", false};
+    return std::nullopt;
+}
+
 }  // namespace
 
 ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, ValidatorContext& ctx) {
+    if (cancel_.load())
+        return ctx.error(req, 503, "shutting_down", "The validator is stopping.", "Try again when it is back.", true);
     Parsed p;
     try {
         const Json& b = req.body;
@@ -388,16 +478,19 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         p.version = text_field(*build, "version", 64, true);
         if (p.proof == "replay") {
             const auto rec = b.find("recording");
-            if (rec == b.end() || !rec->is_object()) throw Bad{"/recording", "is missing (a replay proof sends the run's input)"};
+            if (rec == b.end() || !rec->is_object())
+                throw Bad{"/recording", "is missing (a replay proof sends the run's input)"};
             if (text_field(*rec, "encoding", 32, true) != "zlib+base64url")
                 throw Bad{"/recording/encoding", "must be \"zlib+base64url\""};
-            p.recordingFrames = static_cast<std::size_t>(*int_field(*rec, "/recording", "frames", 0, 100000000LL, true));
+            p.recordingFrames =
+                static_cast<std::size_t>(*int_field(*rec, "/recording", "frames", 0, 100000000LL, true));
             p.recordingData = text_field(*rec, "data", kScoreMaxBodyBytes, true);
         }
     } catch (const Bad& bad) {
-        return ctx.error(req, 400, "bad_request", "The score request's " + bad.pointer + " " + bad.message + ".",
-                         "POST /v1/score takes {v, gameId, nonce, store, boardId, score, proof, frame, build: {version}, seed, "
-                         "recording?, level?, timeMs?, ...} (docs/platform/PLATFORM_VALIDATOR.md, \"Scores\").");
+        return ctx.error(
+            req, 400, "bad_request", "The score request's " + bad.pointer + " " + bad.message + ".",
+            "POST /v1/score takes {v, gameId, nonce, store, boardId, score, proof, frame, build: {version}, seed, "
+            "recording?, level?, timeMs?, ...} (docs/platform/PLATFORM_VALIDATOR.md, \"Scores\").");
     }
 
     // 1. The build: ITS copy and its declaration of the board.
@@ -405,8 +498,7 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
     if (buildIt == settings_.builds.end()) {
         std::vector<std::string> versions;
         for (const auto& [v, dir] : settings_.builds) versions.push_back(v);
-        return ctx.error(req, 403, "unknown_build",
-                         "This validator does not know the build \"" + p.version + "\".",
+        return ctx.error(req, 403, "unknown_build", "This validator does not know the build \"" + p.version + "\".",
                          "Builds it can replay: " + join(versions, ", ") + ". " + did_you_mean(p.version, versions) +
                              " Add the build's folder to validator.json scores.builds.");
     }
@@ -414,38 +506,50 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
     auto project = load_json_file(fs::path_to_utf8(buildDir / "factoria.json"));
     if (!project.ok())
         return ctx.error(req, 500, "build_unreadable",
-                         "The validator cannot read the copy of build \"" + p.version + "\": " + project.error().message,
+                         "The validator cannot read the copy of build \"" + p.version +
+                             "\": " + project.error().message,
                          "Check validator.json scores.builds on the server.", false);
-    const PlatformCatalogParse catalog = parse_platform_catalog(project->is_object() ? project->value("platform", Json()) : Json());
+    const PlatformCatalogParse catalog =
+        parse_platform_catalog(project->is_object() ? project->value("platform", Json()) : Json());
+    // The copy was read when the validator started and may have been replaced: an error now leaves a board with a weaker policy.
+    for (const PlatformIssue& issue : catalog.issues)
+        if (!issue.warning)
+            return ctx.error(
+                req, 500, "build_invalid",
+                "The platform section of build \"" + p.version + "\" has an error: " + issue.pointer + " " +
+                    issue.message,
+                "Fix that build's factoria.json on the server (`factoria validate`) and restart the validator.", false);
     const PlatformLeaderboard* board = catalog.catalog.find_leaderboard(p.boardId);
     if (!board) {
         std::vector<std::string> ids;
         for (const auto& l : catalog.catalog.leaderboards) ids.push_back(l.id);
-        std::string broken;
-        for (const PlatformIssue& issue : catalog.issues)
-            if (!issue.warning) {
-                broken = " The build's platform section has an error that leaves boards out: " + issue.pointer + " " + issue.message;
-                break;
-            }
         return ctx.error(req, 400, "unknown_board",
                          "The build \"" + p.version + "\" has no leaderboard \"" + p.boardId + "\".",
                          (ids.empty() ? std::string("factoria.json platform.leaderboards of that build is empty.")
-                                      : "Its boards: " + join(ids, ", ") + ". " + did_you_mean(p.boardId, ids)) +
-                             broken);
+                                      : "Its boards: " + join(ids, ", ") + ". " + did_you_mean(p.boardId, ids)));
     }
     p.board = *board;
+    // What names the store's board is the catalog's, not the request's.
+    p.storeBoardId = board->store_id("steam");
+    p.period = board->period;
+    p.order = board->order;
+    if (auto r = check_period_key(*board, p.periodKey, ctx.nowMs()))
+        return ctx.error(req, r->status, r->code, r->message, r->hint, r->retryable);
     // The build's declaration decides what proof a board needs: a game cannot ask for the cheaper one.
     if (board->proof == "replay" && p.proof != "replay")
         return ctx.error(req, 403, "proof_required",
-                         "The board \"" + p.boardId + "\" of build \"" + p.version + "\" declares \"proof\": \"replay\".",
+                         "The board \"" + p.boardId + "\" of build \"" + p.version +
+                             "\" declares \"proof\": \"replay\".",
                          "Submit with {proof: \"replay\"}: a score with only limits is not accepted on this board.");
     if (p.proof == "limits" && !board->limits.any())
         return ctx.error(req, 403, "no_limits",
-                         "The board \"" + p.boardId + "\" of build \"" + p.version + "\" declares no limits to check a score against.",
+                         "The board \"" + p.boardId + "\" of build \"" + p.version +
+                             "\" declares no limits to check a score against.",
                          "Add \"limits\" to the board in factoria.json, or submit with {proof: \"replay\"}.");
     if (p.proof == "replay" && board->proof != "replay")
         return ctx.error(req, 403, "replay_not_declared",
-                         "The board \"" + p.boardId + "\" of build \"" + p.version + "\" does not declare \"proof\": \"replay\".",
+                         "The board \"" + p.boardId + "\" of build \"" + p.version +
+                             "\" does not declare \"proof\": \"replay\".",
                          "Declare it in factoria.json platform.leaderboards, or submit with {proof: \"limits\"}.");
 
     // 2. The limits (cheap): also for a replay, where the replay then has to reproduce the level and time it sent.
@@ -456,8 +560,8 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
     if (p.proof == "replay") {
         if (p.recordingFrames == 0 || p.recordingFrames > static_cast<std::size_t>(settings_.maxFrames))
             return ctx.error(req, 413, "recording_too_long",
-                             "The recording has " + std::to_string(p.recordingFrames) + " frames; this validator replays at most " +
-                                 std::to_string(settings_.maxFrames) + ".",
+                             "The recording has " + std::to_string(p.recordingFrames) +
+                                 " frames; this validator replays at most " + std::to_string(settings_.maxFrames) + ".",
                              "Prove a run that long with {proof: \"limits\"} instead.");
         if (p.frame >= p.recordingFrames)
             return ctx.error(req, 400, "bad_request",
@@ -469,9 +573,10 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
             return ctx.error(req, 400, "bad_recording", "The recording is not base64url: " + packed.error().message,
                              "The recording is the input replay JSON, compressed with zlib, as unpadded base64url.");
         ImportLimits limits;
-        limits.maxDecompressedBytes = kMaxUnpackedBytes;
-        auto json = zlib_decompress(
-            std::string_view(reinterpret_cast<const char*>(packed->data()), packed->size()), 0, limits, "the recording");
+        limits.maxDecompressedBytes =
+            kScoreMaxRecordingBytes;  // the child reads the text from a file; the server never parses it
+        auto json = zlib_decompress(std::string_view(reinterpret_cast<const char*>(packed->data()), packed->size()), 0,
+                                    limits, "the recording");
         if (!json.ok())
             return ctx.error(req, 400, "bad_recording", "The recording cannot be unpacked: " + json.error().message,
                              json.error().hint);
@@ -482,11 +587,11 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         int cur = running_.load();
         for (;;) {
             if (cur >= settings_.maxConcurrent) {
-                ValidatorResponse busy = ctx.error(
-                    req, 503, "busy",
-                    "The validator is replaying " + std::to_string(cur) + " runs already (at most " +
-                        std::to_string(settings_.maxConcurrent) + " at a time).",
-                    "Try again in a few seconds.", true);
+                ValidatorResponse busy =
+                    ctx.error(req, 503, "busy",
+                              "The validator is replaying " + std::to_string(cur) + " runs already (at most " +
+                                  std::to_string(settings_.maxConcurrent) + " at a time).",
+                              "Try again in a few seconds.", true);
                 busy.headers.emplace_back("Retry-After", "5");
                 return busy;
             }
@@ -501,7 +606,8 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         std::error_code ec;
         const stdfs::path dir = fs::path_from_utf8(dataDir_) / "scores";
         stdfs::create_directories(dir, ec);
-        const stdfs::path file = dir / ("run-" + std::to_string(counter_.fetch_add(1)) + "-" + req.nonce.substr(0, 16) + ".json");
+        const stdfs::path file =
+            dir / ("run-" + std::to_string(counter_.fetch_add(1)) + "-" + req.nonce.substr(0, 16) + ".json");
         struct Cleanup {
             stdfs::path path;
             ~Cleanup() {
@@ -520,58 +626,75 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
         json->clear();
         json->shrink_to_fit();
 
-        const std::size_t frames = p.recordingFrames + 1;  // the submit is handed to the gate one frame after it was made
+        const std::size_t frames =
+            p.recordingFrames + 1;  // the submit is handed to the gate one frame after it was made
         std::string program = settings_.factoria;
         if (program.empty()) program = fs::path_to_utf8(executable_path());
         ProcessOptions po;
         po.argv = child_argv(settings_, program,
-                             {"run", fs::path_to_utf8(buildDir), "--headless", "--frames", std::to_string(frames), "--input",
-                              fs::path_to_utf8(file), "--seed", std::to_string(p.seed), "--json"});
+                             {"run", fs::path_to_utf8(buildDir), "--headless", "--frames", std::to_string(frames),
+                              "--input", fs::path_to_utf8(file), "--seed", std::to_string(p.seed), "--json"});
         po.inheritEnv = child_env_allow({});  // never the Steam key or the signing seed of this process
         po.timeoutSeconds = settings_.wallSeconds;
         po.endWithChild = true;
         po.newSession = true;
-        po.maxCapture = 4u << 20;
+        po.maxCapture = kMaxReportBytes;
+        po.cancel = &cancel_;  // the server is stopping: the child ends now
         auto run = run_process(po);
         if (!run.ok())
             return ctx.error(req, 500, "replay_unavailable",
                              "The validator could not start the replay: " + run.error().message,
                              "Check validator.json scores.factoria. " + run.error().hint, false);
+        if (run->cancelled)
+            return ctx.error(req, 503, "shutting_down", "The validator is stopping; the replay was ended.",
+                             "Try again when it is back.", true);
+        if (const std::size_t at = run->stderrText.find(kLimitMarker); at != std::string::npos)
+            FA_WARN("validator",
+                    "the replay child ran without its {} limit: the system refused `ulimit` (is a lower hard limit "
+                    "already set?)",
+                    run->stderrText.compare(at + std::string(kLimitMarker).size(), 3, "cpu") == 0 ? "CPU" : "memory");
         if (run->timedOut) {
-            ValidatorResponse r = ctx.error(
-                req, 503, "replay_timeout",
-                "The replay took more than " + std::to_string(settings_.wallSeconds) + " s and was stopped.",
-                "Try again later; a run this long needs {proof: \"limits\"}.", true);
+            ValidatorResponse r =
+                ctx.error(req, 503, "replay_timeout",
+                          "The replay took more than " + std::to_string(settings_.wallSeconds) + " s and was stopped.",
+                          "Try again later; a run this long needs {proof: \"limits\"}.", true);
             r.headers.emplace_back("Retry-After", "30");
             return r;
         }
         if (run->exitCode == -1)
             return ctx.error(req, 503, "replay_killed",
-                             "The replay was stopped by its CPU or memory limit (or crashed): " + trim_text(run->stderrText, 300),
+                             "The replay was stopped by its CPU or memory limit (or crashed): " +
+                                 trim_text(run->stderrText, 300),
                              "Try again later.", true);
         const std::optional<Json> report = parse_report(run->stdoutText);
         if (run->exitCode != 0 || !report) {
             std::string why = trim_text(run->stderrText, 300);
             if (report) {
-                if (report->contains("error") && (*report)["error"].is_string()) why = (*report)["error"].get<std::string>();
-                else if (report->contains("scriptErrors") && (*report)["scriptErrors"].is_array() && !(*report)["scriptErrors"].empty())
+                if (report->contains("error") && (*report)["error"].is_string())
+                    why = (*report)["error"].get<std::string>();
+                else if (report->contains("scriptErrors") && (*report)["scriptErrors"].is_array() &&
+                         !(*report)["scriptErrors"].empty())
                     why = (*report)["scriptErrors"][0].is_string() ? (*report)["scriptErrors"][0].get<std::string>()
                                                                    : (*report)["scriptErrors"][0].dump();
             }
-            return ctx.error(req, 422, "replay_failed",
-                             "The replay did not run cleanly (exit code " + std::to_string(run->exitCode) + "): " + trim_text(why, 400),
-                             "A recording that this build cannot play is refused. Record the run with the build you submit from.", false);
+            return ctx.error(
+                req, 422, "replay_failed",
+                "The replay did not run cleanly (exit code " + std::to_string(run->exitCode) +
+                    "): " + trim_text(why, 400),
+                "A recording that this build cannot play is refused. Record the run with the build you submit from.",
+                false);
         }
         std::string seen;
         bool matched = false;
         if (const auto it = report->find("scores"); it != report->end() && it->is_array()) {
             for (const Json& e : *it) {
                 if (!e.is_object() || e.value("boardId", std::string()) != p.boardId) continue;
-                const bool same = e.value("score", std::numeric_limits<long long>::min()) == p.score &&
-                                  e.value("proof", std::string()) == p.proof &&
-                                  e.value("frame", std::uint64_t(~0ull)) == p.frame &&
-                                  e.value("level", std::string()) == p.level &&
-                                  (e.contains("timeMs") ? std::optional<long long>(e["timeMs"].get<long long>()) : std::nullopt) == p.timeMs;
+                const bool same =
+                    e.value("score", std::numeric_limits<long long>::min()) == p.score &&
+                    e.value("proof", std::string()) == p.proof && e.value("frame", std::uint64_t(~0ull)) == p.frame &&
+                    e.value("level", std::string()) == p.level &&
+                    (e.contains("timeMs") ? std::optional<long long>(e["timeMs"].get<long long>()) : std::nullopt) ==
+                        p.timeMs;
                 if (same) {
                     matched = true;
                     break;
@@ -582,19 +705,21 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
             }
         }
         if (!matched)
-            return ctx.error(req, 422, "score_mismatch",
-                             "The replay of " + std::to_string(frames) + " frames does not reach the score " + std::to_string(p.score) +
-                                 " on \"" + p.boardId + "\" in frame " + std::to_string(p.frame) + ": " +
-                                 (seen.empty() ? std::string("it submitted nothing there") : "it submitted " + seen) + ".",
-                             "The score, board, level, time and frame must be what the recorded run produces on build \"" + p.version + "\".",
-                             false);
+            return ctx.error(
+                req, 422, "score_mismatch",
+                "The replay of " + std::to_string(frames) + " frames does not reach the score " +
+                    std::to_string(p.score) + " on \"" + p.boardId + "\" in frame " + std::to_string(p.frame) + ": " +
+                    (seen.empty() ? std::string("it submitted nothing there") : "it submitted " + seen) + ".",
+                "The score, board, level, time and frame must be what the recorded run produces on build \"" +
+                    p.version + "\".",
+                false);
         return refuse_or_forward(req, ctx, p, true);
     }
     return refuse_or_forward(req, ctx, p, false);
 }
 
-ValidatorResponse ValidatorScores::refuse_or_forward(const ValidatorRequest& req, ValidatorContext& ctx, const Parsed& p,
-                                                     bool verified) {
+ValidatorResponse ValidatorScores::refuse_or_forward(const ValidatorRequest& req, ValidatorContext& ctx,
+                                                     const Parsed& p, bool verified) {
     Json fields = Json::object({{"accepted", true},
                                 {"store", p.store},
                                 {"boardId", p.boardId},
@@ -629,21 +754,25 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
     const std::string key = env_ ? env_(settings_.steam.keyEnv) : std::string();
     if (key.empty())
         return fail(500, "store_not_configured",
-                    "The validator has no Steam publisher key: the environment variable " + settings_.steam.keyEnv + " is empty.",
-                    "Set it on the server (never in validator.json) and restart; the score was not put on the board.", false);
+                    "The validator has no Steam publisher key: the environment variable " + settings_.steam.keyEnv +
+                        " is empty.",
+                    "Set it on the server (never in validator.json) and restart; the score was not put on the board.",
+                    false);
     if (p.playerId.size() < 15 || p.playerId.size() > 20 ||
         !std::all_of(p.playerId.begin(), p.playerId.end(), [](unsigned char c) { return std::isdigit(c); }))
         return fail(400, "player_required",
                     "A Steam score needs the player's SteamID64 (platform.player.id), got \"" + p.playerId + "\".",
                     "Sign the player in (platform.player.signIn()) before submitting.", false);
     if (p.score < -2147483648LL || p.score > 2147483647LL)
-        return fail(422, "score_out_of_range", "Steam keeps 32-bit scores; " + std::to_string(p.score) + " does not fit.",
+        return fail(422, "score_out_of_range",
+                    "Steam keeps 32-bit scores; " + std::to_string(p.score) + " does not fit.",
                     "Submit a smaller number (a time in milliseconds fits for 24 days).", false);
     std::string name = p.storeBoardId;
     if (p.period == "daily" || p.period == "weekly") name += " " + p.periodKey;  // one Steam board per period
     const std::shared_ptr<HttpClient> client = http();
     if (!client->available())
-        return fail(503, "store_unreachable", "The validator has no HTTP client to reach Steam: " + client->unavailable_reason(),
+        return fail(503, "store_unreachable",
+                    "The validator has no HTTP client to reach Steam: " + client->unavailable_reason(),
                     "Install libcurl on the server.", true);
     const std::string base = settings_.steam.baseUrl;
 
@@ -656,6 +785,17 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
         if (cached != steamIds_.end()) boardNumber = cached->second;
     }
     if (boardNumber == 0) {
+        {  // Steam's list was read a moment ago and has no such board: do not ask again for every request
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (steamListed_ && std::chrono::steady_clock::now() - steamListedAt_ < std::chrono::seconds(30))
+                return fail(404, "unknown_store_board",
+                            "Steam has no leaderboard named \"" + name + "\" for the app " + settings_.steam.appId +
+                                ".",
+                            "Its boards: " + join(steamNames_, ", ") +
+                                ". Create it in Steamworks (trusted writes) or list its id in "
+                                "validator.json scores.steam.boards; the list is read again after 30 s.",
+                            false);
+        }
         HttpRequest rq;
         rq.method = "GET";
         rq.url = base + "/ISteamLeaderboards/GetLeaderboardsForGame/v2/?key=" + form_encode(key) +
@@ -669,22 +809,33 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
         if (r.status != 200 || !inner || !inner->is_object())
             return fail(r.status >= 500 || r.status == 429 ? 502 : 403, "store_rejected",
                         "Steam answered HTTP " + std::to_string(r.status) + " to the board lookup.",
-                        "Check the publisher key and the appId in validator.json scores.steam.", r.status >= 500 || r.status == 429);
+                        "Check the publisher key and the appId in validator.json scores.steam.",
+                        r.status >= 500 || r.status == 429);
         std::vector<std::string> names;
+        std::map<std::string, long long> listed;
         if (const auto lb = inner->find("leaderboards"); lb != inner->end() && lb->is_array())
             for (const Json& e : *lb) {
                 if (!e.is_object() || !e.contains("name") || !e["name"].is_string()) continue;
                 names.push_back(e["name"].get<std::string>());
-                if (e["name"].get<std::string>() == name && e.contains("id") && e["id"].is_number_integer())
-                    boardNumber = e["id"].get<long long>();
+                if (e.contains("id") && e["id"].is_number_integer())
+                    listed[e["name"].get<std::string>()] = e["id"].get<long long>();
             }
+        if (const auto f = listed.find(name); f != listed.end()) boardNumber = f->second;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const auto& [n, id] : listed) steamIds_[n] = id;
+            steamNames_ = names;
+            steamListed_ = true;
+            steamListedAt_ = std::chrono::steady_clock::now();
+        }
         if (boardNumber == 0)
-            return fail(404, "unknown_store_board", "Steam has no leaderboard named \"" + name + "\" for the app " + settings_.steam.appId + ".",
-                        (names.empty() ? std::string("The app has no leaderboards. ") : "Its boards: " + join(names, ", ") + ". " + did_you_mean(name, names)) +
-                            " Create it in Steamworks (trusted writes) or list its id in validator.json scores.steam.boards.",
-                        false);
-        std::lock_guard<std::mutex> lock(mutex_);
-        steamIds_[name] = boardNumber;
+            return fail(
+                404, "unknown_store_board",
+                "Steam has no leaderboard named \"" + name + "\" for the app " + settings_.steam.appId + ".",
+                (names.empty() ? std::string("The app has no leaderboards. ")
+                               : "Its boards: " + join(names, ", ") + ". " + did_you_mean(name, names)) +
+                    " Create it in Steamworks (trusted writes) or list its id in validator.json scores.steam.boards.",
+                false);
     }
 
     HttpRequest rq;
@@ -699,8 +850,9 @@ ValidatorScores::Forwarded ValidatorScores::forward_to_steam(const Parsed& p) {
         return fail(502, "store_unreachable", "Steam did not answer: " + r.error,
                     "The score was proved but not put on the board; try again later.", true);
     const Json j = parse_json_lenient(r.body);
-    const Json* inner = j.is_object() ? (j.contains("result") && j["result"].is_object() ? &j["result"]
-                                         : j.contains("response") && j["response"].is_object() ? &j["response"] : &j)
+    const Json* inner = j.is_object() ? (j.contains("result") && j["result"].is_object()       ? &j["result"]
+                                         : j.contains("response") && j["response"].is_object() ? &j["response"]
+                                                                                               : &j)
                                       : nullptr;
     const bool good = r.status == 200 && inner && inner->is_object() && inner->value("result", 0) == 1;
     if (!good)
@@ -730,7 +882,8 @@ ValidatorResponse score_route(const ValidatorRequest& req, ValidatorContext& ctx
 }  // namespace
 
 void register_score_route(ValidatorRoutes& routes) {
-    ValidatorRoute r{"POST", "/v1/score", score_route, "checks a score with a replay or limits and answers the signed verdict"};
+    ValidatorRoute r{"POST", "/v1/score", score_route,
+                     "checks a score with a replay or limits and answers the signed verdict"};
     r.maxBodyBytes = kScoreMaxBodyBytes;
     routes.add(std::move(r));
 }

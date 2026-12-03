@@ -99,6 +99,8 @@ public:
     std::size_t body_limit(const std::string& method, const std::string& path) const;
     ValidatorRoutes& routes() { return routes_; }
     ValidatorScores* scores() { return scores_.get(); }
+    // The server is stopping: what runs for long (the replays of /v1/score) is ended now, not after its own limit.
+    void cancel_work();
     ValidatorCheckers& checkers() { return checkers_; }
     ValidatorJournal& journal() { return *journal_; }
     const ValidatorSigner& signer() const { return *signer_; }

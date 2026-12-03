@@ -22,13 +22,16 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "fa/core/json.h"
+#include "fa/core/process.h"
 #include "fa/core/types.h"
 #include "fa/platform/http.h"
 #include "fa/tooling/export_settings.h"
@@ -37,14 +40,19 @@
 
 namespace fa {
 
+// The connections the server answers at the same time (validator_server.cpp). A replay holds one of them for up to
+// `wallSeconds`, so replays take at most kScoresMaxConcurrent of them: /v1/purchase and /v1/health always find a free worker.
+inline constexpr int kValidatorServerWorkers = 8;
+inline constexpr int kScoresMaxConcurrent = kValidatorServerWorkers - 2;
+
 struct ValidatorScoresSettings {
     std::map<std::string, std::filesystem::path> builds;  // version -> the project folder the child runs
-    std::string factoria;                                  // the child program, UTF-8; "" = this program
-    int maxConcurrent = 2;                                 // children at a time (1..8); more is "busy"
-    int wallSeconds = 30;                                  // a child that runs longer is killed (1..600)
-    int cpuSeconds = 30;                                   // POSIX: the child's CPU limit (ulimit -t), 0 = none
-    int memoryMB = 4096;                                   // Linux: the child's address-space limit (ulimit -v), 0 = none
-    int maxFrames = 108000;                                // the longest recording replayed
+    std::string factoria;                                 // the child program, UTF-8; "" = this program
+    int maxConcurrent = 2;   // children at a time (1..kScoresMaxConcurrent); more is "busy"
+    int wallSeconds = 30;    // a child that runs longer is killed (1..600)
+    int cpuSeconds = 30;     // POSIX: the child's CPU limit (ulimit -t), 0 = none
+    int memoryMB = 8192;     // Linux: the child's address-space limit (ulimit -v), 0 = none
+    int maxFrames = 108000;  // the longest recording replayed
     struct Steam {
         bool enabled = false;
         std::string appId;
@@ -71,6 +79,8 @@ public:
     void set_http_client(std::shared_ptr<HttpClient> http);
     const ValidatorScoresSettings& settings() const { return settings_; }
     int running() const { return running_.load(); }  // children now
+    // The server is stopping: the children that run are ended at once and the next request answers a retryable 503.
+    void cancel() { cancel_.store(true); }
 
     // A one-line description for the start-up log.
     std::string describe() const;
@@ -96,9 +106,16 @@ private:
     ExportEnvLookup env_;
     std::atomic<int> running_{0};
     std::atomic<std::uint64_t> counter_{0};
+    CancelFlag cancel_{
+        false};  // set by cancel() and the destructor: run_process kills the children (ProcessOptions::cancel)
     std::mutex mutex_;
     std::shared_ptr<HttpClient> http_;
-    std::map<std::string, long long> steamIds_;  // looked up board names (guarded by mutex_)
+    // Steam's boards, read with GetLeaderboardsForGame (guarded by mutex_): every name with its id, and when that was read, so a
+    // name Steam does not have costs one lookup per 30 s, not one per request.
+    std::map<std::string, long long> steamIds_;
+    std::vector<std::string> steamNames_;
+    std::chrono::steady_clock::time_point steamListedAt_{};
+    bool steamListed_ = false;
 };
 
 void register_score_route(ValidatorRoutes& routes);

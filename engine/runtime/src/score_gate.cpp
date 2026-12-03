@@ -13,8 +13,8 @@ std::string pack_score_recording(const Json& recording, std::size_t* jsonBytes, 
     const std::size_t encoded = (packed.size() + 2) / 3 * 4;
     if (encoded + 4096 > kScoreMaxBodyBytes) {
         if (why)
-            *why = "the run's input recording is " + std::to_string(encoded / 1024) + " KB packed; a request holds at most " +
-                   std::to_string(kScoreMaxBodyBytes / 1024) + " KB";
+            *why = "the run's input recording is " + std::to_string(encoded / 1024) +
+                   " KB packed; a request holds at most " + std::to_string(kScoreMaxBodyBytes / 1024) + " KB";
         return {};
     }
     return crypto::base64url_encode(
@@ -119,7 +119,7 @@ public:
                     } else {
                         v.outcome = Outcome::Accepted;
                         v.forwarded = p.value("forwarded", false);
-                        v.verified = p.value("verified", true);
+                        v.verified = p.value("verified", false);  // an answer that does not say is not a verified one
                         v.info = p;
                     }
                 } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
@@ -143,7 +143,8 @@ private:
 
 }  // namespace
 
-std::shared_ptr<ScoreGate> make_validator_score_gate(std::shared_ptr<ValidatorClient> client, ScoreEvidenceFn evidence) {
+std::shared_ptr<ScoreGate> make_validator_score_gate(std::shared_ptr<ValidatorClient> client,
+                                                     ScoreEvidenceFn evidence) {
     return std::make_shared<ValidatorScoreGate>(std::move(client), std::move(evidence));
 }
 
