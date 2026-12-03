@@ -32,40 +32,40 @@ public:
             fields["key"] = request.key;
             if (!request.reason.empty()) fields["reason"] = request.reason;
         }
-        client_->post(spend ? "/v1/wallet/spend" : "/v1/wallet/balance", std::move(fields),
-                      spend ? "walletSpend" : "walletBalance",
-                      [done = std::move(done), spend, currency = request.currency, amount = request.amount,
-                       key = request.key](ValidatorResult r) {
-                          WalletGateVerdict v;
-                          if (r.ok) {
-                              const Json& p = r.payload;
-                              // A valid answer to another spend proves nothing about this one.
-                              if (spend && (p.value("key", std::string()) != key ||
-                                            p.value("currency", std::string()) != currency ||
-                                            !p.contains("amount") || !p["amount"].is_number_integer() ||
-                                            p["amount"].get<long long>() != amount)) {
-                                  v.code = "bad_answer";
-                                  v.message = "the validator's answer is not for this spend";
-                                  done(std::move(v));
-                                  return;
-                              }
-                              v.ok = true;
-                              Json out = Json::object();
-                              for (const char* name : {"balances", "balance", "duplicate", "verified", "player"})
-                                  if (p.contains(name)) out[name] = p[name];
-                              v.result = std::move(out);
-                          } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
-                              v.code = r.code;
-                              v.message = r.message;
-                              v.hint = r.hint;
-                          } else {
-                              v.code = "network";  // nothing is known: a spend asked again with the same key settles it
-                              v.message = r.message;
-                              v.hint = r.hint.empty() ? "Ask again later; a spend with the same key takes the amount once."
-                                                      : r.hint;
-                          }
-                          done(std::move(v));
-                      });
+        client_->post(
+            spend ? "/v1/wallet/spend" : "/v1/wallet/balance", std::move(fields),
+            spend ? "walletSpend" : "walletBalance",
+            [done = std::move(done), spend, currency = request.currency, amount = request.amount,
+             key = request.key](ValidatorResult r) {
+                WalletGateVerdict v;
+                if (r.ok) {
+                    const Json& p = r.payload;
+                    // A valid answer to another spend proves nothing about this one.
+                    if (spend && (p.value("key", std::string()) != key ||
+                                  p.value("currency", std::string()) != currency || !p.contains("amount") ||
+                                  !p["amount"].is_number_integer() || p["amount"].get<long long>() != amount)) {
+                        v.code = "bad_answer";
+                        v.message = "the validator's answer is not for this spend";
+                        done(std::move(v));
+                        return;
+                    }
+                    v.ok = true;
+                    Json out = Json::object();
+                    for (const char* name : {"balances", "balance", "duplicate", "verified", "player"})
+                        if (p.contains(name)) out[name] = p[name];
+                    v.result = std::move(out);
+                } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
+                    v.code = r.code;
+                    v.message = r.message;
+                    v.hint = r.hint;
+                } else {
+                    v.code = "network";  // nothing is known: a spend asked again with the same key settles it
+                    v.message = r.message;
+                    v.hint =
+                        r.hint.empty() ? "Ask again later; a spend with the same key takes the amount once." : r.hint;
+                }
+                done(std::move(v));
+            });
     }
 
 private:

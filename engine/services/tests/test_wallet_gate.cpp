@@ -115,7 +115,8 @@ TEST_CASE("wallet gate: balance goes to the gate and the game gets the verdict's
 
 TEST_CASE("wallet gate: spend carries the key and amount; a refusal keeps the validator's code and hint") {
     Game g;
-    g.start_held("wallet.spend", Json::object({{"currency", "gems"}, {"amount", 30}, {"key", "shop-1"}, {"reason", "sword"}}));
+    g.start_held("wallet.spend",
+                 Json::object({{"currency", "gems"}, {"amount", 30}, {"key", "shop-1"}, {"reason", "sword"}}));
     g.ps.frame();
     const WalletGateRequest sent = g.gate->answer(ScriptedWalletGate::failed("insufficient_funds", "has 10, not 30"));
     CHECK(sent.method == "spend");
@@ -143,8 +144,12 @@ TEST_CASE("wallet gate: without a gate the calls reject unavailable and has() is
 TEST_CASE("wallet gate: a spend with a bad amount, currency or key is refused before the gate") {
     Game g;
     const Json base = Json::object({{"currency", "gems"}, {"amount", 5}, {"key", "k1"}});
-    for (const auto& [field, value] : std::vector<std::pair<std::string, Json>>{
-             {"amount", 0}, {"amount", 1.5}, {"amount", 2000000000}, {"currency", "bad name"}, {"key", "has space"}, {"key", ""}}) {
+    for (const auto& [field, value] : std::vector<std::pair<std::string, Json>>{{"amount", 0},
+                                                                                {"amount", 1.5},
+                                                                                {"amount", 2000000000},
+                                                                                {"currency", "bad name"},
+                                                                                {"key", "has space"},
+                                                                                {"key", ""}}) {
         Json args = base;
         args[field] = value;
         auto r = g.ps.start("wallet.spend", args);
