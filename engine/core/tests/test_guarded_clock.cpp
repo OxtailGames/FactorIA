@@ -74,7 +74,8 @@ TEST_CASE("guarded clock: NTP steps of seconds and minutes, drift and time zones
     GuardedTime g = guard_clock(a, reading(kT0 + kHour + 40 * kSec, kHour));
     CHECK(g.verdict == ClockVerdict::Ok);
     CHECK(g.utcMs == kT0 + kHour + 40 * kSec);
-    // The clock is stepped back 2 minutes (and 10 seconds of real time pass): within the tolerance, accepted, but the time does not go back.
+    // The clock is stepped back 2 minutes (and 10 seconds of real time pass): within the tolerance, accepted, but the
+    // time does not go back.
     g = guard_clock(a, reading(kT0 + kHour + 40 * kSec - 2 * kMin, kHour + 10 * kSec));
     CHECK(g.verdict == ClockVerdict::Ok);
     CHECK(g.utcMs == kT0 + kHour + 40 * kSec);

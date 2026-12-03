@@ -1939,7 +1939,7 @@ void ScriptSystem::report_tamper(std::string_view kind, std::string_view detail)
         "app.tampered", Json::object({{"kind", std::string(kind)}, {"detail", std::string(detail)}}), kNullEntity});
 }
 
-void ScriptSystem::set_speed_verdict(bool suspected, double ratio) {
+void ScriptSystem::set_speed_verdict(bool suspected, double ratio, std::string_view voter) {
     Impl& I = *impl_;
     I.speedRatio = ratio;
     if (suspected == I.speedSuspected) return;
@@ -1949,7 +1949,10 @@ void ScriptSystem::set_speed_verdict(bool suspected, double ratio) {
         I.speedAt = Json::object(
             {{"frame", static_cast<std::uint64_t>(I.host->world().frame())}, {"time", I.host->world().time()}});
     }
-    report_tamper("speed", std::format("the clocks differ: steady/platform ratio {:.2f}", ratio));
+    std::string detail = std::format("the clocks differ: steady/platform ratio {:.2f}", ratio);
+    if (voter == "steady" || voter == "platform")
+        detail += std::format(", the wall clock sides with the {} clock", voter);
+    report_tamper("speed", detail);
     if (I.initialized) dispatch_events();
 }
 

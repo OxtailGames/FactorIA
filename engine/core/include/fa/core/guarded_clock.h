@@ -73,9 +73,9 @@ struct ClockAnchor {
     std::int64_t lastSeenUtcMs = 0;
 };
 
-inline constexpr std::int64_t kClockToleranceMs =
-    5 * 60 * 1000;  // 5 minutes, plus 0.2 % of the time since the anchor...
-inline constexpr std::int64_t kClockProportionalCapMs = 30 * 60 * 1000;  // ...that part at most 30 minutes
+// The fixed part of the tolerance: 5 minutes, plus 0.2 % of the time since the anchor (that part at most 30 minutes).
+inline constexpr std::int64_t kClockToleranceMs = 5 * 60 * 1000;
+inline constexpr std::int64_t kClockProportionalCapMs = 30 * 60 * 1000;
 
 struct GuardedTime {
     std::int64_t utcMs = 0;  // the time to use, never before an earlier answer

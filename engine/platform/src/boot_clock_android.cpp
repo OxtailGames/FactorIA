@@ -1,4 +1,4 @@
-// Android: the same as Linux. An app that may not read boot_id (SELinux) has an empty id.
+// Android: the same as Linux. An app that may not read boot_id (SELinux) gets the process session id instead.
 #include <time.h>
 
 #include <fstream>

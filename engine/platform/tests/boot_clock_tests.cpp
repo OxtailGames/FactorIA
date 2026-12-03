@@ -15,8 +15,9 @@ TEST_CASE("boot clock: the monotonic clock moves with time, never goes back and 
     CHECK(b.monotonicMs >= a.monotonicMs);
     CHECK(b.monotonicMs - a.monotonicMs < 60 * 1000);  // a safety net far above a 60 ms sleep on a loaded machine
     CHECK(a.bootId == b.bootId);
-    CHECK_FALSE(
-        a.bootId.empty());  // the system names its boot, or the process session id stands in (never empty off the web)
+#if !defined(__EMSCRIPTEN__)
+    CHECK_FALSE(a.bootId.empty());  // the system names its boot, or the process session id stands in
+#endif
 }
 
 TEST_CASE("boot clock: the process session id is made once and looks like one") {

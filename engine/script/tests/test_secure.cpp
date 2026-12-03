@@ -93,10 +93,31 @@ test("integrity().tamper.speed follows the speed check and raises tampered", () 
   game.speedVerdict(false, 1);
   expect(g.integrity().tamper.speed.suspected).toBe(false);
 });
+
+test("the speed event's detail names the clock the wall clock sided with, when it sided with one", () => {
+  const seen = [];
+  g.on("tampered", (e) => seen.push(e.detail));
+  game.speedVerdict(true, 1.8, "platform");
+  game.step(1);
+  game.speedVerdict(false, 1);
+  game.speedVerdict(true, 1.5, "none");
+  game.step(1);
+  expect(seen[0]).toBe("the clocks differ: steady/platform ratio 1.80, the wall clock sides with the platform clock");
+  expect(seen[1]).toBe("the clocks differ: steady/platform ratio 1.50");
+  expect(seen.length).toBe(2);
+});
+
+test("a secure value is an object: === 5 is false, .value === 5 and == 5 are true", () => {
+  const coins = g.secure(5);
+  expect(typeof coins).toBe("object");
+  expect(coins === 5).toBe(false);
+  expect(coins.value === 5).toBe(true);
+  expect(coins == 5).toBe(true);
+});
 )");
     REQUIRE(h.start());
     TestReport rep = h.scripts.run_tests({"tests/secure.test.js"});
     MESSAGE(rep.summary());
     CHECK(rep.ok());
-    CHECK(rep.passed == 6);
+    CHECK(rep.passed == 8);
 }

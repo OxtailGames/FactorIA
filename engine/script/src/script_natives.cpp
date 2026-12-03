@@ -1141,9 +1141,10 @@ NATIVE(tamper) {  // (kind, detail): a game.secure value failed its check; raise
     return JS_UNDEFINED;
 }
 
-NATIVE(testSpeedVerdict) {  // (suspected, ratio): test hook, what the windowed player's speed check would say
+NATIVE(testSpeedVerdict) {  // (suspected, ratio, voter): test hook, what the windowed player's speed check would say
     SETUP;
-    I->owner->set_speed_verdict(arg_bool(ctx, argc, argv, 0, false), arg_num(ctx, argc, argv, 1, 1.0));
+    I->owner->set_speed_verdict(arg_bool(ctx, argc, argv, 0, false), arg_num(ctx, argc, argv, 1, 1.0),
+                                arg_str(ctx, argc, argv, 2));
     return JS_UNDEFINED;
 }
 
@@ -6010,7 +6011,7 @@ const Reg kRegs[] = {
     R(integrity, 0),
     R(secureSeed, 0),
     R(tamper, 2),
-    R(testSpeedVerdict, 2),
+    R(testSpeedVerdict, 3),
     R(setTimeScale, 1),
     R(feelDo, 2),
     R(feelCancel, 1),

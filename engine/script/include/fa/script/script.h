@@ -697,9 +697,12 @@ public:
     // A secure value failed its check (kind "secure", detail = its name), or the speed check came to a verdict (kind "speed"):
     // counts it and sends the game event "app.tampered" {kind, detail}; the scripts hear it when the events are dispatched.
     void report_tamper(std::string_view kind, std::string_view detail);
-    // The speed check (fa/core/speed_watch.h) changed its verdict: game.integrity().tamper.speed follows it and a verdict of
-    // "suspected" raises "tampered" {kind: "speed"}. Only the windowed player calls it.
-    void set_speed_verdict(bool suspected, double ratio);
+    // The speed check (fa/core/speed_watch.h) changed its verdict: game.integrity().tamper.speed follows it and a
+    // verdict of "suspected" raises "tampered" {kind: "speed"} at once (the event is dispatched before this returns),
+    // unlike a secure value's, which waits for the next dispatch. `voter` is the clock the wall clock sided with in
+    // that window ("steady", "platform" or "none"/empty); a clock it sided with goes into the event's detail. Only
+    // the windowed player calls it.
+    void set_speed_verdict(bool suspected, double ratio, std::string_view voter = {});
 
     // What happened to the app: the window gained or lost focus, or the app went to the background (mobile) or came back.
     // Sends the game event "app.<name>" to the scripts at once. Suspend, then, when factoria.json "pauseOnSuspend" is not false
