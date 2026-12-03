@@ -8,6 +8,7 @@
 #include <thread>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/html5.h>  // emscripten_date_now
 #endif
 
 #include "fa/core/crypto.h"

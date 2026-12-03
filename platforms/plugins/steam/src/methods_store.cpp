@@ -7,6 +7,16 @@
 
 #include "backend.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace steam_plugin {
 
 namespace {
@@ -236,7 +246,16 @@ std::string hex_of(const std::uint8_t* data, std::size_t n) {
 // its validator within seconds, and the script side reuses one for 60 s, so the lifetime is longer).
 // FA_STEAM_TICKET_WAIT_MS and FA_STEAM_TICKET_LIVE_MS replace them: the tests shorten them, nothing else sets them.
 std::chrono::milliseconds ticket_limit(const char* variable, long long fallbackMs) {
-    if (const char* text = std::getenv(variable)) {
+#ifdef _WIN32
+    // The plugin is a DLL with its own C runtime, whose environment is a copy taken when it loaded: ask the system, so a
+    // value set after the load (the tests do) is seen.
+    char buffer[64];
+    const DWORD length = GetEnvironmentVariableA(variable, buffer, sizeof buffer);
+    const char* text = length > 0 && length < sizeof buffer ? buffer : nullptr;
+#else
+    const char* text = std::getenv(variable);
+#endif
+    if (text) {
         char* end = nullptr;
         const long long ms = std::strtoll(text, &end, 10);
         if (end != text && *end == '\0' && ms > 0 && ms < 3600000) return std::chrono::milliseconds(ms);
