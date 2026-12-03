@@ -840,13 +840,39 @@ Error key_damaged(const Resolved& r, std::string_view name, std::size_t size) {
                 "lost): restore it from a backup, or erase it with secret_store_erase to start over.");
 }
 
-struct SecretText {  // a key's bytes, wiped when it goes
-    std::optional<std::string> bytes;
+struct SecretText {  // a key's bytes, wiped when it goes or is replaced
+    // Like std::optional<std::string>, but a string and a flag: GCC 14 reports -Wmaybe-uninitialized for the optional's
+    // destructor once derive_locked is inlined.
+    struct Bytes {
+        std::string text;
+        bool present = false;
+        explicit operator bool() const { return present; }
+        std::string& operator*() { return text; }
+        const std::string& operator*() const { return text; }
+        std::string* operator->() { return &text; }
+        const std::string* operator->() const { return &text; }
+        void reset() {
+            crypto::secure_zero(text.data(), text.size());
+            text.clear();
+            present = false;
+        }
+        Bytes& operator=(std::optional<std::string>&& value) {
+            reset();
+            if (value) *this = std::move(*value);
+            return *this;
+        }
+        Bytes& operator=(std::string&& value) {
+            reset();
+            text = std::move(value);
+            present = true;
+            return *this;
+        }
+    } bytes;
+    SecretText() = default;
+    SecretText(const SecretText&) = delete;
+    SecretText& operator=(const SecretText&) = delete;
     ~SecretText() { wipe(); }
-    void wipe() {
-        if (bytes) crypto::secure_zero(bytes->data(), bytes->size());
-        bytes.reset();
-    }
+    void wipe() { bytes.reset(); }
 };
 
 SecretBytes hmac_of(const std::string& key, std::span<const std::uint8_t> info) {
