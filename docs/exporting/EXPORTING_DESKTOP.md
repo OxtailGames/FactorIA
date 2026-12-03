@@ -603,10 +603,14 @@ current folder (it says its `game.pak` is missing), so removing the pack does no
 **The saves' secret.** A project that has a storage secret (`factoria call project.create_storage_secret`, for `storage.set(key, value,
 {encrypt: true})`) does not ship it in the pack's `factoria.json` in a release export with `encrypt` or `sign`: the export writes it
 into the same player slot as the pack key (behind the same kind of mask, 128 bytes at most; a longer secret is an export error) and the
-player reads it from there. Unpacking the pack or running `strings` on the player no longer shows it; a debugger still does
+player reads it from there. The pack's `factoria.json` is then the project's file rewritten without the secret (it is written again
+from its parsed content, so its key order and spacing differ from your file; nothing else changes). Unpacking the pack or running
+`strings` on the player no longer shows it; a debugger still does
 ("Encrypted saves" in [SCRIPTING_UI_SCENES.md](../scripting/SCRIPTING_UI_SCENES.md) says what the saves' encryption does and does not do).
 A release export without protection, and a development export, keep the secret in `factoria.json` and the secret scan below reports it
-(a warning, or an error in a release export).
+(a warning, or an error in a release export). The scan forgets only the finding of that secret (the rule, the key's name on its line
+and the secret's own masked excerpt must match): any other secret of the file, also one on the same line of a minified
+`factoria.json`, still stops a release export.
 
 **What it does not stop.** Anyone who runs the game: the player has to hold the pack key to open the pack, so a player who
 reads the memory of the running game, or attaches a debugger, gets the files. The mask over the key in the executable only stops

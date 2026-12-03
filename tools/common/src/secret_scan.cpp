@@ -162,7 +162,11 @@ struct TextScan {
     std::set<std::pair<int, std::string>> seen;  // one hit per line and rule
 
     void add(const char* rule, int line, std::string excerpt) {
-        if (seen.insert({line, rule}).second) hits.push_back({rule, line, std::move(excerpt)});
+        // A named assignment is exact and rare: every distinct value of a line is a hit (a minified factoria.json holds
+        // several on one line, and the export forgets the finding of the storage secret only). The shapes that guess (a
+        // random-looking token) stay one per line: a minified bundle holds hundreds.
+        const std::string key = std::string(rule) == "secret-assignment" ? std::string(rule) + ":" + excerpt : rule;
+        if (seen.insert({line, key}).second) hits.push_back({rule, line, std::move(excerpt)});
     }
 };
 

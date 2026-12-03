@@ -62,10 +62,17 @@ sealed with a key made from the project's secret and the signed-in platform acco
 travel), and the engine copies each file to the player's cloud under a name of its own (`save.<key>`). Another device of the same
 account opens the slot; a file taken from another account does not (`otherAccount`). The account id is not a secret: this ties a save
 to an account, it does not hide it from its owner. With nobody signed in the kit writes the slot for this device only. In this mode
-`syncCloud()` restores the slots that are **empty** here from the cloud (`slots.restoreFromCloud(id)` per slot, which resolves
-`{ ok }` or `{ ok: false, reason }` and never rejects); a slot that failed to open and has a cloud copy is restored when the player
-picks it on the slot screen (the screen offers "Restore the cloud copy" and says what happened), because the cloud copy may be older
-than the player expects. Without `cloud` the kit keeps its own plain-text copies as before.
+`syncCloud()` restores the slots that are **empty** here from the cloud (`slots.restoreFromCloud(id, { force })` per slot, which resolves
+`{ ok }` or `{ ok: false, reason }` and never rejects). For a slot that has a save here it reads the cloud copy with `storage.peekCloud`
+(nothing changes) and compares the **record's counter** (the kit's own, which every device raises; the engine's rollback counter is
+per device and cannot be compared): when the cloud copy is newer `peek(id)` says `cloudNewer: true`, the slot screen writes "A newer
+copy is in the cloud" on the row, and picking it asks which copy to use ("Use the cloud copy" replaces this device's slot, keeping
+the old file as `storage.corrupt.json`; "Keep this device's copy" loads it). Saving over such a slot asks first, because the engine
+copies each save up as it is written and the newer copy would be lost: the older device never overwrites the newer save unless the
+player chooses. A slot that failed to open and has a cloud copy is restored when the player picks it on the slot screen (the screen
+offers "Restore the cloud copy" and says what happened), because the cloud copy may be older than the player expects. With `cloud`
+the kit writes slots without `rollback` unless you pass `rollback: true`: the counter is per device, so a newer save from another
+device would be refused as an older copy. Without `cloud` the kit keeps its own plain-text copies as before.
 
 The files are read with `docs.read menu-kit` (see "The files" below). `tests/slots.test.js` builds its own scene, so it passes in any game with the part.
 

@@ -1,5 +1,6 @@
 // `--release` desktop exports with export.protect: the pack is encrypted and/or signed (format 3), the player's slot holds the
 // keys, the report says what was done and what it costs. The keys come from an injected environment, never the real one.
+#include <algorithm>
 #include <doctest.h>
 
 #include <filesystem>
@@ -198,6 +199,29 @@ TEST_CASE("export protect: the storage secret leaves the pack for the player slo
 
     // The project itself is untouched.
     CHECK(testing::read_all(stdfs::path(s.proj) / "factoria.json") == projectFileBefore);
+}
+
+TEST_CASE("export protect: only the storage secret's own finding is forgotten, another secret on the same line of a "
+          "one-line factoria.json still stops a release export") {
+    Setup s(true, true);
+    s.set_secret(kSecret);
+    const stdfs::path file = stdfs::path(s.proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["apiToken"] = "Zq8vK2mXp9LrT4wYb7NcH3sJd6FgA1eU";  // sorts before "storage": it is the first hit of its line
+    testing::write_all(file, j->dump());                    // one line
+    const std::string oneLine = testing::read_all(file);
+    CHECK(std::count(oneLine.begin(), oneLine.end(), '\n') <= 1);
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_FALSE(r.ok());
+    const std::string message = r.error().to_string();
+    CHECK(message.find("Zq8v") != std::string::npos);  // the other secret is reported (masked)
+    CHECK(message.find("d2c4") == std::string::npos);  // the storage secret, which leaves the pack, is not
+    // without the other secret the same one-line file exports
+    j->erase("apiToken");
+    testing::write_all(file, j->dump());
+    auto ok = export_project(s.options("linux", true));
+    CHECK_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().to_string()));
 }
 
 TEST_CASE("export protect: other storage settings stay in the pack's factoria.json; no protection and no release keep "

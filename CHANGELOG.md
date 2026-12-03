@@ -39,8 +39,14 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
   `notSignedIn`, `otherAccount` and `damaged`; `storage.restoreFromCloud(key, {force})` brings the copy back. `storage.remove` and
   `clear` forget a key's rollback counter, a new key on a device that already moved to v2 throws `unavailable` instead of writing v1
   while the store is down, and a load reads the rollback flag once instead of one counter per key. The Slots kit gains `rollback`
-  (on with `encrypt`) and `cloud`, shows why a slot did not open and offers to restore the cloud copy. The reference and the
-  Slots kit's locales are updated (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves").
+  (on with `encrypt`, off with `cloud`: the counter is per device) and `cloud`, shows why a slot did not open and offers to
+  restore the cloud copy. `storage.peekCloud(key)` reads a cloud copy without changing anything; with `cloud` the kit compares each
+  slot's own record counter with the cloud copy, marks a slot whose copy is newer (`peek(id).cloudNewer`), the slot screen says "A newer
+  copy is in the cloud" (en, es, ar) and asks before it loads that copy or saves over it, so an older device never overwrites a newer
+  save by itself. An account change drops the account-bound values in memory and reads them again, `storage.remove` of an
+  `otherAccount` or `notSignedIn` key leaves the signed-in account's cloud copy, and `restoreFromCloud` needs a v3 copy and keeps the
+  file it replaces. The export's secret scan forgets only the storage secret's own finding, not another secret on the same line.
+  The reference and the Slots kit's locales are updated (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves").
 
 - **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
   strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,

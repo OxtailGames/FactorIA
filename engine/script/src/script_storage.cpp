@@ -620,7 +620,10 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
                 " (" + opened.error().message + ")";
             return false;
         }
-        if (counter) {  // a save number: an older copy than the store's last write was put back
+        if (counter &&
+            material->ignoreCounter) {  // storage.peekCloud: what the file holds, not whether this device accepts it
+            out.counter = counter;
+        } else if (counter) {  // a save number: an older copy than the store's last write was put back
             auto c = secret_store_counter(material->appId, counter_name(out.key));
             if (!c) {
                 const Problem p =
@@ -642,7 +645,7 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
             }
             if (!last || counter > *last) out.raiseTo = counter;
             out.counter = counter;
-        } else if (!material->appId.empty()) {
+        } else if (!material->appId.empty() && !material->ignoreCounter) {
             const Problem p = counterless_problem(*material, out.key, keyVersion);
             if (p.reason != Reason::None) {
                 out.reason = p.reason;

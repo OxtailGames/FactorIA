@@ -28,18 +28,22 @@
 // closes that, a slot that is not sealed is "damaged" (the player can delete it). Turn it on for a new game, or once your players'
 // saves are sealed (a game that already shipped plain saves would show them all as damaged).
 //
-// ROLLBACK. With `encrypt` every slot file is also written with `rollback: true` (the secret store counts the saves of each key, so an
-// older copy of a slot file put back by hand or by a restored backup is refused instead of loaded). `rollback: false` turns that
-// off. A slot the secret store would not open (a lost key or counter, an older copy, a store that does not answer, another account)
+// ROLLBACK. With `encrypt` (and without `cloud`) every slot file is also written with `rollback: true` (the secret store counts the
+// saves of each key, so an older copy of a slot file put back by hand or by a restored backup is refused instead of loaded).
+// `rollback: false` turns that off. With `cloud` it is off by default: the counter lives in each device's store, so a newer save that
+// another device made would be refused here as an older copy (`rollback: true` asks for it anyway). A slot the secret store would not open (a lost key or counter, an older copy, a store that does not answer, another account)
 // is not hidden: peek() says "damaged" with the reason (`problem`, a storage.problems reason) and the screen shows it.
 //
 // CLOUD. `cloud: true` (it needs `encrypt`) writes the slot files bound to the platform account (storage.set(key, text, { cloud: true }))
 // and the engine copies each file to the player's cloud: another device of the same account opens it, a file from another account
 // does not. The account id is not a secret: this binds a save to an account, it does not hide it from its owner (docs/scripting/
 // SCRIPTING_UI_SCENES.md, "Encrypted saves"). Then this class uploads no plain copy of its own, and syncCloud() restores the slots
-// that are empty here instead of comparing counters; a slot that failed to open and has a cloud copy is restored by restoreFromCloud(id)
-// (the slot screen calls it when the player picks that slot: the cloud copy may be older than what the player expects). Nobody
-// signed in: the slot is written for this device only.
+// that are empty here; for a slot that has a save here it reads the cloud copy (storage.peekCloud, nothing changes) and, when that
+// copy's record counter is higher, marks the slot: peek() then says `cloudNewer: true` and the slot screen offers the newer copy.
+// The engine copies a save up the moment it is written, so a device that saves over such a slot WITHOUT the player choosing would
+// replace the newer cloud copy: the screen asks first, and restoreFromCloud(id, { force: true }) brings the newer one here. A slot
+// that failed to open and has a cloud copy is restored by restoreFromCloud(id) (the slot screen calls it when the player picks that
+// slot: the cloud copy may be older than what the player expects). Nobody signed in: the slot is written for this device only.
 //
 //   const slots = new Slots({ version: 2, encrypt: true, upgrade: migrate, describe: (data) => ({ chapter: data.chapter, playTime: data.playTime }) });
 //   slots.write(1, { name: "Before the cellar", data: mySave, chapter: 3, playTime: 3725.5, pic: capturePic() });
@@ -93,7 +97,7 @@ export class Slots {
    * @param {string} [options.lastKey] storage key of the id of the slot saved last (for a "Continue" button)
    * @param {number} [options.version] the layout of `data` this build writes (a whole number, default 0); stored in every record and given to `upgrade`
    * @param {boolean} [options.encrypt] seal the slot files with the project's storage secret (default false)
-   * @param {boolean} [options.rollback] with `encrypt`: number every write in the secret store so an older file is refused (default true; false turns it off)
+   * @param {boolean} [options.rollback] with `encrypt`: number every write in the secret store so an older file is refused (default true, or false with `cloud`: the counter is per device)
    * @param {boolean} [options.cloud] with `encrypt`: bind the slot files to the signed-in platform account and let the engine copy them to the cloud (default false)
    * @param {boolean} [options.requireEncrypted] with `encrypt`: a slot that is not sealed is "damaged" instead of read (default false, so saves written before `encrypt` was turned on still load)
    * @param {(data: any, fromVersion: number) => Upgraded} [options.upgrade] migrates the data of a slot to the newest layout when it is read, knowing the version it was written with (0 for a bare save or a record without a version); a not-ok result makes the slot "damaged" with that message
@@ -117,8 +121,10 @@ export class Slots {
     if (options.cloud === true && options.encrypt !== true) throw new Error("Slots: cloud needs encrypt: true (the cloud copy is the sealed file). Add encrypt: true, and run `factoria call project.create_storage_secret` once.");
     this.version = version;
     this.encrypt = options.encrypt === true;
-    this.rollback = this.encrypt && options.rollback !== false;
     this.cloud = options.cloud === true;
+    this.rollback = this.encrypt && (options.rollback ?? !this.cloud);
+    /** Ids of the slots whose cloud copy has a higher counter than the save here (set by syncCloud, cleared by a restore, a save or a delete). */
+    this.cloudNewer = new Set();
     this.requireEncrypted = options.requireEncrypted === true;
     this.upgrade = options.upgrade ?? ((data) => ({ ok: true, data }));
     this.describe = options.describe ?? (() => ({}));
@@ -229,7 +235,7 @@ export class Slots {
     if (text === null) return { status: "empty" };
     const r = this.parse(text);
     if (!r.ok) return { status: "damaged", reason: r.reason, hint: r.hint };
-    return { status: "used", record: r.record };
+    return this.cloudNewer.has(id) ? { status: "used", record: r.record, cloudNewer: true } : { status: "used", record: r.record };
   }
 
   /** The id of the slot that was saved last, if it still exists, else null. */
@@ -259,6 +265,7 @@ export class Slots {
   write(id, { data, name = "", chapter = 0, playTime = 0, pic = null }) {
     const record = { version: this.version, counter: this.nextCounter(), name: String(name).trim(), chapter, playTime, pic, data };
     const text = JSON.stringify(record);
+    this.cloudNewer.delete(id); // the save the player chose to make now is the newest
     this.store(this.key(id), text);
     storage.set(this.lastKey, id);
     this.upload(id, text);
@@ -267,24 +274,40 @@ export class Slots {
 
   /** Empties slot `id` here and in the cloud (otherwise the next sync would bring it back). */
   remove(id) {
+    this.cloudNewer.delete(id);
     storage.remove(this.key(id));
     if (storage.get(this.lastKey, null) === id) storage.remove(this.lastKey);
     if (!this.cloud && platform.has("cloudSave")) platform.cloud.remove(this.key(id)).catch(() => {}); // a failed delete can come back at the next sync (storage.remove took the engine's own copy)
   }
 
   /**
-   * Brings back the cloud copy of slot `id` that the engine made (the option `cloud`): checked with this account and this device's counter,
-   * so another account's copy or an older one is refused. Resolves `{ ok: true }` or `{ ok: false, reason }`; never rejects. The caller
-   * checks that its scene is still the current one before it draws the result.
+   * Brings back the cloud copy of slot `id` that the engine made (the option `cloud`): checked with this account (and this device's
+   * counter when `rollback` is on), so another account's copy is refused. `force: true` replaces a slot that opened fine (the screen
+   * asks the player first; the replaced file is kept aside as storage.corrupt.json). Resolves `{ ok: true }` or `{ ok: false, reason }`;
+   * never rejects. The caller checks that its scene is still the current one before it draws the result.
    * @param {number | string} id
+   * @param {{ force?: boolean }} [options]
    * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
    */
-  async restoreFromCloud(id) {
+  async restoreFromCloud(id, options) {
     try {
-      await storage.restoreFromCloud(this.key(id));
+      await storage.restoreFromCloud(this.key(id), options);
+      this.cloudNewer.delete(id);
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: e.message };
+    }
+  }
+
+  /** True when the cloud copy of slot `id` is a save of this game with a higher counter than `counter`; false for no copy, no answer, another account. */
+  async cloudIsNewer(id, counter) {
+    try {
+      const copy = await storage.peekCloud(this.key(id));
+      if (copy === undefined) return false;
+      const r = this.parse(copy);
+      return r.ok && r.record.counter > counter;
+    } catch {
+      return false; // nobody signed in, another account, a copy that does not open: nothing to offer
     }
   }
 
@@ -294,9 +317,11 @@ export class Slots {
   }
 
   /**
-   * Compares every slot with its cloud copy: the one with the higher counter wins (a cloud copy replaces the local slot, a better
-   * local one is uploaded). A store that is down or a player who is not signed in changes nothing. Resolves with true when a local
-   * slot was replaced. The caller checks that its scene is still the current one before it draws the result.
+   * Compares every slot with its cloud copy. Without `cloud`: the one with the higher counter wins (a cloud copy replaces the local
+   * slot, a better local one is uploaded). With `cloud`: an empty slot is restored, a slot with a save is only MARKED when the cloud
+   * copy's counter is higher (peek() says `cloudNewer`): the player decides. A store that is down or a player who is not signed in
+   * changes nothing. Resolves with true when a local slot was replaced or a mark changed. The caller checks that its scene is still
+   * the current one before it draws the result.
    */
   async syncCloud() {
     if (!platform.has("cloudSave")) return false;
@@ -304,8 +329,14 @@ export class Slots {
     if (this.cloud) {
       for (const id of this.ALL) {
         const local = this.peek(id);
-        if (local.status !== "empty") continue; // a slot that failed to open is restored only when the player picks it
-        if ((await this.restoreFromCloud(id)).ok) replaced = true; // no copy, nobody signed in or refused: keep what is here
+        if (local.status === "empty") {
+          if ((await this.restoreFromCloud(id)).ok) replaced = true; // no copy, nobody signed in or refused: keep what is here
+        } else if (local.status === "used") {
+          const newer = await this.cloudIsNewer(id, local.record.counter);
+          if (newer !== this.cloudNewer.has(id)) replaced = true;
+          if (newer) this.cloudNewer.add(id);
+          else this.cloudNewer.delete(id);
+        } // a slot that failed to open is restored only when the player picks it
       }
       return replaced;
     }

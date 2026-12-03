@@ -3559,7 +3559,9 @@ TEST_CASE("cloud saves: a sealed file that failed authentication (damaged) offer
     ev_ok(h, "storage.remove('slot')");
     h.step_frames(2);
     CHECK(ev_ok(h, "storage.problems.length") == 0);
-    CHECK(cloud_text(h, "save.slot").empty());
+    // an "otherAccount" file is not this account's: removing it deletes the local file only, the signed-in account's copy stays
+    CHECK(!std::filesystem::exists(file));
+    CHECK(!cloud_text(h, "save.slot").empty());
     // a key that was damaged and written again is not offered any more
     ev_ok(h, "storage.set('plain', 1, {encrypt: true})");
     tamper_data(h.root / "save" / "storage" / "plain.json");
@@ -3568,6 +3570,120 @@ TEST_CASE("cloud saves: a sealed file that failed authentication (damaged) offer
           "plain:damaged:false");
     ev_ok(h, "storage.set('plain', 2, {encrypt: true})");
     CHECK(ev_ok(h, "storage.problems.length") == 0);
+}
+
+TEST_CASE("cloud saves: an account change drops the account's values and reopens them, and remove spares the "
+          "cloud copy of the account signed in now") {
+    PdStore store("cloud6");
+    TestHost h("pd2cloud6", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    sign_in(h);
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, cloud: true}); storage.set('mine', 5); 1");
+    h.step_frames(2);
+    const std::string mirrored = cloud_text(h, "save.slot");
+    CHECK(!mirrored.empty());
+    // the player signs out: the account's value leaves memory (it cannot be read, nor written over with another key)
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: false}); 1");
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.get('slot')").is_null());
+    CHECK(ev_ok(h, "storage.get('mine')") == 5);  // a value of no account stays
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "slot:notSignedIn");
+    CHECK(reason_of(h, "storage.set('slot', {n: 9}, {encrypt: true, cloud: true})") == "notSignedIn");
+    // signing in opens it again, by itself
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: true}); 1");
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(slurp_file(file) == mirrored);  // the file was never rewritten
+    // signed out again: remove deletes the local file and keeps the cloud copy (it is the account's, not this file's)
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: false}); 1");
+    h.step_frames(2);
+    ev_ok(h, "storage.remove('slot')");
+    h.step_frames(2);
+    CHECK(!std::filesystem::exists(file));
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: true}); 1");
+    h.step_frames(2);
+    CHECK(cloud_text(h, "save.slot") == mirrored);
+    CHECK(settle(h, "storage.restoreFromCloud('slot')") == "ok");
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+}
+
+TEST_CASE("cloud saves: peekCloud reads without changing, restoreFromCloud needs a copy bound to the account and keeps "
+          "the file it replaces") {
+    PdStore store("cloud7");
+    TestHost h("pd2cloud7", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    sign_in(h);
+    CHECK(settle(h, "storage.peekCloud('')").find("non-empty string") != std::string::npos);
+    ev_ok(h, "globalThis.pdPeek = 'pending'; 1");
+    CHECK(
+        settle(h, "storage.peekCloud('nothing').then((v) => { globalThis.pdPeek = v === undefined ? 'none' : v; })") ==
+        "ok");
+    CHECK(ev_ok(h, "globalThis.pdPeek") == "none");  // no copy: undefined
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, cloud: true, rollback: true})");
+    h.step_frames(1);
+    const std::string first = cloud_text(h, "save.slot");
+    ev_ok(h, "storage.set('slot', {n: 2}, {encrypt: true, cloud: true, rollback: true})");
+    h.step_frames(1);
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    const std::string second = slurp_file(file);
+    {  // the cloud holds the older copy of another device: peek reads it (no counter asked), restore refuses it
+        const std::string code = "platform.cloud.save('save.slot', " + Json(first).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    CHECK(settle(h, "storage.peekCloud('slot').then((v) => { globalThis.pdPeek = v; })") == "ok");
+    CHECK(ev_ok(h, "globalThis.pdPeek.n") == 1);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 2);  // nothing changed
+    CHECK(slurp_file(file) == second);
+    CHECK(settle(h, "storage.restoreFromCloud('slot', {force: true})").rfind("rolledBack:", 0) == 0);
+    // another account's copy does not open: typed
+    {
+        const std::string code = "platform.cloud.save('save.slot', " + Json(second).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    tamper_data(file);
+    {
+        const std::string code = "platform.cloud.save('save.slot', " + Json(slurp_file(file)).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    CHECK(settle(h, "storage.peekCloud('slot')").rfind("otherAccount:", 0) == 0);
+    // a copy that is not bound to the account is refused with a teaching message, whatever it opens as
+    ev_ok(h, "storage.set('plain', {n: 4}, {encrypt: true}); 1");
+    {
+        const std::string code = "platform.cloud.save('save.plain', " +
+                                 Json(slurp_file(h.root / "save" / "storage" / "plain.json")).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    const std::string notBound = settle(h, "storage.restoreFromCloud('plain', {force: true})");
+    CHECK(notBound.rfind("damaged:", 0) == 0);
+    CHECK(notBound.find("not a save bound to the account") != std::string::npos);
+    CHECK(settle(h, "storage.peekCloud('plain')").find("not a save bound to the account") != std::string::npos);
+    CHECK(ev_ok(h, "storage.get('plain').n") == 4);
+    // force over a healthy value keeps the file it replaces aside
+    ev_ok(h, "storage.clear(); 1");
+    ev_ok(h, "storage.set('kept', {n: 1}, {encrypt: true, cloud: true})");
+    h.step_frames(1);
+    const std::string old = cloud_text(h, "save.kept");
+    ev_ok(h, "storage.set('kept', {n: 2}, {encrypt: true, cloud: true})");
+    h.step_frames(1);
+    const std::string replaced = slurp_file(h.root / "save" / "storage" / "kept.json");
+    {
+        const std::string code = "platform.cloud.save('save.kept', " + Json(old).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    CHECK(!std::filesystem::exists(h.root / "save" / "storage.corrupt.json"));
+    CHECK(settle(h, "storage.restoreFromCloud('kept', {force: true})") == "ok");
+    CHECK(ev_ok(h, "storage.get('kept').n") == 1);
+    CHECK(slurp_file(h.root / "save" / "storage.corrupt.json") == replaced);
 }
 
 TEST_CASE("cloud saves: a memory run seals for the account too (the cloud copy is made from the value)") {

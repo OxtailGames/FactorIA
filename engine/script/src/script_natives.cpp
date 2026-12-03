@@ -738,8 +738,23 @@ bool Impl::storage_probe_answer(const PlatformAnswer& answer) {
 
 void Impl::storage_account_changed() {
     if (!storageLoaded || storageMode != StorageMode::Persistent || storageTextHook) return;
-    // What a missing or another account refused is read again (the file is intact: it opens for the account that saved it).
+    storage_drain();
+    // A value that was opened with the account before (keyVersion 3) is dropped from memory and read again with the new one: it
+    // becomes a notSignedIn or otherAccount problem for an account that is not its owner, instead of being written back, sealed with
+    // that account's key and uploaded to its cloud, by the next cloud set. A value that is only in memory (its file could not be
+    // written) has nothing to read again and stays.
     std::vector<std::filesystem::path> again;
+    for (const auto& [key, meta] : std::map<std::string, StorageMeta>(storageMeta.begin(), storageMeta.end())) {
+        if (!meta.encrypted || meta.keyVersion != 3) continue;
+        const std::filesystem::path file = storage_files::dir() / storage_files::file_name(key);
+        std::error_code ec;
+        if (!std::filesystem::exists(file, ec)) continue;
+        storage.erase(key);
+        storageMeta.erase(key);
+        storageCounters.erase(key);
+        again.push_back(file);
+    }
+    // What a missing or another account refused is read again too (the file is intact: it opens for the account that saved it).
     std::erase_if(storageProblems, [&](const StorageProblem& p) {
         if (p.reason != "notSignedIn" && p.reason != "otherAccount") return false;
         if (!storage.contains(p.key)) again.push_back(p.file);
@@ -747,7 +762,8 @@ void Impl::storage_account_changed() {
     });
     for (const std::filesystem::path& f : again) load_storage_file(f);
     if (!again.empty() && storageProblems.empty() && !storageDamage) storageCorrupt = false;
-    for (auto& probe : storageProbes) probe.second.clear();  // an answer in flight is for the account before
+    storageProbes
+        .clear();  // an answer in flight is for the account before (the script ignores an answer nobody asked for)
     for (StorageProblem& p : storageProblems) p.cloud = false;
     storage_probe_cloud();
 }
@@ -5218,7 +5234,7 @@ NATIVE(storageRemove) {
     const std::string key = arg_str(ctx, argc, argv, 0);
     // What the key leaves behind: its rollback counter in the secret store (a later save without rollback would be refused as an
     // older copy), and the cloud copy of an account-bound save (answered to the script, which removes it).
-    bool counter = false, cloud = false;
+    bool counter = false, cloud = false, accountRefused = false;
     if (const auto m = I->storageMeta.find(key); m != I->storageMeta.end()) {
         counter = m->second.rollback;
         cloud = m->second.encrypted && m->second.keyVersion == 3;
@@ -5227,8 +5243,14 @@ NATIVE(storageRemove) {
     for (const Impl::StorageProblem& p : I->storageProblems) {
         if (p.key != key) continue;
         if (p.reason == "rolledBack" || p.reason == "counterLost") counter = true;
-        if (p.reason == "notSignedIn" || p.reason == "otherAccount" || p.cloud) cloud = true;
+        // A copy of another account's save, or one this player cannot open now, is not this player's cloud copy: the cloud entry
+        // under this key belongs to the account that is signed in (if any), who did not ask for the file to go.
+        if (p.reason == "notSignedIn" || p.reason == "otherAccount")
+            accountRefused = true;
+        else if (p.cloud)
+            cloud = true;
     }
+    if (accountRefused) cloud = false;
     if (I->storage.erase(key) > 0) {
         I->storageMeta.erase(key);
         I->storage_remove_file(key);
@@ -5236,7 +5258,7 @@ NATIVE(storageRemove) {
     } else if (std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) { return p.key == key; }) > 0) {
         I->storage_remove_file(key);  // a value the secret store would not open: the game drops it for good
     }
-    if (counter) I->storage_forget_counters({key});
+    if (counter && !I->inTestRun) I->storage_forget_counters({key});
     return JS_NewBool(ctx, cloud);
 }
 NATIVE(
@@ -5384,13 +5406,22 @@ NATIVE(
         return storage_failure(ctx, "damaged",
                                what + ": the cloud copy holds the key '" + d.key + "', not '" + key +
                                    "'. Nothing was changed.");
+    if (!d.encrypted || d.keyVersion != 3)
+        return storage_failure(
+            ctx, "damaged",
+            what + ": the cloud entry is " +
+                (d.encrypted ? "sealed for this device (keyVersion " + std::to_string(d.keyVersion) + ")"
+                             : std::string("a plain file")) +
+                ", not a save bound to the account. Only storage.set(key, value, { encrypt: true, "
+                "cloud: true }) writes what storage.restoreFromCloud brings back. Nothing was changed.");
     if (I->storageMode == StorageMode::Persistent) {
         const std::filesystem::path file = storage_files::dir() / storage_files::file_name(key);
         bool ok = false;
         const std::string old = read_whole_file(file, ok);
-        if (ok && problemKey)  // the file that did not open is kept aside, never replaced
+        if (ok)  // the file that is replaced is kept aside, whether it did not open or the game forced the restore
             keep_damaged(file, old, "the storage file " + fs::path_to_utf8(file.filename()),
-                         "did not open and was replaced by the cloud copy");
+                         problemKey ? "did not open and was replaced by the cloud copy"
+                                    : "was replaced by the cloud copy (storage.restoreFromCloud with force)");
         auto written = fs::write_bytes(file.generic_string(), text.data(), text.size());
         if (!written)
             return throw_long(ctx, what + ": the cloud copy opened, but " + file.string() +
@@ -5410,6 +5441,32 @@ NATIVE(
     std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) { return p.key == key; });
     if (I->storageProblems.empty() && !I->storageDamage) I->storageCorrupt = false;
     return JS_UNDEFINED;
+}
+NATIVE(
+    storagePeekCloud) {  // (key, text) -> {value}, or {reason, message}: the cloud copy opened with this account, nothing changed
+    SETUP;
+    I->load_storage();
+    const std::string key = arg_str(ctx, argc, argv, 0);
+    const std::string text = arg_str(ctx, argc, argv, 1);
+    const std::string what = "storage.peekCloud('" + key + "')";
+    storage_files::KeyMaterial material = I->storage_material();
+    material.ignoreCounter = true;
+    storage_files::Decoded d;
+    std::string problem;
+    // No counter is asked: the question is what the cloud holds, not whether this device would accept it as its latest save.
+    if (!storage_files::decode(text, d, problem, &material))
+        return storage_failure(
+            ctx, d.reason != storage_files::Reason::None ? storage_files::reason_name(d.reason) : "damaged",
+            what + ": the cloud copy did not open (" + problem + ").");
+    if (d.key != key)
+        return storage_failure(ctx, "damaged",
+                               what + ": the cloud copy holds the key '" + d.key + "', not '" + key + "'.");
+    if (!d.encrypted || d.keyVersion != 3)
+        return storage_failure(ctx, "damaged",
+                               what +
+                                   ": the cloud entry is not a save bound to the account (written by storage.set(key, "
+                                   "value, { encrypt: true, cloud: true })).");
+    return I->from_json(Json::object({{"value", std::move(d.value)}}));
 }
 NATIVE(storageKeys) {
     SETUP;
@@ -5438,7 +5495,7 @@ NATIVE(storageClear) {
     I->storage = Json::object();
     I->storageMeta.clear();
     I->storageLoaded = true;
-    I->storage_forget_counters(counterKeys);
+    if (!I->inTestRun) I->storage_forget_counters(counterKeys);
     if (I->storageMode == StorageMode::Persistent) {
         std::error_code ec;
         std::vector<std::filesystem::path> files;
@@ -6563,6 +6620,7 @@ const Reg kRegs[] = {
     R(storageCloudName, 1),
     R(storageFileText, 1),
     R(storageRestore, 3),
+    R(storagePeekCloud, 2),
     R(storageTooDeep, 1),
     R(storageSize, 1),
     R(storageRemove, 1),

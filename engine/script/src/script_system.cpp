@@ -1859,7 +1859,8 @@ void ScriptSystem::set_storage_mode(StorageMode mode) {
     impl_->storageLoaded = false;
     impl_->storageCorrupt = false;
     impl_->storageProblems.clear();
-    for (auto& probe : impl_->storageProbes) probe.second.clear();  // an answer in flight is for the old folder
+    impl_->storageProbes
+        .clear();  // an answer in flight is for the old folder (the script ignores an answer nobody asked for)
     impl_->storageCounters.clear();
     impl_->storeCache.clear();
 }

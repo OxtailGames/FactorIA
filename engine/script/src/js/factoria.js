@@ -2725,6 +2725,21 @@
         throw storageError("damaged", `storage.restoreFromCloud(${JSON.stringify(key)}): the cloud entry is not a save written by storage.set; nothing was changed`);
       storageThrow(N.storageRestore(key, text, force));
     },
+    // Reads the cloud copy of a save made with { cloud: true } WITHOUT changing anything: resolves with its value, undefined when the
+    // cloud holds none, rejects (an Error with .reason) when it does not open with this account. This device's save counters are not
+    // asked: the copy may come from another device (the Slots kit compares its own record counter to find a newer copy).
+    async peekCloud(key) {
+      if (typeof key !== "string" || key === "") throw new Error(`storage.peekCloud(key): key must be a non-empty string, but got ${inspect(key)}`);
+      if (!platform.has("cloudSave"))
+        throw new Error(`storage.peekCloud(${JSON.stringify(key)}): this platform has no cloud saves (platform.has("cloudSave") is false)`);
+      const text = await platform.cloud.load(N.storageCloudName(key));
+      if (text === undefined || text === null) return undefined;
+      if (typeof text !== "string")
+        throw storageError("damaged", `storage.peekCloud(${JSON.stringify(key)}): the cloud entry is not a save written by storage.set`);
+      const r = N.storagePeekCloud(key, text);
+      if (r.reason !== undefined) storageThrow(r);
+      return r.value;
+    },
     resetProtection(key, options) {
       if (isObj(key) && options === undefined) { options = key; key = undefined; }  // resetProtection({ force: true })
       if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?, options?): key must be a non-empty string or nothing, but got ${inspect(key)}`);

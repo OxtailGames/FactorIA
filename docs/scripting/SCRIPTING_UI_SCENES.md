@@ -363,18 +363,24 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     nobody is signed in is listed in `storage.problems` as `notSignedIn` and opens when the player signs in. The development
     fake backend and a shipped Steam build have different account ids, so a save made while developing does not open in the
     shipped game. A key keeps its choice: a `set` of a v3 key without `cloud: true` throws. A `cloud` key written with
-    `rollback: true` counts its writes in **this device's** secret store: the counter is per device, so a cloud copy older
-    than this device's counter is refused (`rolledBack`), and another device keeps its own count. `storage.remove(key)` also
-    removes the cloud copy (best effort, a failure is a console warning); `storage.clear()` forgets the counters of the keys it
-    removes but **does not touch the cloud**.
+    `rollback: true` counts its writes in **this device's** secret store: the counter is per device, so a copy another device
+    saved later can be refused here (`rolledBack`): leave `rollback` off for a save that moves between devices (the Slots kit
+    does). **When the account changes** (the platform's `player` event: the fake, Steam's connect and disconnect, Game Center
+    when sign-in flips, Play Games when the id changes; a switch no backend announces is seen at the next start) every v3 value
+    in memory is dropped and read again with the new account, so it is `notSignedIn` or `otherAccount` for any other account and
+    is never read, rewritten or uploaded by it. `storage.remove(key)` also removes the cloud copy (best effort, a failure is a
+    console warning), except for a key listed as `notSignedIn` or `otherAccount`: that file is not this account's, so only the local
+    file goes. `storage.clear()` forgets the counters of the keys it removes but **does not touch the cloud**.
   - **A failed save offers the cloud copy (`storage.restoreFromCloud`).** `storage.problems` entries carry `cloud: true` when
     the player's cloud holds a copy of that key (asked at the load and again when the player signs in or out, so it can turn
     true a moment later). `await storage.restoreFromCloud(key)` opens that copy like any load (the signed-in account's key and
     the rollback counter), writes it as the local file and removes the key from `storage.problems`. It throws unless the key is
     listed in `storage.problems` or absent from storage (`{force: true}` replaces a value that opened fine: ask the player,
-    the cloud copy may be older); a copy of another account, an older one or a changed one is refused with `.reason` and nothing
-    changes; a local file that did not open is kept aside as `storage.corrupt.json`, never overwritten. It rejects without a
-    reason when the platform has no cloud saves or no copy. A script that awaits it checks that its scene is still the current
+    the cloud copy may be older); the copy must be a v3 save (a plain or device-sealed entry is refused); a copy of another
+    account, an older one or a changed one is refused with `.reason` and nothing changes; the local file it replaces is kept aside
+    as `storage.corrupt.json`, never overwritten. It rejects without a reason when the platform has no cloud saves or no copy.
+    `await storage.peekCloud(key)` only reads the copy (its value, `undefined` without one, `.reason` when it does not open with
+    this account) and ignores this device's counters, so a game can compare a counter of its own: the Slots kit does it. A script that awaits it checks that its scene is still the current
     one before it touches UI. The reason `"damaged"` is new in `storage.problems`: a sealed file failed authentication (it was
     kept aside) and the key can be written again or restored from the cloud.
   - **A key the save folder does not hold (secret store, `keyVersion` 2).** Where the engine can reach the operating system's

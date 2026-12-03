@@ -106,6 +106,8 @@ struct KeyMaterial {
     StoreCache* cache = nullptr;  // optional: the store's answer kept between calls
     // Keys whose v1 file the game chose to accept after the move to v2 (storage.resetProtection(key)); optional.
     const std::set<std::string>* acceptV1 = nullptr;
+    // Read what a file holds without the rollback checks of this device's secret store (the counters of another device's copy).
+    bool ignoreCounter = false;
 };
 // An Error that teaches when the project has no secret (or one that is too short to be a random value); empty otherwise.
 std::optional<Error> check_secret(const KeyMaterial& material);

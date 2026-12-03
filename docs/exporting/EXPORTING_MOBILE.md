@@ -187,7 +187,9 @@ A release export for Android (`--release`, the Gradle project, the APK or the AA
   of the Gradle project) and the game ends when the player presses OK, or after 15 seconds, unless the read happens on the UI thread, which
   closes the game without a dialog.
 - An older player without the slot (a prebuilt download from before this version) stops the export with an error that says to run
-  `factoria setup players`.
+  `factoria setup players`. A player from before the storage secret rode in the slot (0.44) has the same slot, so the export cannot
+  tell it apart: the exported game would not find the secret and its encrypted saves would fail. Use the players that match the
+  `factoria` that exports (`factoria setup players`).
 
 **Google Play.** Play App Signing (and uploading an AAB) makes Google sign what it delivers with the app signing key, replacing the
 upload signature of the APK or the bundle; the keys of `export.protect` have nothing to do with that signature, and the pack is
@@ -266,8 +268,10 @@ It writes `game.pak` and `player_slot.bin` next to `build_ios.sh`, and `FACTORIA
 The script passes them to CMake as `FA_GAME_PACK` and `FA_GAME_PLAYER_SLOT` instead of `FA_GAME_PROJECT_DIR`.
 In prebuilt mode the export first checks the player libraries of each slice (`iphoneos`, `iphonesimulator`).
 Exactly one of the `.a` files must hold one empty player slot of this version (in practice `libfa_core.a`).
-A library of another FactorIA version, or one built before the slot existed, stops the export with the file, the cause and the way out
-(`factoria setup players`, or `--mobile-dir` with the matching download).
+A library built before the slot existed stops the export with the file, the cause and the way out
+(`factoria setup players`, or `--mobile-dir` with the matching download). A hand-linked library of an older FactorIA version that
+already had the slot (0.43) is not recognised: its slot looks the same, it ignores the storage secret the export puts there, and
+the encrypted saves of the game fail at run time ("this project has no storage encryption secret"). Link the libraries of the version that exports.
 
 The app bundles `game.pak` at its root and opens only it.
 With the pack missing the player says so and never falls back to a `game/` folder.

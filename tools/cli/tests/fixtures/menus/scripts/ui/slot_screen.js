@@ -21,7 +21,10 @@
 // The cloud copies are compared when the screen opens (slots.syncCloud) and the rows are drawn again if one replaced a slot.
 // A slot the secret store would not open (slots.peek says "damaged" with `problem`: a lost key or counter, an older file put back,
 // another account) shows why in the note under the title (the string table's "slots.problem..." keys). When the cloud holds a copy
-// of it (Slots option `cloud`), the row says so and picking it in load mode restores that copy.
+// of it (Slots option `cloud`), the row says so and picking it in load mode restores that copy. A slot that opened but whose cloud
+// copy has a higher counter (slots.peek says `cloudNewer`: another device saved later) says "a newer copy is in the cloud" on its row:
+// picking it asks which copy to use (load mode: the cloud copy replaces this device's; "keep" loads this device's from then on) or
+// asks before a save overwrites it (the engine copies a save up at once, so the newer cloud copy would be lost).
 import { ui, i18n, world, scene, render } from "factoria";
 import { MenuStack } from "./menu_stack.js";
 import OnScreenKeyboard from "./keyboard.js";
@@ -55,7 +58,7 @@ export class SlotScreen {
     this.mode = "load";
     /** The line under the title: a result ("Saved to slot 2."), else why saving is not possible, else nothing. */
     this.message = "";
-    /** @type {{ kind: "name" | "delete", id: any } | null} */
+    /** @type {{ kind: "name" | "delete" | "cloud", id: any } | null} */
     this.dialog = null;
     /** Runtime textures of the pictures shown, freed before they are drawn again. */
     this.pics = [];
@@ -72,7 +75,7 @@ export class SlotScreen {
       ui.on("click", `delete_${id}`, () => this.openDialog("delete", id));
     }
     ui.on("click", "dialog_confirm", () => this.confirm());
-    ui.on("click", "dialog_cancel", () => this.closeDialog());
+    ui.on("click", "dialog_cancel", () => this.decline());
     ui.on("submit", "save_name", () => this.confirm());
     i18n.on("change", () => this.menus.top === "slots" && this.refresh());
   }
@@ -139,6 +142,7 @@ export class SlotScreen {
     this.dispose();
     const reason = this.mode === "save" ? this.cannotSave() : "";
     let damaged = false;
+    let newer = false;
     let problem = "";
     for (const id of this.slots.ALL) {
       const p = this.slots.peek(id);
@@ -146,7 +150,8 @@ export class SlotScreen {
       const button = world.find(`slot_${id}`).get("Button");
       if (p.status === "used") {
         const r = p.record;
-        button.text = i18n.t(auto ? "slots.usedAuto" : "slots.used", {
+        if (p.cloudNewer) newer = true;
+        button.text = i18n.t(auto ? (p.cloudNewer ? "slots.usedAutoNewer" : "slots.usedAuto") : p.cloudNewer ? "slots.usedNewer" : "slots.used", {
           n: id,
           name: r.name || i18n.t("slots.unnamed"),
           chapter: r.chapter,
@@ -176,7 +181,7 @@ export class SlotScreen {
     }
     world.find("slots_title").get("Text").text = i18n.t(this.mode === "save" ? "slots.titleSave" : "slots.titleLoad");
     const problemKey = PROBLEM_NOTES.includes(problem) ? `slots.problem${problem[0].toUpperCase()}${problem.slice(1)}` : "slots.damagedNote";
-    const note = this.message || (reason ? i18n.t(reason) : damaged ? i18n.t(problemKey) : "");
+    const note = this.message || (reason ? i18n.t(reason) : damaged ? i18n.t(problemKey) : newer ? i18n.t("slots.cloudNewerNote") : "");
     world.find("slots_note").get("Text").text = note;
   }
 
@@ -188,6 +193,10 @@ export class SlotScreen {
         return;
       }
       if (p.status !== "used") return;
+      if (p.cloudNewer) {
+        this.openDialog("cloud", id);
+        return;
+      }
       this.dispose();
       const r = this.launch ? this.launch(p.record.data) : { ok: false, message: "this screen has no launch()", hint: "pass launch to the SlotScreen" };
       if (!r.ok) {
@@ -197,13 +206,13 @@ export class SlotScreen {
       return;
     }
     if (id === this.slots.AUTO || this.cannotSave()) return;
-    this.openDialog("name", id);
+    this.openDialog(p.status === "used" && p.cloudNewer ? "cloud" : "name", id);
   }
 
-  /** Brings back the cloud copy of slot `id`, then draws the rows again (unless the scene or the panel is gone by then). */
-  restore(id) {
+  /** Brings back the cloud copy of slot `id` (`force`: over a slot that opened fine), then draws the rows again (unless the scene or the panel is gone by then). */
+  restore(id, force = false) {
     const generation = scene.generation;
-    this.slots.restoreFromCloud(id).then((r) => {
+    this.slots.restoreFromCloud(id, force ? { force: true } : undefined).then((r) => {
       if (scene.generation !== generation || this.menus.top !== "slots") return;
       this.message = r.ok ? i18n.t("slots.restored", { n: id }) : i18n.t("slots.restoreFailed", { n: id, reason: r.reason });
       this.refresh();
@@ -224,18 +233,33 @@ export class SlotScreen {
     this.dialog = { kind, id };
     const name = world.find("save_name");
     const field = name.get("TextField");
-    if (kind === "name") {
+    // A Button with a `key` is written from the string table every frame: the labels are keys, not text.
+    const confirmButton = world.find("dialog_confirm").get("Button");
+    const cancel = world.find("dialog_cancel").get("Button");
+    cancel.key = "slots.cancel";
+    if (kind === "cloud") {
+      world.find("dialog_title").get("Text").text = i18n.t("slots.cloudNewerTitle", { n: id === this.slots.AUTO ? i18n.t("slots.autoName") : id });
+      confirmButton.key = this.mode === "save" ? "slots.confirmOverwrite" : "slots.confirmUseCloud";
+      if (this.mode === "load") cancel.key = "slots.keepLocal";
+    } else if (kind === "name") {
       const p = this.slots.peek(id);
       field.text = p.status === "used" ? p.record.name : this.defaultName();
       world.find("dialog_title").get("Text").text = i18n.t("slots.nameTitle", { n: id });
-      world.find("dialog_confirm").get("Button").text = i18n.t("slots.confirmSave");
+      confirmButton.key = "slots.confirmSave";
     } else {
       world.find("dialog_title").get("Text").text = i18n.t("slots.deleteTitle", { n: id === this.slots.AUTO ? i18n.t("slots.autoName") : id });
-      world.find("dialog_confirm").get("Button").text = i18n.t("slots.confirmDelete");
+      confirmButton.key = "slots.confirmDelete";
     }
     this.menus.show("slot_dialog");
     name.active = kind === "name";
-    ui.focus(world.find(kind === "name" ? "save_name" : "dialog_cancel"));
+    ui.focus(world.find(kind === "name" ? "save_name" : "dialog_cancel")); // a destructive choice starts on Cancel
+  }
+
+  /** The Cancel button: in load mode the "newer copy in the cloud" question's other answer is to keep this device's copy. */
+  decline() {
+    const d = this.dialog;
+    if (d && d.kind === "cloud" && this.mode === "load") this.slots.cloudNewer.delete(d.id);
+    this.closeDialog();
   }
 
   closeDialog() {
@@ -247,6 +271,17 @@ export class SlotScreen {
   confirm() {
     const d = this.dialog;
     if (!d || this.menus.top !== "slot_dialog") return;
+    if (d.kind === "cloud") {
+      if (this.mode === "load") {
+        this.closeDialog();
+        this.restore(d.id, true);
+        return;
+      }
+      this.dialog = { kind: "name", id: d.id }; // the player chose to overwrite the newer copy: the name dialog follows
+      this.menus.back();
+      this.openDialog("name", d.id);
+      return;
+    }
     if (d.kind === "name") {
       let record = null;
       let failure = "";
