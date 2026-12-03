@@ -1,4 +1,4 @@
-# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 1 of 5
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 1 of 6
 
 Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
 
@@ -9,7 +9,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | Call | Resolves with |
 |---|---|
 | `platform.backend` | The name of the backend that runs: `"fake"`, `"none"`, `"steam"`... (the plugin's name). |
-| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, and `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests). Check it before using a service that a store may not have. |
+| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests) and `"wallet"` (`platform.wallet`: true when the game has a `platform.validator.url`). Check it before using a service that a store may not have. |
 | `platform.release` | `true` in a shipped game, `false` in development runs (`factoria run`, the editor), tests and the MCP server. Use it to leave out what is only for development (a test-ad stub, a cheat button). |
 | `platform.player` | The last known `{ id, name, signedIn }` (empty and signed out until the store tells). |
 | `platform.signIn()` | `{ id, name, signedIn }`. Always allowed. |
@@ -41,6 +41,8 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | `platform.ads.privacyOptions()` | `{ shown }` when the form closes. Opens the form where the player changes their ad choices; show its button only when `consent().privacyOptions` is `"required"`. |
 | `platform.ads.audience`, `platform.ads.underAge` | `"general"`, `"children"` or `"mixed"` from the catalog; and the answer of `setUnderAge` (`true` for a children's game, `null` while the game has not asked). |
 | `platform.adsBackend` | Which backend answers `platform.ads`: an ads plugin (`"admob"`), the store backend when it offers ads itself (`"fake"`), or `"none"`. |
+| `platform.wallet.balance()` | `{ balances, verified }`: the currency the game's validator keeps for the player (`{ gems: 70 }`), signed by the server. Needs `platform.validator.url`; without it the call rejects with `unavailable`. See [Currency kept on the server](PLATFORM_VALIDATOR.md#currency-kept-on-the-server). |
+| `platform.wallet.spend(currency, amount, key, reason?)` | `{ balance, balances, duplicate, verified }`. Takes `amount` once per idempotency `key`: asking again with the same key (after a `"network"` rejection) takes nothing more. Rejects with `insufficient_funds`, `idempotency_conflict`, `player_not_verified` or `wallet_not_configured` (the validator's own codes). |
 | `platform.integrity.token(challenge)` | `{ token }`: a signed token for **your server** to verify (see below). `challenge` is a string your server made: 16 to 500 characters of URL-safe Base64 (`A-Z a-z 0-9 - _ =`); anything else throws at once. |
 
 ### Ads

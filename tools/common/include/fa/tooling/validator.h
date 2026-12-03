@@ -32,6 +32,7 @@
 #include "fa/tooling/validator_core.h"
 #include "fa/tooling/validator_journal.h"
 #include "fa/tooling/validator_routes.h"
+#include "fa/tooling/validator_wallet.h"
 
 namespace fa {
 
@@ -118,6 +119,7 @@ private:
     std::unique_ptr<ValidatorRateLimiter> limiter_, globalLimiter_;
     ValidatorServerSettings settings_;
     std::unique_ptr<ValidatorScores> scores_;
+    std::unique_ptr<ValidatorWallet> wallet_;
     ValidatorContext context_;
     mutable std::mutex mutex_;
     std::uint64_t requests_ = 0, rateLimited_ = 0;

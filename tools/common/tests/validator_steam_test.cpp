@@ -20,6 +20,7 @@
 
 #include "fa/platform/http.h"
 #include "fa/runtime/validator_client.h"
+#include "fa/runtime/wallet_gate.h"
 #include "fa/services/platform.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/net.h"
@@ -809,9 +810,10 @@ struct GameAndValidator {
     PlatformServices ps;
     SteamBackend* backend = nullptr;
 
-    explicit GameAndValidator(const std::string& steamSection = section().dump()) {
+    explicit GameAndValidator(const std::string& steamSection = section().dump(),
+                              const std::string& products = kProducts) {
         const std::string config = (tmp.path / "validator.json").string();
-        std::ofstream(stdfs::path(config), std::ios::binary) << config_text(Json::parse(steamSection));
+        std::ofstream(stdfs::path(config), std::ios::binary) << config_text(Json::parse(steamSection), products);
         ValidatorOptions o;
         o.dataDir = (tmp.path / "data").string();
         o.configPath = config;
@@ -846,16 +848,33 @@ struct GameAndValidator {
         backend = be.get();
         ps.set_backend(std::move(be));
         ps.set_purchase_gate(make_validator_purchase_gate(client));
+        ps.set_wallet_gate(make_validator_wallet_gate(client));
     }
     ~GameAndValidator() {
         server.stop();
         ps.set_purchase_gate(nullptr);
+        ps.set_wallet_gate(nullptr);
     }
     // What the game's script does with http.fetch: a signed POST, answered with the verified payload.
     ValidatorResult post(const std::string& route, const Json& fields, const std::string& kind) {
         std::promise<ValidatorResult> done;
         client->post(route, fields, kind, [&done](ValidatorResult r) { done.set_value(std::move(r)); });
         return done.get_future().get();
+    }
+    // platform.wallet.* as the script starts it: one call, settled at the frames, answered by the validator over HTTP.
+    PlatformAnswer wallet_call(const std::string& method, const Json& args) {
+        auto r = ps.start(method, args);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        if (r->answer) return *r->answer;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (std::chrono::steady_clock::now() < deadline) {
+            ps.frame();
+            for (auto& a : ps.take_answers())
+                if (a.id == r->id) return a;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        FAIL("the wallet call was never answered");
+        return {};
     }
     std::vector<PlatformEvent> wait_events(std::size_t count) {
         std::vector<PlatformEvent> all;
@@ -998,4 +1017,65 @@ TEST_CASE("steam end to end: a switched-off or missing Steam section answers the
         g.post("/v1/steam/init", Json::object({{"productId", "gems_100"}, {"ticket", "c0de"}}), "steamInit");
     CHECK(r.code == "store_disabled");
     CHECK(g.world.steam.count("InitTxn") == 0);
+}
+
+TEST_CASE("steam end to end: a purchase credits the wallet once, and the game reads and spends the server's balance") {
+    const std::string products =
+        R"({"gems_100":{"type":"consumable","currency":{"gems":100},"steam":{"itemId":"1001","amount":99,"description":"100 gems"}}})";
+    GameAndValidator g(section().dump(), products);
+    const std::string identity = "wallet-identity";
+    g.world.steam.tickets["c0de"] = {kPlayer, identity};
+    const Json proof = Json::object({{"ticket", "c0de"}, {"identity", identity}});
+    auto with = [&](Json args) {
+        for (auto it = proof.begin(); it != proof.end(); ++it) args[it.key()] = it.value();
+        return args;
+    };
+
+    PlatformAnswer none = g.wallet_call("wallet.balance", proof);
+    REQUIRE_MESSAGE(none.ok, none.error.message);
+    CHECK(none.result["balances"].empty());
+
+    ValidatorResult init =
+        g.post("/v1/steam/init", Json::object({{"productId", "gems_100"}, {"ticket", "c0de"}, {"identity", identity}}),
+               "steamInit");
+    REQUIRE_MESSAGE(init.ok, init.message);
+    const std::string orderId = init.payload["orderId"].get<std::string>();
+    g.world.steam.set_status(orderId, "Approved");
+    g.backend->authorize(orderId, "1001");
+    auto events = g.wait_events(1);
+    REQUIRE(events.size() == 1);
+    REQUIRE_MESSAGE(events[0].data["status"] == "purchased", events[0].data.dump());
+    CHECK(events[0].data["entitlement"]["wallet"]["credited"] == true);
+    CHECK(events[0].data["entitlement"]["wallet"]["player"] == std::string("steam:") + kPlayer);
+
+    // The same purchase delivered again credits nothing more.
+    g.backend->authorize(orderId, "1001");
+    events = g.wait_events(1);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].data["entitlement"]["wallet"]["duplicate"] == true);
+
+    PlatformAnswer bal = g.wallet_call("wallet.balance", proof);
+    REQUIRE_MESSAGE(bal.ok, bal.error.message);
+    CHECK(bal.result["balances"]["gems"] == 100);
+    CHECK(bal.result["verified"] == true);
+
+    PlatformAnswer spent =
+        g.wallet_call("wallet.spend", with(Json::object({{"currency", "gems"}, {"amount", 30}, {"key", "shop-1"}})));
+    REQUIRE_MESSAGE(spent.ok, spent.error.message);
+    CHECK(spent.result["balance"] == 70);
+    CHECK(spent.result["duplicate"] == false);
+    // The same key asked again (the first answer was lost): the answer repeats, nothing more is taken.
+    spent =
+        g.wallet_call("wallet.spend", with(Json::object({{"currency", "gems"}, {"amount", 30}, {"key", "shop-1"}})));
+    REQUIRE_MESSAGE(spent.ok, spent.error.message);
+    CHECK(spent.result["balance"] == 70);
+    CHECK(spent.result["duplicate"] == true);
+    // More than the player has: refused with the validator's code, nothing taken.
+    PlatformAnswer over =
+        g.wallet_call("wallet.spend", with(Json::object({{"currency", "gems"}, {"amount", 500}, {"key", "shop-2"}})));
+    CHECK_FALSE(over.ok);
+    CHECK(over.error.code == "insufficient_funds");
+    // A body's playerId does not move the balance of the ticket's player.
+    PlatformAnswer again = g.wallet_call("wallet.balance", proof);
+    CHECK(again.result["balances"]["gems"] == 70);
 }

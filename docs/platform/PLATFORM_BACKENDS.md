@@ -1,4 +1,4 @@
-# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 2 of 5
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 2 of 6
 
 Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
 
@@ -153,7 +153,7 @@ sessions that were connected before the game started are read at start-up, and n
 **DLC in the game, microtransactions through the validator.** `purchases.buy` buys **DLC**, which is what `nonConsumable`
 products map to. A consumable or a subscription is `unavailable` there, with a message that says why: Steam's other mechanism,
 microtransactions (`ISteamMicroTxn`), is an order that your own server starts and finalises with Valve's web API, so the client
-cannot start one. The purchase validator does that server's part ([the validator](PLATFORM_VALIDATOR.md), "Steam"), and the plugin
+cannot start one. The purchase validator does that server's part ([the validator's Steam page](PLATFORM_VALIDATOR_STORES.md#steam), "Steam"), and the plugin
 has the game's:
 
 - `platform.integrity.token(challenge)` is a Steam session ticket (`GetAuthTicketForWebApi`, hex, with the challenge as its identity),

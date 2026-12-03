@@ -22,6 +22,7 @@ namespace fa {
 class ValidatorJournal;
 class ValidatorCheckers;
 class ValidatorScores;
+class ValidatorWallet;
 struct ValidatorCatalog;
 
 // Signs payloads with the project's key. gameId is factoria.json's `id`.
@@ -67,6 +68,8 @@ struct ValidatorContext {
         nullptr;  // the "scores" section of validator.json; null when it has none (validator_scores.h)
     std::function<std::int64_t()> nowMs;  // the server's UTC clock in milliseconds (tests set their own)
     std::vector<std::string> configuredStores;
+    ValidatorWallet* wallet =
+        nullptr;  // the server-kept currency (validator_wallet.h); null when validator.json has no wallet
     const ValidatorCatalog* catalog =
         nullptr;  // the "products" of validator.json (null: none; the routes treat it as absent)
 

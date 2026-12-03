@@ -4100,10 +4100,10 @@ declare module "factoria" {
   }
 
   /**
-   * A group of platform functions a backend may or may not offer; platform.has(service) tells. The functions of a missing service reject with code "unavailable". "http" is http.fetch: it is offered when the system's HTTP client can run (always in tests, which answer from game.platform.respond).
+   * A group of platform functions a backend may or may not offer; platform.has(service) tells. The functions of a missing service reject with code "unavailable". "http" is http.fetch: it is offered when the system's HTTP client can run (always in tests, which answer from game.platform.respond). "wallet" is platform.wallet: it is offered when the game has a validator (factoria.json platform.validator.url), whatever the store.
    * @since 0.2.0
    */
-  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "http";
+  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "http" | "wallet";
 
   /**
    * Who is signed in to the store.
@@ -4555,6 +4555,23 @@ declare module "factoria" {
   }
 
   /**
+   * Currency kept on the game's validator (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server"): the player's balance is a number only the server changes, so a save file cannot hold it. A consumable whose product has a "currency" in the validator's validator.json credits it when the validator validates the purchase; the game reads and spends it here. Needs factoria.json platform.validator.url (platform.has("wallet")); without it the calls reject with code "unavailable". With Steam the player is proved by their session ticket (platform.integrity.token, fetched for you), checked by the validator with Steam; with another store the validator keeps a balance for the platform.player.id the game sends ONLY when its validator.json says wallet.unverifiedPlayers, which proves nothing about who sends it.
+   * @since unreleased
+   */
+  export interface PlatformWalletAPI {
+    /**
+     * The player's balances now, as the validator signed them (a currency the player never held is absent). `verified` is true when a store proved who the player is (Steam), false for an unverified wallet. Rejects with code "player_not_verified" when the validator knows no proven player and keeps no unverified wallet, "wallet_not_configured" when its validator.json has no currency, "network" when it could not be reached.
+     * @since unreleased
+     */
+    balance(): Promise<{ balances: { [currency: string]: number }; verified: boolean }>;
+    /**
+     * Takes `amount` (a whole number from 1 to 1000000000) of `currency` from the player's balance, once per idempotency `key` (1 to 128 letters, digits and . _ : -). `balance` is what is left of that currency. The SAME key asked again with the same currency and amount takes nothing more and answers the first spend (`duplicate: true`): when a call rejects with code "network" nothing is known, so ask the same spend with the same key again (keep the key until the call answered, e.g. "shop-" plus a counter in the save). A key used with another amount or currency rejects with "idempotency_conflict". The balance never goes below zero: "insufficient_funds" says nothing was taken. `reason` (at most 128 bytes) goes to the server's journal. Mistakes in the arguments reject with a message that says how to fix them. Example: const r = await platform.wallet.spend("gems", 30, "shop-" + save.shopCount++, "sword"); hud.gems = r.balance;
+     * @since unreleased
+     */
+    spend(currency: string, amount: number, key: string, reason?: string): Promise<{ balance: number; balances: { [currency: string]: number }; duplicate: boolean; verified: boolean }>;
+  }
+
+  /**
    * Store and platform services behind one API: achievements, stats, leaderboards, cloud saves, purchases, overlay, presence, integrity, ads, Remote Play guests. factoria.json "platform" declares the ids; a store plugin (Steam, Apple) answers in a shipped game, a deterministic fake in development, tests and the MCP server. Every function returns a Promise; a mistake in the call (an undeclared id, a wrong type) throws at once with a suggestion, a store failure rejects with an Error that has `code` ("unavailable", "notSignedIn", "notAllowed", "unknownId", "network" or "failed") and `hint`. Answers that arrive later settle at the start of the next frame. See docs/PLATFORM.md.
    * @since 0.2.0
    */
@@ -4640,6 +4657,10 @@ declare module "factoria" {
      * @since 0.3.0
      */
     readonly remotePlay: PlatformRemotePlayAPI;
+    /**
+     * @since unreleased
+     */
+    readonly wallet: PlatformWalletAPI;
     /**
      * @since 0.3.0
      */
@@ -12966,11 +12987,6 @@ declare module "factoria" {
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).
    */
   export interface PluginsAPI {
-    /**
-     * Native plugin 'apple' (not loaded when these typings were generated, so its functions are not listed: build it, then run `factoria api --dts` again; `factoria validate` says why it did not load).
-     */
-    readonly apple: {
-    };
     readonly [plugin: string]: Record<string, (...args: any[]) => any> | undefined;
   }
 }

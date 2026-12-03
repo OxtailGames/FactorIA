@@ -188,6 +188,20 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     if (!journal.ok()) return journal.error();
     app->journal_ = std::move(*journal);
 
+    if (app->settings_.wallet.enabled) {
+        auto wallet = ValidatorWallet::open(options.dataDir, app->settings_.wallet, &out);
+        if (!wallet.ok()) return wallet.error();
+        app->wallet_ = std::move(*wallet);
+        const std::string text =
+            std::string("wallet: balances kept in ") + app->wallet_->path() + " for " +
+            (app->settings_.wallet.unverifiedPlayers ? "Steam players and for the playerId the game sends (UNVERIFIED: "
+                                                       "anyone who knows an id can spend that "
+                                                       "balance)"
+                                                     : "players a store vouches for (Steam session tickets)");
+        FA_INFO("validator", "{}", text);
+        if (app->settings_.wallet.unverifiedPlayers) out.push_back(text);
+    }
+
     app->limiter_ =
         std::make_unique<ValidatorRateLimiter>(options.rateLimit, options.rateWindowMs, options.maxAddresses);
     app->globalLimiter_ =
@@ -196,6 +210,7 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     app->context_.journal = app->journal_.get();
     app->context_.checkers = &app->checkers_;
     app->context_.scores = app->scores_.get();
+    app->context_.wallet = app->wallet_.get();
     app->context_.catalog = &app->settings_.catalog;
     app->context_.nowMs = options.nowMs ? options.nowMs : std::function<std::int64_t()>(system_now_ms);
     for (const std::string& name : app->checkers_.installed())

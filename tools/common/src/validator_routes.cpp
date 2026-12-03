@@ -11,6 +11,7 @@
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_config.h"
 #include "fa/tooling/validator_journal.h"
+#include "fa/tooling/validator_wallet.h"
 
 namespace fa {
 
@@ -110,6 +111,18 @@ Json entitlement_fields(const GrantRecord& g, bool duplicate) {
     return f;
 }
 
+// The entitlement answer; a consumable whose product has a "currency" is credited to the player's wallet first (once per
+// transaction), and the answer says what was credited under "wallet".
+ValidatorResponse entitlement_answer(const ValidatorRequest& req, ValidatorContext& ctx,
+                                     const ValidatorProduct* product, const GrantRecord& g, bool duplicate) {
+    Json fields = entitlement_fields(g, duplicate);
+    PurchaseCredit credit = credit_purchase(ctx, product, g);
+    if (credit.failed)
+        return ctx.error(req, credit.httpStatus, credit.code, credit.message, credit.hint, credit.retryable);
+    if (!credit.fields.is_null()) fields["wallet"] = std::move(credit.fields);
+    return ctx.ok(req, "purchase", std::move(fields));
+}
+
 ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     CheckContext c;
     std::string store;
@@ -189,7 +202,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         const bool periodEnded =
             earlier->kind == PurchaseKind::Subscription && earlier->expiresAtMs && *earlier->expiresAtMs <= c.nowMs;
         if (!receiptHash.empty() && receiptHash == earlier->receiptHash && !periodEnded)
-            return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
+            return entitlement_answer(req, ctx, product, *earlier, true);
         // Another receipt (or a grant written without a hash): the store's checker decides below.
     }
 
@@ -249,7 +262,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     if (granted->productMismatch)
         return ctx.error(req, 409, "transaction_mismatch",
                          "The transaction \"" + p.transactionId + "\" was granted for another product.", "");
-    return ctx.ok(req, "purchase", entitlement_fields(granted->record, granted->duplicate));
+    return entitlement_answer(req, ctx, product, granted->record, granted->duplicate);
 }
 
 }  // namespace

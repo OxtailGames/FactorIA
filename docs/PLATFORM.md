@@ -35,6 +35,7 @@ sees them.
 - [Apple and Google Play](platform/PLATFORM_APPLE_GOOGLE.md): Apple (StoreKit 2, Game Center, iCloud) and Google Play (Billing, Play Games, Play Integrity).
 - [Ads and consent](platform/PLATFORM_ADS.md): Ads: Google AdMob and consent on Android and iOS.
 - [The purchase validator](platform/PLATFORM_VALIDATOR.md): The purchase validator: a server that checks store purchases and signs what the game may grant.
+- [Store checks of the validator](platform/PLATFORM_VALIDATOR_STORES.md): What `validator.json` needs for Google Play, Apple and Steam, and what each checker refuses.
 
 ## 1. The catalog: `"platform"` in factoria.json
 

@@ -1,4 +1,4 @@
-// The Google Play store checker of the purchase validator (validator_google.cpp, docs/platform/PLATFORM_VALIDATOR.md, "Google
+// The Google Play store checker of the purchase validator (validator_google.cpp, docs/platform/PLATFORM_VALIDATOR_STORES.md, "Google
 // Play"). Its settings are the "google" section of validator.json; this header holds only what a test needs: the hooks that
 // move the checker to a fake server of the tests.
 #pragma once

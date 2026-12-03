@@ -1,4 +1,4 @@
-// The Steam session-ticket helper (docs/platform/PLATFORM_VALIDATOR.md, "Steam": "Who the player is"): the one function every
+// The Steam session-ticket helper (docs/platform/PLATFORM_VALIDATOR_STORES.md, "Steam": "Who the player is"): the one function every
 // route that must know a Steam player calls.
 #include "fa/tooling/validator_steam.h"
 #include "validator_steam_api.h"

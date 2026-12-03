@@ -244,9 +244,9 @@ public:
 
     Result<void> configure(const Json& section, const std::string& pointer) override {
         if (!section.is_object())
-            return make_error(
-                pointer + ": the section of the Apple checker must be an object.",
-                "Write \"apple\": {\"bundleId\": \"com.example.game\"} (docs/platform/PLATFORM_VALIDATOR.md, Apple).");
+            return make_error(pointer + ": the section of the Apple checker must be an object.",
+                              "Write \"apple\": {\"bundleId\": \"com.example.game\"} "
+                              "(docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Apple\").");
         static const std::vector<std::string> keys = {"enabled", "bundleId", "allowSandbox", "serverApi"};
         for (auto it = section.begin(); it != section.end(); ++it) {
             if (std::find(keys.begin(), keys.end(), it.key()) != keys.end()) continue;

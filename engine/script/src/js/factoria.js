@@ -3113,7 +3113,7 @@
   // (docs/PLATFORM.md). Every call returns a Promise. A programmer's mistake (an id the catalog in factoria.json does not
   // declare, a wrong argument) throws at once; a store failure rejects with an Error that has .code and .hint. Answers that
   // arrive later settle the promises, and events reach platform.on listeners, at the start of the next engine frame.
-  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "http"];
+  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "http", "wallet"];
   const PLATFORM_EVENTS = ["purchase", "overlay", "player", "remotePlay"];
   const platformPending = new Map();  // request id -> { resolve, reject, label, map }
   let purchaseBacklog = [];           // purchase events nobody was listening for: a paid transaction is never lost
@@ -3154,6 +3154,15 @@
     });
   }
   const noResult = () => undefined;
+  // With Steam the player is proved by a session ticket (the validator asks Steam who it belongs to); every other store sends none.
+  let walletChallengeCounter = 0;
+  async function walletProof() {
+    const info = N.platformInfo();
+    if (info.backend !== "steam" || !info.services.includes("integrity")) return {};
+    const challenge = `factoria-wallet-${++walletChallengeCounter}-${info.player && info.player.id ? info.player.id : "x"}`;
+    const r = await platformCall("integrity.token", "platform.wallet (Steam ticket)", { challenge });
+    return { ticket: r.token, identity: challenge };
+  }
   // A backend answers the entries of a daily or weekly board as { entries, periodStart, periodEnd } when its store says when the
   // period runs; the game still gets the array, with those two as properties of it (ISO 8601 UTC text).
   function leaderboardEntries(r) {
@@ -3203,7 +3212,8 @@
     // True in a shipped game, false in development runs and tests: switch off what is only for development with it.
     get release() { return N.platformInfo().release === true; },
     // Does the backend offer the service? One of "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
-    // "presence", "integrity", "ads", "remotePlay", "http" (http.fetch: false when the system's HTTP client cannot run on this computer).
+    // "presence", "integrity", "ads", "remotePlay", "http" (http.fetch: false when the system's HTTP client cannot run on this computer),
+    // "wallet" (platform.wallet: true when the game has a validator, factoria.json platform.validator.url).
     has(service) {
       if (!PLATFORM_SERVICES.includes(service)) {
         const sug = closest(String(service), PLATFORM_SERVICES);
@@ -3308,6 +3318,18 @@
       get audience() { return N.platformInfo().audience; },
       // The answer of setUnderAge: true or false, true for a children's game, null while the game has not asked.
       get underAge() { return N.platformInfo().underAge; },
+    },
+    wallet: {
+      // The currency the game's validator keeps for the player (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server").
+      // The number is the server's: the game keeps none. balance() resolves { balances: { gems: 120 }, verified }; spend(currency,
+      // amount, key, reason?) resolves { balance, balances, duplicate, verified } and rejects with code "insufficient_funds",
+      // "idempotency_conflict", "player_not_verified", "network" (nothing is known: ask the same spend again with the same key)...
+      // `key` names ONE spend: the same key asked again takes nothing more, so keep it until the call answered.
+      async balance() { return platformCall("wallet.balance", "platform.wallet.balance()", await walletProof()); },
+      async spend(currency, amount, key, reason) {
+        const proof = await walletProof();
+        return platformCall("wallet.spend", platformLabel("wallet.spend", [currency, amount, key, reason]), Object.assign({ currency, amount, key, reason }, proof));
+      },
     },
     integrity: {
       // challenge: a nonce the game's server made (16 to 500 characters of URL-safe Base64). Resolves { token }: a signed

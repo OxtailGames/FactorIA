@@ -101,7 +101,8 @@ void purchases_buy(FaRequest* r, const Json& a) {
                "Steam cannot sell the " + std::string(p.type == "subscription" ? "subscription " : "consumable ") +
                    quoted(p.id) + " from the game: Steam's in-game purchases are DLC (a non-consumable product)",
                "Consumables and subscriptions on Steam are microtransactions (ISteamMicroTxn): they start on the "
-               "validator, not here. Ask it for an order (POST /v1/steam/init, docs/platform/PLATFORM_VALIDATOR.md, "
+               "validator, not here. Ask it for an order (POST /v1/steam/init, "
+               "docs/platform/PLATFORM_VALIDATOR_STORES.md, "
                "\"Steam\"), announce the order with plugins.steam.expectOrder(orderId, itemId) and let the player "
                "approve it in the overlay. For a DLC instead declare the product as \"nonConsumable\" and set "
                "ids.steam to the DLC's app id.");

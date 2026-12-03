@@ -1,6 +1,6 @@
 // The `google` store checker of the purchase validator: decides whether a Google Play purchase is real.
 //
-// TWO CHECKS, either or both (the "google" section of validator.json, docs/platform/PLATFORM_VALIDATOR.md, "Google Play"):
+// TWO CHECKS, either or both (the "google" section of validator.json, docs/platform/PLATFORM_VALIDATOR_STORES.md, "Google Play"):
 //
 //   Offline  the receipt the game's Google Play plugin sends is {"signedData": "<the purchase JSON>", "signature": "<base64>"};
 //            the signature (SHA1withRSA) is verified with the app's licence key (Play Console > Monetize with Play >
@@ -212,8 +212,9 @@ public:
         for (auto it = section.begin(); it != section.end(); ++it) {
             if (std::find(keys.begin(), keys.end(), it.key()) != keys.end()) continue;
             return make_error(pointer + "/" + it.key() + ": unknown key of the Google Play checker.",
-                              did_you_mean(it.key(), keys) + " The settings are enabled, packageName, licenseKey and "
-                                                             "developerApi (docs/platform/PLATFORM_VALIDATOR.md).");
+                              did_you_mean(it.key(), keys) +
+                                  " The settings are enabled, packageName, licenseKey and "
+                                  "developerApi (docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Google Play\").");
         }
         if (const auto it = section.find("enabled"); it != section.end()) {
             if (!it->is_boolean())
@@ -252,7 +253,7 @@ public:
                 pointer + ": neither \"licenseKey\" nor \"developerApi\" is set, so nothing could check a purchase.",
                 "Add \"licenseKey\" (checks Google's signature of the receipt), \"developerApi\" (asks Google about "
                 "the "
-                "purchase) or both (docs/platform/PLATFORM_VALIDATOR.md, \"Google Play\").");
+                "purchase) or both (docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Google Play\").");
         return {};
     }
 
@@ -294,7 +295,7 @@ public:
                           "A subscription cannot be checked from its receipt alone: the signed receipt says nothing "
                           "about renewals, cancellations or when the period ends.",
                           "Add \"developerApi\": {\"serviceAccountEnv\": \"<variable>\"} to the \"google\" section of "
-                          "validator.json (docs/platform/PLATFORM_VALIDATOR.md, \"Google Play\").");
+                          "validator.json (docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Google Play\").");
         return *offline;  // configure() guarantees a licence key when there is no service account
     }
 
