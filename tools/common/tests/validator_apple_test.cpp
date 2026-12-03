@@ -1225,12 +1225,11 @@ struct ServerRig {
     std::shared_ptr<ValidatorClient> client;
     std::shared_ptr<PurchaseGate> gate;
 
-    // The catalog: the sold product, a dearer one whose store id the receipts of these tests never carry, and one the catalog
-    // calls a non-consumable although the store sells the same id as a consumable.
+    // The catalog: the sold product and a dearer one whose store id the receipts of these tests never carry (two products may
+    // not share an Apple id: the validator refuses such a file when it loads).
     static Json default_products() {
         return Json::parse(R"({"gems_100":{"type":"consumable"},
-                               "gems_10000":{"type":"consumable","apple":"com.example.gems10000"},
-                               "gems_pass":{"type":"nonConsumable","apple":"gems_100"}})");
+                               "gems_10000":{"type":"consumable","apple":"com.example.gems10000"}})");
     }
 
     explicit ServerRig(const Json& config, const Json& products = default_products()) {
@@ -1355,12 +1354,15 @@ TEST_CASE(
     CHECK(verdict.message.find("gems_10000") == std::string::npos);  // it names nothing but what the client sent
     CHECK(verdict.message.find("gems_999999") != std::string::npos);
 
-    // The catalog's type must agree with what the receipt proves.
-    verdict = s.buy(cheap, kTransaction, "gems_pass", "gems_100", "nonConsumable");
-    CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
-    CHECK(verdict.code == "product_mismatch");
-    CHECK(verdict.message.find("consumable") != std::string::npos);
-    CHECK(s.server.status().journalEntries == 0);
+    // The catalog's type must agree with what the receipt proves: a catalog that calls the store's consumable a non-consumable.
+    {
+        ServerRig typed(Json::object({{"bundleId", kBundle}}), Json::parse(R"({"gems_100":{"type":"nonConsumable"}})"));
+        verdict = typed.buy(cheap, kTransaction, "gems_100", "gems_100", "consumable");
+        CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
+        CHECK(verdict.code == "product_mismatch");
+        CHECK(verdict.message.find("consumable") != std::string::npos);
+        CHECK(typed.server.status().journalEntries == 0);
+    }
 
     // A wrong storeProductId and productType in the body are ignored: the catalog's decide.
     verdict = s.buy(cheap, kTransaction, "gems_100", "com.example.gems10000", "subscription");

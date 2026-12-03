@@ -379,8 +379,8 @@ TEST_CASE("steam services: the backend registers, signs the player in and report
     mock.reset();
     Session s(game);
     CHECK(run(s.engine, "platform.backend") == "steam");
-    for (const char* service :
-         {"achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "remotePlay"})
+    for (const char* service : {"achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
+                                "presence", "remotePlay", "integrity"})
         CHECK_MESSAGE(run(s.engine, std::string("platform.has('") + service + "')") == true, service);
 
     Json who = settle(s.engine, "platform.signIn()");
@@ -875,6 +875,81 @@ TEST_CASE("steam services: purchases are DLC") {
     CHECK(noid["code"] == "unknownId");
     CHECK(has(text(noid, "message"), "has no DLC app id for Steam"));
     CHECK(has(text(noid, "hint"), "ids.steam"));
+    expect_clean(s, mock);
+}
+
+std::string hex_of_text(const std::string& text) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : text) {
+        out.push_back(digits[c >> 4]);
+        out.push_back(digits[c & 15]);
+    }
+    return out;
+}
+
+TEST_CASE("steam services: microtransactions give a session ticket and turn the overlay's answer into a purchase") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    run(s.engine, "globalThis.events = []; platform.on('purchase', (e) => events.push(e)); 0");
+
+    // integrity.token: the session ticket as hex, made for the challenge as its identity.
+    const std::string challenge = "AAAAAAAAAAAAAAAAAAAAAA";
+    Json token = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    REQUIRE(token["ok"] == true);
+    CHECK(token["value"]["token"] == hex_of_text("ticket:" + challenge));
+    CHECK(mock.called("GetAuthTicketForWebApi " + challenge));
+
+    mock.set(Json{{"refuseTicket", true}});
+    Json refused = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    CHECK(refused["code"] == "failed");
+    mock.set(Json{{"loggedOn", false}});
+    CHECK(settle(s.engine, "platform.integrity.token('" + challenge + "')")["code"] == "notSignedIn");
+    mock.set(Json{{"refuseTicket", false}, {"loggedOn", true}, {"ticketResult", 3}});
+    Json offline = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    CHECK(offline["code"] == "network");
+    mock.set(Json{{"ticketResult", 1}});
+
+    // expectOrder: arguments are checked.
+    for (const char* bad : {"plugins.steam.expectOrder('12')", "plugins.steam.expectOrder('abc', '480003')",
+                            "plugins.steam.expectOrder('123', '')"}) {
+        Json threw = run(s.engine, std::string("try { ") + bad + "; 'no' } catch (e) { String(e.message) }");
+        CHECK_MESSAGE(has(threw.get<std::string>(), "expectOrder"), bad);
+    }
+
+    // An announced order the player approves is a purchase of its item (the catalog's ids.steam maps it to "gems"), with
+    // the order id as the transaction and the receipt the validator checks.
+    CHECK(run(s.engine, "plugins.steam.expectOrder('1234567890123456789', '480003')").is_null());
+    mock.fire("microTxn", Json{{"orderId", "1234567890123456789"}, {"authorized", true}});
+    pump(s.engine);
+    Json events = run(s.engine, "events");
+    REQUIRE(events.size() == 1);
+    CHECK(canon(events[0]) ==
+          canon(Json::parse(R"({"status":"purchased","productId":"gems","transactionId":"1234567890123456789",
+                                "receipt":"1234567890123456789"})")));
+
+    // The same order is not announced again: a second answer is ignored (with one warning).
+    const std::uint64_t seq = log_last_seq();
+    mock.fire("microTxn", Json{{"orderId", "1234567890123456789"}, {"authorized", true}});
+    pump(s.engine);
+    CHECK(run(s.engine, "events").size() == 1);
+    CHECK(has(logs_since(seq), "did not announce"));
+
+    // Declined, and an order of another app.
+    run(s.engine, "plugins.steam.expectOrder('42', '480003')");
+    mock.fire("microTxn", Json{{"orderId", "42"}, {"appId", 999}, {"authorized", true}});
+    pump(s.engine);
+    CHECK(run(s.engine, "events").size() == 1);
+    mock.fire("microTxn", Json{{"orderId", "42"}, {"authorized", false}});
+    pump(s.engine);
+    events = run(s.engine, "events");
+    REQUIRE(events.size() == 2);
+    CHECK(events[1]["status"] == "failed");
+    CHECK(events[1]["productId"] == "gems");
+    CHECK(events[1]["transactionId"] == "42");
+    CHECK(events[1]["code"] == "cancelled");
     expect_clean(s, mock);
 }
 

@@ -1,6 +1,7 @@
 // The Steam methods about the store: purchases (Steam's in-game purchases are DLC), the overlay and rich presence
 // (docs/PLATFORM.md lists every method with its arguments and result).
 #include <algorithm>
+#include <cstddef>
 
 #include "backend.h"
 
@@ -99,10 +100,10 @@ void purchases_buy(FaRequest* r, const Json& a) {
         reject(r, "unavailable",
                "Steam cannot sell the " + std::string(p.type == "subscription" ? "subscription " : "consumable ") +
                    quoted(p.id) + " from the game: Steam's in-game purchases are DLC (a non-consumable product)",
-               "Consumables and subscriptions on Steam are microtransactions (ISteamMicroTxn), which need the game's "
-               "own server and "
-               "Valve's web API, and this plugin does not do them. Sell a DLC instead: declare the product as "
-               "\"nonConsumable\" and set "
+               "Consumables and subscriptions on Steam are microtransactions (ISteamMicroTxn): they start on the "
+               "validator, not here. Ask it for an order (POST /v1/steam/init, docs/platform/PLATFORM_VALIDATOR.md, "
+               "\"Steam\"), announce the order with plugins.steam.expectOrder(orderId, itemId) and let the player "
+               "approve it in the overlay. For a DLC instead declare the product as \"nonConsumable\" and set "
                "ids.steam to the DLC's app id.");
         return;
     }
@@ -213,7 +214,131 @@ void presence_set(FaRequest* r, const Json& a) {
     resolve(r, Json::object());
 }
 
+// ---------------------------------------------------------------------------------------------- microtransactions --
+// The overlay's order dialog and the session ticket the game's validator checks. Steam tells the game only the order id of
+// an approved order, so the game announces the order (the item it buys) before the player sees the dialog.
+
+std::string hex_of(const std::uint8_t* data, std::size_t n) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(n * 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        out.push_back(digits[data[i] >> 4]);
+        out.push_back(digits[data[i] & 15]);
+    }
+    return out;
+}
+
+// integrity.token {challenge}: a Steam session ticket for the game's server (GetAuthTicketForWebApi, with the challenge as
+// the identity the server names when it verifies the ticket). The token is the ticket as hex.
+void integrity_token(FaRequest* r, const Json& a) {
+    SteamApi& s = steam();
+    const std::string challenge = a.string_or("challenge");
+    if (!s.SteamAPI_ISteamUser_GetAuthTicketForWebApi) {
+        reject(r, "unavailable", "This Steam library cannot give a session ticket for a web API",
+               "GetAuthTicketForWebApi needs the Steamworks redistributable of SDK 1.57 or newer.");
+        return;
+    }
+    const u32 ticket = s.SteamAPI_ISteamUser_GetAuthTicketForWebApi(s.user, challenge.c_str());
+    if (ticket == 0) {  // k_HAuthTicketInvalid
+        if (!s.SteamAPI_ISteamUser_BLoggedOn(s.user))
+            reject(r, "notSignedIn", "Steam gave no session ticket: the player is not signed in to Steam",
+                   "Check platform.player.signedIn, and offer a retry when Steam is online.");
+        else
+            reject(r, "failed", "Steam refused to start a session ticket",
+                   "Steam is not ready (the player may be offline). Try again in a moment.");
+        return;
+    }
+    backend().tickets[ticket] = r;  // GetTicketForWebApiResponse_t resolves it
+}
+
 }  // namespace
+
+void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
+    Backend& b = backend();
+    auto it = b.tickets.find(t.authTicket);
+    if (it == b.tickets.end()) return;  // a ticket nobody here asked for
+    FaRequest* request = it->second;
+    b.tickets.erase(it);
+    const int length = std::clamp<int>(t.ticketLength, 0, kMaxWebApiTicket);
+    if (t.result != kResultOk || length == 0) {
+        reject(request, t.result == kResultNoConnection || t.result == kResultTimeout ? "network" : "failed",
+               "Steam could not give a session ticket (EResult " + std::to_string(t.result) + ")",
+               "Check that Steam is online and offer the player a retry.");
+        return;
+    }
+    resolve(request, Json::object().set("token", hex_of(t.ticket, static_cast<std::size_t>(length))));
+}
+
+// plugins.steam.expectOrder(orderId, itemId): the game announces an order the validator started (its steamInit answer has
+// both), so the approval Steam reports in the overlay becomes the purchase of that item.
+void expect_order(FaCall* call, const char* argsJson, void*) {
+    const Backend& b = backend();
+    Json args;
+    std::string error;
+    if (!Json::parse(argsJson ? argsJson : "[]", args, error) || !args.is_array() || args.items().size() != 2) {
+        b.api->fail(
+            call, "expectOrder takes two arguments: (orderId, itemId)",
+            "Call plugins.steam.expectOrder(init.orderId, init.itemId) with the answer of POST /v1/steam/init.");
+        return;
+    }
+    auto text_of = [](const Json& v) {
+        if (v.is_string()) return v.str();
+        if (v.is_number() && v.num() >= 0 && v.num() < 9e15) return std::to_string(static_cast<long long>(v.num()));
+        return std::string();
+    };
+    const std::string order = text_of(args.items()[0]), item = text_of(args.items()[1]);
+    u64 id = 0;
+    bool digits = !order.empty() && order.size() <= 19;
+    for (char c : order) {
+        if (c < '0' || c > '9')
+            digits = false;
+        else if (digits)
+            id = id * 10 + static_cast<u64>(c - '0');
+    }
+    if (!digits || id == 0 || item.empty()) {
+        const std::string message = "expectOrder needs an order id (digits, as a string) and the item id, got " +
+                                    quoted(order) + " and " + quoted(item);
+        b.api->fail(call, message.c_str(),
+                    "Pass the orderId and itemId of the validator's steamInit answer unchanged.");
+        return;
+    }
+    if (backend().orders.size() >= 64)
+        backend().orders.erase(backend().orders.begin());  // a game announces a few at a time
+    backend().orders[id] = item;
+    b.api->reply(call, "null");
+}
+
+void micro_txn_authorized(const MicroTxnAuthorizationResponse& r) {
+    Backend& b = backend();
+    if (r.appId != b.appId) return;  // an order of another app
+    auto it = b.orders.find(r.orderId);
+    const std::string order = std::to_string(r.orderId);
+    if (it == b.orders.end()) {
+        warn_once("order" + order, "Steam reported the order " + order +
+                                       " but the game did not announce it with "
+                                       "plugins.steam.expectOrder(orderId, itemId): ignored");
+        return;
+    }
+    const std::string item = it->second;
+    b.orders.erase(it);
+    if (r.authorized == 0) {
+        emit("purchase", Json::object()
+                             .set("status", "failed")
+                             .set("productId", item)
+                             .set("transactionId", order)
+                             .set("code", "cancelled")
+                             .set("message", "The player declined the Steam order " + order));
+        return;
+    }
+    // The engine turns the item id (the product's ids.steam) into the catalog's id and sends the order id to the validator,
+    // which asks Steam about it and finalises it.
+    emit("purchase", Json::object()
+                         .set("status", "purchased")
+                         .set("productId", item)
+                         .set("transactionId", order)
+                         .set("receipt", order));
+}
 
 const std::map<std::string, Handler>& store_methods() {
     static const std::map<std::string, Handler> methods = {
@@ -221,6 +346,7 @@ const std::map<std::string, Handler>& store_methods() {
         {"purchases.buy", purchases_buy},
         {"purchases.restore", purchases_restore},
         {"purchases.finish", purchases_finish},
+        {"integrity.token", integrity_token},
         {"overlay.open", overlay_open},
         {"presence.set", presence_set},
     };

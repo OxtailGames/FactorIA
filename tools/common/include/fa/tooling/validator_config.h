@@ -16,7 +16,16 @@
 //
 // The key is the game's product id; "type" is "consumable", "nonConsumable" or "subscription" (required); each store key
 // ("apple", "google", "steam", ...) is the id that store sells it under and defaults to the game's id. The route takes the product,
-// its type and its store id from here, never from the request.
+// its type and its store id from here, never from the request. Two products may not share a store id for one store (the
+// default, the game's id, counts), or a cheap item's receipt would grant an expensive product.
+//
+// "steam" is a string (the item id, a whole number) or an object that also holds what Steam's InitTxn needs:
+//
+//   "steam": { "itemId": "1001", "amount": 99, "currency": "USD", "description": "100 gems", "category": "gems" }
+//
+// `itemId` defaults to the game's id (which must then be a whole number); `amount` is the price in the smallest unit of
+// the currency (cents), `description` the line the player sees in the overlay (both needed to START an order with
+// POST /v1/steam/init); `currency` (ISO 4217) defaults to the steam section's `currency`; `category` is optional.
 //
 // An unknown section is an error with "did you mean". A missing file is not an error for `fake`-less tests, but the server says
 // that no store is configured, and every purchase request is then a signed refusal that names the sections that exist.
@@ -24,6 +33,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,11 +43,21 @@
 
 namespace fa {
 
+// What Steam's InitTxn needs for one product: the object form of a product's "steam" key.
+struct ValidatorSteamItem {
+    long long amount =
+        0;  // price in the smallest unit of the currency; 0: the entry has no price (cannot start an order)
+    std::string currency;  // "": the steam section's default
+    std::string description;
+    std::string category;
+};
+
 // One entry of the "products" section.
 struct ValidatorProduct {
     PurchaseKind type = PurchaseKind::Consumable;
     std::map<std::string, std::string>
-        storeIds;  // store name -> the store's id; a store that is absent uses the game's id
+        storeIds;                             // store name -> the store's id; a store that is absent uses the game's id
+    std::optional<ValidatorSteamItem> steam;  // the object form of "steam"; its itemId is in storeIds["steam"]
     // The id `store` sells this product under.
     std::string store_id(const std::string& store, const std::string& gameId) const;
 };
@@ -47,7 +67,7 @@ struct ValidatorCatalog {
     bool present = false;
     std::map<std::string, ValidatorProduct> products;  // by the game's product id
     const ValidatorProduct* find(const std::string& gameId) const;
-    std::string ids() const;  // "a, b, c" (at most 20, then "..."), for the server log
+    std::string ids() const;  // "a, b, c" (at most 20, then "..."; "none" when empty), for the server log
 };
 
 // The "server" section of validator.json.

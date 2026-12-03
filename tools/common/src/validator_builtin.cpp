@@ -9,8 +9,10 @@ void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRout
     register_fake_checker(checkers);
     register_google_checker(checkers);
     register_apple_checker(checkers);
+    register_steam_checker(checkers);
     register_health_route(routes);
     register_purchase_route(routes);
+    register_steam_routes(routes);
     register_time_route(routes);
 }
 

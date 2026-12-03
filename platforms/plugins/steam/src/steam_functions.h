@@ -79,6 +79,8 @@ struct CallbackMsg;  // steam_types.h
 //   ISteamUserStats_RequestCurrentStats  SDK 1.60 and older need it before stats work; newer ones sync stats at init.
 //   ISteamUtils text input            Steam's own keyboard on a Steam Deck or in Big Picture (SDK 1.53 and newer has the floating one).
 //   ISteamRemotePlay                  Remote Play Together guests (SDK 1.49 and newer); all six functions or the service is off.
+//   ISteamUser::GetAuthTicketForWebApi  the session ticket a game server verifies (SDK 1.57 and newer): without it the
+//                                     "integrity" service is not offered and microtransactions cannot be checked.
 #define STEAM_OPTIONAL_FUNCTIONS(X)                                                                                    \
     X(SteamAPI_InitFlat, int, (char*))                                                                                 \
     X(SteamAPI_Init, bool, ())                                                                                         \
@@ -97,7 +99,9 @@ struct CallbackMsg;  // steam_types.h
     X(SteamAPI_ISteamRemotePlay_GetSessionSteamID, u64, (void*, u32))                                                  \
     X(SteamAPI_ISteamRemotePlay_GetSessionClientName, const char*, (void*, u32))                                       \
     X(SteamAPI_ISteamRemotePlay_GetSessionClientFormFactor, int, (void*, u32))                                         \
-    X(SteamAPI_ISteamRemotePlay_BGetSessionClientResolution, bool, (void*, u32, int*, int*))
+    X(SteamAPI_ISteamRemotePlay_BGetSessionClientResolution, bool, (void*, u32, int*, int*))                           \
+    /* HAuthTicket is a u32; the ticket itself arrives in GetTicketForWebApiResponse_t */                              \
+    X(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))
 
 // The interface accessors of the SDK versions the plugin was checked against, newest first. Each interface is looked up
 // under its candidates in order; the first the library exports wins. Verified against the headers of SDK 1.58a, 1.59, 1.60,

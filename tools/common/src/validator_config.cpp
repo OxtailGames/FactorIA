@@ -94,6 +94,114 @@ Result<void> read_server_section(const Json& section, const std::string& source,
     return {};
 }
 
+// A JSON Pointer token (RFC 6901): "~" is written ~0 and "/" is written ~1, so a product id with a slash is one token.
+std::string pointer_token(const std::string& key) {
+    std::string out;
+    for (const char ch : key) {
+        if (ch == '~')
+            out += "~0";
+        else if (ch == '/')
+            out += "~1";
+        else
+            out += ch;
+    }
+    return out;
+}
+
+bool all_digits(const std::string& text, std::size_t most) {
+    return !text.empty() && text.size() <= most && text.find_first_not_of("0123456789") == std::string::npos;
+}
+
+// The "steam" key of a product: the item id as text, or the object with the price.
+Result<void> read_steam_entry(const Json& value, const std::string& where, const std::string& gameId,
+                              ValidatorProduct& product) {
+    const char* example =
+        "Write \"steam\": \"1001\" (the item id) or {\"itemId\": \"1001\", \"amount\": 99, \"description\": "
+        "\"100 gems\"}.";
+    if (value.is_string()) {
+        product.storeIds["steam"] = value.get<std::string>();
+    } else if (value.is_object()) {
+        static const std::vector<std::string> keys = {"itemId", "amount", "currency", "description", "category"};
+        ValidatorSteamItem item;
+        std::string itemId = gameId;
+        for (auto f = value.begin(); f != value.end(); ++f) {
+            const std::string at = where + "/" + pointer_token(f.key());
+            if (f.key() == "itemId") {
+                if (!f.value().is_string() && !f.value().is_number_unsigned())
+                    return make_error(at + ": must be the Steam item id, a whole number (as text or a number).",
+                                      example);
+                itemId = f.value().is_string() ? f.value().get<std::string>()
+                                               : std::to_string(f.value().get<unsigned long long>());
+            } else if (f.key() == "amount") {
+                if (!f.value().is_number_integer() || f.value().get<long long>() < 1 ||
+                    f.value().get<long long>() > 1000000000LL)
+                    return make_error(at + ": must be a whole number from 1 to 1000000000, got " + f.value().dump() +
+                                          ".",
+                                      "It is the price in the smallest unit of the currency (cents): 99 is 0.99.");
+                item.amount = f.value().get<long long>();
+            } else if (f.key() == "currency") {
+                const std::string c = f.value().is_string() ? f.value().get<std::string>() : std::string();
+                if (c.size() != 3 || !std::all_of(c.begin(), c.end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; }))
+                    return make_error(at + ": must be an ISO 4217 code of three capital letters, got " +
+                                          f.value().dump() + ".",
+                                      "Write \"USD\" or \"EUR\".");
+                item.currency = c;
+            } else if (f.key() == "description" || f.key() == "category") {
+                const std::string t = f.value().is_string() ? f.value().get<std::string>() : std::string();
+                if (t.empty() || t.size() > 128)
+                    return make_error(at + ": must be a text of 1 to 128 characters.",
+                                      f.key() == "description" ? "It is the line the player reads in the Steam overlay."
+                                                               : "Leave it out when the item has no category.");
+                (f.key() == "description" ? item.description : item.category) = t;
+            } else {
+                return make_error(at + ": unknown key of a Steam item.", did_you_mean(f.key(), keys));
+            }
+        }
+        if (item.amount > 0 && item.description.empty())
+            return make_error(where + "/description: missing.",
+                              "Steam shows the description in the overlay: add \"description\": \"100 gems\".");
+        if (item.amount == 0 && !item.description.empty())
+            return make_error(where + "/amount: missing.",
+                              "Add \"amount\" (the price in cents), or write \"steam\": \"" + itemId +
+                                  "\" when the item has no price here.");
+        product.storeIds["steam"] = itemId;
+        if (item.amount > 0) product.steam = std::move(item);
+    } else {
+        return make_error(where + ": must be a string (the item id) or an object.", example);
+    }
+    const std::string& id = product.storeIds["steam"];
+    if (!all_digits(id, 10) || id.size() > 10 || std::stoull(id) > 4294967295ULL)
+        return make_error(
+            where + ": the Steam item id \"" + id + "\" is not a whole number of at most 4294967295.",
+            "Steam item ids are numbers you choose (the \"itemid\" of InitTxn): write \"steam\": \"1001\".");
+    if (product.type == PurchaseKind::Subscription)
+        return make_error(
+            where + ": Steam microtransactions sell items, not subscriptions.",
+            "Set the product's \"type\" to \"consumable\" or \"nonConsumable\", or remove its \"steam\" key.");
+    return {};
+}
+
+// Two products sold under one id by the same store: the receipt of the cheap one would grant the expensive one.
+Result<void> check_distinct_store_ids(const std::string& source, const std::vector<std::string>& stores,
+                                      const ValidatorCatalog& catalog) {
+    for (const std::string& store : stores) {
+        std::map<std::string, std::string> seen;  // the store's id -> the JSON pointer that gave it
+        for (const auto& p : catalog.products) {
+            const bool explicitId = p.second.storeIds.count(store) != 0;
+            const std::string id = p.second.store_id(store, p.first);
+            const std::string at = "/products/" + pointer_token(p.first) + (explicitId ? "/" + store : std::string());
+            const auto [it, fresh] = seen.emplace(id, at);
+            if (!fresh)
+                return make_error(source + " " + it->second + " and " + at + ": two products are sold under the " +
+                                      store + " id \"" + id + "\".",
+                                  "Give each product its own " + store +
+                                      " id (a product without the key is sold under its own game id): the validator "
+                                      "tells products apart by it.");
+        }
+    }
+    return {};
+}
+
 Result<void> read_products_section(const Json& section, const std::string& source,
                                    const std::vector<std::string>& stores, ValidatorCatalog& out) {
     const std::string pointer = "/products";
@@ -111,12 +219,13 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
     ValidatorCatalog catalog;
     catalog.present = true;
     for (auto it = section.begin(); it != section.end(); ++it) {
-        const std::string where = source + " " + pointer + "/" + it.key();
+        const std::string where = source + " " + pointer + "/" + pointer_token(it.key());
         if (it.key().empty() || it.key().size() > 256)
             return make_error(source + " " + pointer + ": a product id must have 1 to 256 characters.", example);
         if (!it.value().is_object())
             return make_error(where + ": a product must be an object with \"type\" and optional store ids.", example);
         ValidatorProduct product;
+        std::optional<Json> steamSeen;  // read after "type": the entry depends on it
         bool hasType = false;
         for (auto f = it.value().begin(); f != it.value().end(); ++f) {
             if (f.key() == "type") {
@@ -127,6 +236,8 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
                                       "Use " + kinds + ".");
                 product.type = *kind;
                 hasType = true;
+            } else if (f.key() == "steam") {
+                steamSeen = f.value();
             } else if (std::find(stores.begin(), stores.end(), f.key()) != stores.end()) {
                 if (!f.value().is_string() || f.value().get<std::string>().empty() ||
                     f.value().get<std::string>().size() > 256)
@@ -139,7 +250,7 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
             } else {
                 std::vector<std::string> keys = stores;
                 keys.push_back("type");
-                return make_error(where + "/" + f.key() + ": unknown key of a product.",
+                return make_error(where + "/" + pointer_token(f.key()) + ": unknown key of a product.",
                                   did_you_mean(f.key(), keys) + " Keys: \"type\" and the stores (" +
                                       join(stores, ", ") + ").");
             }
@@ -147,8 +258,11 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
         if (!hasType)
             return make_error(where + "/type: the product has no type.",
                               "Add \"type\": " + kinds + ": the validator checks the store's receipt against it.");
+        if (steamSeen)
+            if (auto r = read_steam_entry(*steamSeen, where + "/steam", it.key(), product); !r.ok()) return r.error();
         catalog.products[it.key()] = std::move(product);
     }
+    if (auto r = check_distinct_store_ids(source, stores, catalog); !r.ok()) return r.error();
     out = std::move(catalog);
     return {};
 }
@@ -166,6 +280,7 @@ const ValidatorProduct* ValidatorCatalog::find(const std::string& gameId) const 
 }
 
 std::string ValidatorCatalog::ids() const {
+    if (products.empty()) return "none";
     std::string out;
     int n = 0;
     for (const auto& p : products) {
@@ -188,7 +303,7 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
     }
     const std::vector<std::string> names = checkers.names();
     for (auto it = doc.begin(); it != doc.end(); ++it) {
-        const std::string pointer = "/" + it.key();
+        const std::string pointer = "/" + pointer_token(it.key());
         if (it.key() == "server") {
             ValidatorServerSettings local;
             if (auto r = read_server_section(it.value(), source, settings ? *settings : local); !r.ok())
@@ -206,10 +321,14 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
                 return r.error();
             continue;
         }
-        if (!checkers.known(it.key()))
-            return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a store this validator knows.",
+        if (!checkers.known(it.key())) {
+            std::vector<std::string> sections = names;  // the stores and the two sections that are not stores
+            sections.push_back("products");
+            sections.push_back("server");
+            return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a section this validator knows.",
                               "The sections of validator.json are store names, \"server\" and \"products\". " +
-                                  did_you_mean(it.key(), names));
+                                  did_you_mean(it.key(), sections));
+        }
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());
         if (auto r = checker->configure(it.value(), pointer); !r.ok())
             return make_error(source + " " + r.error().message, r.error().hint);

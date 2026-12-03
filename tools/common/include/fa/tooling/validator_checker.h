@@ -34,7 +34,12 @@ struct CheckedPurchase {
     int quantity = 1;
     std::optional<std::int64_t> expiresAtMs;  // subscriptions: when the period ends (UTC ms)
     std::string environment;                  // "production", "sandbox", "test"...: what the store said it was
+    // Who bought it, when the STORE says so (Steam: the SteamID64 of the order); empty: the checker does not know and the
+    // grant keeps the request's optional playerId. A value here wins over the request's.
+    std::string playerId;
 };
+
+struct ValidatorProduct;  // validator_config.h
 
 // What the game sent about one purchase, all of it from the request (the checker believes none of it except through the store).
 struct CheckContext {
@@ -44,8 +49,12 @@ struct CheckContext {
     std::string productType;     // the catalog's type ("consumable", "nonConsumable", "subscription"), a hint
     std::string transactionId;
     std::string receipt;
-    std::string playerId;        // optional, the game's own
-    std::string integrityToken;  // optional (platform.integrity.token); stored, not judged
+    std::string playerId;  // optional, the game's own
+    std::string
+        integrityToken;  // optional (platform.integrity.token); stored, not judged (Steam: a session ticket, checked)
+    std::string integrityChallenge;  // what the game asked the token for (Steam: the identity of the session ticket)
+    const ValidatorProduct* product =
+        nullptr;  // the catalog's entry for `productId`; null without a catalog (fake only)
     std::int64_t nowMs = 0;
 };
 
@@ -118,11 +127,12 @@ private:
     std::map<std::string, std::unique_ptr<StoreChecker>> installed_;
 };
 
-// The `fake` checker (validator_fake.cpp), the `apple` checker (validator_apple.cpp) and the one place that registers every checker
+// The `fake` checker (validator_fake.cpp), the `apple`, `google` and `steam` checkers (their own files) and the one place that registers every checker
 // (validator_builtin.cpp).
 void register_fake_checker(ValidatorCheckers& checkers);
 void register_google_checker(ValidatorCheckers& checkers);  // validator_google.cpp
 void register_apple_checker(ValidatorCheckers& checkers);   // validator_apple.cpp
+void register_steam_checker(ValidatorCheckers& checkers);   // validator_steam.cpp
 void register_builtin_validator_parts(ValidatorCheckers& checkers, class ValidatorRoutes& routes);
 
 }  // namespace fa
