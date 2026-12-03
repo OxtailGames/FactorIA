@@ -69,7 +69,8 @@ void remove_stale_temps(const stdfs::path& target) {
     std::vector<stdfs::path> stale;
     for (; it != stdfs::directory_iterator(); it.increment(ec)) {
         if (ec) break;
-        const auto& name = it->path().filename().native();
+        const stdfs::path fileName = it->path().filename();  // keep the path alive: native() refers into it
+        const auto& name = fileName.native();
         if (name.size() > wanted.size() && name.compare(0, wanted.size(), wanted) == 0) stale.push_back(it->path());
     }
     for (const stdfs::path& file : stale) stdfs::remove(file, ec);
