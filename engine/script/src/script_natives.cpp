@@ -14,6 +14,7 @@
 
 #include "fa/audio/audio.h"
 #include "fa/audio/sfx.h"
+#include "fa/core/crypto.h"
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -845,7 +846,49 @@ NATIVE(timeInfo) {
 // ---- integrity (game.integrity(), fa/platform/integrity.h) ----------------------------------------------------------
 NATIVE(integrity) {  // (): the report of this copy's pack and executable, stamped with the engine's frame and time
     SETUP;
-    return I->from_json(integrity_to_json(integrity_report(), static_cast<std::uint64_t>(W.frame()), W.time()));
+    Json out = integrity_to_json(integrity_report(), static_cast<std::uint64_t>(W.frame()), W.time());
+    Json speed = Json::object();
+    speed["suspected"] = I->speedSuspected;
+    speed["ratio"] = I->speedRatio;
+    speed["at"] = I->speedAt;
+    Json tamper = Json::object();
+    tamper["secure"] = I->tamperSecure;
+    tamper["speed"] = std::move(speed);
+    out["tamper"] = std::move(tamper);
+    return I->from_json(out);
+}
+
+NATIVE(
+    secureSeed) {  // (): four random int32 for a game.secure value's masks, from the system's CSPRNG (never the world's rng)
+    SETUP;
+    std::uint8_t bytes[16] = {};
+    if (!crypto::random_bytes(bytes)
+             .ok()) {  // the system refused: fall back to the clock, still unpredictable enough for a mask
+        std::uint64_t t = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        for (std::uint8_t& b : bytes) {
+            t = t * 6364136223846793005ULL + 1442695040888963407ULL;
+            b = static_cast<std::uint8_t>(t >> 56);
+        }
+    }
+    JSValue a = JS_NewArray(ctx);
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        std::int32_t v = 0;
+        std::memcpy(&v, bytes + 4 * i, 4);
+        JS_SetPropertyUint32(ctx, a, i, JS_NewInt32(ctx, v));
+    }
+    return a;
+}
+
+NATIVE(tamper) {  // (kind, detail): a game.secure value failed its check; raises "tampered" and counts it
+    SETUP;
+    I->owner->report_tamper(arg_str(ctx, argc, argv, 0), arg_str(ctx, argc, argv, 1));
+    return JS_UNDEFINED;
+}
+
+NATIVE(testSpeedVerdict) {  // (suspected, ratio): test hook, what the windowed player's speed check would say
+    SETUP;
+    I->owner->set_speed_verdict(arg_bool(ctx, argc, argv, 0, false), arg_num(ctx, argc, argv, 1, 1.0));
+    return JS_UNDEFINED;
 }
 
 // ---- game feel (feel.h) ---------------------------------------------------------------------------------------------
@@ -5538,6 +5581,9 @@ const Reg kRegs[] = {
     R(types, 0),
     R(timeInfo, 0),
     R(integrity, 0),
+    R(secureSeed, 0),
+    R(tamper, 2),
+    R(testSpeedVerdict, 2),
     R(setTimeScale, 1),
     R(feelDo, 2),
     R(feelCancel, 1),

@@ -652,6 +652,15 @@ public:
     // when the local calendar day is not the one it was, the game event "app.dayChanged" goes to the scripts at once.
     void set_clock_date(const CalendarDate& now);
 
+    // ---- Tampering (`game.secure`, the speed-up check, `game.integrity().tamper`, `game.on("tampered")`). A host-side report
+    // that never takes part in the simulation: nothing here reads a clock.
+    // A secure value failed its check (kind "secure", detail = its name), or the speed check came to a verdict (kind "speed"):
+    // counts it and sends the game event "app.tampered" {kind, detail}; the scripts hear it when the events are dispatched.
+    void report_tamper(std::string_view kind, std::string_view detail);
+    // The speed check (fa/core/speed_watch.h) changed its verdict: game.integrity().tamper.speed follows it and a verdict of
+    // "suspected" raises "tampered" {kind: "speed"}. Only the windowed player calls it.
+    void set_speed_verdict(bool suspected, double ratio);
+
     // What happened to the app: the window gained or lost focus, or the app went to the background (mobile) or came back.
     // Sends the game event "app.<name>" to the scripts at once. Suspend, then, when factoria.json "pauseOnSuspend" is not false
     // (default true) and the game is not paused already, freezes the game (time.scale 0, game.paused) and silences the audio;

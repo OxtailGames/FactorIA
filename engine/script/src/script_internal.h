@@ -409,6 +409,11 @@ struct ScriptSystem::Impl {
     CalendarDate date;       // game.today(): startDate, or what game.setDate set in a test
     bool appFocused = true;
     bool appSuspended = false;
+    // ---- tampering reports (ScriptSystem::report_tamper), shown by game.integrity().tamper
+    int tamperSecure = 0;          // secure values whose check failed (once per value)
+    bool speedSuspected = false;   // the speed check says a clock runs fast
+    double speedRatio = 1.0;       // steady / platform clock over the last window
+    Json speedAt = nullptr;        // {frame, time} when the speed check last became "suspected" (null: never)
     bool pausedBySuspend = false;  // the suspend froze the game (time.scale 0) and will unfreeze it on resume
     double scaleBeforeSuspend = 1.0;
 

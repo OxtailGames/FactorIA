@@ -182,4 +182,8 @@ std::optional<ExecutableIntegrity> platform_executable_answer() { return std::nu
 
 std::optional<InstallerIntegrity> installer_integrity() { return std::nullopt; }
 
+// GetTickCount64 counts milliseconds since boot (it includes the time asleep), from the system's interrupt time, a source the
+// tools that hook QueryPerformanceCounter (std::chrono::steady_clock) often leave alone.
+double platform_clock_seconds() { return double(GetTickCount64()) * 1e-3; }
+
 }  // namespace fa

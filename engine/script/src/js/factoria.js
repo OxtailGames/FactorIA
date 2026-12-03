@@ -2345,7 +2345,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2372,6 +2372,78 @@
       return freezeAll({ ...rest, benchmark: bench });
     },
   });
+  // ---- game.secure(value, name?): a number that resists a memory editor (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`").
+  // The number is never stored as itself: its two 32-bit halves are XOR-ed with random masks that change on EVERY read and write, and
+  // a keyed check value sits beside them. A second copy (halves swapped, other masks, own check) is the "last good value": when the
+  // first copy fails its check the value is restored from it. The masks and the key start from the system's random source, which no
+  // simulation reads, so a replay still plays the same; the heap only ever holds masked words. What it stops: scanners that look for
+  // the number, for "changed" or "unchanged" values, and freezing an address. What it does not: a debugger, a modified game.
+  const secureScratch = new Float64Array(1);
+  const secureWords = new Int32Array(secureScratch.buffer);
+  const secureStates = new WeakMap();
+  const secureCheck = (w0, w1, k) => (Math.imul(w0 ^ k, 0x9E3779B1) ^ Math.imul((w1 + k) | 0, 0x85EBCA6B) ^ (k >>> 7)) | 0;
+  const secureNext = (st) => {  // xorshift128 over the instance's own seed words
+    let t = st.r3, x = st.r0;
+    st.r3 = st.r2; st.r2 = st.r1; st.r1 = x;
+    t ^= t << 11; t ^= t >>> 8;
+    st.r0 = (t ^ x ^ (x >>> 19)) | 0;
+    return st.r0;
+  };
+  const secureStore = (st, v) => {
+    secureScratch[0] = v;
+    const w0 = secureWords[0], w1 = secureWords[1];
+    const k = secureNext(st) | 1;
+    st.m0 = secureNext(st); st.m1 = secureNext(st); st.k = k;
+    st.a0 = (w0 ^ st.m0) | 0; st.a1 = (w1 ^ st.m1) | 0; st.ac = secureCheck(w0, w1, k);
+    st.n0 = secureNext(st); st.n1 = secureNext(st); st.j = secureNext(st) | 1;
+    st.b0 = (w1 ^ st.n0) | 0; st.b1 = (w0 ^ st.n1) | 0; st.bc = secureCheck(w1, w0, st.j);
+  };
+  const secureLoad = (st) => {
+    let w0 = st.a0 ^ st.m0, w1 = st.a1 ^ st.m1;
+    if (secureCheck(w0, w1, st.k) !== st.ac) {
+      if (!st.reported) { st.reported = true; N.tamper("secure", st.name); }
+      w1 = st.b0 ^ st.n0; w0 = st.b1 ^ st.n1;
+      if (secureCheck(w1, w0, st.j) !== st.bc) { w0 = 0; w1 = 0; }
+    }
+    secureWords[0] = w0; secureWords[1] = w1;
+    const v = secureScratch[0];
+    secureStore(st, v);  // a new mask on every read, and a damaged first copy is repaired
+    return v;
+  };
+  class SecureNumber {
+    constructor(value, name) {
+      const seed = N.secureSeed();
+      const st = { name, r0: seed[0] | 1, r1: seed[1], r2: seed[2], r3: seed[3], reported: false };
+      secureStore(st, value);
+      secureStates.set(this, st);
+    }
+    get value() { return secureLoad(secureStates.get(this)); }
+    set value(v) {
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`secure value${secureStates.get(this).name ? ` "${secureStates.get(this).name}"` : ""} takes a finite number, e.g. coins.value = 10, but got ${inspect(v)}`);
+      secureStore(secureStates.get(this), v);
+    }
+    add(n) {
+      if (typeof n !== "number" || !Number.isFinite(n)) throw new Error(`secure.add(n) expects a finite number, e.g. coins.add(5), but got ${inspect(n)}`);
+      const st = secureStates.get(this);
+      const v = secureLoad(st) + n;
+      if (!Number.isFinite(v)) throw new Error(`secure.add(${n}) would leave the value past what a number holds`);
+      secureStore(st, v);
+      return v;
+    }
+    get name() { return secureStates.get(this).name; }
+    get tampered() { return secureStates.get(this).reported; }
+    valueOf() { return this.value; }
+    toJSON() { return this.value; }
+    toString() { return String(this.value); }
+    [Symbol.toPrimitive](hint) { return hint === "string" ? String(this.value) : this.value; }
+  }
+  Object.freeze(SecureNumber.prototype);
+  const secureNumber = (value, name) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`game.secure(value, name) expects a finite number, e.g. game.secure(100, "coins"), but got ${inspect(value)}`);
+    if (name !== undefined && typeof name !== "string") throw new Error(`game.secure(value, name): name is an optional string such as "coins", but got ${inspect(name)}`);
+    return new SecureNumber(value, name === undefined ? "" : name);
+  };
+
   const game = {
     quit() { N.quit(); },
     get paused() { return N.timeInfo()[4] === 0; },
@@ -2399,6 +2471,9 @@
       };
       return deepFreeze(N.integrity());
     },
+    // game.secure(value, name?): a number kept masked in memory with a check value; read and write `.value`, or `.add(n)`. A failed check
+    // raises game.on("tampered") once and restores the last good value. See docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`".
+    secure(value, name) { return secureNumber(value, name); },
     // The calendar date: { year, month, day, weekday (0 = Sunday), hour, minute, second (the local time of day), utcOffsetMinutes,
     // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards) }. The player's
     // real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed date
@@ -2442,6 +2517,8 @@
       }
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
+      if (event === "tampered")
+        return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);
@@ -4881,6 +4958,12 @@
     // 2026-01-01, or --date). An impossible date (2026-02-29) or a wrong shape throws and says what is wrong.
     // The string may carry a time ("2026-10-23T23:59:30"; midnight otherwise) and options.utcOffsetMinutes sets the time zone. A move
     // to another local day sends the "dayChanged" event to game.on listeners once.
+    // Test hooks of game.secure and the speed check: tamperSecure(s) damages the first masked copy of `s` as a memory editor would,
+    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio) says what the
+    // windowed player's clock comparison would.
+    tamperSecure(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.tamperSecure(s) expects a value made by game.secure(), but got ${inspect(s)}`); st.a0 ^= 0x5a5a5a5a; },
+    secureBits(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.secureBits(s) expects a value made by game.secure(), but got ${inspect(s)}`); return [st.a0, st.a1, st.ac]; },
+    speedVerdict(suspected, ratio = 2) { N.testSpeedVerdict(!!suspected, ratio); },
     setDate(iso, options = {}) {
       if (typeof iso !== "string") throw new Error(`game.setDate(iso) expects a string like "2026-10-23" or "2026-10-23T23:59:30", but got ${inspect(iso)}`);
       const off = isObj(options) ? options.utcOffsetMinutes : undefined;

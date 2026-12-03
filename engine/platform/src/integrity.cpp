@@ -1,5 +1,6 @@
 #include "fa/platform/integrity.h"
 
+#include <chrono>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -105,6 +106,14 @@ std::shared_future<Computed> start_or_get() {
 }
 
 }  // namespace
+
+ClockSample sample_clocks() {
+    ClockSample s;
+    s.steady = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    s.platform = platform_clock_seconds();
+    s.wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return s;
+}
 
 IntegrityReport integrity_report() { return start_or_get().get().report; }
 
