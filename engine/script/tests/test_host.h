@@ -60,6 +60,8 @@ struct TestHost : ScriptHost {
     std::string initError;
     // What the host answers to ScriptSystem::set_project_trusted: a test project is trusted unless a test says otherwise.
     bool projectIsTrusted = true;
+    // The app id the saves' secret store uses (ScriptHost::storage_secret_store_app); empty: no store, the v1 key.
+    std::string storeApp;
 
     explicit TestHost(const std::string& tag, const Json& settings = Json::object()) {
         ensure_builtin_components();
@@ -149,6 +151,7 @@ struct TestHost : ScriptHost {
         droppedJobs.insert(droppedJobs.end(), jobs.begin(), jobs.end());
     }
     Json project_settings() const override { return proj; }
+    std::string storage_secret_store_app() const override { return storeApp; }
     double fixed_dt() const override { return fdt; }
     void request_scene_change(std::string_view p) override { pendingScene = std::string(p); }
     void request_quit() override { quitRequested = true; }

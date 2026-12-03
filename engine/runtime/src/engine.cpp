@@ -1498,6 +1498,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         I.startupProblems.push_back("script: " + serr);
     }
     if (config.memoryStorage) I.scripts.set_storage_mode(StorageMode::Memory);
+    I.scripts
+        .prepare_secret_store();  // the web: the save key and counters are prepared now, before the first save is read
 
     I.initialized = true;
     set_log_frame(0);
@@ -2048,6 +2050,7 @@ void Engine::storage_key_material(std::string& secret, std::string& gameId) cons
         if (auto sec = st->find("encryptionSecret"); sec != st->end() && sec->is_string())
             secret = sec->get<std::string>();
 }
+std::string Engine::storage_secret_store_app() const { return impl_->project.id; }
 Json Engine::project_settings() const {
     Json j = impl_->project.to_json_redacted();
     j["seed"] = impl_->cfg.seed;  // the effective run seed (scripts reseed test files with it)

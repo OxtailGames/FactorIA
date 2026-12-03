@@ -120,6 +120,11 @@ public:
             if (auto sec = st->find("encryptionSecret"); sec != st->end() && sec->is_string())
                 secret = sec->get<std::string>();
     }
+    // The id the protected secret store (fa/platform/secret_store.h) keeps this game's save key and rollback counters under, so a
+    // sealed save (storage.set(.., {encrypt: true})) is also sealed with a key the save folder does not hold. "" (the default: a
+    // test host, a tool) means this host has no store: saves are sealed with the project's secret alone and a save that needs the
+    // store cannot be opened. An engine's host returns the project's id.
+    virtual std::string storage_secret_store_app() const { return {}; }
     virtual double fixed_dt() const = 0;
     // The renderer's target size in pixels (what `game.screenSize` reads on every call: cheap, no settings copy); without a
     // renderer, the project's display size. Hosts that keep that size at hand override it.
@@ -619,6 +624,11 @@ public:
     // was loaded in memory; Memory never writes to disk).
     void set_storage_mode(StorageMode mode);
     StorageMode storage_mode() const;
+    // Makes the secret store ready for the saves (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"). The web needs it:
+    // its store answers later, so the game's save key (and the counters of the saves that carry one) are prepared here, at
+    // the start, and the values the first load could not open for that reason are opened when the answer arrives. Everywhere
+    // else the store answers at once and this does nothing. Call it after init and before the game reads its saves.
+    void prepare_secret_store();
     // storage.list: {mode, dir, keys: [{key, inMemory, onDisk, compressed, bytes?}], damaged: [{file, problem}]}. The keys the
     // running game holds plus the key files in the save folder (what the editor or a play run left), whatever the mode.
     // A test run only sees its own in-memory storage.

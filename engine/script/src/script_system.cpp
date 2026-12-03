@@ -1620,7 +1620,11 @@ bool ScriptSystem::Impl::deliver_storage_done() {
                 log(LogLevel::Warn, "script",
                     "storage.setAsync could not write " + j.file.string() + " for key '" + j.key + "': " + j.error);
         }
-        list.push_back(Json::object({{"id", j.id}, {"ok", j.ok}, {"error", j.error}, {"bytes", j.bytes}}));
+        list.push_back(Json::object({{"id", j.id},
+                                     {"ok", j.ok},
+                                     {"error", j.error},
+                                     {"reason", storage_files::reason_name(j.reason)},
+                                     {"bytes", j.bytes}}));
     }
     JSValue lv = I.from_json(list);
     JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "storageDeliver");
@@ -1846,8 +1850,12 @@ void ScriptSystem::set_storage_mode(StorageMode mode) {
     impl_->storage = Json::object();
     impl_->storageLoaded = false;
     impl_->storageCorrupt = false;
+    impl_->storageProblems.clear();
+    impl_->storageCounters.clear();
+    impl_->storeCache.clear();
 }
 StorageMode ScriptSystem::storage_mode() const { return impl_->storageMode; }
+void ScriptSystem::prepare_secret_store() { impl_->prepare_secret_store(); }
 Json ScriptSystem::storage_list() { return impl_->storage_report(); }
 Json ScriptSystem::storage_clear(const std::string& key, bool all) { return impl_->storage_clear_keys(key, all); }
 

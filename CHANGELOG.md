@@ -7,6 +7,28 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 ## Unreleased
 
 - **The validator checks Google Play purchases.** A `google` section in `validator.json` (`packageName`, `licenseKey`, `developerApi: {serviceAccountEnv}`, `enabled`) adds the Google Play checker. Offline, it verifies the SHA1withRSA signature of the Play Billing receipt (`signedData`, `signature`) with the app's licence key and that it names this package, product and purchase token; a pending purchase is a retryable `pending`. Online, it signs a service-account JWT (read from the environment variable the section names, never from the file), keeps the OAuth2 access token until a minute before it expires (one request for all threads), and asks `purchases.products.get` or `purchases.subscriptionsv2.get`: refunded, pending or already consumed purchases and expired, paused or on-hold subscriptions are refused, a subscription's `expiresAt` is Google's, and an unreachable Google, a 5xx or a service account without permission is a retryable `store_unavailable`. With both set up the receipt is checked first and Google decides; a subscription needs the Developer API. The game's `productType` is only a hint: a signed receipt with `autoRenewing` is a subscription's, and online Google's answer decides what is granted (a consumed token is refused whatever the game says). The transaction id is the purchase token. Answers to the game never carry the service account, the variable's name or Google's own words (they go to the log), and a failed token request is remembered for 5 seconds. A subscription whose period has ended is checked again even for the same receipt, and a renewal is recorded as an update line of its grant in `grants.jsonl` (the expiry only rises). Mistakes in the section stop the server with the JSON pointer and a "did you mean". New `rsa_sign_pkcs1_sha1` for test receipts. See [Google Play](docs/platform/PLATFORM_VALIDATOR.md#google-play).
+- **Saves keep a key the save folder does not hold, and refuse an older file put back.** A sealed save (`storage.set(key, value,
+  {encrypt: true})`) now mixes a secret from the system's store (Keychain, Keystore, DPAPI, Secret Service, WebCrypto) into its
+  key (file format `"keyVersion": 2`), so a save copied to another device does not open; where there is no store the key of
+  before is used and a file of before always opens. `{encrypt: true, rollback: true}` numbers each write of that key and keeps the
+  number in the store, so an older file put back is refused. A save the store keeps from opening says why: `storage.problems`
+  lists `{key, reason, message}` (`keyLost`, `counterLost`, `rolledBack`, `unavailable`, `busy`), the file stays in place,
+  `set` and `setAsync` throw and reject with the same `.reason`, and `storage.resetProtection(key?)` is the game's way to start fresh
+  or accept a file. `storage.list` shows `keyVersion` and `rollback` (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves").
+  Also: a private file write (`fs::write_private_new`) deletes only the leftover temporary files of a crashed write that are a minute
+  old, never another writer's file in flight; the Android store publishes its security level without a data race; the Apple store
+  forgets which keychain it last used at every call.
+- **Sealed saves: no silent downgrade.** A plain `storage.set(key, value, {encrypt: true})` never replaces a `keyVersion` 2 save
+  (or a key listed in `storage.problems`) with a v1 one when the store does not answer: it throws, and `setAsync` rejects, with
+  the typed `.reason`, and only `storage.resetProtection(key)` or `storage.remove(key)` lift it. A file of a `rollback` key
+  without a save number is refused as `rolledBack`. Once the store answers, every v1 file is sealed again as v2 at load and the
+  store counter `sv-migrated` marks the device as moved: a v1 file dropped in afterwards is refused as `rolledBack` (the game
+  accepts it with `storage.resetProtection(key)`); with no store nothing changes. `storage.resetProtection()` with no key is
+  refused unless `storage.problems` has a `keyLost` entry or `{force: true}` is passed. A write whose counter another copy of the
+  game raised meanwhile is written again once with the next number. A store that fails is asked once per load. Web: the store is
+  prepared in `Engine::init` and not at all for a game with no secret; the first `rollback` write of a key answers `unavailable`
+  once.
+
 - **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
   strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,
   SHA-384) signature checks, certificate chains up to a pinned root at a time the caller gives, and JWS tokens (ES256, ES384,

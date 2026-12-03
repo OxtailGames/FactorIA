@@ -1,6 +1,7 @@
 #include "fa/core/private_file.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -57,7 +58,11 @@ Result<void> write_private(std::string_view path, std::string_view bytes) {
 
 namespace {
 
-// Removes "<target>.fa-tmp*" files next to `target` (the temporary files of a write that crashed). Best effort.
+// A temporary file younger than this may belong to a write in flight in another process or thread: it is left alone.
+constexpr std::chrono::seconds kOrphanTempAge{60};
+
+// Removes "<target>.fa-tmp*" files next to `target` that are at least kOrphanTempAge old (the temporary files of a write
+// that crashed; one younger than that may be another writer's, still being published). Best effort.
 void remove_stale_temps(const stdfs::path& target) {
     stdfs::path prefix = target.filename();
     prefix += ".fa-tmp";
@@ -67,11 +72,16 @@ void remove_stale_temps(const stdfs::path& target) {
     stdfs::directory_iterator it(os_path(folder), ec);
     if (ec) return;
     std::vector<stdfs::path> stale;
+    const auto now = stdfs::file_time_type::clock::now();
     for (; it != stdfs::directory_iterator(); it.increment(ec)) {
         if (ec) break;
         const stdfs::path fileName = it->path().filename();  // keep the path alive: native() refers into it
         const auto& name = fileName.native();
-        if (name.size() > wanted.size() && name.compare(0, wanted.size(), wanted) == 0) stale.push_back(it->path());
+        if (name.size() <= wanted.size() || name.compare(0, wanted.size(), wanted) != 0) continue;
+        std::error_code timeEc;
+        const auto written = it->last_write_time(timeEc);
+        if (timeEc || now - written < kOrphanTempAge) continue;  // unknown age or young: not ours to delete
+        stale.push_back(it->path());
     }
     for (const stdfs::path& file : stale) stdfs::remove(file, ec);
 }

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -360,7 +361,8 @@ struct ScriptSystem::Impl {
     Json storage = Json::object();
     bool storageLoaded = false;
     StorageMode storageMode = StorageMode::Persistent;
-    bool storageCorrupt = false;                 // the save data did not parse at the last load (storage.corrupt)
+    bool storageCorrupt = false;  // the save data did not parse at the last load (storage.corrupt)
+    bool storageDamage = false;   // ... because a file was damaged (kept aside), not only for a store problem
     std::optional<std::string> storageTextHook;  // game.setStorageText: what the next load reads instead of the file
     // What is known of each key's file: whether it is compressed and its size in bytes (-1: not measured yet, storage.size does it).
     struct StorageMeta {
@@ -369,13 +371,44 @@ struct ScriptSystem::Impl {
         bool encrypted = false;
         bool fromDisk =
             false;  // the value was read from a file at the load (and not written since): storage.get(.., {encrypted: true}) judges it
+        int keyVersion = 1;     // 2: sealed with the secret store's bytes too
+        bool rollback = false;  // the file carries a save number the store's counter checks
+        std::filesystem::path
+            file;  // where it was read from (a value read from disk), empty for one written in this run
     };
     std::map<std::string, StorageMeta> storageMeta;
+    // What the secret store gave this run (the bytes of the save key), and the highest save number given to each key whose write
+    // may still be on its way to the store (setAsync).
+    mutable storage_files::StoreCache storeCache;
+    std::map<std::string, std::uint64_t> storageCounters;
+    std::set<std::string>
+        storageAcceptV1;  // keys whose v1 file the game accepted after the move to v2 (resetProtection(key))
+    bool storageFallbackLogged = false;
+    // A sealed value the secret store did not let open at the load (storage.problems): its file is left where it is.
+    struct StorageProblem {
+        std::string key, reason, message;
+        std::filesystem::path file;
+    };
+    std::vector<StorageProblem> storageProblems;
     storage_files::Writer storageWriter;  // storage.setAsync
     int nextStorageJob = 1;
     // Writes one key's file now. A key that cannot be derived or a value that cannot be encoded is not written: the text goes to
     // `*encodeError` when it is given (storage.set throws it), to the log otherwise.
-    void storage_write(const std::string& key, bool compress, bool encrypt = false, std::string* encodeError = nullptr);
+    // `seal`: how to seal it (null: plain). A failure of the secret store part has its typed reason in `*reason`.
+    void storage_write(const std::string& key, bool compress, storage_files::SealPlan* seal = nullptr,
+                       std::string* encodeError = nullptr, storage_files::Reason* reason = nullptr);
+    // Chooses how `key` is sealed (the secret store is asked here, on the calling thread). False: `error` says why and `reason`
+    // is not None when the store is the cause.
+    bool storage_plan_seal(const std::string& key, bool rollback, storage_files::SealPlan& plan,
+                           storage_files::Reason& reason, std::string& error);
+    // True when `key` has a v2 save the store's key is needed for (it is in storageProblems, was read or written as v2, or its
+    // file on disk is v2): a write may not make it over with the v1 key.
+    bool storage_v2_locked(const std::string& key) const;
+    // Seals every v1 file this run read again with the store's key, one atomic write each, and when none is left raises the
+    // store's migration marker: from then on a v1 file is refused. Nothing happens while the store does not answer.
+    void migrate_storage();
+    void load_storage_file(
+        const std::filesystem::path& file);  // one key file: loaded, kept aside, or listed in storageProblems
     storage_files::KeyMaterial storage_material() const;  // the project's encryption secret and game id (the host's)
     void storage_remove_file(const std::string& key);
     Json storage_report();                                      // storage.list: the keys in memory and on disk
@@ -550,6 +583,9 @@ struct ScriptSystem::Impl {
     // ================= natives (script_natives.cpp)
     void install_natives(JSValue N);
     void load_storage();
+    void prepare_secret_store();  // the web: prepare the save key and the counters, then open what waited for them
+    std::shared_ptr<bool> storeAlive =
+        std::make_shared<bool>(true);  // the web's prepare answers after this may be gone
     void save_storage();
     void remember_destroyed(Entity e, const std::string& id);
     std::string destroyed_id(Entity e) const;
