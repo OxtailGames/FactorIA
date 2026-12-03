@@ -57,6 +57,19 @@ struct PlatformLeaderboard : PlatformEntry {
     std::string order = "descending";  // "descending": higher is better; "ascending": lower is better (times)
     // "allTime" (never starts over), "daily" (a board per calendar day of game.today()) or "weekly" (per week, Monday to Sunday).
     std::string period = "allTime";
+    // How a score of this board is proved (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): "none" (the default: the store takes
+    // what the game submits), "replay" (the game sends the run's input recording and the validator plays it again headless) or
+    // "limits" (the validator refuses scores the declared `limits` make impossible, without a replay). A board that declares
+    // "replay" makes the engine record the run's input from the first frame.
+    std::string proof = "none";
+    // The impossible scores: a score above `maxScore` or below `minScore`, or a run shorter than `minTimeMs` (a number for every
+    // level, or {"<level>": ms}), is refused. The validator reads them from ITS copy of the build, never from the request.
+    struct Limits {
+        std::optional<long long> maxScore, minScore, minTimeMs;
+        std::map<std::string, long long> minTimeMsByLevel;
+        bool any() const { return maxScore || minScore || minTimeMs || !minTimeMsByLevel.empty(); }
+        Json to_json() const;
+    } limits;
 };
 // An ad placement ("platform.ads.placements"): a place where the game offers an ad. `ids` holds the ad unit id per network.
 struct PlatformPlacement : PlatformEntry {
@@ -212,6 +225,11 @@ inline constexpr std::size_t kPlatformMaxGatedJobs = 64;
 // A purchase handed to the gate is closed as pending when no verdict came within the validator's timeoutMs plus this many seconds
 // (a gate whose HTTP client never calls back must not leave buy() waiting for ever).
 inline constexpr double kPlatformGateGraceSeconds = 15.0;
+// Proof submits that may wait for the score gate at once (a count): past it a submit is rejected "network" at once.
+inline constexpr std::size_t kPlatformMaxScoreJobs = 16;
+// A score handed to the gate is closed as "network" when no verdict came within this many seconds (a replay takes the validator up to
+// its wall limit, 30 s by default, and a busy one answers at once: the game must not wait for ever).
+inline constexpr double kPlatformScoreGateSeconds = 150.0;
 inline constexpr double kPlatformHttpGraceSeconds =
     5.0;  // http.fetch: its own `timeout` argument (default 15 s) plus this
 // The most events kept for the game between two take_events() calls: past it the OLDEST are dropped (counted, one warning), the
@@ -305,6 +323,45 @@ public:
     virtual std::string make_challenge() { return {}; }
     // Verifies one purchase. `done` is called exactly once, on any thread, also inside check(); never block the caller.
     virtual void check(PurchaseGateRequest request, std::function<void(PurchaseGateVerdict)> done) = 0;
+};
+
+// ------------------------------------------------------------------------------------------------- score gate --
+// A leaderboards.submit with a proof ({proof: "replay"} or {proof: "limits"}, docs/platform/PLATFORM_VALIDATOR.md, "Scores") does not
+// go to the store from the game: PlatformServices holds it, hands it to the score gate (the runtime's client of the validator's
+// POST /v1/score, which adds the build identity and the run's input recording) and acts on the verdict:
+//   Accepted + forwarded   the validator put the score on the store's board itself: the game's answer says so and nothing is sent
+//                          to the store from here;
+//   Accepted               the game submits the score to the store as it always did (the same request, after the signed accept);
+//   Refused                the validator said no: the submit rejects with its words, nothing reaches the store;
+//   Pending                the validator could not be reached or was busy ("try later"): the submit rejects with code "network".
+// With no gate set the proof submit rejects with "unavailable" (it fails closed: an unproved score never passes for a proved one).
+struct ScoreGateRequest {
+    std::string store;         // the backend's name ("fake", "steam", ...)
+    std::string boardId;       // the catalog id
+    std::string storeBoardId;  // the store's id for it (the catalog id when the catalog has none for this store)
+    long long score = 0;
+    std::string proof;  // "replay" | "limits"
+    std::string level;  // "" = none
+    std::optional<long long> timeMs;
+    std::string order, period, periodKey;
+    std::string playerId;     // the signed-in player's id, "" when unknown
+    std::uint64_t frame = 0;  // the engine frame the game called submit in (the replay runs up to it)
+};
+
+struct ScoreGateVerdict {
+    enum class Outcome { Accepted, Pending, Refused };
+    Outcome outcome = Outcome::Pending;
+    bool forwarded = false;  // Accepted: the validator submitted it to the store already
+    bool verified = true;    // false: nobody checked it (a headless run's local gate)
+    Json info;               // Accepted: the signed payload's useful fields (best, rank...), an object or null
+    std::string code, message;
+};
+
+class ScoreGate {
+public:
+    virtual ~ScoreGate() = default;
+    // Judges one score. `done` is called exactly once, on any thread, also inside submit(); never block the caller.
+    virtual void submit(ScoreGateRequest request, std::function<void(ScoreGateVerdict)> done) = 0;
 };
 
 class PlatformServices {
@@ -413,6 +470,10 @@ public:
     void set_purchase_gate(std::shared_ptr<PurchaseGate> gate);
     // Purchases handed to the gate whose verdict has not come yet (they count in pending() too).
     std::size_t gated() const;
+    // The gate that judges leaderboards.submit calls with a proof (see ScoreGate). Without one they reject "unavailable".
+    void set_score_gate(std::shared_ptr<ScoreGate> gate);
+    // Proof submits that wait for the gate or for the store after an accept (they count in pending() too).
+    std::size_t scoring() const;
     // Forgets the answer of ads.setUnderAge (platform.reset does, so tests that share a session can ask again).
     void forget_under_age();
     // The sink the backend got in attach(): for code that sends events on a backend's behalf.
@@ -420,6 +481,8 @@ public:
 
 private:
     void pump_gate();  // frame(): hands held purchases to the gate (game thread)
+    void
+    pump_scores();  // frame(): hands held proof submits to the score gate, and sends the accepted ones to the store
     std::shared_ptr<PlatformSink::State> state_;
     std::unique_ptr<PlatformBackend> backend_;
     std::string why_;

@@ -112,9 +112,14 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
                 return r.error();
             continue;
         }
+        if (it.key() ==
+            "scores") {  // read by ValidatorScores (validator_scores.h): it needs the game and the file's folder
+            if (settings) settings->scores = it.value();
+            continue;
+        }
         if (!checkers.known(it.key()))
             return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a store this validator knows.",
-                              "The sections of validator.json are store names (and \"server\"). " +
+                              "The sections of validator.json are store names (and \"server\", \"scores\"). " +
                                   did_you_mean(it.key(), names));
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());
         if (auto r = checker->configure(it.value(), pointer); !r.ok())

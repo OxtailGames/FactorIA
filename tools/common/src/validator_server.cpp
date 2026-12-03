@@ -167,9 +167,10 @@ struct ValidatorServer::Impl {
                            "with the size of the JSON body.");
                 return true;
             }
-            if (head.contentLength > opts.maxBodyBytes) {
+            const std::size_t bodyLimit = app->body_limit(head.method, head.path);
+            if (head.contentLength > bodyLimit) {
                 send_plain(s, 413, "body_too_large",
-                           "The body is larger than " + std::to_string(opts.maxBodyBytes) + " bytes.");
+                           "The body is larger than " + std::to_string(bodyLimit) + " bytes.");
                 return true;
             }
             if (body.size() > head.contentLength) body.resize(head.contentLength);

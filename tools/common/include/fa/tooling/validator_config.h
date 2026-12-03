@@ -30,6 +30,9 @@ struct ValidatorServerSettings {
     };
     std::vector<Range> trustedProxies = {{0x7F000000u, 0xFF000000u}};
     int globalRateLimit = -1;  // -1: not set in the file (the options' value applies)
+    // The "scores" section as written (validator_scores.h reads it when the app starts: it needs the game id and the folder of the
+    // file); null when the file has none.
+    Json scores;
 
     bool is_trusted(const std::string& ipv4) const;
 };

@@ -24,6 +24,9 @@ struct ValidatorRoute {
     ValidatorHandler handler;
     // GET routes only: the answer is not signed (health). A POST route always answers signed, so the game can trust it.
     std::string summary;  // one line for the docs and the 404 hint
+    // POST routes: the body this route reads, in bytes (0 = the server's own cap, 64 KB). A route that takes a file (a score's input
+    // recording) says how much; the server reads no more than that and answers 413 past it.
+    std::size_t maxBodyBytes = 0;
 };
 
 class ValidatorRoutes {
@@ -43,5 +46,6 @@ private:
 void register_health_route(ValidatorRoutes& routes);
 void register_purchase_route(ValidatorRoutes& routes);
 void register_time_route(ValidatorRoutes& routes);
+void register_score_route(ValidatorRoutes& routes);  // validator_scores.h: POST /v1/score
 
 }  // namespace fa

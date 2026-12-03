@@ -10,6 +10,7 @@ void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRout
     register_health_route(routes);
     register_purchase_route(routes);
     register_time_route(routes);
+    register_score_route(routes);
 }
 
 }  // namespace fa

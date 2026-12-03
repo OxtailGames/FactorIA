@@ -21,6 +21,7 @@ namespace fa {
 
 class ValidatorJournal;
 class ValidatorCheckers;
+class ValidatorScores;
 
 // Signs payloads with the project's key. gameId is factoria.json's `id`.
 class ValidatorSigner {
@@ -61,6 +62,8 @@ struct ValidatorContext {
     const ValidatorSigner* signer = nullptr;
     ValidatorJournal* journal = nullptr;
     const ValidatorCheckers* checkers = nullptr;
+    ValidatorScores* scores =
+        nullptr;  // the "scores" section of validator.json; null when it has none (validator_scores.h)
     std::function<std::int64_t()> nowMs;  // the server's UTC clock in milliseconds (tests set their own)
     std::vector<std::string> configuredStores;
 

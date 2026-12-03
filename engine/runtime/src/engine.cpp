@@ -19,6 +19,7 @@
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
 #include "fa/runtime/platform_backend.h"
+#include "fa/runtime/score_gate.h"
 #include "fa/runtime/validator_client.h"
 #include "fa/runtime/plugins.h"
 #include "fa/scene/camera_mask.h"
@@ -59,6 +60,10 @@ bool has_ext(const std::string& path, std::initializer_list<const char*> exts) {
     return false;
 }
 
+}  // namespace
+
+namespace {
+void start_recording(Engine::Impl& I, bool withHttp);
 }  // namespace
 
 // ------------------------------------------------------------------ Impl --
@@ -1009,8 +1014,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
     }
     if (profiled) scripts.end_frame(frame, dt);  // the script time of this frame against runtime.scriptFrameBudgetMs
     ++frame;
-    if (recorder.recording())
+    if (recorder.recording()) {
         recorder.timing(frame, dt, fixedSteps, fixedDt);  // [dt, steps] of the frame that just ran
+        if (scoreRecording && recorder.frame_count() > kScoreMaxFrames) {
+            recorder
+                .stop();  // too long to prove by replay (the proof submit says so); the memory of a long session is bounded
+            scoreRecordingOverflow = true;
+        }
+    }
     inFrame = false;
     if (profiled && renderer && Profiler::on())
         Profiler::get().set_latency_ms(
@@ -1465,6 +1476,63 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         I.platform.set_purchase_gate(
             make_validator_purchase_gate(std::make_shared<ValidatorClient>(http, std::move(vc))));
     }
+    // platform.leaderboards.submit with a proof (fa/runtime/score_gate.h): the validator's POST /v1/score, or, in a run that IS the
+    // validator's replay, a gate that accepts and keeps what was submitted. A board with "proof": "replay" makes the run record its
+    // input from the first frame (the recording stops at kScoreMaxFrames).
+    I.platform.set_score_gate(nullptr);
+    I.scoreCapture.reset();
+    I.scoreRecording = false;
+    I.scoreRecordingOverflow = false;
+    if (config.captureScores) {
+        I.scoreCapture = std::make_shared<ScoreCaptureGate>();
+        I.platform.set_score_gate(I.scoreCapture);
+    } else if (!I.platform.catalog().validatorUrl.empty() &&
+               std::any_of(I.platform.catalog().leaderboards.begin(), I.platform.catalog().leaderboards.end(),
+                           [](const PlatformLeaderboard& l) { return l.proof != "none"; })) {
+        ValidatorClientConfig vc;
+        vc.url = I.platform.catalog().validatorUrl;
+        vc.gameId = I.project.id;
+        vc.timeoutMs = I.platform.catalog().validatorTimeoutMs;
+        vc.network = I.platform.network();
+        if (config.validatorPublicKey) {
+            vc.hasPublicKey = true;
+            vc.publicKey = *config.validatorPublicKey;
+        } else if (auto slotKey = player_slot_public_key()) {
+            vc.hasPublicKey = true;
+            vc.publicKey = *slotKey;
+        }
+        std::shared_ptr<HttpClient> http = config.validatorHttp;
+        if (!http) http = std::shared_ptr<HttpClient>(make_system_http_client().release());
+        Engine::Impl* impl = &I;
+        I.platform.set_score_gate(make_validator_score_gate(
+            std::make_shared<ValidatorClient>(http, std::move(vc)), [impl](const ScoreGateRequest& r) {
+                ScoreEvidence ev;
+                ev.version = impl->project.version;
+                ev.seed = impl->cfg.seed;
+                if (r.proof != "replay") {
+                    ev.ok = true;  // limits: the build and the numbers are enough
+                    return ev;
+                }
+                if (impl->scoreRecordingOverflow) {
+                    ev.error = "the run is longer than " + std::to_string(kScoreMaxFrames) +
+                               " frames, which a replay proof covers at most; submit with { proof: \"limits\" } for a "
+                               "run that long";
+                    return ev;
+                }
+                if (!impl->scoreRecording || !impl->recorder.recording() || impl->recorder.start_frame() != 0) {
+                    ev.error =
+                        "the run's input recording is not the whole run (the engine records it from the first frame; "
+                        "input.record or a restart replaced it)";
+                    return ev;
+                }
+                ev.recording = impl->recorder.input();
+                ev.frames = impl->recorder.frame_count();
+                ev.ok = true;
+                return ev;
+            }));
+        for (const PlatformLeaderboard& l : I.platform.catalog().leaderboards)
+            if (l.proof == "replay") I.scoreRecording = true;  // started at the end of init, once the start scene is in
+    }
     // websocket.connect: the platform's WebSocket client, except where the fake backend is asked for (headless runs, tests, `factoria
     // call`, the MCP server): there a scripted in-memory server answers (game.websocket) and nothing touches the network.
     if (config.platformBackend == "fake") {
@@ -1521,6 +1589,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     if (I.windowed && I.project.scaleMode == ScaleMode::Expand) { /* resize handler adapts the target */
     }
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
+    if (I.scoreRecording) start_recording(I, false);
     I.startup.mark(StartupTimeline::Mark::InitEnd);
     return true;
 }
@@ -2046,12 +2115,14 @@ Json Engine::project_settings() const {
 double Engine::fixed_dt() const { return impl_->fixedDt; }
 WindowControl* Engine::window() { return impl_->appWindow.get(); }
 Clipboard* Engine::clipboard() { return &impl_->clipboard; }
-void Engine::start_input_recording() {
-    Impl& I = *impl_;
+// Starts the recorder at the current frame with what is held now. `withHttp`: the answers of http.fetch go into the replay too
+// (input.record); a score proof's recording is not a session log and keeps none (the validator's replay has no network).
+namespace {
+void start_recording(Engine::Impl& I, bool withHttp) {
     const std::uint64_t f = I.frame;
     I.recorder.start(f);
-    I.platform.log_http(false);  // http.fetch answers go into the replay too, from the requests made from now on
-    I.platform.log_http(true);
+    I.platform.log_http(false);
+    if (withHttp) I.platform.log_http(true);
     const CalendarDate today = I.scripts.today();
     I.recorder.set_date(today.iso(), today.utcOffsetMinutes, today.iso_time());
     // What is held now is part of the session: the replay starts from nothing.
@@ -2074,6 +2145,14 @@ void Engine::start_input_recording() {
     for (const std::string& name : in.action_overrides())
         I.recorder.action(f, name, true);  // game.input actions held now
 }
+}  // namespace
+
+void Engine::start_input_recording() {
+    Impl& I = *impl_;
+    I.scoreRecording =
+        false;  // a recording of the user's: it replaces the proof's, which then says it is not the whole run
+    start_recording(I, true);
+}
 Json Engine::stop_input_recording() {
     Impl& I = *impl_;
     if (I.recorder.recording())
@@ -2085,6 +2164,8 @@ Json Engine::stop_input_recording() {
 }
 bool Engine::input_recording() const { return impl_->recorder.recording(); }
 std::size_t Engine::input_recording_frames() const { return impl_->recorder.frame_count(); }
+Json Engine::recorded_input() const { return impl_->recorder.input(); }
+Json Engine::captured_scores() const { return impl_->scoreCapture ? impl_->scoreCapture->list() : Json::array(); }
 void Engine::log_clipboard_reads(bool on) { impl_->clipboard.log_reads(on); }
 std::vector<std::string> Engine::take_clipboard_reads() { return impl_->clipboard.take_reads(); }
 

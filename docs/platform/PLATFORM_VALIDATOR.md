@@ -148,6 +148,8 @@ names the file, the JSON pointer and the closest store name (`"fak"`: did you me
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
 
+| `scores` | Not a store: the builds the validator can replay a score on, the child process's limits and the Steam forward. See [Scores](#scores-a-leaderboard-entry-with-a-proof). |
+
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
 fake backend (`platform.set_fake`).
@@ -181,7 +183,7 @@ Every limit is a count, not a measure of how fast the machine is.
 | Limit | Value |
 |---|---|
 | Request head | 32 KB (`431`). |
-| Request body | 64 KB (`413`, answered before the body is read). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
+| Request body | 64 KB (`413`, answered before the body is read); `POST /v1/score` takes 4 MB (a run's recording). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
 | Served at the same time | 8 connections, 32 more waiting; further ones are closed. |
 | A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body. |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
@@ -194,7 +196,157 @@ Every limit is a count, not a measure of how fast the machine is.
 | `GET /v1/health` | Who answers, unsigned. |
 | `POST /v1/purchase` | `{v, gameId, nonce, store, productId, transactionId, receipt, storeProductId?, productType?, playerId?, integrityToken?, integrityChallenge?}` -> the signed entitlement (`kind: "purchase"`). |
 | `POST /v1/time` | `{v, gameId, nonce}` -> `{kind: "time", utcMs}`, signed: a clock the player's device cannot set. |
+| `POST /v1/score` | A leaderboard score with a proof (a replay of the run, or limits) -> the signed verdict (`kind: "score"`). See [Scores](#scores-a-leaderboard-entry-with-a-proof). |
 
 A `POST` needs `"v": 1`, this game's `gameId` and a `nonce` of 16 to 128 characters of `A-Z a-z 0-9 - _`. A request that fails those rules
 is a `400`, signed when it carried a valid nonce; an unknown path is `404` (with the closest route) and a known path with another method is
 `405` with `Allow`. An error the server cannot recover from is a signed `internal_error` (`500`, retryable).
+
+### Scores: a leaderboard entry with a proof
+
+A leaderboard that pays something (a ranking, a prize) invites a forged score. `platform.leaderboards.submit(board, score, {proof})`
+makes the validator vouch for it before the store sees it. The proof is a property of the board and of the call:
+
+| `proof` | What the validator does | When to use it |
+|---|---|---|
+| `"none"` (default) | Nothing: the store takes the score as submitted, the call is the one of every earlier version. | Boards nobody wins anything on. |
+| `"limits"` | Refuses a score the board's declared `limits` make impossible. No replay. | A game too long, or too dependent on things a replay cannot reproduce, to run again. It stops the absurd scores, not the plausible forged ones. |
+| `"replay"` | Plays the run's **input recording** again, headless, in a child process on its own copy of the same build, and accepts only a score that the game submits again, to the same board, at the same frame, with the same number. | Games whose score is a function of the inputs, the seed and the engine clock (the engine's determinism rule). |
+
+**In `factoria.json`** a board declares what it needs; a board with a proof needs `platform.validator.url` (a missing one is an error
+that names the board):
+
+```json
+"leaderboards": [
+  { "id": "arcade", "name": "Arcade", "order": "descending", "proof": "replay" },
+  { "id": "speedrun", "name": "Speedrun", "order": "ascending", "proof": "limits",
+    "limits": { "minTimeMs": { "level1": 42000, "level2": 61000 } } },
+  { "id": "endless", "name": "Endless", "proof": "limits", "limits": { "maxScore": 250000, "minScore": 0 } }
+]
+```
+
+`limits` has `maxScore` and `minScore` (the best and the worst score a run can have) and `minTimeMs`: one number (the least time of any
+run) or an object with one number per level name. All are whole numbers; unknown keys are errors with the JSON pointer. A board with
+`"proof": "replay"` makes the engine record the input from the first frame (up to 108,000 frames, 30 minutes at 60 steps per second);
+a game that needs a longer run uses `"limits"`. A board declaring `"proof": "replay"` or `"limits"` refuses a call without it
+(`proof_required` below), so a player cannot skip the check by editing the call; **the declaration is the validator's policy
+too**: the validator reads the boards from the game's project (the folder of the build the request names), not from the request.
+
+**In the game:**
+
+```js
+const run = await platform.leaderboards.submit("arcade", score, { proof: "replay" });
+// { id, score, proof: "replay", verified: true, forwarded: false, best? }
+await platform.leaderboards.submit("speedrun", ms, { proof: "limits", level: "level1", timeMs: ms });
+```
+
+`level` and `timeMs` (whole milliseconds, the run's time) are what `minTimeMs` is compared with: a board with `minTimeMs` per level
+needs `level`, and a board with any `minTimeMs` needs `timeMs`. Submit **at the end of the run**, and compute the score only from what
+the replay reproduces: inputs, `game.time`, `game.random` and the project's files. A score that depends on a save file, the store's
+data, the real clock or the network is not reproduced and the replay refuses it as a mismatch (use `limits` for such a game). The
+promise settles with the validator's answer: **refused** rejects with code `"failed"` and the validator's words (what its replay
+submitted instead), **busy, down, too slow or not reachable** rejects with `"network"` (retry later; nothing was written) and a game
+with no validator rejects with `"unavailable"` at the next frame. Without the validator's accept nothing reaches the store. At most 16
+proofs wait at once, and each waits at most 150 seconds. In a headless run (`factoria run --headless --json`), nothing is sent: every
+submit is accepted unverified and the report's `scores` lists them (`{boardId, score, proof, frame, level?, timeMs?, playerId?}`),
+which is how the validator reads what its child run submitted.
+
+**The request** (`POST /v1/score`, the common envelope `v`, `gameId`, `nonce` of every route plus):
+
+| Field | Meaning |
+|---|---|
+| `store`, `boardId`, `storeBoardId` | The backend's name, the catalog id of the board and the store's id for it (the board's name on Steam). |
+| `score`, `proof`, `level?`, `timeMs?` | What the call said. |
+| `order`, `period`, `periodKey` | The board's order and period (`"2026-10-23"` for a daily board). |
+| `playerId?` | The store's id of the player (what `platform.player` says). The game's claim: it is not checked and not part of the match. |
+| `frame` | The frame the game submitted at. |
+| `build` | `{version}`: the project's `version`, the identity of the build. |
+| `seed` | The run's random seed (the replay starts with it). |
+| `recording?` | `{encoding: "zlib+base64url", frames, bytes, data}`, only for `"replay"`: the input recording (the JSON `input.record` writes) compressed with zlib and written as base64url, `bytes` its size before compressing. |
+
+Limits of the recording: at most **108,000 frames**, **64 MB** unpacked, **4 MB** of request body (a recording of a minute of play is
+a few KB: it is mostly repeated frames). A longer run is rejected by the game at once (`"failed"`); the validator answers `413
+recording_too_long` or `400 bad_recording` (the unpacking is bounded, the validator never reads the recording's JSON itself: the child
+process does).
+
+**The answer** is signed like every answer, `kind: "score"`: `{accepted: true, store, boardId, score, proof, verified, forwarded, rank?,
+scoreChanged?}`. The refusals are signed errors (`ok: false`) whose `code` says why:
+
+| Status, code | Meaning | Retry? |
+|---|---|---|
+| 403 `unknown_build` | `build.version` is not in `scores.builds` (the hint lists them). The recording of another build is never played. | no |
+| 400 `unknown_board` | The board is not in that build's catalog (the hint lists the boards and the first catalog error). | no |
+| 403 `proof_required`, `no_limits`, `replay_not_declared` | The call's proof is not the one the board declares, or the board declares no limits. | no |
+| 422 `score_over_limit`, `score_under_limit`, `unknown_level`, `time_required`, `time_under_limit` | A limit refused it. Limits are checked first, for both proofs. | no |
+| 413 `recording_too_long`, 400 `bad_recording` | The recording is over the caps or is not a recording. | no |
+| 422 `score_mismatch` | The replay did not submit that score (the message lists what it did submit). An edited score, an edited recording, a recording of another build and a game that is not deterministic all end here. | no |
+| 422 `replay_failed` | The child exited with an error, or its report was unreadable (the message has its words). | no |
+| 503 `busy` | All the child slots are taken (`Retry-After: 5`). | yes |
+| 503 `replay_timeout` | The child ran past its wall or CPU limit and was ended (`Retry-After: 30`). | yes |
+| 503 `replay_killed` | The child was killed by the system (memory cap, a signal). | yes |
+| 500 `replay_unavailable` | The validator cannot start its program (`scores.factoria`). | no |
+| 400/403/404/502 `player_required`, `store_not_configured`, `store_rejected`, `unknown_store_board`, 500 | The Steam forward (below). | `store_rejected` for a 5xx or 429 |
+
+**The replay.** The route finds the build (`scores.builds` maps a `version` to the project folder of an exported or built copy of the
+game, relative to `validator.json`), writes the unpacked recording to `<dataDir>/scores/run-<n>-<random>.json` and runs the engine
+on it (no shell parses the paths: they are arguments; on Linux and macOS a small `sh -c 'ulimit ...; exec "$0" "$@"'` sets the limits first):
+
+```
+factoria run <build folder> --headless --frames <recording frames + 1> --input <file> --seed <seed> --json
+```
+
+The extra frame is the one in which the game's submit reaches the proof gate. It accepts a score that matches on board, number,
+proof, `level`, `timeMs` and `frame`. The recording file is removed after the run, whatever happened. The child:
+
+- is **never in the server's process**; at most `scores.maxConcurrent` run at once (default 2, 1 to 8, a counter); the next request
+  gets `503 busy` at once, it does not queue;
+- is ended after `scores.wallSeconds` of wall time (default 30, 1 to 600) on every system. On Linux and macOS it also has
+  `scores.cpuSeconds` of processor time (default 30, 0 to 600, 0 is no limit; `ulimit -t`), and on Linux only `scores.memoryMB` of
+  address space (default 4096, 0 is no limit; `ulimit -v`: macOS does not enforce it). **Windows has the wall limit only.** Run the
+  validator on Linux for the full set;
+- starts in its own session and dies with the server (a stopped validator leaves no child behind), with an environment that holds
+  neither the Steam key nor the signing seed (only `PATH`, `HOME`, `TMPDIR` and the like);
+- cannot play more than `scores.maxFrames` frames (default and ceiling 108,000) and its answer is read up to 4 MB.
+
+A replay runs `factoria` with the game's own scripts: **a validator that replays a build runs that build's code**. Keep
+`scores.builds` to builds you made. The child writes a cache file (`.factoria/cache/load-order.json`) in the build folder, so give the
+validator's user a folder it can write to.
+
+**Forwarding to a store.** Steam has a server-side API for leaderboards (`ISteamLeaderboards/SetLeaderboardScore`), so the validator
+submits an accepted score itself: the answer says `forwarded: true`, the game's own call is not sent to Steam. Other stores have none,
+so the answer says `forwarded: false` and the game submits to the store after the signed accept (its answer then carries
+`proof` and `verified`). The Steam forward is on when `scores.steam` names an app:
+
+```json
+{ "scores": { "builds": { "1.0.0": "builds/1.0.0" }, "factoria": "/opt/factoria/factoria",
+              "steam": { "appId": "480", "keyEnv": "STEAM_PUBLISHER_KEY", "boards": { "Arcade": 7001 } } } }
+```
+
+| `scores.steam` | Meaning |
+|---|---|
+| `appId` | Steam's app id, as text of digits (required). |
+| `keyEnv` | The environment variable that holds the **publisher Web API key** (default `STEAM_PUBLISHER_KEY`). The key is read from the environment at each forward, never from a file and never repeated in an answer or a log; without it the answer is `store_not_configured` and nothing else about the score is lost. |
+| `boards` | Optional `{ "<Steam board name>": <numeric id> }`. Without an entry the validator asks `GetLeaderboardsForGame` once and keeps the answer. |
+| `baseUrl` | The Steam Web API's base (default `https://partner.steam-api.com`; tests point it at a local fake). |
+
+The score is sent with `scoremethod=KeepBest` (Steam keeps the better one by the board's own order). Steam's board of a daily or
+weekly period is the one named `<store name> <periodKey>`, as the game's backend makes it. The score must fit 32 bits and the player's
+`playerId` must be a SteamID64 (`player_required` otherwise). **Steam's answer is read as documented for the partner API (a `result`
+of 1 and `global_rank_new`, `score_changed` when it gives them); that format was not checked against a live Steam.** The `playerId` is
+what the game says it is: the replay proves the run, not whose it was (Steam login tickets are a later step).
+
+**What a proof does not do.** A replay proves that *this build* gives *this score* for *these inputs*. It does not prove that a human
+pressed them: a bot that plays well is a valid recording. It cannot see a save file, the store, the clock or the network, so a game
+that reads them cannot use `"replay"`. A modified game sends a recording of an unmodified build or nothing: the validator plays only
+builds it holds, never the player's. The `scores` section is the server's own: like the rest of `validator.json`, keep it out of the
+game project and out of the export.
+
+**Settings of `scores`** in `validator.json` (a number out of its range or an unknown key is an error with its JSON pointer and a
+"did you mean"):
+
+| Key | Meaning |
+|---|---|
+| `builds` | `{ "<version>": "<project folder>" }`, the builds a replay may run on (required for `"replay"`). |
+| `factoria` | The program to run (default: this server's own `factoria`). |
+| `maxConcurrent`, `wallSeconds`, `cpuSeconds`, `memoryMB`, `maxFrames` | The child's limits, above. |
+| `steam` | The forward, above. |

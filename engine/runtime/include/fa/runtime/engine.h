@@ -168,6 +168,10 @@ struct EngineConfig {
     std::optional<crypto::Ed25519PublicKey> validatorPublicKey;
     // The HTTP client that talks to the validator; null = the system's client. Tests pass their own (no network).
     std::shared_ptr<HttpClient> validatorHttp;
+    // The run is a replay that proves a score (the validator's child, `factoria run --headless`, docs/platform/PLATFORM_VALIDATOR.md,
+    // "Scores"): platform.leaderboards.submit with a proof is accepted at once, unverified, and kept for Engine::captured_scores()
+    // (report["scores"]), and the run does not record its own input. run_headless turns it on for every headless run.
+    bool captureScores = false;
     // The language to start in (a tag of factoria.json localization.languages, "" = automatic): overrides the choice below and
     // the FA_LANGUAGE environment variable. Automatic: headless runs (tests, the MCP server, `factoria call`) and the editor
     // always start in localization.defaultLanguage so that what they print and save does not depend on the machine; a game in
@@ -244,6 +248,12 @@ public:
     Json stop_input_recording();
     bool input_recording() const;
     std::size_t input_recording_frames() const;  // frames recorded so far
+    // The replay recorded so far, without stopping the recording (stop_input_recording does, and also adds the answers of http.fetch).
+    // What a score proof sends (fa/runtime/score_gate.h).
+    Json recorded_input() const;
+    // The proof submits of a run with EngineConfig::captureScores: [{boardId, score, proof, frame, level?, timeMs?, playerId?}] in
+    // submit order (an array, empty without any).
+    Json captured_scores() const;
 
     // True when Engine::init left out a native plugin of this platform because EngineConfig::projectTrusted said no (or was
     // empty): the plugin loader only, never a tool or a test that asked the same function. A host that finds the project
@@ -520,7 +530,8 @@ int run_windowed(const EngineConfig& config);
 // "press"/"release" accept action names (virtual action override) and key names ("Space", "A", "MouseLeft"...).
 //
 // Report JSON: {frames, scriptErrors: [string], sceneErrors: [string], logErrors: n, screenshots: [absolute paths],
-// statePath?, audioPath?, videoPath?, videoFrames?, videoAudio?, error?, exitCode,
+// statePath?, audioPath?, videoPath?, videoFrames?, videoAudio?, scores? ([{boardId, score, proof, frame, level?, timeMs?, playerId?}]: the
+// platform.leaderboards.submit calls with a proof, present when there were any), error?, exitCode,
 // perf: {frames, cpuMsAvg, cpuMsMedian, cpuMsP95, cpuMsMax (CPU time per frame), slowestFrames ([{frame, ms}], the 5 slowest, slowest first), cpuClock ("process" or "wall"), peakMemoryMB,
 // drawCalls, entities, triangles, lights and textureMB (max over the run), graphics (the GPU in use or "none")}}.
 struct HeadlessRunOptions {

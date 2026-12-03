@@ -94,7 +94,11 @@ public:
     // The address a request counts as for the rate limit (public for tests): `peer`, or the one a trusted proxy forwarded.
     std::string client_address(const std::string& peer, const std::string& forwardedFor,
                                const std::string& realIp) const;
+    // The body a request to `method path` may have, in bytes: the route's own cap (a score takes the input recording) or the
+    // options' one. The server checks it before it reads the body.
+    std::size_t body_limit(const std::string& method, const std::string& path) const;
     ValidatorRoutes& routes() { return routes_; }
+    ValidatorScores* scores() { return scores_.get(); }
     ValidatorCheckers& checkers() { return checkers_; }
     ValidatorJournal& journal() { return *journal_; }
     const ValidatorSigner& signer() const { return *signer_; }
@@ -111,6 +115,7 @@ private:
     ValidatorRoutes routes_;
     std::unique_ptr<ValidatorRateLimiter> limiter_, globalLimiter_;
     ValidatorServerSettings settings_;
+    std::unique_ptr<ValidatorScores> scores_;
     ValidatorContext context_;
     mutable std::mutex mutex_;
     std::uint64_t requests_ = 0, rateLimited_ = 0;
