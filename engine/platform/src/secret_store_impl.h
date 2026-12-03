@@ -43,7 +43,8 @@ struct Call {
     std::string record;
 };
 
-// The system store of this platform: kind, whether it answers now, and why not. Probed once per process (thread safe); the
+// The system store of this platform: kind, whether it answers now, and why not. Probed once per process (thread safe;
+// Android probes again until a probe succeeds, since its first call may come before the activity runs); the
 // public functions of secret_store.cpp ask for it BEFORE they take their process lock, so a slow probe (a Secret Service that
 // D-Bus has to start) holds up the callers that need it and never one that only waits for the lock.
 struct SystemStatus {
@@ -106,6 +107,15 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
 // Removes the item; one that is not there is not an error.
 Result<void> system_erase(const Call& call, Item item, std::string_view name, SecretStoreFailure& why);
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#define FA_SECRET_STORE_SYSTEM_CONFIRMS_GONE 1
+// Asked when system_read did not find an item whose mark says it was made, before secret_store.cpp reports it lost
+// (KeyLost / CounterLost): fails (Unavailable, with what to do) when the store may only hide it now. libsecret answers "not
+// found" both for a missing item and for one in a locked collection whose unlock prompt the player dismissed, so Linux
+// checks whether the default collection is locked. Other stores answer such a read with an error and need no check.
+Result<void> system_confirm_gone(const Call& call, Item item, std::string_view name, SecretStoreFailure& why);
+#endif
+
 // ---- Test seam: a system store in memory (engine/platform/tests/secret_store_tests.cpp) ------------------------------------
 // While set, the default mode (secret_store_use_system) uses this instead of the platform's store: its status, its base
 // folder (the record, the lock and the marks are real files there) and its items. Not for derivesItself stores.
@@ -115,6 +125,9 @@ struct FakeSystem {
     std::string newRecord;                            // system_new_record; empty: the kind's name
     std::map<std::string, std::string> recordStatus;  // more records it answers for ("" usable, else why not)
     std::map<std::string, std::string> items;         // "<app id>\n<item_account>" -> bytes
+    // Not empty: the store is locked (a keyring whose unlock prompt was dismissed). Items read as not found, as libsecret's
+    // do, and a marked item is then Unavailable with this reason, not lost (system_confirm_gone).
+    std::string locked;
 };
 // nullptr: the platform's store again. Takes effect at the next call; the caller keeps `fake` alive while it is set.
 void use_fake_system(FakeSystem* fake);

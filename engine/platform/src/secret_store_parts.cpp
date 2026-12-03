@@ -144,7 +144,8 @@ std::optional<PreparedName> PreparedStore::name(std::string_view appId, std::str
     return it->second;
 }
 
-bool PreparedStore::loaded(std::string_view appId, std::string_view name, PreparedName stored, std::uint64_t generation) {
+bool PreparedStore::loaded(std::string_view appId, std::string_view name, PreparedName stored,
+                           std::uint64_t generation) {
     const std::string key = pair_key(appId, name);
     std::lock_guard<std::mutex> guard(mutex_);
     const auto gen = generations_.find(key);

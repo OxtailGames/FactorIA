@@ -89,8 +89,8 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    std::map<std::string, SecretBytes, std::less<>> derived_;       // "<app>\n<name>\n<sha256(info) hex>"
-    std::map<std::string, PreparedName, std::less<>> names_;        // "<app>\n<name>"
+    std::map<std::string, SecretBytes, std::less<>> derived_;        // "<app>\n<name>\n<sha256(info) hex>"
+    std::map<std::string, PreparedName, std::less<>> names_;         // "<app>\n<name>"
     std::map<std::string, std::uint64_t, std::less<>> generations_;  // "<app>\n<name>"
     std::map<std::string, std::string, std::less<>> lastFailure_;    // app id
 };

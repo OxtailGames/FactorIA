@@ -17,8 +17,10 @@
 // exception is cleared and becomes the message of a SystemError.
 #include <jni.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,13 +61,25 @@ private:
     T ref_;
 };
 
-// The JNIEnv of this thread and the first Java exception of a sequence of calls, cleared and kept as text.
+// The JNIEnv of this thread and the first Java exception of a sequence of calls, cleared and kept as text. It also holds a
+// local frame: every local reference made while it lives (the Local<> wrappers delete theirs earlier; any one that escapes
+// them, as JNI calls inside android_take_exception may make) is freed when it goes, so a thread the engine attached once and
+// that calls the store again and again never fills its local reference table. Declared before the Local<> of its scope.
 struct Jni {
     JNIEnv* env = nullptr;
     std::string failure;       // "<what>: <exception class>: <message>"
     std::string failureClass;  // the exception's class name
+    bool framed = false;
 
-    explicit Jni(JNIEnv* e) : env(e) {}
+    explicit Jni(JNIEnv* e) : env(e) {
+        framed = env->PushLocalFrame(64) == 0;
+        if (!framed) ok("PushLocalFrame");
+    }
+    ~Jni() {
+        if (framed) env->PopLocalFrame(nullptr);
+    }
+    Jni(const Jni&) = delete;
+    Jni& operator=(const Jni&) = delete;
 
     // False (and the exception taken) when the last call threw.
     bool ok(const char* what) {
@@ -316,32 +330,49 @@ int security_level(Jni& jni, jobject key) {
     return yes == JNI_TRUE ? 1 : 0;
 }
 
+SystemStatus base_status() {
+    SystemStatus s;
+    s.kind = SecretStoreKind::AndroidKeystore;
+    s.derivesItself = true;
+    s.fileFallback = false;
+    return s;
+}
+
+// Probed until a probe succeeds: a first call before the activity runs (no Java VM yet) or while the Keystore does not
+// answer is not the answer for the rest of the process. A failed probe returns one of two fixed statuses (written once,
+// under the mutex), so a reader never sees one change; the good one is written before `good` is published.
 SystemStatus& mutable_status() {
-    static SystemStatus status = [] {
-        SystemStatus s;
-        s.kind = SecretStoreKind::AndroidKeystore;
-        s.derivesItself = true;
-        s.fileFallback = false;
-        JNIEnv* env = android_thread_env();
-        if (!env) {
-            s.detail =
-                "the Android Keystore cannot be reached: there is no Java VM (the game's activity was not running "
-                "when the secret store was first used)";
-            return s;
-        }
-        Jni jni(env);
-        Local<jobject> ks = open_keystore(jni);
-        if (!ks) {
-            s.detail = "the Android Keystore does not answer: " + jni.failure;
-            return s;
-        }
-        s.available = true;
-        s.detail = has_strongbox(jni)
-                       ? "the Android Keystore (new keys are made in StrongBox, which this device has)"
-                       : "the Android Keystore (new keys are made in the TEE: this device has no StrongBox)";
+    static std::mutex m;
+    static std::atomic<bool> good{false};
+    static SystemStatus ok = base_status();
+    static SystemStatus noVm = [] {
+        SystemStatus s = base_status();
+        s.detail =
+            "the Android Keystore cannot be reached: there is no Java VM (the game's activity is not running yet)";
         return s;
     }();
-    return status;
+    static SystemStatus broken = base_status();
+    static bool brokenSet = false;
+    if (good.load(std::memory_order_acquire)) return ok;
+    std::lock_guard<std::mutex> guard(m);
+    if (good.load(std::memory_order_acquire)) return ok;
+    JNIEnv* env = android_thread_env();
+    if (!env) return noVm;
+    Jni jni(env);
+    Local<jobject> ks = open_keystore(jni);
+    if (!ks) {
+        if (!brokenSet) {
+            broken.detail = "the Android Keystore does not answer: " + jni.failure;
+            brokenSet = true;
+        }
+        return broken;
+    }
+    ok.available = true;
+    ok.detail = has_strongbox(jni)
+                    ? "the Android Keystore (new keys are made in StrongBox, which this device has)"
+                    : "the Android Keystore (new keys are made in the TEE: this device has no StrongBox)";
+    good.store(true, std::memory_order_release);
+    return ok;
 }
 
 // Under secret_store.cpp's process lock, once per process: where the first key used lives (secret_store_info).

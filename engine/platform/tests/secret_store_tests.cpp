@@ -636,6 +636,29 @@ TEST_CASE("secret store: a key removed from the system store is KeyLost") {
     CHECK(store.has(Item::Key, "save"));
 }
 
+TEST_CASE("secret store: a locked store that answers 'not found' is Unavailable, never KeyLost or CounterLost") {
+    FakeStore store;
+    const auto a = secret_store_derive(kApp, "save", "x");
+    REQUIRE(a.ok());
+    REQUIRE(secret_store_raise_counter(kApp, "save", 3).ok());
+    // Linux: libsecret answers "not found" for the items of a keyring whose unlock prompt was dismissed.
+    store.fake.locked = "the default keyring is locked";
+    auto derived = secret_store_derive(kApp, "save", "x");
+    REQUIRE(!derived.ok());
+    CHECK(secret_store_last_failure() == SecretStoreFailure::Unavailable);
+    CHECK(derived.error().message.find("locked") != std::string::npos);
+    auto counter = secret_store_counter(kApp, "save");
+    REQUIRE(!counter.ok());
+    CHECK(secret_store_last_failure() == SecretStoreFailure::Unavailable);
+    auto raised = secret_store_raise_counter(kApp, "save", 4);
+    REQUIRE(!raised.ok());
+    CHECK(secret_store_last_failure() == SecretStoreFailure::Unavailable);
+    // Nothing was changed: unlocked, the same key and counter.
+    store.fake.locked.clear();
+    CHECK(secret_store_derive(kApp, "save", "x").value() == *a);
+    CHECK(counter_of(kApp, "save") == std::uint64_t{3});
+}
+
 TEST_CASE("secret store: prepare_derive checks the names and the size and answers at once on the desktop") {
     DirStore store;
     int calls = 0;

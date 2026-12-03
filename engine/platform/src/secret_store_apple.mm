@@ -78,6 +78,14 @@ CFMutableDictionaryRef item_query(std::string_view appId, const std::string& acc
 std::atomic<bool> g_dataProtectionRefused{false};
 #endif
 
+// Where the last system_read of this thread found its item, or the last system_write put it; reset by each of them. Every
+// call runs under secret_store.cpp's process lock and writes the record right after the read or write of the app's item on
+// the same thread, so system_new_record names the keychain that holds the item (an old login-keychain item of an app that
+// had no record yet is recorded as "keychain-login", not as where a new item would go).
+enum class Placed { Unknown, DataProtection, Login };
+thread_local Placed t_placed = Placed::Unknown;
+Placed placed_of(Where where) { return where == Where::DataProtection ? Placed::DataProtection : Placed::Login; }
+
 // Whether this process may use the data protection keychain. iOS: always. macOS: when the running program is signed with an
 // entitlement that names a keychain access group (keychain-access-groups, or the application identifier a provisioning
 // profile gives). A read cannot tell: without the entitlement it answers "not found", and only an add says what is missing.
@@ -123,6 +131,7 @@ SecretStoreFailure failure_of(OSStatus status) {
         case errSecNotAvailable:           // no keychain at all
         case errSecUserCanceled:           // the player said no to the access prompt
         case errSecAuthFailed:
+        case errSecMissingEntitlement:  // the recorded data protection keychain, from a build without the entitlement
             return SecretStoreFailure::Unavailable;
         default:
             return SecretStoreFailure::SystemError;
@@ -136,6 +145,9 @@ Error keychain_error(const char* what, std::string_view appId, const std::string
                "signature asks again): start the game again and choose Allow.";
     else if (status == errSecInteractionNotAllowed)
         hint = "The keychain is locked: unlock the device (or log in) and try again.";
+    else if (status == errSecMissingEntitlement)
+        hint = "The app's items are in the data protection keychain, which only a build signed with the "
+               "keychain-access-groups entitlement opens: sign this build like the one that made them.";
     return make_error(std::string("The keychain refused to ") + what + " the item '" + account + "' of '" +
                           std::string(appId) + "': " + status_text(status),
                       hint);
@@ -172,7 +184,9 @@ std::filesystem::path system_app_data_base() {
 
 std::string system_new_record() {
 #if TARGET_OS_OSX
-    // Called once the app's first item is stored: g_dataProtectionRefused already says where the add went.
+    // Called right after the app's item was read or stored (t_placed); else where a new item goes.
+    if (t_placed == Placed::DataProtection) return kRecordDataProtection;
+    if (t_placed == Placed::Login) return kRecordLogin;
     return data_protection_usable() ? kRecordDataProtection : kRecordLogin;
 #else
     return "keychain";
@@ -196,6 +210,7 @@ std::optional<std::string> system_record_status(std::string_view recorded) {
 
 Result<std::optional<std::string>> system_read(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
     const std::string account = item_account(item, name);
+    t_placed = Placed::Unknown;
     for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         CFDictionarySetValue((CFMutableDictionaryRef)q.ref, kSecReturnData, kCFBooleanTrue);
@@ -203,7 +218,10 @@ Result<std::optional<std::string>> system_read(const Call& call, Item item, std:
         CFTypeRef out = nullptr;
         const OSStatus status = SecItemCopyMatching(static_cast<CFDictionaryRef>(q.ref), &out);
         CF data(out);
-        if (status == errSecItemNotFound || status == errSecMissingEntitlement) continue;
+        if (status == errSecItemNotFound) continue;
+        // Without the entitlement the data protection keychain cannot be searched: "not there" only for an app that has no
+        // record yet (it then looks in the login keychain); an app recorded there gets Unavailable, never "absent".
+        if (status == errSecMissingEntitlement && call.record.empty()) continue;
         if (status != errSecSuccess) {
             why = failure_of(status);
             return keychain_error("read", call.appId, account, status);
@@ -215,6 +233,7 @@ Result<std::optional<std::string>> system_read(const Call& call, Item item, std:
                               "sealed with it is then lost.");
         }
         const auto bytes = static_cast<CFDataRef>(data.ref);
+        t_placed = placed_of(where);
         return std::optional<std::string>(
             std::string(reinterpret_cast<const char*>(CFDataGetBytePtr(bytes)), static_cast<std::size_t>(CFDataGetLength(bytes))));
     }
@@ -225,14 +244,18 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
                           SecretStoreFailure& why) {
     const std::string account = item_account(item, name);
     CF data(CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(bytes.data()), static_cast<CFIndex>(bytes.size())));
+    t_placed = Placed::Unknown;
     // Replace the item where it already is (an item of the login keychain stays there).
     for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         CF change(CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
         CFDictionarySetValue((CFMutableDictionaryRef)change.ref, kSecValueData, data.ref);
         const OSStatus status = SecItemUpdate(static_cast<CFDictionaryRef>(q.ref), static_cast<CFDictionaryRef>(change.ref));
-        if (status == errSecSuccess) return {};
-        if (status == errSecItemNotFound || status == errSecMissingEntitlement) continue;
+        if (status == errSecSuccess) {
+            t_placed = placed_of(where);
+            return {};
+        }
+        if (status == errSecItemNotFound || (status == errSecMissingEntitlement && call.record.empty())) continue;
         why = failure_of(status);
         return keychain_error("update", call.appId, account, status);
     }
@@ -250,7 +273,10 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
             CFDictionarySetValue(add, kSecAttrSynchronizable, kCFBooleanFalse);
         }
         const OSStatus status = SecItemAdd(add, nullptr);
-        if (status == errSecSuccess) return {};
+        if (status == errSecSuccess) {
+            t_placed = placed_of(where);
+            return {};
+        }
 #if TARGET_OS_OSX
         // The entitlement was there but does not open the data protection keychain (a group of another team): the login
         // keychain then, for this item and every later one of this process.
@@ -269,7 +295,9 @@ Result<void> system_erase(const Call& call, Item item, std::string_view name, Se
     for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         const OSStatus status = SecItemDelete(static_cast<CFDictionaryRef>(q.ref));
-        if (status == errSecSuccess || status == errSecItemNotFound || status == errSecMissingEntitlement) continue;
+        if (status == errSecSuccess || status == errSecItemNotFound ||
+            (status == errSecMissingEntitlement && call.record.empty()))
+            continue;
         why = failure_of(status);
         return keychain_error("delete", call.appId, account, status);
     }

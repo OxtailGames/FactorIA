@@ -14,12 +14,14 @@
 //               travel with an encrypted backup (and Migration Assistant) together with the app's files, so restored saves
 //               still open; an unencrypted backup leaves them behind (KeyLost, see below). macOS uses the data protection
 //               keychain when the app is signed with a keychain-access-groups entitlement and the login keychain otherwise
-//               (an ad hoc or unsigned build); the record says which ("keychain-dp", "keychain-login"), and a build that
-//               cannot open the recorded one gets Unavailable, never a new key in the other.
+//               (an ad hoc or unsigned build); the record says which one holds the app's items ("keychain-dp",
+//               "keychain-login": where its first item was found or made), and a build that cannot open the recorded
+//               one gets Unavailable, never a new key in the other.
 //   Windows     the key as a DPAPI-protected file (CryptProtectData, the user's scope) in %LOCALAPPDATA%\<app id>\secret-store\,
 //               the counter as a generic credential of the Credential Manager ("FactorIA/<app id>/counter/<name>").
 //   Linux       the Secret Service (GNOME Keyring, KWallet's or KeePassXC's service) through libsecret, loaded at run time:
-//               nothing is linked, so a machine without it runs the game with the file fallback.
+//               nothing is linked, so a machine without it runs the game with the file fallback. A marked item the keyring
+//               does not find while its default collection is locked (an unlock prompt dismissed) is Unavailable, not lost.
 //   file        the fallback: a random key file and a counter file, readable by the user only (0600 / a protected DACL),
 //               in <app data>/<app id>/secret-store/ (macOS ~/Library/Application Support, Windows %LOCALAPPDATA%, Linux
 //               $XDG_DATA_HOME or ~/.local/share). It protects nothing against the player, who can read and edit those
@@ -30,7 +32,9 @@
 //               counter is a file in the app's no-backup folder (getNoBackupFilesDir()/<app id>/secret-store/<name>.counter,
 //               never in Android's auto-backup) signed with another Keystore key ("factoria/<app id>/counter-mac"): an
 //               edited file is Damaged. Restoring the whole app data folder (root, or a device backup that holds it) brings
-//               back an older counter with a valid signature: that rollback is not detected. No file fallback.
+//               back an older counter with a valid signature: that rollback is not detected. Keys and the no-backup folder
+//               never travel to another device: a device-to-device transfer of the app's files makes the new device look
+//               like a new install (a new key; saves sealed on the old device do not open there). No file fallback.
 //   web         each key is a non-extractable WebCrypto HMAC key kept in IndexedDB (database "factoria-secret-store"), the
 //               counter a decimal string next to it. The browser answers asynchronously, so the synchronous calls use what
 //               secret_store_prepare() and secret_store_prepare_derive() loaded into memory, and fail with Unavailable (a
@@ -70,6 +74,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>

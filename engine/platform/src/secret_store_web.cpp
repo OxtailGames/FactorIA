@@ -86,9 +86,13 @@ EM_JS(void, fa_web_secret_setup, (), {
         return out;
     };
     S.toHex = (buffer) => Array.from(new Uint8Array(buffer), (x) => x.toString(16).padStart(2, "0")).join("");
+    // The answer comes after a browser callback: the program may have stopped meanwhile (an abort, an exited runtime), and
+    // calling into it then throws. The answer is dropped.
+    S.stopped = () => (typeof ABORT !== "undefined" && ABORT) || (typeof runtimeExited !== "undefined" && runtimeExited);
     S.finish = (id, r) => {
+        if (S.stopped()) return;
         S.results[id] = JSON.stringify(r);
-        Module._fa_web_secret_done(id);
+        try { Module._fa_web_secret_done(id); } catch (e) { delete S.results[id]; if (!S.stopped()) throw e; }
     };
     S.fail = (id, e) => S.finish(id, { ok: false, kind: S.kind(e), error: S.why(e) });
     // One readwrite transaction on "items" that runs `body(store)`; resolves when it is on disk.
@@ -114,11 +118,30 @@ EM_JS(void, fa_web_secret_prepare, (int id, const char* requestJson), {
     if (problem) { setTimeout(() => S.finish(id, { ok: false, kind: "unavailable", error: problem }), 0); return; }
     (async () => {
         const db = await S.open();
-        // Candidate keys first: a transaction closes when it waits for anything that is not IndexedDB.
+        // Candidate keys first, for the names that have neither a key nor its mark (a transaction closes when it waits for
+        // anything that is not IndexedDB, so the keys cannot be generated inside it). A name another tab gives a key in the
+        // meantime keeps that key; one whose key appears missing only later gets none in this prepare.
         const candidates = {};
-        if (req.makeKeys)
-            for (const n of req.names)
-                candidates[n.name] = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"]);
+        if (req.makeKeys) {
+            const missing = await new Promise((resolve, reject) => {
+                const tx = db.transaction("items", "readonly");
+                const store = tx.objectStore("items");
+                const out = [];
+                for (const n of req.names) {
+                    let left = 2, key, mark;
+                    const done = () => { if (--left === 0 && key === undefined && mark === undefined) out.push(n.name); };
+                    const rk = store.get(n.key);
+                    rk.onsuccess = () => { key = rk.result; done(); };
+                    const rm = store.get(n.keyMark);
+                    rm.onsuccess = () => { mark = rm.result; done(); };
+                }
+                tx.oncomplete = () => resolve(out);
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error || new Error("the IndexedDB transaction was aborted"));
+            });
+            for (const name of missing)
+                candidates[name] = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"]);
+        }
         const state = await new Promise((resolve, reject) => {
             const tx = db.transaction("items", req.makeKeys ? "readwrite" : "readonly");
             const store = tx.objectStore("items");
@@ -130,7 +153,7 @@ EM_JS(void, fa_web_secret_prepare, (int id, const char* requestJson), {
                               counterMark: got.counterMark !== undefined };
                 if (out.key && !(got.key instanceof CryptoKey)) damaged = damaged || n.name;
                 if (req.makeKeys) {
-                    if (!out.key && !out.keyMark) {
+                    if (!out.key && !out.keyMark && candidates[n.name]) {
                         // A new key: its counter at 0 when it was never made, then the key and its mark.
                         if (out.counter === null && !out.counterMark) {
                             store.put("0", n.counter);

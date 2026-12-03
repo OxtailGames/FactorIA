@@ -381,10 +381,28 @@ Result<std::optional<std::string>> sys_read(const Call& call, Item item, std::st
             why = SecretStoreFailure::Unavailable;
             return make_error("The fake system store is not available: " + f->status.detail, "A test set it so.");
         }
+        if (!f->locked.empty()) return std::optional<std::string>();  // what libsecret answers for a locked collection
         const auto it = f->items.find(memory_key(call.appId, item, name));
         return it == f->items.end() ? std::optional<std::string>() : std::optional<std::string>(it->second);
     }
     return system_read(call, item, name, why);
+}
+
+Result<void> sys_confirm_gone(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
+    if (const FakeSystem* f = state().fake) {
+        if (f->locked.empty()) return {};
+        why = SecretStoreFailure::Unavailable;
+        return make_error("The fake system store is locked: " + f->locked, "Unlock the keyring and try again.");
+    }
+#if defined(FA_SECRET_STORE_SYSTEM_CONFIRMS_GONE)
+    return system_confirm_gone(call, item, name, why);
+#else
+    (void)call;
+    (void)item;
+    (void)name;
+    (void)why;
+    return {};
+#endif
 }
 
 Result<void> sys_write(const Call& call, Item item, std::string_view name, std::string_view bytes,
@@ -751,7 +769,16 @@ Result<std::uint64_t> parse_counter(std::string text, const Resolved& r, std::st
     return value;
 }
 
+// Before an item of the system store is reported lost: a store that may only hide it now (a locked keyring) is Unavailable.
+Result<void> confirm_gone(const Resolved& r, Item item, std::string_view name) {
+    if (place_of(r, item) != Place::System) return {};
+    SecretStoreFailure why = SecretStoreFailure::Unavailable;
+    if (auto ok = sys_confirm_gone(r.call, item, name, why); !ok) return fail(why, ok.error());
+    return {};
+}
+
 Error counter_lost(const Resolved& r, std::string_view name, const char* evidence) {
+    if (auto seen = confirm_gone(r, Item::Counter, name); !seen) return seen.error();
     return fail(SecretStoreFailure::CounterLost,
                 "The secret store counter '" + std::string(name) + "' of '" + std::string(r.call.appId) +
                     "' was made and is gone now (" + evidence + ", " + secret_store_kind_name(r.info.kind) +
@@ -795,6 +822,7 @@ Result<void> make_counter_with_key(const Resolved& r, std::string_view name) {
 // ---- Keys -------------------------------------------------------------------------------------------------------------------
 
 Error key_lost(const Resolved& r, std::string_view name) {
+    if (auto seen = confirm_gone(r, Item::Key, name); !seen) return seen.error();
     return fail(SecretStoreFailure::KeyLost,
                 "The secret store key '" + std::string(name) + "' of '" + std::string(r.call.appId) +
                     "' was made and is gone now (" + secret_store_kind_name(r.info.kind) +

@@ -87,9 +87,16 @@ std::string create_private_file(const std::filesystem::path& file, std::string_v
 
 std::string publish_new(const std::filesystem::path& tmp, const std::filesystem::path& target) {
     // Without MOVEFILE_REPLACE_EXISTING the move fails when the name is taken; WRITE_THROUGH returns once it is on disk.
-    if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return {};
-    const DWORD e = GetLastError();
-    if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) return "a file is there already";
+    // An antivirus or the indexer may hold the new file open for a moment (sharing violation, access denied): try again a
+    // few times, never when the name is taken.
+    DWORD e = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (attempt > 0) Sleep(20);
+        if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return {};
+        e = GetLastError();
+        if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) return "a file is there already";
+        if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+    }
     return win_error("cannot give the file its name", e);
 }
 

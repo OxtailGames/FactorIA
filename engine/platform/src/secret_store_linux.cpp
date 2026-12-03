@@ -50,6 +50,11 @@ using LookupFn = char* (*)(const SecretSchema*, void* cancellable, GError** erro
 using ClearFn = int (*)(const SecretSchema*, void* cancellable, GError** error, ...);
 using PasswordFreeFn = void (*)(char*);
 using ErrorFreeFn = void (*)(GError*);
+// Whether the default collection is locked (system_confirm_gone): SecretService*, SecretCollection* and GObject's unref.
+using ServiceGetFn = void* (*)(int flags, void* cancellable, GError** error);
+using CollectionForAliasFn = void* (*)(void* service, const char* alias, int flags, void* cancellable, GError** error);
+using CollectionLockedFn = int (*)(void* collection);
+using ObjectUnrefFn = void (*)(void*);
 
 struct Library {
     void* lib = nullptr;
@@ -58,6 +63,11 @@ struct Library {
     ClearFn clear = nullptr;
     PasswordFreeFn password_free = nullptr;
     ErrorFreeFn error_free = nullptr;
+    // Optional (not every libsecret has them): without them a marked item not found is taken as gone.
+    ServiceGetFn service_get = nullptr;
+    CollectionForAliasFn collection_for_alias = nullptr;
+    CollectionLockedFn collection_locked = nullptr;
+    ObjectUnrefFn object_unref = nullptr;
     std::string reason;
 };
 
@@ -75,6 +85,11 @@ const Library& library() {
         k.clear = reinterpret_cast<ClearFn>(dlsym(k.lib, "secret_password_clear_sync"));
         k.password_free = reinterpret_cast<PasswordFreeFn>(dlsym(k.lib, "secret_password_free"));
         k.error_free = reinterpret_cast<ErrorFreeFn>(dlsym(k.lib, "g_error_free"));  // GLib, loaded with libsecret
+        k.service_get = reinterpret_cast<ServiceGetFn>(dlsym(k.lib, "secret_service_get_sync"));
+        k.collection_for_alias =
+            reinterpret_cast<CollectionForAliasFn>(dlsym(k.lib, "secret_collection_for_alias_sync"));
+        k.collection_locked = reinterpret_cast<CollectionLockedFn>(dlsym(k.lib, "secret_collection_get_locked"));
+        k.object_unref = reinterpret_cast<ObjectUnrefFn>(dlsym(k.lib, "g_object_unref"));  // GObject, loaded with it
         if (!k.store || !k.lookup || !k.clear || !k.password_free || !k.error_free) {
             dlclose(k.lib);
             k = Library{};
@@ -230,6 +245,37 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
         return make_error("The Secret Service cannot store '" + account + "' of '" + app + "': " + take_error(l, error),
                           kHint);
     }
+    return {};
+}
+
+// libsecret's lookup answers "not found" (no error) for an item in a locked collection whose unlock prompt was dismissed: a
+// marked item is only lost when the default collection (where system_write puts items) is unlocked.
+Result<void> system_confirm_gone(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
+    const Library& l = library();
+    if (!l.service_get || !l.collection_for_alias || !l.collection_locked || !l.object_unref) return {};
+    const std::string app(call.appId), account = item_account(item, name);
+    const auto cannot_tell = [&](const std::string& reason) -> Result<void> {
+        why = SecretStoreFailure::Unavailable;
+        return make_error("The Secret Service does not find '" + account + "' of '" + app +
+                              "', which was made, and cannot tell whether it is gone: " + reason,
+                          "Unlock the keyring (the desktop asks for the login password; Seahorse or KDE Wallet "
+                          "unlock it too) and try again. Nothing was changed.");
+    };
+    GError* error = nullptr;
+    void* service = l.service_get(0, nullptr, &error);  // SECRET_SERVICE_NONE
+    if (!service) return cannot_tell("the Secret Service does not answer: " + take_error(l, error));
+    if (error) l.error_free(error);
+    error = nullptr;
+    void* collection = l.collection_for_alias(service, "default", 0, nullptr, &error);  // SECRET_COLLECTION_NONE
+    l.object_unref(service);
+    if (error) {
+        if (collection) l.object_unref(collection);
+        return cannot_tell("its default keyring cannot be opened: " + take_error(l, error));
+    }
+    if (!collection) return {};  // no default keyring any more: what was in it is gone
+    const bool locked = l.collection_locked(collection) != 0;
+    l.object_unref(collection);
+    if (locked) return cannot_tell("the default keyring is locked (its unlock prompt was dismissed)");
     return {};
 }
 

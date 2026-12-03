@@ -174,9 +174,18 @@ counter that refuses an older save put back. No script API reaches it yet; it is
   secret), so making an item also leaves a mark next to the record (`<name>.key-made`, `<name>.counter-made`; IndexedDB
   entries on the web). A marked item that is gone is `KeyLost` or `CounterLost`, never a fresh start: no new key that would
   turn every sealed save unreadable, no counter back at 0 that would accept a save put back; a counter missing next to its
-  key is `CounterLost` too. On macOS and iOS an item the record says was made and the keychain no longer has is `KeyLost`
-  as well. The game decides (tell the player, start over with `secret_store_erase`). Deleting the items and the app's whole
-  data folder looks like a new install.
+  key is `CounterLost` too. A store that answers "not found" for an item it cannot see right now is not taken at its word:
+  before a marked item is reported lost, Linux checks whether the default keyring is locked (the player dismissed the
+  unlock prompt) and then fails with `Unavailable` ("unlock the keyring"), and a macOS build without the entitlement of an
+  app recorded in the data protection keychain gets `Unavailable`, never "absent". The game decides (tell the player,
+  start over with `secret_store_erase`). Deleting the items and the app's whole data folder looks like a new install.
+- **Android backups.** Keystore keys never leave the device, and the no-backup folder (marks, record, counters) is never
+  backed up. The exported player turns Auto Backup off (`android:allowBackup="false"`), but a device-to-device transfer
+  (Android 12 and later) still copies the app's other files: on the new device the save files arrive without their key,
+  marks and counters, so it looks like a new install, a new key is made, and saves sealed with the old key do not open
+  there (no `KeyLost`: nothing on the new device says a key existed). A game either keeps sealed saves out of the transfer
+  (an `android:dataExtractionRules` file that excludes their folder) or lives with it: it tells the player that a sealed
+  save that does not open came from another device, and starts over or ignores it.
 - **Threads and processes.** Every call is synchronous and takes the store's process mutex (the first call probes the
   system store before it, so a slow probe holds up only the callers that need it); key creation and counter updates also
   take an OS lock on `<folder>/lock` (`flock`, `LockFileEx`; the system releases it when a process dies), and the key is
@@ -186,8 +195,9 @@ counter that refuses an older save put back. No script API reaches it yet; it is
 - **macOS signing.** The data protection keychain needs an app signed with a `keychain-access-groups` (or
   `com.apple.application-identifier`) entitlement; the store reads the running program's entitlements
   (`SecTaskCopyValueForEntitlement`) and otherwise uses the login keychain (ad hoc, unsigned, and Developer ID builds
-  without that entitlement). The record names the keychain the first item went to, and a build that cannot open it gets
-  `Unavailable`, never new keys in the other one. macOS ties a login-keychain item to the code signature that made it: a
+  without that entitlement). The record names the keychain that holds the app's first item (where it was found, or where
+  it was made), so an old login-keychain item stays readable under its record, and a build that cannot open the recorded
+  keychain gets `Unavailable`, never new keys in the other one. macOS ties a login-keychain item to the code signature that made it: a
   Developer ID signature keeps access across updates, an ad hoc one changes with every build, so macOS may ask the player
   to allow access after an update. A sandboxed Mac App Store build reaches the keychain through its team's access group;
   its app data folder is inside its container.
