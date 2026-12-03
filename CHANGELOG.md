@@ -6,6 +6,14 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **A protected secret store for the engine (`fa/platform/secret_store.h`).** Per-app keys and counters kept by the
+  operating system: the Keychain on macOS and iOS, DPAPI and the Credential Manager on Windows, the Secret Service
+  (libsecret, loaded at run time) on Linux, and a file fallback readable by the user only where the system has no store
+  (a headless Linux box, Steam Deck's game mode). A caller never gets a key, only HMAC-SHA256 bytes derived from it; a
+  counter only goes up and refuses a lower value. An app's keys stay in the store where they were made. Android and the
+  web have no backend yet (every call reports that). It is the base of save protection; no script API reaches it yet
+  ([Secret store](docs/design/ARCHITECTURE_RUNTIME.md#secret-store)).
+
 ## 0.43.0
 
 Protected game files (M148): a release export encrypts and signs the game's pack on desktop, Android, iOS and the web, with keys the player carries in a slot patched at export; a changed or damaged file stops the game with a message that asks to install it again; `game.integrity()` tells a game what was checked about its own files and its program; release builds ship scripts without their source map, and `script.symbolicate` turns a release stack trace back into file and line; and `project.export` and `project.validate` scan what a game is about to ship for secrets and source art. On Windows, mesh materials compile their shaders about twice as fast.

@@ -120,6 +120,55 @@ request is `(method, args)` and gets one answer, a result or `{code, message, hi
   every connection without events; reconnects with backoff run in `factoria.js` on the engine clock.
 Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTICS.md](../ANALYTICS.md).
 
+## Secret store
+`fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
+not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a
+counter that refuses an older save put back. No script API reaches it yet; it is C++ for the engine's own features.
+- **Keys never leave the store.** `secret_store_derive(appId, name, info)` returns HMAC-SHA256(key, info), never the key, so
+  a backend whose key cannot be read (a non-extractable WebCrypto key, an Android Keystore key) can compute it itself. The
+  key is made the first time (32 bytes from the OS CSPRNG) and the same `info` gives the same bytes in every run.
+  `secret_store_counter` reads a counter (0 when never raised); `secret_store_raise_counter` refuses a lower value
+  (`SecretStoreFailure::Refused`) and changes nothing. `secret_store_erase` removes both items of a name.
+  `secret_store_last_failure()` says why the last call on the thread failed (`InvalidArgument`, `Refused`, `Busy`,
+  `Unavailable`, `Damaged`, `SystemError`), so a caller tells a rollback from a locked keyring without reading text.
+- **Where.** macOS and iOS: Keychain generic-password items (service = the app id, account `factoria.key.<name>` /
+  `factoria.counter.<name>`; in the data protection keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and never
+  synchronized). Windows: the key as a DPAPI blob (user scope, entropy bound to app id and name) in
+  `%LOCALAPPDATA%\<app id>\secret-store\<name>.dpapi`, the counter as a generic credential `FactorIA/<app id>/counter/<name>`
+  of the Credential Manager (local machine), so copying the app's folder back does not bring back an older counter. Linux:
+  the Secret Service through libsecret loaded with `dlopen` (nothing linked; schema `org.factoria.SecretStore`, attributes
+  `app` and `item`, the default keyring). Where the system store does not answer (no libsecret, no D-Bus session, no
+  keyring as in Steam Deck's game mode, a Windows session without the Credential Manager): the file fallback, a random key
+  file and a counter file readable by the user only (`fs::write_private`, atomic replace; a key file is only ever created)
+  in `<app data>/<app id>/secret-store/` (macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, Linux
+  `$XDG_DATA_HOME` or `~/.local/share`). It protects nothing against the player, and `secret_store_info()` says so. Android
+  and the web have no backend yet: every call fails with `Unavailable` (no file fallback there, so the Keystore and
+  WebCrypto backends to come do not find a key made in a file). `secret_store_prepare(appId, names, done)` is the step
+  those asynchronous stores will need before the synchronous calls; on the desktop it checks the names and calls `done`
+  before it returns.
+- **One place per app.** The first item of an app writes `<app data>/<app id>/secret-store/backend` (`keychain`,
+  `dpapi+credman`, `secret-service` or `file`); later calls use that store even when another one is there now, and fail
+  with `Unavailable` when it is not reachable, so a key never silently changes (a Linux game whose keys are in the desktop
+  keyring fails in a session without it; it does not make new keys in a file). A damaged item (wrong size, not a number, a
+  DPAPI blob of another user) is `Damaged` and never replaced.
+- **Threads and processes.** Every call is synchronous and takes the store's process mutex; key creation and counter
+  updates also take an OS lock on `<folder>/lock` (`flock`, `LockFileEx`; the system releases it when a process dies), so
+  two copies of a game make one key and never lower a counter. A lock held longer than 5 s (a safety net) is `Busy`, as is
+  a file another program holds open on Windows. Calls cost milliseconds: at load and save time, never per frame or on the
+  editor's UI thread.
+- **macOS signing.** The data protection keychain needs an app signed with a `keychain-access-groups` (or
+  `com.apple.application-identifier`) entitlement; the store reads the running program's entitlements
+  (`SecTaskCopyValueForEntitlement`) and otherwise uses the login keychain (ad hoc, unsigned, and Developer ID builds
+  without that entitlement). macOS ties a login-keychain item to the code signature that made it: a Developer ID
+  signature keeps access across updates, an ad hoc one changes with every build, so macOS may ask the player to allow
+  access after an update. Reads look in both keychains, so a game that gains the entitlement in an update keeps its old
+  items. A sandboxed Mac App Store build reaches the keychain through its team's access group; its app data folder is
+  inside its container.
+- **Tests never touch the real store.** `secret_store_use_directory(base)` and `secret_store_use_memory()` replace it for
+  the process; every ctest test gets `FA_SECRET_STORE_DIR=<build>/test-cache/secret-store`, which does the same. The
+  platform tests run the file and memory backends; the real store runs only with `FA_TEST_REAL_SECRET_STORE=1` (it can
+  show a keychain prompt).
+
 ## Localization
 Text lives in string tables, `locales/<language>.json`, and the engine shows the player's language (docs:
 [LOCALIZATION.md](../LOCALIZATION.md)).
