@@ -448,28 +448,61 @@ bool keep_damaged(const std::filesystem::path& file, const std::string& text, co
 
 storage_files::KeyMaterial Impl::storage_material() const {
     storage_files::KeyMaterial m;
-    if (host) host->storage_key_material(m.secret, m.gameId);
+    if (host) {
+        host->storage_key_material(m.secret, m.gameId);
+        m.appId = host->storage_secret_store_app();
+    }
+    m.cache = &storeCache;
     return m;
 }
 
-void Impl::storage_write(const std::string& key, bool compress, bool encrypt, std::string* encodeError) {
+bool Impl::storage_plan_seal(const std::string& key, bool rollback, storage_files::SealPlan& plan,
+                             storage_files::Reason& reason, std::string& error) {
+    const auto planned = storageCounters.find(key);
+    auto r = storage_files::plan_seal(storage_material(), key, rollback,
+                                      planned == storageCounters.end() ? 0 : planned->second, reason);
+    if (!r) {
+        error = r.error().message + (r.error().hint.empty() ? "" : ". " + r.error().hint);
+#if defined(__EMSCRIPTEN__)
+        if (rollback && reason == storage_files::Reason::Unavailable && host &&
+            !host->storage_secret_store_app().empty()) {
+            // The browser's store answers later: ask it for this key's counter now, the next try finds it ready.
+            secret_store_prepare(host->storage_secret_store_app(), {storage_files::counter_name(key)});
+            error += " (the browser's store was asked for this save's counter: try again in a moment)";
+        }
+#endif
+        return false;
+    }
+    plan = std::move(r.value());
+    if (!plan.fallbackNote.empty() && !storageFallbackLogged) {  // once per run: a save does not log on every write
+        storageFallbackLogged = true;
+        log(LogLevel::Warn, "script",
+            "saves are sealed with the project's secret alone (the v1 key): " + plan.fallbackNote);
+    }
+    if (plan.counter) storageCounters[key] = plan.counter;
+    return true;
+}
+
+void Impl::storage_write(const std::string& key, bool compress, storage_files::SealPlan* seal, std::string* encodeError,
+                         storage_files::Reason* reason) {
     const std::string valueText = storage[key].dump(-1, ' ', false, Json::error_handler_t::replace);
-    crypto::Key sealKey{};
-    auto fail = [&](const std::string& what, const Error& e) {
+    storage_files::Seal sealing;
+    if (seal && seal->key) {
+        sealing.key = seal->key.get();
+        sealing.version = seal->version;
+        sealing.counter = seal->counter;
+    }
+    auto encoded = storage_files::encode_sealed(key, valueText, compress, sealing);
+    if (seal) seal->key.reset();  // zeroes the key
+    if (!encoded) {
+        const std::string what = "cannot encode storage key '" + key + "'";
+        const Error& e = encoded.error();
         if (encodeError)
             *encodeError = what + ": " + e.message + (e.hint.empty() ? "" : ". " + e.hint);
         else
             log(LogLevel::Warn, "script", what + ": " + e.message);
-    };
-    if (encrypt) {
-        auto k = storage_files::derive_key(storage_material(), key);
-        if (!k) return fail("cannot encrypt storage key '" + key + "'", k.error());
-        sealKey = k.value();
-        crypto::secure_zero(k.value());
+        return;
     }
-    auto encoded = storage_files::encode(key, valueText, compress, encrypt ? &sealKey : nullptr);
-    crypto::secure_zero(sealKey);
-    if (!encoded) return fail("cannot encode storage key '" + key + "'", encoded.error());
     const std::string& text = encoded.value();
     const std::filesystem::path file = storage_files::dir() / storage_files::file_name(key);
     auto r = fs::write_bytes(file.generic_string(), text.data(), text.size());  // temporary file, then rename: atomic
@@ -478,8 +511,70 @@ void Impl::storage_write(const std::string& key, bool compress, bool encrypt, st
             "cannot write " + file.string() + " for storage key '" + key + "': " + r.error().message);
         return;
     }
-    storageMeta[key] = {compress, static_cast<std::int64_t>(text.size()), encrypt};
+    const bool sealed = seal && sealing.key;
+    storageMeta[key] = {compress, static_cast<std::int64_t>(text.size()), sealed,
+                        false,    sealed ? sealing.version : 1,           sealing.counter != 0};
     fs::user_dir_changed();  // the web build copies the save folder to the browser's storage
+    if (sealing.counter) {   // the store's counter follows the file (see Writer::run)
+        storage_files::Reason why = storage_files::Reason::None;
+        const std::string message =
+            storage_files::raise_counter(seal->appId, seal->counterName, sealing.counter, key, why);
+        if (!message.empty()) {
+            if (reason) *reason = why;
+            if (encodeError)
+                *encodeError = message;
+            else
+                log(LogLevel::Warn, "script", "storage key '" + key + "': " + message);
+        }
+    }
+}
+
+void Impl::prepare_secret_store() {
+#if defined(__EMSCRIPTEN__)
+    if (!host || storageMode != StorageMode::Persistent) return;
+    const std::string app = host->storage_secret_store_app();
+    if (app.empty()) return;  // no store for this project
+    // The counters of the saves that carry one, from the file names' keys (a file is small and read once, at the start).
+    std::vector<std::string> counters;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(storage_files::dir(), ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec) || it->path().extension() != ".json") continue;
+        bool ok = false;
+        const std::string text = read_whole_file(it->path(), ok);
+        if (!ok || text.find("\"counter\"") == std::string::npos) continue;
+        Json j = parse_json_lenient(text);
+        if (j.is_object() && j.contains("counter") && j.contains("key") && j["key"].is_string())
+            counters.push_back(storage_files::counter_name(j["key"].get<std::string>()));
+    }
+    std::weak_ptr<bool> alive = storeAlive;
+    secret_store_prepare_derive(app, {secret_derivation(storage_files::kStoreKeyName, storage_files::kStoreKeyInfo)},
+                                [this, alive, app, counters](Result<void> derived) {
+                                    if (alive.expired()) return;
+                                    if (!derived)
+                                        log(LogLevel::Warn, "script",
+                                            "the browser's secret store is not ready for the saves, so sealed saves "
+                                            "with a store key stay closed: " +
+                                                derived.error().message);
+                                    auto reopen = [this, alive] {
+                                        if (alive.expired()) return;
+                                        // What the first load refused for want of the prepared store opens now; nothing else is touched.
+                                        std::vector<std::filesystem::path> again;
+                                        std::erase_if(storageProblems, [&](const StorageProblem& p) {
+                                            const bool mine = p.reason == "unavailable";
+                                            if (mine) again.push_back(p.file);
+                                            return mine;
+                                        });
+                                        for (const std::filesystem::path& f : again) load_storage_file(f);
+                                    };
+                                    if (counters.empty()) {
+                                        reopen();
+                                        return;
+                                    }
+                                    secret_store_prepare(app, counters, [reopen, alive](Result<void>) {
+                                        if (!alive.expired()) reopen();
+                                    });
+                                });
+#endif
 }
 
 void Impl::storage_remove_file(const std::string& key) {
@@ -491,6 +586,39 @@ void Impl::storage_remove_file(const std::string& key) {
 
 void Impl::storage_drain() { storageWriter.drain(); }
 
+void Impl::load_storage_file(const std::filesystem::path& file) {
+    bool ok = false;
+    const std::string text = read_whole_file(file, ok);
+    if (!ok) return;
+    const storage_files::KeyMaterial material = storage_material();
+    storage_files::Decoded d;
+    std::string problem;
+    if (!storage_files::decode(text, d, problem, &material)) {
+        storageCorrupt = true;
+        if (d.reason != storage_files::Reason::None) {
+            // The file is intact: the secret store is why it does not open now. It stays where it is (a keyring that is
+            // unlocked later opens it) and storage.problems says why; nothing is kept aside or replaced here.
+            storageProblems.push_back({d.key, storage_files::reason_name(d.reason), problem, file});
+            log(LogLevel::Warn, "script",
+                "the storage file " + file.filename().string() + " (" + problem +
+                    ") was left where it is and its value is missing: storage.problems says why");
+            return;
+        }
+        keep_damaged(file, text, "the storage file " + file.filename().string() + " (" + problem + ")");
+        return;
+    }
+    storageMeta[d.key] = {d.compressed,  static_cast<std::int64_t>(text.size()), d.encrypted, true, d.keyVersion,
+                          d.counter != 0};
+    if (d.counter) storageCounters[d.key] = d.counter;
+    if (d.raiseTo) {  // the store's counter is behind the file (see Writer::run): catch it up, one store write
+        storage_files::Reason why = storage_files::Reason::None;
+        const std::string message =
+            storage_files::raise_counter(material.appId, storage_files::counter_name(d.key), d.raiseTo, d.key, why);
+        if (!message.empty()) log(LogLevel::Warn, "script", "storage key '" + d.key + "': " + message);
+    }
+    storage[d.key] = std::move(d.value);
+}
+
 void Impl::load_storage() {
     if (storageLoaded) return;
     storageLoaded = true;
@@ -498,6 +626,9 @@ void Impl::load_storage() {
     storage = Json::object();
     storageMeta.clear();
     storageCorrupt = false;
+    storeCache.clear();  // a load asks the secret store again: its key may have changed since the last one
+    storageProblems.clear();
+    storageCounters.clear();
     const bool hooked = storageTextHook.has_value();
     if (storageMode == StorageMode::Memory && !hooked) return;
     if (hooked) {  // a test: the text stands for an old storage.json; nothing is on disk to read or keep
@@ -519,21 +650,7 @@ void Impl::load_storage() {
     for (std::filesystem::directory_iterator it(storage_files::dir(), ec), end; !ec && it != end; it.increment(ec))
         if (it->is_regular_file(ec) && it->path().extension() == ".json") files.push_back(it->path());
     std::sort(files.begin(), files.end());
-    const storage_files::KeyMaterial material = storage_material();
-    for (const std::filesystem::path& file : files) {
-        bool ok = false;
-        const std::string text = read_whole_file(file, ok);
-        if (!ok) continue;
-        storage_files::Decoded d;
-        std::string problem;
-        if (!storage_files::decode(text, d, problem, &material)) {
-            storageCorrupt = true;
-            keep_damaged(file, text, "the storage file " + file.filename().string() + " (" + problem + ")");
-            continue;
-        }
-        storageMeta[d.key] = {d.compressed, static_cast<std::int64_t>(text.size()), d.encrypted, true};
-        storage[d.key] = std::move(d.value);
-    }
+    for (const std::filesystem::path& file : files) load_storage_file(file);
     // An older storage.json (every key in one file) is split into key files, then set aside: keys that already have a
     // file keep it. The old file is renamed only after every key file is written, so an interruption loses nothing.
     const std::filesystem::path legacy = fs::user_dir() / "storage.json";
@@ -571,7 +688,8 @@ Json Impl::storage_report() {
     storage_drain();
     load_storage();
     struct Row {
-        bool inMemory = false, onDisk = false, compressed = false, encrypted = false;
+        bool inMemory = false, onDisk = false, compressed = false, encrypted = false, rollback = false;
+        int keyVersion = 1;
         std::int64_t bytes = -1;
     };
     std::map<std::string, Row> rows;
@@ -582,6 +700,8 @@ Json Impl::storage_report() {
         if (m != storageMeta.end()) {
             r.compressed = m->second.compressed;
             r.encrypted = m->second.encrypted;
+            r.keyVersion = m->second.keyVersion;
+            r.rollback = m->second.rollback;
             r.bytes = m->second.bytes;
         }
     }
@@ -599,14 +719,18 @@ Json Impl::storage_report() {
             storage_files::Decoded d;
             std::string problem;
             if (!ok || !storage_files::decode(text, d, problem, &material)) {
-                damaged.push_back(
-                    Json::object({{"file", file.generic_string()}, {"problem", ok ? problem : "cannot be read"}}));
+                Json row =
+                    Json::object({{"file", file.generic_string()}, {"problem", ok ? problem : "cannot be read"}});
+                if (ok && d.reason != storage_files::Reason::None) row["reason"] = storage_files::reason_name(d.reason);
+                damaged.push_back(std::move(row));
                 continue;
             }
             Row& r = rows[d.key];
             r.onDisk = true;
             r.compressed = d.compressed;
             r.encrypted = d.encrypted;
+            r.keyVersion = d.keyVersion;
+            r.rollback = d.counter != 0;
             r.bytes = static_cast<std::int64_t>(text.size());
         }
     }
@@ -617,6 +741,8 @@ Json Impl::storage_report() {
                                  {"onDisk", r.onDisk},
                                  {"compressed", r.compressed},
                                  {"encrypted", r.encrypted}});
+        if (r.encrypted) row["keyVersion"] = r.keyVersion;
+        if (r.rollback) row["rollback"] = true;
         if (r.bytes >= 0) row["bytes"] = r.bytes;
         keys.push_back(std::move(row));
     }
@@ -636,9 +762,14 @@ Json Impl::storage_clear_keys(const std::string& key, bool all) {
         for (auto it = storage.begin(); it != storage.end(); ++it) removed.insert(it.key());
         storage = Json::object();
         storageMeta.clear();
-    } else if (storage.erase(key) > 0) {
-        storageMeta.erase(key);
-        removed.insert(key);
+        storageProblems.clear();
+        storageCounters.clear();
+    } else {
+        if (storage.erase(key) > 0) {
+            storageMeta.erase(key);
+            removed.insert(key);
+        }
+        std::erase_if(storageProblems, [&](const StorageProblem& p) { return p.key == key; });
     }
     if (!inTestRun) {
         if (all) {
@@ -4624,53 +4755,99 @@ NATIVE(storageIsEncrypted) {  // (key) -> true / false, undefined when the key i
     auto m = I->storageMeta.find(key);
     return JS_NewBool(ctx, m != I->storageMeta.end() && m->second.encrypted);
 }
-NATIVE(storageSet) {  // (key, value, compress?, encrypt?)
+// The typed failure of a protected save, as scripts get it: { reason, message }. The JS side turns it into an Error with a
+// `reason` property (storage.set throws it, storage.setAsync rejects with it).
+JSValue storage_failure(JSContext* ctx, storage_files::Reason reason, const std::string& message) {
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "reason", JS_NewString(ctx, storage_files::reason_name(reason)));
+    JS_SetPropertyStr(ctx, o, "message", JS_NewString(ctx, message.c_str()));
+    return o;
+}
+
+NATIVE(
+    storageSet) {  // (key, value, compress?, encrypt?, rollback?) -> undefined, or {reason, message} for a secret store failure
     SETUP;
     I->load_storage();
     std::string key = arg_str(ctx, argc, argv, 0);
     if (key.empty()) return throw_err(ctx, "storage.set(key, value): key must be a non-empty string");
     const bool compress = arg_bool(ctx, argc, argv, 2, false);
     const bool encrypt = arg_bool(ctx, argc, argv, 3, false);
-    if (encrypt) {  // nothing changes when the project cannot encrypt (also in a memory run: the same game must work on disk)
-        auto k = storage_files::derive_key(I->storage_material(), key);
-        if (!k)
-            return throw_err(ctx,
-                             "storage.set(key, value, {encrypt: true}): " + k.error().message + ". " + k.error().hint);
-        crypto::secure_zero(k.value());
-    }
+    const bool rollback = arg_bool(ctx, argc, argv, 4, false);
+    const std::string what = std::string("storage.set(key, value") +
+                             (encrypt ? (rollback ? ", {encrypt: true, rollback: true}" : ", {encrypt: true}") : "") +
+                             ")";
     I->storage_drain();  // an earlier setAsync of this key must not land after this write
+    storage_files::SealPlan plan;
+    if (encrypt) {  // nothing changes when the project cannot encrypt (also in a memory run: the same game must work on disk)
+        if (I->storageMode == StorageMode::Persistent) {
+            storage_files::Reason reason = storage_files::Reason::None;
+            std::string error;
+            if (!I->storage_plan_seal(key, rollback, plan, reason, error)) {
+                if (reason != storage_files::Reason::None) return storage_failure(ctx, reason, what + ": " + error);
+                return throw_err(ctx, what + ": " + error);
+            }
+        } else if (auto e = storage_files::check_secret(I->storage_material())) {
+            return throw_err(ctx, what + ": " + e->message + ". " + e->hint);
+        }
+    }
     Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
     if (const std::string deep =
             storage_files::too_deep_problem(key, value.dump(-1, ' ', false, Json::error_handler_t::replace));
         !deep.empty())
         return throw_err(ctx, "storage.set(key, value): " + deep + " Nothing was changed.");
     I->storage[key] = std::move(value);
-    I->storageMeta[key] = {compress, -1, encrypt};
+    I->storageMeta[key] = {compress, -1, encrypt, false, plan.version, plan.counter != 0};
     if (I->storageMode == StorageMode::Persistent) {
         std::string encodeError;
-        I->storage_write(key, compress, encrypt, &encodeError);
-        if (!encodeError.empty())
-            return throw_err(ctx, "storage.set(key, value" + std::string(encrypt ? ", {encrypt: true}" : "") +
-                                      "): the value of '" + key +
-                                      "' was kept in memory but not written: " + encodeError);
+        storage_files::Reason reason = storage_files::Reason::None;
+        I->storage_write(key, compress, encrypt ? &plan : nullptr, &encodeError, &reason);
+        if (!encodeError.empty()) {
+            if (reason != storage_files::Reason::None)  // the file was written; the store's counter did not follow
+                return storage_failure(ctx, reason,
+                                       what + ": the value of '" + key +
+                                           "' was written to its file and kept in memory, but the secret store did not "
+                                           "count the save (the next start counts it): " +
+                                           encodeError);
+            return throw_err(ctx,
+                             what + ": the value of '" + key + "' was kept in memory but not written: " + encodeError);
+        }
     }
     return JS_UNDEFINED;
 }
-NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the answer comes back through storageDeliver
+NATIVE(
+    storageSetAsync) {  // (key, value, compress?, encrypt?, rollback?) -> job id, or {reason, message}; the answer comes back through storageDeliver
     SETUP;
     I->load_storage();
     std::string key = arg_str(ctx, argc, argv, 0);
     if (key.empty()) return throw_err(ctx, "storage.setAsync(key, value): key must be a non-empty string");
     const bool compress = arg_bool(ctx, argc, argv, 2, false);
     const bool encrypt = arg_bool(ctx, argc, argv, 3, false);
+    const bool rollback = arg_bool(ctx, argc, argv, 4, false);
+    const std::string what = std::string("storage.setAsync(key, value") +
+                             (encrypt ? (rollback ? ", {encrypt: true, rollback: true}" : ", {encrypt: true}") : "") +
+                             ")";
     storage_files::Job job;
-    if (encrypt) {  // the key is derived here, on the main thread; the worker only seals
-        auto k = storage_files::derive_key(I->storage_material(), key);
-        if (!k)
-            return throw_err(ctx, "storage.setAsync(key, value, {encrypt: true}): " + k.error().message + ". " +
-                                      k.error().hint);
-        job.sealKey = storage_files::KeyBox(new crypto::Key(k.value()));
-        crypto::secure_zero(k.value());
+    storage_files::SealPlan plan;
+    const bool persist = I->storageMode == StorageMode::Persistent;
+    if (encrypt) {  // the key is chosen here, on the main thread (the secret store is asked here); the worker only seals
+        if (persist) {
+            storage_files::Reason reason = storage_files::Reason::None;
+            std::string error;
+            if (!I->storage_plan_seal(key, rollback, plan, reason, error)) {
+                if (reason != storage_files::Reason::None) return storage_failure(ctx, reason, what + ": " + error);
+                return throw_err(ctx, what + ": " + error);
+            }
+            job.sealKey = std::move(plan.key);
+            job.keyVersion = plan.version;
+            job.counter = plan.counter;
+            job.counterApp = plan.appId;
+            job.counterName = plan.counterName;
+        } else {  // a memory run only measures the size: the project's key stands in for the store's
+            auto k = storage_files::derive_key(I->storage_material(), key);
+            if (!k) return throw_err(ctx, what + ": " + k.error().message + ". " + k.error().hint);
+            job.sealKey = storage_files::KeyBox(new crypto::Key(k.value()));
+            crypto::secure_zero(k.value());
+        }
     }
     Json value = I->to_json(argc > 1 ? argv[1] : JS_NULL);
     if (const std::string deep =
@@ -4678,16 +4855,16 @@ NATIVE(storageSetAsync) {  // (key, value, compress?, encrypt?) -> job id; the a
         !deep.empty())
         return throw_err(ctx, "storage.setAsync(key, value): " + deep + " Nothing was changed.");
     I->storage[key] = std::move(value);  // reads see it at once; the file follows
-    I->storageMeta[key] = {compress, -1, encrypt};
+    I->storageMeta[key] = {compress, -1, encrypt, false, job.keyVersion, job.counter != 0};
     job.id = I->nextStorageJob++;
     job.key = key;
     job.valueText = I->storage[key].dump(-1, ' ', false, Json::error_handler_t::replace);
     job.compress = compress;
     job.encrypt = encrypt;
-    job.persist = I->storageMode == StorageMode::Persistent;
+    job.persist = persist;
     if (job.persist) job.file = storage_files::dir() / storage_files::file_name(key);
     const int id = job.id;
-    I->storageWriter.submit(std::move(job), I->storageMode == StorageMode::Persistent);
+    I->storageWriter.submit(std::move(job), persist);
     return JS_NewInt32(ctx, id);
 }
 NATIVE(storageTooDeep) {  // (key) -> why a value nested past the save limit is refused (storage.set's script side)
@@ -4726,6 +4903,61 @@ NATIVE(storageRemove) {
     if (I->storage.erase(key) > 0) {
         I->storageMeta.erase(key);
         I->storage_remove_file(key);
+    } else if (std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) { return p.key == key; }) > 0) {
+        I->storage_remove_file(key);  // a value the secret store would not open: the game drops it for good
+    }
+    return JS_UNDEFINED;
+}
+NATIVE(storageProblems) {  // [{key, reason, message}]: the sealed values the secret store did not let open at the load
+    SETUP;
+    I->load_storage();
+    Json list = Json::array();
+    for (const Impl::StorageProblem& p : I->storageProblems)
+        list.push_back(Json::object({{"key", p.key}, {"reason", p.reason}, {"message", p.message}}));
+    return I->from_json(list);
+}
+NATIVE(storageResetProtection) {  // (key?) -> undefined, or {reason, message}
+    SETUP;
+    I->load_storage();
+    I->storage_drain();
+    const std::string key = arg_str(ctx, argc, argv, 0);
+    const std::string appId = I->host ? I->host->storage_secret_store_app() : std::string();
+    if (appId.empty() || I->storageMode != StorageMode::Persistent) return JS_UNDEFINED;  // no store, nothing to reset
+    const std::string name = key.empty() ? std::string(storage_files::kStoreKeyName) : storage_files::counter_name(key);
+    auto erased = secret_store_erase(appId, name);
+    if (!erased) {
+        const storage_files::Problem p = storage_files::problem_from_store(erased.error(), "the secret store item");
+        return storage_failure(ctx, p.reason,
+                               "storage.resetProtection(" + (key.empty() ? std::string() : "'" + key + "'") +
+                                   "): " + p.message);
+    }
+    I->storeCache.clear();
+    if (key.empty()) {
+        // A new key: the values sealed with the lost one can never open again. They stay in the folder, kept aside like a
+        // damaged file (the first one is never replaced), and the game starts without them.
+        std::vector<Impl::StorageProblem> keep;
+        for (Impl::StorageProblem& p : I->storageProblems) {
+            if (p.reason != "keyLost") {
+                keep.push_back(std::move(p));
+                continue;
+            }
+            bool ok = false;
+            const std::string text = read_whole_file(p.file, ok);
+            if (ok)
+                keep_damaged(p.file, text, "the storage file " + fs::path_to_utf8(p.file.filename()),
+                             "was sealed with a save key that is lost");
+        }
+        I->storageProblems = std::move(keep);
+    } else {
+        I->storageCounters.erase(key);
+        // A value refused for its counter is read again now: without the counter it opens (and the store counts from it).
+        std::vector<std::filesystem::path> again;
+        std::erase_if(I->storageProblems, [&](const Impl::StorageProblem& p) {
+            const bool mine = p.key == key && (p.reason == "rolledBack" || p.reason == "counterLost");
+            if (mine) again.push_back(p.file);
+            return mine;
+        });
+        for (const std::filesystem::path& f : again) I->load_storage_file(f);
     }
     return JS_UNDEFINED;
 }
@@ -5850,14 +6082,16 @@ const Reg kRegs[] = {
     R(graphicsDetect, 0),
     R(storageGet, 2),
     R(storageIsEncrypted, 1),
-    R(storageSet, 4),
-    R(storageSetAsync, 4),
+    R(storageSet, 5),
+    R(storageSetAsync, 5),
     R(storageTooDeep, 1),
     R(storageSize, 1),
     R(storageRemove, 1),
     R(storageKeys, 0),
     R(storageClear, 0),
     R(storageCorrupt, 0),
+    R(storageProblems, 0),
+    R(storageResetProtection, 1),
     R(testStorageText, 1),
     R(callCommand, 2),
     R(commands, 0),

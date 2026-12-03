@@ -6,6 +6,18 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **Saves keep a key the save folder does not hold, and refuse an older file put back.** A sealed save (`storage.set(key, value,
+  {encrypt: true})`) now mixes a secret from the system's store (Keychain, Keystore, DPAPI, Secret Service, WebCrypto) into its
+  key (file format `"keyVersion": 2`), so a save copied to another device does not open; where there is no store the key of
+  before is used and a file of before always opens. `{encrypt: true, rollback: true}` numbers each write of that key and keeps the
+  number in the store, so an older file put back is refused. A save the store keeps from opening says why: `storage.problems`
+  lists `{key, reason, message}` (`keyLost`, `counterLost`, `rolledBack`, `unavailable`, `busy`), the file stays in place,
+  `set` and `setAsync` throw and reject with the same `.reason`, and `storage.resetProtection(key?)` is the game's way to start fresh
+  or accept a file. `storage.list` shows `keyVersion` and `rollback` (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves").
+  Also: a private file write (`fs::write_private_new`) deletes only the leftover temporary files of a crashed write that are a minute
+  old, never another writer's file in flight; the Android store publishes its security level without a data race; the Apple store
+  forgets which keychain it last used at every call.
+
 - **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
   strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,
   SHA-384) signature checks, certificate chains up to a pinned root at a time the caller gives, and JWS tokens (ES256, ES384,

@@ -1,6 +1,7 @@
 #include "script_storage.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 
 #include "fa/core/compress.h"
@@ -61,32 +62,192 @@ std::string file_name(const std::string& key) {
 namespace {
 constexpr const char* kEncName = "chacha20poly1305";
 constexpr const char* kContext = "factoria.storage.v1:";
+constexpr const char* kContextV2 = "factoria.storage.v2:";
 constexpr std::size_t kMinSecretSize = 16;  // a random secret is 64 hex characters; shorter is a typed word, not a key
 }  // namespace
 
-Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& key) {
+const char* reason_name(Reason reason) {
+    switch (reason) {
+        case Reason::None: return "";
+        case Reason::KeyLost: return "keyLost";
+        case Reason::CounterLost: return "counterLost";
+        case Reason::RolledBack: return "rolledBack";
+        case Reason::Unavailable: return "unavailable";
+        case Reason::Busy: return "busy";
+    }
+    return "";
+}
+
+std::string counter_name(const std::string& key) {
+    const crypto::Digest d = crypto::sha256(crypto::as_bytes(key));
+    static const char* const hex = "0123456789abcdef";
+    std::string out = "sv-";
+    for (std::size_t i = 0; i < 16; ++i) {
+        out.push_back(hex[d[i] >> 4]);
+        out.push_back(hex[d[i] & 15]);
+    }
+    return out;
+}
+
+std::optional<Error> check_secret(const KeyMaterial& material) {
     if (material.secret.empty())
-        return make_error(
+        return Error{
             "this project has no storage encryption secret, so a value cannot be encrypted or decrypted",
             "Create it once with `factoria call project.create_storage_secret` (the same command runs from the editor "
             "console or MCP): it writes a random \"storage\": {\"encryptionSecret\"} into factoria.json. Commit that "
             "file "
             "and keep the secret: saves written with another one cannot be opened. "
             "docs/scripting/SCRIPTING_UI_SCENES.md, "
-            "\"Encrypted saves\".");
+            "\"Encrypted saves\"."};
     if (material.secret.size() < kMinSecretSize)
-        return make_error("storage.encryptionSecret in factoria.json is too short to be a key (" +
-                              std::to_string(material.secret.size()) + " characters, at least 16 needed)",
-                          "Do not write it by hand: delete the field and run `factoria call "
-                          "project.create_storage_secret` for a random one (saves written with the old secret cannot "
-                          "be opened afterwards).");
-    auto okm = crypto::hkdf_sha256(crypto::as_bytes(material.secret), crypto::as_bytes(material.gameId),
-                                   crypto::as_bytes(std::string(kContext) + key), crypto::kKeySize);
+        return Error{"storage.encryptionSecret in factoria.json is too short to be a key (" +
+                         std::to_string(material.secret.size()) + " characters, at least 16 needed)",
+                     "Do not write it by hand: delete the field and run `factoria call "
+                     "project.create_storage_secret` for a random one (saves written with the old secret cannot "
+                     "be opened afterwards)."};
+    return std::nullopt;
+}
+
+namespace {
+Result<crypto::Key> hkdf_key(const std::string& ikmText, const SecretBytes* storeBytes, const KeyMaterial& material,
+                             const char* context, const std::string& key) {
+    crypto::Bytes ikm(ikmText.begin(), ikmText.end());
+    if (storeBytes) ikm.insert(ikm.end(), storeBytes->begin(), storeBytes->end());
+    auto okm = crypto::hkdf_sha256(ikm, crypto::as_bytes(material.gameId), crypto::as_bytes(std::string(context) + key),
+                                   crypto::kKeySize);
+    crypto::secure_zero(ikm.data(), ikm.size());
     if (!okm) return okm.error();
     crypto::Key k{};
     std::copy(okm.value().begin(), okm.value().end(), k.begin());
     crypto::secure_zero(okm.value().data(), okm.value().size());
     return k;
+}
+}  // namespace
+
+Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& key) {
+    if (auto e = check_secret(material)) return *e;
+    return hkdf_key(material.secret, nullptr, material, kContext, key);
+}
+
+Result<crypto::Key> derive_key_v2(const KeyMaterial& material, const std::string& key, const SecretBytes& storeBytes) {
+    if (auto e = check_secret(material)) return *e;
+    return hkdf_key(material.secret, &storeBytes, material, kContextV2, key);
+}
+
+Problem problem_from_store(const Error& error, const std::string& what) {
+    Problem p;
+    const std::string detail = error.message + (error.hint.empty() ? "" : " " + error.hint);
+    switch (secret_store_last_failure()) {
+        case SecretStoreFailure::KeyLost:
+            p.reason = Reason::KeyLost;
+            p.message =
+                "the secret store has lost this game's save key (it was removed in Keychain Access, the Credential "
+                "Manager or the keyring, or a backup without it was restored), so the saves sealed with it cannot be "
+                "opened on this device. Tell the player; the game can start fresh with storage.resetProtection() "
+                "(a new key, the old files are kept aside), or the player can restore the backup that holds the key. "
+                "(" +
+                detail + ")";
+            break;
+        case SecretStoreFailure::CounterLost:
+            p.reason = Reason::CounterLost;
+            p.message = "the secret store has lost " + what +
+                        ", which was made before: it was removed by hand or by a cleaner, so nothing can tell whether "
+                        "this save is the latest one. Treat the save as suspicious; storage.resetProtection(key) "
+                        "accepts it and starts counting again. (" +
+                        detail + ")";
+            break;
+        case SecretStoreFailure::Busy:
+            p.reason = Reason::Busy;
+            p.message =
+                "the secret store is busy (another copy of the game or another program holds it): try again in a "
+                "moment. (" +
+                detail + ")";
+            break;
+        default:
+            p.reason = Reason::Unavailable;
+            p.message = "the secret store does not answer: " + detail +
+                        " If the system's keyring is locked, unlock it (the login or default keyring) and try again.";
+            break;
+    }
+    return p;
+}
+
+bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& problem) {
+    if (material.cache && material.cache->secret) {
+        out = *material.cache->secret;
+        return true;
+    }
+    if (material.appId.empty()) {
+        problem = {Reason::Unavailable,
+                   "this host has no secret store (a tool or test that runs the game without one), so a save sealed "
+                   "with it cannot be opened here"};
+        return false;
+    }
+    auto r = secret_store_derive(material.appId, kStoreKeyName, kStoreKeyInfo);
+    if (!r) {
+        problem = problem_from_store(r.error(), "the save key");
+        return false;
+    }
+    out = r.value();
+    if (material.cache) material.cache->secret = out;
+    return true;
+}
+
+Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, bool rollback,
+                           std::uint64_t plannedBefore, Reason& reason) {
+    reason = Reason::None;
+    if (auto e = check_secret(material)) return *e;
+    SealPlan plan;
+    SecretBytes storeBytes{};
+    Problem problem;
+    if (!store_secret(material, storeBytes, problem)) {
+        if (problem.reason == Reason::Unavailable && !rollback) {  // no store here: today's key, said in the log
+            auto k = derive_key(material, key);
+            if (!k) return k.error();
+            plan.key = KeyBox(new crypto::Key(k.value()));
+            crypto::secure_zero(k.value());
+            plan.fallbackNote = problem.message;
+            return plan;
+        }
+        reason = problem.reason;
+        return Error{problem.message, ""};
+    }
+    auto k = derive_key_v2(material, key, storeBytes);
+    crypto::secure_zero(storeBytes.data(), storeBytes.size());
+    if (!k) return k.error();
+    plan.key = KeyBox(new crypto::Key(k.value()));
+    crypto::secure_zero(k.value());
+    plan.version = 2;
+    if (rollback) {
+        plan.appId = material.appId;
+        plan.counterName = counter_name(key);
+        auto c = secret_store_counter(plan.appId, plan.counterName);
+        if (!c) {
+            const Problem p = problem_from_store(c.error(), "the rollback counter of storage key '" + key + "'");
+            reason = p.reason;
+            return Error{p.message, ""};
+        }
+        const std::uint64_t now = std::max(c.value().value_or(0), plannedBefore);
+        plan.counter = now == UINT64_MAX ? now : now + 1;
+    }
+    return plan;
+}
+
+std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
+                          const std::string& key, Reason& reason) {
+    reason = Reason::None;
+    auto r = secret_store_raise_counter(appId, counterName, value);
+    if (r) return {};
+    if (secret_store_last_failure() == SecretStoreFailure::Refused) {
+        reason = Reason::RolledBack;
+        return "the save number " + std::to_string(value) + " of '" + key +
+               "' is lower than the one the secret store holds, so another copy of the game saved a newer one in the "
+               "meantime (" +
+               r.error().message + "): this write is older than that save";
+    }
+    const Problem p = problem_from_store(r.error(), "the rollback counter of storage key '" + key + "'");
+    reason = p.reason;
+    return p.message;
 }
 
 std::string too_deep_problem(const std::string& key, const std::string& valueText) {
@@ -119,21 +280,43 @@ std::string too_deep_message(const std::string& key, const std::string& howDeep)
            "nesting them.";
 }
 
+namespace {
+// The associated data of a sealed blob: "zlib" or "json" for a v1 file (as always), and for a v2 file also its version and its
+// save number, so a changed "keyVersion" or "counter" field (neither is otherwise authenticated) fails to open.
+std::string blob_aad(bool zlibbed, int version, std::uint64_t counter) {
+    const char* format = zlibbed ? "zlib" : "json";
+    if (version < 2) return format;
+    return std::string("factoria.save.v2;") + format + ";counter=" + (counter ? std::to_string(counter) : "none");
+}
+}  // namespace
+
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
                            const crypto::Key* sealKey) {
+    Seal seal;
+    seal.key = sealKey;
+    return encode_sealed(key, valueText, compress, seal);
+}
+
+Result<std::string> encode_sealed(const std::string& key, const std::string& valueText, bool compress,
+                                  const Seal& seal) {
     if (const std::string deep = too_deep_problem(key, valueText); !deep.empty())
         return make_error("cannot save: " + deep, "Flatten the value.");
     const std::string keyText = Json(key).dump(-1, ' ', false, Json::error_handler_t::replace);
-    if (!sealKey) {
+    if (!seal.key) {
         if (!compress) return "{\"key\": " + keyText + ", \"value\": " + valueText + "}\n";
         const std::string z = zlib_compress(valueText);
         return "{\"key\": " + keyText + ", \"z\": \"zlib\", \"n\": " + std::to_string(valueText.size()) +
                ", \"data\": \"" + base64_encode(z.data(), z.size()) + "\"}\n";
     }
     const std::string body = compress ? zlib_compress(valueText) : valueText;
-    auto blob = crypto::seal_blob(*sealKey, crypto::as_bytes(std::string_view(compress ? "zlib" : "json")), body);
+    const std::string aad = blob_aad(compress, seal.version, seal.counter);
+    auto blob = crypto::seal_blob(*seal.key, crypto::as_bytes(aad), body);
     if (!blob) return blob.error();
     std::string out = "{\"key\": " + keyText + ", \"enc\": \"" + kEncName + "\"";
+    if (seal.version >= 2) {
+        out += ", \"keyVersion\": 2";
+        if (seal.counter) out += ", \"counter\": " + std::to_string(seal.counter);
+    }
     if (compress) out += ", \"z\": \"zlib\", \"n\": " + std::to_string(valueText.size());
     out += ", \"data\": \"" + base64_encode(blob.value().data(), blob.value().size()) + "\"}\n";
     return out;
@@ -182,22 +365,86 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
             problem = "it is encrypted and this reader has no key";
             return false;
         }
-        auto key = derive_key(*material, out.key);
-        if (!key) {
-            problem = "it is encrypted and cannot be opened: " + key.error().message + " " + key.error().hint;
-            return false;
+        int keyVersion = 1;
+        if (j.contains("keyVersion")) {
+            if (!j["keyVersion"].is_number_integer() || j["keyVersion"].get<std::int64_t>() != 2) {
+                problem = "its \"keyVersion\" is not 2 (a save from a newer engine version, or a hand edit)";
+                return false;
+            }
+            keyVersion = 2;
         }
-        auto opened =
-            crypto::open_blob(key.value(), crypto::as_bytes(std::string_view(zlibbed ? "zlib" : "json")), body);
-        crypto::secure_zero(key.value());
+        std::uint64_t counter = 0;
+        if (j.contains("counter")) {
+            if (keyVersion != 2 || !j["counter"].is_number_unsigned() || j["counter"].get<std::uint64_t>() == 0) {
+                problem = "its \"counter\" is not a save number of at least 1 next to \"keyVersion\": 2";
+                return false;
+            }
+            counter = j["counter"].get<std::uint64_t>();
+        }
+        crypto::Key key{};
+        if (keyVersion == 2) {
+            SecretBytes storeBytes{};
+            Problem why;
+            if (!store_secret(*material, storeBytes, why)) {
+                out.reason = why.reason;
+                problem = "it is sealed with the secret store of the device and cannot be opened now: " + why.message;
+                return false;
+            }
+            auto k = derive_key_v2(*material, out.key, storeBytes);
+            crypto::secure_zero(storeBytes.data(), storeBytes.size());
+            if (!k) {
+                problem = "it is encrypted and cannot be opened: " + k.error().message + " " + k.error().hint;
+                return false;
+            }
+            key = k.value();
+            crypto::secure_zero(k.value());
+        } else {
+            auto k = derive_key(*material, out.key);
+            if (!k) {
+                problem = "it is encrypted and cannot be opened: " + k.error().message + " " + k.error().hint;
+                return false;
+            }
+            key = k.value();
+            crypto::secure_zero(k.value());
+        }
+        const std::string aad = blob_aad(zlibbed, keyVersion, counter);
+        auto opened = crypto::open_blob(key, crypto::as_bytes(aad), body);
+        crypto::secure_zero(key);
         if (!opened) {
             problem =
                 "its encrypted value failed authentication: the save was modified or damaged, or it was written with "
                 "another storage.encryptionSecret or another game id (\"id\" in factoria.json), or it was copied from "
-                "another storage key (" +
-                opened.error().message + ")";
+                "another storage key" +
+                std::string(keyVersion == 2 ? " or from another machine (a v2 save is sealed with a key of the secret "
+                                              "store of the device that wrote it)"
+                                            : "") +
+                " (" + opened.error().message + ")";
             return false;
         }
+        if (counter) {  // a save number: an older copy than the store's last write was put back
+            auto c = secret_store_counter(material->appId, counter_name(out.key));
+            if (!c) {
+                const Problem p =
+                    problem_from_store(c.error(), "the rollback counter of storage key '" + out.key + "'");
+                out.reason = p.reason;
+                problem = p.message;
+                return false;
+            }
+            const std::optional<std::uint64_t>& last = c.value();
+            if (last && counter < *last) {
+                out.reason = Reason::RolledBack;
+                problem = "an older copy of this save was put back: the file holds save number " +
+                          std::to_string(counter) + " of '" + out.key + "', and this device last wrote number " +
+                          std::to_string(*last) +
+                          ". The newer save is gone from this folder; the game can accept the old one with "
+                          "storage.resetProtection('" +
+                          out.key + "') or ask the player to restore the newer file";
+                return false;
+            }
+            if (!last || counter > *last) out.raiseTo = counter;
+            out.counter = counter;
+        }
+        out.keyVersion = keyVersion;
         body = std::move(opened.value());
     }
     std::string plain;
@@ -262,7 +509,11 @@ void Writer::run(Job& job) {
         job.error = "no encryption key was given for an encrypted write";
         return;
     }
-    auto encoded = encode(job.key, job.valueText, job.compress, job.encrypt ? job.sealKey.get() : nullptr);
+    Seal seal;
+    seal.key = job.encrypt ? job.sealKey.get() : nullptr;
+    seal.version = job.keyVersion;
+    seal.counter = job.counter;
+    auto encoded = encode_sealed(job.key, job.valueText, job.compress, seal);
     job.sealKey.reset();  // zeroes the key
     if (!encoded) {
         job.ok = false;
@@ -276,6 +527,16 @@ void Writer::run(Job& job) {
     if (!r) {
         job.ok = false;
         job.error = r.error().message;
+        return;
+    }
+    // The counter follows the file: a write that fails leaves the store where it was, so the older file that stays is not
+    // taken for a rolled back one. A crash in between leaves a file numbered above the store's, which the next load accepts.
+    if (job.counter) {
+        const std::string why = raise_counter(job.counterApp, job.counterName, job.counter, job.key, job.reason);
+        if (!why.empty()) {
+            job.ok = false;
+            job.error = why;
+        }
     }
 }
 

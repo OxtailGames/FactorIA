@@ -249,7 +249,10 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
 }
 
 // libsecret's lookup answers "not found" (no error) for an item in a locked collection whose unlock prompt was dismissed: a
-// marked item is only lost when the default collection (where system_write puts items) is unlocked.
+// marked item is only lost when the default collection (where system_write puts items) is unlocked. Only that collection is
+// checked although secret_password_lookup_sync searches every collection: this store only ever writes to "default", so an
+// item the player moved by hand to another keyring is found by the lookup; if that keyring is locked, the lookup misses it,
+// the default one is unlocked, and it is reported gone (KeyLost / CounterLost) until the item is moved back or unlocked.
 Result<void> system_confirm_gone(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
     const Library& l = library();
     if (!l.service_get || !l.collection_for_alias || !l.collection_locked || !l.object_unref) return {};

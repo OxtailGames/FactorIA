@@ -330,6 +330,7 @@ public:
     CommandRegistry& commands() override;
     Json project_settings() const override;
     void storage_key_material(std::string& secret, std::string& gameId) const override;
+    std::string storage_secret_store_app() const override;
     Vec2 design_size() const override;
     double fixed_dt() const override;
     Clipboard* clipboard() override;  // the system's in a game window, an in-memory one everywhere else

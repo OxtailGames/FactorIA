@@ -123,7 +123,9 @@ Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTI
 ## Secret store
 `fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
 not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a
-counter that refuses an older save put back. No script API reaches it yet; it is C++ for the engine's own features.
+counter that refuses an older save put back. The saves use it (`engine/script/src/script_storage.cpp`: key `save`, info
+`factoria.storage.v2`, one counter per `{rollback: true}` key; docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"); no other
+script API reaches it, the rest is C++ for the engine's own features.
 - **Keys never leave the store.** `secret_store_derive(appId, name, info)` returns HMAC-SHA256(key, info), never the key, so
   a backend whose key cannot be read (a non-extractable WebCrypto key, an Android Keystore key) computes it itself. The
   key is made the first time (32 bytes from the OS CSPRNG, or a key the system makes) together with the counter of the same

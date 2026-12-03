@@ -2596,22 +2596,36 @@
       if (!p) continue;  // asked for by an earlier test file or run
       storageJobs.delete(j.id);
       if (j.ok) p.resolve(j.bytes);
-      else p.reject(new Error(`storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
+      else p.reject(storageError(j.reason, `storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
     }
   }
+  // An Error that carries the typed reason of a secret store failure in .reason ("keyLost", "counterLost", "rolledBack",
+  // "unavailable", "busy"); a failure with no reason has none.
+  function storageError(reason, message) {
+    const e = new Error(message);
+    if (reason) e.reason = reason;
+    return e;
+  }
+  // What a native storage call answered: undefined / a job id, or { reason, message } for a secret store failure.
+  function storageThrow(answer) {
+    if (isObj(answer) && typeof answer.reason === "string") throw storageError(answer.reason, answer.message);
+    return answer;
+  }
   function storageReset() { storageJobs.clear(); }
-  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean } -> [compress, encrypt].
+  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean, rollback?: boolean } -> [compress, encrypt, rollback].
   function storageOptions(fn, options) {
-    if (options === undefined || options === null) return [false, false];
+    if (options === undefined || options === null) return [false, false, false];
     if (!isObj(options)) throw new Error(`${fn}: the options must be an object like { compress: true } or { encrypt: true }, but got ${inspect(options)}`);
     for (const k of Object.keys(options)) {
-      if (k === "compress" || k === "encrypt") continue;
-      const sug = closest(k, ["compress", "encrypt"]);
-      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress and encrypt.`);
+      if (k === "compress" || k === "encrypt" || k === "rollback") continue;
+      const sug = closest(k, ["compress", "encrypt", "rollback"]);
+      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt and rollback.`);
     }
-    for (const k of ["compress", "encrypt"])
+    for (const k of ["compress", "encrypt", "rollback"])
       if (options[k] !== undefined && typeof options[k] !== "boolean") throw new Error(`${fn}: ${k} must be true or false, but got ${inspect(options[k])}`);
-    return [options.compress === true, options.encrypt === true];
+    if (options.rollback === true && options.encrypt !== true)
+      throw new Error(`${fn}: rollback needs encrypt: true (the counter lives inside the sealed file); use { encrypt: true, rollback: true}`);
+    return [options.compress === true, options.encrypt === true, options.rollback === true];
   }
   const storage = {
     get(key, fallback, options) {
@@ -2631,12 +2645,13 @@
     },
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.set(key, value, options)", options);
-      N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt);
+      const [compress, encrypt, rollback] = storageOptions("storage.set(key, value, options)", options);
+      storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback));
     },
     setAsync(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.setAsync(key, value, options)", options);
-      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt);
+      const [compress, encrypt, rollback] = storageOptions("storage.setAsync(key, value, options)", options);
+      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback);
+      if (isObj(id)) return Promise.reject(storageError(id.reason, id.message));  // the secret store refused before the write began
       return new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
     },
     size(key) { return N.storageSize(key); },
@@ -2646,6 +2661,12 @@
     keys() { return N.storageKeys().filter((k) => !k.startsWith("factoria.")); },
     clear() { N.storageClear(); },
     get corrupt() { return N.storageCorrupt(); },
+    // The sealed values the secret store did not let open at the load: [{ key, reason, message }] (docs: "Encrypted saves").
+    get problems() { return N.storageProblems(); },
+    resetProtection(key) {
+      if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?): key must be a non-empty string or nothing, but got ${inspect(key)}`);
+      storageThrow(N.storageResetProtection(key === undefined ? "" : key));
+    },
   };
 
   // rng.create(seed): an independent seeded generator that never touches the world RNG (see rng in docs/SCRIPTING.md).

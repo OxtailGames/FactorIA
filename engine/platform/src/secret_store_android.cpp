@@ -70,10 +70,16 @@ struct Jni {
     std::string failure;       // "<what>: <exception class>: <message>"
     std::string failureClass;  // the exception's class name
     bool framed = false;
+    std::string frameFailure;  // the local frame could not be made (the calls go on without it); never a call's failure
 
     explicit Jni(JNIEnv* e) : env(e) {
         framed = env->PushLocalFrame(64) == 0;
-        if (!framed) ok("PushLocalFrame");
+        if (!framed && env->ExceptionCheck()) {
+            // Out of memory for the frame: the references the Local<> wrappers hold are still freed one by one. The
+            // exception is cleared and kept apart: `failure` says "a call of this sequence failed", and it has not.
+            const JavaError err = android_take_exception(env);
+            frameFailure = "PushLocalFrame: " + err.cls + (err.message.empty() ? "" : ": " + err.message);
+        }
     }
     ~Jni() {
         if (framed) env->PopLocalFrame(nullptr);
@@ -338,59 +344,78 @@ SystemStatus base_status() {
     return s;
 }
 
-// Probed until a probe succeeds: a first call before the activity runs (no Java VM yet) or while the Keystore does not
-// answer is not the answer for the rest of the process. A failed probe returns one of two fixed statuses (written once,
-// under the mutex), so a reader never sees one change; the good one is written before `good` is published.
-SystemStatus& mutable_status() {
-    static std::mutex m;
-    static std::atomic<bool> good{false};
-    static SystemStatus ok = base_status();
-    static SystemStatus noVm = [] {
+// The statuses system_status() hands out. Readers copy a status without a lock, so none that was published is ever written
+// again: a good probe publishes `ok`, and the key's security level (known later) publishes `leveled`, a copy of it with the
+// level, instead of editing `ok`. Both are written under `m`.
+struct StatusSlots {
+    std::mutex m;
+    std::atomic<const SystemStatus*> good{nullptr};  // the status of a good probe; null until the Keystore answered
+    std::atomic<bool> levelKnown{false};
+    SystemStatus ok = base_status();
+    SystemStatus leveled = base_status();
+    SystemStatus noVm = [] {
         SystemStatus s = base_status();
         s.detail =
             "the Android Keystore cannot be reached: there is no Java VM (the game's activity is not running yet)";
         return s;
     }();
-    static SystemStatus broken = base_status();
-    static bool brokenSet = false;
-    if (good.load(std::memory_order_acquire)) return ok;
-    std::lock_guard<std::mutex> guard(m);
-    if (good.load(std::memory_order_acquire)) return ok;
+    SystemStatus broken = base_status();
+    bool brokenSet = false;
+};
+StatusSlots& status_slots() {
+    static StatusSlots slots;
+    return slots;
+}
+
+// Probed until a probe succeeds: a first call before the activity runs (no Java VM yet) or while the Keystore does not
+// answer is not the answer for the rest of the process. A failed probe returns one of two fixed statuses (written once,
+// under the mutex), so a reader never sees one change; the good one is written before `good` is published.
+const SystemStatus& probed_status() {
+    StatusSlots& S = status_slots();
+    if (const SystemStatus* g = S.good.load(std::memory_order_acquire)) return *g;
+    std::lock_guard<std::mutex> guard(S.m);
+    if (const SystemStatus* g = S.good.load(std::memory_order_acquire)) return *g;
     JNIEnv* env = android_thread_env();
-    if (!env) return noVm;
+    if (!env) return S.noVm;
     Jni jni(env);
     Local<jobject> ks = open_keystore(jni);
     if (!ks) {
-        if (!brokenSet) {
-            broken.detail = "the Android Keystore does not answer: " + jni.failure;
-            brokenSet = true;
+        if (!S.brokenSet) {
+            S.broken.detail = "the Android Keystore does not answer: " + jni.failure;
+            S.brokenSet = true;
         }
-        return broken;
+        return S.broken;
     }
-    ok.available = true;
-    ok.detail = has_strongbox(jni)
-                    ? "the Android Keystore (new keys are made in StrongBox, which this device has)"
-                    : "the Android Keystore (new keys are made in the TEE: this device has no StrongBox)";
-    good.store(true, std::memory_order_release);
-    return ok;
+    S.ok.available = true;
+    S.ok.detail = has_strongbox(jni)
+                      ? "the Android Keystore (new keys are made in StrongBox, which this device has)"
+                      : "the Android Keystore (new keys are made in the TEE: this device has no StrongBox)";
+    S.good.store(&S.ok, std::memory_order_release);
+    return S.ok;
 }
 
-// Under secret_store.cpp's process lock, once per process: where the first key used lives (secret_store_info).
+// Once per process: where the first key used lives (secret_store_info). Only written when the probe was good, under the
+// probe's mutex, as a new status (see StatusSlots).
 void note_security_level(Jni& jni, jobject key) {
-    static bool known = false;
-    if (known) return;
+    StatusSlots& S = status_slots();
+    if (S.levelKnown.load(std::memory_order_acquire)) return;
     const int level = security_level(jni, key);
     jni.forget();  // only informative: a KeyInfo that cannot be read changes nothing else
     if (level < 0) return;
-    known = true;
-    SystemStatus& s = mutable_status();
-    s.hardwareBacked = level > 0;
+    std::lock_guard<std::mutex> guard(S.m);
+    const SystemStatus* g = S.good.load(std::memory_order_acquire);
+    if (!g || S.levelKnown.load(std::memory_order_acquire)) return;  // no good probe yet: the next key use notes it
+    S.leveled = *g;
+    S.leveled.hardwareBacked = level > 0;
     if (level == 2)
-        s.detail = "the Android Keystore (this app's keys are in StrongBox)";
+        S.leveled.detail = "the Android Keystore (this app's keys are in StrongBox)";
     else if (level == 1)
-        s.detail = "the Android Keystore (this app's keys are in the TEE, the device's secure hardware)";
+        S.leveled.detail = "the Android Keystore (this app's keys are in the TEE, the device's secure hardware)";
     else
-        s.detail = "the Android Keystore (this app's keys are in software: the device has no secure hardware for them)";
+        S.leveled.detail =
+            "the Android Keystore (this app's keys are in software: the device has no secure hardware for them)";
+    S.good.store(&S.leveled, std::memory_order_release);
+    S.levelKnown.store(true, std::memory_order_release);
 }
 
 // HMAC-SHA256(the Keystore key `alias`, data). The key is made first when `create` and it is not there (StrongBox when the
@@ -442,7 +467,7 @@ Error damaged_counter(const Call& call, std::string_view name, const std::string
 
 }  // namespace
 
-const SystemStatus& system_status() { return mutable_status(); }
+const SystemStatus& system_status() { return probed_status(); }
 
 std::filesystem::path system_app_data_base() {
     JNIEnv* env = android_thread_env();
