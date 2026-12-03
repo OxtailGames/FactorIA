@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **Slots kit, cloud saves.** `slots.keepLocal(id)` now uploads the save that is on this device at once (also one that
+  was saved while the cloud did not answer), and the slot stays device-only until the player chooses. The slot row, the
+  dialog and the notes say "a different copy is in the cloud" (the cloud copy can be older after a failed upload), in
+  English, Spanish and Arabic. A base that cannot be stored (a full disk) is logged and no longer makes `write` throw
+  after the save landed, and a cloud copy that does not open here is logged with its slot.
 - **The validator holds up better against slow clients and odd inputs.** The server caps the connections one address
   holds at once (four of the eight workers; a trusted proxy is exempt, and a client that passes its own
   `X-Forwarded-For` through a trusted proxy still picks its own per-address bucket, which the docs now warn about),

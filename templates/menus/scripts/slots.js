@@ -6,7 +6,7 @@
 //
 // `data` is whatever the game saves (any JSON); the rest is what the slot screen (scripts/ui/slot_screen.js) shows without opening
 // the slot. `counter` goes up by one on every save (the wall clock is never read): when a cloud copy and a local one differ, the
-// higher counter wins (syncCloud). A text that is not a record (no "data" field) is read as a bare save: a record without a
+// higher counter wins (syncCloud; without `cloud`: with it the base decides, see CLOUD). A text that is not a record (no "data" field) is read as a bare save: a record without a
 // name, picture or counter, so a game can start with plain saves and move to slots later.
 //
 // VERSION. `version` (an option, a whole number, default 0) is the layout of `data` that this build of the game writes; every record
@@ -434,11 +434,17 @@ export class Slots {
     return player && player.signedIn && player.id !== undefined && player.id !== null ? String(player.id) : null;
   }
 
-  /** The player keeps this device's copy of slot `id` over the newer cloud one: no mark, and none again until the cloud copy changes. A save may follow (it uploads over the cloud copy). */
+  /**
+   * The player keeps this device's copy of slot `id` over the other cloud one: no mark, and none again until the cloud copy changes.
+   * The save here is uploaded now (over the cloud copy), also when it was saved for this device only; when that upload fails the slot
+   * stays device-only and the next comparison uploads it (the cloud copy is known now).
+   */
   keepLocal(id) {
     const mark = this.cloudNewer.get(id);
     if (mark) this.markSeen(id, mark.text); // that copy is known now: the next comparison finds the cloud unchanged and uploads this device's save
     this.cloudNewer.delete(id);
+    if (!mark || !this.cloud || this.peek(id).status !== "used") return;
+    if (this.uploadLocal(id)) this.deviceOnly.delete(id);
   }
 
   /** Empties slot `id` here and in the cloud (otherwise the next sync would bring it back). */
@@ -520,7 +526,12 @@ export class Slots {
     for (const k of Object.keys(old)) if (k.startsWith("a:")) slot[k] = old[k]; // (an older format kept a list of hashes: dropped, the slot is asked about once)
     slot[`a:${account}`] = { ...this.base(id), ...change };
     next[this.key(id)] = slot;
-    storage.set(this.baseKey, next);
+    try {
+      storage.set(this.baseKey, next);
+    } catch (e) {
+      // (a disk that is full: the save itself landed and was sent; losing the base only means the slot is asked about once)
+      console.warn(`slots: the cloud base of slot ${JSON.stringify(id)} was not saved: ${e.message}`);
+    }
   }
 
   /** This device read `text` as the cloud's copy of slot `id`: `seen`. */
@@ -587,6 +598,8 @@ export class Slots {
     const text = local.status === "used" ? storage.get(this.key(id), null) : null;
     let newer = false;
     let sent = true;
+    if (copy !== null && copy.unusable)
+      console.warn(`slots: the cloud copy of slot ${JSON.stringify(id)} does not open here (another account or damaged): it counts as none, and the next save of the slot replaces it`);
     if (usable) {
       const base = this.base(id);
       const hash = hashText(copy.text);
@@ -594,7 +607,7 @@ export class Slots {
       else if (text !== null && (hash === base.seen || hash === base.wrote)) sent = this.uploadLocal(id);
       else newer = true;
     } else if (copy === null && text !== null) sent = this.uploadLocal(id);
-    if (sent) this.deviceOnly.delete(id); // a failed upload keeps the slot device-only, so the retry runs again
+    if (sent && !newer) this.deviceOnly.delete(id); // a failed upload keeps the slot device-only, so the retry runs again; so does a mark (keepLocal uploads it)
     if (newer) this.cloudNewer.set(id, { ...copy, account });
     else this.cloudNewer.delete(id);
     return newer;

@@ -706,16 +706,21 @@ async function settled(call) {
 test("balance and spend reuse the ticket they asked Steam for, concurrent calls ask once", async () => {
   expect(platform.backend).toBe("steam");
   expect(platform.has("integrity")).toBe(true);
+  // the first calls of the run, started together: the second finds the ticket the first is still asking for
+  await settled(() => Promise.all([platform.wallet.balance(), platform.wallet.balance()]));
   await settled(() => platform.wallet.balance());
   await settled(() => platform.wallet.spend("gems", 1, "shop-1"));
-  await settled(() => Promise.all([platform.wallet.balance(), platform.wallet.balance()]));
+  // past STEAM_PROOF_REUSE_MS (60 s) the kept ticket is not used again: a second ticket is asked
+  game.advanceClock(61);
+  await settled(() => platform.wallet.balance());
 });
 )");
     REQUIRE(h.start());
     TestReport rep = h.scripts.run_tests({"tests/ticket.test.js"});
     MESSAGE(rep.summary());
     CHECK(rep.ok());
-    CHECK(h.steamLikeBackend->tickets == 1);
-    REQUIRE(gate->tickets.size() == 4);
-    for (const std::string& ticket : gate->tickets) CHECK(ticket == "ticket-1");
+    CHECK(h.steamLikeBackend->tickets == 2);  // one for the first four calls, one after the minute
+    REQUIRE(gate->tickets.size() == 5);
+    for (std::size_t i = 0; i < 4; ++i) CHECK(gate->tickets[i] == "ticket-1");
+    CHECK(gate->tickets[4] == "ticket-2");
 }

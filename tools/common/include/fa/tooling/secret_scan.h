@@ -43,11 +43,12 @@ struct SecretScanLimits {
 };
 
 struct SecretFinding {
-    std::string file;     // project-relative, forward slashes
-    int line = 0;         // 1-based; 0 = the whole file (a keystore, a source art file)
-    std::string rule;     // SecretScanRule::id
-    std::string kind;     // "secret" | "sourceArt"
-    std::string excerpt;  // masked: the first 4 characters and the length, never the secret
+    std::string file;         // project-relative, forward slashes
+    int line = 0;             // 1-based; 0 = the whole file (a keystore, a source art file)
+    std::string rule;         // SecretScanRule::id
+    std::string kind;         // "secret" | "sourceArt"
+    std::string excerpt;      // masked: the first 4 characters and the length, never the secret
+    std::string valueSha256;  // SHA-256 (hex) of the whole value of a named assignment, "" otherwise; never in the JSON
     std::string why;
     std::string exclude;  // the export.exclude line that fixes it, e.g. "assets/art/hero.psd"
     std::string allow;    // the export.secretScan.allow entry that accepts it, as JSON text

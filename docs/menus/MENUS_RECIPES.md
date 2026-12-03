@@ -67,8 +67,8 @@ to an account, it does not hide it from its owner. With nobody signed in the kit
 (nothing changes) and compares it with a **base** the kit keeps per slot and account (the counters are per device and say
 nothing about which save came later): when the cloud copy is not the same text as the save here and not one this device saw or wrote
 (another device saved since, this device never saw the slot, or the cloud went back to an older copy), `peek(id)` says
-`cloudNewer: true` (the name is historical: it means "a copy this device does not know") and the slot screen writes "A newer copy is in
-the cloud" on the row. Picking
+`cloudNewer: true` (the name is historical: it means "a copy this device does not know", which can be older than the save here after a
+failed upload) and the slot screen writes "A different copy is in the cloud" on the row. Picking
 it asks which copy to use: "Use the cloud copy" replaces this device's slot (the old file is kept as `storage.corrupt.json`, or
 `storage.corrupt.2.json`, `.3`... when one is there); "Keep this device's copy" loads it and the kit does not ask again until the cloud
 copy changes (`slots.keepLocal(id)`).
@@ -81,7 +81,7 @@ no comparison of the slot's cloud copy was started for the account signed in now
 does it every time it opens), or `await slots.checkCloud(id)` for one slot, before the write. A comparison counts only when the
 cloud answered and the same account was signed in before and after it; a sign-out, a sign-in or another account makes it stale. With nobody signed in there is no account and nothing is uploaded, so writes
 are never refused. An autosave, a quick save or a checkpoint that gets the error asks the player: `slots.restoreFromCloud(id,
-{ force: true })` brings the cloud copy here, `slots.keepLocal(id)` keeps this device's copy (then `write` saves and uploads it),
+{ force: true })` brings the cloud copy here, `slots.keepLocal(id)` keeps this device's copy (and uploads the save that is here at once),
 `slots.write(id, save, { overwriteNewer: true })` saves over it. The slot screen asks before it saves over a marked slot and passes
 `overwriteNewer` itself after the player says "Overwrite it" (a `save` callback of yours receives it as `overwriteNewer` in its second
 argument; pass it on to `slots.write`). A save made with `overwriteNewer` replaces the cloud copy, and the other devices are asked the same question when they compare. A "Continue" button that loads `slots.last()` must look at `slots.peek(id).cloudNewer` first and ask
