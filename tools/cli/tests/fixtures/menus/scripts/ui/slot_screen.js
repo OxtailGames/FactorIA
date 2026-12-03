@@ -287,13 +287,16 @@ export class SlotScreen {
     if (d.kind === "name") {
       let record = null;
       let failure = "";
+      let retry = true;
       try {
         record = this.write(d.id, world.find("save_name").get("TextField").text, d.overwrite === true);
       } catch (e) {
-        failure = e.message; // the secret store refused the write, or the slot has to be compared first: the log has the developer's message, the screen a text for the player
+        failure = e.message;
+        retry = !["keyLost", "counterLost", "rolledBack", "otherAccount", "damaged"].includes(e.reason); // a secret store that lost its key or counter, or another account: trying again changes nothing
+        // the secret store refused the write, or the slot has to be compared first: the log has the developer's message, the screen a text for the player
         console.warn(`slot screen: slot ${JSON.stringify(d.id)} was not saved: ${e.message}`);
       }
-      this.message = failure ? i18n.t("slots.saveFailed", { n: d.id }) : record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
+      this.message = failure ? i18n.t(retry ? "slots.saveFailed" : "slots.saveFailedNoRetry", { n: d.id }) : record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
     } else {
       this.slots.remove(d.id);
       this.message = "";

@@ -390,7 +390,7 @@ test("cloud: a write from the game (autosave, quick save) never goes over a newe
   const save = { data: { gold: 50 }, name: "Autosave" };
   // the autosave slot is the one the screen never saves into, and the one a game writes by itself
   const auto = slots.AUTO;
-  expect(() => slots.write(1, save)).toThrow("the cloud holds a newer copy");
+  expect(() => slots.write(1, save)).toThrow("the cloud holds a copy of it");
   try {
     slots.write(1, save);
   } catch (e) {
@@ -423,7 +423,7 @@ test("cloud: a write before the start-up comparison is refused, and one racing i
   late.write(2, { data: { gold: 6 } }); // the wait is not over: the save stays on this device, nothing goes up
   expect(late.peek(2).record.data.gold).toBe(6);
   await pending;
-  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("the cloud holds a newer copy"); // the wait found it
+  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("the cloud holds a copy of it"); // the wait found it
   await settle();
   expect(await platform.cloud.load("save.slot1")).toBe(newer);
   expect(typeof (await platform.cloud.load("save.slot2"))).toBe("string"); // the device-only save reached the cloud once it was compared
@@ -456,7 +456,7 @@ test("cloud: a sign-in after the start-up comparison reopens it: nothing is comp
   expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("was not compared");
   expect(await platform.cloud.load("save.slot1")).toBe(newer);
   await slots.syncCloud();
-  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("the cloud holds a newer copy"); // now the newer copy is found
+  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("the cloud holds a copy of it"); // now the newer copy is found
   slots.write(3, { data: { gold: 2 } }); // a slot without a cloud copy is free
   expect(slots.peek(3).status).toBe("used");
   expect(await platform.cloud.load("save.slot1")).toBe(newer);
@@ -512,7 +512,7 @@ test("cloud: a player who is signed in but offline saves on this device only; a 
   expect(await platform.cloud.load("save.slot1")).toBe(newer); // never replaced without the player
   expect(slots.peek(1).cloudNewer).toBe(true);
   expect(slots.peek(1).record.name).toBe("Chapter 8"); // the offline save is still here
-  expect(() => slots.write(1, { data: { gold: 8 } })).toThrow("the cloud holds a newer copy");
+  expect(() => slots.write(1, { data: { gold: 8 } })).toThrow("the cloud holds a copy of it");
   slots.write(3, { data: { gold: 8 } }); // compared now: the ordinary path
   clean();
 });
@@ -527,29 +527,30 @@ test("cloud: the cloud unchanged since this device saw it takes the offline save
   first.write(1, { data: { gold: 1 }, name: "Online" }); // uploaded: the cloud copy is this device's now
   await settle();
   const online = await platform.cloud.load("save.slot1");
-  expect(first.known(1).length).toBe(1);
+  expect(first.base(1).wrote).not.toBe(null); // sent: the base says so
+  expect(first.base(1).seen).toBe(null); // (whether it arrived is not known)
   // the subway: a new session (a restart) finds the base in storage
   const second = new Slots({ encrypt: true, cloud: true });
-  expect(second.known(1).length).toBe(1);
+  expect(second.base(1).wrote).toBe(first.base(1).wrote);
   game.platform.respond("cloud.load", { error: "network" }, 6);
   await second.syncCloud();
-  second.write(1, { data: { gold: 2 }, name: "Offline" });
-  second.write(1, { data: { gold: 3 }, name: "Offline 2" });
+  for (let i = 0; i < 12; i++) second.write(1, { data: { gold: 2 + i }, name: `Offline ${i}` }); // more saves than any history would hold
   await settle();
+  expect(second.base(1).wrote).toBe(first.base(1).wrote); // device-only saves do not touch the base
   expect(await platform.cloud.load("save.slot1")).toBe(online); // nothing went up
   expect(await second.syncCloud()).toBe(false); // the network is back: nobody else saved, no question
   await settle();
   expect(second.cloudNewer.size).toBe(0);
   expect(await platform.cloud.load("save.slot1")).not.toBe(online); // the offline save is in the cloud
   const copy = await second.cloudCopy(1);
-  expect(JSON.parse(copy.text).name).toBe("Offline 2");
+  expect(JSON.parse(copy.text).name).toBe("Offline 11");
   clean();
 });
 
 test("cloud: two devices that both saved since they last met are both asked, and nothing is replaced", async () => {
   if (!hasSecret()) return;
   const { slots, newer, old } = await olderThanTheCloud(); // the other device uploaded `newer` after this device's `old`
-  slots.remember(1, old); // this device saw `old` in the cloud once
+  slots.markSeen(1, old); // this device saw `old` in the cloud once
   const phone = new Slots({ encrypt: true, cloud: true });
   game.platform.respond("cloud.load", { error: "network" }, 6);
   await phone.syncCloud();
@@ -567,6 +568,54 @@ test("cloud: two devices that both saved since they last met are both asked, and
   await settle();
   expect(phone.cloudNewer.size).toBe(0);
   expect(JSON.parse((await phone.cloudCopy(1)).text).name).toBe("Phone, offline 2");
+  clean();
+});
+
+test("cloud: the cloud going back to an older copy is asked about, never answered with an upload (no ping-pong between two devices)", async () => {
+  if (!hasSecret()) return;
+  clean();
+  platform.signIn();
+  await settle();
+  const one = new Slots({ encrypt: true, cloud: true });
+  await one.syncCloud();
+  one.write(1, { data: { gold: 1 }, name: "A" });
+  await settle();
+  const textA = await platform.cloud.load("save.slot1");
+  one.write(1, { data: { gold: 2 }, name: "B" }); // device 1 uploads B
+  await settle();
+  const textB = await platform.cloud.load("save.slot1");
+  expect(textB).not.toBe(textA);
+  // device 2's player chose its copy A over B: the cloud holds A again
+  await platform.cloud.save("save.slot1", textA);
+  const again = new Slots({ encrypt: true, cloud: true }); // device 1 starts again
+  expect(await again.checkCloud(1)).toBe(true); // A is not what it saw or wrote last (B): asked
+  expect(await platform.cloud.load("save.slot1")).toBe(textA); // nothing was uploaded
+  expect(again.peek(1).record.name).toBe("B");
+  clean();
+});
+
+test("cloud: an upload that did not arrive is sent again with no question, and the bases of two accounts stay apart", async () => {
+  if (!hasSecret()) return;
+  clean();
+  platform.signIn();
+  await settle();
+  const slots = new Slots({ encrypt: true, cloud: true });
+  await slots.syncCloud();
+  game.platform.respond("cloud.save", { error: "network" }, 1);
+  slots.write(1, { data: { gold: 1 }, name: "Lost on the way" });
+  await settle();
+  expect(await platform.cloud.load("save.slot1")).toBe(undefined); // it did not arrive
+  expect(slots.base(1).wrote).not.toBe(null);
+  expect(await slots.checkCloud(1)).toBe(false); // the cloud has no copy: sent again, nothing asked
+  await settle();
+  expect(typeof (await platform.cloud.load("save.slot1"))).toBe("string");
+  // another account's base is kept next to this one's, and is not read as this one's
+  const text = storage.get("slot1");
+  const mine = slots.base(1);
+  storage.set(slots.baseKey, { ...storage.get(slots.baseKey), slot1: { ...storage.get(slots.baseKey).slot1, "a:other": { seen: "x:1", wrote: "y:1" } } });
+  expect(slots.base(1)).toEqual(mine);
+  slots.markSame(1, text);
+  expect(storage.get(slots.baseKey).slot1["a:other"]).toEqual({ seen: "x:1", wrote: "y:1" });
   clean();
 });
 
