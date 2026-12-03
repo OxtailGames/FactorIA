@@ -1022,6 +1022,11 @@ TEST_CASE("steam services: at most 64 session tickets are live, the oldest is ca
     CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
     CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
     CHECK_FALSE(mock.called("CancelAuthTicket 7003"));
+    // Expire what is left, so the next test starts with no live ticket in the shared backend.
+    set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pump(s.engine);
+    clear_environment("FA_STEAM_TICKET_LIVE_MS");
     expect_clean(s, mock);
 }
 
@@ -1370,16 +1375,17 @@ TEST_CASE("steam without app id: Steam refuses to start, and the message names s
 }
 
 // ================================================================================================== steam exit =====
-// The process ends while Steam runs: the plugin cancels every live session ticket once, stores the stats set since the last
-// frame and shuts Steam down (atexit). A child process, since the exit is what is tested; the mock appends a line per
-// CancelAuthTicket, StoreStats and Shutdown to a file.
+// The process ends while Steam runs: the plugin cancels every live session ticket once, stores the stats set since the
+// last frame and shuts Steam down (atexit). A child process, since the exit is what is tested; the mock appends a line
+// per CancelAuthTicket, StoreStats and Shutdown to a file.
 TEST_CASE("steam child: start Steam, set a stat, end the process") {
     const char* log = std::getenv("FA_STEAM_EXIT_LOG");
     if (!log) return;  // only meaningful when "steam exit" starts it
     SteamGame game(Library::Current, "480");
     game.mock->set(Json{{"exitLog", std::string(log)}});
     Session s(game);
-    // Three live session tickets (handles 7001 to 7003): the exit cancels each of them once, before it stores and shuts down.
+    // Three live session tickets (handles 7001 to 7003): the exit cancels each of them once, before it stores and shuts
+    // down.
     for (const char* challenge : {"challenge-exit-a-0000000", "challenge-exit-b-0000000", "challenge-exit-c-0000000"})
         CHECK(settle(s.engine, std::string("platform.integrity.token('") + challenge + "')")["ok"] == true);
     run(s.engine, "platform.stats.set('wins', 5); 0");  // set, not stored yet: the next frame would

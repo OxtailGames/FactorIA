@@ -571,10 +571,10 @@ private:
                 return std::nullopt;
             }
             // The last request for a token failed a moment ago: the threads that waited for it do not each try again
-            // (with Google down that is up to the request timeout for every one of them), they answer at once. A request
-            // that began a little before the failure (its nowMs is older) waited for it too, so the lower bound is loose:
-            // a wall clock that stepped back by more than kTokenFailureSlackMs must not pin store_unavailable until the
-            // old time comes round again.
+            // (with Google down that is up to the request timeout for every one of them), they answer at once. A
+            // request that began a little before the failure (its nowMs is older) waited for it too, so the lower bound
+            // is loose: a wall clock that stepped back by more than kTokenFailureSlackMs must not pin store_unavailable
+            // until the old time comes round again.
             if (nowMs < tokenFailedAtMs_ + kTokenFailureMemoryMs && nowMs > tokenFailedAtMs_ - kTokenFailureSlackMs)
                 return store_unavailable();
         }

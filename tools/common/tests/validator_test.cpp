@@ -1135,14 +1135,18 @@ TEST_CASE("validator server: one address cannot take every worker, a trusted pro
         idle.push_back(net::connect_loopback(static_cast<std::uint16_t>(port)));
         REQUIRE(idle.back() != net::kNoSocket);
     }
-    // The fifth is closed by the server at once, not queued behind the idle ones. The probe waits for that close for up
-    // to 20 s, not 4: the wait ends the moment the server closes (milliseconds), so the limit only matters on a loaded
-    // 4-vCPU CI VM whose accept thread is slow to be scheduled.
+    // The fifth is closed by the server at once (a FIN or a reset), not queued behind the idle ones, and its request is
+    // never answered. The request is a whole valid one: without the cap the server would answer it with a 200 (at once,
+    // or once an idle connection times out after 5 s), so that answer is what the test tells apart, not the close (an
+    // idle connection is closed after 5 s too). The probe waits up to 20 s, not 4: the wait ends the moment the
+    // server closes (milliseconds), so the limit only matters on a loaded 4-vCPU CI VM whose accept thread is slow to
+    // be scheduled.
     net::Socket fifth = net::connect_loopback(static_cast<std::uint16_t>(port));
     REQUIRE(fifth != net::kNoSocket);
     net::set_io_timeouts(fifth, 20000, 4000);
-    char byte;
-    CHECK(net::recv_some(fifth, &byte, 1) == 0);
+    net::send_all(fifth, "GET /v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");  // may fail: already reset
+    char answer[16];
+    CHECK(net::recv_some(fifth, answer, sizeof answer) <= 0);
     net::close_socket(fifth);
     for (net::Socket s : idle) net::close_socket(s);
     // The slots are given back as the workers see the closes: the address is served again.

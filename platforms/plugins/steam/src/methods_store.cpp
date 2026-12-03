@@ -298,8 +298,8 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
     // more than that many sessions open in Steam).
     while (b.liveTickets.size() >= kMaxLiveTickets) {
         auto oldest = b.liveTickets.begin();  // the lowest handle wins a tie of times
-        for (auto it = b.liveTickets.begin(); it != b.liveTickets.end(); ++it)
-            if (it->second < oldest->second) oldest = it;
+        for (auto candidate = b.liveTickets.begin(); candidate != b.liveTickets.end(); ++candidate)
+            if (candidate->second < oldest->second) oldest = candidate;
         cancel_ticket(oldest->first);
         b.liveTickets.erase(oldest);
     }
@@ -335,8 +335,8 @@ void expire_tickets() {
     }
 }
 
-// Every ticket this plugin holds, cancelled once (the process is ending: on_exit in plugin.cpp, not on Windows, where Steam
-// releases them when the process ends).
+// Every ticket this plugin holds, cancelled once (the process is ending: on_exit in plugin.cpp, not on Windows, where
+// Steam releases them when the process ends).
 void cancel_all_tickets() {
     Backend& b = backend();
     for (const auto& entry : b.tickets) cancel_ticket(entry.first);
