@@ -770,7 +770,7 @@ void Impl::storage_account_changed() {
     }
     // What a missing or another account refused is read again too (the file is intact: it opens for the account that saved it).
     std::erase_if(storageProblems, [&](const StorageProblem& p) {
-        if (p.reason != "notSignedIn" && p.reason != "otherAccount") return false;
+        if (p.reason != "notSignedIn" && p.reason != "otherAccount" && p.reason != "unavailable") return false;
         if (!storage.contains(p.key)) again.push_back({p.key, p.file});
         return true;
     });
@@ -785,7 +785,7 @@ void Impl::storage_account_changed() {
             storageProblems.push_back(
                 {a.key, "unavailable",
                  "the file could not be read again after the signed-in account changed: it stays where it is "
-                 "and the next start (or a later sign-in) reads it",
+                 "and the next start, a later sign-in or account change, or storage.resetProtection(key) reads it",
                  a.file});
     }
     if (!again.empty() && storageProblems.empty() && !storageDamage) storageCorrupt = false;

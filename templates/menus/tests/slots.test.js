@@ -437,6 +437,55 @@ test("cloud: a write before the start-up comparison is refused, and one racing i
   clean();
 });
 
+test("cloud: a sign-in after the start-up comparison reopens it: nothing is compared for nobody, so the first write waits for it", async () => {
+  if (!hasSecret()) return;
+  const { newer } = await olderThanTheCloud();
+  game.platform.set({ signedIn: false });
+  game.step(2);
+  const slots = new Slots({ encrypt: true, cloud: true });
+  expect(await slots.syncCloud()).toBe(false); // the cloud answers nobody: nothing is compared
+  slots.write(2, { data: { gold: 1 } }); // nobody signed in: no account, nothing is uploaded, nothing to guard
+  // the player signs in a moment later
+  game.platform.set({ signedIn: true });
+  game.step(2);
+  await settle();
+  expect(() => slots.write(3, { data: { gold: 2 } })).toThrow("has not been compared"); // the autosave of that moment
+  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("has not been compared");
+  expect(await platform.cloud.load("save.slot1")).toBe(newer);
+  await slots.syncCloud();
+  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("the cloud holds a newer copy"); // now the newer copy is found
+  slots.write(3, { data: { gold: 2 } }); // a slot without a cloud copy is free
+  expect(slots.peek(3).status).toBe("used");
+  expect(await platform.cloud.load("save.slot1")).toBe(newer);
+  // the account signs out and in again: the comparison is made for the account, so it is made again
+  game.platform.set({ signedIn: false });
+  game.step(2);
+  game.platform.set({ signedIn: true });
+  game.step(2);
+  await settle();
+  expect(() => slots.write(3, { data: { gold: 3 } })).toThrow("has not been compared");
+  await slots.checkCloud(3);
+  slots.write(3, { data: { gold: 3 } });
+  clean();
+});
+
+test("cloud: restoring a slot counts as comparing it, and a cloud that fails to answer does not", async () => {
+  if (!hasSecret()) return;
+  await olderThanTheCloud();
+  const slots = new Slots({ encrypt: true, cloud: true }); // a new session
+  expect((await slots.restoreFromCloud(1, { force: true })).ok).toBe(true);
+  slots.write(1, { data: { gold: 4 } }); // it is the cloud copy now: no comparison needed before the next save
+  const failing = new Slots({ encrypt: true, cloud: true });
+  game.platform.respond("cloud.load", { error: "network" }, 7); // the six loads of this sync and the restore below fail
+  await failing.syncCloud();
+  expect(() => failing.write(failing.AUTO, { data: { gold: 5 } })).toThrow("has not been compared");
+  expect(() => failing.write(3, { data: { gold: 5 } })).toThrow("has not been compared");
+  expect((await failing.restoreFromCloud(3)).failed).toBe(true); // a failed answer, not "no copy"
+  await failing.syncCloud(); // the store answers again
+  failing.write(3, { data: { gold: 5 } });
+  clean();
+});
+
 test("cloud: a save made while the cloud copy is being read is not called older than itself", async () => {
   if (!hasSecret()) return;
   const { slots } = await olderThanTheCloud(); // here: counter 1, cloud: counter 2

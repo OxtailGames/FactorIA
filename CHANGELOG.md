@@ -43,7 +43,7 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
   restore the cloud copy. `storage.peekCloud(key)` reads a cloud copy without changing anything; with `cloud` the kit compares each
   slot's own record counter with the cloud copy, marks a slot whose copy is newer (`peek(id).cloudNewer`), the slot screen says "A newer
   copy is in the cloud" (en, es, ar) and asks before it loads that copy or saves over it, and `slots.write` throws (`overwriteNewer: true` after the
-  player chose) instead of saving over a newer copy or over one not compared yet (`await slots.syncCloud()` at start), so an older
+  player chose) instead of saving over a newer copy or over one not compared for the account signed in now (`await slots.syncCloud()` at start and after a sign-in), so an older
   device never overwrites a newer save by itself; `slots.keepLocal(id)` remembers "keep this device's copy" until the cloud copy changes. An account change drops the account-bound values in memory and reads them again, `storage.remove` of an
   `otherAccount` or `notSignedIn` key leaves the signed-in account's cloud copy, and `restoreFromCloud` needs a v3 copy and keeps the
   file it replaces. The export's secret scan forgets only the storage secret's own finding, not another secret on the same line.

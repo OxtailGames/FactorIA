@@ -74,17 +74,21 @@ copy changes (`slots.keepLocal(id)`).
 **What the kit guarantees with `cloud`.** The engine copies each save up the moment `storage.set` writes it, so a save over a slot
 whose cloud copy is newer would lose the newer save. `slots.write(id, save)` therefore never saves over such a slot: it **throws**
 (`e.reason` is `"cloudNewer"`, the message names the three answers) when the slot has a newer cloud copy, and (`"cloudUnchecked"`) when
-the slot's cloud copy was not compared yet in this session while somebody is signed in, which closes the start of the game: call
-`await slots.syncCloud()` once at start (the slot screen does it every time it opens), or `await slots.checkCloud(id)` for one slot,
-before the first write. An autosave, a quick save or a checkpoint that gets the error asks the player: `slots.restoreFromCloud(id,
+the slot's cloud copy was not compared for the account signed in now, which closes the start of the game and a late sign-in: call
+`await slots.syncCloud()` at start **and again after every sign-in or account change** (`platform.on("player", ...)`; the slot screen
+does it every time it opens), or `await slots.checkCloud(id)` for one slot, before the write. A comparison counts only when the
+cloud answered and the same account was signed in before and after it; a sign-out, a sign-in or another account makes it stale (a
+store that is down leaves the slot "not compared", so the write throws until it answers: a game that accepts losing a newer cloud
+copy for an offline save passes `overwriteNewer: true`). With nobody signed in there is no account and nothing is uploaded, so writes
+are never refused. An autosave, a quick save or a checkpoint that gets the error asks the player: `slots.restoreFromCloud(id,
 { force: true })` brings the newer copy here, `slots.keepLocal(id)` keeps this device's copy (then `write` saves and uploads it),
 `slots.write(id, save, { overwriteNewer: true })` saves over it. The slot screen asks before it saves over a marked slot and passes
 `overwriteNewer` itself after the player says "Overwrite it" (a `save` callback of yours receives it as `overwriteNewer` in its second
 argument; pass it on to `slots.write`). A save made with `overwriteNewer` gets a record counter above the cloud copy's, so every other
 device sees it as the newer one. A "Continue" button that loads `slots.last()` must look at `slots.peek(id).cloudNewer` first and ask
 the same question (the kit has no Continue button of its own). The kit does **not** cover: a game that calls `storage.set(key, ...,
-{ cloud: true })` itself, a cloud that does not answer when the copy is compared (a store that is down, nobody signed in: the slot is
-saved and uploaded as usual), and a newer save another device uploads after this device compared. A slot that failed to open and has a
+{ cloud: true })` itself, a game that passes `overwriteNewer` without asking, and a newer save another device uploads after this device
+compared. A slot that failed to open and has a
 cloud copy is restored when the player picks it on the slot screen (the screen offers "Restore the cloud copy" and says what happened),
 because the cloud copy may be older than the player expects. With `cloud` the kit writes slots without `rollback` unless you pass
 `rollback: true`: the counter is per device, so a newer save from another device would be refused as an older copy. Without `cloud` the
