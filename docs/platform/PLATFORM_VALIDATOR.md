@@ -16,10 +16,11 @@ not trust the client (scores, the time), each on its own route.
  game  <-- signed entitlement --                       journal (grants.jsonl)
 ```
 
-Which stores can be checked: the validator knows a **store checker** per store, named in `validator.json` (below). This page
-describes the frame and the `fake` checker, which accepts the fake backend's receipts so a game's whole purchase path can be
-tried with no store account. A checker for a real store is one more file and one more section of `validator.json`: until the
-section exists the validator answers a purchase of that store with a signed `store_not_configured` refusal.
+Which stores can be checked: the validator knows a **store checker** per store, named in `validator.json` (below). Two ship:
+`fake`, which accepts the fake backend's receipts so a game's whole purchase path can be tried with no store account, and
+`apple`, which checks App Store purchases (see "Apple" below). A checker for another store is one more file and one more
+section of `validator.json`: until the section exists the validator answers a purchase of that store with a signed
+`store_not_configured` refusal.
 
 ### Run it
 
@@ -135,22 +136,98 @@ repository and out of the validator's data folder.
 
 ### `validator.json`
 
-The server's own configuration, on the server (never in the game project, never exported: later store checkers keep the stores'
-credentials in it). Its top-level keys are **store names**; each value is that store's settings. An unknown key is an error that
+The server's own configuration, on the server (never in the game project, never exported). It holds no secret: the Apple key is
+read from an environment variable it only names. Its top-level keys are **store names**; each value is that store's settings. An unknown key is an error that
 names the file, the JSON pointer and the closest store name (`"fak"`: did you mean `fake`?), and the server does not start.
 
 ```json
 { "fake": { "enabled": true } }
 ```
 
+or, for the App Store:
+
+```json
+{ "apple": { "bundleId": "com.example.game", "serverApi": { "issuerId": "57246542-96fe-1a63-e053-0824d011072a", "keyId": "ABCDE12345", "privateKeyEnv": "APPLE_IAP_KEY" } } }
+```
+
 | Section | Settings |
 |---|---|
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
+| `apple` | The App Store (StoreKit 2). `bundleId` (text, required unless `enabled` is false) is the app's bundle id; `enabled` (boolean, default true); `allowSandbox` (boolean, default false) accepts sandbox and TestFlight purchases, for a validator used for testing; `serverApi` (object, optional) turns on the online check: `issuerId`, `keyId` and `privateKeyEnv`, the NAME of the environment variable that holds the App Store Connect key. See "Apple" below. |
 
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
 fake backend (`platform.set_fake`).
+
+### Apple
+
+The `apple` checker decides whether a StoreKit 2 **signed transaction** is a real purchase of your app. The game sends it as the
+receipt: on Apple platforms the purchase plugin sends `Transaction.jwsRepresentation` and `String(transaction.id)` as the
+`transactionId`. Nothing else is needed on the server for the offline check: no Apple account, no network.
+
+**What is checked, offline, every time** (each refusal is a signed error with a stable `code`, a message and a hint):
+
+| Code | When |
+|---|---|
+| `invalid_receipt` | The receipt is empty, is not a JWS, is not signed with ES256, has no `x5c` certificate chain, has a payload that is not a transaction, or a quantity that is not a count. |
+| `untrusted_certificate_chain` | The `x5c` chain does not end at **Apple Root CA - G3** (pinned in the validator's source; its SHA-256 is `63343abf...e9179`), is expired, or is not issued as it claims. |
+| `not_an_app_store_certificate` | The leaf lacks Apple's receipt-signing extension (`1.2.840.113635.100.6.11.1`) or the intermediate lacks Apple's developer-relations marker (`1.2.840.113635.100.6.2.1`): another certificate of Apple's (one that signs apps, say) cannot vouch for a purchase. |
+| `invalid_signature` | The signature does not verify with the leaf's key: the receipt was changed after Apple signed it. |
+| `bundle_mismatch` | The transaction is for another app than the section's `bundleId`. |
+| `transaction_mismatch` (`409`) | The transaction is not the one the game named. |
+| `product_mismatch` | The product is not the store id the game asked for (`storeIds` of the catalog). |
+| `environment_not_allowed` | `Sandbox` (TestFlight, sandbox testers) without `allowSandbox`, or an environment the validator does not know (`Xcode` counts as a sandbox one, but see "Sandbox and Xcode" below). |
+| `purchase_revoked` | The transaction has a `revocationDate` (a refund or a family-sharing change). |
+| `unsupported_product_type` | The transaction type is not Consumable, Non-Consumable, Auto-Renewable Subscription or Non-Renewing Subscription. |
+| `receipt_from_future` | `signedDate` is more than five minutes ahead of the server's clock. |
+| `subscription_expired` | A subscription whose `expiresDate` has passed. |
+| `store_disabled` | The section says `"enabled": false`. |
+
+The chain is judged at the time Apple **signed** the receipt (`signedDate`, never later than now), as Apple's own libraries do: a
+signing certificate that has expired since still vouches for what it signed while it was valid. `signedDate` is unproven until the
+signature verifies and the only thing it moves is that date: it cannot make a chain valid that was never valid. A receipt of
+the types above becomes a granted purchase of kind `consumable`, `nonConsumable` or `subscription` (with `expiresAt`) and the
+transaction's `quantity`; `environment` is `production`, `sandbox` or `test`.
+
+**What the offline check cannot see:** a refund or revocation Apple recorded after it signed the receipt. The receipt in the
+player's hands stays valid forever. For a game that must not grant a refunded purchase, turn on the online check.
+
+**The online check (`serverApi`).** The validator asks Apple's **App Store Server API** (`GET /inApps/v1/transactions/{id}`) for the
+same transaction, with a token it signs with your App Store Connect In-App Purchase key, verifies Apple's answer exactly as the
+receipt and requires that it agrees (same transaction, product and app); then the same rules above apply to Apple's answer, so a
+revocation is refused with `purchase_revoked` and an ended subscription with `subscription_expired`. It asks production first
+and, only when `allowSandbox` is on and Apple says it has no such transaction (error `4040010`), the sandbox. The server's own
+failures are refusals that are **retryable**, so the game keeps the purchase unfinished and asks again later; none of them is ever a
+grant:
+
+| Code | When |
+|---|---|
+| `store_unreachable` | No connection, a timeout or no answer (`503`, retryable). |
+| `store_unauthorized` | Apple answered `401`: the key, the issuer id or the key id is wrong, or the server's clock is (`503`, retryable). |
+| `store_unavailable` | Apple answered `429` or a `5xx` (`503`, retryable). |
+| `store_bad_answer` | Apple's answer has no `signedTransactionInfo`, is not JSON, or is about another transaction than the receipt (`503`, retryable). |
+| `transaction_not_found` | Apple has no such transaction (`4040010`) in production (or the sandbox). |
+| `store_rejected` | Apple refused the request for another reason (the message has Apple's error code). |
+
+The key never goes into `validator.json`: `privateKeyEnv` is the NAME of an environment variable of the validator's process that
+holds the text of the key file (`AuthKey_<keyId>.p8`, the lines from `-----BEGIN PRIVATE KEY-----` to
+`-----END PRIVATE KEY-----`). The validator reads it when it starts: an unset variable, an encrypted or unreadable key, or a name
+that is not a variable name (a pasted key) stops the server with an error that names the pointer (`/apple/serverApi/privateKeyEnv`)
+and never repeats the key. `issuerId` is the UUID above the keys in App Store Connect (Users and Access, Integrations, In-App
+Purchase) and `keyId` its ten characters. The token (ES256, `aud` `appstoreconnect-v1`, the app's `bid`) lives 20 minutes, under the
+hour Apple allows. The signature uses a deterministic nonce (RFC 6979), a blinded constant-time point multiplication and a check
+with the public key before it leaves, and the key's bytes are overwritten when the server stops (`fa/tooling/ecdsa_sign.h`).
+The validator reaches Apple through libcurl on Linux and macOS (WinHTTP on Windows): a Linux server needs `libcurl4`.
+
+**Sandbox and Xcode.** `allowSandbox` is for a validator used for TestFlight and testers: a sandbox purchase costs nothing, so never
+set it on the one that serves the released app. An `Xcode` transaction (StoreKit testing in Xcode) is signed with a local test
+certificate, not Apple's chain, so it is refused with `untrusted_certificate_chain` whatever `allowSandbox` says; test the validator
+with sandbox purchases, or with the `fake` store.
+
+The checker is covered by tests that build their own certificate chain and a loopback App Store (`validator_apple_test.cpp`), and
+the pinned root and the real intermediate (WWDR G6) are checked against Apple's published fingerprint. What those cannot show is
+Apple's live servers: try one sandbox purchase through your validator before shipping.
 
 ### What it stores
 
