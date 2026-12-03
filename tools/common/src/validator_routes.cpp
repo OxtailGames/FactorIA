@@ -122,7 +122,11 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
                              "The transaction \"" + c.transactionId + "\" was granted for the product \"" +
                                  earlier->productId + "\", not \"" + c.productId + "\".",
                              "A transaction belongs to one product: check the catalog ids of the game.");
-        if (!receiptHash.empty() && receiptHash == earlier->receiptHash)
+        // A subscription whose recorded period has ended is asked again, with the same receipt too: the store may have renewed
+        // it (or extended it in a grace period) since, which only its checker knows.
+        const bool periodEnded =
+            earlier->kind == PurchaseKind::Subscription && earlier->expiresAtMs && *earlier->expiresAtMs <= c.nowMs;
+        if (!receiptHash.empty() && receiptHash == earlier->receiptHash && !periodEnded)
             return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
         // Another receipt (or a grant written without a hash): the store's checker decides below.
     }
@@ -142,6 +146,17 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
                          "The store says the purchase is for \"" + p.productId + "\", the game asked for \"" +
                              c.storeProductId + "\".",
                          "Check the storeIds of the product in factoria.json platform.products.");
+
+    if (earlier && earlier->kind == PurchaseKind::Subscription && p.kind == PurchaseKind::Subscription &&
+        p.expiresAtMs) {
+        // A renewal of a subscription granted before: the same grant with the new end of the period.
+        auto renewed = ctx.journal->extend(store, earlier->transactionId, *p.expiresAtMs, receiptHash, ctx.nowMs());
+        if (!renewed.ok())
+            return ctx.error(req, 503, "journal_unavailable",
+                             "The validator could not record the renewal: " + renewed.error().message,
+                             "The game keeps the purchase and asks again. " + renewed.error().hint, true);
+        return ctx.ok(req, "purchase", entitlement_fields(renewed->record, true));
+    }
 
     GrantRecord g;
     g.store = store;

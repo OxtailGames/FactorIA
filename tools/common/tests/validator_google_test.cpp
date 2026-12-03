@@ -33,6 +33,7 @@
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_config.h"
 #include "fa/tooling/validator_google.h"
+#include "fa/tooling/validator_journal.h"
 #include "test_helpers.h"
 
 #if defined(__clang__)
@@ -72,7 +73,8 @@ std::string base64_of(const Bytes& data) {
     static const char* const kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string out;
     for (std::size_t i = 0; i < data.size(); i += 3) {
-        const std::uint32_t v = (std::uint32_t(data[i]) << 16) | (i + 1 < data.size() ? std::uint32_t(data[i + 1]) << 8 : 0u) |
+        const std::uint32_t v = (std::uint32_t(data[i]) << 16) |
+                                (i + 1 < data.size() ? std::uint32_t(data[i + 1]) << 8 : 0u) |
                                 (i + 2 < data.size() ? data[i + 2] : 0u);
         out += kAlphabet[(v >> 18) & 63];
         out += kAlphabet[(v >> 12) & 63];
@@ -186,7 +188,9 @@ Json both_section() {
     return j;
 }
 
-std::string refusal_text(const CheckOutcome& o) { return o.refusal.code + ": " + o.refusal.message + " " + o.refusal.hint; }
+std::string refusal_text(const CheckOutcome& o) {
+    return o.refusal.code + ": " + o.refusal.message + " " + o.refusal.hint;
+}
 
 // ---- a fake Google on 127.0.0.1 -----------------------------------------------------------------------------------------
 
@@ -230,7 +234,8 @@ public:
     ~FakeGoogle() {
         stopping_ = true;
         net::shutdown_socket(listener_.socket);
-        const net::Socket wake = net::connect_loopback(listener_.port);  // some systems do not wake accept() by shutdown
+        const net::Socket wake =
+            net::connect_loopback(listener_.port);  // some systems do not wake accept() by shutdown
         if (wake != net::kNoSocket) net::close_socket(wake);
         acceptor_.join();
         net::close_socket(listener_.socket);
@@ -249,7 +254,8 @@ public:
                200, body.dump());
     }
     void answer_subscription(const Json& body) {
-        answer(std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/subscriptionsv2/tokens/" + kToken,
+        answer(std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/subscriptionsv2/tokens/" +
+                   kToken,
                200, body.dump());
     }
     void revoke_tokens() {
@@ -285,7 +291,9 @@ private:
         for (;;) {
             if (split == std::string::npos) {
                 split = all.find("\r\n\r\n");
-                if (split != std::string::npos) want = split + 4 + std::strtoul(header_of(all.substr(0, split + 2), "content-length").c_str(), nullptr, 10);
+                if (split != std::string::npos)
+                    want = split + 4 +
+                           std::strtoul(header_of(all.substr(0, split + 2), "content-length").c_str(), nullptr, 10);
             }
             if (split != std::string::npos && all.size() >= want) break;
             const std::ptrdiff_t n = net::recv_some(s, buf, sizeof buf);
@@ -302,9 +310,10 @@ private:
                      all.substr(split + 4)};
             reply = handle(req);
         }
-        const std::string text = "HTTP/1.1 " + std::to_string(reply.status) +
-                                 " X\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(reply.body.size()) +
-                                 "\r\nConnection: close\r\n\r\n" + reply.body;
+        const std::string text =
+            "HTTP/1.1 " + std::to_string(reply.status) +
+            " X\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(reply.body.size()) +
+            "\r\nConnection: close\r\n\r\n" + reply.body;
         net::send_all(s, text);
         net::linger_close(s);
         net::close_socket(s);
@@ -324,7 +333,8 @@ private:
     Reply token(const Seen& req) {
         std::string assertion;
         const std::string key = "assertion=";
-        if (const std::size_t at = req.body.find(key); at != std::string::npos) assertion = req.body.substr(at + key.size());
+        if (const std::size_t at = req.body.find(key); at != std::string::npos)
+            assertion = req.body.substr(at + key.size());
         std::vector<std::string> bad;
         if (req.body.find("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer") != 0)
             bad.push_back("grant_type");
@@ -340,7 +350,8 @@ private:
                 bad.push_back("claims");
             } else {
                 if (claims.value("iss", "") != kAccountEmail) bad.push_back("iss");
-                if (claims.value("scope", "") != "https://www.googleapis.com/auth/androidpublisher") bad.push_back("scope");
+                if (claims.value("scope", "") != "https://www.googleapis.com/auth/androidpublisher")
+                    bad.push_back("scope");
                 if (claims.value("aud", "") != "https://oauth2.googleapis.com/token") bad.push_back("aud");
                 if (claims.value("iat", 0LL) != kNow / 1000) bad.push_back("iat");
                 if (claims.value("exp", 0LL) != kNow / 1000 + 3600) bad.push_back("exp");
@@ -351,7 +362,8 @@ private:
         seen.push_back(req);
         ++tokenRequests;
         for (const std::string& b : bad) problems.push_back(b);
-        if (tokenStatus != 200) return {tokenStatus, R"({"error":"invalid_grant","error_description":"Invalid JWT Signature."})"};
+        if (tokenStatus != 200)
+            return {tokenStatus, R"({"error":"invalid_grant","error_description":"Invalid JWT Signature."})"};
         const std::string t = "tok-" + std::to_string(tokenRequests);
         validTokens.insert(t);
         return {200, Json::object({{"access_token", t}, {"expires_in", expiresIn}, {"token_type", "Bearer"}}).dump()};
@@ -442,19 +454,21 @@ Json product_answer(const std::map<std::string, Json>& replace = {}) {
     return j;
 }
 
-Json subscription_answer(const std::string& state, const std::string& expiry = kFuture, const char* product = kSubProduct) {
+Json subscription_answer(const std::string& state, const std::string& expiry = kFuture,
+                         const char* product = kSubProduct) {
     return Json::object({{"kind", "androidpublisher#subscriptionPurchaseV2"},
-                          {"subscriptionState", state},
-                          {"startTime", "2023-10-14T22:13:20.000Z"},
-                          {"latestOrderId", "GPA.1111-2222-3333-44444"},
-                          {"lineItems", Json::array({Json::object({{"productId", product}, {"expiryTime", expiry}})})}});
+                         {"subscriptionState", state},
+                         {"startTime", "2023-10-14T22:13:20.000Z"},
+                         {"latestOrderId", "GPA.1111-2222-3333-44444"},
+                         {"lineItems", Json::array({Json::object({{"productId", product}, {"expiryTime", expiry}})})}});
 }
 
 }  // namespace
 
 // ---- RSA-SHA1 signing for the fixtures ------------------------------------------------------------------------------------
 
-TEST_CASE("google fixtures: rsa_sign_pkcs1_sha1 makes a SHA1withRSA signature the core verifier accepts, and only for that message") {
+TEST_CASE("google fixtures: rsa_sign_pkcs1_sha1 makes a SHA1withRSA signature the core verifier accepts, and only for "
+          "that message") {
     const Bytes message = {'s', 'i', 'g', 'n', 'e', 'd', 'D', 'a', 't', 'a'};
     auto sig = rsa_sign_pkcs1_sha1(licence_private(), message);
     REQUIRE(sig.ok());
@@ -467,7 +481,8 @@ TEST_CASE("google fixtures: rsa_sign_pkcs1_sha1 makes a SHA1withRSA signature th
 
 // ---- offline ----------------------------------------------------------------------------------------------------------------
 
-TEST_CASE("google offline: a receipt signed with the licence key is a purchase, and the transaction id is the purchase token") {
+TEST_CASE("google offline: a receipt signed with the licence key is a purchase, and the transaction id is the purchase "
+          "token") {
     Rig rig(offline_section());
     REQUIRE_MESSAGE(rig.google != nullptr, rig.error);
     CHECK(rig.google->enabled());
@@ -487,7 +502,8 @@ TEST_CASE("google offline: a receipt signed with the licence key is a purchase, 
     const auto nonConsumable = rig.check(context(receipt_of(purchase_json({}, {"purchaseState"})), "nonConsumable"));
     REQUIRE_MESSAGE(nonConsumable.ok(), refusal_text(nonConsumable));
     CHECK(nonConsumable.purchase->kind == PurchaseKind::NonConsumable);
-    const auto list = rig.check(context(receipt_of(purchase_json({{"productIds", Json::array({"other", kStoreProduct})}}, {"productId"}))));
+    const auto list = rig.check(
+        context(receipt_of(purchase_json({{"productIds", Json::array({"other", kStoreProduct})}}, {"productId"}))));
     CHECK(list.ok());
     // The licence key may be written with line breaks, as Play Console's page wraps it.
     Json wrapped = offline_section();
@@ -513,7 +529,8 @@ TEST_CASE("google offline: every refusal says its code, what is wrong and how to
         refused(context("not json"), "invalid_receipt");
         refused(context(R"({"signedData":"x"})"), "invalid_receipt");
         refused(context(R"({"signedData":5,"signature":"AAAA"})"), "invalid_receipt");
-        refused(context(Json::object({{"signedData", purchase_json()}, {"signature", "not base64!"}}).dump()), "invalid_receipt");
+        refused(context(Json::object({{"signedData", purchase_json()}, {"signature", "not base64!"}}).dump()),
+                "invalid_receipt");
     }
     SUBCASE("a signature made with another key, or over another text") {
         refused(context(receipt_of(purchase_json(), account_private())), "invalid_signature");
@@ -525,10 +542,12 @@ TEST_CASE("google offline: every refusal says its code, what is wrong and how to
         CHECK_FALSE(out.refusal.retryable);
     }
     SUBCASE("a receipt of another app, product or purchase") {
-        const auto pkg = refused(context(receipt_of(purchase_json({{"packageName", "com.other.app"}}))), "package_mismatch");
+        const auto pkg =
+            refused(context(receipt_of(purchase_json({{"packageName", "com.other.app"}}))), "package_mismatch");
         CHECK(pkg.refusal.message.find("com.other.app") != std::string::npos);
         refused(context(receipt_of(purchase_json({{"productId", "gems_999"}}))), "product_mismatch");
-        const auto tx = refused(context(receipt_of(purchase_json({{"purchaseToken", "token-other"}}))), "transaction_mismatch");
+        const auto tx =
+            refused(context(receipt_of(purchase_json({{"purchaseToken", "token-other"}}))), "transaction_mismatch");
         CHECK(tx.refusal.httpStatus == 409);
         refused(context(receipt_of(purchase_json({}, {"purchaseToken"}))), "transaction_mismatch");
     }
@@ -542,6 +561,16 @@ TEST_CASE("google offline: every refusal says its code, what is wrong and how to
     SUBCASE("a subscription needs the Developer API: its receipt says nothing about the period") {
         const auto sub = refused(context(receipt_of(purchase_json()), "subscription"), "developer_api_required");
         CHECK(sub.refusal.hint.find("developerApi") != std::string::npos);
+    }
+    SUBCASE("the receipt decides what it is, whatever the client says the product type is") {
+        // A subscription's purchase JSON has autoRenewing; it was signed as purchased, and is still not granted forever.
+        const std::string signedSub = purchase_json({{"autoRenewing", false}});
+        for (const char* lie : {"consumable", "nonConsumable", "", "something else", "subscription"})
+            refused(context(receipt_of(signedSub), lie), "developer_api_required");
+        refused(context(receipt_of(purchase_json({{"autoRenewing", true}, {"purchaseState", 4}})), "consumable"),
+                "pending");
+        // The reverse costs nothing: a plain purchase said to be a subscription is not granted either.
+        refused(context(receipt_of(purchase_json()), "subscription"), "developer_api_required");
     }
 }
 
@@ -615,10 +644,15 @@ TEST_CASE("google config: every mistake names the pointer, what is wrong and how
         has(error_of(online_section(), env_with("")), "the environment variable GOOGLE_SA is not set");
         has(error_of(online_section(), env_with("not json")), "does not hold a JSON object");
         has(error_of(online_section(), env_with(R"({"type":"authorized_user"})")), "not a service account");
-        has(error_of(online_section(), env_with(R"({"type":"service_account","private_key":"x"})")), "no \"client_email\"");
-        has(error_of(online_section(), env_with(R"({"type":"service_account","client_email":"a@b"})")), "no \"private_key\"");
+        has(error_of(online_section(), env_with(R"({"type":"service_account","private_key":"x"})")),
+            "no \"client_email\"");
+        has(error_of(online_section(), env_with(R"({"type":"service_account","client_email":"a@b"})")),
+            "no \"private_key\"");
         const std::string bad = error_of(
-            online_section(), env_with(Json::object({{"client_email", "a@b"}, {"private_key", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}}).dump()));
+            online_section(),
+            env_with(Json::object({{"client_email", "a@b"},
+                                   {"private_key", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}})
+                         .dump()));
         has(bad, "the private key in GOOGLE_SA cannot be used");
         Json noName = online_section();
         noName["developerApi"] = Json::object();
@@ -667,7 +701,8 @@ TEST_CASE("google online: a purchased product is granted, the token is cached an
     REQUIRE(seen.size() == 2);
     CHECK(seen[0].path == "/token");
     CHECK(seen[1].method == "GET");
-    CHECK(seen[1].path == std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" + kStoreProduct + "/tokens/" + kToken);
+    CHECK(seen[1].path == std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" +
+                              kStoreProduct + "/tokens/" + kToken);
     CHECK(seen[1].authorization == "Bearer tok-1");
     // The second check reuses the token.
     CHECK(rig.check(context("")).ok());
@@ -756,7 +791,18 @@ TEST_CASE("google online: the state of a product decides") {
         world.google.answer_product(product_answer({{"consumptionState", 1}}));
         const auto out = refused("already_consumed");
         CHECK(out.refusal.hint.find("finishes") != std::string::npos);
+        // The game's word for the type is a hint: "nonConsumable" (or none at all) does not skip the check.
+        const auto non = rig.check(context("", "nonConsumable"));
+        CHECK(non.refusal.code == "already_consumed");
+        CHECK(rig.check(context("", "")).refusal.code == "already_consumed");
+        world.google.answer_product(product_answer());  // not consumed
         CHECK(rig.check(context("", "nonConsumable")).ok());
+    }
+    SUBCASE("an answer without a product is refused unless a signed receipt names it") {
+        Json noProduct = product_answer();
+        noProduct.erase("productId");
+        world.google.answer_product(noProduct);
+        refused("product_mismatch");
     }
     SUBCASE("another product or token in the answer") {
         world.google.answer_product(product_answer({{"productId", "gems_999"}}));
@@ -773,7 +819,9 @@ TEST_CASE("google online: the state of a product decides") {
     SUBCASE("an answer that is not what the API documents") {
         world.google.answer_product(Json::object({{"kind", "x"}}));
         refused("store_unavailable", true);
-        world.google.answer(std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" + kStoreProduct + "/tokens/" + kToken, 200, "not json");
+        world.google.answer(std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" +
+                                kStoreProduct + "/tokens/" + kToken,
+                            200, "not json");
         refused("store_unavailable", true);
     }
 }
@@ -782,14 +830,16 @@ TEST_CASE("google online: Google's HTTP errors are a refusal the game can act on
     GoogleWorld world;
     Rig rig(online_section());
     REQUIRE(rig.google != nullptr);
-    const std::string path = std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" + kStoreProduct + "/tokens/" + kToken;
+    const std::string path = std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/products/" +
+                             kStoreProduct + "/tokens/" + kToken;
     const auto check = [&] { return rig.check(context("")); };
     SUBCASE("a token Google does not know is final") {
         // no answer registered: the fake says 404
         const auto out = check();
         CHECK(out.refusal.code == "purchase_not_found");
         CHECK_FALSE(out.refusal.retryable);
-        CHECK(out.refusal.message.find("The purchase token was not found") != std::string::npos);
+        CHECK(out.refusal.message.find("The purchase token was not found") ==
+              std::string::npos);  // Google's words stay in the log
         world.google.answer(path, 400, R"({"error":{"code":400,"message":"Invalid value"}})");
         CHECK(check().refusal.code == "purchase_not_found");
         world.google.answer(path, 410, "{}");
@@ -801,8 +851,10 @@ TEST_CASE("google online: Google's HTTP errors are a refusal the game can act on
         CHECK(out.refusal.code == "store_unavailable");
         CHECK(out.refusal.retryable);
         CHECK(out.refusal.httpStatus == 503);
-        CHECK(out.refusal.hint.find(kAccountEmail) != std::string::npos);
-        CHECK(out.refusal.hint.find("View financial data") != std::string::npos);
+        // What the operator must fix goes to the log; the answer every player sees says nothing of the account.
+        CHECK(refusal_text(out).find(kAccountEmail) == std::string::npos);
+        CHECK(refusal_text(out).find("financial") == std::string::npos);
+        CHECK(refusal_text(out).find("permission") == std::string::npos);
         for (const int status : {500, 502, 503, 429}) {
             world.google.answer(path, status, "{}");
             out = check();
@@ -815,19 +867,28 @@ TEST_CASE("google online: Google's HTTP errors are a refusal the game can act on
         const auto out = check();
         CHECK(out.refusal.code == "store_unavailable");
         CHECK(out.refusal.retryable);
-        CHECK(out.refusal.message.find("could not connect") != std::string::npos);
+        CHECK(refusal_text(out).find("could not connect") == std::string::npos);
+        CHECK(refusal_text(out).find("googleapis") == std::string::npos);
     }
     SUBCASE("the token server refuses the service account") {
         world.google.tokenStatus = 400;
         const auto out = check();
         CHECK(out.refusal.code == "store_unavailable");
         CHECK(out.refusal.retryable);
-        CHECK(out.refusal.message.find("Invalid JWT Signature") != std::string::npos);
-        CHECK(out.refusal.hint.find("$GOOGLE_SA") != std::string::npos);
-        // A failure is not cached: the next check asks again, and works when Google is back.
+        CHECK(refusal_text(out).find("Invalid JWT Signature") == std::string::npos);
+        CHECK(refusal_text(out).find(kAccountEnv) == std::string::npos);
+        CHECK(refusal_text(out).find(kAccountEmail) == std::string::npos);
+        // A failure is remembered for a few seconds: the next checks answer at once, with no new request to Google (with Google
+        // down every waiting thread would otherwise try for the whole request timeout)...
         world.google.tokenStatus = 200;
         world.google.answer_product(product_answer());
-        CHECK(check().ok());
+        CHECK(check().refusal.code == "store_unavailable");
+        CHECK(check().refusal.retryable);
+        CHECK(world.google.tokenRequests == 1);
+        // ...and then it asks again, and works when Google is back.
+        CheckContext later = context("");
+        later.nowMs += 6000;
+        CHECK(rig.check(later).ok());
         CHECK(world.google.tokenRequests == 2);
     }
     SUBCASE("nothing of a secret is in a refusal") {
@@ -856,7 +917,8 @@ TEST_CASE("google online: a subscription is granted until its period ends") {
     CHECK(*out.purchase->expiresAtMs == 1702592000000LL);  // 2023-12-14T22:13:20Z
     CHECK(out.purchase->environment == "production");
     const auto seen = world.google.requests();
-    CHECK(seen.back().path == std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/subscriptionsv2/tokens/" + kToken);
+    CHECK(seen.back().path ==
+          std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/subscriptionsv2/tokens/" + kToken);
     // Cancelled by the player but paid until the end of the period: still granted until then.
     CHECK(outcome("SUBSCRIPTION_STATE_CANCELED").ok());
     // The grace period grants a day at a time when the period ended.
@@ -928,6 +990,123 @@ TEST_CASE("google online: with a licence key too, the signature is checked first
     CHECK(down.refusal.code == "store_unavailable");
 }
 
+TEST_CASE("google online: what the client says the product type is picks the first question, never the answer") {
+    GoogleWorld world;
+    const std::string productPath = std::string("/androidpublisher/v3/applications/") + kPackage +
+                                    "/purchases/products/" + kStoreProduct + "/tokens/" + kToken;
+    const std::string subPath =
+        std::string("/androidpublisher/v3/applications/") + kPackage + "/purchases/subscriptionsv2/tokens/" + kToken;
+    const auto paths = [&] {
+        std::vector<std::string> out;
+        for (const auto& r : world.google.requests())
+            if (r.path != "/token") out.push_back(r.path);
+        return out;
+    };
+    SUBCASE("a one-time product sold as a subscription, or with no type: Google's answer says what it is") {
+        Rig rig(online_section());
+        REQUIRE(rig.google != nullptr);
+        world.google.answer_product(product_answer());
+        for (const char* lie : {"subscription", "", "nonsense"}) {
+            const auto out = rig.check(context("", lie));
+            REQUIRE_MESSAGE(out.ok(), refusal_text(out));
+            CHECK(out.purchase->kind != PurchaseKind::Subscription);
+            CHECK_FALSE(out.purchase->expiresAtMs.has_value());
+        }
+        // "subscription" asked the subscription endpoint first and found nothing there.
+        const auto seen = paths();
+        REQUIRE(seen.size() >= 2);
+        CHECK(seen[0] == subPath);
+        CHECK(seen[1] == productPath);
+        // A consumed token is consumed whatever the type says.
+        world.google.answer_product(product_answer({{"consumptionState", 1}}));
+        for (const char* lie : {"subscription", "nonConsumable", ""})
+            CHECK(rig.check(context("", lie)).refusal.code == "already_consumed");
+    }
+    SUBCASE("a subscription sold as a consumable is checked as a subscription and granted with its period") {
+        Rig rig(online_section());
+        REQUIRE(rig.google != nullptr);
+        world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE"));
+        CheckContext c = subscription_context();
+        for (const char* lie : {"consumable", "nonConsumable", ""}) {
+            c.productType = lie;
+            const auto out = rig.check(c);
+            REQUIRE_MESSAGE(out.ok(), refusal_text(out));
+            CHECK(out.purchase->kind == PurchaseKind::Subscription);
+            CHECK(out.purchase->expiresAtMs.has_value());
+        }
+        // An expired subscription is not a consumable that never expires.
+        world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_EXPIRED"));
+        for (const char* lie : {"consumable", "nonConsumable", ""}) {
+            c.productType = lie;
+            CHECK(rig.check(c).refusal.code == "subscription_expired");
+        }
+    }
+    SUBCASE("a token neither endpoint knows is refused after both were asked") {
+        Rig rig(online_section());
+        REQUIRE(rig.google != nullptr);
+        const auto out = rig.check(context(""));
+        CHECK(out.refusal.code == "purchase_not_found");
+        CHECK(paths() == std::vector<std::string>{productPath, subPath});
+    }
+    SUBCASE("an error of the second question is the answer, not a guess") {
+        Rig rig(online_section());
+        REQUIRE(rig.google != nullptr);
+        world.google.answer(subPath, 503, "{}");
+        const auto out = rig.check(context(""));
+        CHECK(out.refusal.code == "store_unavailable");
+        CHECK(out.refusal.retryable);
+    }
+    SUBCASE("a signed receipt of a subscription fixes the endpoint: the product endpoint is never asked") {
+        Rig rig(both_section());
+        REQUIRE_MESSAGE(rig.google != nullptr, rig.error);
+        world.google.answer_product(product_answer({{"productId", kSubProduct}}));
+        world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE"));
+        CheckContext c = subscription_context();
+        for (const char* lie : {"consumable", "nonConsumable", ""}) {
+            c.productType = lie;
+            c.receipt = receipt_of(purchase_json({{"productId", kSubProduct}, {"autoRenewing", true}}));
+            const auto out = rig.check(c);
+            REQUIRE_MESSAGE(out.ok(), refusal_text(out));
+            CHECK(out.purchase->kind == PurchaseKind::Subscription);
+            CHECK(out.purchase->expiresAtMs.has_value());
+        }
+        for (const std::string& path : paths()) CHECK(path == subPath);
+        // The same receipt with a subscription Google says has expired: refused, not granted as a consumable.
+        world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_EXPIRED"));
+        c.productType = "consumable";
+        CHECK(rig.check(c).refusal.code == "subscription_expired");
+    }
+    SUBCASE("an answer that leaves out the product is fine when the signed receipt names it") {
+        Rig rig(both_section());
+        REQUIRE_MESSAGE(rig.google != nullptr, rig.error);
+        Json noProduct = product_answer();
+        noProduct.erase("productId");
+        world.google.answer_product(noProduct);
+        CHECK(rig.check(context(receipt_of(purchase_json()))).ok());
+    }
+}
+
+TEST_CASE("google online: a subscription's expiry is read as RFC 3339 with a zone, and a date that does not exist is "
+          "refused") {
+    GoogleWorld world;
+    Rig rig(online_section());
+    REQUIRE(rig.google != nullptr);
+    const auto expiry = [&](const std::string& text) {
+        world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE", text));
+        return rig.check(subscription_context());
+    };
+    CHECK(expiry("2024-02-29T10:00:00Z").ok());  // a leap day
+    CHECK(*expiry("2024-02-29T10:00:00Z").purchase->expiresAtMs == 1709200800000LL);
+    CHECK(expiry("2024-12-31T23:59:59.999+00:00").ok());
+    for (const char* bad :
+         {"2024-12-14T22:13:20", "2024-12-14T22:13:20.123", "2025-02-29T10:00:00Z", "2024-02-30T10:00:00Z",
+          "2024-04-31T10:00:00Z", "2024-06-31T10:00:00Z", "2024-13-01T10:00:00Z", "2024-12-14T25:13:20Z",
+          "2024-12-14T22:13:20.Z", "2024-12-14T22:13:20+0100"}) {
+        const auto out = expiry(bad);
+        CHECK_MESSAGE(out.refusal.code == "store_unavailable", bad);
+    }
+}
+
 // ---- the whole path: the game's client, the validator server, the checker and the fake Google ----------------------------------
 
 namespace {
@@ -968,6 +1147,7 @@ struct GameAndValidator {
     testing::TempDir tmp;
     net::SocketRuntime sockets;
     GoogleWorld world;
+    std::atomic<std::int64_t> clock{kNow};  // the validator's UTC clock
     ValidatorServer server;
     std::shared_ptr<SyncHttp> http = std::make_shared<SyncHttp>();
     PlatformServices ps;
@@ -981,6 +1161,7 @@ struct GameAndValidator {
         o.configPath = config;
         o.gameId = kGame;
         o.port = 0;
+        o.nowMs = [this] { return clock.load(); };
         const std::string account = account_json();
         o.env = [account](const std::string& name) -> std::string {
             if (name == kPackSigningSeedEnv) return kSeedHex;
@@ -993,7 +1174,9 @@ struct GameAndValidator {
           "validator": { "url": ")" + url + R"(", "timeoutMs": 20000 },
           "purchases": { "validate": true },
           "products": [ { "id": "gems_100", "type": "consumable", "title": "100 gems", "price": 0.99,
-                          "ids": { "google": "gems_100_gp" } } ]
+                          "ids": { "google": "gems_100_gp" } },
+                        { "id": "vip", "type": "subscription", "title": "VIP", "price": 4.99,
+                          "ids": { "google": "vip_monthly" } } ]
         })"));
         REQUIRE_MESSAGE(c.ok(), (c.ok() ? std::string() : c.error().to_string()));
         ValidatorClientConfig vc;
@@ -1029,7 +1212,8 @@ struct GameAndValidator {
 
 }  // namespace
 
-TEST_CASE("google end to end: the game's purchase is granted only for a receipt Google signed and the Developer API confirms") {
+TEST_CASE("google end to end: the game's purchase is granted only for a receipt Google signed and the Developer API "
+          "confirms") {
     GameAndValidator g;
     g.world.google.answer_product(product_answer());
 
@@ -1089,6 +1273,7 @@ TEST_CASE("google end to end: Google down leaves the purchase pending, a refund 
 
     // Google is back and says the purchase was refunded: a refusal that is final.
     g.world.down = false;
+    g.clock += 6000;  // the failed token request is remembered for a few seconds
     g.world.google.answer_product(product_answer({{"purchaseState", 1}}));
     REQUIRE(g.ps.start("purchases.buy", Json::object({{"id", "gems_100"}})).ok());
     answers = g.wait_answers(1);
@@ -1096,4 +1281,64 @@ TEST_CASE("google end to end: Google down leaves the purchase pending, a refund 
     CHECK_FALSE(answers[0].ok);
     CHECK(answers[0].error.message.find("cancelled or refunded") != std::string::npos);
     CHECK(g.server.status().journalEntries == 0);
+}
+
+TEST_CASE("google end to end: a renewed subscription answers with its new period, an expired one is refused") {
+    GameAndValidator g;
+    g.backend->receipt = receipt_of(purchase_json({{"productId", kSubProduct}, {"autoRenewing", true}}));
+    const auto buy = [&] {
+        REQUIRE(g.ps.start("purchases.buy", Json::object({{"id", "vip"}})).ok());
+        return g.wait_answers(1);
+    };
+
+    // Granted until 2023-12-14T22:13:20Z.
+    g.world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE", "2023-12-14T22:13:20.000Z"));
+    auto answers = buy();
+    REQUIRE(answers.size() == 1);
+    REQUIRE_MESSAGE(answers[0].ok, answers[0].error.message);
+    CHECK(answers[0].result["entitlement"]["type"] == "subscription");
+    CHECK(answers[0].result["entitlement"]["expiresAt"] == 1702592000000LL);
+    CHECK(answers[0].result["entitlement"]["duplicate"] == false);
+    CHECK(g.world.google.count_api() == 1);
+
+    // While the period lasts the journal answers: Google is not asked.
+    answers = buy();
+    REQUIRE(answers.size() == 1);
+    REQUIRE(answers[0].ok);
+    CHECK(answers[0].result["entitlement"]["duplicate"] == true);
+    CHECK(answers[0].result["entitlement"]["expiresAt"] == 1702592000000LL);
+    CHECK(g.world.google.count_api() == 1);
+
+    // The period ended and Google renewed it: the same receipt asks Google again and the new end of the period comes back.
+    g.clock = 1702592000000LL + 3600 * 1000;
+    g.world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_ACTIVE", "2024-01-14T22:13:20.000Z"));
+    answers = buy();
+    REQUIRE(answers.size() == 1);
+    REQUIRE_MESSAGE(answers[0].ok, answers[0].error.message);
+    CHECK(answers[0].result["entitlement"]["expiresAt"] == 1705270400000LL);
+    CHECK(answers[0].result["entitlement"]["duplicate"] == true);  // the same grant: nothing is granted twice
+    CHECK(g.server.status().journalEntries == 1);
+    CHECK(g.world.google.count_api() == 2);
+    answers = buy();  // and again from the journal
+    REQUIRE(answers.size() == 1);
+    REQUIRE(answers[0].ok);
+    CHECK(answers[0].result["entitlement"]["expiresAt"] == 1705270400000LL);
+    CHECK(g.world.google.count_api() == 2);
+
+    // The period ended again and the subscription was cancelled: refused, and the journal keeps the last period.
+    g.clock = 1705270400000LL + 3600 * 1000;
+    g.world.google.answer_subscription(subscription_answer("SUBSCRIPTION_STATE_EXPIRED", "2024-01-14T22:13:20.000Z"));
+    answers = buy();
+    REQUIRE(answers.size() == 1);
+    CHECK_FALSE(answers[0].ok);
+    CHECK(answers[0].error.message.find("expired") != std::string::npos);
+
+    // A restart reads the update line of the journal.
+    g.server.stop();
+    std::vector<std::string> warnings;
+    auto journal = ValidatorJournal::open((g.tmp.path / "data").string(), &warnings);
+    REQUIRE(journal.ok());
+    CHECK(warnings.empty());
+    CHECK((*journal)->size() == 1);
+    CHECK(*(*journal)->find("google", kToken)->expiresAtMs == 1705270400000LL);
 }

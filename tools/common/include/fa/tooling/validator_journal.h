@@ -6,6 +6,13 @@
 // store's transaction id; asking again with the same transaction and the same receipt (its SHA-256 is in the line) answers the
 // same entitlement again (duplicate: true) and writes nothing.
 //
+// A subscription's period ends and the store renews it: the same transaction id, a later expiry. The journal records that as
+// a second kind of line, an UPDATE, appended after the grant it belongs to:
+//   {"update":"expiresAt","store":"google","transactionId":"...","expiresAt":<UTC ms>,"updatedAt":<UTC ms>,"receiptHash":"..."}
+// A load folds the updates into their grants in file order (the expiry only ever rises; the grant's first line stays the
+// identity: product, playerId, grantedAt). A journal without update lines loads as before; an older server that meets an update
+// line skips it with a warning, which keeps the first expiry.
+//
 // At start the file is read: a line that is not a valid grant (a torn last line after a crash, or one edited by hand) is skipped
 // with a warning that names its number, and the next append starts on a new line, so the damaged one stays apart.
 #pragma once
@@ -68,6 +75,12 @@ public:
     // safe against other processes on the same folder. An Error (the lock could not be taken, the disk is full, the journal is
     // full) grants nothing: the game gets a retryable answer.
     Result<GrantResult> grant(const GrantRecord& candidate);
+    // Raises the expiry of an earlier grant (a renewed subscription): writes an update line when `expiresAtMs` is later than the
+    // recorded one, and answers with the grant as it is now (`duplicate` is always true). `receiptHash` (may be "") replaces the
+    // recorded hash of the receipt, so the renewed receipt answers from the journal like the first one did. An error (lock, disk,
+    // no such grant) changes nothing. Thread-safe and safe against other processes, like grant().
+    Result<GrantResult> extend(const std::string& store, const std::string& transactionId, std::int64_t expiresAtMs,
+                               const std::string& receiptHash, std::int64_t nowMs);
     std::optional<GrantRecord> find(const std::string& store, const std::string& transactionId) const;
     std::size_t size() const;
     const std::string& path() const { return path_; }
@@ -77,6 +90,7 @@ private:
     ValidatorJournal() = default;
     // Reads what was appended since `offset_` (by this process or another). The lock of the file is held by the caller.
     Result<void> catch_up_locked(std::vector<std::string>* warnings);
+    bool apply_update(const Json& line);  // the mutex is held
     std::string path_, dir_;
     mutable std::mutex mutex_;
     std::map<std::string, GrantRecord> grants_;  // key: store + '\n' + transactionId

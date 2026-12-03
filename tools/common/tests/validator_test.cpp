@@ -16,6 +16,7 @@
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/validator_config.h"
 #include "fa/tooling/validator.h"
+#include "fa/tooling/validator_journal.h"
 #include "test_helpers.h"
 
 using namespace fa;
@@ -744,4 +745,91 @@ TEST_CASE("validator server: a POST without Content-Length or with a chunked bod
     REQUIRE_MESSAGE(again.ok(), (again.ok() ? "" : again.error().to_string()));
     CHECK(second.status().port == port);
     CHECK(http_post(port, "/v1/time", base_body(nonce_of(91)).dump()).status == 200);
+}
+
+namespace {
+
+GrantRecord subscription_grant(const std::string& id, std::int64_t expiresAt) {
+    GrantRecord g;
+    g.store = "fake";
+    g.transactionId = id;
+    g.productId = "vip";
+    g.storeProductId = "vip_monthly";
+    g.kind = PurchaseKind::Subscription;
+    g.expiresAtMs = expiresAt;
+    g.environment = "production";
+    g.receiptHash = std::string(64, 'a');
+    g.grantedAtMs = 1000;
+    return g;
+}
+
+std::vector<std::string> lines_of(const std::string& path) {
+    std::ifstream in(stdfs::path(path), std::ios::binary);
+    std::vector<std::string> out;
+    std::string line;
+    while (std::getline(in, line))
+        if (!line.empty()) out.push_back(line);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "validator journal: a renewal raises the expiry with an update line, never lowers it, and a reload folds it in") {
+    testing::TempDir tmp;
+    const std::string dir = (tmp.path / "data").string();
+    std::string path;
+    {
+        std::vector<std::string> warnings;
+        auto journal = ValidatorJournal::open(dir, &warnings);
+        REQUIRE(journal.ok());
+        path = (*journal)->path();
+        REQUIRE((*journal)->grant(subscription_grant("sub-1", 5000)).ok());
+        REQUIRE((*journal)->grant(subscription_grant("sub-2", 6000)).ok());
+
+        const auto renewed = (*journal)->extend("fake", "sub-1", 9000, std::string(64, 'b'), 7000);
+        REQUIRE(renewed.ok());
+        CHECK(renewed->duplicate);
+        CHECK(*renewed->record.expiresAtMs == 9000);
+        CHECK(renewed->record.receiptHash == std::string(64, 'b'));
+        CHECK(renewed->record.grantedAtMs == 1000);  // the first line stays the identity
+        CHECK(lines_of(path).size() == 3);
+        const Json update = Json::parse(lines_of(path).back());
+        CHECK(update["update"] == "expiresAt");
+        CHECK(update["transactionId"] == "sub-1");
+        CHECK(update["expiresAt"] == 9000);
+        CHECK(update["updatedAt"] == 7000);
+
+        // Not later than what is recorded: nothing is written and the record stays.
+        const auto lower = (*journal)->extend("fake", "sub-1", 8000, "", 7100);
+        REQUIRE(lower.ok());
+        CHECK(*lower->record.expiresAtMs == 9000);
+        CHECK(lines_of(path).size() == 3);
+        // A grant that does not exist cannot be extended.
+        CHECK_FALSE((*journal)->extend("fake", "nope", 9000, "", 7100).ok());
+        CHECK((*journal)->size() == 2);
+    }
+    {
+        std::vector<std::string> warnings;
+        auto journal = ValidatorJournal::open(dir, &warnings);
+        REQUIRE(journal.ok());
+        CHECK(warnings.empty());
+        CHECK((*journal)->size() == 2);
+        CHECK(*(*journal)->find("fake", "sub-1")->expiresAtMs == 9000);
+        CHECK((*journal)->find("fake", "sub-1")->receiptHash == std::string(64, 'b'));
+        CHECK(*(*journal)->find("fake", "sub-2")->expiresAtMs == 6000);
+    }
+    {
+        // An update of a grant the file does not have, and an update that would lower the expiry (written by hand).
+        std::ofstream out(stdfs::path(path), std::ios::binary | std::ios::app);
+        out << R"({"update":"expiresAt","store":"fake","transactionId":"ghost","expiresAt":1,"updatedAt":2})" << "\n";
+        out << R"({"update":"expiresAt","store":"fake","transactionId":"sub-1","expiresAt":10,"updatedAt":2})" << "\n";
+    }
+    std::vector<std::string> warnings;
+    auto journal = ValidatorJournal::open(dir, &warnings);
+    REQUIRE(journal.ok());
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("ghost") == std::string::npos);
+    CHECK(warnings[0].find("line 4") != std::string::npos);
+    CHECK(*(*journal)->find("fake", "sub-1")->expiresAtMs == 9000);
 }
