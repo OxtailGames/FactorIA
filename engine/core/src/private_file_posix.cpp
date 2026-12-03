@@ -1,5 +1,7 @@
 // Private files on POSIX: mode 0600 from the moment the file exists (open with O_EXCL and the mode, no chmod afterwards).
+#include <algorithm>
 #include <cerrno>
+#include <iterator>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -71,7 +73,9 @@ std::string publish_new(const std::filesystem::path& tmp, const std::filesystem:
     if (e == EEXIST) return "a file is there already";
     // A file system without hard links (some FUSE and network mounts, the browser's MEMFS): rename when the name is free.
     // Not atomic against another writer between the check and the rename, which those systems rarely have.
-    if (e == EPERM || e == ENOTSUP || e == EOPNOTSUPP || e == ENOSYS || e == EMLINK || e == EXDEV) {
+    // A list, not a chain of ==: ENOTSUP and EOPNOTSUPP are the same number on Linux and differ on macOS.
+    constexpr int kNoHardLink[] = {EPERM, ENOTSUP, EOPNOTSUPP, ENOSYS, EMLINK, EXDEV};
+    if (std::find(std::begin(kNoHardLink), std::end(kNoHardLink), e) != std::end(kNoHardLink)) {
         struct stat st{};
         if (::lstat(target.c_str(), &st) == 0) return "a file is there already";
         if (::rename(tmp.c_str(), target.c_str()) == 0) {

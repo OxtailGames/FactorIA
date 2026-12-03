@@ -1,8 +1,9 @@
 #include "fa/core/player_slot.h"
 
+#include <array>
 #include <cstring>
+#include <tuple>
 #include <string>
-#include <vector>
 
 // The slot is data that nothing in the program writes and the optimiser would like to fold, drop or merge:
 //  - it is NOT const (a const object may sit in a read-only section and be folded), and every read goes through volatile;
@@ -105,9 +106,12 @@ std::optional<crypto::Key> player_slot_unmask_pack_key(const PlayerSlotFields& f
 void player_slot_xor_storage_secret(const crypto::Key& mask, std::uint8_t* data, std::size_t size) {
     static constexpr char kLabel[] = "factoria.slot.storage-secret";
     for (std::size_t block = 0; block * crypto::kDigestSize < size; ++block) {
-        std::vector<std::uint8_t> input(kLabel, kLabel + sizeof kLabel - 1);
-        input.insert(input.end(), mask.begin(), mask.end());
-        input.push_back(static_cast<std::uint8_t>(block));
+        // A fixed array, not a vector (GCC 13's -Wstringop-overflow misreads the vector's growth here).
+        constexpr std::size_t kLabelSize = sizeof kLabel - 1;
+        std::array<std::uint8_t, kLabelSize + std::tuple_size_v<crypto::Key> + 1> input{};
+        std::memcpy(input.data(), kLabel, kLabelSize);
+        std::memcpy(input.data() + kLabelSize, mask.data(), mask.size());
+        input.back() = static_cast<std::uint8_t>(block);
         crypto::Digest stream = crypto::sha256(input);
         for (std::size_t i = 0; i < crypto::kDigestSize && block * crypto::kDigestSize + i < size; ++i)
             data[block * crypto::kDigestSize + i] ^= stream[i];
