@@ -11,13 +11,13 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
-#include <chrono>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1000,6 +1000,36 @@ TEST_CASE(
     expect_clean(s, mock);
 }
 
+TEST_CASE("steam services: at most 64 session tickets are live, the oldest is cancelled past that") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+
+    // Handles count from 7001 after a reset: the first 64 tickets (7001..7064) stay valid.
+    for (int i = 0; i < 64; ++i)
+        CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-" + std::to_string(i) + "-0000000')")["ok"] ==
+              true);
+    for (int handle = 7001; handle <= 7064; ++handle)
+        CHECK_FALSE(mock.called("CancelAuthTicket " + std::to_string(handle)));
+    // The 65th ends the oldest (7001) and nothing else.
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-64-0000000')")["ok"] == true);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    for (int handle = 7002; handle <= 7065; ++handle)
+        CHECK_FALSE(mock.called("CancelAuthTicket " + std::to_string(handle)));
+    // The 66th ends the next oldest (7002).
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-65-0000000')")["ok"] == true);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
+    CHECK_FALSE(mock.called("CancelAuthTicket 7003"));
+    // Expire what is left, so the next test starts with no live ticket in the shared backend.
+    set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pump(s.engine);
+    clear_environment("FA_STEAM_TICKET_LIVE_MS");
+    expect_clean(s, mock);
+}
+
 TEST_CASE("steam services: overlay, presence and the events Steam sends") {
     SteamGame& game = services_game();
     Mock& mock = *game.mock;
@@ -1345,14 +1375,19 @@ TEST_CASE("steam without app id: Steam refuses to start, and the message names s
 }
 
 // ================================================================================================== steam exit =====
-// The process ends while Steam runs: the plugin stores the stats set since the last frame and shuts Steam down (atexit). A
-// child process, since the exit is what is tested; the mock appends a line per StoreStats and Shutdown to a file.
+// The process ends while Steam runs: the plugin cancels every live session ticket once, stores the stats set since the
+// last frame and shuts Steam down (atexit). A child process, since the exit is what is tested; the mock appends a line
+// per CancelAuthTicket, StoreStats and Shutdown to a file.
 TEST_CASE("steam child: start Steam, set a stat, end the process") {
     const char* log = std::getenv("FA_STEAM_EXIT_LOG");
     if (!log) return;  // only meaningful when "steam exit" starts it
     SteamGame game(Library::Current, "480");
     game.mock->set(Json{{"exitLog", std::string(log)}});
     Session s(game);
+    // Three live session tickets (handles 7001 to 7003): the exit cancels each of them once, before it stores and shuts
+    // down.
+    for (const char* challenge : {"challenge-exit-a-0000000", "challenge-exit-b-0000000", "challenge-exit-c-0000000"})
+        CHECK(settle(s.engine, std::string("platform.integrity.token('") + challenge + "')")["ok"] == true);
     run(s.engine, "platform.stats.set('wins', 5); 0");  // set, not stored yet: the next frame would
 }
 
@@ -1370,7 +1405,7 @@ TEST_CASE("steam exit: the plugin stores pending stats and shuts Steam down when
     CHECK(rc == 0);
     std::ifstream in(log);
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content == "StoreStats\nShutdown\n");
+    CHECK(content == "CancelAuthTicket 7001\nCancelAuthTicket 7002\nCancelAuthTicket 7003\nStoreStats\nShutdown\n");
     std::error_code ec;
     stdfs::remove_all(log.parent_path(), ec);
 #endif

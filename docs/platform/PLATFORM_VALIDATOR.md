@@ -53,8 +53,9 @@ the game. The game refuses a validator address that is not `https` unless the ho
 comes from the terminator's address, so the validator believes `X-Forwarded-For` (then `X-Real-IP`) **only from a trusted proxy**
 (`server.trustedProxies` in `validator.json`, by default every `127.x.x.x` address, i.e. a terminator on the same machine): the rate limit
 (below) then counts the right-most forwarded address that is not itself a proxy, so each player has their own window. A header from any other
-peer is ignored (it is a claim, not a fact). Put the terminator's address in `trustedProxies` when it is on another machine, and make it
-set `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`, which replaces what the client wrote).
+peer is ignored (it is a claim, not a fact). Put the terminator's address in `trustedProxies` when it is on another machine: a TLS terminator or proxy that is not listed
+there makes every player share its address, so the rate limit and the cap of 4 connections per address (see "Limits") then apply to
+all of them together. Make it set `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`, which replaces what the client wrote).
 The validator takes the right-most `X-Forwarded-For` entry that is not itself a trusted proxy, which is the address the
 nearest proxy saw only when that proxy appends it (nginx's `$proxy_add_x_forwarded_for`) or replaces the header. **A
 trusted proxy that passes the client's `X-Forwarded-For` on unchanged lets the client name any address**: each request
@@ -223,7 +224,7 @@ Each store has its own checker and its own section of `validator.json`, written 
 ### What it stores
 
 One file for grants, `<dataDir>/grants.jsonl` (a second one, `wallet.jsonl`, holds the currency of [Currency kept on the
-server](#currency-kept-on-the-server)) (readable by its owner only on Linux and macOS: a file that already exists with
+server](#currency-kept-on-the-server)) (readable by its owner only on Linux and macOS, `wallet.jsonl` too: a file that already exists with
 wider rights gets them removed at start, and the status says so): append-only, **one JSON line per granted
 transaction**, plus a lock file next to it. A line holds the
 store's name, the store's `transactionId`, the catalog `productId` and the store's `storeProductId`, the kind (`type`), `quantity`,
@@ -326,7 +327,7 @@ another amount or currency is a `409 idempotency_conflict`. A balance never goes
   where the balance is not worth stealing, or behind your own sign-in; never as protection.
 
 **What it stores.** `<dataDir>/wallet.jsonl`, next to `grants.jsonl` and under the same rules: append-only, one JSON line per
-change, written under the repository's file lock and flushed to disk before the answer leaves, owner-only on Linux and macOS,
+change, written under the repository's file lock and flushed to disk before the answer leaves, owner-only on Linux and macOS (created so, and a file that already exists with wider rights gets them removed at start, with a warning in the status),
 loaded at start (a torn last line is skipped with a warning naming its line number and the next write starts on a new line). A line
 is `{"op":"credit","player","ref","amounts","store","transactionId","productId","at"}` or
 `{"op":"spend","player","key","currency","amount","reason","at"}`; the balance is the lines folded in file order. It holds no

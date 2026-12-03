@@ -107,9 +107,8 @@ struct PlatformCatalog {
     std::string adsTrackingDescription, adsTrackingDescriptionKey;
 
     // The purchase validator (docs/platform/PLATFORM_VALIDATOR.md): platform.validator {url, timeoutMs} and
-    // platform.purchases.validate.
-    // With validatePurchases on, a store purchase reaches the game as purchased only after the validator's signed
-    // entitlement verifies.
+    // platform.purchases.validate. With validatePurchases on, a store purchase reaches the game as purchased only after
+    // the validator's signed entitlement verifies.
     std::string validatorUrl;
     int validatorTimeoutMs = 10000;
     bool validatePurchases = false;

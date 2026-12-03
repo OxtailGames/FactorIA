@@ -160,8 +160,11 @@ has the game's:
   which the validator checks to know who the player is. The service `integrity` is declared only when the Steamworks library
   exports that function (SDK 1.57 or newer). The plugin keeps every ticket it gave the game valid for five minutes, so the server
   can verify it (the purchase gate, the script's wallet and score calls and the game's own calls each hold their own; a new ticket
-  never ends another one), and cancels it (`CancelAuthTicket`) when the five minutes are over or the game exits; a request Steam never
-  answers is rejected with `"network"` after 30 seconds and its ticket cancelled. The game's script reuses one ticket for a minute.
+  never ends another one, except that at most 64 are live at once: past that the oldest is cancelled), and cancels it
+  (`CancelAuthTicket`) when the five minutes are over or the game exits (not on Windows, where Steam releases them when the process
+  ends); a request Steam never answers is rejected with `"network"` after 30 seconds and its ticket cancelled. The game's script
+  reuses one ticket for a minute. The two waits are `FA_STEAM_TICKET_LIVE_MS` (the five minutes) and `FA_STEAM_TICKET_WAIT_MS` (the
+  30 seconds): environment variables for the plugin's own tests, which shorten them; nothing else sets them.
 - `plugins.steam.expectOrder(orderId, itemId)` announces an order the validator started (`POST /v1/steam/init` answers both). When the
   player approves or declines it in the overlay (`MicroTxnAuthorizationResponse_t`), the game gets a `purchase` event for the item:
   `status: "purchased"` with the order id as `transactionId` and `receipt`, or `status: "failed"` with `code: "cancelled"`. An approval of

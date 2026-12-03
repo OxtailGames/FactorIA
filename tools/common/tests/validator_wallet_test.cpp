@@ -263,6 +263,25 @@ TEST_CASE("wallet: the journal survives a restart, a torn last line is skipped a
     CHECK(reopened->balances("steam:1")->at("gems") == 50);
 }
 
+#ifndef _WIN32
+TEST_CASE("wallet: wallet.jsonl is readable by its owner only, also one that already existed with wider rights") {
+    testing::TempDir tmp;
+    const stdfs::path journal = tmp.path / "wallet.jsonl";
+    const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
+    {
+        auto w = open_wallet(tmp.path, settings());  // created by the validator
+        CHECK((stdfs::status(journal).permissions() & others) == stdfs::perms::none);
+    }
+    stdfs::permissions(journal, stdfs::perms::group_read | stdfs::perms::others_read, stdfs::perm_options::add);
+    REQUIRE((stdfs::status(journal).permissions() & others) != stdfs::perms::none);
+    std::vector<std::string> warnings;
+    auto w = open_wallet(tmp.path, settings(), &warnings);  // an old file: closed to the others at open, and said
+    CHECK((stdfs::status(journal).permissions() & others) == stdfs::perms::none);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("owner-only") != std::string::npos);
+}
+#endif
+
 TEST_CASE("wallet: concurrent spends of one balance never overdraw and one key spends once") {
     testing::TempDir tmp;
     auto w = open_wallet(tmp.path, settings());

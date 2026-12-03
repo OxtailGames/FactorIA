@@ -273,8 +273,8 @@ Json product_args(const PlatformProduct& p, const std::string& backend, bool wit
 const char* kAchievementExample = "{\"id\": \"first_win\", \"name\": \"First win\"}";
 
 // leaderboards.submit's proof options (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): `proof` ("none", "replay" or
-// "limits"; the board's own `proof` when the call has none), `level` and `timeMs`.
-// Only a proved submit puts "proof" in `out`: a call without the option stays as it always was.
+// "limits"; the board's own `proof` when the call has none), `level` and `timeMs`. Only a proved submit puts "proof" in
+// `out`: a call without the option stays as it always was.
 void prepare_proof(const Json& in, const PlatformLeaderboard& l, Json& out) {
     static const std::vector<std::string> proofs = {"none", "replay", "limits"};
     std::string proof = l.proof;

@@ -535,8 +535,8 @@ private:
         return env_ ? env_(name) : system_export_env()(name);
     }
 
-    // Sends one request and waits for the answer (the answer comes on another thread; the wait is a safety net far above a normal
-    // request).
+    // Sends one request and waits for the answer (the answer comes on another thread; the wait is a safety net far
+    // above a normal request).
     HttpResponse send(HttpRequest request) const {
         if (seams_.http) return seams_.http(request);
 #if defined(_WIN32)

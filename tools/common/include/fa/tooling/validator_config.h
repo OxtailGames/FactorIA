@@ -2,8 +2,8 @@
 // secrets of the stores). Its top-level keys are the checkers' names; each value is that checker's section:
 //
 //   { "fake": { "enabled": true } }
-//   { "google": { "packageName": "com.example.game", "licenseKey":
-//   "<base64 SPKI>", "developerApi": { "serviceAccountEnv": "VAR" } } }
+//   { "google": { "packageName": "com.example.game", "licenseKey": "<base64 SPKI>",
+//                 "developerApi": { "serviceAccountEnv": "VAR" } } }
 //   { "server": { "trustedProxies": ["127.0.0.1", "10.0.0.0/8"], "globalRateLimit": 6000 } }
 //
 // "server" is the one section that is not a store: the settings of the HTTP side. `trustedProxies` lists the peers
@@ -30,7 +30,7 @@
 // POST /v1/steam/init); `currency` (ISO 4217) defaults to the steam section's `currency`; `category` is optional.
 //
 // "currency" (consumables only) is what a validated purchase credits to the player's server-kept balance
-// (docs/platform/ PLATFORM_VALIDATOR.md, "Currency kept on the server"): "currency": {"gems": 100}. The "wallet"
+// (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server"): "currency": {"gems": 100}. The "wallet"
 // section holds the settings of that balance: {"wallet": {"unverifiedPlayers": false, "maxBalance": 1000000000}}.
 //
 // An unknown section is an error with "did you mean". A missing file is not an error for `fake`-less tests, but the
@@ -62,8 +62,8 @@ struct ValidatorSteamItem {
 // One entry of the "products" section.
 struct ValidatorProduct {
     PurchaseKind type = PurchaseKind::Consumable;
-    std::map<std::string, std::string>
-        storeIds;                             // store name -> the store's id; a store that is absent uses the game's id
+    // store name -> the store's id; a store that is absent uses the game's id
+    std::map<std::string, std::string> storeIds;
     std::optional<ValidatorSteamItem> steam;  // the object form of "steam"; its itemId is in storeIds["steam"]
     // What one unit of the purchase credits: currency name -> amount (1..kWalletMaxAmount each; consumables only).
     // Empty: none.
@@ -72,8 +72,8 @@ struct ValidatorProduct {
     std::string store_id(const std::string& store, const std::string& gameId) const;
 };
 
-// The "products" section of validator.json: what the validator sells.
-// `present` is false when the file has no such section.
+// The "products" section of validator.json: what the validator sells. `present` is false when the file has no such
+// section.
 struct ValidatorCatalog {
     bool present = false;
     std::map<std::string, ValidatorProduct> products;  // by the game's product id

@@ -11,9 +11,9 @@
 
 namespace fa {
 
-// Where the checker talks to, and how. The default is Steam's Web API host and the system's HTTP client; a test points both at
-// a server of its own on 127.0.0.1. A checker copies the hooks when it is created, so a change affects only the checkers made
-// afterwards.
+// Where the checker talks to, and how. The default is Steam's Web API host and the system's HTTP client; a test points
+// both at a server of its own on 127.0.0.1. A checker copies the hooks when it is created, so a change affects only the
+// checkers made afterwards.
 struct SteamHooks {
     // The Steam Web API's partner host, without a trailing slash (the interface paths are added to it).
     std::string baseUrl = "https://partner.steam-api.com";

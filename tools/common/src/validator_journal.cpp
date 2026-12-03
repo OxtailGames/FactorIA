@@ -25,6 +25,7 @@ namespace {
 
 constexpr const char* kJournalFile = "grants.jsonl";
 constexpr const char* kJournalLock = "journal.lock";
+constexpr std::uint32_t kKeepAliveBlocks = 64;  // 64 blocks of 16 KiB = 1 MiB read between two refreshes
 
 std::string key_of(const std::string& store, const std::string& transactionId) { return store + "\n" + transactionId; }
 
@@ -275,11 +276,15 @@ Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warning
     bool oversize = false;
     char block[16 * 1024];
     std::uint64_t consumed = 0;
+    std::uint32_t blocks = 0;
     while (in) {
         in.read(block, sizeof block);
         const std::streamsize n = in.gcount();
         if (n <= 0) break;
         consumed += static_cast<std::uint64_t>(n);
+        // A huge file takes seconds to read: refresh the file lock's time every kKeepAliveBlocks blocks (1 MiB, a few
+        // ms of work; the call is one stat) so another process never takes the lock over from a live reader.
+        if (++blocks % kKeepAliveBlocks == 0) ShareLock::keep_alive();
         for (std::streamsize i = 0; i < n; ++i) {
             if (block[i] == '\n') {
                 take_line(line, oversize);

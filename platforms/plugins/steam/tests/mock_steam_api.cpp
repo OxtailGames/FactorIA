@@ -327,7 +327,7 @@ Json state() {
 //   state                         the whole state: achievements, stats, boards, files, presence, DLC, calls, violations
 //   reset                         the defaults (the library stays initialised)
 //   set {...}                     options: initMode ("", "norunning", "noappid", "mismatch": how SteamAPI_Init fails), exitLog (a file
-//                                 that gets a line for every StoreStats and Shutdown), loggedOn, running, cloudAccount, cloudApp, failWrites, overlayEnabled, createBoards, failStats,
+//                                 that gets a line for every CancelAuthTicket, StoreStats and Shutdown), loggedOn, running, cloudAccount, cloudApp, failWrites, overlayEnabled, createBoards, failStats,
 //                                 onDeck, bigPicture (IsSteamRunningOnSteamDeck / InBigPictureMode), floatingOffered, modalOffered (false: that keyboard's function returns false),
 //                                 hold (keep call results back until "release"), failNext (n call results end in an I/O failure),
 //                                 refuseNext (n calls return the invalid handle 0), unlockedAchievements [names], intStats {name: n}
@@ -658,6 +658,7 @@ MOCK_API u32 SteamAPI_ISteamUser_GetAuthTicketForWebApi(void* self, const char* 
 MOCK_API void SteamAPI_ISteamUser_CancelAuthTicket(void* self, u32 ticket) {
     expect(self, &g_user, "ISteamUser::CancelAuthTicket");
     record("CancelAuthTicket " + std::to_string(ticket));
+    log_line("CancelAuthTicket " + std::to_string(ticket));
 }
 
 // ISteamFriends.
