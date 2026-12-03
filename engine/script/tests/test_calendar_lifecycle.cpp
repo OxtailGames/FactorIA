@@ -300,6 +300,60 @@ struct FakeDevice {
 const std::int64_t kT0 = unix_ms_from_calendar_date(parse_calendar_date("2026-03-14T10:00:00").value());
 }  // namespace
 
+TEST_CASE(
+    "clock sources: a live clock pushed a few minutes at every read is caught, and a damaged file field never throws") {
+    TestHost h("clock_push", Json::object());
+    REQUIRE(h.start());
+    FakeDevice dev;
+    dev.now.wallUtcMs = kT0;
+    dev.now.monotonicMs = 500000;
+    dev.now.bootId = "boot-1";
+    h.scripts.set_live_clock(dev.reader());
+    CHECK(h.scripts.today(ClockSource::Guarded).status == "unknown");
+    std::string last;
+    for (int i = 1; i <= 10; ++i) {  // +4 minutes at every read, a second of real time apart
+        dev.now.wallUtcMs += 4 * 60000 + 1000;
+        dev.now.monotonicMs += 1000;
+        last = h.scripts.today(ClockSource::Guarded).status;
+    }
+    CHECK(last == "jumped");
+    CHECK(h.scripts.today(ClockSource::Guarded).date.iso_datetime() == "2026-03-14T10:04:01");
+
+    // A file whose fields have other types than the engine wrote (the player edited it) is a first run, never an exception.
+    const std::filesystem::path file = h.root / "save" / "clock.json";
+    std::ofstream(file, std::ios::binary)
+        << R"({"v":"1","bootId":null,"monotonicMs":[],"utcMs":{},"lastSeenUtcMs":"x"})";
+    h.scripts.set_live_clock(dev.reader());
+    TodayReading r;
+    CHECK_NOTHROW(r = h.scripts.today(ClockSource::Guarded));
+    CHECK(r.status == "unknown");
+}
+
+TEST_CASE("clock sources: a save folder that cannot be written is tried again a minute of trusted time later, not at "
+          "every read") {
+    TestHost h("clock_unwritable", Json::object());
+    REQUIRE(h.start());
+    FakeDevice dev;
+    dev.now.wallUtcMs = kT0;
+    dev.now.monotonicMs = 500000;
+    dev.now.bootId = "boot-1";
+    const std::filesystem::path file = h.root / "save" / "clock.json";
+    std::filesystem::create_directories(file);  // a folder where the file goes: the write fails
+    h.scripts.set_live_clock(dev.reader());
+    CHECK(h.scripts.today(ClockSource::Guarded).status == "unknown");  // it still answers
+    std::filesystem::remove(file);                                     // the folder can be written now...
+    for (int i = 0; i < 5; ++i) {                                      // ...but a read every second does not retry yet
+        dev.now.wallUtcMs += 1000;
+        dev.now.monotonicMs += 1000;
+        CHECK(h.scripts.today(ClockSource::Guarded).status == "ok");
+    }
+    CHECK_FALSE(std::filesystem::exists(file));
+    dev.now.wallUtcMs += 61000;
+    dev.now.monotonicMs += 61000;
+    CHECK(h.scripts.today(ClockSource::Guarded).status == "ok");
+    CHECK(std::filesystem::exists(file));
+}
+
 TEST_CASE("clock sources: a live clock keeps its anchor in the save folder, so a restart compares with the last run") {
     TestHost h("clock_live", Json::object());
     REQUIRE(h.start());

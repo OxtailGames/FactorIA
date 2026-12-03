@@ -9,11 +9,12 @@
 //   macOS/iOS mach_continuous_time (counts sleep; 1 ms);              sysctl kern.bootsessionuuid (kern.boottime when the system has no uuid)
 //   Windows   GetTickCount64 (counts sleep and hibernation; 10-16 ms);  the boot counter of the memory manager in the registry
 //             (HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters, BootId); empty when it
-//             cannot be read. Fast startup continues the kernel's session, so a "shutdown" with it on is not a new boot, as the
+//             cannot be read (the key is absent when the
+//             prefetcher, SysMain, is off: then a restart only checks "not before the last time seen"). Fast startup continues the kernel's session, so a "shutdown" with it on is not a new boot, as the
 //             tick count says too.
 //   Web       emscripten_get_now (performance.now: the page's clock, which a hidden tab or a sleeping computer may stop; 1 ms or
-//             coarser); "page-<performance.timeOrigin>": every page load is another boot, so a reload only checks "not before the
-//             last time seen".
+//             coarser); no boot id (several browsers stop that clock in sleep, so a page cannot tell a long sleep from a reload):
+//             only "not before the last time seen" is checked, as after each reload.
 // An empty boot id means "this platform cannot tell boots apart": the guarded clock then checks only "not before the last time seen".
 #pragma once
 

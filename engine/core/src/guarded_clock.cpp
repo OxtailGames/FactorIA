@@ -42,8 +42,10 @@ GuardedTime guard_clock(ClockAnchor& a, const ClockReading& now, std::int64_t to
         const std::int64_t drift = wall - expected;
         const std::int64_t tolerance = toleranceMs + elapsed / 500;  // + 0.2 %
         if (abs64(drift) <= tolerance) {
+            // The anchor stays where the boot (or the last Unknown read) put it: the tolerance is for the whole time since the anchor,
+            // not for each read, so a clock moved a few minutes at every read cannot add up to a day.
             const std::int64_t t = std::max(wall, a.lastSeenUtcMs);
-            reanchor(t);
+            a.lastSeenUtcMs = t;
             return {t, ClockVerdict::Ok};
         }
         const std::int64_t t = std::max(expected, a.lastSeenUtcMs);
@@ -70,10 +72,14 @@ Json clock_anchor_to_json(const ClockAnchor& a) {
 
 ClockAnchor clock_anchor_from_json(const Json& j) {
     ClockAnchor a;
-    if (!j.is_object() || j.value("v", 0) != 1) return a;
+    if (!j.is_object()) return a;
+    // The file is the player's to edit: every field is found and type-checked, never read with an accessor that throws.
+    auto version = j.find("v");
+    if (version == j.end() || !version->is_number_integer() || version->get<std::int64_t>() != 1) return a;
     auto number = [&](const char* key, std::int64_t lo, std::int64_t& out) {
         auto it = j.find(key);
         if (it == j.end() || !it->is_number_integer()) return false;
+        if (it->is_number_unsigned() && it->get<std::uint64_t>() > std::uint64_t(kMaxMs)) return false;
         const std::int64_t v = it->get<std::int64_t>();
         if (v < lo || v > kMaxMs) return false;
         out = v;

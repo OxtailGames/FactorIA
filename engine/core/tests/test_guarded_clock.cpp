@@ -105,6 +105,50 @@ TEST_CASE("guarded clock: a jump of a few times the tolerance is caught however 
     CHECK(g.verdict == ClockVerdict::Jumped);
 }
 
+TEST_CASE("guarded clock: a clock pushed a few minutes at every read does not add up to a day") {
+    // +4 minutes at every read, one second of real time apart: each step alone is inside the tolerance, the sum is not.
+    ClockAnchor a;
+    guard_clock(a, reading(kT0, 0));
+    int jumpedAt = 0;
+    GuardedTime g;
+    for (int i = 1; i <= 10; ++i) {
+        g = guard_clock(a, reading(kT0 + i * 4 * kMin + i * kSec, i * kSec));
+        if (g.verdict == ClockVerdict::Jumped && jumpedAt == 0) jumpedAt = i;
+    }
+    CHECK(jumpedAt >= 1);
+    CHECK(jumpedAt <= 3);
+    CHECK(g.verdict == ClockVerdict::Jumped);
+    CHECK(g.utcMs ==
+          kT0 + 4 * kMin + kSec);  // only the first step, inside the tolerance, counted: a day was not gained
+}
+
+TEST_CASE("guarded clock: a clock pushed back at every read is caught and the date keeps moving") {
+    ClockAnchor a;
+    guard_clock(a, reading(kT0, 0));
+    int wentBackAt = 0;
+    GuardedTime g;
+    GuardedTime previous;
+    for (int i = 1; i <= 10; ++i) {
+        g = guard_clock(a, reading(kT0 - i * 4 * kMin + i * kSec, i * kSec));
+        if (g.verdict == ClockVerdict::WentBack && wentBackAt == 0) wentBackAt = i;
+        CHECK(g.utcMs >= previous.utcMs);  // never back
+        previous = g;
+    }
+    CHECK(wentBackAt >= 1);
+    CHECK(wentBackAt <= 3);
+    CHECK(g.verdict == ClockVerdict::WentBack);
+    CHECK(g.utcMs == kT0 + 10 * kSec);  // it did not freeze: it is where the monotonic clock puts it
+}
+
+TEST_CASE("guarded clock: a drift of a few seconds an hour over a day is ok at every read") {
+    ClockAnchor a;
+    guard_clock(a, reading(kT0, 0));
+    for (int h = 1; h <= 24; ++h) {
+        const GuardedTime g = guard_clock(a, reading(kT0 + h * kHour + h * 5 * kSec, h * kHour));
+        CHECK(g.verdict == ClockVerdict::Ok);
+    }
+}
+
 TEST_CASE("guarded clock: a new boot only checks that the time is not before the last time seen") {
     ClockAnchor a;
     guard_clock(a, reading(kT0, 0, "boot-a"));
@@ -170,6 +214,28 @@ TEST_CASE("guarded clock: an anchor file that is not what to_json wrote is a fir
         clock_anchor_from_json(Json::parse(R"({"v":1,"bootId":7,"monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})")).valid);
     CHECK(clock_anchor_from_json(Json::parse(R"({"v":1,"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})"))
               .valid);
+}
+
+TEST_CASE("guarded clock: a damaged anchor file never throws, whatever the type of a field") {
+    const char* bad[] = {R"({"v":"1","bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":null,"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":[1],"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":1.0,"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":{},"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":1,"bootId":null,"monotonicMs":1,"utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":1,"bootId":"a","monotonicMs":"1","utcMs":1,"lastSeenUtcMs":1})",
+                         R"({"v":1,"bootId":"a","monotonicMs":1,"utcMs":null,"lastSeenUtcMs":1})",
+                         R"({"v":1,"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":[]})",
+                         R"({"v":1,"bootId":"a","monotonicMs":1,"utcMs":1,"lastSeenUtcMs":18446744073709551615})",
+                         R"("text")",
+                         R"(null)",
+                         R"(7)"};
+    for (const char* text : bad) {
+        const Json j = Json::parse(text);
+        CHECK_NOTHROW(clock_anchor_from_json(j));
+        CHECK_FALSE(clock_anchor_from_json(j).valid);
+    }
 }
 
 TEST_CASE("date: instants and local dates convert both ways, also before 1970 and across the date line") {

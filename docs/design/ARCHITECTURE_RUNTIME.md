@@ -148,12 +148,13 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
   (10 to 16 ms), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
   `/proc/sys/kernel/random/boot_id` on Linux and Android (empty when an app may not read it), `kern.bootsessionuuid` (else
   `kern.boottime`) on Apple systems, the `BootId` of the memory manager's `PrefetchParameters` key in the registry on Windows, and
-  `page-<timeOrigin>` on the web (every page load is a new boot). An empty id means "cannot tell boots apart".
+  nothing on the web (browsers stop `performance.now()` in sleep, so a page cannot tell that from a reload). An empty id (the web, Windows
+  without the prefetcher's key, an Android app that may not read boot_id) means "cannot tell boots apart".
 - **The guard** is pure logic in `fa_core` (`fa/core/guarded_clock.h`, `guard_clock(anchor, reading)`): the anchor, the tolerance and
   the verdicts `ok`, `unknown`, `wentBack` and `jumped` are specified in that header's comment and in the script docs, and tested
   with invented readings. `ScriptClock` (`engine/script/src/script_clock.cpp`) owns the anchor of a run: it saves it to
   `<user dir>/clock.json` (`fs::write_bytes`, about once a minute, on the first read and on a new boot; a persistent-storage game
-  only, a Memory-storage run keeps it in memory) and reads the device through a function the host installs.
+  only, a Memory-storage run keeps it in memory; after a failed write it warns once and tries again a minute of trusted time later) and reads the device through a function the host installs.
 - **The validator source** is `ValidatorTimeSource` in `fa_runtime` (`fa/runtime/validator_clock.h`): `POST /v1/time` through the
   `ValidatorClient`, one request in flight, the answer applied on whatever thread it arrives on under a lock, advanced with the
   monotonic clock, refreshed every `kValidatorTimeRefreshMs` and retried after `kValidatorTimeRetryMs` when it failed.

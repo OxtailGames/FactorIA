@@ -12,9 +12,14 @@ BootClockReading boot_clock_now() {
     BootClockReading r;
     timespec ts{};
     if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0) r.monotonicMs = std::int64_t(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
-    std::ifstream f("/proc/sys/kernel/random/boot_id");
-    std::string id;
-    if (f && std::getline(f, id) && id.size() <= 64) r.bootId = id;
+    // The boot id does not change while the process runs: read it once.
+    static const std::string bootId = [] {
+        std::ifstream f("/proc/sys/kernel/random/boot_id");
+        std::string id;
+        if (f && std::getline(f, id) && id.size() <= 64) return id;
+        return std::string();
+    }();
+    r.bootId = bootId;
     return r;
 }
 

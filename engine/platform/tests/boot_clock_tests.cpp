@@ -15,7 +15,7 @@ TEST_CASE("boot clock: the monotonic clock moves with time, never goes back and 
     CHECK(b.monotonicMs >= a.monotonicMs);
     CHECK(b.monotonicMs - a.monotonicMs < 60 * 1000);  // a safety net far above a 60 ms sleep on a loaded machine
     CHECK(a.bootId == b.bootId);
-#if defined(__linux__) || defined(__APPLE__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
     CHECK_FALSE(a.bootId.empty());  // the kernel (or macOS) names its boot
 #endif
 }

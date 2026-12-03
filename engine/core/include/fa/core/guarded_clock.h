@@ -4,27 +4,33 @@
 // Nothing here reads a clock: the caller passes a ClockReading (fa/platform/boot_clock.h makes the real one), so every rule can be
 // tested with invented clocks. The rule, in one place:
 //
-//   anchor    The last time the clock was trusted: the boot it happened in, the monotonic clock then and the trusted time (UTC ms)
-//             then, plus `lastSeenUtcMs`, the latest time ever handed out. A game keeps it in its save folder, so it survives
-//             restarts and the comparison also covers the time between two runs.
+//   anchor    The time the clock was last trusted from scratch: the boot it happened in, the monotonic clock then and the trusted time
+//             (UTC ms) then, plus `lastSeenUtcMs`, the latest time ever handed out. A game keeps it in its save folder, so it survives
+//             restarts and the comparison also covers the time between two runs of the same boot. The anchor is set only by a first
+//             run, a new boot (Unknown) and a clock found before the last time seen at a new boot (WentBack): never by a read that
+//             agrees with it.
 //   same boot (the boot id is known and equal, the monotonic clock did not go back)
-//             expected = anchor time + monotonic time elapsed. drift = wall - expected.
-//             |drift| <= tolerance:  Ok. The time is the wall clock (never before lastSeen); the anchor moves to now. A step
-//                                    of an NTP correction, a few minutes of drift, a time zone change and daylight saving
-//                                    (the wall clock is read in UTC) all land here.
-//             drift < -tolerance:    WentBack. The time is `expected`: it keeps moving with the monotonic clock from the anchor.
-//             drift >  tolerance:    Jumped. The same: a forward jump counts only as the monotonic clock catches up with it. The
-//                                    anchor stays, so the verdict stays until the wall clock is right again.
+//             elapsed = monotonic now - anchor monotonic; expected = anchor time + elapsed; drift = wall - expected, the TOTAL
+//             deviation since the anchor, not since the last read.
+//             |drift| <= tolerance:  Ok. The time is the wall clock (never before lastSeen). A step of an NTP correction, a few
+//                                    minutes of drift, a time zone change and daylight saving (the wall clock is read in UTC) land
+//                                    here. The anchor does not move: a clock pushed a few minutes at every read adds up and leaves
+//                                    the tolerance by its second or third step.
+//             drift < -tolerance:    WentBack. The time is `expected` (never before lastSeen): it keeps moving with the monotonic
+//                                    clock from the anchor.
+//             drift >  tolerance:    Jumped. The same: a forward jump counts only as the monotonic clock catches up with it.
+//             The anchor stays in both, so the verdict stays until the wall clock agrees with `expected` again (or the device restarts).
 //   another boot (or no boot id, or the monotonic clock went back): only "not before the last time seen" can be checked.
 //             wall >= lastSeen:      Unknown. The time is the wall clock and it becomes the anchor.
 //             wall <  lastSeen:      WentBack. The time is lastSeen (it never goes back) and it becomes the anchor, so the time moves on
 //                                    with the monotonic clock from there.
 //   no anchor (first run, deleted save): Unknown, the wall clock.
 //
-// The tolerance grows with the time since the anchor (kClockToleranceMs + 0.2 % of it): two clocks that both run fine disagree by a
-// little more the longer they run apart (a quartz crystal is off by up to 0.05 %), and a game that reads the clock once a day must not
-// call that a jump. Clocks cannot tell a player who sets the clock forward and then restarts the device (nothing shows the jump on the
-// next boot): that needs a time the device does not own (the validator source).
+// tolerance = kClockToleranceMs + 0.2 % of `elapsed`: two clocks that both run fine disagree by a little more the longer they run
+// apart (a quartz crystal is off by up to 0.05 %), and a game that reads the clock once a day must not call that a jump.
+// What it cannot do: tell a player who sets the clock forward and then restarts the device (nothing shows the jump on the next boot;
+// that needs a time the device does not own: the validator source), see a clock that was wrong when the boot began and was later
+// corrected (the correction is a Jumped or WentBack until the next boot), or see anything after the save folder's clock.json is deleted.
 #pragma once
 
 #include <cstdint>

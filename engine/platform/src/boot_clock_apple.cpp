@@ -5,6 +5,7 @@
 #include <sys/sysctl.h>
 #include <sys/time.h>
 
+#include <cstring>
 #include <string>
 
 #include "fa/platform/boot_clock.h"
@@ -21,16 +22,19 @@ BootClockReading boot_clock_now() {
         const std::uint64_t ns = whole * tb.numer + rest * tb.numer / tb.denom;
         r.monotonicMs = std::int64_t(ns / 1000000);
     }
-    char uuid[64] = {};
-    size_t size = sizeof uuid - 1;
-    if (sysctlbyname("kern.bootsessionuuid", uuid, &size, nullptr, 0) == 0 && size > 1) {
-        r.bootId = std::string(uuid, strnlen(uuid, size));
-    } else {
+    // The boot id does not change while the process runs: read it once.
+    static const std::string bootId = [] {
+        char uuid[64] = {};
+        size_t size = sizeof uuid - 1;
+        if (sysctlbyname("kern.bootsessionuuid", uuid, &size, nullptr, 0) == 0 && size > 1)
+            return std::string(uuid, strnlen(uuid, size));
         timeval boot{};
         size = sizeof boot;
         int mib[2] = {CTL_KERN, KERN_BOOTTIME};
-        if (sysctl(mib, 2, &boot, &size, nullptr, 0) == 0) r.bootId = "boottime-" + std::to_string(boot.tv_sec);
-    }
+        if (sysctl(mib, 2, &boot, &size, nullptr, 0) == 0) return "boottime-" + std::to_string(boot.tv_sec);
+        return std::string();
+    }();
+    r.bootId = bootId;
     return r;
 }
 

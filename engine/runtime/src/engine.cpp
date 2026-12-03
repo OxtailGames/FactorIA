@@ -1473,7 +1473,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.scripts.set_validator_time(
         I.validatorTime ? std::function<ValidatorTimeReading()>([source = I.validatorTime] { return source->read(); })
                         : std::function<ValidatorTimeReading()>());
-    if (config.liveClock) I.scripts.set_live_clock(device_clock_reading);
+    I.scripts.set_live_clock(config.liveClock ? std::function<ClockReading()>(device_clock_reading)
+                                              : std::function<ClockReading()>());
     // websocket.connect: the platform's WebSocket client, except where the fake backend is asked for (headless runs, tests, `factoria
     // call`, the MCP server): there a scripted in-memory server answers (game.websocket) and nothing touches the network.
     if (config.platformBackend == "fake") {

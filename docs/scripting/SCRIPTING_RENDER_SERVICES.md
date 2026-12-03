@@ -224,6 +224,8 @@ function claimDaily() {
   }
   const last = storage.get("lastDaily", "");
   if (now.iso <= last) return false;     // the guarded date never goes back, so a clock set back cannot repeat the day
+  // now.iso is the local calendar day on purpose: the reward is ready at the player's midnight; a player who travels west gets
+  // one more reward that day. Use now.utc.iso instead for one reward per UTC day for everybody.
   storage.set("lastDaily", now.iso);
   return true;
 }
@@ -246,24 +248,31 @@ function claimStrict() {
 
 **The guarded rule.** The engine remembers an anchor: the device's boot id, its monotonic clock, the trusted time and the latest
 time ever handed out. It is saved in `clock.json` in the game's save folder (about once a minute while the game runs, and on the
-first read and each new boot), so it also covers the time between two runs. Every read compares the wall clock with
-`anchor time + the monotonic time elapsed`; the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed
-time (two clocks that run well still disagree a little the longer they run apart).
+first read and each new boot; when the folder cannot be written the log says so once and it tries again a minute later), so it also
+covers the time between two runs of the same boot. The anchor is set by a first run or a new boot, and by nothing else: a read that
+agrees with it does not move it. Every read compares the wall clock with `anchor time + the monotonic time elapsed since the anchor`;
+the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed time since the anchor, so it is the total a
+clock may be off, not the size of one step: a clock pushed 4 minutes forward at every read is `jumped` by its second or third
+step, and the same backwards is `wentBack` while the date keeps advancing with the monotonic clock.
 
 | Situation | Status | The date is |
 |---|---|---|
 | Same boot, drift within the tolerance: NTP steps and corrections, a few minutes of drift, a change of time zone or daylight saving (the clock is compared in UTC; the local date only changes its offset) | `ok` | The wall clock, never before the last time handed out. |
 | Same boot, the wall clock is behind by more than the tolerance | `wentBack` | The time the monotonic clock says: it keeps moving from the anchor. |
-| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: a forward jump counts only as real time catches up with it. The status stays until the clock is right again. |
+| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: a forward jump counts only as real time catches up with it. The status stays until the wall clock agrees with the anchor again, or the device restarts. |
 | Another boot (the device restarted, or the platform has no boot id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
 | Another boot, wall clock before the last time handed out | `wentBack` | The last time handed out; it moves on with the monotonic clock. |
 | First run, or the save folder was erased or `clock.json` is damaged | `unknown` | The wall clock. |
 
 What it cannot see: a player who sets the clock forward and then restarts the device (the new boot shows nothing to compare with
-except "not before the last time seen", which a forward jump satisfies) and a player who erases the game's save folder. Those need a
-time the device does not own: the `"validator"` source. The monotonic clock is the one the system keeps from boot and counts the time
+except "not before the last time seen", which a forward jump satisfies) and a player who erases the game's save folder (deleting
+`clock.json` resets the guard). Those need a time the device does not own: the `"validator"` source. Two honest cases look odd: a
+clock that was wrong when the device started and is corrected later (by the network time, or by the player) is `jumped` or
+`wentBack` until the next restart of the device, and a clock first read in the future and then corrected stays `wentBack` until real time
+reaches the future time that was handed out, because the date never goes back. A platform with no boot id (the web, and Windows
+with the prefetcher off) checks only "not before the last time seen" after each restart or reload. The monotonic clock is the one the system keeps from boot and counts the time
 the device sleeps; on Windows, Linux and Android that is `GetTickCount64`, `CLOCK_BOOTTIME`; on macOS and iOS `mach_continuous_time`;
-on the web it is the page's `performance.now()` with no boot id, so a reload is a new boot there (the engine's design notes, "The clock the game can trust", list what each platform lacks; repository only, not in the binary).
+on the web it is the page's `performance.now()`, which several browsers stop while the computer sleeps, so the web has no boot id and a tab left open overnight is never called a jump (the engine's design notes, "The clock the game can trust", list what each platform lacks; repository only, not in the binary).
 
 **The validator source.** The first read starts a request to `POST /v1/time`, answered without blocking a frame; until it arrives
 `today()` answers the guarded date with `clock.status` `"pending"`. When it fails (no `platform.validator`, the server is down, or it is

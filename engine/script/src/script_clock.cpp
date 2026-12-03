@@ -1,6 +1,7 @@
 #include "script_clock.h"
 
 #include <algorithm>
+#include <iterator>
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
@@ -64,17 +65,27 @@ void ScriptClock::reset_test() {
 
 void ScriptClock::persist(const std::filesystem::path& saveFile) {
     if (saveFile.empty() || !anchor_.valid) return;
-    const bool due =
-        !savedKnown_ || saved_.bootId != anchor_.bootId || anchor_.lastSeenUtcMs - saved_.lastSeenUtcMs >= kSaveEveryMs;
+    // After a failed write the next try is a minute of trusted time later, whatever changed (a per-frame reader must not write, and
+    // log, sixty times a second).
+    const bool due = writeFailed_ ? anchor_.lastSeenUtcMs - failedAtUtcMs_ >= kSaveEveryMs
+                                  : (!savedKnown_ || saved_.bootId != anchor_.bootId ||
+                                     anchor_.lastSeenUtcMs - saved_.lastSeenUtcMs >= kSaveEveryMs);
     if (!due) return;
     const std::string text = clock_anchor_to_json(anchor_).dump();
-    auto w = fs::write_bytes(saveFile.generic_string(), text.data(), text.size());
+    auto w = fs::write_bytes(fs::path_to_utf8(saveFile), text.data(), text.size());
     if (!w) {
-        log(LogLevel::Warn, "script",
-            "the guarded clock could not keep its anchor in " + saveFile.string() + ": " + w.error().message +
-                ". It still answers, but a restart cannot compare with this run.");
+        if (!writeFailedWarned_)  // said once, until a write works again
+            log(LogLevel::Warn, "script",
+                "the guarded clock could not keep its anchor in " + fs::path_to_utf8(saveFile) + ": " +
+                    w.error().message +
+                    ". It still answers, but a restart cannot compare with this run. It tries again every minute.");
+        writeFailed_ = true;
+        writeFailedWarned_ = true;
+        failedAtUtcMs_ = anchor_.lastSeenUtcMs;
         return;
     }
+    writeFailed_ = false;
+    writeFailedWarned_ = false;
     saved_ = anchor_;
     savedKnown_ = true;
     fs::user_dir_changed();

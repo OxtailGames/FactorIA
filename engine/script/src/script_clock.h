@@ -48,6 +48,9 @@ private:
     bool anchorLoaded_ = false;
     ClockAnchor saved_;  // what the file holds now (valid only after a save or a load)
     bool savedKnown_ = false;
+    bool writeFailed_ = false;        // the last write of the anchor failed: retried a minute of trusted time later
+    bool writeFailedWarned_ = false;  // the failure is logged once, until a write works again
+    std::int64_t failedAtUtcMs_ = 0;
     std::int64_t lastValidatorUtc_ = 0;
     ValidatorTimeReading::State validatorState_ = ValidatorTimeReading::State::Pending;
 
