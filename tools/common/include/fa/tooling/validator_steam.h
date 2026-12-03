@@ -1,4 +1,4 @@
-// The Steam store checker of the purchase validator (validator_steam.cpp, docs/platform/PLATFORM_VALIDATOR.md, "Steam"). Its
+// The Steam store checker of the purchase validator (validator_steam.cpp, docs/platform/PLATFORM_VALIDATOR_STORES.md, "Steam"). Its
 // settings are the "steam" section of validator.json. This header holds the two things other code uses: the session-ticket
 // helper (who is this player, as Steam says it) and the hooks that move the checker to a fake Steam server in the tests.
 #pragma once

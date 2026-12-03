@@ -230,6 +230,10 @@ inline constexpr std::size_t kPlatformMaxScoreJobs = 16;
 // A score handed to the gate is closed as "network" when no verdict came within this many seconds (a replay takes the validator up to
 // its wall limit, 30 s by default, and a busy one answers at once: the game must not wait for ever).
 inline constexpr double kPlatformScoreGateSeconds = 150.0;
+// Wallet calls that may wait for the validator at once (a count): past it a call is rejected "network" at once.
+inline constexpr std::size_t kPlatformMaxWalletJobs = 16;
+// A wallet call is closed as "network" when no verdict came within the validator's timeoutMs plus this many seconds.
+inline constexpr double kPlatformWalletGraceSeconds = 15.0;
 inline constexpr double kPlatformHttpGraceSeconds =
     5.0;  // http.fetch: its own `timeout` argument (default 15 s) plus this
 // The most events kept for the game between two take_events() calls: past it the OLDEST are dropped (counted, one warning), the
@@ -364,6 +368,35 @@ public:
     virtual void submit(ScoreGateRequest request, std::function<void(ScoreGateVerdict)> done) = 0;
 };
 
+// ------------------------------------------------------------------------------------------------- wallet gate --
+// platform.wallet.balance and platform.wallet.spend (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server") are not store
+// services: the balance lives on the developer's validator. PlatformServices hands each call to the wallet gate (the runtime's client of
+// POST /v1/wallet/balance and /v1/wallet/spend) and answers the game with its verdict. With no gate set the calls reject "unavailable".
+struct WalletGateRequest {
+    std::string method;    // "balance" | "spend"
+    std::string currency;  // spend
+    long long amount = 0;  // spend
+    std::string key;       // spend: the idempotency key
+    std::string reason;    // spend: free text for the journal, may be ""
+    std::string
+        playerId;  // the signed-in player's id, "" when unknown (what an unverified wallet keeps the balance under)
+    std::string ticket;  // the store's proof of who the player is (a Steam session ticket), "" when the game sent none
+    std::string identity;  // the challenge the ticket was made for
+};
+
+struct WalletGateVerdict {
+    bool ok = false;
+    Json result;  // ok: the signed payload's fields the game reads (balances, balance, duplicate...)
+    std::string code, message, hint;  // not ok: the validator's words; code "network" when it could not be reached
+};
+
+class WalletGate {
+public:
+    virtual ~WalletGate() = default;
+    // `done` is called exactly once, on any thread, also inside call(); never block the caller.
+    virtual void call(WalletGateRequest request, std::function<void(WalletGateVerdict)> done) = 0;
+};
+
 class PlatformServices {
 public:
     PlatformServices();
@@ -472,6 +505,9 @@ public:
     std::size_t gated() const;
     // The gate that judges leaderboards.submit calls with a proof (see ScoreGate). Without one they reject "unavailable".
     void set_score_gate(std::shared_ptr<ScoreGate> gate);
+    // The gate that answers platform.wallet.* (see WalletGate). Without one they reject "unavailable"; platform.has("wallet") is true
+    // while one is set.
+    void set_wallet_gate(std::shared_ptr<WalletGate> gate);
     // Proof submits that wait for the gate or for the store after an accept (they count in pending() too).
     std::size_t scoring() const;
     // Forgets the answer of ads.setUnderAge (platform.reset does, so tests that share a session can ask again).
@@ -483,6 +519,7 @@ private:
     void pump_gate();  // frame(): hands held purchases to the gate (game thread)
     void
     pump_scores();  // frame(): hands held proof submits to the score gate, and sends the accepted ones to the store
+    void pump_wallet();  // frame(): hands wallet calls to the wallet gate
     std::shared_ptr<PlatformSink::State> state_;
     std::unique_ptr<PlatformBackend> backend_;
     std::string why_;

@@ -1,6 +1,7 @@
 #include "fa/tooling/validator_config.h"
 
 #include <algorithm>
+#include <cctype>
 #include <optional>
 
 #include "fa/core/fs.h"
@@ -108,6 +109,19 @@ std::string pointer_token(const std::string& key) {
     return out;
 }
 
+}  // namespace
+
+bool valid_currency_name(const std::string& name) {
+    return !name.empty() && name.size() <= 32 && std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '-';
+    });
+}
+
+namespace {
+
+// A client or file value for a message: at most 40 bytes.
+std::string shorten(const std::string& text) { return text.size() <= 40 ? text : text.substr(0, 37) + "..."; }
+
 bool all_digits(const std::string& text, std::size_t most) {
     return !text.empty() && text.size() <= most && text.find_first_not_of("0123456789") == std::string::npos;
 }
@@ -202,6 +216,72 @@ Result<void> check_distinct_store_ids(const std::string& source, const std::vect
     return {};
 }
 
+// The "currency" key of a product: {"gems": 100}, what one unit of the purchase credits.
+Result<void> read_currency_entry(const Json& value, const std::string& where, ValidatorProduct& product) {
+    const char* example = "Write \"currency\": {\"gems\": 100} (a currency name and how much one purchase gives).";
+    constexpr std::size_t kMaxCurrencies = 8;
+    if (product.type != PurchaseKind::Consumable)
+        return make_error(where + ": only a consumable credits currency, this product is a " +
+                              purchase_kind_name(product.type) + ".",
+                          "Set the product's \"type\" to \"consumable\" (a non-consumable would credit again on every "
+                          "restore), or remove \"currency\".");
+    if (!value.is_object() || value.empty())
+        return make_error(where + ": must be an object with at least one currency.", example);
+    if (value.size() > kMaxCurrencies)
+        return make_error(where + ": " + std::to_string(value.size()) + " currencies; at most " +
+                              std::to_string(kMaxCurrencies) + " are accepted.",
+                          "Keep the currencies a product gives to the few the game really has.");
+    for (auto f = value.begin(); f != value.end(); ++f) {
+        const std::string at = where + "/" + pointer_token(f.key());
+        if (!valid_currency_name(f.key()))
+            return make_error(
+                at + ": \"" + f.key() + "\" is not a currency name.",
+                "Use 1 to 32 letters, digits, '_' or '-' (\"gems\", \"gold_coins\"): the game's own name for it.");
+        if (!f.value().is_number_integer() || f.value().get<long long>() < 1 ||
+            f.value().get<long long>() > kWalletMaxAmount)
+            return make_error(
+                at + ": must be a whole number from 1 to " + std::to_string(kWalletMaxAmount) + ", got " +
+                    shorten(f.value().dump()) + ".",
+                "It is how much of this currency ONE unit of the purchase credits (a purchase of quantity 3 "
+                "credits three times it).");
+        product.currency[f.key()] = f.value().get<long long>();
+    }
+    return {};
+}
+
+// The "wallet" section: the settings of the server-kept balance.
+Result<void> read_wallet_section(const Json& section, const std::string& source, ValidatorWalletSettings& out) {
+    const std::string pointer = "/wallet";
+    if (!section.is_object())
+        return make_error(source + " " + pointer + ": the wallet section must be an object.",
+                          "Write \"wallet\": {} or {\"unverifiedPlayers\": false, \"maxBalance\": 1000000000}.");
+    static const std::vector<std::string> keys = {"unverifiedPlayers", "maxBalance"};
+    for (auto it = section.begin(); it != section.end(); ++it) {
+        if (it.key() == "unverifiedPlayers") {
+            if (!it.value().is_boolean())
+                return make_error(
+                    source + " " + pointer + "/unverifiedPlayers: must be true or false.",
+                    "false (the default) keeps a balance only for players a store vouches for (a Steam "
+                    "session ticket); true also accepts the playerId the game sends, which nothing proves.");
+            out.unverifiedPlayers = it.value().get<bool>();
+        } else if (it.key() == "maxBalance") {
+            if (!it.value().is_number_integer() || it.value().get<long long>() < 1 ||
+                it.value().get<long long>() > kWalletMaxBalanceLimit)
+                return make_error(source + " " + pointer + "/maxBalance: must be a whole number from 1 to " +
+                                      std::to_string(kWalletMaxBalanceLimit) + ", got " + shorten(it.value().dump()) +
+                                      ".",
+                                  "It is the most one currency of one player may hold (default " +
+                                      std::to_string(kWalletMaxAmount) + ").");
+            out.maxBalance = it.value().get<long long>();
+        } else {
+            return make_error(source + " " + pointer + "/" + pointer_token(it.key()) +
+                                  ": unknown key of the wallet section.",
+                              did_you_mean(it.key(), keys));
+        }
+    }
+    return {};
+}
+
 Result<void> read_products_section(const Json& section, const std::string& source,
                                    const std::vector<std::string>& stores, ValidatorCatalog& out) {
     const std::string pointer = "/products";
@@ -225,7 +305,8 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
         if (!it.value().is_object())
             return make_error(where + ": a product must be an object with \"type\" and optional store ids.", example);
         ValidatorProduct product;
-        std::optional<Json> steamSeen;  // read after "type": the entry depends on it
+        std::optional<Json> steamSeen;     // read after "type": the entry depends on it
+        std::optional<Json> currencySeen;  // the same: only a consumable credits
         bool hasType = false;
         for (auto f = it.value().begin(); f != it.value().end(); ++f) {
             if (f.key() == "type") {
@@ -238,6 +319,8 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
                 hasType = true;
             } else if (f.key() == "steam") {
                 steamSeen = f.value();
+            } else if (f.key() == "currency") {
+                currencySeen = f.value();
             } else if (std::find(stores.begin(), stores.end(), f.key()) != stores.end()) {
                 if (!f.value().is_string() || f.value().get<std::string>().empty() ||
                     f.value().get<std::string>().size() > 256)
@@ -250,8 +333,9 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
             } else {
                 std::vector<std::string> keys = stores;
                 keys.push_back("type");
+                keys.push_back("currency");
                 return make_error(where + "/" + pointer_token(f.key()) + ": unknown key of a product.",
-                                  did_you_mean(f.key(), keys) + " Keys: \"type\" and the stores (" +
+                                  did_you_mean(f.key(), keys) + " Keys: \"type\", \"currency\" and the stores (" +
                                       join(stores, ", ") + ").");
             }
         }
@@ -260,6 +344,8 @@ Result<void> read_products_section(const Json& section, const std::string& sourc
                               "Add \"type\": " + kinds + ": the validator checks the store's receipt against it.");
         if (steamSeen)
             if (auto r = read_steam_entry(*steamSeen, where + "/steam", it.key(), product); !r.ok()) return r.error();
+        if (currencySeen)
+            if (auto r = read_currency_entry(*currencySeen, where + "/currency", product); !r.ok()) return r.error();
         catalog.products[it.key()] = std::move(product);
     }
     if (auto r = check_distinct_store_ids(source, stores, catalog); !r.ok()) return r.error();
@@ -326,14 +412,22 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
                 return r.error();
             continue;
         }
+        if (it.key() == "wallet") {
+            ValidatorServerSettings local;
+            ValidatorServerSettings& target = settings ? *settings : local;
+            if (auto r = read_wallet_section(it.value(), source, target.wallet); !r.ok()) return r.error();
+            target.wallet.enabled = true;
+            continue;
+        }
         if (!checkers.known(it.key())) {
-            std::vector<std::string> sections = names;  // the stores and the sections that are not stores
+            std::vector<std::string> sections = names;
+            sections.push_back("wallet");  // the stores and the sections that are not stores
             sections.push_back("products");
             sections.push_back("server");
             sections.push_back("scores");
             return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a section this validator knows.",
-                              "The sections of validator.json are store names, \"server\", \"products\" and "
-                              "\"scores\". " +
+                              "The sections of validator.json are store names, \"server\", \"products\", "
+                              "\"wallet\" and \"scores\". " +
                                   did_you_mean(it.key(), sections));
         }
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());
@@ -341,6 +435,9 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
             return make_error(source + " " + r.error().message, r.error().hint);
         checkers.install(std::move(checker));
     }
+    if (settings)
+        for (const auto& p : settings->catalog.products)
+            if (!p.second.currency.empty()) settings->wallet.enabled = true;
     return {};
 }
 

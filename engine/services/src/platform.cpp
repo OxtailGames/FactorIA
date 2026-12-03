@@ -93,6 +93,14 @@ const std::vector<PlatformMethodInfo>& platform_methods() {
          "List the guests connected through Remote Play Together now (result: an array of { id, guestName, guestId, "
          "deviceName, formFactor, "
          "resolution })."},
+        {"wallet.balance", "wallet",
+         "Read the player's balances kept on the game's validator (args: ticket, identity, optional; result: balances, "
+         "verified). Not a store service: the validator answers it."},
+        {"wallet.spend", "wallet",
+         "Take currency from the player's balance on the validator, once per idempotency key (args: currency, amount, "
+         "key, "
+         "reason, ticket, identity; result: balance, balances, duplicate, verified). Not a store service: the "
+         "validator answers it."},
         {"http.fetch", "http",
          "Send an HTTP request to a host the game declared in factoria.json \"network\" (args: url, method, headers, "
          "body, timeout; "
@@ -676,6 +684,56 @@ Json prepare(const std::string& method, const Json& in, const PrepareContext& c)
         return Json::object({{"text", text}, {"data", data}});
     }
 
+    if (method == "wallet.balance" || method == "wallet.spend") {
+        Json out = Json::object();
+        for (const char* name : {"ticket", "identity"}) {
+            const auto it = in.find(name);
+            if (it == in.end() || it->is_null()) continue;
+            if (!it->is_string())
+                throw Bad{
+                    std::string("\"") + name + "\" must be a string, got " + describe_json_value(*it),
+                    "It is the Steam session ticket (platform.integrity.token) and the challenge it was made for."};
+            if (it->get_ref<const std::string&>().size() > 16 * 1024)
+                throw Bad{std::string("\"") + name + "\" is too long", {}};
+            out[name] = *it;
+        }
+        if (method == "wallet.balance") return out;
+        const std::string& currency =
+            need_string(in, "currency", "the currency to take, as the catalog of the validator names it");
+        const bool nameOk = !currency.empty() && currency.size() <= 32 &&
+                            std::all_of(currency.begin(), currency.end(),
+                                        [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+        if (!nameOk)
+            throw Bad{
+                "\"currency\" " + in_quotes(currency) + " is not a currency name",
+                "Use 1 to 32 letters, digits, '_' or '-': the name in the product's \"currency\" of validator.json."};
+        const double amount = need_number(in, "amount", "how much to take, a whole number from 1");
+        if (!is_whole(amount) || amount < 1.0 || amount > 1e9)
+            throw Bad{"\"amount\" must be a whole number from 1 to 1000000000, got " +
+                          describe_json_value(in["amount"]),
+                      "Example: platform.wallet.spend(\"gems\", 30, \"shop-17\")."};
+        const std::string& key = need_string(in, "key", "the idempotency key of this spend");
+        const bool keyOk =
+            !key.empty() && key.size() <= 128 && std::all_of(key.begin(), key.end(), [](unsigned char ch) {
+                return std::isalnum(ch) || ch == '.' || ch == '_' || ch == ':' || ch == '-';
+            });
+        if (!keyOk)
+            throw Bad{"\"key\" " + in_quotes(key) + " is not an idempotency key",
+                      "Use 1 to 128 letters, digits, '.', '_', ':' or '-'. The same key asked again takes nothing "
+                      "more, so make "
+                      "one per purchase of the player (\"shop-\" plus a counter you save) and keep it until the call "
+                      "answered."};
+        out["currency"] = currency;
+        out["amount"] = static_cast<long long>(amount);
+        out["key"] = key;
+        if (auto it = in.find("reason"); it != in.end() && !it->is_null()) {
+            if (!it->is_string() || it->get_ref<const std::string&>().size() > 128)
+                throw Bad{"\"reason\" must be a text of at most 128 bytes, got " + describe_json_value(*it), {}};
+            out["reason"] = *it;
+        }
+        return out;
+    }
+
     if (method == "integrity.token") {
         const std::string hint = "Make the challenge on your server: 16 or more random bytes as URL-safe Base64 (a "
                                  "nonce), send it to the game, and check it "
@@ -1138,9 +1196,55 @@ struct PlatformSink::State {
         gateInbox.clear();
         gateReady.clear();
         markGateKey = 0;
+        walletJobs.clear();
+        walletInbox.clear();
         scoreJobs.clear();
         scoreInbox.clear();
         scoreForward.clear();
+    }
+
+    // ---- the wallet gate (WalletGate in platform.h) ----
+    struct WalletJob {
+        std::string method;  // "wallet.balance" | "wallet.spend"
+        Json args;
+        bool sent = false;
+        double sentAt = 0.0;
+    };
+    std::shared_ptr<WalletGate> walletGate;
+    std::map<std::uint64_t, WalletJob> walletJobs;  // by request id: the game waits on each
+    std::deque<std::uint64_t> walletInbox;          // jobs to hand to the gate
+
+    WalletGateRequest wallet_request_locked(const WalletJob& job) const {
+        WalletGateRequest r;
+        r.method = job.method == "wallet.spend" ? "spend" : "balance";
+        const Json& a = job.args;
+        r.currency = a.value("currency", std::string());
+        r.amount = a.value("amount", 0LL);
+        r.key = a.value("key", std::string());
+        r.reason = a.value("reason", std::string());
+        r.ticket = a.value("ticket", std::string());
+        r.identity = a.value("identity", std::string());
+        if (player.is_object() && player.value("signedIn", false) && player.contains("id") && player["id"].is_string())
+            r.playerId = player["id"].get<std::string>();
+        return r;
+    }
+
+    // The gate answered. The lock is held.
+    void wallet_verdict_locked(std::uint64_t id, WalletGateVerdict verdict) {
+        const auto it = walletJobs.find(id);
+        if (it == walletJobs.end() || !it->second.sent) return;
+        PlatformAnswer a;
+        a.id = id;
+        a.method = it->second.method;
+        if (verdict.ok) {
+            a.result = std::move(verdict.result);
+        } else {
+            a.ok = false;
+            a.error = {verdict.code.empty() ? std::string("failed") : verdict.code,
+                       "the validator's wallet refused " + it->second.method + ": " + verdict.message, verdict.hint};
+        }
+        walletJobs.erase(it);
+        push_answer_locked(std::move(a));
     }
 
     // ---- the score gate (ScoreGate in platform.h) ----
@@ -1640,6 +1744,32 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
             out.answer = std::move(a);
             return out;
         }
+        if (info->service == "wallet") {  // answered by the validator, not by a store backend
+            PlatformAnswer a;
+            a.id = out.id;
+            a.method = method;
+            a.ok = false;
+            if (!s.walletGate) {
+                a.error = {"unavailable", method + " is not available: this run has no validator",
+                           "Set \"platform\": {\"validator\": {\"url\": \"https://...\"}} in factoria.json "
+                           "(docs/platform/PLATFORM_VALIDATOR.md, \"Currency kept on the server\"), and check "
+                           "platform.has(\"wallet\") before calling it."};
+            } else if (s.walletJobs.size() >= kPlatformMaxWalletJobs) {
+                a.error = {"network",
+                           "too many wallet calls are waiting for the validator (" +
+                               std::to_string(kPlatformMaxWalletJobs) + ")",
+                           "Wait for the earlier calls to settle before sending another."};
+            } else {
+                PlatformSink::State::WalletJob job;
+                job.method = method;
+                job.args = prepared;
+                s.walletJobs[out.id] = std::move(job);
+                s.walletInbox.push_back(out.id);
+                return out;
+            }
+            out.answer = std::move(a);
+            return out;
+        }
         if (offered && method == "leaderboards.submit" && !prepared.value("proof", std::string()).empty()) {
             // A proved score waits for the score gate; the store gets it only after the accept (pump_scores).
             if (s.scoreJobs.size() >= kPlatformMaxScoreJobs) {
@@ -1921,12 +2051,82 @@ void PlatformServices::pump_scores() {
     }
 }
 
+void PlatformServices::pump_wallet() {
+    PlatformSink::State& s = *state_;
+    struct Send {
+        std::uint64_t id;
+        WalletGateRequest request;
+    };
+    std::vector<Send> sends;
+    std::shared_ptr<WalletGate> gate;
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.walletInbox.empty()) return;
+        gate = s.walletGate;
+        generation = s.generation;
+        for (; !s.walletInbox.empty(); s.walletInbox.pop_front()) {
+            const auto it = s.walletJobs.find(s.walletInbox.front());
+            if (it == s.walletJobs.end() || it->second.sent) continue;
+            it->second.sent = true;
+            it->second.sentAt = s.now();
+            sends.push_back({it->first, s.wallet_request_locked(it->second)});
+        }
+    }
+    for (Send& send : sends) {
+        auto done = [weak = std::weak_ptr<PlatformSink::State>(state_), generation,
+                     id = send.id](WalletGateVerdict verdict) {
+            const auto st = weak.lock();
+            if (!st) return;
+            std::lock_guard<std::mutex> lock(st->mutex);
+            if (st->generation == generation) st->wallet_verdict_locked(id, std::move(verdict));
+        };
+        if (!gate) {
+            WalletGateVerdict v;
+            v.code = "unavailable";
+            v.message = "no validator is set up in this run";
+            done(std::move(v));
+            continue;
+        }
+        try {
+            gate->call(std::move(send.request), done);
+        } catch (const std::exception& e) {  // a gate must not throw
+            WalletGateVerdict v;
+            v.code = "failed";
+            v.message = std::string("the wallet gate failed: ") + e.what();
+            done(std::move(v));
+        }
+    }
+}
+
 void PlatformServices::frame() {
     backend_->frame();
     if (adsBackend_) adsBackend_->frame();
     if (httpBackend_) httpBackend_->frame();
     pump_gate();
     pump_scores();
+    pump_wallet();
+    {
+        // A wallet call the gate never answered (its HTTP client lost the callback): closed as "network".
+        PlatformSink::State& s = *state_;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.walletJobs.empty()) {
+            const double now = s.now();
+            const double limit = s.catalog.validatorTimeoutMs / 1000.0 + kPlatformWalletGraceSeconds;
+            std::vector<std::uint64_t> overdue;
+            for (const auto& [id, job] : s.walletJobs)
+                if (job.sent && now - job.sentAt >= limit) overdue.push_back(id);
+            for (const std::uint64_t id : overdue) {
+                WalletGateVerdict v;
+                v.code = "network";
+                v.message = "the validator did not answer in " + std::to_string(static_cast<int>(limit)) + " s";
+                v.hint = "Nothing is known about the call: ask the balance before asking the same spend again, or ask "
+                         "the same "
+                         "spend with the same key.";
+                s.wallet_verdict_locked(id, std::move(v));
+            }
+        }
+    }
     {
         // A proved score the gate never answered (its HTTP client lost the callback): closed as "network", so submit() does not wait for ever.
         PlatformSink::State& s = *state_;
@@ -2064,7 +2264,7 @@ Json PlatformServices::player() const {
 
 std::size_t PlatformServices::pending() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size();
+    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size() + state_->walletJobs.size();
 }
 
 std::size_t PlatformServices::gated() const {
@@ -2082,6 +2282,11 @@ void PlatformServices::set_score_gate(std::shared_ptr<ScoreGate> gate) {
     state_->scoreGate = std::move(gate);
 }
 
+void PlatformServices::set_wallet_gate(std::shared_ptr<WalletGate> gate) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->walletGate = std::move(gate);
+}
+
 void PlatformServices::set_purchase_gate(std::shared_ptr<PurchaseGate> gate) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     state_->gate = std::move(gate);
@@ -2091,6 +2296,7 @@ Json PlatformServices::info() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
     Json services = Json::array();
     for (const std::string& s : state_->services) services.push_back(s);
+    if (state_->walletGate) services.push_back("wallet");  // answered by the validator, whatever the store backend
     // The backend that answers ads.*: the ads plugin, else the store backend when it offers ads, else "none".
     const std::string adsBackend = !state_->adsBackendName.empty()          ? state_->adsBackendName
                                    : contains(state_->storeServices, "ads") ? state_->backendName

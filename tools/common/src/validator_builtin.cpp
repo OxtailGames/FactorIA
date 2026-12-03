@@ -2,6 +2,7 @@
 // and one line here.
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_routes.h"
+#include "fa/tooling/validator_wallet.h"
 
 namespace fa {
 
@@ -15,6 +16,7 @@ void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRout
     register_steam_routes(routes);
     register_time_route(routes);
     register_score_route(routes);
+    register_wallet_routes(routes);
 }
 
 }  // namespace fa

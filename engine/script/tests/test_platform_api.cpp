@@ -634,3 +634,35 @@ test("the date is the test's again", async () => {
     CHECK(rep.ok());
     CHECK(rep.passed == 6);
 }
+
+TEST_CASE("platform api: platform.wallet needs the game's validator, and says so when there is none") {
+    TestHost h("platform_wallet", settings());
+    h.file("tests/wallet.test.js", R"(
+import { test, expect } from "factoria:test";
+import { platform } from "factoria";
+
+test("without a validator the wallet is not offered and its calls reject unavailable", async () => {
+  expect(platform.has("wallet")).toBe(false);
+  let code = "";
+  await platform.wallet.balance().catch((e) => { code = e.code; });
+  expect(code).toBe("unavailable");
+  code = "";
+  await platform.wallet.spend("gems", 30, "shop-1", "sword").catch((e) => { code = e.code; });
+  expect(code).toBe("unavailable");
+});
+
+test("a spend with a bad amount or key rejects with the fix", async () => {
+  let message = "";
+  await platform.wallet.spend("gems", 0, "shop-1").catch((e) => { message = e.message; });
+  expect(message).toContain("amount");
+  message = "";
+  await platform.wallet.spend("gems", 5, "has space").catch((e) => { message = e.message; });
+  expect(message).toContain("key");
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/wallet.test.js"});
+    MESSAGE(rep.summary());
+    CHECK(rep.ok());
+    CHECK(rep.passed == 2);
+}

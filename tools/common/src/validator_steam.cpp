@@ -1,4 +1,4 @@
-// The Steam store checker of the purchase validator and its start-an-order route (docs/platform/PLATFORM_VALIDATOR.md,
+// The Steam store checker of the purchase validator and its start-an-order route (docs/platform/PLATFORM_VALIDATOR_STORES.md,
 // "Steam"). Steam microtransactions are an order the PUBLISHER's server drives:
 //
 //   1. POST /v1/steam/init (this file): the game sends its session ticket and a product id; the validator asks Steam who
@@ -89,9 +89,10 @@ public:
         for (auto it = section.begin(); it != section.end(); ++it) {
             if (std::find(keys.begin(), keys.end(), it.key()) != keys.end()) continue;
             return make_error(pointer + "/" + it.key() + ": unknown key of the Steam checker.",
-                              did_you_mean(it.key(), keys) + " The settings are enabled, appId, publisherKeyEnv, "
-                                                             "sandbox, currency and language "
-                                                             "(docs/platform/PLATFORM_VALIDATOR.md, \"Steam\").");
+                              did_you_mean(it.key(), keys) +
+                                  " The settings are enabled, appId, publisherKeyEnv, "
+                                  "sandbox, currency and language "
+                                  "(docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Steam\").");
         }
         if (const auto it = section.find("enabled"); it != section.end()) {
             if (!it->is_boolean())
@@ -334,7 +335,7 @@ ValidatorResponse steam_init(const ValidatorRequest& req, ValidatorContext& ctx)
     } catch (const std::string& what) {
         return ctx.error(req, 400, "bad_request", "The Steam init request's " + what + ".",
                          "POST /v1/steam/init takes {v, gameId, nonce, productId, ticket, identity?, language?} "
-                         "(docs/platform/PLATFORM_VALIDATOR.md, \"Steam\").");
+                         "(docs/platform/PLATFORM_VALIDATOR_STORES.md, \"Steam\").");
     }
     const StoreChecker* checker = ctx.checkers->find("steam");
     if (!checker)

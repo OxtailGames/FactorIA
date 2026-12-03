@@ -27,6 +27,10 @@
 // the currency (cents), `description` the line the player sees in the overlay (both needed to START an order with
 // POST /v1/steam/init); `currency` (ISO 4217) defaults to the steam section's `currency`; `category` is optional.
 //
+// "currency" (consumables only) is what a validated purchase credits to the player's server-kept balance (docs/platform/
+// PLATFORM_VALIDATOR.md, "Currency kept on the server"): "currency": {"gems": 100}. The "wallet" section holds the settings of
+// that balance: {"wallet": {"unverifiedPlayers": false, "maxBalance": 1000000000}}.
+//
 // An unknown section is an error with "did you mean". A missing file is not an error for `fake`-less tests, but the server says
 // that no store is configured, and every purchase request is then a signed refusal that names the sections that exist.
 #pragma once
@@ -58,6 +62,8 @@ struct ValidatorProduct {
     std::map<std::string, std::string>
         storeIds;                             // store name -> the store's id; a store that is absent uses the game's id
     std::optional<ValidatorSteamItem> steam;  // the object form of "steam"; its itemId is in storeIds["steam"]
+    // What one unit of the purchase credits: currency name -> amount (1..kWalletMaxAmount each; consumables only). Empty: none.
+    std::map<std::string, long long> currency;
     // The id `store` sells this product under.
     std::string store_id(const std::string& store, const std::string& gameId) const;
 };
@@ -69,6 +75,23 @@ struct ValidatorCatalog {
     const ValidatorProduct* find(const std::string& gameId) const;
     std::string ids() const;  // "a, b, c" (at most 20, then "..."; "none" when empty), for the server log
 };
+
+// Limits of the server-kept currency (validator_wallet.h).
+inline constexpr long long kWalletMaxAmount = 1000000000LL;           // one credit or spend of one currency
+inline constexpr long long kWalletMaxBalanceLimit = 1000000000000LL;  // the highest "maxBalance" the file may set
+
+// The "wallet" section of validator.json.
+struct ValidatorWalletSettings {
+    // False: a balance belongs only to a player the STORE vouches for (a Steam session ticket); true: also to the `playerId` the
+    // game sends, which nothing proves (a Steam-less game: anyone who knows an id can read and spend that balance).
+    bool unverifiedPlayers = false;
+    long long maxBalance = kWalletMaxAmount;  // the most one currency of one player may hold
+    // The section is in the file or a product has a "currency": the wallet routes work and wallet.jsonl is kept.
+    bool enabled = false;
+};
+
+// A currency's name: 1 to 32 letters, digits, '_' or '-'.
+bool valid_currency_name(const std::string& name);
 
 // The "server" section of validator.json.
 struct ValidatorServerSettings {
@@ -82,6 +105,7 @@ struct ValidatorServerSettings {
     // file); null when the file has none.
     Json scores;
     ValidatorCatalog catalog;  // the "products" section
+    ValidatorWalletSettings wallet;
 
     bool is_trusted(const std::string& ipv4) const;
 };
