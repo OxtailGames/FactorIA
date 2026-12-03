@@ -31,10 +31,13 @@
 namespace fa {
 
 // What to write. A value that is not given is cleared: the slot then says "none" for it (the flag), so a patch always leaves
-// the slot as exactly this describes, whatever it held before. The 120 bytes the slot keeps for later fields are left as found.
+// the slot as exactly this describes, whatever it held before. The 7 reserved bytes after the storage secret field are left as found.
 struct PlayerSlotValues {
     std::optional<crypto::Key> packKey;                 // the key the game's pack is encrypted with
     std::optional<crypto::Ed25519PublicKey> publicKey;  // the key that signs the game's packs (public)
+    // storage.encryptionSecret, 1 to kPlayerSlotStorageSecretMax bytes (patch_player_slot_bytes refuses another length).
+    // The player then reads it from the slot instead of the packed factoria.json.
+    std::optional<std::string> storageSecret;
 };
 
 // What a slot holds, without the secret: the pack key shows only as the SHA-256 of the key (64 hex characters), which tells
@@ -49,6 +52,9 @@ struct PlayerSlotInfo {
     bool hasPublicKey = false;
     std::string publicKeyHex;  // 64 lower-case hex characters; "" when there is none
     std::string keyIdHex;      // crypto::key_id_of(publicKey) as 16 hex characters; "" when there is none
+    bool hasStorageSecret = false;
+    std::size_t storageSecretLength = 0;  // bytes; the secret itself is never returned
+    std::string storageSecretSha256;      // hex of the SHA-256 of the secret; "" when there is none
 };
 
 // The offset of the slot's marker in `bytes`. An Error when there is none, more than one, or fewer than kPlayerSlotSize bytes

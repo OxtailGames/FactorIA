@@ -80,6 +80,71 @@ TEST_CASE("player_slot: this program carries exactly one slot, unpatched, with n
     CHECK_FALSE(player_slot_public_key().has_value());
 }
 
+TEST_CASE(
+    "player_slot_patch: the storage secret round-trips, is masked in the bytes, and a new patch leaves none behind") {
+    auto bytes = fake_player(1);
+    const std::string secret = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";  // 64 hex characters
+    PlayerSlotValues values{key_of(3), public_of(4)};
+    values.storageSecret = secret;
+    REQUIRE(patch_player_slot_bytes(bytes, values, "p").ok());
+    CHECK(std::search(bytes.begin(), bytes.end(), secret.begin(), secret.end()) == bytes.end());  // not in the clear
+    CHECK(std::search(bytes.begin(), bytes.end(), secret.begin(), secret.begin() + 8) == bytes.end());
+    auto info = read_player_slot_bytes(bytes, "p");
+    REQUIRE(info.ok());
+    CHECK(info->version == 1);  // a new field is a new flag bit, not a new version
+    CHECK(info->hasStorageSecret);
+    CHECK(info->storageSecretLength == 64);
+    CHECK(info->storageSecretSha256 == crypto::hex_encode(crypto::sha256(crypto::as_bytes(secret))));
+    auto fields = player_slot_parse(std::span<const std::uint8_t>(bytes).subspan(1000));
+    REQUIRE(fields.has_value());
+    CHECK((fields->flags & kPlayerSlotHasStorageSecret) != 0);
+    CHECK(player_slot_unmask_storage_secret(*fields) == std::optional<std::string>(secret));
+    // The pack key and the public key are what they were: the field is additive.
+    CHECK(player_slot_unmask_pack_key(*fields) == std::optional<crypto::Key>(key_of(3)));
+    CHECK(info->publicKeyHex == crypto::hex_encode(public_of(4)));
+
+    // The longest secret fits, a longer one and an empty one are refused with the limit, and nothing changed.
+    PlayerSlotValues longest{key_of(3), public_of(4)};
+    longest.storageSecret = std::string(kPlayerSlotStorageSecretMax, 'k');
+    REQUIRE(patch_player_slot_bytes(bytes, longest, "p").ok());
+    CHECK(read_player_slot_bytes(bytes, "p")->storageSecretLength == kPlayerSlotStorageSecretMax);
+    const auto before = bytes;
+    for (const std::string& bad : {std::string(kPlayerSlotStorageSecretMax + 1, 'k'), std::string()}) {
+        PlayerSlotValues tooLong{key_of(3), public_of(4)};
+        tooLong.storageSecret = bad;
+        auto r = patch_player_slot_bytes(bytes, tooLong, "p");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("1 to 128") != std::string::npos);
+        CHECK(r.error().hint.find("create_storage_secret") != std::string::npos);
+        CHECK(bytes == before);
+    }
+
+    // Patched again without a secret: the flag is clear, and the old masked bytes are gone (the filler is back).
+    REQUIRE(patch_player_slot_bytes(bytes, PlayerSlotValues{key_of(3), public_of(4)}, "p").ok());
+    auto cleared = read_player_slot_bytes(bytes, "p");
+    REQUIRE(cleared.ok());
+    CHECK_FALSE(cleared->hasStorageSecret);
+    for (std::size_t i = 0; i < 1 + kPlayerSlotStorageSecretMax; ++i)
+        CHECK(bytes[1000 + kPlayerSlotStorageSecretAt + i] == 0xA5);
+    // The 7 bytes after the field belong to later fields: the patcher keeps them.
+    CHECK(bytes[1000 + kPlayerSlotSize - 1] == 0xA5);
+}
+
+TEST_CASE("player_slot_patch: a slot written before the storage secret (flag bit 2 clear) reads as having none") {
+    auto bytes = fake_player(1);
+    REQUIRE(patch_player_slot_bytes(bytes, PlayerSlotValues{key_of(3), std::nullopt}, "p").ok());
+    // A slot of an older factoria: the reserved bytes are the filler and the flag is not set.
+    auto fields = player_slot_parse(std::span<const std::uint8_t>(bytes).subspan(1000));
+    REQUIRE(fields.has_value());
+    CHECK_FALSE(player_slot_unmask_storage_secret(*fields).has_value());
+    // A flag that is set with an impossible length (a damaged slot) reads as none too, never as a garbage secret.
+    bytes[1000 + kPlayerSlotFlagsAt] |= kPlayerSlotHasStorageSecret;
+    bytes[1000 + kPlayerSlotStorageSecretAt] = 200;
+    fields = player_slot_parse(std::span<const std::uint8_t>(bytes).subspan(1000));
+    REQUIRE(fields.has_value());
+    CHECK_FALSE(player_slot_unmask_storage_secret(*fields).has_value());
+}
+
 TEST_CASE("player_slot_patch: zero or two slots are refused with an error that says what to do") {
     auto none = fake_player(0);
     auto r0 = patch_player_slot_bytes(none, PlayerSlotValues{key_of(1), std::nullopt}, "game.exe");
@@ -252,6 +317,7 @@ TEST_CASE("player_slot_patch: a patched copy of a real linked program reads the 
     CHECK(plain["flags"] == "0");
     CHECK(plain["packKeySha256"] == "none");
     CHECK(plain["publicKey"] == "none");
+    CHECK(plain["storageSecretSha256"] == "none");
 
     const crypto::Key packKey = key_of(77);
     const crypto::Ed25519PublicKey pub = public_of(31);
@@ -271,6 +337,20 @@ TEST_CASE("player_slot_patch: a patched copy of a real linked program reads the 
     CHECK(patched["packKeySha256"] == crypto::hex_encode(crypto::sha256(packKey)));
     CHECK(patched["publicKey"] == crypto::hex_encode(pub));
     CHECK(patched["keyId"] == crypto::hex_encode(crypto::key_id_of(pub)));
+    CHECK(patched["storageSecretSha256"] == "none");
+
+    // The storage secret: the program reads back exactly the bytes the patcher wrote, 64 hex characters or the longest one.
+    const std::string secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    PlayerSlotValues withSecret{packKey, pub};
+    withSecret.storageSecret = secret;
+    REQUIRE(patch_player_slot(path, withSecret).ok());
+#if defined(__APPLE__)
+    REQUIRE(run_process(sign).ok());
+#endif
+    auto stored = run(path);
+    CHECK(stored["flags"] == "7");
+    CHECK(stored["storageSecretSha256"] == crypto::hex_encode(crypto::sha256(crypto::as_bytes(secret))));
+    CHECK(stored["storageSecretLength"] == "64");
 
     // Patched again with only a public key: the program sees no pack key.
     REQUIRE(patch_player_slot(path, PlayerSlotValues{std::nullopt, pub}).ok());

@@ -19,9 +19,9 @@ The reference is split by topic (every heading keeps its name, so `docs.read scr
 
 - [World, input and window](scripting/SCRIPTING_WORLD_INPUT.md): `world`, `input`, `window`, device presets and gamepads: the entity API and the first modules.
 - [Audio, physics, animation and particles](scripting/SCRIPTING_AUDIO_WORLD.md): `audio`, buses, `physics`, `nav`, behaviour trees, `time`, `camera`, tweens, tilemaps, video, music, particles.
-- [UI, scenes, saves and the bot](scripting/SCRIPTING_UI_SCENES.md): UI widgets and HUD, assets, level generation, background loading, `scene` / `game` / `storage`, the bot, quit and clipboard.
+- [UI, scenes, saves and quit](scripting/SCRIPTING_UI_SCENES.md): UI widgets and HUD, assets, level generation, background loading, `scene` / `game` / `storage`, quit and clipboard.
 - [Render, meshes, random, services and commands](scripting/SCRIPTING_RENDER_SERVICES.md): Render textures, procedural meshes, the date, `rng`, math, plugins, platform, http, i18n and `fa` (commands).
-- [Tests, tools and hook modules](scripting/SCRIPTING_TESTS_TOOLS.md): Script tests (`tests/*.test.js`), tools (`tools/*.js`), hook modules and runtime notes.
+- [Tests, tools and hook modules](scripting/SCRIPTING_TESTS_TOOLS.md): Script tests (`tests/*.test.js`), tools (`tools/*.js`), hook modules, the bot (`game.autoplay`) and runtime notes.
 
 ## Behaviours
 

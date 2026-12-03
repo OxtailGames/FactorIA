@@ -115,13 +115,14 @@ android {
 // into the player slot of each libfactoria_player*.so HERE: after Gradle merged the native libraries, before it strips and signs
 // them into the APK/AAB (a signature made earlier would be void). The factoria that made the export does it (project.protect_player);
 // the keys come from the game project's key store or the FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED environment variables of this
-// Gradle process, never from a file of this project. Without factoria.protect.executable (gradle.properties) nothing is patched.
+// Gradle process, never from a file of this project. (The storage secret, when the game has one, is read from the game project's factoria.json: the pack no longer carries it.) Without factoria.protect.executable (gradle.properties) nothing is patched.
 def protectExecutable = providers.gradleProperty('factoria.protect.executable').orNull
 if (protectExecutable) {
     def protectProject = providers.gradleProperty('factoria.protect.project').get()
     def protectArgs = [encrypt: providers.gradleProperty('factoria.protect.encrypt').getOrElse('false') == 'true',
-                       sign   : providers.gradleProperty('factoria.protect.sign').getOrElse('false') == 'true']
-    ['keyId', 'packKeySha256'].each { k ->
+                       sign   : providers.gradleProperty('factoria.protect.sign').getOrElse('false') == 'true',
+                       storageSecret: providers.gradleProperty('factoria.protect.storageSecret').getOrElse('false') == 'true']
+    ['keyId', 'packKeySha256', 'storageSecretSha256'].each { k ->
         def v = providers.gradleProperty('factoria.protect.' + k).orNull
         if (v) protectArgs[k] = v
     }

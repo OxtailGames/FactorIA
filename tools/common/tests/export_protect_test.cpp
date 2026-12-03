@@ -1,5 +1,6 @@
 // `--release` desktop exports with export.protect: the pack is encrypted and/or signed (format 3), the player's slot holds the
 // keys, the report says what was done and what it costs. The keys come from an injected environment, never the real one.
+#include <algorithm>
 #include <doctest.h>
 
 #include <filesystem>
@@ -53,6 +54,18 @@ struct Setup {
             auto it = vars.find(name);
             return it == vars.end() ? std::string() : it->second;
         };
+    }
+    // storage.encryptionSecret of the project (what project.create_storage_secret writes).
+    // `allowInPack`: the export.secretScan.allow entry a release export that keeps the secret in the pack needs.
+    void set_secret(const std::string& secret, bool allowInPack = false) const {
+        const stdfs::path file = stdfs::path(proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["storage"]["encryptionSecret"] = secret;
+        if (allowInPack)
+            (*j)["export"]["secretScan"]["allow"] =
+                Json::array({Json::object({{"path", "factoria.json"}, {"rule", "secret-assignment"}})});
+        testing::write_all(file, j->dump(2));
     }
     ExportOptions options(const char* platform, bool release) const {
         ExportOptions o;
@@ -140,6 +153,130 @@ TEST_CASE("export protect: a release export with encrypt and sign writes a forma
     bool codeSign = false;
     for (const std::string& n : r->nextSteps) codeSign = codeSign || n.find("AFTER") != std::string::npos;
     CHECK(codeSign);
+}
+
+namespace {
+const char* kSecret = "d2c4a8f01b3e5a79c6d8e0f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1";  // 64 hex characters
+}
+
+TEST_CASE("export protect: the storage secret leaves the pack for the player slot, and the project file keeps it") {
+    Setup s(true, true);
+    s.set_secret(kSecret);
+    const std::string projectFileBefore = testing::read_all(stdfs::path(s.proj) / "factoria.json");
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.storageSecretInPlayer);
+    CHECK(r->to_json()["protect"]["storageSecretInPlayer"] == true);
+
+    // The pack's factoria.json is the project's without the secret (the rest of it is there and still loads).
+    auto keys = load_project_keys(s.proj, s.env);
+    REQUIRE(keys.ok());
+    PackOpenOptions open;
+    open.key = key_of(kKeyHex);
+    open.trustedKeys.push_back(keys->signing.publicKey);
+    open.requireSignature = true;
+    auto pack = PackReader::open(s.pack(), open);
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
+    auto shipped = (*pack)->read("factoria.json");
+    REQUIRE(shipped.ok());
+    const std::string text(shipped->begin(), shipped->end());
+    CHECK(text.find("encryptionSecret") == std::string::npos);
+    CHECK(text.find(kSecret) == std::string::npos);
+    auto parsed = parse_json(text, "factoria.json");
+    REQUIRE(parsed.ok());
+    CHECK((*parsed)["name"] == "Pack Test");
+    CHECK_FALSE(parsed->contains("storage"));  // the object held only the secret
+    pack->reset();
+
+    // The player slot has it (as a hash, here), masked: neither the player nor the pack holds the text.
+    auto slot = read_player_slot(s.exe());
+    REQUIRE(slot.ok());
+    CHECK(slot->hasStorageSecret);
+    CHECK(slot->storageSecretLength == 64);
+    CHECK(slot->storageSecretSha256 == crypto::hex_encode(crypto::sha256(crypto::as_bytes(std::string(kSecret)))));
+    CHECK(testing::read_all(s.exe()).find(kSecret) == std::string::npos);
+    CHECK(testing::read_all(s.pack()).find(kSecret) == std::string::npos);
+
+    // The project itself is untouched.
+    CHECK(testing::read_all(stdfs::path(s.proj) / "factoria.json") == projectFileBefore);
+}
+
+TEST_CASE("export protect: only the storage secret's own finding is forgotten, another secret on the same line of a "
+          "one-line factoria.json still stops a release export") {
+    Setup s(true, true);
+    s.set_secret(kSecret);
+    const stdfs::path file = stdfs::path(s.proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["apiToken"] = "Zq8vK2mXp9LrT4wYb7NcH3sJd6FgA1eU";  // sorts before "storage": it is the first hit of its line
+    testing::write_all(file, j->dump());                    // one line
+    const std::string oneLine = testing::read_all(file);
+    CHECK(std::count(oneLine.begin(), oneLine.end(), '\n') <= 1);
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_FALSE(r.ok());
+    const std::string message = r.error().to_string();
+    CHECK(message.find("Zq8v") != std::string::npos);  // the other secret is reported (masked)
+    CHECK(message.find("d2c4") == std::string::npos);  // the storage secret, which leaves the pack, is not
+    // without the other secret the same one-line file exports
+    j->erase("apiToken");
+    testing::write_all(file, j->dump());
+    auto ok = export_project(s.options("linux", true));
+    CHECK_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().to_string()));
+}
+
+TEST_CASE("export protect: other storage settings stay in the pack's factoria.json; no protection and no release keep "
+          "the secret") {
+    // Release with protection off: nothing goes into the slot, so the secret stays where the player looks for it.
+    {
+        Setup s(false, false);
+        s.set_secret(kSecret, true);  // the scan stops a release export that ships the secret, unless it is accepted
+        auto r = export_project(s.options("linux", true));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(r->protect.storageSecretInPlayer);
+        auto pack = PackReader::open(s.pack());
+        REQUIRE(pack.ok());
+        auto shipped = (*pack)->read("factoria.json");
+        REQUIRE(shipped.ok());
+        CHECK(std::string(shipped->begin(), shipped->end()).find(kSecret) != std::string::npos);
+        pack->reset();
+        auto slot = read_player_slot(s.exe());
+        REQUIRE(slot.ok());
+        CHECK_FALSE(slot->hasStorageSecret);
+    }
+    // A development export: no slot patch, the loose factoria.json keeps the secret.
+    {
+        Setup s(true, true, false);
+        s.set_secret(kSecret);
+        auto r = export_project(s.options("linux", false));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(r->protect.storageSecretInPlayer);
+        CHECK(testing::read_all(s.tmp.sub("out/pack-test-linux/game/factoria.json")).find(kSecret) !=
+              std::string::npos);
+        auto slot = read_player_slot(s.exe());
+        REQUIRE(slot.ok());
+        CHECK_FALSE(slot->hasStorageSecret);
+    }
+}
+
+TEST_CASE("export protect: a storage secret the slot cannot hold is an export error with the limit and the way out") {
+    Setup s(true, true);
+    s.set_secret(std::string(129, 'k'));
+    auto opts = s.options("linux", true);
+    auto r = export_project(opts);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("storage/encryptionSecret") != std::string::npos);
+    CHECK(r.error().message.find("129") != std::string::npos);
+    CHECK(r.error().message.find("128") != std::string::npos);
+    CHECK(r.error().hint.find("create_storage_secret") != std::string::npos);
+    CHECK(r.error().hint.find("old one") != std::string::npos);    // what a new secret does to the old saves
+    CHECK_FALSE(stdfs::exists(s.tmp.sub("out/pack-test-linux")));  // nothing was written
+    CHECK(r.error().message.find(std::string(129, 'k')) == std::string::npos);  // never the secret itself
+
+    // The longest one that fits exports; a development export has no limit (no slot).
+    s.set_secret(std::string(128, 'k'));
+    CHECK(export_project(opts).ok());
+    s.set_secret(std::string(129, 'k'));
+    CHECK(export_project(s.options("linux", false)).ok());
 }
 
 TEST_CASE("export protect: signing is the default of a release export, reads without a key and the player demands the "

@@ -2,7 +2,9 @@
 // (fa/core/pack.h "Format 3", fa/core/player_slot.h, docs/exporting/EXPORTING_DESKTOP.md "Protecting the game files".)
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <string>
+#include <vector>
 
 #include "export_internal.h"
 #include "fa/core/crypto.h"
@@ -14,6 +16,7 @@
 #include "fa/tooling/pe_icon.h"
 #include "fa/tooling/player_slot_patch.h"
 #include "fa/tooling/project_keys.h"
+#include "fa/tooling/secret_scan.h"
 
 namespace fa::export_detail {
 
@@ -70,12 +73,69 @@ Result<ExportProtection> prepare_protection(const ExportOptions& options, const 
         return err("export: export.protect needs the project's release keys: " + keys.error().message, hint);
     }
     out.keys = std::move(keys.value());
+    // The storage secret leaves the pack: it goes into the player slot, and stage_storage_secret_strip() ships a factoria.json
+    // without it. A secret the slot cannot hold stopped the plan already; this is the same check for a caller of its own.
+    auto secret = project_storage_secret(fs::path_to_utf8(p.dir));
+    if (!secret.ok()) return err("export: " + secret.error().message, secret.error().hint);
+    out.storageSecret = std::move(secret.value());
+    report.protect.storageSecretInPlayer = out.storageSecret.has_value();
     report.protect.encrypted = out.encrypt;
     report.protect.signedPack = out.sign;
     report.protect.keyId = out.sign ? out.keys.key_id_hex() : std::string();
     report.protect.keysCreated = out.keys.created;
     for (const std::string& w : out.keys.warnings) report.warnings.push_back(w);
     return out;
+}
+
+bool storage_secret_leaves_pack(const ExportOptions& options, const Project& p) {
+    if (!options.release || !(p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true))) return false;
+    auto secret = project_storage_secret(fs::path_to_utf8(p.dir));
+    return secret.ok() && secret.value().has_value();
+}
+
+void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p) {
+    if (found.findings.empty() || !storage_secret_leaves_pack(options, p)) return;
+    auto secret = project_storage_secret(fs::path_to_utf8(p.dir));
+    if (!secret.ok() || !secret.value().has_value()) return;
+    // The scan reads the project's own factoria.json; the pack gets it without the secret. Only the finding of that secret is
+    // forgotten: the rule, the key's name on its line and the secret's own masked excerpt must all match, so that another
+    // secret of the same file (also one on the same line of a minified factoria.json) stays a finding.
+    const std::string excerpt = secret_scan_mask(*secret.value());
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(os_path(p.dir / "factoria.json"), std::ios::binary);
+        for (std::string line; std::getline(in, line);) lines.push_back(std::move(line));
+    }
+    std::erase_if(found.findings, [&](const SecretFinding& f) {
+        return f.file == "factoria.json" && f.rule == "secret-assignment" && f.excerpt == excerpt && f.line >= 1 &&
+               static_cast<std::size_t>(f.line) <= lines.size() &&
+               lines[static_cast<std::size_t>(f.line) - 1].find("\"encryptionSecret\"") != std::string::npos;
+    });
+}
+
+Result<void> stage_storage_secret_strip(Project& p, const std::string& platform) {
+    auto loaded = load_json_file(fs::path_to_utf8(p.dir / "factoria.json"));
+    if (!loaded.ok())
+        return err("export: cannot read factoria.json to leave the storage secret out of it: " + loaded.error().message,
+                   loaded.error().hint);
+    Json manifest = std::move(loaded.value());
+    if (!manifest.is_object()) return {};
+    auto storage = manifest.find("storage");
+    if (storage == manifest.end() || !storage->is_object()) return {};
+    storage->erase("encryptionSecret");
+    if (storage->empty()) manifest.erase("storage");
+    const stdfs::path cache = p.dir / ".factoria" / "export-cache" / platform;
+    std::error_code ec;
+    stdfs::create_directories(os_path(cache), ec);
+    const stdfs::path stripped = cache / "factoria.json";
+    std::string why;
+    if (!write_file(stripped, dump_json(manifest), &why))
+        return err("export: cannot write the factoria.json without storage.encryptionSecret (" + generic(stripped) +
+                       "): " + why,
+                   "The secret goes into the player's slot and must not be in the pack: fix the folder (is "
+                   ".factoria/export-cache writable?) and export again.");
+    p.staged["factoria.json"] = stripped;
+    return {};
 }
 
 void apply_protection(const ExportProtection& protection, PackWriter& writer) {
@@ -105,6 +165,7 @@ Result<void> protect_player_file(const ExportProtection& protection, const stdfs
     PlayerSlotValues values;
     if (protection.encrypt) values.packKey = protection.keys.packKey;
     if (protection.sign) values.publicKey = protection.keys.signing.publicKey;
+    values.storageSecret = protection.storageSecret;
     const auto fail = [&](const Error& e) {
         return err("export: cannot put the game's keys into the player " + generic(file) + ": " + e.message,
                    e.hint.empty() ? "Use the factoria_player of this FactorIA version (`factoria setup players`), "
@@ -151,6 +212,7 @@ Result<void> protect_wasm_copy(const ExportProtection& protection, const stdfs::
     PlayerSlotValues values;
     if (protection.encrypt) values.packKey = protection.keys.packKey;
     if (protection.sign) values.publicKey = protection.keys.signing.publicKey;
+    values.storageSecret = protection.storageSecret;
     if (auto r = patch_player_slot_bytes(bytes, values, generic(source)); !r.ok())
         return err(
             "export: the web player " + generic(source) + " cannot take the game's keys: " + r.error().message,

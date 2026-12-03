@@ -33,6 +33,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/notices.h"
 #include "fa/tooling/project_fs.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/secret_scan.h"
 #include "fa/tooling/setup.h"
 #include "js_scan.h"
@@ -958,6 +959,10 @@ Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
                                           forExport ? 0 : options.scriptCheckMaxAgeMs);
         !r.ok())
         return r.error();
+    // A release export puts the storage secret into the player slot, which holds a limited length: say it before any work.
+    if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
+        if (auto secret = project_storage_secret(fs::path_to_utf8(p.dir)); !secret.ok())
+            return err("export: " + secret.error().message, secret.error().hint);
 
     // Checked before the player: on a computer that cannot build an AppImage, a missing player is beside the point.
     const bool appimage = plan.platform == "linux" && to_lower(options.format) == "appimage";
@@ -1190,6 +1195,7 @@ Json ExportReport::to_json() const {
         Json pj = Json::object({{"encrypted", protect.encrypted},
                                 {"signed", protect.signedPack},
                                 {"keyId", protect.keyId},
+                                {"storageSecretInPlayer", protect.storageSecretInPlayer},
                                 {"keysCreated", Json::array()}});
         for (const std::string& c : protect.keysCreated) pj["keysCreated"].push_back(c);
         if (protect.measured) {
@@ -1328,6 +1334,7 @@ Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretSca
     if (!planned.ok()) return planned.error();
     const Plan& plan = planned.value();
     scan = run_secret_scan(plan.project, scan_output_exclusion(plan.project, plan.outParent, plan.outRoot));
+    forget_stripped_secret_findings(scan, options, plan.project);
     return export_plan_of(options, plan);
 }
 
@@ -1346,7 +1353,8 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     // the previous export and the project as they were. Source art is a warning in both kinds of export; a secret is an
     // error in a release export and a warning in a development one.
     {
-        const SecretScanResult found = run_secret_scan(p, scan_output_exclusion(p, plan.outParent, outRoot));
+        SecretScanResult found = run_secret_scan(p, scan_output_exclusion(p, plan.outParent, outRoot));
+        forget_stripped_secret_findings(found, options, p);
         report.secretScan = found;
         if (options.release && found.secrets() > 0) return secret_scan_release_failure(found);
         for (std::string& w : secret_scan_warnings(found)) report.warnings.push_back(std::move(w));
@@ -1427,6 +1435,14 @@ Result<ExportReport> export_project(const ExportOptions& options) {
         !assetsReady.ok()) {
         remove_output(outRoot, keepGradle, ec);
         return assetsReady.error();
+    }
+
+    // The storage secret goes into the player slot of a protected release export, so the factoria.json that ships has none.
+    if (storage_secret_leaves_pack(options, p)) {
+        if (auto stripped = stage_storage_secret_strip(p, platform); !stripped.ok()) {
+            remove_output(outRoot, keepGradle, ec);
+            return stripped.error();
+        }
     }
 
     report_packed_sizes(p, files, report);
@@ -1541,7 +1557,11 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are "
         "the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / "
         "FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, "
-        "loadCost, directStorage} reports it. A development export (no `release`) never encrypts or signs. "
+        "loadCost, directStorage, storageSecretInPlayer} reports it; when the project has a storage secret "
+        "(storage.encryptionSecret, 128 bytes at most) a protected release export also writes it into the player "
+        "slot and leaves it out of the pack's factoria.json, which is then rewritten (key order and spacing differ "
+        "from the project's file; storageSecretInPlayer true). A development export (no "
+        "`release`) never encrypts or signs. "
         "An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into "
         "the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI "
         "before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). "

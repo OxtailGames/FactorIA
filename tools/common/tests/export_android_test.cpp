@@ -1625,6 +1625,7 @@ TEST_CASE("android export: a source build gets a Gradle task that puts the keys 
     CHECK(props.find("factoria.protect.sign=true\n") != std::string::npos);
     CHECK(props.find("factoria.protect.keyId=" + r->protect.keyId + "\n") != std::string::npos);
     CHECK(props.find("factoria.protect.packKeySha256=") != std::string::npos);
+    CHECK(props.find("storageSecret") == std::string::npos);  // the game has no storage secret
     const std::string gradle = testing::read_all(root / "app" / "build.gradle");
     CHECK(gradle.find("project.protect_player") != std::string::npos);
     CHECK(gradle.find("noCompress 'pak'") != std::string::npos);
@@ -1655,6 +1656,40 @@ TEST_CASE("android export: a source build gets a Gradle task that puts the keys 
     REQUIRE_MESSAGE(q.ok(), (q.ok() ? "" : q.error().to_string()));
     CHECK(testing::read_all(stdfs::path(q->outputDir) / "gradle.properties").find("factoria.protect.") ==
           std::string::npos);
+}
+
+TEST_CASE("android export: a game with a storage secret hands the Gradle task its hash, and the secret is in no file") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp);
+    set_protect(game, true, true);
+    const std::string secret = "android-secret-0123456789abcdef0123456789abcdef0123456789ab";
+    {
+        const stdfs::path file = stdfs::path(game) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["storage"]["encryptionSecret"] = secret;
+        testing::write_all(file, j->dump(2));
+    }
+    FakeToolchain tc(tmp);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.mobileDir.clear();
+    o.engineRoot = make_fake_engine(tmp);
+    o.androidSearch = &tc.search;
+    o.release = true;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.storageSecretInPlayer);
+    const stdfs::path root = r->outputDir;
+    const std::string props = testing::read_all(root / "gradle.properties");
+    CHECK(props.find("factoria.protect.storageSecret=true\n") != std::string::npos);
+    CHECK(props.find("factoria.protect.storageSecretSha256=" +
+                     crypto::hex_encode(crypto::sha256(crypto::as_bytes(secret))) + "\n") != std::string::npos);
+    // Only the hash of the secret is in the Gradle project; the pack (in the assets) no longer carries it either.
+    for (const std::string& f : files_under(root)) {
+        const stdfs::path file = root / f;
+        if (stdfs::file_size(file) > 2 * 1024 * 1024) continue;
+        CHECK_MESSAGE(testing::read_all(file).find(secret) == std::string::npos, f);
+    }
 }
 
 #endif  // !_WIN32

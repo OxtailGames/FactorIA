@@ -24,6 +24,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -112,6 +113,14 @@ Result<ProjectKeys> load_project_keys(const std::string& projectDir, const Expor
 // the caller shows kProjectKeysBackupNote when `created` is not empty. A key store inside the project is refused.
 Result<ProjectKeys> ensure_project_keys(const std::string& projectDir, ProjectKeyNeeds needs,
                                         const ExportEnvLookup& env = system_export_env());
+
+// The storage secret of a game ("storage": {"encryptionSecret"} of factoria.json, the input of the keys of encrypted saves:
+// docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"), for the player slot a release export puts it in
+// (fa/core/player_slot.h): empty when there is none. An Error when it is longer than the slot holds (kPlayerSlotStorageSecretMax
+// bytes; project.create_storage_secret makes 64) or is not a string, that says the limit and how to make a new one. The manifest
+// is the parsed factoria.json (Project::raw); project_storage_secret reads <projectDir>/factoria.json first.
+Result<std::optional<std::string>> storage_secret_for_slot(const Json& manifest);
+Result<std::optional<std::string>> project_storage_secret(const std::string& projectDir);
 
 // A text of 64 hex characters (white space around it ignored) as 32 bytes. `what` names the source in the error ("the
 // environment variable FACTORIA_PACK_KEY"); the error never holds the text, only its length and the position of the first

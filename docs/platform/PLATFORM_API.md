@@ -228,6 +228,15 @@ are cleared when a scene loads (register them in `onStart`).
 | `"player"` | `{ id, name, signedIn }` | The sign-in state changed. `platform.player` follows it. |
 | `"remotePlay"` | `{ status: "connected" \| "disconnected", session }` | A guest joined or left Remote Play Together. `session` is what `remotePlay.sessions()` lists for a guest. |
 
+### Cloud copies of encrypted saves
+
+`storage.set(key, value, {encrypt: true, cloud: true})` ([SCRIPTING_UI_SCENES.md](../scripting/SCRIPTING_UI_SCENES.md), "Encrypted saves")
+copies the sealed file's text to the player's cloud itself, with `cloud.save("save.<key>", text)`: a storage key that does not fit a
+cloud key (over 64 characters or an unusual one) is stored under `save-` and 32 hexadecimal characters. Do not use `save.` or `save-`
+for keys of your own. Nobody signed in, or a platform with no `cloudSave`, makes no copy (a signed-out `cloud: true` set throws
+`notSignedIn`); `storage.restoreFromCloud(key)` reads the copy back and checks it against the account that is signed in.
+`storage.remove(key)` removes the copy; `storage.clear()` does not.
+
 ### Which save is newer
 
 `cloud.stat` lets a game look at a save without downloading it, for a "continue" button that shows when the slot was

@@ -28,10 +28,12 @@ Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& p
     PlayerSlotValues values;
     if (protection.encrypt) values.packKey = protection.keys.packKey;
     if (protection.sign) values.publicKey = protection.keys.signing.publicKey;
+    values.storageSecret = protection.storageSecret;
     if (auto r = patch_player_slot_bytes(slot, values, "player_slot.bin"); !r.ok())
         return err("export: cannot build the player slot of the game's keys: " + r.error().message, r.error().hint);
-    slot.resize(
-        kIosPlayerSlotBlobSize);  // the marker, version, flags, mask, masked pack key and public key; no reserved bytes
+    // The marker, version, flags, mask, masked pack key and public key; the reserved bytes only when the storage secret is
+    // there (its field), and then up to the end of that field.
+    slot.resize(protection.storageSecret ? kIosPlayerSlotBlobSizeWithSecret : kIosPlayerSlotBlobSize);
     return slot;
 }
 
