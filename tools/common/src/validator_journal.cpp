@@ -13,6 +13,7 @@
 #endif
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/log.h"
 #include "fa/tooling/feedback_share.h"
 
@@ -48,6 +49,23 @@ bool flush_to_disk(std::FILE* f) {
     return ::fsync(::fileno(f)) == 0;
 #endif
 }
+
+// What the journal keeps in memory of a grant: everything, but the integrity token (up to 16 KB) is reduced to its
+// hash. The file keeps the token as received.
+void compact(GrantRecord& r) {
+    if (!r.integrityToken.empty()) r.integrityTokenHash = sha256_hex(r.integrityToken);
+    r.integrityToken.clear();
+    r.integrityToken.shrink_to_fit();
+}
+
+// The lock of the journal as an error to answer with, when it is not held.
+Error lock_error(const ShareLock& lock) {
+    return Error{"Cannot take the journal's lock: " +
+                     (lock.error().empty() ? std::string("the lock file could not be created") : lock.error()),
+                 "Another validator process may hold it; try again in a few seconds."};
+}
+
+constexpr std::size_t kFingerprintBytes = 128;
 
 }  // namespace
 
@@ -147,9 +165,53 @@ Result<std::unique_ptr<ValidatorJournal>> ValidatorJournal::open(const std::stri
                               "Check that the server may write in " + dataDir + ".");
         std::fclose(f);
     }
+#ifndef _WIN32
+    {
+        // The file is created readable by its owner only, but one that already exists keeps the mode it has (it holds
+        // player ids and integrity tokens): close it to the others and say so.
+        std::error_code permissionError;
+        const auto status = stdfs::status(fs::os_path(dir / kJournalFile), permissionError);
+        const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
+        if (!permissionError && (status.permissions() & others) != stdfs::perms::none) {
+            stdfs::permissions(fs::os_path(dir / kJournalFile), others, stdfs::perm_options::remove, permissionError);
+            const std::string text = permissionError ? "The journal " + j->path_ +
+                                                           " can be read by other users and its permissions could "
+                                                           "not be changed (" +
+                                                           permissionError.message() +
+                                                           "): it holds player ids; run chmod 600 on it."
+                                                     : "The journal " + j->path_ +
+                                                           " could be read by other users: its permissions are now "
+                                                           "owner-only (it holds player ids and integrity tokens).";
+            FA_WARN("validator", "{}", text);
+            if (warnings) warnings->push_back(text);
+        }
+    }
+#endif
+    // Read under the file lock like every later catch-up: another validator process may be appending to the file right
+    // now.
+    ShareLock fileLock(share_env(), dir, -1, kJournalLock);
+    if (!fileLock.held()) return lock_error(fileLock);
     std::lock_guard<std::mutex> lock(j->mutex_);
     if (auto r = j->catch_up_locked(warnings); !r.ok()) return r.error();
     return j;
+}
+
+void ValidatorJournal::remember_fingerprint_locked() {
+    head_.clear();
+    tail_.clear();
+    if (offset_ == 0) return;
+    std::ifstream in(fs::os_path(fs::path_from_utf8(path_)), std::ios::binary);
+    if (!in) return;
+    const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(offset_, kFingerprintBytes));
+    const auto read_at = [&](std::uint64_t at, std::string& out) {
+        out.assign(n, '\0');
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(at));
+        in.read(out.data(), static_cast<std::streamsize>(n));
+        out.resize(static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount())));
+    };
+    read_at(0, head_);
+    read_at(offset_ - n, tail_);
 }
 
 Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warnings) {
@@ -157,11 +219,30 @@ Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warning
     if (!in) return make_error("Cannot read the journal '" + path_ + "'.", "Check the file's permissions.");
     in.seekg(0, std::ios::end);
     const std::uint64_t size = static_cast<std::uint64_t>(in.tellg());
-    if (size < offset_) {  // somebody replaced the file with a shorter one: read it from the start again
+    // A file somebody replaced is read from the start again: a shorter one is seen by its size; one of the same size or
+    // longer by the first and the last bytes read before (an append-only file never changes those).
+    bool replaced = size < offset_;
+    if (!replaced && offset_ > 0) {
+        const auto matches = [&](std::uint64_t at, const std::string& expected) {
+            std::string now(expected.size(), '\0');
+            in.clear();
+            in.seekg(static_cast<std::streamoff>(at));
+            in.read(now.data(), static_cast<std::streamsize>(now.size()));
+            return static_cast<std::size_t>(in.gcount()) == now.size() && now == expected;
+        };
+        replaced = !matches(0, head_) || !matches(offset_ - tail_.size(), tail_);
+    }
+    if (replaced) {
+        FA_WARN("validator",
+                "The journal {} was replaced while the server was running: reading it again from the start.", path_);
         grants_.clear();
         offset_ = 0;
         lineNumber_ = 0;
+        endsWithNewline_ = true;
+        head_.clear();
+        tail_.clear();
     }
+    in.clear();
     in.seekg(static_cast<std::streamoff>(offset_));
     const auto warn = [&](const std::string& text) {
         FA_WARN("validator", "{}", text);
@@ -187,6 +268,7 @@ Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warning
                  " is not a valid grant (a write cut short by a crash, or edited by hand): skipped.");
             return;
         }
+        compact(*rec);
         grants_.emplace(key_of(rec->store, rec->transactionId), std::move(*rec));
     };
     std::string line;
@@ -217,13 +299,13 @@ Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warning
     if (consumed > 0 && !endsWithNewline_)
         take_line(line, oversize);  // the last line has no end of line: a torn write, or complete but cut before "\n"
     offset_ += consumed;
+    if (consumed > 0 || head_.empty()) remember_fingerprint_locked();
     return {};
 }
 
 Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const std::string key = key_of(candidate.store, candidate.transactionId);
-    const auto existing = [&]() -> std::optional<GrantResult> {
+    const auto existing = [&]() -> std::optional<GrantResult> {  // mutex_ held
         const auto it = grants_.find(key);
         if (it == grants_.end()) return std::nullopt;
         GrantResult r;
@@ -232,17 +314,19 @@ Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
         r.productMismatch = it->second.productId != candidate.productId;
         return r;
     };
-    if (auto r = existing()) return *r;
-    if (grants_.size() >= kMaxEntries)
-        return make_error(
-            "The journal holds " + std::to_string(grants_.size()) + " grants, its limit.",
-            "Archive grants.jsonl in the data folder and start a new one (docs/platform/PLATFORM_VALIDATOR.md).");
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (auto r = existing()) return *r;
+        if (grants_.size() >= kMaxEntries)
+            return make_error(
+                "The journal holds " + std::to_string(grants_.size()) + " grants, its limit.",
+                "Archive grants.jsonl in the data folder and start a new one (docs/platform/PLATFORM_VALIDATOR.md).");
+    }
+    // The file lock is taken with mutex_ free: a wait for another process (up to the lock's wait) stops this request
+    // only, not find() and the other workers. The order is always the file lock, then mutex_.
     ShareLock fileLock(share_env(), fs::path_from_utf8(dir_), -1, kJournalLock);
-    if (!fileLock.held())
-        return make_error("Cannot take the journal's lock: " + (fileLock.error().empty()
-                                                                    ? std::string("the lock file could not be created")
-                                                                    : fileLock.error()),
-                          "Another validator process may hold it; try again in a few seconds.");
+    if (!fileLock.held()) return lock_error(fileLock);
+    std::lock_guard<std::mutex> lock(mutex_);
     if (auto r = catch_up_locked(nullptr); !r.ok()) return r.error();
     if (auto r = existing()) return *r;
     std::string text = candidate.to_json().dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -264,35 +348,42 @@ Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
     offset_ += all.size();
     ++lineNumber_;
     endsWithNewline_ = true;
-    grants_.emplace(key, candidate);
+    remember_fingerprint_locked();
+    GrantRecord kept = candidate;
+    compact(kept);
+    grants_.emplace(key, kept);
     GrantResult r;
-    r.record = candidate;
+    r.record = std::move(kept);
     return r;
 }
 
 Result<GrantResult> ValidatorJournal::extend(const std::string& store, const std::string& transactionId,
                                              std::int64_t expiresAtMs, const std::string& receiptHash,
                                              std::int64_t nowMs) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const std::string key = key_of(store, transactionId);
-    const auto answer = [&]() -> Result<GrantResult> {
+    const auto answer = [&]() -> Result<GrantResult> {  // mutex_ held
         const auto it = grants_.find(key);
         if (it == grants_.end())
-            return make_error("The journal has no grant of the transaction \"" + transactionId + "\" to extend.", "");
+            return make_error(
+                "The journal has no grant of the transaction \"" + transactionId + "\" to extend.",
+                "Only a transaction this validator granted can be renewed; the grants.jsonl in the data folder "
+                "may have been replaced.");
         GrantResult r;
         r.record = it->second;
         r.duplicate = true;
         return r;
     };
-    const auto current = answer();
-    if (!current.ok()) return current;
-    if (current->record.expiresAtMs && *current->record.expiresAtMs >= expiresAtMs) return current;  // nothing to raise
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto current = answer();
+        if (!current.ok()) return current;
+        if (current->record.expiresAtMs && *current->record.expiresAtMs >= expiresAtMs)
+            return current;  // nothing to raise
+    }
+    // The file lock first, with mutex_ free (see grant()).
     ShareLock fileLock(share_env(), fs::path_from_utf8(dir_), -1, kJournalLock);
-    if (!fileLock.held())
-        return make_error("Cannot take the journal's lock: " + (fileLock.error().empty()
-                                                                    ? std::string("the lock file could not be created")
-                                                                    : fileLock.error()),
-                          "Another validator process may hold it; try again in a few seconds.");
+    if (!fileLock.held()) return lock_error(fileLock);
+    std::lock_guard<std::mutex> lock(mutex_);
     if (auto r = catch_up_locked(nullptr); !r.ok()) return r.error();
     const auto after = answer();  // another process may have renewed it already
     if (!after.ok()) return after;
@@ -306,7 +397,9 @@ Result<GrantResult> ValidatorJournal::extend(const std::string& store, const std
     if (!receiptHash.empty()) line["receiptHash"] = receiptHash;
     std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
     text.push_back('\n');
-    if (text.size() > kMaxLineBytes) return make_error("The update is over the journal's line limit.", "");
+    if (text.size() > kMaxLineBytes)
+        return make_error("The update is over the journal's line limit.",
+                          "The transaction id or the receipt hash the game sent is too large.");
     std::FILE* f = open_append(fs::path_from_utf8(path_));
     if (!f)
         return make_error("Cannot open the journal '" + path_ + "' for writing.",
@@ -320,6 +413,7 @@ Result<GrantResult> ValidatorJournal::extend(const std::string& store, const std
     offset_ += all.size();
     ++lineNumber_;
     endsWithNewline_ = true;
+    remember_fingerprint_locked();
     Json parsed = line;
     apply_update(parsed);
     return answer();

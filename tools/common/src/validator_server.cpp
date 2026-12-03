@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -26,7 +27,12 @@ namespace {
 
 constexpr int kWorkers = kValidatorServerWorkers;  // connections answered at the same time (a replay holds one)
 constexpr std::size_t kMaxWaiting = 32;            // accepted connections waiting for a worker; more are closed
-constexpr int kRecvTimeoutMs = 5000;               // a connection that sends nothing for this long is closed
+// Connections of one address (served and waiting) at a time: a client that opens many and sends a byte now and then
+// (slowloris) cannot take every worker alone. Not applied to a trusted proxy's address, where every player comes from:
+// a proxy that buffers whole requests (nginx, Caddy, a cloud balancer do) is what protects the workers then (docs,
+// "Limits").
+constexpr int kMaxConnectionsPerAddress = 4;
+constexpr int kRecvTimeoutMs = 5000;  // a connection that sends nothing for this long is closed
 constexpr int kSendTimeoutMs = 30000;
 constexpr int kReadDeadlineMs = 10000;       // the whole head, and then the whole body, must arrive within this
 constexpr int kLargeBodyDeadlineMs = 60000;  // ... for a route with a larger body cap (a score's recording: up to 4 MB)
@@ -60,8 +66,13 @@ struct ValidatorServer::Impl {
     std::mutex m;
     std::condition_variable workCv;
     bool stopping = false;
-    std::deque<net::Socket> queue;
+    struct Waiting {
+        net::Socket socket = net::kNoSocket;
+        std::string address;  // "" when the connection is not counted (a trusted proxy, or an address that is unknown)
+    };
+    std::deque<Waiting> queue;
     std::set<net::Socket> live;
+    std::map<std::string, int> perAddress;  // connections (waiting and served) of each counted address
     std::thread acceptor;
     std::vector<std::thread> workers;
 
@@ -88,13 +99,18 @@ struct ValidatorServer::Impl {
                 continue;
             }
             net::set_io_timeouts(s, kRecvTimeoutMs, kSendTimeoutMs);
+            std::string address = net::peer_address(s);
+            if (address.empty() || app->is_trusted_proxy(address)) address.clear();
             std::unique_lock<std::mutex> lock(m);
-            if (stopping || queue.size() >= kMaxWaiting) {
+            if (stopping || queue.size() >= kMaxWaiting ||
+                (!address.empty() && perAddress[address] >= kMaxConnectionsPerAddress)) {
+                if (!address.empty() && perAddress[address] == 0) perAddress.erase(address);
                 lock.unlock();
                 net::close_socket(s);
                 continue;
             }
-            queue.push_back(s);
+            if (!address.empty()) ++perAddress[address];
+            queue.push_back({s, address});
             lock.unlock();
             workCv.notify_one();
         }
@@ -103,11 +119,13 @@ struct ValidatorServer::Impl {
     void worker_main() {
         while (true) {
             net::Socket s;
+            std::string address;
             {
                 std::unique_lock<std::mutex> lock(m);
                 workCv.wait(lock, [&] { return stopping || !queue.empty(); });
                 if (stopping) return;
-                s = queue.front();
+                s = queue.front().socket;
+                address = std::move(queue.front().address);
                 queue.pop_front();
                 live.insert(s);
             }
@@ -123,6 +141,10 @@ struct ValidatorServer::Impl {
                 live.erase(s);
             }
             net::close_socket(s);
+            if (!address.empty()) {
+                std::lock_guard<std::mutex> lock(m);
+                if (--perAddress[address] <= 0) perAddress.erase(address);
+            }
         }
     }
 
@@ -149,7 +171,8 @@ struct ValidatorServer::Impl {
         const auto deadline = Clock::now() + std::chrono::milliseconds(kReadDeadlineMs);
         std::size_t headEnd = std::string::npos;
         char chunk[4096];
-        while ((headEnd = buf.find("\r\n\r\n")) == std::string::npos) {
+        while ((headEnd = buf.find("\r\n\r\n")) == std::string::npos || headEnd > serve_web_detail::kMaxHeadBytes) {
+            // The head ends within 32 KB (a chunk that carried its end past that limit counts too), or it is refused.
             if (buf.size() > serve_web_detail::kMaxHeadBytes) {
                 send_plain(s, 431, "head_too_large", "The request head is larger than 32 KB.");
                 return true;
@@ -217,7 +240,11 @@ struct ValidatorServer::Impl {
         const ValidatorResponse r = app->handle(headOnly ? "GET" : head.method, head.path, body, net::peer_address(s),
                                                 steady_ms(), head.forwardedFor, head.realIp);
         send_response(s, r, headOnly);
-        return r.status == 400 || r.status == 413;
+        // A GET or HEAD that came with a body (or one more than the head's own read) is not read: let the client finish
+        // sending before the close, or its connection is reset and it may lose the answer.
+        const bool unreadBody =
+            head.method != "POST" && (head.hasTransferEncoding || head.contentLength > 0 || !body.empty());
+        return r.status == 400 || r.status == 413 || unreadBody;
     }
 };
 
@@ -237,7 +264,7 @@ Result<void> ValidatorServer::start(const ValidatorOptions& options) {
                 std::lock_guard<std::mutex> lock(old->m);
                 old->stopping = true;
                 for (net::Socket s : old->live) net::shutdown_socket(s);
-                for (net::Socket s : old->queue) net::close_socket(s);
+                for (const Impl::Waiting& w : old->queue) net::close_socket(w.socket);
                 old->queue.clear();
             }
             old->workCv.notify_all();
@@ -282,7 +309,7 @@ void ValidatorServer::stop() {
         std::lock_guard<std::mutex> lock(impl->m);
         impl->stopping = true;
         for (net::Socket s : impl->live) net::shutdown_socket(s);
-        for (net::Socket s : impl->queue) net::close_socket(s);
+        for (const Impl::Waiting& w : impl->queue) net::close_socket(w.socket);
         impl->queue.clear();
     }
     if (impl->app) impl->app->cancel_work();  // the children of a replay end now: the workers below are joined next
@@ -296,11 +323,6 @@ void ValidatorServer::stop() {
 bool ValidatorServer::running() const {
     std::lock_guard<std::mutex> lock(ptrMutex_);
     return impl_ != nullptr;
-}
-
-ValidatorApp* ValidatorServer::app() const {
-    std::lock_guard<std::mutex> lock(ptrMutex_);
-    return impl_ ? impl_->app.get() : nullptr;
 }
 
 ValidatorStatus ValidatorServer::status() const {
@@ -366,27 +388,24 @@ void register_validator_commands(CommandRegistry& registry, const std::string& p
     info.readOnly = false;
     info.summary =
         "Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.";
-    info.description = "Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain "
-                       "HTTP/1.1 (put a TLS terminator "
-                       "in front of it for real players), POST /v1/purchase checks a store purchase against its store "
-                       "(validator.json says which "
-                       "stores and with what credentials), remembers what it granted in <dataDir>/grants.jsonl (a "
-                       "transaction granted twice "
-                       "answers the same entitlement) and answers {v, payload, keyId, sig}, signed with the project's "
-                       "Ed25519 signing key "
-                       "(project.keys): the game, with platform.purchases.validate on, grants only on an answer it can "
-                       "verify. POST /v1/time "
-                       "answers the server's clock, signed; GET /v1/health says who answers. The key comes from the "
-                       "project's key store, or "
-                       "from the environment variable FACTORIA_PACK_SIGNING_SEED (a server with only the game's id). "
-                       "Returns {running, url, "
-                       "port, gameId, keyId, stores, journal, warnings}. {stop:true} stops it. The server lives in the "
-                       "process that runs it: "
-                       "`factoria validator` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends "
-                       "it when the call returns. "
-                       "Limits: 8 connections at a time (32 waiting), head 32 KB, body 64 KB, and 120 requests per "
-                       "address per minute (429)." FA_COMMAND_DETAILS
-                       "A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.";
+    info.description =
+        "Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain HTTP/1.1 (put a TLS "
+        "terminator in front of it for real players), POST /v1/purchase checks a store purchase against its store "
+        "(validator.json says which stores and with what credentials), remembers what it granted in "
+        "<dataDir>/grants.jsonl (a transaction granted twice answers the same entitlement) and answers {v, payload, "
+        "keyId, sig}, signed with the project's Ed25519 signing key (project.keys): the game, with "
+        "platform.purchases.validate on, grants only on an answer it can verify. POST /v1/time answers the server's "
+        "clock, signed; GET /v1/health says who answers. Returns {running, url, port, gameId, keyId, stores, journal, "
+        "warnings}. {stop:true} stops it. Limits, proxies and the rest: docs/platform/PLATFORM_VALIDATOR.md, "
+        "\"Limits\". " FA_COMMAND_DETAILS
+        "The key comes from the project's key store, or from the environment variable FACTORIA_PACK_SIGNING_SEED (a "
+        "server with only the game's id). The server lives in the process that runs it: `factoria validator` runs it "
+        "in the foreground until Ctrl+C; a one-shot `factoria call` ends it when the call returns. Limits: 8 "
+        "connections at a time (32 waiting, 4 from one address unless it is a trusted proxy), head 32 KB, body 64 KB, "
+        "and 120 POST requests per client address per minute plus 6000 for all addresses together (429); behind a TLS "
+        "terminator on this machine the client address is the one it forwards in X-Forwarded-For "
+        "(validator.json server.trustedProxies), and the terminator must buffer whole requests. "
+        "A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.";
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "additionalProperties":false,

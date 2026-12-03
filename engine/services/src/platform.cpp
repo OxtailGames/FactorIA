@@ -272,9 +272,9 @@ Json product_args(const PlatformProduct& p, const std::string& backend, bool wit
 
 const char* kAchievementExample = "{\"id\": \"first_win\", \"name\": \"First win\"}";
 
-// leaderboards.submit's proof options (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): `proof` ("none", "replay" or "limits"; the
-// board's own `proof` when the call has none), `level` and `timeMs`. Only a proved submit puts "proof" in `out`: a call without
-// the option stays as it always was.
+// leaderboards.submit's proof options (docs/platform/PLATFORM_VALIDATOR.md, "Scores"): `proof` ("none", "replay" or
+// "limits"; the board's own `proof` when the call has none), `level` and `timeMs`.
+// Only a proved submit puts "proof" in `out`: a call without the option stays as it always was.
 void prepare_proof(const Json& in, const PlatformLeaderboard& l, Json& out) {
     static const std::vector<std::string> proofs = {"none", "replay", "limits"};
     std::string proof = l.proof;
@@ -1279,8 +1279,8 @@ struct PlatformSink::State {
         return r;
     }
 
-    // The gate answered. An accept that the validator did not forward goes on to the store (pump_scores); everything else is the game's
-    // answer now. The lock is held.
+    // The gate answered. An accept that the validator did not forward goes on to the store (pump_scores); everything
+    // else is the game's answer now. The lock is held.
     void score_verdict_locked(std::uint64_t id, ScoreGateVerdict verdict) {
         const auto it = scoreJobs.find(id);
         if (it == scoreJobs.end() || it->second.phase != ScoreJob::Phase::Sent) return;
@@ -1344,7 +1344,8 @@ struct PlatformSink::State {
         gateInbox.push_back(key);
     }
 
-    // A purchases.buy or purchases.restore answer that holds purchases to check: true when it was taken (the game gets its answer later).
+    // A purchases.buy or purchases.restore answer that holds purchases to check: true when it was taken (the game gets
+    // its answer later).
     bool start_gate_for_answer_locked(std::uint64_t id, const Pending& p, Json& result) {
         GateJob job;
         job.answerId = id;
@@ -1868,8 +1869,8 @@ void PlatformServices::pump_gate() {
         inbox.assign(s.gateInbox.begin(), s.gateInbox.end());
         s.gateInbox.clear();
     }
-    // Step 1: a backend that offers integrity.token is asked for one, so it rides along with the purchase. A failure only
-    // means no token (the validator stores it, it does not need it).
+    // Step 1: a backend that offers integrity.token is asked for one, so it rides along with the purchase. A failure
+    // only means no token (the validator stores it, it does not need it).
     for (const std::uint64_t key : inbox) {
         bool offered = false;
         {
@@ -1975,7 +1976,8 @@ void PlatformServices::pump_scores() {
             it->second.sentAt = s.now();
             sends.push_back({it->first, s.score_request_locked(it->second)});
         }
-        // An accepted score the validator did not put on the store's board: the game's own request goes now, as it always did.
+        // An accepted score the validator did not put on the store's board: the game's own request goes now, as it
+        // always did.
         for (; !s.scoreForward.empty(); s.scoreForward.pop_front()) {
             const auto it = s.scoreJobs.find(s.scoreForward.front());
             if (it == s.scoreJobs.end()) continue;
@@ -2128,7 +2130,8 @@ void PlatformServices::frame() {
         }
     }
     {
-        // A proved score the gate never answered (its HTTP client lost the callback): closed as "network", so submit() does not wait for ever.
+        // A proved score the gate never answered (its HTTP client lost the callback): closed as "network", so submit()
+        // does not wait for ever.
         PlatformSink::State& s = *state_;
         std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.scoreJobs.empty()) {
@@ -2148,7 +2151,11 @@ void PlatformServices::frame() {
         }
     }
     {
-        // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not wait for ever.
+        // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not
+        // wait for ever. Only an entry that went to the gate (Phase::Sent) is timed here. One that still waits for its
+        // integrity.token is bounded by that request's own deadline below (a pending request of a real backend times
+        // out, and the timeout answers the gate job through gate_token_answered_locked, which sends the purchase on
+        // without a token).
         PlatformSink::State& s = *state_;
         std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.gateJobs.empty()) {

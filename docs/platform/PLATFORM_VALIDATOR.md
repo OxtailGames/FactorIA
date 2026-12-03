@@ -34,7 +34,7 @@ FACTORIA_PACK_SIGNING_SEED=<64 hex characters> \
   --config /etc/fa-validator/validator.json --host 127.0.0.1 --port 8787
 ```
 
-`factoria validator` starts the command and stays until Ctrl+C or SIGTERM (a service manager's stop; the port can be bound again at once
+`factoria validator` starts the command and stays until Ctrl+C or SIGTERM (a service manager's stop; on Linux and macOS the port can be bound again at once
 after a stop, with no wait for the old connections). A port that another program holds is an error that says so and suggests `--port`. Inside a session the command is
 `platform.serve_validator {port, host, dataDir, config, projectDir | gameId, stop}`: it returns the status (`url`, `port`,
 `gameId`, `keyId`, `publicKey`, `stores`, `journalEntries`, `warnings`) at once, and `{"stop": true}` stops it. `port` 0 picks a
@@ -55,6 +55,18 @@ comes from the terminator's address, so the validator believes `X-Forwarded-For`
 (below) then counts the right-most forwarded address that is not itself a proxy, so each player has their own window. A header from any other
 peer is ignored (it is a claim, not a fact). Put the terminator's address in `trustedProxies` when it is on another machine, and make it
 set `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`, which replaces what the client wrote).
+The validator takes the right-most `X-Forwarded-For` entry that is not itself a trusted proxy, which is the address the
+nearest proxy saw only when that proxy appends it (nginx's `$proxy_add_x_forwarded_for`) or replaces the header. **A
+trusted proxy that passes the client's `X-Forwarded-For` on unchanged lets the client name any address**: each request
+can pick a new rate-limit bucket, and only the ceiling for all addresses together (`server.globalRateLimit`) is left.
+Make the terminator append or replace the header. An entry that is an IPv4 address with a port (`203.0.113.5:51234`, as
+some proxies write it) counts without the port.
+
+The validator reads each request with a deadline, but the terminator is where a slow client should wait: it must
+**buffer the whole request** before it passes it on (nginx and Caddy do by default; a plain TCP proxy does not). Every
+connection of a trusted proxy comes from one address, so the validator's cap of connections per address does not apply
+to it (see "Limits"): a client that sends a byte every few seconds through a TCP proxy would hold the 8 connections the
+validator serves.
 
 ### The game's side: `factoria.json`
 
@@ -210,11 +222,15 @@ Each store has its own checker and its own section of `validator.json`, written 
 
 ### What it stores
 
-One file for grants, `<dataDir>/grants.jsonl` (a second one, `wallet.jsonl`, holds the currency of [Currency kept on the server](#currency-kept-on-the-server)) (readable by its owner only on Linux and macOS): append-only, **one JSON line per granted transaction**, plus a lock file next to it. A line holds the
+One file for grants, `<dataDir>/grants.jsonl` (a second one, `wallet.jsonl`, holds the currency of [Currency kept on the
+server](#currency-kept-on-the-server)) (readable by its owner only on Linux and macOS: a file that already exists with
+wider rights gets them removed at start, and the status says so): append-only, **one JSON line per granted
+transaction**, plus a lock file next to it. A line holds the
 store's name, the store's `transactionId`, the catalog `productId` and the store's `storeProductId`, the kind (`type`), `quantity`,
 `expiresAt`, the `environment`, `grantedAt` (UTC ms) and, only when the game sent them, `playerId` (what `platform.player` says, the
-store's own id of the signed-in player), `integrityToken` and `integrityChallenge` (kept as received, not judged). It holds no
-receipt, no name, no address and nothing else about the player. A game that sells to players of a country with data rules lists it
+store's own id of the signed-in player), `integrityToken` and `integrityChallenge` (kept as received, not judged; the server loads the file whole at start and keeps in memory only a
+hash of each token, so a long journal costs a few hundred bytes per grant). A journal replaced by another file while
+the server runs (a restore, an archive) is read again from its start. It holds no receipt, no name, no address and nothing else about the player. A game that sells to players of a country with data rules lists it
 in its privacy policy: the transaction and the optional player id are what the server keeps.
 
 - **Written before the answer.** The line is appended under the repository's file lock (two validators on one folder cannot grant a
@@ -224,8 +240,8 @@ in its privacy policy: the transaction and the optional player id are what the s
   same entitlement (`duplicate: true`, the first `grantedAt`) and writes nothing: a purchase delivered twice by the store is granted
   once. The journal keeps the SHA-256 of the receipt each grant was made for (`receiptHash`, never the receipt): a transaction id is
   easy to guess, so a request with another receipt goes to the store's checker again, and the record answers only when the checker
-  confirms that receipt is for that very transaction (otherwise the refusal is signed). A grant written without a hash is checked
-  again once. The same transaction for another product is a `transaction_mismatch` refusal.
+  confirms that receipt is for that very transaction (otherwise the refusal is signed). A grant written without a hash (an older journal) is checked again each time it is asked for (the store's
+  checker answers, so a store that is down gives a retryable `503`, not the grant). The same transaction for another product is a `transaction_mismatch` refusal.
 - **A subscription renews.** A subscription whose recorded `expiresAt` has passed is not answered from the journal, even for the same
   receipt: the store's checker is asked again (the store may have renewed it, or kept it alive in a grace period). When it confirms
   a later end of the period, the journal appends an **update line** to the grant, `{"update":"expiresAt","store","transactionId","expiresAt","updatedAt","receiptHash"?}`,
@@ -269,7 +285,7 @@ half done: the grant stays and the game asks again.
 | Route | Request | Answer |
 |---|---|---|
 | `POST /v1/wallet/balance` | `{ticket?, identity?, playerId?}` | `{player, verified, balances}`: the currencies the player holds above zero. |
-| `POST /v1/wallet/spend` | `{currency, amount, key, reason?, ticket?, identity?, playerId?}` | `{player, verified, currency, amount, key, duplicate, balance, balances}`. `amount` is a whole number from 1 to 1,000,000,000; `key` is 1 to 128 of `A-Z a-z 0-9 . _ : -`; `reason` at most 128 bytes. |
+| `POST /v1/wallet/spend` | `{currency, amount, key, reason?, ticket?, identity?, playerId?}` | `{player, verified, currency, amount, key, duplicate, balance, balances}` (`balances` lists the currencies above zero, like the balance route). `amount` is a whole number from 1 to 1,000,000,000; `key` is 1 to 128 of `A-Z a-z 0-9 . _ : -`; `reason` at most 128 bytes. |
 
 A **spend is idempotent by its key**: the same key with the same currency and amount answers the first spend again
 (`duplicate: true`) and takes nothing more, so a game that did not get the answer asks again with the same key. The same key with
@@ -299,8 +315,8 @@ loaded at start (a torn last line is skipped with a warning naming its line numb
 is `{"op":"credit","player","ref","amounts","store","transactionId","productId","at"}` or
 `{"op":"spend","player","key","currency","amount","reason","at"}`; the balance is the lines folded in file order. It holds no
 receipt, no name and no ticket; the player key (the SteamID64, or the id the game sent) is what it keeps about the player, so a game
-with data rules lists it in its privacy policy. The journal holds at most 4,000,000 lines and a line at most 64 KB; past the first
-the answer is a `wallet_unavailable` refusal that says to archive `wallet.jsonl`.
+with data rules lists it in its privacy policy. The journal holds at most 1,000,000 lines (all of them are read and kept in memory at start: about half a
+gigabyte and a few seconds) and a line at most 64 KB; past the first the answer is a `wallet_unavailable` refusal that says to archive `wallet.jsonl`.
 
 **The game's side.** `platform.wallet` (needs `platform.validator.url`; `platform.has("wallet")` says it; without it the calls
 reject with `unavailable`):
@@ -327,7 +343,7 @@ Every limit is a count, not a measure of how fast the machine is.
 |---|---|
 | Request head | 32 KB (`431`). |
 | Request body | 64 KB (`413`, answered before the body is read); `POST /v1/score` takes 4 MB (a run's recording). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
-| Served at the same time | 8 connections, 32 more waiting; further ones are closed. |
+| Served at the same time | 8 connections, 32 more waiting; further ones are closed. One address (the peer's, not a trusted proxy's, which every player comes through) may hold 4 of them at once, so a client that opens many slow connections cannot take all 8 alone. The body of a `GET` is not read; the connection waits a moment for the client to finish sending before it closes. |
 | A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it, and is dropped after 2 s if it arrives slower than 8 KB/s on average). |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |

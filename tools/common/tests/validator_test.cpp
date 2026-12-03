@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/crypto.h"
@@ -671,6 +673,11 @@ TEST_CASE("validator: behind a trusted proxy each forwarded address has its own 
     CHECK(app->client_address("127.0.0.1", "1.1.1.1, 203.0.113.5, 127.0.0.1", "") == "203.0.113.5");
     CHECK(app->client_address("127.0.0.1", "garbage", "") == "127.0.0.1");
     CHECK(app->client_address("127.0.0.1", "", "") == "127.0.0.1");
+    // A balancer that writes ip:port: the port is not part of the address (each connection has its own, so it would be
+    // a new
+    // rate bucket every time).
+    CHECK(app->client_address("127.0.0.1", "203.0.113.5:49152", "") == "203.0.113.5");
+    CHECK(app->client_address("127.0.0.1", "", "203.0.113.5:49153") == "203.0.113.5");
     // A peer that is not a proxy cannot choose its address.
     CHECK(app->client_address("198.51.100.9", "203.0.113.99", "203.0.113.98") == "198.51.100.9");
     CHECK(post_from("198.51.100.9", "10.9.9.1", 65) == 200);
@@ -771,11 +778,16 @@ TEST_CASE("validator server: a POST without Content-Length or with a chunked bod
     CHECK(busy.error().hint.find("--port") != std::string::npos);
 
     server.stop();
+#ifndef _WIN32
+    // Linux and macOS: SO_REUSEADDR lets the port be bound again at once. Windows may keep it for a moment after a
+    // close
+    // (the exclusive bind), so the same check there would be a race.
     o.dataDir = (f.tmp.path / "data").string();
     const auto again = second.start(o);
     REQUIRE_MESSAGE(again.ok(), (again.ok() ? "" : again.error().to_string()));
     CHECK(second.status().port == port);
     CHECK(http_post(port, "/v1/time", base_body(nonce_of(91)).dump()).status == 200);
+#endif
 }
 
 namespace {
@@ -1000,4 +1012,146 @@ TEST_CASE("validator: without a catalog only the fake store works, and a real st
     warnings.clear();
     auto fake = f.app(f.options(), &warnings);
     for (const std::string& w : warnings) CHECK(w.find("no_catalog") == std::string::npos);
+}
+
+TEST_CASE("validator journal: the memory keeps a hash of the integrity token, the file keeps the token") {
+    testing::TempDir tmp;
+    const std::string dir = (tmp.path / "data").string();
+    const std::string token(5000, 'T');
+    std::string path;
+    {
+        auto journal = ValidatorJournal::open(dir, nullptr);
+        REQUIRE(journal.ok());
+        path = (*journal)->path();
+        GrantRecord g = subscription_grant("tok-1", 5000);
+        g.integrityToken = token;
+        const auto granted = (*journal)->grant(g);
+        REQUIRE(granted.ok());
+        CHECK(granted->record.integrityToken.empty());
+        CHECK(granted->record.integrityTokenHash == sha256_hex(token));
+        CHECK((*journal)->find("fake", "tok-1")->integrityToken.empty());
+    }
+    const auto lines = lines_of(path);
+    REQUIRE(lines.size() == 1);
+    CHECK(Json::parse(lines[0])["integrityToken"] == token);
+    auto reloaded = ValidatorJournal::open(dir, nullptr);  // a reload folds the file into the same compact form
+    REQUIRE(reloaded.ok());
+    const auto again = (*reloaded)->find("fake", "tok-1");
+    REQUIRE(again);
+    CHECK(again->integrityToken.empty());
+    CHECK(again->integrityTokenHash == sha256_hex(token));
+}
+
+TEST_CASE("validator journal: a file replaced by one of the same size is read again from the start") {
+    testing::TempDir tmp;
+    const std::string dir = (tmp.path / "data").string();
+    auto journal = ValidatorJournal::open(dir, nullptr);
+    REQUIRE(journal.ok());
+    const std::string path = (*journal)->path();
+    REQUIRE((*journal)->grant(subscription_grant("sub-1", 5000)).ok());
+    CHECK((*journal)->find("fake", "sub-1"));
+
+    std::string text;
+    {
+        std::ifstream in(stdfs::path(path), std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::size_t at = text.find("sub-1");
+    REQUIRE(at != std::string::npos);
+    text.replace(at, 5, "sub-9");  // the same size: only the bytes differ
+    write_text(stdfs::path(path), text);
+
+    REQUIRE((*journal)->grant(subscription_grant("sub-2", 6000)).ok());  // catches up first
+    CHECK_FALSE((*journal)->find("fake", "sub-1"));
+    CHECK((*journal)->find("fake", "sub-9"));
+    CHECK((*journal)->find("fake", "sub-2"));
+}
+
+#ifndef _WIN32
+TEST_CASE("validator journal: a journal that others can read is closed to them when it is opened, with a warning") {
+    testing::TempDir tmp;
+    const std::string dir = (tmp.path / "data").string();
+    std::string path;
+    {
+        auto journal = ValidatorJournal::open(dir, nullptr);
+        REQUIRE(journal.ok());
+        path = (*journal)->path();
+    }
+    stdfs::permissions(stdfs::path(path), stdfs::perms::group_read | stdfs::perms::others_read,
+                       stdfs::perm_options::add);
+    std::vector<std::string> warnings;
+    auto journal = ValidatorJournal::open(dir, &warnings);
+    REQUIRE(journal.ok());
+    const auto perms = stdfs::status(stdfs::path(path)).permissions();
+    CHECK((perms & (stdfs::perms::group_all | stdfs::perms::others_all)) == stdfs::perms::none);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("other users") != std::string::npos);
+}
+#endif
+
+TEST_CASE("validator journal: extend on an unknown transaction says what to check") {
+    testing::TempDir tmp;
+    auto journal = ValidatorJournal::open((tmp.path / "data").string(), nullptr);
+    REQUIRE(journal.ok());
+    const auto r = (*journal)->extend("fake", "nobody", 9000, "", 7000);
+    REQUIRE_FALSE(r.ok());
+    CHECK_FALSE(r.error().hint.empty());
+}
+
+TEST_CASE(
+    "validator server: a head that ends past 32 KB inside one chunk is refused, and a GET with a body is answered") {
+    Fixture f;
+    net::SocketRuntime sockets;
+    ValidatorServer server;
+    REQUIRE(server.start(f.options()).ok());
+    const int port = server.status().port;
+    const Reply fat = raw_request(port, "GET /v1/health HTTP/1.1\r\nHost: x\r\nX-Pad: " + std::string(32760, 'a') +
+                                            "\r\nConnection: close\r\n\r\n");
+    CHECK(fat.status == 431);
+    const Reply withBody =
+        raw_request(port, "GET /v1/health HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+    CHECK(withBody.status == 200);
+    server.stop();
+}
+
+TEST_CASE("validator server: one address cannot take every worker, a trusted proxy's address is not counted") {
+    Fixture f;
+    // The loopback is a trusted proxy by default; with another range the test's own address counts as a client.
+    write_text(f.config, R"({"fake":{"enabled":true},"server":{"trustedProxies":["10.0.0.0/8"]}})");
+    net::SocketRuntime sockets;
+    ValidatorServer server;
+    REQUIRE(server.start(f.options()).ok());
+    const int port = server.status().port;
+    std::vector<net::Socket> idle;
+    for (int i = 0; i < 4; ++i) {  // four connections that never send a byte: the most one address may hold
+        idle.push_back(net::connect_loopback(static_cast<std::uint16_t>(port)));
+        REQUIRE(idle.back() != net::kNoSocket);
+    }
+    // The fifth is closed by the server at once, not queued behind the idle ones.
+    net::Socket fifth = net::connect_loopback(static_cast<std::uint16_t>(port));
+    REQUIRE(fifth != net::kNoSocket);
+    net::set_io_timeouts(fifth, 4000, 4000);
+    char byte;
+    CHECK(net::recv_some(fifth, &byte, 1) == 0);
+    net::close_socket(fifth);
+    for (net::Socket s : idle) net::close_socket(s);
+    // The slots are given back as the workers see the closes: the address is served again.
+    int status = 0;
+    for (int i = 0; i < 200 && status != 200; ++i) {
+        status = http_post(port, "/v1/time", base_body(nonce_of(100 + i)).dump()).status;
+        if (status != 200) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(status == 200);
+    server.stop();
+}
+
+TEST_CASE("net: a fixed port on an address this computer does not have says so") {
+    net::SocketRuntime sockets;
+    auto l = net::listen_tcp_on("203.0.113.77", 47123);  // TEST-NET-3: nobody's address
+    if (l.ok()) {                                        // a machine that binds any address (ip_nonlocal_bind)
+        net::close_socket(l->socket);
+        return;
+    }
+    CHECK(l.error().message.find("no address") != std::string::npos);
+    CHECK(l.error().hint.find("127.0.0.1") != std::string::npos);
 }

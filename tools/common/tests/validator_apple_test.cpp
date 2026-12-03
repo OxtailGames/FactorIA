@@ -8,11 +8,14 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -791,7 +794,9 @@ TEST_CASE(
 
     // A date that is there but is not a whole number is a damaged receipt, never "absent" (a revocation must not vanish that way).
     for (const char* key : {"revocationDate", "expiresDate"}) {
-        for (const Json& bad : {Json("1700000000000"), Json(1.5), Json(true), Json::array(), Json::object()}) {
+        // 2^64-1 is a JSON integer too, but it does not fit a signed 64-bit one (it would wrap to -1).
+        for (const Json& bad : {Json("1700000000000"), Json(1.5), Json(true), Json::array(), Json::object(),
+                                Json(std::numeric_limits<std::uint64_t>::max())}) {
             Json d = transaction();
             d["type"] = "Auto-Renewable Subscription";
             d["expiresDate"] = kNowMs + 1000000;
@@ -921,6 +926,23 @@ TEST_CASE(
     };
     auto escaped = rig.configure(section);
     CHECK_MESSAGE(escaped.ok(), (escaped.ok() ? "" : escaped.error().message));
+
+    // A .env file often wraps the value in quotes: one pair is taken off, with real or escaped line breaks.
+    test_env() = [](const std::string&) { return "\"" + p8_pem() + "\""; };
+    auto quoted = rig.configure(section);
+    CHECK_MESSAGE(quoted.ok(), (quoted.ok() ? "" : quoted.error().message));
+    test_env() = [](const std::string&) {
+        std::string oneLine = "'";
+        for (char c : p8_pem()) {
+            if (c == '\n')
+                oneLine += "\\n";
+            else
+                oneLine += c;
+        }
+        return oneLine + "'";
+    };
+    quoted = rig.configure(section);
+    CHECK_MESSAGE(quoted.ok(), (quoted.ok() ? "" : quoted.error().message));
 
     // Switched off: the key is neither needed nor read.
     test_env() = [](const std::string&) { return std::string(); };

@@ -6,6 +6,21 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
 
 ## Unreleased
 
+- **The validator holds up better against slow clients and odd inputs.** The server caps the connections one address
+  holds at once (four of the eight workers; a trusted proxy is exempt, and a client that passes its own
+  `X-Forwarded-For` through a trusted proxy still picks its own per-address bucket, which the docs now warn about),
+  refuses a request head that runs past 32 KB with 431 and drains the body of a GET; an IPv4 forwarded entry may carry
+  `:port`. The grants journal no longer holds the in-process lock while it waits for the file lock, takes the file
+  lock on open too, notices a file replaced by one of equal size, keeps a hash of each integrity token instead of the
+  token, and is created `0600`; `extend` errors carry a hint. A fixed port that cannot be bound says why (in use, not
+  this machine's address, not allowed); the port is free again at once after a stop on Linux and macOS only
+  (documented). Google: a failed token fetch is remembered from the time it happened, a resent expired subscription
+  receipt is refused from memory for a few seconds, and failures are logged at most every ten seconds. Apple: a
+  transaction date or quantity above the signed 64-bit range is refused, and a `.p8` key inside one pair of quotes (as
+  a `.env` file keeps it) is accepted. Wallet: the file is opened under the same file lock, asking about players the
+  journal does not know keeps nothing, `balances` lists only amounts above zero in `spend` too, the journal keeps at
+  most 1,000,000 lines, and a failed `fsync` tells the game to ask again with the same key.
+  `platform.serve_validator`'s description names the trusted proxy and the global ceiling.
 - **Currency kept on the validator: a balance a save file cannot edit.** A consumable of the validator's catalog may say `"currency": {"gems": 100}`; a purchase the validator validates credits it once per transaction (the purchase answer carries a `wallet` object), and the game reads and spends it with `platform.wallet.balance()` and `platform.wallet.spend(currency, amount, key, reason?)` (`platform.has("wallet")` when the project has a `platform.validator.url`). Two new routes, `POST /v1/wallet/balance` and `/v1/wallet/spend`, answer signed with the game's nonce; a spend is idempotent by its key (asking again after a lost answer takes nothing more), a balance never goes below zero, and the journal `wallet.jsonl` is append-only under the same file rules as `grants.jsonl`. With Steam the player comes from the session ticket, never from the body; for the other stores nothing proves who sends a request, so they are refused unless `validator.json` says `"wallet": {"unverifiedPlayers": true}`, which keeps a balance for the id the game sends and protects nothing ([Currency kept on the server](docs/platform/PLATFORM_VALIDATOR.md#currency-kept-on-the-server)). The validator's page was over the size budget: the store checks moved to `docs/platform/PLATFORM_VALIDATOR_STORES.md`.
 - **The validator checks Steam microtransactions.** A `steam` section in `validator.json` (`appId`, `publisherKeyEnv` (the NAME of the
   variable that holds the publisher Web API key), `sandbox`, `currency`, `language`) adds the Steam checker: `POST /v1/steam/init` starts an

@@ -23,8 +23,8 @@ bool ValidatorRateLimiter::allow(const std::string& address, std::int64_t nowMs,
     auto it = windows_.find(address);
     if (it == windows_.end()) {
         if (static_cast<int>(windows_.size()) >= maxAddresses_) {
-            // The table is full: forget the windows that ended. When none did, a new address waits for one to end: the number
-            // of addresses the server remembers is a count, not a time.
+            // The table is full: forget the windows that ended. When none did, a new address waits for one to end: the
+            // number of addresses the server remembers is a count, not a time.
             for (auto w = windows_.begin(); w != windows_.end();)
                 w = nowMs - w->second.start >= windowMs_ ? windows_.erase(w) : std::next(w);
             if (static_cast<int>(windows_.size()) >= maxAddresses_) {
@@ -157,8 +157,8 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
         }
     }
     {
-        // The fake store grants anything that looks like a fake receipt: on an address other computers reach, anyone could
-        // grant themselves anything.
+        // The fake store grants anything that looks like a fake receipt: on an address other computers reach, anyone
+        // could grant themselves anything.
         const std::string& host = options.host;
         const bool loopback = host.empty() || host == "localhost" || host.rfind("127.", 0) == 0;
         const StoreChecker* fake = app->checkers_.find("fake");
@@ -239,10 +239,20 @@ std::uint64_t ValidatorApp::rate_limited() const {
 
 namespace {
 
-// An entry of X-Forwarded-For / X-Real-IP that looks like an address (IPv4 or IPv6 text), so it is safe as a key and in a log.
+// An entry of X-Forwarded-For / X-Real-IP that looks like an address (IPv4 or IPv6 text), so it is safe as a key and in
+// a log.
 bool plausible_address(const std::string& s) {
     if (s.empty() || s.size() > 45) return false;
     return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isxdigit(c) || c == '.' || c == ':'; });
+}
+
+// Some proxies write "203.0.113.5:51234" (an IPv4 address and the client's port): the address is what counts.
+std::string without_ipv4_port(const std::string& entry) {
+    const std::size_t colon = entry.find(':');
+    if (colon == std::string::npos || entry.find(':', colon + 1) != std::string::npos ||
+        entry.find('.') == std::string::npos)  // no port, or an IPv6 address (more colons)
+        return entry;
+    return entry.substr(0, colon);
 }
 
 }  // namespace
@@ -250,8 +260,8 @@ bool plausible_address(const std::string& s) {
 std::string ValidatorApp::client_address(const std::string& peer, const std::string& forwardedFor,
                                          const std::string& realIp) const {
     if (!settings_.is_trusted(peer)) return peer;  // a header from anyone else is a claim, not a fact
-    // The right-most entry that is not itself a trusted proxy: what the nearest proxy saw. Entries to its left are the client's own
-    // claims.
+    // The right-most entry that is not itself a trusted proxy: what the nearest proxy saw. Entries to its left are the
+    // client's own claims.
     std::vector<std::string> entries;
     std::size_t at = 0;
     while (at <= forwardedFor.size()) {
@@ -259,7 +269,7 @@ std::string ValidatorApp::client_address(const std::string& peer, const std::str
         if (end == std::string::npos) end = forwardedFor.size();
         std::string e = forwardedFor.substr(at, end - at);
         const std::size_t a = e.find_first_not_of(" \t"), b = e.find_last_not_of(" \t");
-        entries.push_back(a == std::string::npos ? std::string() : e.substr(a, b - a + 1));
+        entries.push_back(a == std::string::npos ? std::string() : without_ipv4_port(e.substr(a, b - a + 1)));
         at = end + 1;
     }
     for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
@@ -270,7 +280,7 @@ std::string ValidatorApp::client_address(const std::string& peer, const std::str
     }
     std::string real = realIp;
     const std::size_t a = real.find_first_not_of(" \t"), b = real.find_last_not_of(" \t");
-    real = a == std::string::npos ? std::string() : real.substr(a, b - a + 1);
+    real = a == std::string::npos ? std::string() : without_ipv4_port(real.substr(a, b - a + 1));
     if (plausible_address(real) && !settings_.is_trusted(real)) return real;
     return peer;
 }
@@ -318,7 +328,8 @@ ValidatorResponse ValidatorApp::handle(const std::string& method, const std::str
         if (method == "POST") {
             int retryAfter = 1;
             const std::string client = client_address(peer, forwardedFor, realIp);
-            // The window of this address first (a refused request does not use the host's ceiling), then every address together.
+            // The window of this address first (a refused request does not use the host's ceiling), then every address
+            // together.
             const bool addressOk = limiter_->allow(client, monotonicMs, &retryAfter);
             const bool globalOk = !addressOk || globalLimiter_->allow("*", monotonicMs, &retryAfter);
             if (!addressOk || !globalOk) {

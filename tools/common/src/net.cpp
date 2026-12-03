@@ -34,6 +34,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <system_error>
 
 namespace fa::net {
 
@@ -245,19 +247,48 @@ Result<Listener> listen_tcp_on(const std::string& host, int port, int backlog) {
     }
 #else
     {
-        // A restart must not wait for the TIME_WAIT sockets of the last run (about a minute): without it the same port fails with
-        // "address in use". A port that a program is listening on is still refused.
+        // A restart must not wait for the TIME_WAIT sockets of the last run (about a minute): without it the same port
+        // fails with "address in use". A port that a program is listening on is still refused on the same address. On
+        // macOS and the BSDs SO_REUSEADDR also lets another program of this computer bind a more specific address of
+        // the same port (127.0.0.1:P while we hold 0.0.0.0:P) and receive the connections to that address: a server on
+        // 0.0.0.0 there is not protected from another local user the way Windows' SO_EXCLUSIVEADDRUSE protects it.
+        // Linux refuses that bind.
         const int reuse = 1;
         ::setsockopt(native(s), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
     }
 #endif
     if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+#ifdef _WIN32
+        const int bindError = ::WSAGetLastError();
+        // SO_EXCLUSIVEADDRUSE answers "access denied" for a port that another program holds.
+        const bool inUse = bindError == WSAEADDRINUSE || bindError == WSAEACCES;
+        const bool notOurAddress = bindError == WSAEADDRNOTAVAIL;
+        bool notAllowed = false;  // Windows has no per-port rights
+#else
+        const int bindError = errno;
+        const bool inUse = bindError == EADDRINUSE;
+        const bool notOurAddress = bindError == EADDRNOTAVAIL;
+        const bool notAllowed = bindError == EACCES;
+#endif
         if (port != 0) {
             close_socket(s);
-            return make_error(
-                "Cannot listen on " + host + ":" + std::to_string(port) + ": the port is in use or not allowed.",
-                "Another program (another copy of this server) may be using port " + std::to_string(port) +
-                    ": stop it, or pick another port (--port). Ports below 1024 need extra rights on Linux.");
+            const std::string where = host + ":" + std::to_string(port);
+            if (inUse)
+                return make_error("Cannot listen on " + where + ": the port is in use.",
+                                  "Another program (another copy of this server) may be using port " +
+                                      std::to_string(port) + ": stop it, or pick another port (--port).");
+            if (notOurAddress)
+                return make_error(
+                    "Cannot listen on " + where + ": this computer has no address \"" + host + "\".",
+                    "Use 127.0.0.1 (this computer only), 0.0.0.0 (every interface) or an address of one of "
+                    "this computer's network cards.");
+            if (notAllowed)
+                return make_error("Cannot listen on " + where + ": this user may not use port " + std::to_string(port) +
+                                      ".",
+                                  "Ports below 1024 need extra rights on Linux: pick a higher port (--port).");
+            const std::string reason = std::error_code(bindError, std::system_category()).message();
+            return make_error("Cannot listen on " + where + ": " + reason + ".",
+                              "Pick another port (--port) or host, or check the firewall and security software.");
         }
         return fail(s, "bind()");
     }
