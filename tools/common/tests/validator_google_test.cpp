@@ -1155,7 +1155,10 @@ struct GameAndValidator {
 
     GameAndValidator() {
         const std::string config = (tmp.path / "validator.json").string();
-        std::ofstream(stdfs::path(config), std::ios::binary) << Json::object({{"google", both_section()}}).dump();
+        std::ofstream(stdfs::path(config), std::ios::binary)
+            << Json::parse(R"({"google":)" + both_section().dump() + R"(,"products":{
+              "gems_100":{"type":"consumable","google":"gems_100_gp"},"vip":{"type":"subscription","google":"vip_monthly"}}})")
+                   .dump();
         ValidatorOptions o;
         o.dataDir = (tmp.path / "data").string();
         o.configPath = config;

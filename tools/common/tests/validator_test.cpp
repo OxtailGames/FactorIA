@@ -833,3 +833,140 @@ TEST_CASE(
     CHECK(warnings[0].find("line 4") != std::string::npos);
     CHECK(*(*journal)->find("fake", "sub-1")->expiresAtMs == 9000);
 }
+
+// ---- the product catalog ("products" of validator.json) ----
+
+namespace {
+
+Json catalog_body(const std::string& nonce, const std::string& transaction, const std::string& product) {
+    Json b = purchase_body(nonce, transaction, product, "fake-receipt-1");
+    b.erase("productType");
+    return b;
+}
+
+std::string error_of(const std::string& text) {
+    ValidatorCheckers checkers;
+    register_fake_checker(checkers);
+    register_apple_checker(checkers);
+    auto r = parse_validator_config(text, "validator.json", checkers);
+    REQUIRE_FALSE(r.ok());
+    return r.error().message + " | " + r.error().hint;
+}
+
+}  // namespace
+
+TEST_CASE("validator: the products section is read with its store ids, and every mistake names its pointer") {
+    ValidatorCheckers checkers;
+    register_fake_checker(checkers);
+    register_apple_checker(checkers);
+    ValidatorServerSettings settings;
+    auto r = parse_validator_config(
+        R"({"fake":{"enabled":true},"products":{"gems":{"type":"consumable","apple":"com.x.gems"},"vip":{"type":"subscription"}}})",
+        "validator.json", checkers, &settings);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    REQUIRE(settings.catalog.present);
+    REQUIRE(settings.catalog.find("gems") != nullptr);
+    CHECK(settings.catalog.find("gems")->store_id("apple", "gems") == "com.x.gems");
+    CHECK(settings.catalog.find("gems")->store_id("google", "gems") == "gems");  // absent key: the game's id
+    CHECK(settings.catalog.find("vip")->type == PurchaseKind::Subscription);
+    CHECK(settings.catalog.find("nope") == nullptr);
+
+    ValidatorServerSettings none;
+    REQUIRE(parse_validator_config(R"({"fake":{"enabled":true}})", "validator.json", checkers, &none).ok());
+    CHECK_FALSE(none.catalog.present);
+
+    std::string e = error_of(R"({"products":[1]})");
+    CHECK(e.find("/products") != std::string::npos);
+    e = error_of(R"({"products":{"gems":5}})");
+    CHECK(e.find("/products/gems") != std::string::npos);
+    e = error_of(R"({"products":{"gems":{"apple":"x"}}})");
+    CHECK(e.find("/products/gems/type") != std::string::npos);
+    CHECK(e.find("subscription") != std::string::npos);
+    e = error_of(R"({"products":{"gems":{"type":"consumble"}}})");
+    CHECK(e.find("/products/gems/type") != std::string::npos);
+    e = error_of(R"({"products":{"gems":{"type":"consumable","aple":"x"}}})");
+    CHECK(e.find("/products/gems/aple") != std::string::npos);
+    CHECK(e.find("apple") != std::string::npos);  // did you mean, and the stores that exist
+    e = error_of(R"({"products":{"gems":{"type":"consumable","apple":7}}})");
+    CHECK(e.find("/products/gems/apple") != std::string::npos);
+    e = error_of(R"({"products":{"gems":{"type":"consumable","apple":""}}})");
+    CHECK(e.find("/products/gems/apple") != std::string::npos);
+    e = error_of(R"({"products":{"":{"type":"consumable"}}})");
+    CHECK(e.find("/products") != std::string::npos);
+}
+
+TEST_CASE("validator: a product the catalog does not have is refused and names only what the client sent") {
+    Fixture f;
+    write_text(f.config, R"({"fake":{"enabled":true},"products":{"coins100":{"type":"consumable"}}})");
+    auto app = f.app();
+    const auto r = post(*app, "/v1/purchase", catalog_body(nonce_of(30), "fake-50", "gems_10000"));
+    CHECK(r.status == 403);
+    const auto v = verify(r, "purchase", nonce_of(30));
+    CHECK(v.code == "unknown_product");
+    CHECK(v.message.find("gems_10000") != std::string::npos);
+    CHECK(v.message.find("coins100") == std::string::npos);
+    CHECK(v.hint.find("coins100") == std::string::npos);
+    CHECK(app->journal().size() == 0);
+}
+
+TEST_CASE(
+    "validator: the catalog decides the store id and the type, and the request's storeProductId and productType are "
+    "ignored") {
+    Fixture f;
+    write_text(f.config, R"({"fake":{"enabled":true},"products":{
+        "coins100":{"type":"consumable","fake":"fake.coins.100"},"vip":{"type":"subscription"}}})");
+    auto app = f.app();
+    Json b = catalog_body(nonce_of(31), "fake-51", "coins100");
+    b["storeProductId"] = "gems_10000_store";
+    b["productType"] = "subscription";
+    const auto r = post(*app, "/v1/purchase", b);
+    REQUIRE(r.status == 200);
+    const auto v = verify(r, "purchase", nonce_of(31));
+    REQUIRE_MESSAGE(v.ok, v.message);
+    CHECK(v.payload["productId"] == "coins100");
+    CHECK(v.payload["storeProductId"] == "fake.coins.100");
+    CHECK(v.payload["type"] == "consumable");
+    CHECK_FALSE(v.payload.contains("expiresAt"));
+
+    // A product without a store key is sold under the game's id; a subscription is a subscription whatever the body says.
+    Json s = catalog_body(nonce_of(32), "fake-52", "vip");
+    s["productType"] = "consumable";
+    const auto sub = post(*app, "/v1/purchase", s);
+    REQUIRE(sub.status == 200);
+    const auto vs = verify(sub, "purchase", nonce_of(32));
+    CHECK(vs.payload["storeProductId"] == "vip");
+    CHECK(vs.payload["type"] == "subscription");
+    CHECK(vs.payload.contains("expiresAt"));
+}
+
+TEST_CASE("validator: without a catalog only the fake store works, and a real store is refused with no_catalog and a "
+          "warning at start") {
+    Fixture f;
+    {
+        // The fake store keeps working as before (tests): the request's fields apply.
+        auto app = f.app();
+        const auto r = post(*app, "/v1/purchase", purchase_body(nonce_of(33), "fake-53"));
+        CHECK(r.status == 200);
+    }
+    write_text(f.config, R"({"apple":{"bundleId":"com.example.game"}})");
+    std::vector<std::string> warnings;
+    auto app = f.app(f.options(), &warnings);
+    bool said = false;
+    for (const std::string& w : warnings)
+        said = said || (w.find("no_catalog") != std::string::npos && w.find("products") != std::string::npos);
+    CHECK(said);
+    Json b = purchase_body(nonce_of(34), "2000000111111", "gems_100", "not-a-receipt");
+    b["store"] = "apple";
+    const auto r = post(*app, "/v1/purchase", b);
+    CHECK(r.status == 403);
+    const auto v = verify(r, "purchase", nonce_of(34));
+    CHECK(v.code == "no_catalog");
+    CHECK(v.hint.find("products") != std::string::npos);
+    CHECK(app->journal().size() == 1);  // the fake grant above, nothing of the apple request
+
+    // With the fake store alone there is nothing to warn about.
+    write_text(f.config, R"({"fake":{"enabled":true}})");
+    warnings.clear();
+    auto fake = f.app(f.options(), &warnings);
+    for (const std::string& w : warnings) CHECK(w.find("no_catalog") == std::string::npos);
+}

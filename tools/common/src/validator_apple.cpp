@@ -26,6 +26,7 @@
 
 #include "fa/core/strings.h"
 #include "fa/tooling/ecdsa_sign.h"
+#include "fa/tooling/export_settings.h"
 #include "fa/tooling/validator_checker.h"
 #include "validator_apple.h"
 
@@ -235,6 +236,7 @@ public:
         if (seams_.sandboxBase.empty()) seams_.sandboxBase = kSandboxBase;
     }
 
+    void set_environment(StoreEnvLookup env) override { env_ = std::move(env); }
     std::string store() const override { return "apple"; }
 
     Result<void> configure(const Json& section, const std::string& pointer) override {
@@ -509,9 +511,7 @@ private:
     }
 
     std::string read_environment(const std::string& name) const {
-        if (seams_.env) return seams_.env(name);
-        const char* value = std::getenv(name.c_str());
-        return value ? std::string(value) : std::string();
+        return env_ ? env_(name) : system_export_env()(name);
     }
 
     // Sends one request and waits for the answer (the answer comes on another thread; the wait is a safety net far above a normal
@@ -623,6 +623,8 @@ private:
     }
 
     AppleSeams seams_;
+    StoreEnvLookup
+        env_;  // where the .p8 key is read from (the server's ValidatorOptions::env); empty: the process environment
     bool enabled_ = true;
     bool allowSandbox_ = false;
     std::string bundleId_;

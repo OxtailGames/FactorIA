@@ -232,10 +232,19 @@ Json transaction(std::int64_t signedMs = kNowMs - 1000) {
 }
 
 // The process-wide seams, put back as they were.
+// The environment the checkers read the .p8 key from (the server's ValidatorOptions::env); empty: nothing is set.
+StoreEnvLookup& test_env() {
+    static StoreEnvLookup env;
+    return env;
+}
+
 struct ScopedSeams {
     AppleSeams saved;
     ScopedSeams() : saved(apple_seams()) {}
-    ~ScopedSeams() { apple_seams() = saved; }
+    ~ScopedSeams() {
+        apple_seams() = saved;
+        test_env() = nullptr;
+    }
 };
 
 struct Rig {
@@ -247,6 +256,7 @@ struct Rig {
 
     Result<void> configure(const Json& section) {
         ValidatorCheckers registry;
+        registry.set_environment([](const std::string& name) { return test_env() ? test_env()(name) : std::string(); });
         register_apple_checker(registry);
         checker = registry.create("apple");
         return checker->configure(section, "/apple");
@@ -460,7 +470,7 @@ void point_at(const FakeAppStore& store) {
     seams.productionBase = store.base() + "/production";
     seams.sandboxBase = store.base() + "/sandbox";
     seams.http = loopback_request;
-    seams.env = [](const std::string& name) { return name == kKeyEnv ? p8_pem() : std::string(); };
+    test_env() = [](const std::string& name) { return name == kKeyEnv ? p8_pem() : std::string(); };
 }
 
 std::string answer_body(const Pki& pki, const Json& payload) {
@@ -834,7 +844,7 @@ TEST_CASE("apple checker: section errors name the pointer and teach") {
     CHECK(e.message.find("/apple") != std::string::npos);
 
     // serverApi.
-    apple_seams().env = [](const std::string&) { return p8_pem(); };
+    test_env() = [](const std::string&) { return p8_pem(); };
     auto api = [&](Json serverApi) {
         return bad(Json::object({{"bundleId", kBundle}, {"serverApi", std::move(serverApi)}}));
     };
@@ -867,19 +877,19 @@ TEST_CASE(
     "apple checker: the .p8 key comes from the environment, and a missing or unusable one is a configuration error") {
     Rig rig;
     const Json section = online_section();
-    apple_seams().env = [](const std::string&) { return std::string(); };
+    test_env() = [](const std::string&) { return std::string(); };
     auto r = rig.configure(section);
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/apple/serverApi/privateKeyEnv") != std::string::npos);
     CHECK(r.error().message.find(kKeyEnv) != std::string::npos);
 
-    apple_seams().env = [](const std::string&) { return std::string("this is not a key"); };
+    test_env() = [](const std::string&) { return std::string("this is not a key"); };
     r = rig.configure(section);
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/apple/serverApi/privateKeyEnv") != std::string::npos);
     CHECK(r.error().message.find("this is not a key") == std::string::npos);
 
-    apple_seams().env = [](const std::string&) {
+    test_env() = [](const std::string&) {
         return std::string("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n");
     };
     r = rig.configure(section);
@@ -889,15 +899,15 @@ TEST_CASE(
     // Another curve than P-256 (the OID of secp384r1 where prime256v1 is).
     std::string other = kP8Hex;
     other.replace(other.find("2a8648ce3d030107"), 16, "2b81040022222222");
-    apple_seams().env = [other](const std::string&) { return pem_of(unhex(other), "PRIVATE KEY"); };
+    test_env() = [other](const std::string&) { return pem_of(unhex(other), "PRIVATE KEY"); };
     CHECK_FALSE(rig.configure(section).ok());
 
-    apple_seams().env = [](const std::string&) { return p8_pem(); };
+    test_env() = [](const std::string&) { return p8_pem(); };
     CHECK(rig.configure(section).ok());
     CHECK(rig.checker->describe().find("App Store Server API") != std::string::npos);
 
     // An EnvironmentFile, a .env file or a hosting panel keeps the key on one line with a literal backslash-n between the lines.
-    apple_seams().env = [](const std::string&) {
+    test_env() = [](const std::string&) {
         std::string text = p8_pem();
         std::string oneLine;
         for (char c : text) {
@@ -913,7 +923,7 @@ TEST_CASE(
     CHECK_MESSAGE(escaped.ok(), (escaped.ok() ? "" : escaped.error().message));
 
     // Switched off: the key is neither needed nor read.
-    apple_seams().env = [](const std::string&) { return std::string(); };
+    test_env() = [](const std::string&) { return std::string(); };
     CHECK(rig.configure(Json::object({{"enabled", false}, {"serverApi", server_api_section()}})).ok());
 }
 
@@ -1063,7 +1073,7 @@ TEST_CASE("apple checker online: no server at all (nothing listens) is store_unr
     }
     apple_seams().productionBase = "http://127.0.0.1:" + std::to_string(port);
     apple_seams().http = loopback_request;
-    apple_seams().env = [](const std::string&) { return p8_pem(); };
+    test_env() = [](const std::string&) { return p8_pem(); };
     rig.ready(online_section());
     expect_refused(rig.check(receipt_of(rig.pki, transaction())), "store_unreachable", 503, true);
 }
@@ -1215,15 +1225,27 @@ struct ServerRig {
     std::shared_ptr<ValidatorClient> client;
     std::shared_ptr<PurchaseGate> gate;
 
-    explicit ServerRig(const Json& config) {
+    // The catalog: the sold product, a dearer one whose store id the receipts of these tests never carry, and one the catalog
+    // calls a non-consumable although the store sells the same id as a consumable.
+    static Json default_products() {
+        return Json::parse(R"({"gems_100":{"type":"consumable"},
+                               "gems_10000":{"type":"consumable","apple":"com.example.gems10000"},
+                               "gems_pass":{"type":"nonConsumable","apple":"gems_100"}})");
+    }
+
+    explicit ServerRig(const Json& config, const Json& products = default_products()) {
         const std::string path = (tmp.path / "validator.json").string();
-        std::ofstream(std::filesystem::path(path), std::ios::binary) << Json::object({{"apple", config}}).dump();
+        std::ofstream(std::filesystem::path(path), std::ios::binary)
+            << Json::object({{"apple", config}, {"products", products}}).dump();
         ValidatorOptions o;
         o.dataDir = (tmp.path / "data").string();
         o.configPath = path;
         o.gameId = kGame;
         o.port = 0;
-        o.env = [](const std::string& name) -> std::string { return name == kPackSigningSeedEnv ? kSeedHex : ""; };
+        o.env = [](const std::string& name) -> std::string {
+            if (name == kPackSigningSeedEnv) return kSeedHex;
+            return test_env() ? test_env()(name) : std::string();
+        };
         auto r = server.start(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
         ValidatorClientConfig vc;
@@ -1240,12 +1262,13 @@ struct ServerRig {
     ~ServerRig() { server.stop(); }
 
     PurchaseGateVerdict buy(const std::string& receipt, const std::string& transactionId = kTransaction,
-                            const std::string& productId = "gems_100") {
+                            const std::string& productId = "gems_100", const std::string& bodyStoreId = {},
+                            const std::string& bodyType = "consumable") {
         PurchaseGateRequest request;
         request.store = "apple";
         request.productId = productId;
-        request.storeProductId = productId;
-        request.productType = "consumable";
+        request.storeProductId = bodyStoreId.empty() ? productId : bodyStoreId;
+        request.productType = bodyType;
         request.transactionId = transactionId;
         request.receipt = receipt;
         auto promise = std::make_shared<std::promise<PurchaseGateVerdict>>();
@@ -1309,6 +1332,42 @@ TEST_CASE("apple checker end to end: the game's client gets a signed entitlement
     CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
     CHECK(verdict.code == "transaction_mismatch");
     CHECK(s.server.status().journalEntries == 1);
+}
+
+TEST_CASE(
+    "apple checker end to end: the product, its type and its store id come from the catalog, never from the request") {
+    Rig rig;
+    ServerRig s(Json::object({{"bundleId", kBundle}}));
+    const std::int64_t now = real_now_ms();
+    const std::string cheap = receipt_of(rig.pki, transaction(now - 2000));  // a receipt for the store's "gems_100"
+
+    // The attack: the cheap receipt sent under the dear product, with the cheap store id in the body so that every check of the
+    // request agrees with the receipt. The catalog says the dear product is another store item.
+    auto verdict = s.buy(cheap, kTransaction, "gems_10000", "gems_100");
+    CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
+    CHECK(verdict.code == "product_mismatch");
+    CHECK(s.server.status().journalEntries == 0);
+
+    // A product the catalog does not have, and the same attack under its name.
+    verdict = s.buy(cheap, kTransaction, "gems_999999", "gems_100");
+    CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
+    CHECK(verdict.code == "unknown_product");
+    CHECK(verdict.message.find("gems_10000") == std::string::npos);  // it names nothing but what the client sent
+    CHECK(verdict.message.find("gems_999999") != std::string::npos);
+
+    // The catalog's type must agree with what the receipt proves.
+    verdict = s.buy(cheap, kTransaction, "gems_pass", "gems_100", "nonConsumable");
+    CHECK(verdict.outcome == PurchaseGateVerdict::Outcome::Refused);
+    CHECK(verdict.code == "product_mismatch");
+    CHECK(verdict.message.find("consumable") != std::string::npos);
+    CHECK(s.server.status().journalEntries == 0);
+
+    // A wrong storeProductId and productType in the body are ignored: the catalog's decide.
+    verdict = s.buy(cheap, kTransaction, "gems_100", "com.example.gems10000", "subscription");
+    REQUIRE_MESSAGE(verdict.outcome == PurchaseGateVerdict::Outcome::Granted, (verdict.code + ": " + verdict.message));
+    CHECK(verdict.entitlement["productId"] == "gems_100");
+    CHECK(verdict.entitlement["storeProductId"] == "gems_100");
+    CHECK(verdict.entitlement["type"] == "consumable");
 }
 
 TEST_CASE("apple checker end to end: with serverApi a refund Apple knows about stops the grant, and a store that is "

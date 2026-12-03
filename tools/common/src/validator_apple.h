@@ -17,8 +17,7 @@ struct AppleSeams {
     crypto::Bytes pinnedRoot;    // DER of the root every chain must end at (Apple Root CA - G3)
     std::string productionBase;  // https://api.storekit.itunes.apple.com
     std::string sandboxBase;     // https://api.storekit-sandbox.itunes.apple.com
-    std::function<HttpResponse(const HttpRequest&)> http;     // sends one request and waits for the answer
-    std::function<std::string(const std::string& name)> env;  // reads an environment variable (the .p8 key's)
+    std::function<HttpResponse(const HttpRequest&)> http;  // sends one request and waits for the answer
 };
 
 // The process-wide seams. Only tests write them (set before the validator starts, restored after).
