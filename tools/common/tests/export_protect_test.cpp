@@ -224,6 +224,27 @@ TEST_CASE("export protect: only the storage secret's own finding is forgotten, a
     CHECK_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().to_string()));
 }
 
+TEST_CASE(
+    "export protect: another secret with the same masked excerpt as the storage secret is not forgotten with it") {
+    Setup s(true, true);
+    s.set_secret(kSecret);
+    const stdfs::path file = stdfs::path(s.proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    std::string twin = kSecret;  // same first four characters and length, so the same masked excerpt
+    twin.back() = twin.back() == 'a' ? 'b' : 'a';
+    REQUIRE(twin != kSecret);
+    (*j)["apiToken"] = twin;
+    testing::write_all(file, j->dump());  // one line: both findings are on it
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().to_string().find("factoria.json") != std::string::npos);  // the twin is reported (masked)
+    j->erase("apiToken");
+    testing::write_all(file, j->dump());
+    auto ok = export_project(s.options("linux", true));
+    CHECK_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().to_string()));
+}
+
 TEST_CASE("export protect: other storage settings stay in the pack's factoria.json; no protection and no release keep "
           "the secret") {
     // Release with protection off: nothing goes into the slot, so the secret stays where the player looks for it.

@@ -98,17 +98,18 @@ void forget_stripped_secret_findings(SecretScanResult& found, const ExportOption
     auto secret = project_storage_secret(fs::path_to_utf8(p.dir));
     if (!secret.ok() || !secret.value().has_value()) return;
     // The scan reads the project's own factoria.json; the pack gets it without the secret. Only the finding of that secret is
-    // forgotten: the rule, the key's name on its line and the secret's own masked excerpt must all match, so that another
-    // secret of the same file (also one on the same line of a minified factoria.json) stays a finding.
-    const std::string excerpt = secret_scan_mask(*secret.value());
+    // forgotten: the rule, the key's name on its line and the SHA-256 of the secret's own full value must all match (the masked
+    // excerpt keeps only the first characters and the length, so another secret with the same mask is told apart by the
+    // value), so that another secret of the same file (also one on the same line of a minified factoria.json) stays a finding.
+    const std::string valueHash = crypto::hex_encode(crypto::sha256(crypto::as_bytes(*secret.value())));
     std::vector<std::string> lines;
     {
         std::ifstream in(os_path(p.dir / "factoria.json"), std::ios::binary);
         for (std::string line; std::getline(in, line);) lines.push_back(std::move(line));
     }
     std::erase_if(found.findings, [&](const SecretFinding& f) {
-        return f.file == "factoria.json" && f.rule == "secret-assignment" && f.excerpt == excerpt && f.line >= 1 &&
-               static_cast<std::size_t>(f.line) <= lines.size() &&
+        return f.file == "factoria.json" && f.rule == "secret-assignment" && f.valueSha256 == valueHash &&
+               f.line >= 1 && static_cast<std::size_t>(f.line) <= lines.size() &&
                lines[static_cast<std::size_t>(f.line) - 1].find("\"encryptionSecret\"") != std::string::npos;
     });
 }

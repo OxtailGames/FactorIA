@@ -3230,18 +3230,20 @@
   let steamChallengeCounter = 0;
   let steamProofKept = null;  // { player, at, proof: { ticket, identity } }
   let steamProofAsking = null;  // { player, promise }: a ticket that Steam is still making
+  let steamClockSkewMs = 0;  // game.advanceClock in a test moves the time the kept ticket is judged by (every test starts at 0)
+  const steamNowMs = () => N.nowMs() + steamClockSkewMs;
   async function steamTicketProof() {
     const info = N.platformInfo();
     if (info.backend !== "steam" || !info.services.includes("integrity")) return {};
     const player = info.player && info.player.id ? info.player.id : "x";
-    if (steamProofKept && steamProofKept.player === player && N.nowMs() - steamProofKept.at < STEAM_PROOF_REUSE_MS) return steamProofKept.proof;
+    if (steamProofKept && steamProofKept.player === player && steamNowMs() - steamProofKept.at < STEAM_PROOF_REUSE_MS) return steamProofKept.proof;
     if (steamProofAsking && steamProofAsking.player === player) return steamProofAsking.promise;
     const challenge = `factoria-wallet-${++steamChallengeCounter}-${player}`;
     const asking = { player, promise: null };
     asking.promise = platformCall("integrity.token", "platform.wallet (Steam ticket)", { challenge }).then((r) => {
       if (steamProofAsking === asking) steamProofAsking = null;
       const proof = { ticket: r.token, identity: challenge };
-      steamProofKept = { player, at: N.nowMs(), proof };
+      steamProofKept = { player, at: steamNowMs(), proof };
       return proof;
     }, (e) => {
       if (steamProofAsking === asking) steamProofAsking = null;
@@ -5141,11 +5143,13 @@
     // the "guarded" source says "wentBack" or "jumped" and keeps counting from the monotonic clock. rebootClock(): the device restarts (a
     // new boot, the monotonic clock from 0), so only "not before the last time seen" can be checked. Every test starts without them:
     // the "guarded" and "validator" sources answer the test's date with status "ok" until one is called; the "validator" source then
-    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change.
+    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change. It also ages the
+    // Steam ticket that platform.wallet keeps (60 s of reuse).
     advanceClock(seconds) {
       if (typeof seconds !== "number") throw new Error(`game.advanceClock(seconds) expects a number of seconds, like 3600 for an hour, but got ${inspect(seconds)}`);
       const err = N.testAdvanceClock(seconds);
       if (err) throw new Error(err);
+      steamClockSkewMs += seconds * 1000;  // the wallet's kept Steam ticket ages with it
     },
     rebootClock() { N.testRebootClock(); },
     // suspend() / resume(): the app goes to the background and comes back, as on a phone: sends the "suspend" / "resume" event to
@@ -5586,6 +5590,7 @@
       N.setTimeScale(1); pausedScale = null; tweens.reset();
       N.feelCancel(null); N.feelSet("reduceMotion", null); N.feelSet("reducedEffects", null);  // no effect, hit-stop or accessibility choice carries over
       N.testAppReset();
+      steamClockSkewMs = 0; steamProofKept = null; steamProofAsking = null;  // no ticket kept with a skewed time leaks into the next test
       // The fake's test ad ends "watched" and the consent sheets say granted again (the rest of the fake lasts the file).
       try { fa.call("platform.set_ad", { outcome: "watched", gdpr: "granted", tracking: "authorized" }); } catch (e) { /* a real backend: nothing to reset */ }
       const start = N.nowMs();

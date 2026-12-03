@@ -4,7 +4,7 @@
 import { test, expect, game } from "factoria:test";
 import { world, ui, storage, platform, scene, i18n } from "factoria";
 import { MenuStack } from "../scripts/ui/menu_stack.js";
-import { Slots, formatTime } from "../scripts/slots.js";
+import { Slots, formatTime, hashText } from "../scripts/slots.js";
 import { SlotScreen } from "../scripts/ui/slot_screen.js";
 import { keysFor, hangulIme, IME, imeFor } from "../scripts/ui/keyboard.js";
 
@@ -294,20 +294,20 @@ test("cloud: a slot older than the cloud copy is marked, never uploaded over, an
   const screen = new SlotScreen(menus, { slots, launch: (data) => (loaded.push(data), { ok: true }) });
   screen.open("load");
   await settle();
-  expect(label("slot_1")).toContain("A newer copy is in the cloud");
-  expect(world.find("slots_note").get("Text").text).toContain("newer copy");
+  expect(label("slot_1")).toContain("A different copy is in the cloud");
+  expect(world.find("slots_note").get("Text").text).toContain("different copy");
   game.click(world.find("slot_1"));
   game.step(2);
   expect(world.find("slot_dialog").active).toBe(true);
   expect(world.find("save_name").active).toBe(false);
-  expect(world.find("dialog_title").get("Text").text).toContain("newer copy in the cloud");
+  expect(world.find("dialog_title").get("Text").text).toContain("different copy in the cloud");
   expect(loaded.length).toBe(0); // nothing loaded before the player chose
   game.click(world.find("dialog_confirm"));
   await settle();
   expect(slots.peek(1).record.name).toBe("Chapter 7");
   expect(slots.peek(1).cloudNewer).toBe(undefined);
   expect(world.find("slots_note").get("Text").text).toBe("Slot 1 restored from the cloud.");
-  expect(label("slot_1")).not.toContain("newer copy");
+  expect(label("slot_1")).not.toContain("different copy");
   screen.dispose();
   clean();
 });
@@ -355,13 +355,13 @@ test("cloud: the screen asks before a save goes over a newer cloud copy, and the
   const screen = new SlotScreen(menus, { slots, snapshot: () => ({ data: { gold: 99 }, chapter: 6, playTime: 1 }) });
   screen.open("save");
   await settle();
-  expect(label("slot_1")).toContain("newer copy");
+  expect(label("slot_1")).toContain("different copy");
   game.click(world.find("slot_1"));
   game.step(2);
   expect(world.find("save_name").active).toBe(false); // the question comes before the name
   game.step(1);
   expect(world.find("dialog_confirm").get("Button").text).toBe("Overwrite it");
-  expect(world.find("dialog_title").get("Text").text).toBe("Slot 1 has a newer copy in the cloud");
+  expect(world.find("dialog_title").get("Text").text).toBe("Slot 1 has a different copy in the cloud");
   game.click(world.find("dialog_cancel"));
   game.step(2);
   await settle();
@@ -997,4 +997,135 @@ test("the save dialog takes a Korean name from the pad: jamo become syllables, D
     if (own) Object.defineProperty(i18n, "language", own);
     else delete i18n.language;
   }
+});
+
+test("cloud: a base that cannot be stored (a full disk) does not fail a save that landed", async () => {
+  if (!hasSecret()) return;
+  clean();
+  platform.signIn();
+  await settle();
+  const slots = new Slots({ encrypt: true, cloud: true });
+  await slots.syncCloud();
+  const realSet = storage.set;
+  const realWarn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => warnings.push(a.join(" "));
+  storage.set = (key, ...rest) => {
+    if (key === slots.baseKey) throw new Error("disk full");
+    return realSet.call(storage, key, ...rest);
+  };
+  try {
+    const record = slots.write(1, { data: { gold: 1 }, name: "Landed" }); // no throw: the save was written and sent
+    expect(record.name).toBe("Landed");
+    expect(slots.last()).toBe(1); // the last slot was updated after the base
+    expect(warnings.some((w) => w.includes("base of slot 1") && w.includes("disk full"))).toBe(true);
+  } finally {
+    storage.set = realSet;
+    console.warn = realWarn;
+  }
+  await settle();
+  expect(typeof (await platform.cloud.load("save.slot1"))).toBe("string");
+  clean();
+});
+
+test("cloud: a half-done upload (the save went out, the cloud kept the old copy) is asked about once", async () => {
+  if (!hasSecret()) return;
+  clean();
+  platform.signIn();
+  await settle();
+  const slots = new Slots({ encrypt: true, cloud: true });
+  await slots.syncCloud();
+  slots.write(1, { data: { gold: 1 }, name: "A" });
+  await settle();
+  const textA = await platform.cloud.load("save.slot1");
+  game.platform.respond("cloud.save", { error: "network" }, 1);
+  slots.write(1, { data: { gold: 2 }, name: "B" }); // online: sent, but the cloud keeps A
+  await settle();
+  expect(await platform.cloud.load("save.slot1")).toBe(textA);
+  const again = new Slots({ encrypt: true, cloud: true }); // a restart
+  expect(await again.checkCloud(1)).toBe(true); // asked
+  expect(await again.checkCloud(1)).toBe(true); // (still marked; nothing was uploaded behind the player's back)
+  expect(await platform.cloud.load("save.slot1")).toBe(textA);
+  again.keepLocal(1); // the player keeps B: it goes up now
+  await settle();
+  expect(await again.checkCloud(1)).toBe(false); // not asked again
+  expect(JSON.parse((await again.cloudCopy(1)).text).name).toBe("B");
+  clean();
+});
+
+test("cloud: keepLocal uploads at once, also a device-only save; the second device is asked in its turn", async () => {
+  if (!hasSecret()) return;
+  const { newer, old } = await olderThanTheCloud(); // here `old`, the cloud holds `newer`, no base
+  const slots = new Slots({ encrypt: true, cloud: true }); // a new session
+  game.platform.respond("cloud.load", { error: "network" }, 6);
+  await slots.syncCloud();
+  slots.write(1, { data: { gold: 9 }, name: "Offline here" }); // device only
+  await settle();
+  expect(slots.deviceOnly.has(1)).toBe(true);
+  expect(await slots.syncCloud()).toBe(true); // the network is back: another copy is in the cloud
+  expect(slots.peek(1).cloudNewer).toBe(true);
+  expect(slots.deviceOnly.has(1)).toBe(true); // the save is still waiting while the slot is marked
+  expect(await platform.cloud.load("save.slot1")).toBe(newer);
+  slots.keepLocal(1);
+  await settle();
+  expect(slots.deviceOnly.has(1)).toBe(false);
+  expect(JSON.parse((await slots.cloudCopy(1)).text).name).toBe("Offline here"); // uploaded, with no further sync
+  // the other device still holds `newer` as its own save (the base says it wrote it): the cloud is another copy for it
+  const other = JSON.stringify({ version: 0, counter: 2, name: "Chapter 7", chapter: 7, playTime: 0, pic: null, data: { gold: 2 } });
+  storage.set("slot1", other, { ...slots.storeOptions(), upload: false });
+  slots.setBase(1, { seen: null, wrote: hashText(other) });
+  const hop = await slots.checkCloud(1);
+  expect(hop).toBe(true); // the second hop asks too
+  slots.keepLocal(1);
+  await settle();
+  expect(await slots.checkCloud(1)).toBe(false);
+  expect(JSON.parse((await slots.cloudCopy(1)).text).name).toBe("Chapter 7"); // the other device's save is back (sealed again)
+  expect(old).not.toBe(newer);
+  clean();
+});
+
+test("cloud: the base of an older format ({ account, hashes }) asks once and loses no save", async () => {
+  if (!hasSecret()) return;
+  const { slots, newer, old } = await olderThanTheCloud();
+  storage.set(slots.baseKey, { slot1: { account: "x", hashes: [hashText(newer), hashText(old)] } });
+  expect(slots.base(1)).toEqual({ seen: null, wrote: null });
+  expect(await slots.checkCloud(1)).toBe(true); // asked once
+  expect(slots.peek(1).record.name).toBe("Chapter 5"); // this device's save is still here
+  expect(await platform.cloud.load("save.slot1")).toBe(newer); // and so is the cloud's
+  slots.keepLocal(1);
+  await settle();
+  expect(storage.get(slots.baseKey).slot1.hashes).toBe(undefined); // the old fields are gone
+  expect(await slots.checkCloud(1)).toBe(false);
+  clean();
+});
+
+test("cloud: a cloud copy that does not open counts as none and the console says which slot", async () => {
+  if (!hasSecret()) return;
+  await olderThanTheCloud();
+  await platform.cloud.save("save.slot1", "this is not a save");
+  const slots = new Slots({ encrypt: true, cloud: true });
+  const realWarn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => warnings.push(a.join(" "));
+  try {
+    expect(await slots.checkCloud(1)).toBe(false);
+  } finally {
+    console.warn = realWarn;
+  }
+  expect(warnings.some((w) => w.includes("slot 1") && w.includes("does not open here"))).toBe(true);
+  clean();
+});
+
+test("cloud: keepLocal whose upload does not arrive is not asked about again, and the next comparison sends the save", async () => {
+  if (!hasSecret()) return;
+  const { slots, newer } = await olderThanTheCloud(); // here "Chapter 5", the cloud holds "Chapter 7", no base
+  expect(await slots.checkCloud(1)).toBe(true);
+  game.platform.respond("cloud.save", { error: "network" }, 1);
+  slots.keepLocal(1); // the engine's copy-up fails: the storage.set itself does not throw
+  await settle();
+  expect(await platform.cloud.load("save.slot1")).toBe(newer); // nothing arrived
+  expect(await slots.checkCloud(1)).toBe(false); // the cloud copy is the one the player replaced: no second question
+  await settle();
+  expect(JSON.parse((await slots.cloudCopy(1)).text).name).toBe("Chapter 5"); // this device's save went up silently
+  clean();
 });
