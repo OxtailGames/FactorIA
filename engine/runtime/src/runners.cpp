@@ -268,6 +268,7 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             st->cfg.date = today.iso_datetime();
             st->cfg.dateUtcOffsetMinutes = today.utcOffsetMinutes;
             st->clockDate = today;
+            st->cfg.liveClock = true;  // game.today({ source: "guarded" | "validator" }) read the clocks too
         }
         if (st->cfg.graphics && !st->cfg.editorMode && !st->deviceWindow) {
             GfxEnvironment env = app_gfx_environment();

@@ -187,6 +187,16 @@ Every limit is a count, not a measure of how fast the machine is.
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
 
+### Signed time: `game.today({ source: "validator" })`
+`POST /v1/time` is what the script API reads for a date the player cannot move (SCRIPTING_RENDER_SERVICES.md, "Where the date comes
+from"). The game asks once when a script first reads the validator source, checks the signature, nonce and `kind` like every answer,
+and takes `utcMs` as the validator's time at the middle of the request. From then on the time is that plus the device's monotonic
+clock (which counts sleep and which the player cannot set); the game asks again every hour and, after a failed request, every 30
+seconds. Until the first answer `today()` says `clock.status: "pending"` and answers the guarded device date; when the validator
+cannot be reached or is not this game's, it says `"unavailable"` with the same date and the log names the setting to fix.
+A game that must be strict does nothing on `pending` and `unavailable`. The request is only made by a game with a window
+(`factoria.json` `platform.validator.url` set); tests, headless runs and replays answer their fixed date with status `ok`.
+
 ### Routes
 
 | Route | What it does |

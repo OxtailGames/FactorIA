@@ -26,6 +26,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
+#include "fa/runtime/validator_clock.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
@@ -152,7 +153,9 @@ struct Engine::Impl {
     std::unique_ptr<AppWindowControl> appWindow;  // windowed game only
     EngineClipboard clipboard;
     std::unique_ptr<WebSocketClient>
-        websocketClient;     // websocket.connect: the platform's, or the memory one in headless runs and tests
+        websocketClient;  // websocket.connect: the platform's, or the memory one in headless runs and tests
+    std::shared_ptr<ValidatorTimeSource>
+        validatorTime;       // game.today({ source: "validator" }); live clock runs with platform.validator.url
     InputRecorder recorder;  // the Input observer; records only between start_input_recording and stop_input_recording
 
     // Scene props (scene.load(path, {props}), `factoria run --props`): the running scene's, and the ones the next load takes.

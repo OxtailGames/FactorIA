@@ -2475,15 +2475,26 @@
     // raises game.on("tampered") once and restores the last good value. See docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`".
     secure(value, name) { return secureNumber(value, name); },
     // The calendar date: { year, month, day, weekday (0 = Sunday), hour, minute, second (the local time of day), utcOffsetMinutes,
-    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards) }. The player's
-    // real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed date
-    // (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay.
-    today() {
-      const t = N.today();
+    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards), clock: { source, status } }.
+    // The player's real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed
+    // date (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay. options.source chooses where it
+    // comes from: "device" (the default: the device's clock as it is), "guarded" (the device's clock checked against the device's
+    // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
+    // project's validator signed). clock.status says how far to trust it.
+    today(options) {
+      let source = "device";
+      if (options !== undefined) {
+        if (!isObj(options) || Array.isArray(options)) throw new Error(`game.today(options) expects an object like { source: "guarded" }, but got ${inspect(options)}`);
+        if (options.source !== undefined) source = options.source;
+      }
+      const sources = ["device", "guarded", "validator"];
+      const code = sources.indexOf(source);
+      if (code < 0) throw new Error(`game.today({ source }): source is "device" (default), "guarded" or "validator", but got ${inspect(source)}${typeof source === "string" && didYouMean(source, sources) ? ` (did you mean "${didYouMean(source, sources)}"?)` : ""}`);
+      const t = N.today(code);
       const pad = (n, w) => String(n).padStart(w, "0");
       const utc = Object.freeze({ year: t[8], month: t[9], day: t[10], iso: `${pad(t[8], 4)}-${pad(t[9], 2)}-${pad(t[10], 2)}` });
       return Object.freeze({ year: t[0], month: t[1], day: t[2], weekday: t[3], hour: t[5], minute: t[6], second: t[7], utcOffsetMinutes: t[4],
-        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc });
+        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc, clock: Object.freeze({ source, status: t[11] }) });
     },
     // True while the game's window has the focus (always true on a phone that is in the foreground).
     get focused() { return N.appState()[0]; },
@@ -4953,7 +4964,7 @@
   const gameApiBase = {
     get paused() { return game.paused; },
     set paused(v) { game.paused = v; },
-    today() { return game.today(); },
+    today(options) { return game.today(options); },
     get focused() { return game.focused; },
     // setDate("2026-10-23"): the date game.today() answers until the test ends (every test starts from the date of the run:
     // 2026-01-01, or --date). An impossible date (2026-02-29) or a wrong shape throws and says what is wrong.
@@ -4972,6 +4983,18 @@
       const err = N.testSetDate(iso, off);
       if (err) throw new Error(err);
     },
+    // advanceClock(seconds): real time passes on the invented device the guarded clock reads: its wall clock (the date game.today()
+    // answers) and its monotonic clock move together. After game.setDate(), which moves only the wall clock (a player who sets the clock),
+    // the "guarded" source says "wentBack" or "jumped" and keeps counting from the monotonic clock. rebootClock(): the device restarts (a
+    // new boot, the monotonic clock from 0), so only "not before the last time seen" can be checked. Every test starts without them:
+    // the "guarded" and "validator" sources answer the test's date with status "ok" until one is called; the "validator" source then
+    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change.
+    advanceClock(seconds) {
+      if (typeof seconds !== "number") throw new Error(`game.advanceClock(seconds) expects a number of seconds, like 3600 for an hour, but got ${inspect(seconds)}`);
+      const err = N.testAdvanceClock(seconds);
+      if (err) throw new Error(err);
+    },
+    rebootClock() { N.testRebootClock(); },
     // suspend() / resume(): the app goes to the background and comes back, as on a phone: sends the "suspend" / "resume" event to
     // game.on listeners at once and, with pauseOnSuspend (default), freezes the game and the music in between. focus() / blur():
     // the window gains or loses the focus (game.focused). Every test starts focused and running.

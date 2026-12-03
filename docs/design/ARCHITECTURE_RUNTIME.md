@@ -229,6 +229,33 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
   `FontCoverage` from `fa_render`) and register `i18n.export` / `i18n.import` (`translations.cpp`: CSV and XLIFF 1.2 in
   `translations_formats.cpp`). Both read the tables through the same `read_table` (`localization_tables.cpp`).
 
+## The clock the game can trust
+`game.today({ source })` (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Where the date comes from") has three sources and one rule for tests.
+- **The device clocks** are `fa_platform` (`fa/platform/boot_clock.h`: `boot_clock_now()` and `device_clock_reading()`, one
+  `boot_clock_<platform>` file each, like `local_date.h` a place where the engine reads the real time). The monotonic clock counts
+  the time the device sleeps: Linux and Android `CLOCK_BOOTTIME`, macOS and iOS `mach_continuous_time`, Windows `GetTickCount64`
+  (10 to 16 ms), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
+  `/proc/sys/kernel/random/boot_id` on Linux and Android, `kern.bootsessionuuid` (else `kern.boottime`) on Apple systems.
+  Where the system gives none (an Android app that may not read boot_id) and always on Windows (the registry's
+  `PrefetchParameters` `BootId` belongs to the prefetcher: it may be absent or stop counting with SysMain off, and a
+  stale id would make two boots one; that `GetTickCount64` keeps counting across hibernation is to be checked on a
+  Windows machine), `process_session_id()` stands in: random, made once per process, so a run is checked inside and
+  every new run is another boot. The web has no id (browsers stop `performance.now()` in sleep, so a page cannot tell
+  that from a reload): every read there is "another boot", status `unknown`, and only the last time seen is checked.
+- **The guard** is pure logic in `fa_core` (`fa/core/guarded_clock.h`, `guard_clock(anchor, reading)`): the anchor, the tolerance and
+  the verdicts `ok`, `unknown`, `wentBack` and `jumped` are specified in that header's comment and in the script docs, and tested
+  with invented readings. `ScriptClock` (`engine/script/src/script_clock.cpp`) owns the anchor of a run: it saves it to
+  `<user dir>/clock.json` (`fs::write_bytes`, about once a minute, on the first read and on a new boot; a persistent-storage game
+  only, a Memory-storage run keeps it in memory; after a failed write it warns once and tries again a minute of trusted
+  time later) and reads the device through a function the host installs.
+- **The validator source** is `ValidatorTimeSource` in `fa_runtime` (`fa/runtime/validator_clock.h`): `POST /v1/time` through the
+  `ValidatorClient`, one request in flight, the answer applied on whatever thread it arrives on under a lock, advanced with the
+  monotonic clock, refreshed every `kValidatorTimeRefreshMs` and retried after `kValidatorTimeRetryMs` when it failed.
+- **Only a host with a window reads the real clocks** (`EngineConfig::liveClock`, set by the windowed runner and the editor's play
+  mode; the validator client for the time is created when `liveClock` is on and `platform.validator.url` is set). Everything else
+  (tests, headless, `call`, `mcp`, replays) keeps `EngineConfig::date`: every source answers it with status `ok`. A test moves an
+  invented device with `game.advanceClock` / `game.setDate` / `game.rebootClock`; each test starts without one.
+
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works
 without a GPU), Metal (macOS), D3D11 with WARP fallback (Windows). Used by

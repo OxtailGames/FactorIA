@@ -5385,13 +5385,32 @@ NATIVE(testText) {  // (codePoint): one typed character, as the keyboard would s
 }
 
 // ---- the date and the app's life ------------------------------------------------------------------------------------
-NATIVE(today) {  // [year, month, day, weekday, utcOffsetMinutes, hour, minute, second, utcYear, utcMonth, utcDay]
+NATIVE(
+    today) {  // (source 0 device | 1 guarded | 2 validator) -> [year, month, day, weekday, utcOffsetMinutes, hour, minute, second, utcYear, utcMonth, utcDay, status]
     SETUP;
-    const CalendarDate d = I->owner->today();
+    const int code = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
+    const ClockSource source = code == 1   ? ClockSource::Guarded
+                               : code == 2 ? ClockSource::Validator
+                                           : ClockSource::Device;
+    const TodayReading reading = I->owner->today(source);
+    const CalendarDate& d = reading.date;
     const CalendarDate u = d.utc();
-    return array_of(ctx, {double(d.year), double(d.month), double(d.day), double(d.weekday()),
-                          double(d.utcOffsetMinutes), double(d.hour), double(d.minute), double(d.second),
-                          double(u.year), double(u.month), double(u.day)});
+    JSValue a = array_of(ctx, {double(d.year), double(d.month), double(d.day), double(d.weekday()),
+                               double(d.utcOffsetMinutes), double(d.hour), double(d.minute), double(d.second),
+                               double(u.year), double(u.month), double(u.day)});
+    JS_SetPropertyUint32(ctx, a, 11, JS_NewString(ctx, reading.status.c_str()));
+    return a;
+}
+
+NATIVE(testAdvanceClock) {  // (seconds): "" when done, else the teaching error
+    SETUP;
+    return JS_NewString(ctx, I->owner->advance_clock(arg_num(ctx, argc, argv, 0)).c_str());
+}
+
+NATIVE(testRebootClock) {
+    SETUP;
+    I->owner->reboot_clock();
+    return JS_UNDEFINED;
 }
 
 NATIVE(testSetDate) {  // (iso, utcOffsetMinutes | undefined): "" when set, else the teaching error
@@ -5888,8 +5907,10 @@ const Reg kRegs[] = {
     R(testLoadJson, 2),
     R(testTouch, 4),
     R(testStep, 1),
-    R(today, 0),
+    R(today, 1),
     R(testSetDate, 1),
+    R(testAdvanceClock, 1),
+    R(testRebootClock, 0),
     R(appState, 0),
     R(testAppEvent, 1),
     R(testAppReset, 0),

@@ -16,10 +16,12 @@
 #include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
+#include "fa/platform/boot_clock.h"
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
 #include "fa/runtime/platform_backend.h"
 #include "fa/runtime/validator_client.h"
+#include "fa/runtime/validator_clock.h"
 #include "fa/runtime/plugins.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
@@ -1447,7 +1449,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // platform.purchases.validate: the gate that checks every store purchase with the developer's validator before the game gets it.
     // It does not depend on the http.fetch backend: the validator is the engine's own call, also in front of the fake backend.
     I.platform.set_purchase_gate(nullptr);
-    if (I.platform.catalog().validatePurchases) {
+    I.validatorTime.reset();
+    if (I.platform.catalog().validatePurchases || (config.liveClock && !I.platform.catalog().validatorUrl.empty())) {
         ValidatorClientConfig vc;
         vc.url = I.platform.catalog().validatorUrl;
         vc.gameId = I.project.id;
@@ -1462,9 +1465,16 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         }
         std::shared_ptr<HttpClient> http = config.validatorHttp;
         if (!http) http = std::shared_ptr<HttpClient>(make_system_http_client().release());
-        I.platform.set_purchase_gate(
-            make_validator_purchase_gate(std::make_shared<ValidatorClient>(http, std::move(vc))));
+        auto client = std::make_shared<ValidatorClient>(http, std::move(vc));
+        if (I.platform.catalog().validatePurchases) I.platform.set_purchase_gate(make_validator_purchase_gate(client));
+        // game.today({ source: "validator" }): the signed time of the same validator, asked for only when a script reads it.
+        if (config.liveClock) I.validatorTime = std::make_shared<ValidatorTimeSource>(client);
     }
+    I.scripts.set_validator_time(
+        I.validatorTime ? std::function<ValidatorTimeReading()>([source = I.validatorTime] { return source->read(); })
+                        : std::function<ValidatorTimeReading()>());
+    I.scripts.set_live_clock(config.liveClock ? std::function<ClockReading()>(device_clock_reading)
+                                              : std::function<ClockReading()>());
     // websocket.connect: the platform's WebSocket client, except where the fake backend is asked for (headless runs, tests, `factoria
     // call`, the MCP server): there a scripted in-memory server answers (game.websocket) and nothing touches the network.
     if (config.platformBackend == "fake") {
