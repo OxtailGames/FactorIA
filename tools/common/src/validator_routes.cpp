@@ -1,6 +1,7 @@
 // The routes P0 ships: GET /v1/health, POST /v1/purchase, POST /v1/time (the registry itself is in validator_core.cpp).
 #include "fa/tooling/validator_routes.h"
 
+#include <mutex>
 #include <optional>
 
 #include "fa/core/build_info.h"
@@ -58,6 +59,41 @@ std::string text_field(const Json& body, const char* key, std::size_t maxBytes, 
     return s;
 }
 
+// A client's text for a log line: control characters (a newline would forge a second line) become '?', and at most 64 bytes
+// are kept, never cut inside a UTF-8 character.
+std::string log_safe(const std::string& text) {
+    constexpr std::size_t kMax = 64;
+    std::string out;
+    for (const char ch : text.substr(0, kMax + 3))
+        out += (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7F) ? '?' : ch;
+    if (out.size() <= kMax) return out;
+    std::size_t cut = kMax;
+    while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;
+    return out.substr(0, cut) + "...";
+}
+
+// One warning per 10 s for the products a client asks for that the catalog does not have (a client can send them as fast as
+// the rate limit lets it); the others are counted and named in the next line.
+void warn_unknown_product(const std::string& productId, const ValidatorCatalog& catalog, std::int64_t nowMs) {
+    static std::mutex mutex;
+    static std::int64_t lastMs = -1000000;
+    static int suppressed = 0;
+    int skipped = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (nowMs - lastMs < 10000 && nowMs >= lastMs) {
+            ++suppressed;
+            return;
+        }
+        lastMs = nowMs;
+        skipped = suppressed;
+        suppressed = 0;
+    }
+    FA_WARN("validator", "purchase of the product \"{}\" refused: it is not in validator.json's products ({}){}",
+            log_safe(productId), catalog.ids(),
+            skipped > 0 ? " (" + std::to_string(skipped) + " more refusals of this kind in the last seconds)" : "");
+}
+
 Json entitlement_fields(const GrantRecord& g, bool duplicate) {
     Json f = Json::object();
     f["store"] = g.store;
@@ -98,6 +134,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     } catch (const Bad& b) {
         return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".", "");
     }
+    c.integrityChallenge = challenge;
     c.gameId = ctx.signer->game_id();
     c.nowMs = ctx.nowMs();
 
@@ -121,14 +158,14 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     if (ctx.catalog && ctx.catalog->present) {
         product = ctx.catalog->find(c.productId);
         if (!product) {
-            FA_WARN("validator", "purchase of the product \"{}\" refused: it is not in validator.json's products ({})",
-                    c.productId, ctx.catalog->ids());
+            warn_unknown_product(c.productId, *ctx.catalog, c.nowMs);
             return ctx.error(req, 403, "unknown_product",
                              "The product \"" + c.productId + "\" is not one this validator sells.",
                              "Check the product id of the game; the validator's log lists the ids it knows.");
         }
         c.storeProductId = product->store_id(store, c.productId);
         c.productType = purchase_kind_name(product->type);
+        c.product = product;
     } else if (store != "fake") {
         return ctx.error(req, 403, "no_catalog",
                          "This validator has no product catalog, so it cannot tell what a receipt may buy.",
@@ -198,7 +235,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     g.quantity = p.quantity;
     g.expiresAtMs = p.expiresAtMs;
     g.environment = p.environment;
-    g.playerId = c.playerId;
+    g.playerId = p.playerId.empty() ? c.playerId : p.playerId;  // a store's own word on who bought it wins
     g.integrityToken = c.integrityToken;
     g.integrityChallenge = challenge;
     g.receiptHash = receiptHash;

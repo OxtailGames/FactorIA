@@ -49,6 +49,11 @@ struct Backend {
     std::string library;
     std::map<u32, Json> remoteSessions;  // Remote Play session id -> its description while connected
 
+    // Microtransactions: orders the game announced (expectOrder) -> the Steam item id they buy, and the integrity.token
+    // requests that wait for their ticket (HAuthTicket -> request).
+    std::map<u64, std::string> orders;
+    std::map<u32, FaRequest*> tickets;
+
     // The platform keyboard (text_input.cpp): which of Steam's keyboards is up for the focused TextField.
     enum class Keyboard { None, Floating, Modal };
     Keyboard keyboard = Keyboard::None;
@@ -120,6 +125,12 @@ using Handler = void (*)(FaRequest*, const Json&);
 const std::map<std::string, Handler>& player_and_stats_methods();  // methods_game.cpp
 const std::map<std::string, Handler>& store_methods();             // methods_store.cpp
 const std::map<std::string, Handler>& remote_play_methods();       // remote_play.cpp
+
+// Microtransactions (methods_store.cpp, docs/platform/PLATFORM_BACKENDS.md "Steam"): the plugin function
+// plugins.steam.expectOrder(orderId, itemId), and the callbacks Steam sends for them.
+void expect_order(FaCall* call, const char* argsJson, void* user);
+void micro_txn_authorized(const MicroTxnAuthorizationResponse& r);
+void web_api_ticket_ready(const GetTicketForWebApiResponse& r);
 
 // Remote Play Together (remote_play.cpp): the description of a connected session, as the remotePlay events and
 // remotePlay.sessions give it; the callbacks Steam sends; and the sessions already connected when the plugin starts.

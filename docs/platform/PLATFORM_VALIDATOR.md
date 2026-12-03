@@ -156,6 +156,7 @@ or, for the App Store:
 | `products` | Not a store: the catalog (below). |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
 | `google` | Google Play: `enabled` (boolean, default true), `packageName`, `licenseKey` and `developerApi` (`{"serviceAccountEnv": "<variable>"}`). Needs `packageName` and at least one of the other two; see "Google Play" below. |
+| `steam` | Steam microtransactions (`ISteamMicroTxn`). `appId` (whole number or text, required), `publisherKeyEnv` (the NAME of the environment variable that holds the publisher Web API key, required), `enabled` (boolean, default true), `sandbox` (boolean, default false: use `ISteamMicroTxnSandbox`, orders charge nobody), `currency` (ISO 4217, default `"USD"`), `language` (default `"en"`). See "Steam" below. |
 | `apple` | The App Store (StoreKit 2). `bundleId` (text, required unless `enabled` is false) is the app's bundle id; `enabled` (boolean, default true); `allowSandbox` (boolean, default false) accepts sandbox and TestFlight purchases, for a validator used for testing; `serverApi` (object, optional) turns on the online check: `issuerId`, `keyId` and `privateKeyEnv`, the NAME of the environment variable that holds the App Store Connect key. See "Apple" below. |
 
 #### `products`: what the validator sells
@@ -180,6 +181,18 @@ catalog is a signed `unknown_product` (its message names only the id the client 
 receipt for another store id than the catalog's is `product_mismatch`, and so is a receipt whose proven kind (a store receipt or answer
 decides it) differs from the catalog's `type`. The `storeProductId` and `productType` that `platform.products` makes the game send are
 still accepted, so a game built before this change keeps talking to the server, but the server ignores both.
+
+A product the catalog no longer has is `unknown_product` for **every** request, including a retry of a purchase the validator already
+granted: the journal is never consulted for an id the catalog does not know. Keep a product in `products` for as long as players may
+still retry its purchases (for instance after a crash before the game stored the answer); remove it only when no such retry can come.
+
+**Refusals every store shares** (the catalog's, before any store is asked; each is a signed error with a hint):
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `unknown_product` | The product id the game sent is not a key of `products` (HTTP 403). | no |
+| `no_catalog` | The file has no `products` section and the store is not `fake` (HTTP 403): add it. | no |
+| `product_mismatch` | The receipt is for another store id than the one this store's key gives for the product, or for another kind than its `type`. Each store's table says what it compares. | no |
 
 A `validator.json` without `products` keeps working only for the `fake` store (tests; it then takes the request's fields as before). Any
 real store is refused with a signed `no_catalog` that says to add `products`, and the start logs that once (and puts it in the status
@@ -230,14 +243,17 @@ Users and permissions, invite the service account's email with access to the app
 hours to apply). With both settings the receipt is checked first (a forged one costs no call to Google) and Google's answer decides; the
 online check also works without a receipt.
 
-**What the product is does not come from the game.** The route takes the product's type from the `products` catalog of `validator.json`
-(never from the request's `productType`), and a patched game could send anything, so the type only says which question to ask first. A signed receipt that has `autoRenewing` is a subscription's whatever
-the game says (without `developerApi` it is refused with `developer_api_required`, never granted as a consumable that does not end).
-Online, the validator asks the endpoint the type points to, and when Google does not know the token there, asks the other one; what
-is granted is what Google answered for (a subscription with its `expiresAt`, or a one-time product). A consumable's
-`consumptionState` "consumed" is refused for every product that is not a subscription (`already_consumed`), whatever type the game
-claims. Google can leave the product out of a one-time purchase's answer: without `licenseKey` (no signed receipt to name it) that
-answer is refused with `product_mismatch`, so set both for a fail-closed check.
+**What the product is does not come from the game.** The route takes the product's type from the `products` catalog of `validator.json`,
+never from the request's `productType`. The type only says which question to ask first, because a patched game could send anything.
+A signed receipt that has `autoRenewing` is a subscription's whatever the game says. Without `developerApi` it is refused with
+`developer_api_required`, and never granted as a consumable that does not end.
+
+Online, the validator asks the endpoint the type points to. When Google does not know the token there, it asks the other one. What is
+granted is what Google answered for: a subscription with its `expiresAt`, or a one-time product. A consumable whose `consumptionState` is
+"consumed" is refused for every product that is not a subscription (`already_consumed`), whatever type the game claims.
+
+Google can leave the product out of a one-time purchase's answer. Without `licenseKey` (no signed receipt to name the product) that
+answer is refused with `product_mismatch`, so set both settings for a fail-closed check.
 
 **A renewal.** A subscription is granted until the end of the period Google reports (a grace period: 24 hours at a time). When that
 time has passed and the game asks about the same transaction again, the validator asks Google again, even for the
@@ -253,7 +269,7 @@ sent (after the receipt, if any, was checked to name it).
 | `invalid_receipt` | No receipt (offline only), not the `{signedData, signature}` JSON, a signature that is not base64, or an unknown subscription state. | no |
 | `invalid_signature` | The signature does not verify with the licence key. | no |
 | `package_mismatch` | The signed purchase is for another app. | no |
-| `product_mismatch` | The receipt or Google's answer is for another product than the one the game asked for. | no |
+| `product_mismatch` | The receipt or Google's answer is for another product id than the `google` id of this product in `validator.json` `products`, or its kind (a one-time product or a subscription) is not the catalog's `type`. | no |
 | `transaction_mismatch` | The receipt's purchase token is not the one the game sent (`409`). | no |
 | `purchase_canceled` | The receipt says the purchase was cancelled or refunded. | no |
 | `pending` | The payment is not complete (`409`): grant nothing yet, the store delivers it again. | yes |
@@ -283,7 +299,7 @@ receipt: on Apple platforms the purchase plugin sends `Transaction.jwsRepresenta
 | `invalid_signature` | The signature does not verify with the leaf's key: the receipt was changed after Apple signed it. |
 | `bundle_mismatch` | The transaction is for another app than the section's `bundleId`. |
 | `transaction_mismatch` (`409`) | The transaction is not the one the game named. |
-| `product_mismatch` | The product is not the store id the game asked for (`storeIds` of the catalog). |
+| `product_mismatch` | The transaction's product is not the `apple` id of this product in `validator.json` `products`, or its kind (consumable, non-consumable, subscription) is not the catalog's `type`. |
 | `environment_not_allowed` | `Sandbox` (TestFlight, sandbox testers) without `allowSandbox`, or an environment the validator does not know (`Xcode` counts as a sandbox one, but see "Sandbox and Xcode" below). |
 | `purchase_revoked` | The transaction has a `revocationDate` (a refund or a family-sharing change). |
 | `unsupported_product_type` | The transaction type is not Consumable, Non-Consumable, Auto-Renewable Subscription or Non-Renewing Subscription. |
@@ -343,6 +359,91 @@ The checker is covered by tests that build their own certificate chain and a loo
 the pinned root and the real intermediate (WWDR G6) are checked against Apple's published fingerprint. What those cannot show is
 Apple's live servers: try one sandbox purchase through your validator before shipping.
 
+### Steam
+
+Steam sells consumables and other in-game items as **microtransactions** (`ISteamMicroTxn`), an order that the publisher's server
+drives with the publisher Web API key. The `steam` checker does the server's part; the Steam plugin (`platforms/plugins/steam`) does the
+game's.
+
+```json
+{ "steam": { "appId": "480", "publisherKeyEnv": "STEAM_PUBLISHER_KEY", "sandbox": true },
+  "products": {
+    "gems_100": { "type": "consumable", "steam": { "itemId": "1001", "amount": 99, "description": "100 gems" } } } }
+```
+
+Create the key in Steamworks (Users & Permissions, Manage Groups, Create WebAPI Key) and put it in the environment variable the section
+names: `validator.json` never holds it. The server does not start while the variable is empty. Neither the key nor a URL that holds it is
+logged. With `"sandbox": true` every call uses `ISteamMicroTxnSandbox`: orders charge nobody and are separate from real ones, and the
+grant's `environment` is `"sandbox"` (otherwise `"production"`).
+
+**The catalog's `steam` entry** is a string (the item id, a whole number, enough to *check* an order) or an object (needed to *start*
+one):
+
+| Field | Meaning |
+|---|---|
+| `itemId` | The item id Steam shows and reports. A whole number; defaults to the game's product id (which must then be a whole number). |
+| `amount` | The price of one unit, in the smallest unit of the currency (99 = USD 0.99). A whole number from 1 to 1000000000; goes with `description`. |
+| `description` | The line the player sees in the overlay, 1 to 128 characters; goes with `amount`. |
+| `currency` | ISO 4217; defaults to the section's `currency`. |
+| `category` | Optional, 1 to 128 characters, passed on to Steam. |
+
+A string (or an object with only `itemId`) has no price: the validator can check and finalise orders of that item but cannot start one
+(`product_not_on_steam` from `/v1/steam/init`), and it does not compare the amount.
+
+Two products may not share an item id (the validator refuses the file, naming both JSON pointers). The platform catalog of the game
+(`factoria.json` `platform.products`) gives the same item id as `ids.steam`: that is how the game's `purchase` event for an item becomes
+the product.
+
+**The flow**
+
+1. The game gets a session ticket with `platform.integrity.token(challenge)` (the Steam plugin calls `GetAuthTicketForWebApi` with the
+   challenge as the ticket's identity) and sends `POST /v1/steam/init` with the product id, the ticket and the challenge as `identity`.
+   The validator asks Steam (`ISteamUserAuth/AuthenticateUserTicket`) who the ticket belongs to: **the SteamID comes from the ticket,
+   never from the request**. It takes the item and the price from the catalog and calls `InitTxn` with a fresh order id.
+2. The game announces the order to the plugin, `plugins.steam.expectOrder(order.orderId, order.itemId)`, and the player approves it in the
+   Steam overlay. Steam sends `MicroTxnAuthorizationResponse_t`; the plugin turns it into a `purchase` event (`transactionId` and
+   `receipt` are the order id). With `platform.purchases.validate` on, the event goes through the validator like any purchase:
+   `POST /v1/purchase` with `store: "steam"`, which carries a fresh ticket the same way. A declined order is a `failed` event with
+   `code: "cancelled"`.
+3. The checker calls `QueryTxn`. When the order is `Approved` it calls `FinalizeTxn` (Steam charges the player then) and asks again; it
+   grants only an order Steam reports as `Succeeded`, for the player of the order (the grant's `playerId`). A retry of a finished order
+   asks Steam again and finalises nothing twice; the validator's journal grants it once.
+
+An engine-driven `platform.purchases.buy` for Steam microtransactions (one call that starts the order, shows the dialog and waits) does not
+exist yet: a game writes the three steps above in its script (`http.fetch` for the init request, using the signed answer's fields).
+
+**What is checked.** The order id is the only thing of the request that is believed: the player, the item, the quantity and the amount come
+from Steam, and the type and the item id from the catalog. When the ticket of the purchase request is present it must belong to the
+order's player. When the catalog entry has an `amount`, an order of one unit must have paid exactly that (a quantity above one is not
+compared: Steam's amount is the line's total). An order must hold exactly one item.
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `store_disabled` | `"enabled": false`. | no |
+| `invalid_order_id` | The `transactionId` is not the number `/v1/steam/init` answered (`400`). | no |
+| `product_not_on_steam` | A subscription, a product with no Steam item id, or (init) no `steam` entry in the catalog. | no |
+| `invalid_ticket` | The ticket is empty, not hex, too long, or Steam does not accept it. | no |
+| `player_banned` | Steam says the account is banned from this publisher's games. | no |
+| `order_not_yours` | The ticket belongs to another player than the order. | no |
+| `transaction_not_found` | Steam does not know the order (`404`). | no |
+| `purchase_pending` | The player has not approved the order yet (`409`): ask again after the overlay's answer. | yes |
+| `purchase_failed` | Steam says the order failed: nobody was charged. | no |
+| `purchase_voided` | Refunded, partly refunded or charged back. | no |
+| `unsupported_order` | The order does not hold exactly one item. | no |
+| `amount_mismatch` | The order paid another amount than the catalog's price. | no |
+| `steam_order_refused` | (init) Steam refused `InitTxn`; the hint says Steam's error. | no |
+| `store_unavailable` | Steam did not answer, answered 5xx or 429, or refused the publisher key (`503`). What happened goes to the log only. | yes |
+
+**The ticket helper.** `steam_resolve_ticket(checkers, ticket, identity)` (`tools/common/include/fa/tooling/validator_steam.h`) returns the
+SteamID64 Steam proves for a session ticket, or the refusal to answer with (`invalid_ticket`, `player_banned`, `store_not_configured`,
+`store_disabled`, `store_unavailable`). Any route that must know the player uses it; none reads a SteamID out of a request body. It
+makes one HTTPS call and blocks up to about 10 seconds, so call it from a route handler, never from the accept thread.
+
+**What runs where.** Everything on the server is covered by tests against a loopback fake of Steam's Web API (`validator_steam_test.cpp`:
+init, query, finalise, refusals, sandbox, the ticket helper, and the whole path from the game's client). The plugin is covered against
+the mock Steamworks library of its tests. What neither shows is Valve's live service: try one order in the sandbox
+(`"sandbox": true`, a Steam account with access to the app, the game started from Steam) before shipping.
+
 ### What it stores
 
 One file, `<dataDir>/grants.jsonl` (readable by its owner only on Linux and macOS): append-only, **one JSON line per granted transaction**, plus a lock file next to it. A line holds the
@@ -400,7 +501,8 @@ A game that must be strict does nothing on `pending` and `unavailable`. The requ
 | Route | What it does |
 |---|---|
 | `GET /v1/health` | Who answers, unsigned. |
-| `POST /v1/purchase` | `{v, gameId, nonce, store, productId, transactionId, receipt, storeProductId?, productType?, playerId?, integrityToken?, integrityChallenge?}` -> the signed entitlement (`kind: "purchase"`). |
+| `POST /v1/purchase` | `{v, gameId, nonce, store, productId, transactionId, receipt, storeProductId?, productType?, playerId?, integrityToken?, integrityChallenge?}` -> the signed entitlement (`kind: "purchase"`). `storeProductId` and `productType` are ignored: the catalog decides. |
+| `POST /v1/steam/init` | `{v, gameId, nonce, productId, ticket, identity?, language?}` -> the signed order (`kind: "steamInit"`: `orderId`, `productId`, `itemId`, `amount`, `currency`, `steamId`, `sandbox`). Starts a Steam microtransaction; see "Steam". |
 | `POST /v1/time` | `{v, gameId, nonce}` -> `{kind: "time", utcMs}`, signed: a clock the player's device cannot set. |
 
 A `POST` needs `"v": 1`, this game's `gameId` and a `nonce` of 16 to 128 characters of `A-Z a-z 0-9 - _`. A request that fails those rules
