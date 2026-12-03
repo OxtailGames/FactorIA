@@ -2,6 +2,7 @@
 #include "backend.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
 
 namespace steam_plugin {
@@ -185,6 +186,18 @@ void dispatch(int id, const std::vector<std::uint8_t>& data) {
                                  .set("receipt", ""));
             return;
         }
+        case kMicroTxnAuthorizationResponse: {
+            MicroTxnAuthorizationResponse r;
+            if (read(data, r)) micro_txn_authorized(r);
+            return;
+        }
+        case kGetTicketForWebApiResponse: {
+            // Variable length in practice: Steam may send fewer bytes than the structure holds; only the header is needed.
+            GetTicketForWebApiResponse r{};
+            std::memcpy(&r, data.data(), std::min(data.size(), sizeof r));
+            if (data.size() >= offsetof(GetTicketForWebApiResponse, ticket)) web_api_ticket_ready(r);
+            return;
+        }
         case kSteamRemotePlaySessionConnected: {
             SteamRemotePlaySessionConnected c;
             if (read(data, c)) remote_play_connected(c.sessionId);
@@ -237,6 +250,7 @@ void run_frame() {
             log(3, "a Steam callback (" + std::to_string(id) + ") failed");
         }
     }
+    expire_tickets();
     flush_stats();
 }
 

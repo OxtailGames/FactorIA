@@ -138,6 +138,11 @@ struct World {
     std::vector<std::uint8_t> current;
     bool inCallback = false, hold = false;
     int failNext = 0, refuseNext = 0;
+    // session tickets (ISteamUser::GetAuthTicketForWebApi): refuse to start one, or answer with an EResult
+    bool refuseTicket = false;
+    bool holdTicket = false;  // the ticket is handed out but Steam never sends its callback
+    i32 ticketResult = kResultOk;
+    u32 nextTicket = 7000;
     // what happened
     std::vector<std::string> calls;
     std::vector<std::string> violations;
@@ -322,7 +327,7 @@ Json state() {
 //   state                         the whole state: achievements, stats, boards, files, presence, DLC, calls, violations
 //   reset                         the defaults (the library stays initialised)
 //   set {...}                     options: initMode ("", "norunning", "noappid", "mismatch": how SteamAPI_Init fails), exitLog (a file
-//                                 that gets a line for every StoreStats and Shutdown), loggedOn, running, cloudAccount, cloudApp, failWrites, overlayEnabled, createBoards, failStats,
+//                                 that gets a line for every CancelAuthTicket, StoreStats and Shutdown), loggedOn, running, cloudAccount, cloudApp, failWrites, overlayEnabled, createBoards, failStats,
 //                                 onDeck, bigPicture (IsSteamRunningOnSteamDeck / InBigPictureMode), floatingOffered, modalOffered (false: that keyboard's function returns false),
 //                                 hold (keep call results back until "release"), failNext (n call results end in an I/O failure),
 //                                 refuseNext (n calls return the invalid handle 0), unlockedAchievements [names], intStats {name: n}
@@ -331,6 +336,10 @@ Json state() {
 //   fire gamepadText {submitted, text}  the modal keyboard closed: GamepadTextInputDismissed_t, GetEnteredGamepadTextInput has text
 //   fire floatingDismissed        FloatingGamepadTextInputDismissed_t
 //   fire dlc {appId, owned}       the player gets the DLC: DlcInstalled_t
+//   fire microTxn {orderId (text), authorized, appId}  the player answered an order in the overlay: MicroTxnAuthorizationResponse_t
+//   set refuseTicket, ticketResult  GetAuthTicketForWebApi returns 0 / its callback carries that EResult (the ticket is
+//                                 "ticket:<identity>", and the call log reads "GetAuthTicketForWebApi <identity>"); holdTicket
+//                                 sends no callback at all; CancelAuthTicket logs "CancelAuthTicket <handle>" (handles count from 7001)
 //   fire connected | disconnected SteamServersConnected_t, SteamServersDisconnected_t
 //   fire stray                    a SteamAPICallCompleted_t for a call nobody made
 //   fire remotePlayConnect {id, steamId, device, formFactor, width, height}  a guest joins: SteamRemotePlaySessionConnected_t
@@ -366,6 +375,9 @@ Json control(const Json& cmd) {
         flag("createBoards", g.createBoards);
         flag("failStats", g.failStats);
         flag("hold", g.hold);
+        flag("refuseTicket", g.refuseTicket);
+        flag("holdTicket", g.holdTicket);
+        if (cmd.contains("ticketResult")) g.ticketResult = cmd["ticketResult"].get<i32>();
         flag("noRemotePlay", g_noRemotePlay);
         if (cmd.contains("clock")) g.clock = cmd["clock"].get<i64>();
         if (cmd.contains("fileTimes"))
@@ -426,6 +438,12 @@ Json control(const Json& cmd) {
                 if (d.appId == app) d.owned = true;
             DlcInstalled d{app};
             push_callback(kDlcInstalled, bytes_of(d));
+        } else if (what == "microTxn") {
+            MicroTxnAuthorizationResponse m{};
+            m.appId = cmd.value("appId", 480u);
+            m.orderId = std::stoull(cmd.value("orderId", std::string("1")));
+            m.authorized = cmd.value("authorized", true) ? 1 : 0;
+            push_callback(kMicroTxnAuthorizationResponse, bytes_of(m));
         } else if (what == "connected") {
             push_callback(kSteamServersConnected, {});
         } else if (what == "disconnected") {
@@ -619,6 +637,28 @@ MOCK_API bool SteamAPI_ISteamUser_BLoggedOn(void* self) {
 MOCK_API u64 SteamAPI_ISteamUser_GetSteamID(void* self) {
     expect(self, &g_user, "ISteamUser::GetSteamID");
     return g.steamId;
+}
+
+MOCK_API u32 SteamAPI_ISteamUser_GetAuthTicketForWebApi(void* self, const char* identity) {
+    expect(self, &g_user, "ISteamUser::GetAuthTicketForWebApi");
+    const std::string id = identity ? identity : "";
+    record("GetAuthTicketForWebApi " + id);
+    if (g.refuseTicket) return 0;
+    const u32 handle = ++g.nextTicket;
+    GetTicketForWebApiResponse r{};
+    r.authTicket = handle;
+    r.result = g.ticketResult;
+    const std::string ticket = "ticket:" + id;
+    r.ticketLength = static_cast<i32>(ticket.size());
+    std::memcpy(r.ticket, ticket.data(), ticket.size());
+    // Steam sends the structure at full size; the plugin reads the length field.
+    if (!g.holdTicket) push_callback(kGetTicketForWebApiResponse, bytes_of(r));
+    return handle;
+}
+MOCK_API void SteamAPI_ISteamUser_CancelAuthTicket(void* self, u32 ticket) {
+    expect(self, &g_user, "ISteamUser::CancelAuthTicket");
+    record("CancelAuthTicket " + std::to_string(ticket));
+    log_line("CancelAuthTicket " + std::to_string(ticket));
 }
 
 // ISteamFriends.
@@ -1006,6 +1046,8 @@ MOCK_CHECK_SIGNATURE(SteamAPI_InitFlat, int, (char*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUserStats_RequestCurrentStats, bool, (void*))
 #endif
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck, bool, (void*))
+MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))
+MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamInBigPictureMode, bool, (void*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_ShowFloatingGamepadTextInput, bool, (void*, int, int, int, int, int))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_DismissFloatingGamepadTextInput, bool, (void*))

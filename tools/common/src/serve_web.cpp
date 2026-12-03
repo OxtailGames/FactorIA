@@ -293,11 +293,19 @@ int parse_request_head(std::string_view head, RequestHead& out) {
             const std::size_t n = static_cast<std::size_t>(std::stoul(std::string(value)));
             if (hasLength && n != out.contentLength) return 400;  // two lengths: how requests get smuggled
             hasLength = true;
+            out.hasContentLength = true;
             out.contentLength = n;
         } else if (name == "host") {
             if (out.hasHost && out.host != value) return 400;
             out.hasHost = true;
             out.host = std::string(value);
+        } else if (name == "transfer-encoding") {
+            out.hasTransferEncoding = true;
+        } else if (name == "x-forwarded-for") {
+            if (!out.forwardedFor.empty()) out.forwardedFor += ",";
+            out.forwardedFor += std::string(value);
+        } else if (name == "x-real-ip") {
+            out.realIp = std::string(value);
         } else if (name == "origin") {
             out.hasOrigin = true;
             out.origin = std::string(value);

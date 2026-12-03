@@ -32,6 +32,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/date.h"
+#include "fa/core/guarded_clock.h"
 #include "fa/core/image.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
@@ -119,6 +120,11 @@ public:
             if (auto sec = st->find("encryptionSecret"); sec != st->end() && sec->is_string())
                 secret = sec->get<std::string>();
     }
+    // The id the protected secret store (fa/platform/secret_store.h) keeps this game's save key and rollback counters under, so a
+    // sealed save (storage.set(.., {encrypt: true})) is also sealed with a key the save folder does not hold. "" (the default: a
+    // test host, a tool) means this host has no store: saves are sealed with the project's secret alone and a save that needs the
+    // store cannot be opened. An engine's host returns the project's id.
+    virtual std::string storage_secret_store_app() const { return {}; }
     virtual double fixed_dt() const = 0;
     // The renderer's target size in pixels (what `game.screenSize` reads on every call: cheap, no settings copy); without a
     // renderer, the project's display size. Hosts that keep that size at hand override it.
@@ -391,6 +397,23 @@ private:
 
 // Where `storage.*` keeps its data. Persistent: <user dir>/storage.json (default). Memory: never touches disk
 // (headless runs, tests). Test runs always use a fresh in-memory storage per test file, whatever the mode.
+// Where game.today() takes the date from (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "The date"): the device's clock as it is, the
+// device's clock checked against its monotonic clock (fa/core/guarded_clock.h), or the time the project's validator signed.
+enum class ClockSource { Device, Guarded, Validator };
+// A date and how far to trust it: "unchecked" (the device source), "ok", "unknown", "wentBack", "jumped" (the guarded source's
+// verdicts), "pending" and "unavailable" (the validator has not answered yet, or cannot be reached: the date is then the guarded one).
+struct TodayReading {
+    CalendarDate date;
+    std::string status;
+};
+// What the validator's time source knows now (fa/runtime/validator_clock.h makes it). Ok: utcMs is the signed time advanced to now.
+struct ValidatorTimeReading {
+    enum class State { Pending, Ok, Unavailable };
+    State state = State::Pending;
+    std::int64_t utcMs = 0;
+    std::string message;  // Unavailable: what is wrong and how to fix it
+};
+
 enum class StorageMode { Persistent, Memory };
 
 struct ScriptError {
@@ -601,6 +624,11 @@ public:
     // was loaded in memory; Memory never writes to disk).
     void set_storage_mode(StorageMode mode);
     StorageMode storage_mode() const;
+    // Makes the secret store ready for the saves (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"). The web needs it:
+    // its store answers later, so the game's save key (and the counters of the saves that carry one) are prepared here, at
+    // the start, and the values the first load could not open for that reason are opened when the answer arrives. Everywhere
+    // else the store answers at once and this does nothing. Call it after init and before the game reads its saves.
+    void prepare_secret_store();
     // storage.list: {mode, dir, keys: [{key, inMemory, onDisk, compressed, bytes?}], damaged: [{file, problem}]}. The keys the
     // running game holds plus the key files in the save folder (what the editor or a play run left), whatever the mode.
     // A test run only sees its own in-memory storage.
@@ -644,6 +672,18 @@ public:
     // The date is an input of the run: the host sets it once with set_start_date (EngineConfig::date), a test changes it with
     // set_date (game.setDate) and every test starts from the start date again. Nothing here reads the clock.
     CalendarDate today() const;
+    // game.today({ source }): "device" is today() (status "unchecked"); "guarded" and "validator" answer as described in script_clock.h.
+    // Without a live clock (tests, headless runs, replays) every source answers the run's date with status "ok".
+    TodayReading today(ClockSource source);
+    // The host has a window with the player's real clock (EngineConfig::liveClock): `reader` gives the device's wall and boot clocks
+    // (fa_platform's device_clock_reading) and the guarded clock keeps its anchor in the save folder (clock.json).
+    void set_live_clock(std::function<ClockReading()> reader);
+    // The time source of the "validator" clock source; without one that source says "unavailable" (and why) in a live run.
+    void set_validator_time(std::function<ValidatorTimeReading()> reader);
+    // game.advanceClock / game.rebootClock in tests: real time passes on an invented device (the wall clock and the monotonic clock
+    // together), or it restarts (new boot, monotonic clock from 0). "" when done, else the teaching error. A test starts without one.
+    std::string advance_clock(double seconds);
+    void reboot_clock();
     void set_start_date(const CalendarDate& date);
     // game.setDate: "" when done, else the teaching error of parse_calendar_date. `iso` may carry a time ("2026-03-14T23:59:30");
     // utcOffsetMinutes keeps the current offset unless one is given. Moving to another local day sends "app.dayChanged".
@@ -651,6 +691,18 @@ public:
     // The host read the clock again (the windowed runner, about once a minute and on focus or resume): game.today() follows it and,
     // when the local calendar day is not the one it was, the game event "app.dayChanged" goes to the scripts at once.
     void set_clock_date(const CalendarDate& now);
+
+    // ---- Tampering (`game.secure`, the speed-up check, `game.integrity().tamper`, `game.on("tampered")`). A host-side report
+    // that never takes part in the simulation: nothing here reads a clock.
+    // A secure value failed its check (kind "secure", detail = its name), or the speed check came to a verdict (kind "speed"):
+    // counts it and sends the game event "app.tampered" {kind, detail}; the scripts hear it when the events are dispatched.
+    void report_tamper(std::string_view kind, std::string_view detail);
+    // The speed check (fa/core/speed_watch.h) changed its verdict: game.integrity().tamper.speed follows it and a
+    // verdict of "suspected" raises "tampered" {kind: "speed"} at once (the event is dispatched before this returns),
+    // unlike a secure value's, which waits for the next dispatch. `voter` is the clock the wall clock sided with in
+    // that window ("steady", "platform" or "none"/empty); a clock it sided with goes into the event's detail. Only
+    // the windowed player calls it.
+    void set_speed_verdict(bool suspected, double ratio, std::string_view voter = {});
 
     // What happened to the app: the window gained or lost focus, or the app went to the background (mobile) or came back.
     // Sends the game event "app.<name>" to the scripts at once. Suspend, then, when factoria.json "pauseOnSuspend" is not false

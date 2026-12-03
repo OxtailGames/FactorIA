@@ -162,6 +162,9 @@ struct ExportProtect {
     std::string keyId;        // the signing key's id (16 hex characters), "" when the pack is not signed
     std::vector<std::string>
         keysCreated;  // what this export created in the key store, one sentence each (back them up)
+    // storage.encryptionSecret went into the player slot and the factoria.json of the pack has none (a project without the
+    // secret reports false). An Android export built from source puts it in with the Gradle task, after the export.
+    bool storageSecretInPlayer = false;
     // The load cost, measured on this machine right after the pack was written (wall-clock, rounded): the whole pack read
     // once through the protected reader and, for comparison, the same files in an unprotected pack. A player on another
     // machine differs; the numbers show the order of magnitude.

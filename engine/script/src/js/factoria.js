@@ -2345,7 +2345,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2372,6 +2372,78 @@
       return freezeAll({ ...rest, benchmark: bench });
     },
   });
+  // ---- game.secure(value, name?): a number that resists a memory editor (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`").
+  // The number is never stored as itself: its two 32-bit halves are XOR-ed with random masks that change on EVERY read and write, and
+  // a keyed check value sits beside them. A second copy (halves swapped, other masks, own check) is the "last good value": when the
+  // first copy fails its check the value is restored from it. The masks and the key start from the system's random source, which no
+  // simulation reads, so a replay still plays the same; the heap only ever holds masked words. What it stops: scanners that look for
+  // the number, for "changed" or "unchanged" values, and freezing an address. What it does not: a debugger, a modified game.
+  const secureScratch = new Float64Array(1);
+  const secureWords = new Int32Array(secureScratch.buffer);
+  const secureStates = new WeakMap();
+  const secureCheck = (w0, w1, k) => (Math.imul(w0 ^ k, 0x9E3779B1) ^ Math.imul((w1 + k) | 0, 0x85EBCA6B) ^ (k >>> 7)) | 0;
+  const secureNext = (st) => {  // xorshift128 over the instance's own seed words
+    let t = st.r3, x = st.r0;
+    st.r3 = st.r2; st.r2 = st.r1; st.r1 = x;
+    t ^= t << 11; t ^= t >>> 8;
+    st.r0 = (t ^ x ^ (x >>> 19)) | 0;
+    return st.r0;
+  };
+  const secureStore = (st, v) => {
+    secureScratch[0] = v;
+    const w0 = secureWords[0], w1 = secureWords[1];
+    const k = secureNext(st) | 1;
+    st.m0 = secureNext(st); st.m1 = secureNext(st); st.k = k;
+    st.a0 = (w0 ^ st.m0) | 0; st.a1 = (w1 ^ st.m1) | 0; st.ac = secureCheck(w0, w1, k);
+    st.n0 = secureNext(st); st.n1 = secureNext(st); st.j = secureNext(st) | 1;
+    st.b0 = (w1 ^ st.n0) | 0; st.b1 = (w0 ^ st.n1) | 0; st.bc = secureCheck(w1, w0, st.j);
+  };
+  const secureLoad = (st) => {
+    let w0 = st.a0 ^ st.m0, w1 = st.a1 ^ st.m1;
+    if (secureCheck(w0, w1, st.k) !== st.ac) {
+      if (!st.reported) { st.reported = true; N.tamper("secure", st.name); }
+      w1 = st.b0 ^ st.n0; w0 = st.b1 ^ st.n1;
+      if (secureCheck(w1, w0, st.j) !== st.bc) { w0 = 0; w1 = 0; }
+    }
+    secureWords[0] = w0; secureWords[1] = w1;
+    const v = secureScratch[0];
+    secureStore(st, v);  // a new mask on every read, and a damaged first copy is repaired
+    return v;
+  };
+  class SecureNumber {
+    constructor(value, name) {
+      const seed = N.secureSeed();
+      const st = { name, r0: seed[0] | 1, r1: seed[1], r2: seed[2], r3: seed[3], reported: false };
+      secureStore(st, value);
+      secureStates.set(this, st);
+    }
+    get value() { return secureLoad(secureStates.get(this)); }
+    set value(v) {
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`secure value${secureStates.get(this).name ? ` "${secureStates.get(this).name}"` : ""} takes a finite number, e.g. coins.value = 10, but got ${inspect(v)}`);
+      secureStore(secureStates.get(this), v);
+    }
+    add(n) {
+      if (typeof n !== "number" || !Number.isFinite(n)) throw new Error(`secure.add(n) expects a finite number, e.g. coins.add(5), but got ${inspect(n)}`);
+      const st = secureStates.get(this);
+      const v = secureLoad(st) + n;
+      if (!Number.isFinite(v)) throw new Error(`secure.add(${n}) would leave the value past what a number holds`);
+      secureStore(st, v);
+      return v;
+    }
+    get name() { return secureStates.get(this).name; }
+    get tampered() { return secureStates.get(this).reported; }
+    valueOf() { return this.value; }
+    toJSON() { return this.value; }
+    toString() { return String(this.value); }
+    [Symbol.toPrimitive](hint) { return hint === "string" ? String(this.value) : this.value; }
+  }
+  Object.freeze(SecureNumber.prototype);
+  const secureNumber = (value, name) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`game.secure(value, name) expects a finite number, e.g. game.secure(100, "coins"), but got ${inspect(value)}`);
+    if (name !== undefined && typeof name !== "string") throw new Error(`game.secure(value, name): name is an optional string such as "coins", but got ${inspect(name)}`);
+    return new SecureNumber(value, name === undefined ? "" : name);
+  };
+
   const game = {
     quit() { N.quit(); },
     get paused() { return N.timeInfo()[4] === 0; },
@@ -2399,16 +2471,30 @@
       };
       return deepFreeze(N.integrity());
     },
+    // game.secure(value, name?): a number kept masked in memory with a check value; read and write `.value`, or `.add(n)`. A failed check
+    // raises game.on("tampered") once and restores the last good value. See docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`".
+    secure(value, name) { return secureNumber(value, name); },
     // The calendar date: { year, month, day, weekday (0 = Sunday), hour, minute, second (the local time of day), utcOffsetMinutes,
-    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards) }. The player's
-    // real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed date
-    // (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay.
-    today() {
-      const t = N.today();
+    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards), clock: { source, status } }.
+    // The player's real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed
+    // date (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay. options.source chooses where it
+    // comes from: "device" (the default: the device's clock as it is), "guarded" (the device's clock checked against the device's
+    // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
+    // project's validator signed). clock.status says how far to trust it.
+    today(options) {
+      let source = "device";
+      if (options !== undefined) {
+        if (!isObj(options) || Array.isArray(options)) throw new Error(`game.today(options) expects an object like { source: "guarded" }, but got ${inspect(options)}`);
+        if (options.source !== undefined) source = options.source;
+      }
+      const sources = ["device", "guarded", "validator"];
+      const code = sources.indexOf(source);
+      if (code < 0) throw new Error(`game.today({ source }): source is "device" (default), "guarded" or "validator", but got ${inspect(source)}${typeof source === "string" && didYouMean(source, sources) ? ` (did you mean "${didYouMean(source, sources)}"?)` : ""}`);
+      const t = N.today(code);
       const pad = (n, w) => String(n).padStart(w, "0");
       const utc = Object.freeze({ year: t[8], month: t[9], day: t[10], iso: `${pad(t[8], 4)}-${pad(t[9], 2)}-${pad(t[10], 2)}` });
       return Object.freeze({ year: t[0], month: t[1], day: t[2], weekday: t[3], hour: t[5], minute: t[6], second: t[7], utcOffsetMinutes: t[4],
-        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc });
+        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc, clock: Object.freeze({ source, status: t[11] }) });
     },
     // True while the game's window has the focus (always true on a phone that is in the foreground).
     get focused() { return N.appState()[0]; },
@@ -2442,6 +2528,8 @@
       }
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
+      if (event === "tampered")
+        return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);
@@ -2519,22 +2607,53 @@
       if (!p) continue;  // asked for by an earlier test file or run
       storageJobs.delete(j.id);
       if (j.ok) p.resolve(j.bytes);
-      else p.reject(new Error(`storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
+      else p.reject(storageError(j.reason, `storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
     }
   }
+  // An Error that carries the typed reason of a secret store or account failure in .reason ("keyLost", "counterLost",
+  // "rolledBack", "unavailable", "busy", "notSignedIn", "otherAccount", "damaged"); a failure with no reason has none.
+  function storageError(reason, message) {
+    const e = new Error(message);
+    if (reason) e.reason = reason;
+    return e;
+  }
+  // What a native storage call answered: undefined / a job id, or { reason, message } for a secret store failure.
+  function storageThrow(answer) {
+    if (isObj(answer) && typeof answer.reason === "string") throw storageError(answer.reason, answer.message);
+    return answer;
+  }
   function storageReset() { storageJobs.clear(); }
-  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean } -> [compress, encrypt].
+  // The options of set / setAsync: { compress?, encrypt?, rollback?, cloud?, upload? } (booleans) -> [compress, encrypt, rollback, cloud, upload].
   function storageOptions(fn, options) {
-    if (options === undefined || options === null) return [false, false];
+    if (options === undefined || options === null) return [false, false, false, false, true];
     if (!isObj(options)) throw new Error(`${fn}: the options must be an object like { compress: true } or { encrypt: true }, but got ${inspect(options)}`);
+    const names = ["compress", "encrypt", "rollback", "cloud", "upload"];
     for (const k of Object.keys(options)) {
-      if (k === "compress" || k === "encrypt") continue;
-      const sug = closest(k, ["compress", "encrypt"]);
-      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress and encrypt.`);
+      if (names.includes(k)) continue;
+      const sug = closest(k, names);
+      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt, rollback, cloud and upload.`);
     }
-    for (const k of ["compress", "encrypt"])
+    for (const k of names)
       if (options[k] !== undefined && typeof options[k] !== "boolean") throw new Error(`${fn}: ${k} must be true or false, but got ${inspect(options[k])}`);
-    return [options.compress === true, options.encrypt === true];
+    if (options.rollback === true && options.encrypt !== true)
+      throw new Error(`${fn}: rollback needs encrypt: true (the counter lives inside the sealed file); use { encrypt: true, rollback: true}`);
+    if (options.cloud === true && options.encrypt !== true)
+      throw new Error(`${fn}: cloud needs encrypt: true (the save is sealed with a key bound to the platform account); use { encrypt: true, cloud: true}`);
+    if (options.upload === false && options.cloud !== true)
+      throw new Error(`${fn}: upload: false needs cloud: true (it keeps a save bound to the platform account from being copied to the cloud now); use { encrypt: true, cloud: true, upload: false }`);
+    return [options.compress === true, options.encrypt === true, options.rollback === true, options.cloud === true, options.upload !== false];
+  }
+  // A save sealed for the platform account is copied to the player's cloud (the file's text, under N.storageCloudName(key)) when the
+  // platform has cloud saves. Not awaited by set: a failure is a warning, the local file is the save.
+  function storageMirror(key) {
+    try {
+      if (!platform.has("cloudSave")) return;
+      const text = N.storageFileText(key);
+      if (!text) return;
+      platform.cloud.save(N.storageCloudName(key), text).catch((e) => console.warn(`storage.set(${JSON.stringify(key)}, value, { cloud: true }): the cloud copy was not saved (${e && e.message ? e.message : e}); the file on this device is saved`));
+    } catch (e) {
+      console.warn(`storage.set(${JSON.stringify(key)}, value, { cloud: true }): the cloud copy was not saved (${e && e.message ? e.message : e}); the file on this device is saved`);
+    }
   }
   const storage = {
     get(key, fallback, options) {
@@ -2554,21 +2673,91 @@
     },
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.set(key, value, options)", options);
-      N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt);
+      const [compress, encrypt, rollback, cloud, upload] = storageOptions("storage.set(key, value, options)", options);
+      storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback, cloud));
+      if (cloud && upload) storageMirror(key);
     },
     setAsync(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.setAsync(key, value, options)", options);
-      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt);
-      return new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
+      const [compress, encrypt, rollback, cloud, upload] = storageOptions("storage.setAsync(key, value, options)", options);
+      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback, cloud);
+      if (isObj(id)) return Promise.reject(storageError(id.reason, id.message));  // the secret store refused before the write began
+      const written = new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
+      return cloud && upload ? written.then((bytes) => { storageMirror(key); return bytes; }) : written;
     },
     size(key) { return N.storageSize(key); },
-    remove(key) { N.storageRemove(key); },
+    // Removes the value and its file, and the cloud copy of a save made with { cloud: true } (best effort: a failure is a warning).
+    remove(key) {
+      if (!N.storageRemove(key)) return;
+      try {
+        if (platform.has("cloudSave")) platform.cloud.remove(N.storageCloudName(key)).catch((e) => console.warn(`storage.remove(${JSON.stringify(key)}): the cloud copy was not removed (${e && e.message ? e.message : e})`));
+      } catch (e) {
+        console.warn(`storage.remove(${JSON.stringify(key)}): the cloud copy was not removed (${e && e.message ? e.message : e})`);
+      }
+    },
     // The keys of the game's own values; the engine's ("factoria.analytics", "factoria.remoteConfig": the player's analytics
     // answer and the cached remote config) are not listed. clear() removes them too: the player is asked again.
     keys() { return N.storageKeys().filter((k) => !k.startsWith("factoria.")); },
     clear() { N.storageClear(); },
     get corrupt() { return N.storageCorrupt(); },
+    // The sealed values that did not open at the load: [{ key, reason, message, cloud }]; cloud: true when the player's cloud holds a
+    // copy that storage.restoreFromCloud(key) can bring back (docs: "Encrypted saves").
+    get problems() { return N.storageProblems(); },
+    // Brings back the cloud copy of a save made with { cloud: true }: resolves when the value is in storage, rejects (an Error with
+    // .reason when a check failed) and changes nothing otherwise. Storage is the game's, not a scene's: the result is applied even
+    // when the scene changed while the cloud answered.
+    async restoreFromCloud(key, options) {
+      if (typeof key !== "string" || key === "") throw new Error(`storage.restoreFromCloud(key, options?): key must be a non-empty string, but got ${inspect(key)}`);
+      let force = false;
+      if (options !== undefined && options !== null) {
+        if (!isObj(options)) throw new Error(`storage.restoreFromCloud(key, options?): the options must be an object like { force: true }, but got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "force") continue;
+          const sug = closest(k, ["force"]);
+          throw new Error(`storage.restoreFromCloud(key, options?): unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The only option is force.`);
+        }
+        if (options.force !== undefined && typeof options.force !== "boolean") throw new Error(`storage.restoreFromCloud(key, options?): force must be true or false, but got ${inspect(options.force)}`);
+        force = options.force === true;
+      }
+      if (!platform.has("cloudSave"))
+        throw new Error(`storage.restoreFromCloud(${JSON.stringify(key)}): this platform has no cloud saves (platform.has("cloudSave") is false), so there is no copy to bring back`);
+      const text = await platform.cloud.load(N.storageCloudName(key));
+      if (text === undefined)
+        throw new Error(`storage.restoreFromCloud(${JSON.stringify(key)}): the player's cloud holds no copy of '${key}' (it is saved there by storage.set(key, value, { encrypt: true, cloud: true }) while the player is signed in)`);
+      if (typeof text !== "string")
+        throw storageError("damaged", `storage.restoreFromCloud(${JSON.stringify(key)}): the cloud entry is not a save written by storage.set; nothing was changed`);
+      storageThrow(N.storageRestore(key, text, force));
+    },
+    // Reads the cloud copy of a save made with { cloud: true } WITHOUT changing anything: resolves with its value, undefined when the
+    // cloud holds none, rejects (an Error with .reason) when it does not open with this account. This device's save counters are not
+    // asked: the copy may come from another device (the Slots kit compares its own record counter to find a newer copy).
+    async peekCloud(key) {
+      if (typeof key !== "string" || key === "") throw new Error(`storage.peekCloud(key): key must be a non-empty string, but got ${inspect(key)}`);
+      if (!platform.has("cloudSave"))
+        throw new Error(`storage.peekCloud(${JSON.stringify(key)}): this platform has no cloud saves (platform.has("cloudSave") is false)`);
+      const text = await platform.cloud.load(N.storageCloudName(key));
+      if (text === undefined || text === null) return undefined;
+      if (typeof text !== "string")
+        throw storageError("damaged", `storage.peekCloud(${JSON.stringify(key)}): the cloud entry is not a save written by storage.set`);
+      const r = N.storagePeekCloud(key, text);
+      if (r.reason !== undefined) storageThrow(r);
+      return r.value;
+    },
+    resetProtection(key, options) {
+      if (isObj(key) && options === undefined) { options = key; key = undefined; }  // resetProtection({ force: true })
+      if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?, options?): key must be a non-empty string or nothing, but got ${inspect(key)}`);
+      let force = false;
+      if (options !== undefined && options !== null) {
+        if (!isObj(options)) throw new Error(`storage.resetProtection(key?, options?): the options must be an object like { force: true }, but got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "force") continue;
+          const sug = closest(k, ["force"]);
+          throw new Error(`storage.resetProtection(key?, options?): unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The only option is force.`);
+        }
+        if (options.force !== undefined && typeof options.force !== "boolean") throw new Error(`storage.resetProtection(key?, options?): force must be true or false, but got ${inspect(options.force)}`);
+        force = options.force === true;
+      }
+      storageThrow(N.storageResetProtection(key === undefined ? "" : key, force));
+    },
   };
 
   // rng.create(seed): an independent seeded generator that never touches the world RNG (see rng in docs/SCRIPTING.md).
@@ -2992,7 +3181,7 @@
   // (docs/PLATFORM.md). Every call returns a Promise. A programmer's mistake (an id the catalog in factoria.json does not
   // declare, a wrong argument) throws at once; a store failure rejects with an Error that has .code and .hint. Answers that
   // arrive later settle the promises, and events reach platform.on listeners, at the start of the next engine frame.
-  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "http"];
+  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "http", "wallet"];
   const PLATFORM_EVENTS = ["purchase", "overlay", "player", "remotePlay"];
   const platformPending = new Map();  // request id -> { resolve, reject, label, map }
   let purchaseBacklog = [];           // purchase events nobody was listening for: a paid transaction is never lost
@@ -3033,6 +3222,36 @@
     });
   }
   const noResult = () => undefined;
+  // With Steam the player is proved by a session ticket (the validator asks Steam who it belongs to); every other store sends none.
+  // A ticket is kept for a minute and the calls in that minute share it: each one would otherwise start a ticket in Steam that
+  // stays alive on the player's account (the steam plugin cancels every ticket five minutes after it gave it, so a ticket reused for
+  // one minute is always far inside its life; keep this well under the plugin's 300 s).
+  const STEAM_PROOF_REUSE_MS = 60000;
+  let steamChallengeCounter = 0;
+  let steamProofKept = null;  // { player, at, proof: { ticket, identity } }
+  let steamProofAsking = null;  // { player, promise }: a ticket that Steam is still making
+  let steamClockSkewMs = 0;  // game.advanceClock in a test moves the time the kept ticket is judged by (every test starts at 0)
+  const steamNowMs = () => N.nowMs() + steamClockSkewMs;
+  async function steamTicketProof() {
+    const info = N.platformInfo();
+    if (info.backend !== "steam" || !info.services.includes("integrity")) return {};
+    const player = info.player && info.player.id ? info.player.id : "x";
+    if (steamProofKept && steamProofKept.player === player && steamNowMs() - steamProofKept.at < STEAM_PROOF_REUSE_MS) return steamProofKept.proof;
+    if (steamProofAsking && steamProofAsking.player === player) return steamProofAsking.promise;
+    const challenge = `factoria-wallet-${++steamChallengeCounter}-${player}`;
+    const asking = { player, promise: null };
+    asking.promise = platformCall("integrity.token", "platform.wallet (Steam ticket)", { challenge }).then((r) => {
+      if (steamProofAsking === asking) steamProofAsking = null;
+      const proof = { ticket: r.token, identity: challenge };
+      steamProofKept = { player, at: steamNowMs(), proof };
+      return proof;
+    }, (e) => {
+      if (steamProofAsking === asking) steamProofAsking = null;
+      throw e;
+    });
+    steamProofAsking = asking;
+    return asking.promise;
+  }
   // A backend answers the entries of a daily or weekly board as { entries, periodStart, periodEnd } when its store says when the
   // period runs; the game still gets the array, with those two as properties of it (ISO 8601 UTC text).
   function leaderboardEntries(r) {
@@ -3082,7 +3301,8 @@
     // True in a shipped game, false in development runs and tests: switch off what is only for development with it.
     get release() { return N.platformInfo().release === true; },
     // Does the backend offer the service? One of "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
-    // "presence", "integrity", "ads", "remotePlay", "http" (http.fetch: false when the system's HTTP client cannot run on this computer).
+    // "presence", "integrity", "ads", "remotePlay", "http" (http.fetch: false when the system's HTTP client cannot run on this computer),
+    // "wallet" (platform.wallet: true when the game has a validator, factoria.json platform.validator.url).
     has(service) {
       if (!PLATFORM_SERVICES.includes(service)) {
         const sug = closest(String(service), PLATFORM_SERVICES);
@@ -3120,9 +3340,19 @@
     leaderboards: {
       // options.day: "YYYY-MM-DD" on a daily board, to write the board of another day (default: the local date, game.today().iso;
       // game.today().utc.iso, passed to submit and entries alike, gives one board worldwide).
+      // options.proof: "replay" (the validator plays the run's input recording again and accepts only the same score; the board
+      // declares "proof": "replay"), "limits" (it refuses scores the board's declared limits make impossible) or "none" (the
+      // default: the store takes the score as submitted). options.level and options.timeMs (the run's time) feed the limits.
       submit(id, score, options = {}) {
         const o = isObj(options) ? options : {};
-        return platformCall("leaderboards.submit", platformLabel("leaderboards.submit", [id, score]), { id, score, day: o.day });
+        const args = { id, score, day: o.day, proof: o.proof, level: o.level, timeMs: o.timeMs };
+        const label = platformLabel("leaderboards.submit", [id, score]);
+        const info = N.platformInfo();
+        // With Steam a proved score carries the player's session ticket: the validator asks Steam whose score it is. A ticket that
+        // cannot be made only leaves it out (a score without proof does not need one; the validator says so for one that does).
+        if (info.backend === "steam" && info.services.includes("integrity"))
+          return steamTicketProof().then((proof) => platformCall("leaderboards.submit", label, Object.assign(args, proof)), () => platformCall("leaderboards.submit", label, args));
+        return platformCall("leaderboards.submit", label, args);
       },
       // range: "top" (default), "around" (the player's neighbours) or "friends"; count 1..100 (default 10); day: "YYYY-MM-DD" on a
       // daily board (the board of that day instead of today's, keyed as submit wrote it).
@@ -3152,7 +3382,8 @@
       // Titles and prices as the store shows them (ids: catalog ids; all products when omitted).
       products(ids) { return platformCall("purchases.products", platformLabel("purchases.products", [ids]), ids === undefined ? {} : { ids }); },
       // Resolves { status: "purchased" | "pending" | "cancelled", productId, transactionId?, receipt? }. Finish a purchased
-      // transaction once the game delivered the goods.
+      // transaction once the game delivered the goods. With platform.purchases.validate on, "purchased" also carries
+      // validated: true and the validator's entitlement, and "pending" carries the reason the validator was not reached.
       buy(id) { return platformCall("purchases.buy", platformLabel("purchases.buy", [id]), { id }); },
       finish(transactionId) { return platformCall("purchases.finish", platformLabel("purchases.finish", [transactionId]), { transactionId }, noResult); },
       restore() { return platformCall("purchases.restore", "platform.purchases.restore()", {}); },
@@ -3183,6 +3414,18 @@
       get audience() { return N.platformInfo().audience; },
       // The answer of setUnderAge: true or false, true for a children's game, null while the game has not asked.
       get underAge() { return N.platformInfo().underAge; },
+    },
+    wallet: {
+      // The currency the game's validator keeps for the player (docs/platform/PLATFORM_VALIDATOR.md, "Currency kept on the server").
+      // The number is the server's: the game keeps none. balance() resolves { balances: { gems: 120 }, verified }; spend(currency,
+      // amount, key, reason?) resolves { balance, balances, duplicate, verified } and rejects with code "insufficient_funds",
+      // "idempotency_conflict", "player_not_verified", "network" (nothing is known: ask the same spend again with the same key)...
+      // `key` names ONE spend: the same key asked again takes nothing more, so keep it until the call answered.
+      async balance() { return platformCall("wallet.balance", "platform.wallet.balance()", await steamTicketProof()); },
+      async spend(currency, amount, key, reason) {
+        const proof = await steamTicketProof();
+        return platformCall("wallet.spend", platformLabel("wallet.spend", [currency, amount, key, reason]), Object.assign({ currency, amount, key, reason }, proof));
+      },
     },
     integrity: {
       // challenge: a nonce the game's server made (16 to 500 characters of URL-safe Base64). Resolves { token }: a signed
@@ -4875,12 +5118,19 @@
   const gameApiBase = {
     get paused() { return game.paused; },
     set paused(v) { game.paused = v; },
-    today() { return game.today(); },
+    today(options) { return game.today(options); },
     get focused() { return game.focused; },
     // setDate("2026-10-23"): the date game.today() answers until the test ends (every test starts from the date of the run:
     // 2026-01-01, or --date). An impossible date (2026-02-29) or a wrong shape throws and says what is wrong.
     // The string may carry a time ("2026-10-23T23:59:30"; midnight otherwise) and options.utcOffsetMinutes sets the time zone. A move
     // to another local day sends the "dayChanged" event to game.on listeners once.
+    // Test hooks of game.secure and the speed check: tamperSecure(s) damages the first masked copy of `s` as a memory editor would,
+    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio, voter) says what the
+    // windowed player's clock comparison would (voter: "steady" or "platform", the clock the wall clock sided with, or "none": neither,
+    // which is always the case on the web).
+    tamperSecure(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.tamperSecure(s) expects a value made by game.secure(), but got ${inspect(s)}`); st.a0 ^= 0x5a5a5a5a; },
+    secureBits(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.secureBits(s) expects a value made by game.secure(), but got ${inspect(s)}`); return [st.a0, st.a1, st.ac]; },
+    speedVerdict(suspected, ratio = 2, voter = "") { N.testSpeedVerdict(!!suspected, ratio, String(voter)); },
     setDate(iso, options = {}) {
       if (typeof iso !== "string") throw new Error(`game.setDate(iso) expects a string like "2026-10-23" or "2026-10-23T23:59:30", but got ${inspect(iso)}`);
       const off = isObj(options) ? options.utcOffsetMinutes : undefined;
@@ -4888,6 +5138,20 @@
       const err = N.testSetDate(iso, off);
       if (err) throw new Error(err);
     },
+    // advanceClock(seconds): real time passes on the invented device the guarded clock reads: its wall clock (the date game.today()
+    // answers) and its monotonic clock move together. After game.setDate(), which moves only the wall clock (a player who sets the clock),
+    // the "guarded" source says "wentBack" or "jumped" and keeps counting from the monotonic clock. rebootClock(): the device restarts (a
+    // new boot, the monotonic clock from 0), so only "not before the last time seen" can be checked. Every test starts without them:
+    // the "guarded" and "validator" sources answer the test's date with status "ok" until one is called; the "validator" source then
+    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change. It also ages the
+    // Steam ticket that platform.wallet keeps (60 s of reuse).
+    advanceClock(seconds) {
+      if (typeof seconds !== "number") throw new Error(`game.advanceClock(seconds) expects a number of seconds, like 3600 for an hour, but got ${inspect(seconds)}`);
+      const err = N.testAdvanceClock(seconds);
+      if (err) throw new Error(err);
+      steamClockSkewMs += seconds * 1000;  // the wallet's kept Steam ticket ages with it
+    },
+    rebootClock() { N.testRebootClock(); },
     // suspend() / resume(): the app goes to the background and comes back, as on a phone: sends the "suspend" / "resume" event to
     // game.on listeners at once and, with pauseOnSuspend (default), freezes the game and the music in between. focus() / blur():
     // the window gains or loses the focus (game.focused). Every test starts focused and running.
@@ -5326,6 +5590,7 @@
       N.setTimeScale(1); pausedScale = null; tweens.reset();
       N.feelCancel(null); N.feelSet("reduceMotion", null); N.feelSet("reducedEffects", null);  // no effect, hit-stop or accessibility choice carries over
       N.testAppReset();
+      steamClockSkewMs = 0; steamProofKept = null; steamProofAsking = null;  // no ticket kept with a skewed time leaks into the next test
       // The fake's test ad ends "watched" and the consent sheets say granted again (the rest of the fake lasts the file).
       try { fa.call("platform.set_ad", { outcome: "watched", gdpr: "granted", tracking: "authorized" }); } catch (e) { /* a real backend: nothing to reset */ }
       const start = N.nowMs();

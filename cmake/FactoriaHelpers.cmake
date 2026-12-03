@@ -170,6 +170,10 @@ endfunction()
 # FA_FS_WINDOWS_RULES in the environment of the ctest run wins, so `FA_FS_WINDOWS_RULES=0 ctest` turns it off for one run.
 # Every test also gets FA_CACHE_DIR=<build dir>/test-cache (fs::cache_dir(), the shader cache), so a test run never writes the
 # user's real cache folder; delete the folder to start a run with a cold cache.
+# And FA_SECRET_STORE_DIR=<build dir>/test-cache/secret-store/<test name> (fa/platform/secret_store.h, "Test seam"): the
+# doctest main (cmake/doctest_main.cpp) and the `factoria` binary point the secret store there, so no test reads or writes the
+# real keychain, Credential Manager or keyring, and two tests that run at once never share a key. The library itself never
+# reads the variable, so an exported player ignores it; no test of a player needs it (no example game uses the store).
 # And FACTORIA_PROJECT_TRUST_FILE=<build dir>/test-cache/trust/<test name>/project-trust.json (fa/tooling/project_trust.h), one
 # record per test, so a test that makes a project never writes the user's real trust record and two tests that run at once
 # never share one. A doctest executable replaces it with a record of its own process (cmake/doctest_main.cpp), which also
@@ -182,6 +186,8 @@ function(add_test)
     if("${ARGV0}" STREQUAL "NAME")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT "FA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
         string(MAKE_C_IDENTIFIER "${ARGV1}" _fa_trust_id)
+        set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT
+                     "FA_SECRET_STORE_DIR=${CMAKE_BINARY_DIR}/test-cache/secret-store/${_fa_trust_id}")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT
                      "FACTORIA_PROJECT_TRUST_FILE=${CMAKE_BINARY_DIR}/test-cache/trust/${_fa_trust_id}/project-trust.json")
     endif()

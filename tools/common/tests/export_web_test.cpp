@@ -15,6 +15,7 @@
 #include <encoder/basisu_miniz.h>
 
 #include "fa/core/build_info.h"
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/pack.h"
@@ -723,6 +724,35 @@ void set_protect(const std::string& proj, bool encrypt, bool sign) {
 }
 
 }  // namespace
+
+TEST_CASE("export web --release with export.protect: the storage secret is in the wasm's slot, not in the pack") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_protect(proj, true, true);
+    const std::string secret = "web-secret-0123456789abcdef0123456789abcdef0123456789abcdef";
+    {
+        const stdfs::path file = stdfs::path(proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["storage"]["encryptionSecret"] = secret;
+        testing::write_all(file, j->dump(2));
+    }
+    auto r = export_project(protected_web_options(tmp, proj, true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->protect.storageSecretInPlayer);
+    const stdfs::path root = r->outputDir;
+    auto slot = read_player_slot((root / "factoria_player.wasm").string());
+    REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
+    CHECK(slot->hasStorageSecret);
+    CHECK(slot->storageSecretLength == secret.size());
+    CHECK(slot->storageSecretSha256 == crypto::hex_encode(crypto::sha256(crypto::as_bytes(secret))));
+    // The slot holds it behind the mask: no file of the export carries it in the clear.
+    for (const auto& entry : stdfs::recursive_directory_iterator(root)) {
+        if (!entry.is_regular_file()) continue;
+        CHECK_MESSAGE(testing::read_all(entry.path()).find(secret) == std::string::npos,
+                      entry.path().filename().string());
+    }
+}
 
 TEST_CASE("export web --release with export.protect: the wasm that ships carries the keys and the pack needs them") {
     testing::TempDir tmp;

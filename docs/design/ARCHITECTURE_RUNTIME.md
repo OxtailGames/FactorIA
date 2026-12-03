@@ -120,6 +120,103 @@ request is `(method, args)` and gets one answer, a result or `{code, message, hi
   every connection without events; reconnects with backoff run in `factoria.js` on the engine clock.
 Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTICS.md](../ANALYTICS.md).
 
+## Secret store
+`fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
+not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a
+counter that refuses an older save put back. The saves use it (`engine/script/src/script_storage.cpp`: key `save`, info
+`factoria.storage.v2`, one counter per `{rollback: true}` key; docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"); no other
+script API reaches it, the rest is C++ for the engine's own features.
+- **Keys never leave the store.** `secret_store_derive(appId, name, info)` returns HMAC-SHA256(key, info), never the key, so
+  a backend whose key cannot be read (a non-extractable WebCrypto key, an Android Keystore key) computes it itself. The
+  key is made the first time (32 bytes from the OS CSPRNG, or a key the system makes) together with the counter of the same
+  name at 0, and the same `info` gives the same bytes in every run. `secret_store_counter` reads a counter (nothing when it
+  was never made); `secret_store_raise_counter` refuses a lower value (`SecretStoreFailure::Refused`) and changes nothing.
+  `secret_store_erase` removes both items of a name and their marks. `secret_store_last_failure()` says why the last call
+  on the thread failed (`InvalidArgument`, `Refused`, `Busy`, `Unavailable`, `Damaged`, `SystemError`, `KeyLost`,
+  `CounterLost`), so a caller tells a rollback from a locked keyring without reading text.
+- **Where.** macOS and iOS: Keychain generic-password items (service = the app id, account `factoria.key.<name>` /
+  `factoria.counter.<name>`, `kSecAttrAccessibleAfterFirstUnlock`, never synchronized: an encrypted backup carries them with
+  the app's files). Windows: the key as a DPAPI blob (user scope, entropy bound to app id and name) in
+  `%LOCALAPPDATA%\<app id>\secret-store\<name>.dpapi`, the counter as a generic credential `FactorIA/<app id>/counter/<name>`
+  of the Credential Manager (local machine), so copying the app's folder back does not bring back an older counter. Linux:
+  the Secret Service through libsecret loaded with `dlopen` (nothing linked; schema `org.factoria.SecretStore`, attributes
+  `app` and `item`, the default keyring). Android: an HMAC-SHA256 key of the Android Keystore per name (alias
+  `factoria/<app id>/key/<name>`, StrongBox when the device has it, else the TEE; `hardwareBacked` comes from the key's
+  `KeyInfo`), and the counter a file `<name>.counter` in `getNoBackupFilesDir()/<app id>/secret-store/` signed with the
+  Keystore key `factoria/<app id>/counter-mac`, so an edited file is `Damaged`; a restore of the whole data folder (root, a
+  device backup that holds it) brings back an older counter with a valid signature and is not detected. The JNI calls run
+  on any thread (it attaches the ones Java does not know), delete their local references and turn a Java exception into
+  `SystemError` with its text. The web: a non-extractable WebCrypto HMAC key per name and the counter as decimal text in
+  IndexedDB (database `factoria-secret-store`, store `items`, keys `<app id>/key/<name>`, `/counter/`, `/key-made/`,
+  `/counter-made/`). Where the desktop system store does not answer (no libsecret, no D-Bus session, no keyring as in
+  Steam Deck's game mode, a Windows session without the Credential Manager): the file fallback, a random key file and a
+  counter file readable by the user only (`fs::write_private`, atomic replace; a key file is only ever created) in
+  `<app data>/<app id>/secret-store/` (macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, Linux
+  `$XDG_DATA_HOME` or `~/.local/share`). It protects nothing against the player, and `secret_store_info()` says so. Android
+  and the web have no file fallback: a key made in a file would not be found once the system store answers, so the call
+  fails with `Unavailable` instead.
+- **Asynchronous stores (the web).** IndexedDB and WebCrypto answer later, so `secret_store_prepare(appId, names, done)`
+  loads the counters and marks of `names`, and `secret_store_prepare_derive(appId, derivations, done)` makes the missing
+  keys and computes the HMACs ahead; `done` runs on a later frame. The synchronous calls answer from that memory and fail
+  with `Unavailable`, naming the function to call, for what was not prepared (and with the reason of the last failed
+  prepare: private browsing, storage denied for the site, a page that is not a secure context). A counter raise updates
+  memory at once and IndexedDB a moment later (a write keeps the higher of the stored and the new value, so two tabs
+  merge); an erase forgets the name in memory at once (a prepare in flight for it then fails with `Busy`). The page keeps
+  at most `kSecretStoreMaxPreparedDerivations` (4096) derivations; a prepare past it fails with `InvalidArgument`. On every
+  other platform the two prepares only check the names and call `done` before they return.
+- **One place per app.** The first item of an app writes `<app data>/<app id>/secret-store/backend` (`keychain` on iOS,
+  `keychain-dp` / `keychain-login` on macOS, `dpapi+credman`, `secret-service`, `android-keystore` or `file`) under the
+  app's lock, once that item is stored; later calls use that store even when another one is there now, and fail with
+  `Unavailable` when it is not reachable, so a key never silently changes (a Linux game whose keys are in the desktop
+  keyring fails in a session without it; it does not make new keys in a file). A damaged item (wrong size, not a number, a
+  DPAPI blob of another user, a counter file with a bad signature) is `Damaged` and never replaced. The web has one store
+  and no record; `secret_store_use_directory` writes none either.
+- **Made once, missed when gone.** Every store shows its items to the player (Keychain Access, the Credential Manager,
+  Seahorse, KWallet, the browser's site data list a key and a counter with a Remove button; a counter's value is not
+  secret), so making an item also leaves a mark next to the record (`<name>.key-made`, `<name>.counter-made`; IndexedDB
+  entries on the web). A marked item that is gone is `KeyLost` or `CounterLost`, never a fresh start: no new key that would
+  turn every sealed save unreadable, no counter back at 0 that would accept a save put back; a counter missing next to its
+  key is `CounterLost` too. A store that answers "not found" for an item it cannot see right now is not taken at its word:
+  before a marked item is reported lost, Linux checks whether the default keyring is locked (the player dismissed the
+  unlock prompt) and then fails with `Unavailable` ("unlock the keyring"), and a macOS build without the entitlement of an
+  app recorded in the data protection keychain gets `Unavailable`, never "absent". The game decides (tell the player,
+  start over with `secret_store_erase`). Deleting the items and the app's whole data folder looks like a new install.
+- **Android backups.** Keystore keys never leave the device, and the no-backup folder (marks, record, counters) is never
+  backed up. The exported player turns Auto Backup off (`android:allowBackup="false"`), but a device-to-device transfer
+  (Android 12 and later) still copies the app's other files: on the new device the save files arrive without their key,
+  marks and counters, so it looks like a new install, a new key is made, and saves sealed with the old key do not open
+  there (no `KeyLost`: nothing on the new device says a key existed). A game either keeps sealed saves out of the transfer
+  (an `android:dataExtractionRules` file that excludes their folder) or lives with it: it tells the player that a sealed
+  save that does not open came from another device, and starts over or ignores it.
+- **Threads and processes.** Every call is synchronous and takes the store's process mutex (the first call probes the
+  system store before it, so a slow probe holds up only the callers that need it); key creation and counter updates also
+  take an OS lock on `<folder>/lock` (`flock`, `LockFileEx`; the system releases it when a process dies), and the key is
+  read again under that lock, so two copies of a game make one key and never lower a counter. A lock held longer than 5 s
+  (a safety net) is `Busy`, as is a file another program holds open on Windows. Calls cost milliseconds: at load and save
+  time, never per frame or on the editor's UI thread.
+- **macOS signing.** The data protection keychain needs an app signed with a `keychain-access-groups` (or
+  `com.apple.application-identifier`) entitlement; the store reads the running program's entitlements
+  (`SecTaskCopyValueForEntitlement`) and otherwise uses the login keychain (ad hoc, unsigned, and Developer ID builds
+  without that entitlement). The record names the keychain that holds the app's first item (where it was found, or where
+  it was made), so an old login-keychain item stays readable under its record, and a build that cannot open the recorded
+  keychain gets `Unavailable`, never new keys in the other one. macOS ties a login-keychain item to the code signature that made it: a
+  Developer ID signature keeps access across updates, an ad hoc one changes with every build, so macOS may ask the player
+  to allow access after an update. A sandboxed Mac App Store build reaches the keychain through its team's access group;
+  its app data folder is inside its container.
+- **Which store a run uses.** `ScriptHost::storage_secret_store_app()` is empty by default (a script test: no store); the
+  `Engine` returns `project.id`, so the editor, `factoria run` and `storage.list` use the real OS store under the project's
+  id when `FA_SECRET_STORE_DIR` is unset, and a dev machine's saves are sealed for that machine. A local macOS build is ad hoc
+  signed, so after a rebuild the Keychain may ask once more (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves", on your own machine).
+  Saves: a v1 file is sealed again as v2 at load and the store counter `sv-migrated` marks the device as moved (a v1 file is
+  refused as `rolledBack` after it); a plain `set` never replaces a v2 file or a key with a problem with a v1 one.
+- **Tests never touch the real store.** The library never reads the environment. The hosts do: the doctest main of every
+  test executable and the `factoria` binary call `secret_store_use_directory` with `FA_SECRET_STORE_DIR` when it is set
+  (ctest gives each test its own `<build>/test-cache/secret-store/<test>`, `base_child_env` passes it to child processes;
+  a test executable run by hand makes a temporary folder of its own). No player test needs it: an exported player ignores
+  the variable and no example uses the store. The platform tests run the file and memory backends and an in-memory system
+  store behind the same seam the platform files use (`use_fake_system`: records, marks, `KeyLost`, the file fallback rule);
+  the real store runs only with `FA_TEST_REAL_SECRET_STORE=1` (it can show a keychain prompt).
+
 ## Localization
 Text lives in string tables, `locales/<language>.json`, and the engine shows the player's language (docs:
 [LOCALIZATION.md](../LOCALIZATION.md)).
@@ -139,6 +236,34 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
 - **The tools** (`fa_tooling`) check the tables and fonts in `factoria validate` (`validate_localization.cpp`, with
   `FontCoverage` from `fa_render`) and register `i18n.export` / `i18n.import` (`translations.cpp`: CSV and XLIFF 1.2 in
   `translations_formats.cpp`). Both read the tables through the same `read_table` (`localization_tables.cpp`).
+
+## The clock the game can trust
+`game.today({ source })` (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Where the date comes from") has three sources and one rule for tests.
+- **The device clocks** are `fa_platform` (`fa/platform/boot_clock.h`: `boot_clock_now()`, `boot_clock_ms()` (the clock without the id, for the per-frame speed check) and `device_clock_reading()`, one
+  `boot_clock_<platform>` file each, like `local_date.h` a place where the engine reads the real time). The monotonic clock counts
+  the time the device sleeps: Linux and Android `CLOCK_BOOTTIME`, macOS and iOS `mach_continuous_time`, Windows the interrupt time
+  read from the kernel's shared page, `KUSER_SHARED_DATA` (up to 15.6 ms; an API hook on `GetTickCount64` does not see it, which is
+  why it is not that call; `GetTickCount64` only when the page reads 0), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
+  `/proc/sys/kernel/random/boot_id` on Linux and Android, `kern.bootsessionuuid` (else `kern.boottime`) on Apple systems.
+  Where the system gives none (an Android app that may not read boot_id) and always on Windows (the registry's
+  `PrefetchParameters` `BootId` belongs to the prefetcher: it may be absent or stop counting with SysMain off, and a
+  stale id would make two boots one; that the interrupt time keeps counting across hibernation is to be checked on a
+  Windows machine), `process_session_id()` stands in: random, made once per process, so a run is checked inside and
+  every new run is another boot. The web has no id (browsers stop `performance.now()` in sleep, so a page cannot tell
+  that from a reload): every read there is "another boot", status `unknown`, and only the last time seen is checked.
+- **The guard** is pure logic in `fa_core` (`fa/core/guarded_clock.h`, `guard_clock(anchor, reading)`): the anchor, the tolerance and
+  the verdicts `ok`, `unknown`, `wentBack` and `jumped` are specified in that header's comment and in the script docs, and tested
+  with invented readings. `ScriptClock` (`engine/script/src/script_clock.cpp`) owns the anchor of a run: it saves it to
+  `<user dir>/clock.json` (`fs::write_bytes`, about once a minute, on the first read and on a new boot; a persistent-storage game
+  only, a Memory-storage run keeps it in memory; after a failed write it warns once and tries again a minute of trusted
+  time later) and reads the device through a function the host installs.
+- **The validator source** is `ValidatorTimeSource` in `fa_runtime` (`fa/runtime/validator_clock.h`): `POST /v1/time` through the
+  `ValidatorClient`, one request in flight, the answer applied on whatever thread it arrives on under a lock, advanced with the
+  monotonic clock, refreshed every `kValidatorTimeRefreshMs` and retried after `kValidatorTimeRetryMs` when it failed.
+- **Only a host with a window reads the real clocks** (`EngineConfig::liveClock`, set by the windowed runner and the editor's play
+  mode; the validator client for the time is created when `liveClock` is on and `platform.validator.url` is set). Everything else
+  (tests, headless, `call`, `mcp`, replays) keeps `EngineConfig::date`: every source answers it with status `ok`. A test moves an
+  invented device with `game.advanceClock` / `game.setDate` / `game.rebootClock`; each test starts without one.
 
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works

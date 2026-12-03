@@ -8,6 +8,7 @@
 #include "fa/authoring/authoring.h"
 #include "fa/cli/cli.h"
 #include "fa/core/dll_search.h"
+#include "fa/platform/secret_store.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/project_trust.h"
 
@@ -38,6 +39,19 @@ static void put_self_on_path(const char* argv0) {
 #endif
 }
 
+// FA_SECRET_STORE_DIR points the secret store at a folder of files (fa/platform/secret_store.h, "Test seam"): the commands,
+// the editor and MCP of a `factoria` that a test or a tool starts then never touch the user's keychain. The library never
+// reads it; an exported player ignores it.
+static void honour_secret_store_dir() {
+#ifdef _WIN32
+    if (const wchar_t* v = _wgetenv(L"FA_SECRET_STORE_DIR"); v && *v)
+        fa::secret_store_use_directory(std::filesystem::path(v));
+#else
+    if (const char* v = std::getenv("FA_SECRET_STORE_DIR"); v && *v)
+        fa::secret_store_use_directory(std::filesystem::path(v));
+#endif
+}
+
 int main(int argc, char** argv) {
     // Windows: before anything can load a library (the editor, mcp and every command run in this process), no library is
     // searched in the current folder or on PATH (fa/core/dll_search.h). A refusal is said once and the run goes on.
@@ -48,6 +62,7 @@ int main(int argc, char** argv) {
     fa::authoring::install();    // the commands of the developer tools, in every Engine this process creates
     fa::install_deprecations();  // before any Engine: the script prelude wraps the deprecated API when it starts
     if (argc > 0) put_self_on_path(argv[0]);
+    honour_secret_store_dir();
     std::vector<std::string> args(argv + 1, argv + argc);
 #ifdef _WIN32
     // LF line endings as on the other platforms: in text mode `factoria docs read x > f`, `--json` output and the

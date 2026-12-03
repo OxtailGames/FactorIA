@@ -33,11 +33,13 @@
 
 #include "fa/audio/audio.h"
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/profiler.h"
 #include "fa/core/startup.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/app.h"
+#include "fa/platform/http.h"
 #include "fa/platform/input.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/project.h"
@@ -117,6 +119,11 @@ struct EngineConfig {
     bool forceTouch = false;
     int dateUtcOffsetMinutes =
         0;  // the player's offset from UTC in minutes (utcOffsetMinutes of game.today()); 0 for a fixed date
+    // The date above came from the player's real clock (a window: run_windowed, the editor's Play), so game.today({ source: "guarded" })
+    // reads the device's wall and boot clocks and keeps its anchor in the save folder, and { source: "validator" } asks the project's
+    // validator (platform.validator.url) for a signed time. Off (the default: tests, headless runs, `factoria call`, the MCP server,
+    // replays): every source answers `date` and nothing reads a clock.
+    bool liveClock = false;
     // Windowed runs only (run_windowed / make_app_desc): draw this many frames, then close the window; the exit code is
     // 1 when a script recorded an error by then. For smoke-testing an exported game (factoria_player --frames N). 0 =
     // run until closed.
@@ -159,6 +166,17 @@ struct EngineConfig {
     // What automatic falls back to when no plugin offers a backend: "fake" (development: purchases are not real) or "none"
     // (exported games: a shipped game must never get free purchases from the fake).
     std::string platformFallback = "fake";
+    // The public key that checks the answers of the purchase validator (platform.purchases.validate, docs/platform/
+    // PLATFORM_VALIDATOR.md): the project's signing key. An exported player carries it in its player slot and uses that when this is
+    // empty; the editor, the CLI and tests set it (tooling's apply_project_validator_key reads it from the project's key store).
+    // Without any key every purchase stays pending, with the reason.
+    std::optional<crypto::Ed25519PublicKey> validatorPublicKey;
+    // The HTTP client that talks to the validator; null = the system's client. Tests pass their own (no network).
+    std::shared_ptr<HttpClient> validatorHttp;
+    // The run is a replay that proves a score (the validator's child, `factoria run --headless`, docs/platform/PLATFORM_VALIDATOR.md,
+    // "Scores"): platform.leaderboards.submit with a proof is accepted at once, unverified, and kept for Engine::captured_scores()
+    // (report["scores"]), and the run does not record its own input. run_headless turns it on for every headless run.
+    bool captureScores = false;
     // The language to start in (a tag of factoria.json localization.languages, "" = automatic): overrides the choice below and
     // the FA_LANGUAGE environment variable. Automatic: headless runs (tests, the MCP server, `factoria call`) and the editor
     // always start in localization.defaultLanguage so that what they print and save does not depend on the machine; a game in
@@ -235,6 +253,12 @@ public:
     Json stop_input_recording();
     bool input_recording() const;
     std::size_t input_recording_frames() const;  // frames recorded so far
+    // The replay recorded so far, without stopping the recording (stop_input_recording does, and also adds the answers of http.fetch).
+    // What a score proof sends (fa/runtime/score_gate.h).
+    Json recorded_input() const;
+    // The proof submits of a run with EngineConfig::captureScores: [{boardId, score, proof, frame, level?, timeMs?, playerId?}] in
+    // submit order (an array, empty without any).
+    Json captured_scores() const;
 
     // True when Engine::init left out a native plugin of this platform because EngineConfig::projectTrusted said no (or was
     // empty): the plugin loader only, never a tool or a test that asked the same function. A host that finds the project
@@ -321,6 +345,7 @@ public:
     CommandRegistry& commands() override;
     Json project_settings() const override;
     void storage_key_material(std::string& secret, std::string& gameId) const override;
+    std::string storage_secret_store_app() const override;
     Vec2 design_size() const override;
     double fixed_dt() const override;
     Clipboard* clipboard() override;  // the system's in a game window, an in-memory one everywhere else
@@ -511,7 +536,8 @@ int run_windowed(const EngineConfig& config);
 // "press"/"release" accept action names (virtual action override) and key names ("Space", "A", "MouseLeft"...).
 //
 // Report JSON: {frames, scriptErrors: [string], sceneErrors: [string], logErrors: n, screenshots: [absolute paths],
-// statePath?, audioPath?, videoPath?, videoFrames?, videoAudio?, error?, exitCode,
+// statePath?, audioPath?, videoPath?, videoFrames?, videoAudio?, scores? ([{boardId, score, proof, frame, level?, timeMs?, playerId?}]: the
+// platform.leaderboards.submit calls with a proof, present when there were any), error?, exitCode,
 // perf: {frames, cpuMsAvg, cpuMsMedian, cpuMsP95, cpuMsMax (CPU time per frame), slowestFrames ([{frame, ms}], the 5 slowest, slowest first), cpuClock ("process" or "wall"), peakMemoryMB,
 // drawCalls, entities, triangles, lights and textureMB (max over the run), graphics (the GPU in use or "none")}}.
 struct HeadlessRunOptions {

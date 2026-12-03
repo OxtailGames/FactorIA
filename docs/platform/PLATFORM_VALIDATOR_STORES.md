@@ -1,0 +1,266 @@
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 6 of 6
+
+Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
+
+## 10. The validator's store checks: Google Play, Apple and Steam
+
+What each store checker of [the purchase validator](PLATFORM_VALIDATOR.md) needs in `validator.json` and what it refuses: the `google`, `apple` and `steam` sections. The rest of the validator (running it, the game's side, `validator.json`, the catalog, what it stores, scores, currency) is on [its own page](PLATFORM_VALIDATOR.md).
+
+### Google Play
+
+The `google` section makes the validator check purchases made with the Google Play plugin (store name `google`). It can check in two ways, and
+uses both when both are configured:
+
+```json
+{
+  "google": {
+    "packageName": "com.example.mygame",
+    "licenseKey": "MIIBIjANBgkqhkiG9w0BAQEF...",
+    "developerApi": { "serviceAccountEnv": "GOOGLE_PLAY_SERVICE_ACCOUNT" }
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `enabled` | Boolean, default `true` (the section being there is the operator's wish to check Google purchases). `false` refuses every Google purchase with `store_disabled`. |
+| `packageName` | The app's package name (`com.example.mygame`), the one of the Android export. A receipt or an answer for another package is refused. |
+| `licenseKey` | The app's licence key: Play Console, your app, Monetize with Play, Monetization setup, "Licensing". Base64 of the public key (the text Play Console shows) or a PEM `-----BEGIN PUBLIC KEY-----` block; RSA only. It is public, not a secret. |
+| `developerApi` | `{"serviceAccountEnv": "<NAME>"}`: the **name** of an environment variable that holds the service account's JSON key (the file Google Cloud gives you). The key is never written in `validator.json`; no log line, error or status repeats it. The variable is read **once, when the validator starts**: a variable that is missing or empty, or JSON that is not a service account, stops the start with an error that names the pointer; to change the account (a rotated key) change the variable and restart the validator. |
+
+**Offline (`licenseKey`).** The game's plugin sends the purchase as `{"signedData": "<the purchase JSON>", "signature": "<base64>"}`. The
+validator checks the SHA1withRSA signature with the licence key and then that the signed JSON names this `packageName`, this product (the
+catalog entry's `storeIds.google`) and this purchase token. It catches a receipt that was made up or changed (another product, another app,
+another token) and a purchase that was cancelled when the receipt was made. It cannot know what happened after: a refund, a charge-back, a
+subscription that was cancelled or ran out, a token that was used before. Reusing a valid receipt for the same transaction is caught by
+the validator's own journal (`duplicate: true`). A **subscription cannot be granted from the receipt alone** (it says nothing about renewals or
+the end of the period): without `developerApi` it is refused with `developer_api_required`.
+
+**Online (`developerApi`).** The validator signs a JWT (RS256) with the service account's key, exchanges it at
+`https://oauth2.googleapis.com/token` for an access token (scope `androidpublisher`; kept until a minute before it expires, one request at a time
+for all of the server's threads, and renewed after a `401`), and asks Google about the purchase token: `purchases.products.get` for a
+consumable or non-consumable, `purchases.subscriptionsv2.get` for a subscription. The answer is the state **now**: refunded or cancelled
+(`purchase_voided`), pending (`pending`), a consumable whose token was already consumed (`already_consumed`) and, for a subscription, its state and
+expiry (`expiresAt` of the answer is the line item's `expiryTime`; a subscription in its grace period is granted for 24 hours at a time). Set
+up: in Google Cloud create a service account and a JSON key, turn on the Google Play Android Developer API for its project, and in Play Console,
+Users and permissions, invite the service account's email with access to the app and the "View financial data" permission (it can take
+hours to apply). With both settings the receipt is checked first (a forged one costs no call to Google) and Google's answer decides; the
+online check also works without a receipt.
+
+**What the product is does not come from the game.** The route takes the product's type from the `products` catalog of `validator.json`,
+never from the request's `productType`. The type only says which question to ask first, because a patched game could send anything.
+A signed receipt that has `autoRenewing` is a subscription's whatever the game says. Without `developerApi` it is refused with
+`developer_api_required`, and never granted as a consumable that does not end.
+
+Online, the validator asks the endpoint the type points to. When Google does not know the token there, it asks the other one. What is
+granted is what Google answered for: a subscription with its `expiresAt`, or a one-time product. A consumable whose `consumptionState` is
+"consumed" is refused for every product that is not a subscription (`already_consumed`), whatever type the game claims.
+
+Google can leave the product out of a one-time purchase's answer. Without `licenseKey` (no signed receipt to name the product) that
+answer is refused with `product_mismatch`, so set both settings for a fail-closed check.
+
+**A renewal.** A subscription is granted until the end of the period Google reports (a grace period: 24 hours at a time). When that
+time has passed and the game asks about the same transaction again, the validator asks Google again, even for the
+same receipt: the answer carries the new `expiresAt` (see [What it stores](PLATFORM_VALIDATOR.md#what-it-stores)). One that Google says ended is refused.
+
+**The transaction id is the purchase token**, not the order id: it is what the plugin sends as `transactionId`, it is the key of the Developer
+API and it is unique per purchase, while a subscription's renewals get new order ids on the same token. The answer carries the id the game
+sent (after the receipt, if any, was checked to name it).
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `store_disabled` | `"enabled": false`. | no |
+| `invalid_receipt` | No receipt (offline only), not the `{signedData, signature}` JSON, a signature that is not base64, or an unknown subscription state. | no |
+| `invalid_signature` | The signature does not verify with the licence key. | no |
+| `package_mismatch` | The signed purchase is for another app. | no |
+| `product_mismatch` | The receipt or Google's answer is for another product id than the `google` id of this product in `validator.json` `products`, or its kind (a one-time product or a subscription) is not the catalog's `type`. | no |
+| `transaction_mismatch` | The receipt's purchase token is not the one the game sent (`409`). | no |
+| `purchase_canceled` | The receipt says the purchase was cancelled or refunded. | no |
+| `pending` | The payment is not complete (`409`): grant nothing yet, the store delivers it again. | yes |
+| `developer_api_required` | A subscription with no `developerApi`. | no |
+| `purchase_not_found` | Google does not know the token (HTTP 400, 404 or 410). | no |
+| `purchase_voided` | Google says refunded or cancelled. | no |
+| `already_consumed` | A consumable's token was consumed before. | no |
+| `subscription_expired`, `subscription_on_hold` | Ended, paused or on hold (the renewal payment failed). | no |
+| `store_unavailable` | Google or its token server is unreachable, answered 5xx, or refused the validator's service account or permissions (`503`). The answer says only "Google Play cannot be asked right now": what happened (the service account's email, the environment variable, what Google said, what permission is missing) goes to the validator's log, never to the player's game. After a failed request for an access token the validator answers at once for 5 seconds instead of making every waiting request try again. | yes |
+
+`environment` of a granted purchase is `"sandbox"` for a test purchase (the Developer API says so) and `"production"` otherwise; from the receipt alone
+it is `"unknown"`, because a signed receipt does not tell test from real.
+
+### Apple
+
+The `apple` checker decides whether a StoreKit 2 **signed transaction** is a real purchase of your app. The game sends it as the
+receipt: on Apple platforms the purchase plugin sends `Transaction.jwsRepresentation` and `String(transaction.id)` as the
+`transactionId`. Nothing else is needed on the server for the offline check: no Apple account, no network.
+
+**What is checked, offline, every time** (each refusal is a signed error with a stable `code`, a message and a hint):
+
+| Code | When |
+|---|---|
+| `invalid_receipt` | The receipt is empty, is not a JWS, is not signed with ES256, has no `x5c` certificate chain, has a payload that is not a transaction, or a quantity that is not a count. |
+| `untrusted_certificate_chain` | The `x5c` chain does not end at **Apple Root CA - G3** (pinned in the validator's source; its SHA-256 is `63343abf...e9179`), is expired, or is not issued as it claims. |
+| `not_an_app_store_certificate` | The leaf lacks Apple's receipt-signing extension (`1.2.840.113635.100.6.11.1`) or the intermediate lacks Apple's developer-relations marker (`1.2.840.113635.100.6.2.1`): another certificate of Apple's (one that signs apps, say) cannot vouch for a purchase. |
+| `invalid_signature` | The signature does not verify with the leaf's key: the receipt was changed after Apple signed it. |
+| `bundle_mismatch` | The transaction is for another app than the section's `bundleId`. |
+| `transaction_mismatch` (`409`) | The transaction is not the one the game named. |
+| `product_mismatch` | The transaction's product is not the `apple` id of this product in `validator.json` `products`, or its kind (consumable, non-consumable, subscription) is not the catalog's `type`. |
+| `environment_not_allowed` | `Sandbox` (TestFlight, sandbox testers) without `allowSandbox`, or an environment the validator does not know (`Xcode` counts as a sandbox one, but see "Sandbox and Xcode" below). |
+| `purchase_revoked` | The transaction has a `revocationDate` (a refund or a family-sharing change). |
+| `unsupported_product_type` | The transaction type is not Consumable, Non-Consumable, Auto-Renewable Subscription or Non-Renewing Subscription. |
+| `receipt_from_future` | `signedDate` is more than five minutes ahead of the server's clock. |
+| `subscription_expired` | A subscription whose `expiresDate` has passed. |
+| `store_disabled` | The section says `"enabled": false`. |
+
+The chain is judged at the time Apple **signed** the receipt (`signedDate`, never later than now): a signing certificate that has
+expired since still vouches for what it signed while it was valid, which is what lets a purchase made last year still be checked.
+`signedDate` is unproven until the signature verifies and the only thing it moves is that date: it cannot make a chain valid that
+was never valid. The price is that whoever got hold of the private key of a leaf that has since expired could sign receipts dated
+inside that leaf's validity, and the offline check would grant them. The online check (`serverApi`, below) closes that gap: Apple's own
+answer decides there. A receipt of
+the types above becomes a granted purchase of kind `consumable`, `nonConsumable` or `subscription` (with `expiresAt`) and the
+transaction's `quantity`; `environment` is `production`, `sandbox` or `test`.
+
+**What the offline check cannot see:** a refund or revocation Apple recorded after it signed the receipt. The receipt in the
+player's hands stays valid forever. For a game that must not grant a refunded purchase, turn on the online check.
+
+**The online check (`serverApi`).** The validator asks Apple's **App Store Server API** (`GET /inApps/v1/transactions/{id}`) for the
+same transaction, with a token it signs with your App Store Connect In-App Purchase key, verifies Apple's answer exactly as the
+receipt and requires that it agrees (same transaction, product and app); then the same rules above apply to Apple's answer, so a
+revocation is refused with `purchase_revoked` and an ended subscription with `subscription_expired`. It asks production first
+and, only when `allowSandbox` is on and Apple says it has no such transaction (error `4040010`), the sandbox. The server's own
+failures are refusals that are **retryable**, so the game keeps the purchase unfinished and asks again later; none of them is ever a
+grant:
+
+| Code | When |
+|---|---|
+| `store_unreachable` | No connection, a timeout or no answer (`503`, retryable). |
+| `store_unauthorized` | Apple answered `401`: the key, the issuer id or the key id is wrong, or the server's clock is (`503`, retryable). |
+| `store_unavailable` | Apple answered `429` or a `5xx` (`503`, retryable). |
+| `store_bad_answer` | Apple's answer has no `signedTransactionInfo`, is not JSON, or is about another transaction than the receipt (`503`, retryable). |
+| `transaction_not_found` | Apple has no such transaction (`4040010`) in production (or the sandbox). |
+| `store_rejected` | Apple refused the request for another reason (the message has Apple's error code). |
+
+The key never goes into `validator.json`: `privateKeyEnv` is the NAME of an environment variable of the validator's process that
+holds the text of the key file (`AuthKey_<keyId>.p8`, the lines from `-----BEGIN PRIVATE KEY-----` to
+`-----END PRIVATE KEY-----`). The validator reads it when it starts: an unset variable, an encrypted or unreadable key, or a name
+that is not a variable name (a pasted key) stops the server with an error that names the pointer (`/apple/serverApi/privateKeyEnv`)
+and never repeats the key. `issuerId` is the UUID above the keys in App Store Connect (Users and Access, Integrations, In-App
+Purchase) and `keyId` its ten characters. The token (ES256, `aud` `appstoreconnect-v1`, the app's `bid`) lives 20 minutes, under the
+hour Apple allows. The signature uses a deterministic nonce (RFC 6979), a blinded constant-time point multiplication and a check
+with the public key before it leaves (`fa/tooling/ecdsa_sign.h`). The validator's own copies of the key are overwritten when it
+has read it and when the server stops, but the process's environment block keeps the `.p8` text for as long as the process lives
+(whoever can read the process's memory or `/proc/<pid>/environ` can read it), so give the variable to the validator only, through
+a secrets store or a file of mode 600. A value written on one line with a literal `\n` between the lines (an `EnvironmentFile`, a
+`.env` file or a hosting panel keeps it so) is accepted.
+The validator reaches Apple through libcurl on Linux and macOS (WinHTTP on Windows): a Linux server needs `libcurl4`.
+
+**Sandbox and Xcode.** `allowSandbox` is for a validator used for TestFlight and testers: a sandbox purchase costs nothing, so never
+set it on the one that serves the released app. An `Xcode` transaction (StoreKit testing in Xcode) is signed with a local test
+certificate, not Apple's chain, so it is refused with `untrusted_certificate_chain` whatever `allowSandbox` says; test the validator
+with sandbox purchases, or with the `fake` store.
+
+The checker is covered by tests that build their own certificate chain and a loopback App Store (`validator_apple_test.cpp`), and
+the pinned root and the real intermediate (WWDR G6) are checked against Apple's published fingerprint. What those cannot show is
+Apple's live servers: try one sandbox purchase through your validator before shipping.
+
+### Steam
+
+Steam sells consumables and other in-game items as **microtransactions** (`ISteamMicroTxn`), an order that the publisher's server
+drives with the publisher Web API key. The `steam` checker does the server's part; the Steam plugin (`platforms/plugins/steam`) does the
+game's.
+
+```json
+{ "steam": { "appId": "480", "publisherKeyEnv": "STEAM_PUBLISHER_KEY", "sandbox": true },
+  "products": {
+    "gems_100": { "type": "consumable", "steam": { "itemId": "1001", "amount": 99, "description": "100 gems" } } } }
+```
+
+Create the key in Steamworks (Users & Permissions, Manage Groups, Create WebAPI Key) and put it in the environment variable the section
+names: `validator.json` never holds it. The server does not start while the variable is empty. Neither the key nor a URL that holds it is
+logged. With `"sandbox": true` every call uses `ISteamMicroTxnSandbox`: orders charge nobody and are separate from real ones, and the
+grant's `environment` is `"sandbox"` (otherwise `"production"`).
+
+**The catalog's `steam` entry** is a string (the item id, a whole number, enough to *check* an order) or an object (needed to *start*
+one):
+
+| Field | Meaning |
+|---|---|
+| `itemId` | The item id Steam shows and reports. A whole number; defaults to the game's product id (which must then be a whole number). |
+| `amount` | The price of one unit, in the smallest unit of the currency (99 = USD 0.99). A whole number from 1 to 1000000000; goes with `description`. |
+| `description` | The line the player sees in the overlay, 1 to 128 characters; goes with `amount`. |
+| `currency` | ISO 4217; defaults to the section's `currency`. |
+| `category` | Optional, 1 to 128 characters, passed on to Steam. |
+
+A string (or an object with only `itemId`) has no price: the validator can check and finalise orders of that item but cannot start one
+(`product_not_on_steam` from `/v1/steam/init`), and it does not compare the amount.
+
+Two products may not share an item id (the validator refuses the file, naming both JSON pointers). The platform catalog of the game
+(`factoria.json` `platform.products`) gives the same item id as `ids.steam`: that is how the game's `purchase` event for an item becomes
+the product.
+
+**The flow**
+
+1. The game gets a session ticket with `platform.integrity.token(challenge)` (the Steam plugin calls `GetAuthTicketForWebApi` with the
+   challenge as the ticket's identity) and sends `POST /v1/steam/init` with the product id, the ticket and the challenge as `identity`.
+   The validator asks Steam (`ISteamUserAuth/AuthenticateUserTicket`) who the ticket belongs to: **the SteamID comes from the ticket,
+   never from the request**. It takes the item and the price from the catalog and calls `InitTxn` with a fresh order id.
+2. The game announces the order to the plugin, `plugins.steam.expectOrder(order.orderId, order.itemId)`, and the player approves it in the
+   Steam overlay. Steam sends `MicroTxnAuthorizationResponse_t`; the plugin turns it into a `purchase` event (`transactionId` and
+   `receipt` are the order id). With `platform.purchases.validate` on, the event goes through the validator like any purchase:
+   `POST /v1/purchase` with `store: "steam"`, which carries a ticket the same way (`integrityToken`, and the challenge as
+   `integrityChallenge`; the script reuses one ticket for about a minute, the plugin cancels each ticket five minutes after it
+   gave it, and a new ticket never cancels another one). **A Steam purchase without a ticket is refused** (`invalid_ticket`). A declined order is a `failed` event with
+   `code: "cancelled"`.
+3. The checker calls `QueryTxn`. When the order is `Approved` it calls `FinalizeTxn` (Steam charges the player then) and asks again; it
+   grants only an order Steam reports as `Succeeded`, for the player of the order (the grant's `playerId`). A retry of a finished order
+   asks Steam again and finalises nothing twice; the validator's journal grants it once.
+
+An engine-driven `platform.purchases.buy` for Steam microtransactions (one call that starts the order, shows the dialog and waits) does not
+exist yet: a game writes the three steps above in its script (`http.fetch` for the init request, using the signed answer's fields).
+
+**What is checked.** The order id is the only thing of the request that is believed: the player, the item, the quantity and the amount come
+from Steam, and the type and the item id from the catalog. The ticket of the purchase request is required and must belong to the
+order's player (the order id alone, which a screenshot or a log can show, never has an order finalised). **Everything about the
+order is judged before `FinalizeTxn`, so a player is never charged for an order that is then refused:** it must hold exactly one item,
+the item must be the product's `itemId` (`product_mismatch`), and, for an order that is still `Approved` (the one this validator
+started with the catalog's price), an order of one unit must have paid exactly the catalog's `amount` (a quantity above one is not
+compared: Steam's amount is the line's total) and when Steam reports a currency it must be the product's (`amount_mismatch`). After
+`FinalizeTxn`, and for an order that is already `Succeeded` when first asked about (a retry of a purchase that was charged), only the
+item and the player are checked again: Steam converts the amount to the player's wallet currency as the transaction is finalised, so a
+different amount or currency there is written to the log and never refused. The sandbox test should show what `QueryTxn` reports.
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `store_disabled` | `"enabled": false`. | no |
+| `invalid_order_id` | The `transactionId` is not the number `/v1/steam/init` answered (`400`). | no |
+| `product_not_on_steam` | A subscription, a product with no Steam item id, or (init) no `steam` entry in the catalog. | no |
+| `invalid_ticket` | The ticket is empty, not hex, too long, or Steam does not accept it. | no |
+| `player_banned` | Steam says the account is banned from this publisher's games. | no |
+| `order_not_yours` | The ticket belongs to another player than the order. | no |
+| `transaction_not_found` | Steam does not know the order (`404`): Steam answered error code 8 with a text that says so. Another error is taken for an outage and asked again. | no |
+| `product_mismatch` | The order is for another item than the product's. | no |
+| `purchase_pending` | The player has not approved the order yet (`409`): ask again after the overlay's answer. | yes |
+| `purchase_failed` | Steam says the order failed: nobody was charged. | no |
+| `purchase_voided` | Refunded, partly refunded or charged back. | no |
+| `unsupported_order` | The order does not hold exactly one item. | no |
+| `amount_mismatch` | An order not yet finalised has another amount, or another currency, than the catalog says. | no |
+| `unknown_product` | (init) The product is not in the catalog; the hint says the closest ids, and the validator's log (rate limited) lists the known ones. | no |
+| `steam_order_refused` | (init) Steam refused `InitTxn`. The hint is generic; what Steam answered is in the validator's log only. | no |
+| `store_unavailable` | Steam did not answer, answered 5xx or 429, or refused the publisher key (`503`). What happened goes to the log only. | yes |
+
+**The ticket helper.** `steam_resolve_ticket(checkers, ticket, identity)` (`tools/common/include/fa/tooling/validator_steam.h`) returns the
+SteamID64 Steam proves for a session ticket, or the refusal to answer with (`invalid_ticket`, `player_banned`, `store_not_configured`,
+`store_disabled`, `store_unavailable`). Any route that must know the player uses it; none reads a SteamID out of a request body. It
+makes one HTTPS call and blocks up to about 10 seconds, so call it from a route handler, never from the accept thread.
+
+**What runs where.** Everything on the server is covered by tests against a loopback fake of Steam's Web API (`validator_steam_test.cpp`:
+init, query, finalise, refusals, sandbox, the ticket helper, and the whole path from the game's client). The plugin is covered against
+the mock Steamworks library of its tests. What neither shows is Valve's live service: try one order in the sandbox
+(`"sandbox": true`, a Steam account with access to the app, the game started from Steam) before shipping. That test must confirm
+three things the code relies on and no mock can: `QueryTxn` of an order that does not exist answers error code 8 (a different code makes
+the checker ask again forever instead of answering `transaction_not_found`), `QueryTxn` reports the currency the order was started in
+(a store that reports the player's wallet currency would fail the currency check), and an order is `Succeeded` right after `FinalizeTxn`.
+
+**`platform.purchases.validate` off is not safe for Steam.** The checker is what calls `FinalizeTxn`. With validation off the game
+trusts the plugin's `purchase` event, and the order stays `Approved` at Steam: the player is **never charged** (Steam cancels an
+approved order that is not finalised) while the game has granted the item. Keep validation on for a Steam game that sells items.

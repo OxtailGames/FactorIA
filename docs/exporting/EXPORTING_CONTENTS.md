@@ -7,7 +7,7 @@ Part of [Exporting a game](../EXPORTING.md) (the entry page lists every page).
 Everything in the project except: `.factoria/`, every dot-file or dot-folder
 (`.git`, `.mcp.json`, `.gitignore`), `build/` (earlier exports), `tests/`, `tools/`, `types/`,
 `node_modules/`, `ENGINE_FEEDBACK.json` (the file named by `feedbackFile`) and its `.archive.json` next to it,
-`scripts/autoplay.js` (the bot `play.auto` runs, [SCRIPTING](../scripting/SCRIPTING_UI_SCENES.md#the-bot-gameautoplay); `tools/`, `tests/` and `scripts/autoplay.js` are matched in any capitalization), `AGENTS.md`, `CLAUDE.md`, `REVIEW.md` (the note the AI reviewers read first), `jsconfig.json`, the project's own top-level `README.md` (documentation for whoever works on the
+`scripts/autoplay.js` (the bot `play.auto` runs, [SCRIPTING](../scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay); `tools/`, `tests/` and `scripts/autoplay.js` are matched in any capitalization), `AGENTS.md`, `CLAUDE.md`, `REVIEW.md` (the note the AI reviewers read first), `jsconfig.json`, the project's own top-level `README.md` (documentation for whoever works on the
 game; any capitalization), a top-level `steam_appid.txt` (the development app id of the
 [Steam backend](../platform/PLATFORM_BACKENDS.md#steam-steamworks): a game started by Steam gets its app id from Steam), the folder of a native
 plugin that lives inside the project (its build is shipped instead, below), and the output folder itself. Your project is never modified; the feedback file stays in the
@@ -124,6 +124,11 @@ kind of export follows). Two kinds of finding:
   (also a Java keystore by its first bytes), `.p8`, a DER private key (PKCS#8, RSA or EC) in a `.key` file (a `.key` with PEM text is found by the PEM header; any other `.key`, such as a Keynote
   presentation, is not a finding), `id_rsa`-style private keys (`id_rsa`, `id_ed25519`, `id_rsa.bak`; never the `.pub`), `.mobileprovision` and `.env` files.
   In a `--release` export a secret is an **error** and nothing is written. In a development export it is a warning.
+  The project's own `storage.encryptionSecret` (`factoria.json`) is a secret of this kind **unless the export moves it out of
+  the pack**: a release export with `export.protect` `encrypt` or `sign` writes it into the player binary's slot, takes it out of
+  the pack's `factoria.json` and does not report it ([EXPORTING_DESKTOP.md](EXPORTING_DESKTOP.md#protecting-the-game-files)). Without
+  protection (or in a development export) it stays in the pack and the scan reports it: a warning in a development export, an
+  error in a release one.
 - **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
   `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma` and `.mdp`, which other programs
   also use, only when the file's first bytes say it is that format). The import produces the PNG, glTF or WAV the game

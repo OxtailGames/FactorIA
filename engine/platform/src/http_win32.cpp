@@ -141,6 +141,9 @@ HttpResponse perform(const HttpRequest& req) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     std::string url = req.url, method = req.method;
     bool sendBody = true;
+    std::string firstHost;  // the server the game asked; a redirect to another one must not receive its credentials
+    INTERNET_PORT firstPort = 0;
+    bool otherServer = false;
     for (int hop = 0;; ++hop) {
         const std::wstring wideUrl = widen(url);
         URL_COMPONENTS parts{};
@@ -153,6 +156,12 @@ HttpResponse perform(const HttpRequest& req) {
             return failure("the address is not an http:// or https:// URL: " + url, "Write it as https://host/path.");
         const std::wstring wideHost(parts.lpszHostName, parts.dwHostNameLength);
         const std::string host = narrow(wideHost);
+        if (hop == 0) {
+            firstHost = lower(host);
+            firstPort = parts.nPort;
+        } else if (lower(host) != firstHost || parts.nPort != firstPort) {
+            otherServer = true;  // like libcurl, which drops the Authorization header when a redirect leaves the host
+        }
         const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) +
                                   std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
         const bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
@@ -178,7 +187,10 @@ HttpResponse perform(const HttpRequest& req) {
         WinHttpSetOption(request.h, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
 
         std::wstring headers;
-        for (const auto& [name, value] : req.headers) headers += widen(name) + L": " + widen(value) + L"\r\n";
+        for (const auto& [name, value] : req.headers) {
+            if (otherServer && lower(name) == "authorization") continue;
+            headers += widen(name) + L": " + widen(value) + L"\r\n";
+        }
         const DWORD bodySize = sendBody ? static_cast<DWORD>(req.body.size()) : 0;
         if (!WinHttpSendRequest(request.h, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                                 headers.empty() ? 0 : static_cast<DWORD>(-1),

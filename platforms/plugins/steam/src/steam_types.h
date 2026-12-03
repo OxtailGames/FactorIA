@@ -24,6 +24,8 @@ namespace steam_plugin {
 enum CallbackId : int {
     kSteamServersConnected = 101,
     kSteamServersDisconnected = 103,
+    kMicroTxnAuthorizationResponse = 152,
+    kGetTicketForWebApiResponse = 168,
     kGameOverlayActivated = 331,
     kSteamRemotePlaySessionConnected = 5701,
     kSteamRemotePlaySessionDisconnected = 5702,
@@ -95,6 +97,24 @@ struct SteamRemotePlaySessionConnected {  // a Remote Play Together guest joined
 struct SteamRemotePlaySessionDisconnected {
     static constexpr int kCallback = kSteamRemotePlaySessionDisconnected;
     u32 sessionId;
+};
+
+struct MicroTxnAuthorizationResponse {  // the player answered an ISteamMicroTxn order in the overlay (isteamuser.h)
+    static constexpr int kCallback = kMicroTxnAuthorizationResponse;
+    u32 appId;
+    u64 orderId;
+    std::uint8_t authorized;  // 1: approved (the game's server finalises the order), 0: declined
+};
+
+// GetTicketForWebApiResponse_t: the ticket GetAuthTicketForWebApi asked for. The structure is variable in practice: only
+// `ticketLength` bytes of `ticket` are valid (at most kMaxWebApiTicket).
+inline constexpr int kMaxWebApiTicket = 2560;
+struct GetTicketForWebApiResponse {
+    static constexpr int kCallback = kGetTicketForWebApiResponse;
+    u32 authTicket;  // the HAuthTicket GetAuthTicketForWebApi returned
+    i32 result;      // EResult
+    i32 ticketLength;
+    std::uint8_t ticket[kMaxWebApiTicket];
 };
 
 struct DlcInstalled {

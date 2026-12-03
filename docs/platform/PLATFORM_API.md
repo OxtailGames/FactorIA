@@ -1,4 +1,4 @@
-# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 1 of 4
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 1 of 6
 
 Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
 
@@ -9,7 +9,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | Call | Resolves with |
 |---|---|
 | `platform.backend` | The name of the backend that runs: `"fake"`, `"none"`, `"steam"`... (the plugin's name). |
-| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, and `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests). Check it before using a service that a store may not have. |
+| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests) and `"wallet"` (`platform.wallet`: true when the game has a `platform.validator.url`). Check it before using a service that a store may not have. |
 | `platform.release` | `true` in a shipped game, `false` in development runs (`factoria run`, the editor), tests and the MCP server. Use it to leave out what is only for development (a test-ad stub, a cheat button). |
 | `platform.player` | The last known `{ id, name, signedIn }` (empty and signed out until the store tells). |
 | `platform.signIn()` | `{ id, name, signedIn }`. Always allowed. |
@@ -21,7 +21,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | `platform.stats.get(id)` | The number. |
 | `platform.stats.set(id, value)` | The new value. An int stat needs a whole number. |
 | `platform.stats.add(id, delta)` | The new value. The fake store adds on the value it holds when it serves the request, so two adds made in one frame both count; another backend gets a `stats.get`, then a `stats.set` (not atomic). |
-| `platform.leaderboards.submit(id, score)` | `{ id, score, best }` (and `periodStart`, `periodEnd` when the store says; "Leaderboard periods"); `best` is the player's best after this (on a daily or weekly board: today's or this week's). The score is a whole number. |
+| `platform.leaderboards.submit(id, score, { day?, proof?, level?, timeMs? })` | `{ id, score, best }` (and `periodStart`, `periodEnd` when the store says; "Leaderboard periods"); `best` is the player's best after this (on a daily or weekly board: today's or this week's). The score is a whole number. `proof: "replay"` or `"limits"` has the [validator](PLATFORM_VALIDATOR.md#scores-a-leaderboard-entry-with-a-proof) vouch for the score first (the answer then has `proof`, `verified` and `forwarded`, and `best` is missing when the validator forwarded it to Steam); the board must declare the same `proof` in the catalog. |
 | `platform.leaderboards.entries(id, { range = "top", count = 10 })` | `[{ rank, name, score, playerId, isPlayer }]` (of the current period). `range`: `"top"`, `"around"` (the player's neighbours) or `"friends"`; `count` 1 to 100. |
 | `platform.cloud.save(key, value)` | `{ key, bytes }`. `value` is anything JSON can hold. Keys: `A-Z a-z 0-9 _ . -`, up to 64 characters. |
 | `platform.cloud.load(key)` | The value, or `undefined` when there is no such key. |
@@ -29,7 +29,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | `platform.cloud.stat(key)` | `{ exists: false }` for a key that is not there (that is an answer, not an error), else `{ exists: true, size, modified }`: `size` in bytes of the saved JSON text, `modified` in Unix seconds, or `null` when the store keeps no time. It does not give the text back. See "Which save is newer". |
 | `platform.remotePlay.sessions()` | `[{ id, guestName, guestId, deviceName, formFactor, resolution }]`: the guests that are connected through Remote Play Together now (`[]` when nobody is). See "Remote Play guests". |
 | `platform.purchases.products(ids?)` | `[{ id, title, description, price, priceValue, currency, type }]` as the store shows them. `price` is text for the player's country (`"$0.99"`). A product the store does not know is left out. |
-| `platform.purchases.buy(id)` | `{ status, productId, transactionId, receipt }`. `status` is `"purchased"`, `"pending"` (Ask to Buy: it arrives later as a `purchase` event) or `"cancelled"`. `transactionId` and `receipt` only when purchased. |
+| `platform.purchases.buy(id)` | `{ status, productId, transactionId, receipt }`. `status` is `"purchased"`, `"pending"` (Ask to Buy: it arrives later as a `purchase` event) or `"cancelled"`. `transactionId` and `receipt` only when purchased. With `platform.purchases.validate` on ([the validator](PLATFORM_VALIDATOR.md)) a purchase is `"purchased"` only after the validator's signed answer verified (`validated: true`, `entitlement`: grant its `quantity`); when the validator cannot be reached it is `"pending"` with a `reason` and stays unfinished; when the validator refuses, `buy()` rejects with `"failed"`. |
 | `platform.purchases.finish(transactionId)` | Nothing. Tells the store the game granted the purchase. A `transactionId` the game was not told about (or already finished, or refunded) **rejects** with `unknownId`, like every other store failure: `await platform.purchases.finish(id).catch(...)` catches it. |
 | `platform.purchases.restore()` | `[{ productId, transactionId, receipt }]`: what the player owns that does not get used up (non-consumables, active subscriptions). |
 | `platform.overlay.open(page, id?)` | Opens the store's own screen: `page` is `"achievements"`, `"leaderboards"`, `"friends"` or `"store"`; `id` narrows it to one achievement, leaderboard or product. |
@@ -41,6 +41,8 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | `platform.ads.privacyOptions()` | `{ shown }` when the form closes. Opens the form where the player changes their ad choices; show its button only when `consent().privacyOptions` is `"required"`. |
 | `platform.ads.audience`, `platform.ads.underAge` | `"general"`, `"children"` or `"mixed"` from the catalog; and the answer of `setUnderAge` (`true` for a children's game, `null` while the game has not asked). |
 | `platform.adsBackend` | Which backend answers `platform.ads`: an ads plugin (`"admob"`), the store backend when it offers ads itself (`"fake"`), or `"none"`. |
+| `platform.wallet.balance()` | `{ balances, verified }`: the currency the game's validator keeps for the player (`{ gems: 70 }`), signed by the server. Needs `platform.validator.url`; without it the call rejects with `unavailable`. See [Currency kept on the server](PLATFORM_VALIDATOR.md#currency-kept-on-the-server). |
+| `platform.wallet.spend(currency, amount, key, reason?)` | `{ balance, balances, duplicate, verified }`. Takes `amount` once per idempotency `key`: asking again with the same key (after a `"network"` rejection) takes nothing more. Rejects with `insufficient_funds`, `idempotency_conflict`, `player_not_verified` or `wallet_not_configured` (the validator's own codes). |
 | `platform.integrity.token(challenge)` | `{ token }`: a signed token for **your server** to verify (see below). `challenge` is a string your server made: 16 to 500 characters of URL-safe Base64 (`A-Z a-z 0-9 - _ =`); anything else throws at once. |
 
 ### Ads
@@ -176,6 +178,8 @@ It returns a new frozen object each call (`game.integrity()` is on `GameAPI`; th
 | `executable.detail` | One sentence that says what was checked, or why nothing was (an unsigned pack, a run from a folder, an executable that is not one the export shipped), with the code the system gave when it gave one. Log it; do not branch on its text: use `checkedBy`, `ok` and `signer`. |
 | `installer` | Android only (absent elsewhere): `packageName`, `installerPackage` (`"com.android.vending"` for Google Play, `null` for a sideloaded APK) and `signingCertSha256` (the SHA-256 of each certificate the APK is signed with, lower-case hex, as `apksigner` prints it). |
 | `checkedAt` | `{ frame, time }` in the engine's clock (the frame and the time in seconds when the call was made), never the wall clock. |
+| `tamper.secure` | How many [`game.secure()`](../scripting/SCRIPTING_RENDER_SERVICES.md#values-that-resist-a-memory-editor-gamesecure) values failed their check so far (each value counts once). |
+| `tamper.speed` | The speed-up check: `{ suspected, ratio, at }`. A player with a window compares how far two independent monotonic clocks moved (`steady_clock` and the device's boot clock, the one `game.today({ source: "guarded" })` uses: `mach_continuous_time` on macOS and iOS, the interrupt time on Windows, read from the kernel's shared page (`KUSER_SHARED_DATA`), where a hook on `GetTickCount64` or `QueryPerformanceCounter` does not reach it, `CLOCK_BOOTTIME` on Linux and Android; on the web `steady_clock` is `performance.now()`, so the second clock is `Date.now()`) over windows of 10 seconds, with the wall clock as a third voter that never decides: it only says which of the two clocks it sided with (`"steady"`, `"platform"`, or `"none"` when it sided with neither; on the web always `"none"`, because the wall clock and the second clock are both `Date.now()` there, so its vote would not be independent), and the `tampered` event's `detail` carries that when it sided with one. `suspected` becomes `true` when two windows in a row differ by more than 25 percent (a speed tool hooks the clock the game reads and misses another), and back to `false` after a window that agrees. `ratio` is the game's clock over the other one in the last window (1 = they agree; rounded to 3 decimals), `at` is `{ frame, time }` of the engine when `suspected` last became `true`, or `null`. A sleep or a suspend, a pause, a debugger break (any step over one second is dropped, not measured), a long frame hitch, the app in the background and the user or NTP setting the clock are not counted. Headless runs, tests, replays and the editor never run it, so `suspected` is always `false` there; tests drive it with `game.speedVerdict(true, 1.8)`. |
 
 Where the check comes from:
 
@@ -195,6 +199,8 @@ about 0.1 s on a desktop disk and up to a second on a slow one); every later cal
 different pack is mounted. So call it once, at a loading screen or when the game connects, and keep the result; do not
 call it in the middle of play for the first time. The report describes this machine and this copy of the files, so it is not
 recorded in a replay (`--input`): a replay asks again on the machine that plays it.
+
+**Tampering signals.** `tamper` is what the game noticed about itself while it ran, the other half of "files unchanged". Both signals also reach the game as an event, `game.on("tampered", (e) => ...)` with `e.kind` `"secure"` or `"speed"` and a `detail` string (the value's name, or the ratio), raised once per value and once per change of the speed verdict. The speed event comes from the clocks of the machine that plays, so it is not part of a recording: a window that plays an input replay (`--input`) never runs the check, and a run that replays the frames again gets no such event: never make the simulation depend on it (use it for a warning, a flag, a report to your server). The engine does not act on them: the game decides (a warning, no leaderboard score, a flag for the server). They are made by the program they describe, like the rest of the report: they stop the common memory scanners and speed tools, not a debugger or a modified game, and a server must not trust them alone.
 
 **What it proves.** That the executable and the pack are unchanged since they were signed or exported: a game whose files were
 changed after the export shows `signatureVerified: false` or `ok: false`, and an honest game can refuse it.
@@ -217,10 +223,19 @@ are cleared when a scene loads (register them in `onStart`).
 
 | Event | Data | When |
 |---|---|---|
-| `"purchase"` | `{ status, productId, transactionId, receipt }` | A transaction that did not come from a `buy()` call: Ask to Buy approved, an unfinished purchase from an earlier run, a purchase made in the store itself, or `status: "revoked"`: the store took a purchase back (a refund), so take the goods away. Only the fake store sends `"revoked"` so far: the Apple and Google Play backends drop a refunded purchase from `restore()` instead, so also compare the save with `restore()` when the game starts. One that arrives before any listener exists is kept and delivered to the first `platform.on("purchase", ...)`: a paid purchase is never lost. |
+| `"purchase"` | `{ status, productId, transactionId, receipt }` | A transaction that did not come from a `buy()` call: Ask to Buy approved, an unfinished purchase from an earlier run, a purchase made in the store itself, or `status: "revoked"`: the store took a purchase back (a refund), so take the goods away. Only the fake store sends `"revoked"` so far: the Apple and Google Play backends drop a refunded purchase from `restore()` instead, so also compare the save with `restore()` when the game starts. One that arrives before any listener exists is kept and delivered to the first `platform.on("purchase", ...)`: a paid purchase is never lost. With `platform.purchases.validate` on ([the validator](PLATFORM_VALIDATOR.md)) the event comes only after the validator answered: `status: "purchased"` with `validated: true` and `entitlement`, `"pending"` with a `reason` (the validator could not be reached: the store delivers it again), or `"failed"` with `message` and `code` (it refused). |
 | `"overlay"` | `{ open }` | The store's overlay opened or closed. Games pause while it is open (`scripts/store_events.js` in [MENUS.md](../MENUS.md)). |
 | `"player"` | `{ id, name, signedIn }` | The sign-in state changed. `platform.player` follows it. |
 | `"remotePlay"` | `{ status: "connected" \| "disconnected", session }` | A guest joined or left Remote Play Together. `session` is what `remotePlay.sessions()` lists for a guest. |
+
+### Cloud copies of encrypted saves
+
+`storage.set(key, value, {encrypt: true, cloud: true})` ([SCRIPTING_UI_SCENES.md](../scripting/SCRIPTING_UI_SCENES.md), "Encrypted saves")
+copies the sealed file's text to the player's cloud itself, with `cloud.save("save.<key>", text)`: a storage key that does not fit a
+cloud key (over 64 characters or an unusual one) is stored under `save-` and 32 hexadecimal characters. Do not use `save.` or `save-`
+for keys of your own. Nobody signed in, or a platform with no `cloudSave`, makes no copy (a signed-out `cloud: true` set throws
+`notSignedIn`); `storage.restoreFromCloud(key)` reads the copy back and checks it against the account that is signed in.
+`storage.remove(key)` removes the copy; `storage.clear()` does not.
 
 ### Which save is newer
 

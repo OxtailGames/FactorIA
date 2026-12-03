@@ -315,6 +315,12 @@ const std::vector<DocManifestEntry>& manifest() {
          "Integrity).",
          aud({kGameAi})},
         {"platform-ads", "Store services, part: ads (AdMob) and consent on Android and iOS.", aud({kGameAi})},
+        {"platform-validator",
+         "Store services, part: the purchase validator server (platform.serve_validator) that signs what a game "
+         "grants.",
+         aud({kGameAi})},
+        {"platform-validator-stores",
+         "Store services, part: what the purchase validator checks for Google Play, Apple and Steam.", aud({kGameAi})},
         {"publishing", "One checklist per store: Steam, itch.io, Epic, Google Play, App Store.", aud({kUser, kGameAi})},
         {"rendering", "Cameras that draw into textures and photographs of the world.", aud({kGameAi})},
         {"rendering-2d-emission",

@@ -11,6 +11,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -379,8 +381,8 @@ TEST_CASE("steam services: the backend registers, signs the player in and report
     mock.reset();
     Session s(game);
     CHECK(run(s.engine, "platform.backend") == "steam");
-    for (const char* service :
-         {"achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "remotePlay"})
+    for (const char* service : {"achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
+                                "presence", "remotePlay", "integrity"})
         CHECK_MESSAGE(run(s.engine, std::string("platform.has('") + service + "')") == true, service);
 
     Json who = settle(s.engine, "platform.signIn()");
@@ -878,6 +880,156 @@ TEST_CASE("steam services: purchases are DLC") {
     expect_clean(s, mock);
 }
 
+std::string hex_of_text(const std::string& text) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : text) {
+        out.push_back(digits[c >> 4]);
+        out.push_back(digits[c & 15]);
+    }
+    return out;
+}
+
+TEST_CASE("steam services: microtransactions give a session ticket and turn the overlay's answer into a purchase") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    run(s.engine, "globalThis.events = []; platform.on('purchase', (e) => events.push(e)); 0");
+
+    // integrity.token: the session ticket as hex, made for the challenge as its identity.
+    const std::string challenge = "AAAAAAAAAAAAAAAAAAAAAA";
+    Json token = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    REQUIRE(token["ok"] == true);
+    CHECK(token["value"]["token"] == hex_of_text("ticket:" + challenge));
+    CHECK(mock.called("GetAuthTicketForWebApi " + challenge));
+
+    mock.set(Json{{"refuseTicket", true}});
+    Json refused = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    CHECK(refused["code"] == "failed");
+    mock.set(Json{{"loggedOn", false}});
+    CHECK(settle(s.engine, "platform.integrity.token('" + challenge + "')")["code"] == "notSignedIn");
+    mock.set(Json{{"refuseTicket", false}, {"loggedOn", true}, {"ticketResult", 3}});
+    Json offline = settle(s.engine, "platform.integrity.token('" + challenge + "')");
+    CHECK(offline["code"] == "network");
+    mock.set(Json{{"ticketResult", 1}});
+
+    // expectOrder: arguments are checked.
+    for (const char* bad : {"plugins.steam.expectOrder('12')", "plugins.steam.expectOrder('abc', '480003')",
+                            "plugins.steam.expectOrder('123', '')"}) {
+        Json threw = run(s.engine, std::string("try { ") + bad + "; 'no' } catch (e) { String(e.message) }");
+        CHECK_MESSAGE(has(threw.get<std::string>(), "expectOrder"), bad);
+    }
+
+    // An announced order the player approves is a purchase of its item (the catalog's ids.steam maps it to "gems"), with
+    // the order id as the transaction and the receipt the validator checks.
+    CHECK(run(s.engine, "plugins.steam.expectOrder('1234567890123456789', '480003')").is_null());
+    mock.fire("microTxn", Json{{"orderId", "1234567890123456789"}, {"authorized", true}});
+    pump(s.engine);
+    Json events = run(s.engine, "events");
+    REQUIRE(events.size() == 1);
+    CHECK(canon(events[0]) ==
+          canon(Json::parse(R"({"status":"purchased","productId":"gems","transactionId":"1234567890123456789",
+                                "receipt":"1234567890123456789"})")));
+
+    // The same order is not announced again: a second answer is ignored (with one warning).
+    const std::uint64_t seq = log_last_seq();
+    mock.fire("microTxn", Json{{"orderId", "1234567890123456789"}, {"authorized", true}});
+    pump(s.engine);
+    CHECK(run(s.engine, "events").size() == 1);
+    CHECK(has(logs_since(seq), "did not announce"));
+
+    // Declined, and an order of another app.
+    run(s.engine, "plugins.steam.expectOrder('42', '480003')");
+    mock.fire("microTxn", Json{{"orderId", "42"}, {"appId", 999}, {"authorized", true}});
+    pump(s.engine);
+    CHECK(run(s.engine, "events").size() == 1);
+    mock.fire("microTxn", Json{{"orderId", "42"}, {"authorized", false}});
+    pump(s.engine);
+    events = run(s.engine, "events");
+    REQUIRE(events.size() == 2);
+    CHECK(events[1]["status"] == "failed");
+    CHECK(events[1]["productId"] == "gems");
+    CHECK(events[1]["transactionId"] == "42");
+    CHECK(events[1]["code"] == "cancelled");
+    expect_clean(s, mock);
+}
+
+TEST_CASE(
+    "steam services: a session ticket is cancelled when it expires and when Steam never answers, never when the next "
+    "one is made") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+
+    // Every ticket stays valid for the server (the purchase gate, the wallet and the game each hold their own): a second
+    // ticket does not cancel the first (handles count from 7001 after a reset).
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-first-0000000')")["ok"] == true);
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-second-0000000')")["ok"] == true);
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
+
+    // A ticket whose answer carries an error is cancelled at once (7003); the live ones stay.
+    mock.set(Json{{"ticketResult", 3}});
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-offline-0000000')")["code"] == "network");
+    CHECK(mock.called("CancelAuthTicket 7003"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7002"));
+    mock.set(Json{{"ticketResult", 1}});
+
+    // Steam never sends the callback: the request is rejected and the ticket cancelled after the wait (shortened here).
+    mock.set(Json{{"holdTicket", true}});
+    set_environment("FA_STEAM_TICKET_WAIT_MS", "1");
+    Json silent = settle(s.engine, "platform.integrity.token('challenge-silent-0000000')", 5000);
+    clear_environment("FA_STEAM_TICKET_WAIT_MS");
+    mock.set(Json{{"holdTicket", false}});
+    CHECK(silent["code"] == "network");
+    CHECK(mock.called("CancelAuthTicket 7004"));
+
+    // Each live ticket is cancelled once its lifetime is over (shortened here), and only once.
+    set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pump(s.engine);
+    clear_environment("FA_STEAM_TICKET_LIVE_MS");
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
+    pump(s.engine);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: at most 64 session tickets are live, the oldest is cancelled past that") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+
+    // Handles count from 7001 after a reset: the first 64 tickets (7001..7064) stay valid.
+    for (int i = 0; i < 64; ++i)
+        CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-" + std::to_string(i) + "-0000000')")["ok"] ==
+              true);
+    for (int handle = 7001; handle <= 7064; ++handle)
+        CHECK_FALSE(mock.called("CancelAuthTicket " + std::to_string(handle)));
+    // The 65th ends the oldest (7001) and nothing else.
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-64-0000000')")["ok"] == true);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    for (int handle = 7002; handle <= 7065; ++handle)
+        CHECK_FALSE(mock.called("CancelAuthTicket " + std::to_string(handle)));
+    // The 66th ends the next oldest (7002).
+    CHECK(settle(s.engine, "platform.integrity.token('challenge-cap-65-0000000')")["ok"] == true);
+    CHECK(mock.count_calls("CancelAuthTicket 7001") == 1);
+    CHECK(mock.count_calls("CancelAuthTicket 7002") == 1);
+    CHECK_FALSE(mock.called("CancelAuthTicket 7003"));
+    // Expire what is left, so the next test starts with no live ticket in the shared backend.
+    set_environment("FA_STEAM_TICKET_LIVE_MS", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pump(s.engine);
+    clear_environment("FA_STEAM_TICKET_LIVE_MS");
+    expect_clean(s, mock);
+}
+
 TEST_CASE("steam services: overlay, presence and the events Steam sends") {
     SteamGame& game = services_game();
     Mock& mock = *game.mock;
@@ -1223,14 +1375,19 @@ TEST_CASE("steam without app id: Steam refuses to start, and the message names s
 }
 
 // ================================================================================================== steam exit =====
-// The process ends while Steam runs: the plugin stores the stats set since the last frame and shuts Steam down (atexit). A
-// child process, since the exit is what is tested; the mock appends a line per StoreStats and Shutdown to a file.
+// The process ends while Steam runs: the plugin cancels every live session ticket once, stores the stats set since the
+// last frame and shuts Steam down (atexit). A child process, since the exit is what is tested; the mock appends a line
+// per CancelAuthTicket, StoreStats and Shutdown to a file.
 TEST_CASE("steam child: start Steam, set a stat, end the process") {
     const char* log = std::getenv("FA_STEAM_EXIT_LOG");
     if (!log) return;  // only meaningful when "steam exit" starts it
     SteamGame game(Library::Current, "480");
     game.mock->set(Json{{"exitLog", std::string(log)}});
     Session s(game);
+    // Three live session tickets (handles 7001 to 7003): the exit cancels each of them once, before it stores and shuts
+    // down.
+    for (const char* challenge : {"challenge-exit-a-0000000", "challenge-exit-b-0000000", "challenge-exit-c-0000000"})
+        CHECK(settle(s.engine, std::string("platform.integrity.token('") + challenge + "')")["ok"] == true);
     run(s.engine, "platform.stats.set('wins', 5); 0");  // set, not stored yet: the next frame would
 }
 
@@ -1248,7 +1405,7 @@ TEST_CASE("steam exit: the plugin stores pending stats and shuts Steam down when
     CHECK(rc == 0);
     std::ifstream in(log);
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content == "StoreStats\nShutdown\n");
+    CHECK(content == "CancelAuthTicket 7001\nCancelAuthTicket 7002\nCancelAuthTicket 7003\nStoreStats\nShutdown\n");
     std::error_code ec;
     stdfs::remove_all(log.parent_path(), ec);
 #endif

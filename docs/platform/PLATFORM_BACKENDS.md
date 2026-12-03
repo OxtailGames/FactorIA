@@ -1,4 +1,4 @@
-# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 2 of 4
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 2 of 6
 
 Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
 
@@ -150,11 +150,32 @@ Steam's `SteamRemotePlaySessionConnected_t` and `SteamRemotePlaySessionDisconnec
 only the session id, so the plugin keeps the description it read while the guest was connected and puts it in the event;
 sessions that were connected before the game started are read at start-up, and no event announces them.
 
-**DLC, not microtransactions.** Steam sells a game's extras as **DLC**, which is what `nonConsumable` products map to. Steam's
-other mechanism, microtransactions (`ISteamMicroTxn`), needs your own server calling Valve's web API and cannot start
-from the client, so **consumables and subscriptions are `unavailable` on Steam**, with a message that says so. Sell a
-consumable as a DLC that grants it once, or keep the shop on the stores that have it. (Steam Inventory, Steam's service for
-items, is not wrapped either.)
+**DLC in the game, microtransactions through the validator.** `purchases.buy` buys **DLC**, which is what `nonConsumable`
+products map to. A consumable or a subscription is `unavailable` there, with a message that says why: Steam's other mechanism,
+microtransactions (`ISteamMicroTxn`), is an order that your own server starts and finalises with Valve's web API, so the client
+cannot start one. The purchase validator does that server's part ([the validator's Steam page](PLATFORM_VALIDATOR_STORES.md#steam), "Steam"), and the plugin
+has the game's:
+
+- `platform.integrity.token(challenge)` is a Steam session ticket (`GetAuthTicketForWebApi`, hex, with the challenge as its identity),
+  which the validator checks to know who the player is. The service `integrity` is declared only when the Steamworks library
+  exports that function (SDK 1.57 or newer). The plugin keeps every ticket it gave the game valid for five minutes, so the server
+  can verify it (the purchase gate, the script's wallet and score calls and the game's own calls each hold their own; a new ticket
+  never ends another one, except that at most 64 are live at once: past that the oldest is cancelled), and cancels it
+  (`CancelAuthTicket`) when the five minutes are over or the game exits (not on Windows, where Steam releases them when the process
+  ends); a request Steam never answers is rejected with `"network"` after 30 seconds and its ticket cancelled. The game's script
+  reuses one ticket for a minute. The two waits are `FA_STEAM_TICKET_LIVE_MS` (the five minutes) and `FA_STEAM_TICKET_WAIT_MS` (the
+  30 seconds): environment variables for the plugin's own tests, which shorten them; nothing else sets them.
+- `plugins.steam.expectOrder(orderId, itemId)` announces an order the validator started (`POST /v1/steam/init` answers both). When the
+  player approves or declines it in the overlay (`MicroTxnAuthorizationResponse_t`), the game gets a `purchase` event for the item:
+  `status: "purchased"` with the order id as `transactionId` and `receipt`, or `status: "failed"` with `code: "cancelled"`. An approval of
+  an order that was not announced, or of another app, is ignored (the first with one warning). The plugin remembers at most 64
+  announced orders.
+
+With `platform.purchases.validate` on, the `purchased` event goes through the validator, which finalises the order before the game
+gets the goods. **With it off, the order stays `Approved` and Steam never charges the player** (nothing calls `FinalizeTxn`) while the
+game has granted the item: keep validation on for a Steam game that sells microtransactions.
+A single call that does all of it (`buy` for a Steam consumable) does not exist yet. Steam Inventory, Steam's service
+for items, is not wrapped either.
 
 **Limits worth knowing.** Stat and achievement changes reach Steam when stored (every frame that set one, and at exit on macOS and
 Linux); an offline player's are kept by Steam and sent later. There is no `achievements.onUnlocked` event. A Steam Cloud

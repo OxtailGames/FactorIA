@@ -495,6 +495,44 @@ TEST_CASE("export ios protect: the build phase writes the keys into the player's
         CHECK_FALSE(info->hasPackKey);
         CHECK(info->hasPublicKey);
     }
+    SUBCASE("a game with a storage secret: the slot file has 249 bytes and the phase writes the secret field too") {
+        IosSetup withSecret;
+        const std::string secret = "iOS-secret-0123456789abcdef0123456789abcdef0123456789abcdef";
+        const stdfs::path factoriaJson = stdfs::path(withSecret.proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(factoriaJson), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["storage"]["encryptionSecret"] = secret;
+        testing::write_all(factoriaJson, j->dump(2));
+        auto exported = export_project(withSecret.options(true));
+        REQUIRE_MESSAGE(exported.ok(), (exported.ok() ? "" : exported.error().to_string()));
+        CHECK(exported->protect.storageSecretInPlayer);
+        const stdfs::path secretSlot = stdfs::path(exported->outputDir) / "player_slot.bin";
+        const std::string slotBytes = testing::read_all(secretSlot);
+        REQUIRE(slotBytes.size() == 249);
+        CHECK(static_cast<unsigned char>(slotBytes[kPlayerSlotFlagsAt]) == 7);
+        // The secret is in no file of the export in the clear: the slot holds it behind the mask, the pack no more.
+        for (const auto& entry : stdfs::recursive_directory_iterator(exported->outputDir)) {
+            if (!entry.is_regular_file()) continue;
+            CHECK_MESSAGE(!contains(testing::read_all(entry.path()), secret), entry.path().filename().string());
+        }
+        const stdfs::path exe = withSecret.tmp.sub("secret/factoria_player");
+        const std::string before = player_like('\x42', 1);
+        testing::write_all(exe, before);
+        auto run =
+            run_phase(cmake, stdfs::path(exported->outputDir) / "cmake" / "patch_player_slot.cmake", exe, secretSlot);
+        REQUIRE_MESSAGE(run.exitCode == 0, run.output);
+        const std::string after = testing::read_all(exe);
+        REQUIRE(after.size() == before.size());
+        CHECK(static_cast<unsigned char>(after[1001 + kPlayerSlotFlagsAt]) == 7);
+        CHECK(after.compare(1001 + kPlayerSlotReservedAt, std::string::npos, before, 1001 + kPlayerSlotReservedAt,
+                            std::string::npos) == 0);  // the bytes after the secret field are as found
+        auto info = reader(exe);
+        REQUIRE_MESSAGE(info.ok(), (info.ok() ? "" : info.error().message));
+        CHECK(info->hasStorageSecret);
+        CHECK(info->storageSecretLength == secret.size());
+        CHECK(info->storageSecretSha256 == crypto::hex_encode(crypto::sha256(crypto::as_bytes(secret))));
+        CHECK_FALSE(contains(after, secret));
+    }
     SUBCASE("a slot file with no key flag, or with an unknown one, is refused before anything is written") {
         const stdfs::path exe = s.tmp.sub("flags/factoria_player");
         const std::string before = player_like('\x9a', 1);

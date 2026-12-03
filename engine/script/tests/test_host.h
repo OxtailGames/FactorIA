@@ -36,6 +36,26 @@ public:
     }
 };
 
+// The Steam plugin as far as the script sees it: backend "steam" with the integrity service. A ticket is "ticket-<n>", numbered
+// from 1 as the plugin makes them, so a test counts how many the script asked for.
+class SteamLikeBackend final : public PlatformBackend {
+public:
+    int tickets = 0;
+    std::string name() const override { return "steam"; }
+    std::vector<std::string> services() const override {
+        std::vector<std::string> all = platform_services_all();
+        all.push_back("integrity");
+        return all;
+    }
+    void request(std::uint64_t id, const std::string& method, const Json&, const PlatformSink& sink) override {
+        if (method == "integrity.token") {
+            sink.complete(id, Json::object({{"token", "ticket-" + std::to_string(++tickets)}}));
+            return;
+        }
+        sink.complete(id, Json::object());
+    }
+};
+
 inline void write_file(const std::filesystem::path& root, const std::string& rel, const std::string& text) {
     auto p = root / rel;
     std::filesystem::create_directories(p.parent_path());
@@ -60,6 +80,8 @@ struct TestHost : ScriptHost {
     std::string initError;
     // What the host answers to ScriptSystem::set_project_trusted: a test project is trusted unless a test says otherwise.
     bool projectIsTrusted = true;
+    // The app id the saves' secret store uses (ScriptHost::storage_secret_store_app); empty: no store, the v1 key.
+    std::string storeApp;
 
     explicit TestHost(const std::string& tag, const Json& settings = Json::object()) {
         ensure_builtin_components();
@@ -131,6 +153,13 @@ struct TestHost : ScriptHost {
         storeLikeBackend = backend.get();
         platformServices.set_backend(std::move(backend), "the test host pretends to be a store plugin");
     }
+    // The backend of the Steam plugin (name "steam", with "integrity") instead of the fake one.
+    SteamLikeBackend* steamLikeBackend = nullptr;
+    void use_steam_like_platform_backend() {
+        auto backend = std::make_unique<SteamLikeBackend>();
+        steamLikeBackend = backend.get();
+        platformServices.set_backend(std::move(backend), "the test host pretends to be the Steam plugin");
+    }
     const I18n* i18n() override { return &loc; }
     std::string set_language(std::string_view language) override {  // what Engine::switch_language does
         const std::string previous = loc.language();
@@ -149,6 +178,7 @@ struct TestHost : ScriptHost {
         droppedJobs.insert(droppedJobs.end(), jobs.begin(), jobs.end());
     }
     Json project_settings() const override { return proj; }
+    std::string storage_secret_store_app() const override { return storeApp; }
     double fixed_dt() const override { return fdt; }
     void request_scene_change(std::string_view p) override { pendingScene = std::string(p); }
     void request_quit() override { quitRequested = true; }

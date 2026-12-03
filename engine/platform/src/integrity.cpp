@@ -1,14 +1,20 @@
 #include "fa/platform/integrity.h"
 
+#include <chrono>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>  // emscripten_date_now
+#endif
 
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/pack.h"
+#include "fa/platform/boot_clock.h"
 
 namespace fa {
 
@@ -105,6 +111,24 @@ std::shared_future<Computed> start_or_get() {
 }
 
 }  // namespace
+
+ClockSample sample_clocks() {
+    ClockSample s;
+    s.steady = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#ifdef __EMSCRIPTEN__
+    // std::chrono::steady_clock reads performance.now() there, which is also the boot clock (boot_clock_web.cpp): the
+    // second clock is Date.now() (a step of the user's clock longer than a second is dropped by SpeedWatch like a
+    // sleep). The wall clock is Date.now() too, so its vote would only repeat the platform clock's: it does not vote.
+    s.platform = emscripten_date_now() * 1e-3;
+    s.wallIsIndependent = false;
+#else
+    // The boot clock (fa/platform/boot_clock.h) is a different OS clock from steady_clock on every other platform.
+    const std::int64_t bootMs = boot_clock_ms();
+    s.platform = bootMs > 0 ? double(bootMs) * 1e-3 : -1.0;  // 0: the system gives no boot clock, nothing to compare
+#endif
+    s.wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return s;
+}
 
 IntegrityReport integrity_report() { return start_or_get().get().report; }
 

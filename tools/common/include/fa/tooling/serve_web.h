@@ -147,6 +147,10 @@ struct RequestHead {
     bool hasOrigin = false;
     std::string cookie;             // the Cookie headers, joined with "; "
     std::size_t contentLength = 0;  // 0 when absent
+    bool hasContentLength = false;
+    bool hasTransferEncoding = false;  // a Transfer-Encoding header (chunked bodies are not read by these servers)
+    std::string forwardedFor;          // the X-Forwarded-For headers, joined with ","
+    std::string realIp;                // X-Real-IP, "" when absent
 };
 // Parses what comes before the empty line (without it): "METHOD SP /target SP HTTP/1.x" and the header lines. 0 when it
 // is a request, else the status to answer: 431 (over kMaxHeadBytes), 400 (not a request line, a target that does not

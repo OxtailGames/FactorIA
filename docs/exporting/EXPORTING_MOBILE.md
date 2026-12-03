@@ -175,13 +175,21 @@ A release export for Android (`--release`, the Gradle project, the APK or the AA
   modification time of that `factoria`), so building again after the export changed `export.protect` or the keys, or with a new
   `factoria`, patches the libraries again; the patched libraries carry the pack key, so the task never uses Gradle's
   build cache. It covers every build type and flavor (`merge<Variant>NativeLibs`), not the test variants.
+- **The storage secret** (`storage.encryptionSecret`, the key of the game's encrypted saves) goes into the same slot instead of the
+  pack's `factoria.json` when the project has one (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"). The export tells Gradle
+  with `factoria.protect.storageSecret=true` and `factoria.protect.storageSecretSha256` in `gradle.properties` (a hash, never the
+  secret), and the Gradle task reads the secret from the game project's `factoria.json` (so that file must stay next to the Gradle
+  project's export) and patches it with the keys; a task that finds no secret there, or one with another hash, stops the build.
+  This is not a vault: a debugger reads the secret, and the same text stays in the project you keep on your machine.
 - A player that holds keys never runs loose files: without a `game.pak` in the APK it stops with a message instead of looking for
   a game folder. A changed pack gets the same "The game's files were changed or damaged. Install the game again." as on the desktop: a
   block found changed, at the start or while the game runs, shows that message in a dialog (`factoria.engine.FatalDialog`, one of the Java classes
   of the Gradle project) and the game ends when the player presses OK, or after 15 seconds, unless the read happens on the UI thread, which
   closes the game without a dialog.
 - An older player without the slot (a prebuilt download from before this version) stops the export with an error that says to run
-  `factoria setup players`.
+  `factoria setup players`. A player from before the storage secret rode in the slot (0.44) has the same slot, so the export cannot
+  tell it apart: the exported game would not find the secret and its encrypted saves would fail. Use the players that match the
+  `factoria` that exports (`factoria setup players`).
 
 **Google Play.** Play App Signing (and uploading an AAB) makes Google sign what it delivers with the app signing key, replacing the
 upload signature of the APK or the bundle; the keys of `export.protect` have nothing to do with that signature, and the pack is
@@ -260,8 +268,10 @@ It writes `game.pak` and `player_slot.bin` next to `build_ios.sh`, and `FACTORIA
 The script passes them to CMake as `FA_GAME_PACK` and `FA_GAME_PLAYER_SLOT` instead of `FA_GAME_PROJECT_DIR`.
 In prebuilt mode the export first checks the player libraries of each slice (`iphoneos`, `iphonesimulator`).
 Exactly one of the `.a` files must hold one empty player slot of this version (in practice `libfa_core.a`).
-A library of another FactorIA version, or one built before the slot existed, stops the export with the file, the cause and the way out
-(`factoria setup players`, or `--mobile-dir` with the matching download).
+A library built before the slot existed stops the export with the file, the cause and the way out
+(`factoria setup players`, or `--mobile-dir` with the matching download). A hand-linked library of an older FactorIA version that
+already had the slot (0.43) is not recognised: its slot looks the same, it ignores the storage secret the export puts there, and
+the encrypted saves of the game fail at run time ("this project has no storage encryption secret"). Link the libraries of the version that exports.
 
 The app bundles `game.pak` at its root and opens only it.
 With the pack missing the player says so and never falls back to a `game/` folder.
@@ -292,7 +302,9 @@ A `FA_GAME_PACK` without `FA_GAME_PLAYER_SLOT` stops the configuration.
 It needs CMake, which `build_ios.sh` needs anyway, and nothing else installed.
 
 *Where the keys live.* The export folder holds `player_slot.bin` (120 bytes: the player slot's content, with the pack key behind a
-random mask exactly as in the finished app, and the public key that checks the signature) and `game.pak` (no key). The signing
+random mask exactly as in the finished app, and the public key that checks the signature; 249 bytes when the project has a storage secret,
+which then leaves the pack's `factoria.json` and rides in the slot behind the same mask, see docs/scripting/SCRIPTING_UI_SCENES.md,
+"Encrypted saves") and `game.pak` (no key). The signing
 seed never leaves `~/.factoria/keys/projects/<name>/` (or the environment of a CI). The Xcode project that `build_ios.sh`
 generates in `build/` and its CMake cache hold only the paths of both files, never the bytes of a key, and the build writes no
 temporary copy of them. Treat the export folder as you would the game itself: whoever has `player_slot.bin` and the pack

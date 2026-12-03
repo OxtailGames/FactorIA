@@ -11,6 +11,7 @@
 #include <string_view>
 #include <tuple>
 
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
@@ -150,10 +151,15 @@ bool starts_with_at(std::string_view s, std::size_t i, std::string_view prefix) 
 
 // ---- the scan of one text ---------------------------------------------------------------------------
 
+std::string sha256_hex_of(const std::string& text) {
+    return crypto::hex_encode(crypto::sha256(crypto::as_bytes(text)));
+}
+
 struct Hit {
     std::string rule;
     int line;
     std::string excerpt;
+    std::string valueSha256;  // of the whole value, for a named assignment ("" otherwise)
 };
 
 struct TextScan {
@@ -161,8 +167,15 @@ struct TextScan {
     std::vector<Hit> hits;
     std::set<std::pair<int, std::string>> seen;  // one hit per line and rule
 
-    void add(const char* rule, int line, std::string excerpt) {
-        if (seen.insert({line, rule}).second) hits.push_back({rule, line, std::move(excerpt)});
+    // `value`: the whole text the excerpt masks; a named assignment is told apart by it, not by the masked excerpt (two secrets that
+    // share their first four characters and their length are two hits).
+    void add(const char* rule, int line, std::string excerpt, const std::string& value = {}) {
+        // A named assignment is exact and rare: every distinct value of a line is a hit (a minified factoria.json holds
+        // several on one line, and the export forgets the finding of the storage secret only). The shapes that guess (a
+        // random-looking token) stay one per line: a minified bundle holds hundreds.
+        const std::string key = std::string(rule) == "secret-assignment" ? std::string(rule) + ":" + value : rule;
+        if (seen.insert({line, key}).second)
+            hits.push_back({rule, line, std::move(excerpt), value.empty() ? std::string() : sha256_hex_of(value)});
     }
 };
 
@@ -351,7 +364,7 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
         looks_like_path(value) || (n == 36 && all_hex(value)))
         return;
     if (secret_scan_entropy(std::string(value)) < 3.5) return;
-    scan.add("secret-assignment", lineNo, secret_scan_mask(std::string(value)));
+    scan.add("secret-assignment", lineNo, secret_scan_mask(std::string(value)), std::string(value));
 }
 
 // The token-shaped prefixes; `i` is a word start.
@@ -956,7 +969,8 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
                                   const std::vector<SecretScanAllow>& allow, const SecretScanLimits& limits) {
     SecretScanResult out;
     std::size_t secrets = 0, art = 0;
-    auto add = [&](const std::string& file, int line, const std::string& rule, std::string excerpt) {
+    auto add = [&](const std::string& file, int line, const std::string& rule, std::string excerpt,
+                   std::string valueSha256 = {}) {
         if (allowed(allow, file, rule)) return;
         const SecretScanRule r = rule_of(rule);
         std::size_t& kept = r.kind == "secret" ? secrets : art;
@@ -971,6 +985,7 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
         f.rule = rule;
         f.kind = r.kind;
         f.excerpt = std::move(excerpt);
+        f.valueSha256 = std::move(valueSha256);
         f.why = r.why;
         f.exclude = file;
         f.allow = "{\"path\": " + json_text(file) + ", \"rule\": " + json_text(rule) + "}";
@@ -1104,7 +1119,7 @@ SecretScanResult scan_for_secrets(const stdfs::path& root, const std::vector<std
             out.notFullyScanned.push_back(rel);
         }
         drop_named_entropy_hits(scan);
-        for (const Hit& h : scan.hits) add(rel, h.line, h.rule, h.excerpt);
+        for (const Hit& h : scan.hits) add(rel, h.line, h.rule, h.excerpt, h.valueSha256);
     }
     std::sort(out.findings.begin(), out.findings.end(), [](const SecretFinding& a, const SecretFinding& b) {
         return std::tie(a.file, a.line, a.rule) < std::tie(b.file, b.line, b.rule);

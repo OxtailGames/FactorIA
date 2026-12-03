@@ -49,8 +49,11 @@ struct HttpResponse {
 
 using HttpDone = std::function<void(HttpResponse)>;
 
-// One platform's HTTP stack. send() may be called from the game thread only; `done` may run on ANY thread (and before send
-// returns), exactly once per request.
+// One platform's HTTP stack. send() belongs to the game thread, except in the clients that keep no state between requests:
+// curl (Linux, and macOS in tests), WinHTTP and NSURLSession start a thread or a session of their own per request, so the
+// purchase and score validator (fa_tooling) calls them from its worker threads. The Android and web clients are not
+// reentrant: call them from the game thread only. `done` may run on ANY thread (and before send returns), exactly once per
+// request.
 class HttpClient {
 public:
     virtual ~HttpClient() = default;
@@ -70,6 +73,8 @@ std::unique_ptr<HttpClient> make_curl_http_client();
 #endif
 
 // Redirects: every client follows at most this many, and only to https:// (an https page never sends the player to plain http).
+// The libcurl and WinHTTP clients do not send the `authorization` header to a server other than the one the request named (a
+// redirect may leave it); the validator's App Store Server API token relies on that.
 inline constexpr int kHttpMaxRedirects = 5;
 
 }  // namespace fa

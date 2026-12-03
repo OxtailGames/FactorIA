@@ -1,22 +1,24 @@
 // make_app_desc / run_windowed / run_headless.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <chrono>
-#include <cstdlib>
 #include <optional>
 
 #include "engine_impl.h"
 #include "fa/core/avi.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
-#include "fa/core/process.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
+#include "fa/core/process.h"
+#include "fa/core/speed_watch.h"
 #include "fa/core/strings.h"
 #include "fa/platform/accessibility.h"
 #include "fa/platform/gamepad.h"
+#include "fa/platform/integrity.h"
 #include "fa/platform/local_date.h"
 #include "fa/services/fake_platform.h"
 #include "fa/runtime/play_session.h"
@@ -53,6 +55,10 @@ struct WindowedState {
     bool deviceWindow = false;
     bool firstGameFrame = true;
     bool startupLogged = false;
+    // The speed-up check (fa/core/speed_watch.h): compares the monotonic clocks while a player with a window runs.
+    // Host-side only: headless runs, tests and a window that plays an input replay never feed it.
+    SpeedWatch speedWatch;
+    std::uint64_t speedWindows = 0;  // windows of speedWatch already told to the scripts
 };
 
 void apply_input_requests(WindowedState& st) {
@@ -262,6 +268,7 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             st->cfg.date = today.iso_datetime();
             st->cfg.dateUtcOffsetMinutes = today.utcOffsetMinutes;
             st->clockDate = today;
+            st->cfg.liveClock = true;  // game.today({ source: "guarded" | "validator" }) read the clocks too
         }
         if (st->cfg.graphics && !st->cfg.editorMode && !st->deviceWindow) {
             GfxEnvironment env = app_gfx_environment();
@@ -289,9 +296,23 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             st->firstGameFrame = false;
             dt = std::min(dt, 1.0 / 60.0);
         }
-        // The clock is read again about once a minute (outside the simulation, like the first read) so game.today() moves on.
+        // The clock is read again about once a minute (outside the simulation, like the first read) so game.today()
+        // moves on.
         if (st->clockDate && std::chrono::steady_clock::now() - st->clockRead >= std::chrono::seconds(60))
             refresh_clock_date(*st);
+        // The speed check reads the machine's clocks, so it runs only for a player that is really playing: not while
+        // an input replay plays (--input: the run must be the recorded one), not in the editor, and never in a
+        // headless run or a test (they do not come through here). Its "tampered" event is therefore not part of a
+        // recording (docs/platform/PLATFORM_API.md, "Tampering signals"). No test covers this branch (it needs a
+        // window); the SpeedWatch rules are tested in engine/core/tests/test_speed_watch.cpp.
+        if (st->replay.empty() && !st->cfg.editorMode) {
+            st->speedWatch.feed(sample_clocks());
+            const SpeedVerdict& v = st->speedWatch.verdict();
+            if (v.windows != st->speedWindows) {
+                st->speedWindows = v.windows;
+                st->engine.scripts().set_speed_verdict(v.suspected, v.ratio, v.voter);
+            }
+        }
         if (AppWindowControl* window = st->engine.runtime_impl().appWindow.get())
             window->throttle();  // window.frameCap
         apply_safe_insets(*st);  // before the frame: layout and drawing read it
@@ -382,6 +403,7 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
                 FA_INFO("player", "resumed");
                 refresh_system_accessibility();
                 st->framesSinceResume = 0;
+                st->speedWatch.reset_window();
                 refresh_clock_date(*st);
                 st->engine.scripts().app_event(ScriptSystem::AppLifecycle::Resume);
                 break;
@@ -570,6 +592,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     EngineConfig config = configIn;
     config.headless = true;
     config.audioDevice = false;
+    config.captureScores =
+        true;  // a score proof's replay: leaderboards.submit with a proof is kept for report["scores"]
     Json report = Json::object();
     report["frames"] = 0;
     report["scriptErrors"] = Json::array();
@@ -798,6 +822,9 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     }
     report["frames"] = ran;
     report["screenshots"] = shotPaths;
+    // The scores the game submitted with a proof ({boardId, score, proof, frame, ...}): what the validator's replay reads.
+    if (Json scores = engine.captured_scores(); scores.is_array() && !scores.empty())
+        report["scores"] = std::move(scores);
     sample_render();
     {
         const FrameStats cpu = compute_frame_stats(cpuMs);

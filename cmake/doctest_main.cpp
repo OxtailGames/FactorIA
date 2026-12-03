@@ -25,6 +25,14 @@
 #endif
 #endif
 
+// The test executables that link fa_platform keep the secret store off the user's keychain (SecretStoreDir below).
+#if defined(__has_include)
+#if __has_include("fa/platform/secret_store.h")
+#include "fa/platform/secret_store.h"
+#define FA_TEST_HAS_SECRET_STORE 1
+#endif
+#endif
+
 #if defined(_MSC_VER) && !defined(_DLL)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -149,6 +157,38 @@ struct TrustFile {
     }
 };
 
+#ifdef FA_TEST_HAS_SECRET_STORE
+// The secret store of this test process (fa/platform/secret_store.h, "Test seam"): files under FA_SECRET_STORE_DIR (add_test
+// gives each test its own <build>/test-cache/secret-store/<test>), never the real keychain, Credential Manager or keyring.
+// Run by hand without the variable, a folder of its own in the temp folder, removed at the end; the variable is set to it so
+// a `factoria` the test starts uses the same folder (base_child_env passes it on). The library never reads the variable: the
+// hosts do (this main and the `factoria` binary's).
+struct SecretStoreDir {
+    std::filesystem::path own;
+    SecretStoreDir() {
+        std::filesystem::path dir;
+#ifdef _WIN32
+        if (const wchar_t* v = _wgetenv(L"FA_SECRET_STORE_DIR"); v && *v) dir = std::filesystem::path(v);
+#else
+        if (const char* v = std::getenv("FA_SECRET_STORE_DIR"); v && *v) dir = std::filesystem::path(v);
+#endif
+        if (dir.empty()) {
+            std::error_code ec;
+            std::random_device rd;
+            own = std::filesystem::temp_directory_path(ec) /
+                  ("fa-secret-store-p" + std::to_string(rd()) + std::to_string(rd()));
+            dir = own;
+            set_env("FA_SECRET_STORE_DIR", dir);
+        }
+        fa::secret_store_use_directory(dir);
+    }
+    void remove() {
+        std::error_code ec;
+        if (!own.empty()) std::filesystem::remove_all(own, ec);
+    }
+};
+#endif
+
 // A run whose test cases took at least kSlowestMinSeconds in all ends by listing its slowest cases and source files, one
 // "[fa-slowest] ..." line each, on stdout. ctest hides the output of a passing test but keeps it in LastTest.log, where
 // scripts/ci-perf-warnings.sh finds these lines and shows them in the CI job's log and summary, so a suite that got slow on
@@ -246,10 +286,16 @@ int main(int argc, char** argv) {
 #endif
     use_test_release_keys();
     TrustFile trustFile;
+#ifdef FA_TEST_HAS_SECRET_STORE
+    SecretStoreDir secretStoreDir;
+#endif
     doctest::Context context(argc, argv);
     add_file_filters(context, argc, argv);
     int result = context.run();
     trustFile.remove();
+#ifdef FA_TEST_HAS_SECRET_STORE
+    secretStoreDir.remove();
+#endif
 #if defined(_MSC_VER) && !defined(_DLL)
     // Static MSVC runtime: returning from main tears the CRT down (heap locks, locale) while other threads still run,
     // and a thread that starts in that window (XInput starts some) runs doctest's thread_local std::ostringstream

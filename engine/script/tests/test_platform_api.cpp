@@ -2,6 +2,11 @@
 // (fa_services) through the script test host. The dispatcher and the fake have their own tests in engine/services.
 #include <doctest.h>
 
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include "test_host.h"
 
 using namespace fa;
@@ -633,4 +638,89 @@ test("the date is the test's again", async () => {
     MESSAGE(rep.summary());
     CHECK(rep.ok());
     CHECK(rep.passed == 6);
+}
+
+TEST_CASE("platform api: platform.wallet needs the game's validator, and says so when there is none") {
+    TestHost h("platform_wallet", settings());
+    h.file("tests/wallet.test.js", R"(
+import { test, expect } from "factoria:test";
+import { platform } from "factoria";
+
+test("without a validator the wallet is not offered and its calls reject unavailable", async () => {
+  expect(platform.has("wallet")).toBe(false);
+  let code = "";
+  await platform.wallet.balance().catch((e) => { code = e.code; });
+  expect(code).toBe("unavailable");
+  code = "";
+  await platform.wallet.spend("gems", 30, "shop-1", "sword").catch((e) => { code = e.code; });
+  expect(code).toBe("unavailable");
+});
+
+test("a spend with a bad amount or key rejects with the fix", async () => {
+  let message = "";
+  await platform.wallet.spend("gems", 0, "shop-1").catch((e) => { message = e.message; });
+  expect(message).toContain("amount");
+  message = "";
+  await platform.wallet.spend("gems", 5, "has space").catch((e) => { message = e.message; });
+  expect(message).toContain("key");
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/wallet.test.js"});
+    MESSAGE(rep.summary());
+    CHECK(rep.ok());
+    CHECK(rep.passed == 2);
+}
+
+namespace {
+// A wallet gate that answers every call and keeps the tickets it was given.
+class RecordingWalletGate final : public WalletGate {
+public:
+    std::vector<std::string> tickets;
+    void call(WalletGateRequest request, std::function<void(WalletGateVerdict)> done) override {
+        tickets.push_back(request.ticket);
+        WalletGateVerdict v;
+        v.ok = true;
+        v.result = Json::object({{"balances", Json::object()}, {"balance", 0}});
+        done(std::move(v));
+    }
+};
+}  // namespace
+
+TEST_CASE("platform api: with Steam the wallet calls of one minute share one session ticket") {
+    TestHost h("platform_steam_ticket", settings());
+    h.use_steam_like_platform_backend();
+    auto gate = std::make_shared<RecordingWalletGate>();
+    h.platformServices.set_wallet_gate(gate);
+    h.file("tests/ticket.test.js", R"(
+import { test, expect, game } from "factoria:test";
+import { platform } from "factoria";
+
+// The wallet's answers come with the frames (the gate is pumped by them): step while the call is in flight.
+async function settled(call) {
+  const p = call();
+  for (let i = 0; i < 6; i++) { game.step(1); await Promise.resolve(); }
+  return p;
+}
+
+test("balance and spend reuse the ticket they asked Steam for, concurrent calls ask once", async () => {
+  expect(platform.backend).toBe("steam");
+  expect(platform.has("integrity")).toBe(true);
+  // the first calls of the run, started together: the second finds the ticket the first is still asking for
+  await settled(() => Promise.all([platform.wallet.balance(), platform.wallet.balance()]));
+  await settled(() => platform.wallet.balance());
+  await settled(() => platform.wallet.spend("gems", 1, "shop-1"));
+  // past STEAM_PROOF_REUSE_MS (60 s) the kept ticket is not used again: a second ticket is asked
+  game.advanceClock(61);
+  await settled(() => platform.wallet.balance());
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/ticket.test.js"});
+    MESSAGE(rep.summary());
+    CHECK(rep.ok());
+    CHECK(h.steamLikeBackend->tickets == 2);  // one for the first four calls, one after the minute
+    REQUIRE(gate->tickets.size() == 5);
+    for (std::size_t i = 0; i < 4; ++i) CHECK(gate->tickets[i] == "ticket-1");
+    CHECK(gate->tickets[4] == "ticket-2");
 }

@@ -11,7 +11,7 @@
  *   backend.cpp        answers, call results, the callback pump
  *   text_input.cpp     Steam's own keyboard on a Steam Deck or in Big Picture (plugin API 3)
  *   methods_game.cpp   sign-in, achievements, stats, leaderboards, cloud saves
- *   methods_store.cpp  purchases (DLC), overlay, rich presence
+ *   methods_store.cpp  purchases (DLC), microtransactions (orders and the session ticket), overlay, rich presence
  *   remote_play.cpp    Remote Play Together guests (sessions and the connect and disconnect events)
  */
 #include <cstdlib>
@@ -40,6 +40,7 @@ void on_exit() {
     Backend& b = backend();
     if (!b.started) return;
     b.started = false;
+    cancel_all_tickets();
     if (b.statsDirty && b.stats == Backend::Stats::Ready)
         b.steam.SteamAPI_ISteamUserStats_StoreStats(b.steam.userStats);
     b.steam.SteamAPI_Shutdown();
@@ -116,11 +117,12 @@ FA_PLUGIN_INIT(FA_PLUGIN_NAME) {
         nullptr};
     // remotePlay only when the library has ISteamRemotePlay (every SDK from 1.49 does): the service is then declared, and the
     // engine answers "unavailable" to remotePlay.sessions on a library that has not.
-    const std::string services =
-        s.remotePlay ? "[\"achievements\",\"stats\",\"leaderboards\",\"cloudSave\",\"purchases\",\"overlay\","
-                       "\"presence\",\"remotePlay\"]"
-                     : "[\"achievements\",\"stats\",\"leaderboards\",\"cloudSave\",\"purchases\",\"overlay\","
-                       "\"presence\"]";
+    // integrity (the session ticket a game server verifies) only when the library has GetAuthTicketForWebApi (SDK 1.57+).
+    std::string services = "[\"achievements\",\"stats\",\"leaderboards\",\"cloudSave\",\"purchases\",\"overlay\","
+                           "\"presence\"";
+    if (s.remotePlay) services += ",\"remotePlay\"";
+    if (s.SteamAPI_ISteamUser_GetAuthTicketForWebApi) services += ",\"integrity\"";
+    services += "]";
     FaBackendDesc desc = {"steam", services.c_str(), on_request, on_frame, nullptr};
     // Plugin API 3: the Steam Deck's own keyboard for a TextField a gamepad player focuses (an older engine has no hook).
     const bool keyboardHook = api->version >= 3 && api->add_text_input && api->submit_text;
@@ -133,6 +135,17 @@ FA_PLUGIN_INIT(FA_PLUGIN_NAME) {
     // Plugin API 4: tell the engine whether this is a Steam Deck (game.device.steamDeck); an older engine has no such hook.
     if (api->version >= 4 && api->set_device_fact && s.SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck)
         api->set_device_fact(api, "steamDeck", s.SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck(s.utils) ? 1 : 0);
+    // Microtransactions: the game announces the orders its validator started (plugins.steam.expectOrder).
+    FaFunctionDesc expectOrderFunction = {
+        "expectOrder",
+        "Announce a Steam microtransaction order before the player approves it in the overlay: expectOrder(orderId, "
+        "itemId), both from the answer of the validator's POST /v1/steam/init (orderId as the string it is). When the "
+        "player approves or declines the order, the game gets a platform 'purchase' event for that item (productId is "
+        "the item id, which the catalog's ids.steam maps to the product). Returns null; throws when an argument is "
+        "missing or the order id is not digits.",
+        expect_order, nullptr};
+    if (api->add_function(api, &expectOrderFunction) != 0)
+        api->log(api, 2, "the Steam plugin could not register plugins.steam.expectOrder");
     std::atexit(on_exit);
     const std::string newer = newer_interfaces_warning(s);
     if (!newer.empty()) api->log(api, 2, newer.c_str());

@@ -4,6 +4,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
 
@@ -34,6 +35,7 @@ EngineConfig headless_engine_config(const std::string& projectDir, const std::st
     cfg.memoryStorage = true;
     cfg.platformBackend = "fake";
     apply_project_trust(cfg, projectDir);  // native plugins open only for a trusted project
+    apply_project_validator_key(cfg, projectDir);
     return cfg;
 }
 

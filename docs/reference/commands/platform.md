@@ -114,6 +114,28 @@ The product leaves purchases.restore() and its unfinished transaction is dropped
 |---|---|---|---|
 | `productId` | string | yes | The catalog id of the product to take back, e.g. "remove_ads". |
 
+## `platform.serve_validator` (modifies state)
+
+Since 0.44.0.
+
+Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.
+
+Capabilities: read, writeAnywhere, network
+
+Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain HTTP/1.1 (put a TLS terminator in front of it for real players), POST /v1/purchase checks a store purchase against its store (validator.json says which stores and with what credentials), remembers what it granted in <dataDir>/grants.jsonl (a transaction granted twice answers the same entitlement) and answers {v, payload, keyId, sig}, signed with the project's Ed25519 signing key (project.keys): the game, with platform.purchases.validate on, grants only on an answer it can verify. POST /v1/time answers the server's clock, signed; GET /v1/health says who answers. Returns {running, url, port, gameId, keyId, stores, journal, warnings}. {stop:true} stops it. Limits, proxies and the rest: docs/platform/PLATFORM_VALIDATOR.md, "Limits".
+
+The key comes from the project's key store, or from the environment variable FACTORIA_PACK_SIGNING_SEED (a server with only the game's id). The server lives in the process that runs it: `factoria validator` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends it when the call returns. Limits: 8 connections at a time (32 waiting, 4 from one address unless it is a trusted proxy), head 32 KB, body 64 KB, and 120 POST requests per client address per minute plus 6000 for all addresses together (429); behind a TLS terminator on this machine the client address is the one it forwards in X-Forwarded-For (validator.json server.trustedProxies), and the terminator must buffer whole requests. A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `port` | integer | no | TCP port to listen on. 0 (the default) picks a free one: the result says which. Default 0. |
+| `host` | string | no | IPv4 address to listen on. 127.0.0.1 (the default) accepts only this computer, which is what a TLS terminator on the same machine needs; 0.0.0.0 listens on every interface (the publish capability). The traffic is plain HTTP. Default "127.0.0.1". |
+| `dataDir` | string | no | Folder where the server keeps its journal of grants (grants.jsonl); created when missing. Required. A relative path is relative to the current folder of the process, not to the project. |
+| `config` | string | no | Path of the server's validator.json: top-level keys are store names (fake, ...), each with that store's settings and credentials. Without it no store is configured and every purchase is refused. Keep this file out of the game project. |
+| `projectDir` | string | no | A folder with factoria.json: its `id` is the game the validator serves and its signing key (from the key store or FACTORIA_PACK_SIGNING_SEED) signs the answers. Defaults to the project of this session when neither projectDir nor gameId is given. |
+| `gameId` | string | no | Instead of projectDir: the game's id (factoria.json `id`); the signing key must then be in the environment variable FACTORIA_PACK_SIGNING_SEED. For a server that never sees the project. |
+| `stop` | boolean | no | Stop the server (instead of starting it). Cannot be combined with the other arguments. Default false. |
+
 ## `platform.set_ad` (modifies state)
 
 Since 0.3.0.
