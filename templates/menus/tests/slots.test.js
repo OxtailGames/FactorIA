@@ -4,7 +4,7 @@
 import { test, expect, game } from "factoria:test";
 import { world, ui, storage, platform, scene, i18n } from "factoria";
 import { MenuStack } from "../scripts/ui/menu_stack.js";
-import { Slots, formatTime } from "../scripts/slots.js";
+import { Slots, CLOUD_WAIT, formatTime } from "../scripts/slots.js";
 import { SlotScreen } from "../scripts/ui/slot_screen.js";
 import { keysFor, hangulIme, IME, imeFor } from "../scripts/ui/keyboard.js";
 
@@ -417,9 +417,9 @@ test("cloud: a write before the start-up comparison is refused, and one racing i
   if (!hasSecret()) return;
   const { newer } = await olderThanTheCloud();
   const late = new Slots({ encrypt: true, cloud: true }); // a new session: nothing compared yet
-  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("has not been compared");
+  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("was not compared");
   const pending = late.syncCloud();
-  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("has not been compared"); // the wait is not over
+  expect(() => late.write(1, { data: { gold: 7 } })).toThrow("was not compared"); // the wait is not over
   await pending;
   expect(() => late.write(1, { data: { gold: 7 } })).toThrow("the cloud holds a newer copy"); // the wait found it
   await settle();
@@ -449,8 +449,8 @@ test("cloud: a sign-in after the start-up comparison reopens it: nothing is comp
   game.platform.set({ signedIn: true });
   game.step(2);
   await settle();
-  expect(() => slots.write(3, { data: { gold: 2 } })).toThrow("has not been compared"); // the autosave of that moment
-  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("has not been compared");
+  expect(() => slots.write(3, { data: { gold: 2 } })).toThrow("was not compared"); // the autosave of that moment
+  expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("was not compared");
   expect(await platform.cloud.load("save.slot1")).toBe(newer);
   await slots.syncCloud();
   expect(() => slots.write(1, { data: { gold: 2 } })).toThrow("the cloud holds a newer copy"); // now the newer copy is found
@@ -463,26 +463,87 @@ test("cloud: a sign-in after the start-up comparison reopens it: nothing is comp
   game.platform.set({ signedIn: true });
   game.step(2);
   await settle();
-  expect(() => slots.write(3, { data: { gold: 3 } })).toThrow("has not been compared");
+  expect(() => slots.write(3, { data: { gold: 3 } })).toThrow("was not compared");
   await slots.checkCloud(3);
   slots.write(3, { data: { gold: 3 } });
   clean();
 });
 
-test("cloud: restoring a slot counts as comparing it, and a cloud that fails to answer does not", async () => {
+test("cloud: restoring a slot counts as comparing it", async () => {
   if (!hasSecret()) return;
   await olderThanTheCloud();
   const slots = new Slots({ encrypt: true, cloud: true }); // a new session
   expect((await slots.restoreFromCloud(1, { force: true })).ok).toBe(true);
   slots.write(1, { data: { gold: 4 } }); // it is the cloud copy now: no comparison needed before the next save
-  const failing = new Slots({ encrypt: true, cloud: true });
-  game.platform.respond("cloud.load", { error: "network" }, 7); // the six loads of this sync and the restore below fail
-  await failing.syncCloud();
-  expect(() => failing.write(failing.AUTO, { data: { gold: 5 } })).toThrow("has not been compared");
-  expect(() => failing.write(3, { data: { gold: 5 } })).toThrow("has not been compared");
-  expect((await failing.restoreFromCloud(3)).failed).toBe(true); // a failed answer, not "no copy"
-  await failing.syncCloud(); // the store answers again
-  failing.write(3, { data: { gold: 5 } });
+  clean();
+});
+
+/** How many cloud.save requests the game has made so far. */
+const cloudSaves = () => game.platform.calls().filter((c) => c.method === "cloud.save").length;
+
+test("cloud: a player who is signed in but offline saves on this device only, and the next answer uploads it", async () => {
+  if (!hasSecret()) return;
+  const { newer } = await olderThanTheCloud(); // here counter 1, cloud counter 2
+  const slots = new Slots({ encrypt: true, cloud: true }); // a new session
+  expect(() => slots.write(3, { data: { gold: 5 } })).toThrow("was not compared"); // nobody tried yet: say so to the developer
+  game.platform.respond("cloud.load", { error: "network" }, 6); // the six slots of the sync
+  await slots.syncCloud();
+  expect(slots.cloudNewer.size).toBe(0); // nothing is known
+  const before = cloudSaves();
+  const record = slots.write(3, { data: { gold: 5 }, name: "Subway" }); // the airplane-mode save: no throw
+  slots.write(slots.AUTO, { data: { gold: 6 } });
+  slots.write(1, { data: { gold: 7 }, name: "Chapter 8" }); // the slot the cloud holds a newer copy of: not known here
+  await settle();
+  expect(slots.peek(3).record.name).toBe("Subway");
+  expect(slots.peek(1).record.name).toBe("Chapter 8");
+  expect(record.counter).toBeGreaterThan(2);
+  expect(cloudSaves()).toBe(before); // nothing was uploaded...
+  expect(await platform.cloud.load("save.slot3")).toBe(undefined);
+  expect(await platform.cloud.load("save.slot1")).toBe(newer); // ...the cloud copy is as it was
+  expect(storage.problems.length).toBe(0);
+  // the network is back: this device's counters are above the cloud's, so the saves go up
+  expect(await slots.syncCloud()).toBe(false);
+  await settle();
+  expect(typeof (await platform.cloud.load("save.slot3"))).toBe("string");
+  expect(typeof (await platform.cloud.load(`save.slot_${slots.AUTO}`))).toBe("string");
+  expect(await platform.cloud.load("save.slot1")).not.toBe(newer);
+  slots.write(3, { data: { gold: 8 } }); // compared now: the ordinary path
+  clean();
+});
+
+test("cloud: a save made offline is marked, not lost, when the cloud then turns out to hold a newer one", async () => {
+  if (!hasSecret()) return;
+  const { newer } = await olderThanTheCloud(); // here counter 1, cloud counter 2 (the other device)
+  storage.set("saveCounter", 0); // this device never saw the other one's counters
+  const slots = new Slots({ encrypt: true, cloud: true });
+  game.platform.respond("cloud.load", { error: "network" }, 6);
+  await slots.syncCloud();
+  expect(slots.write(1, { data: { gold: 7 }, name: "Offline" }).counter).toBe(2); // the same number as the cloud's: a different save
+  await settle();
+  expect(await platform.cloud.load("save.slot1")).toBe(newer);
+  await slots.syncCloud(); // the network is back
+  expect(slots.peek(1).cloudNewer).toBe(true); // the player decides; the offline save is still here
+  expect(slots.peek(1).record.name).toBe("Offline");
+  expect(() => slots.write(1, { data: { gold: 8 } })).toThrow("the cloud holds a newer copy");
+  expect((await slots.restoreFromCloud(1, { force: true })).ok).toBe(true);
+  expect(slots.peek(1).record.name).toBe("Chapter 7");
+  clean();
+});
+
+test("cloud: a cloud that never answers does not stop a save for longer than CLOUD_WAIT", async () => {
+  if (!hasSecret()) return;
+  clean();
+  platform.signIn();
+  await settle();
+  game.platform.set({ delayFrames: 10000 }); // every answer is held
+  const slots = new Slots({ encrypt: true, cloud: true });
+  slots.syncCloud(); // never answers
+  await settle();
+  expect(() => slots.write(1, { data: { gold: 1 } })).toThrow("was not compared"); // still within the wait
+  for (let i = 0; i < (CLOUD_WAIT + 1) * 60; i++) game.step(1);
+  slots.write(1, { data: { gold: 1 } }); // the wait is over: this device only
+  expect(slots.peek(1).status).toBe("used");
+  game.platform.set({ delayFrames: 0 });
   clean();
 });
 

@@ -3428,6 +3428,17 @@ TEST_CASE("cloud saves: sealed for the account, copied to the cloud, nobody sign
     const std::string err = ev_err(h, "storage.set('slot', {n: 2}, {encrypt: true})");
     CHECK(err.find("cloud: true") != std::string::npos);
     CHECK(slurp_file(file) == text);
+    // upload: false writes the account-bound file here and leaves the cloud copy as it was (a game that could not read the cloud)
+    ev_ok(h, "storage.set('slot', {n: 3, name: 'Offline'}, {encrypt: true, cloud: true, upload: false})");
+    h.step_frames(2);
+    CHECK(slurp_file(file) != text);
+    CHECK(cloud_text(h, "save.slot") == text);
+    CHECK(ev_ok(h, "storage.get('slot').name") == "Offline");
+    CHECK(ev_err(h, "storage.set('slot', {n: 4}, {encrypt: true, upload: false})").find("needs cloud: true") !=
+          std::string::npos);
+    ev_ok(h, "storage.set('slot', {n: 3, name: 'Offline'}, {encrypt: true, cloud: true})");  // a later set uploads it
+    h.step_frames(2);
+    CHECK(cloud_text(h, "save.slot") == slurp_file(file));
     // setAsync mirrors too, once the file is written
     ev_ok(h, "storage.setAsync('later', {n: 9}, {encrypt: true, cloud: true}); 1");
     CHECK(ev_ok(h, "storage.size('later')").get<double>() > 0);

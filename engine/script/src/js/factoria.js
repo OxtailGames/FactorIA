@@ -2623,15 +2623,15 @@
     return answer;
   }
   function storageReset() { storageJobs.clear(); }
-  // The options of set / setAsync: { compress?, encrypt?, rollback?, cloud? } (booleans) -> [compress, encrypt, rollback, cloud].
+  // The options of set / setAsync: { compress?, encrypt?, rollback?, cloud?, upload? } (booleans) -> [compress, encrypt, rollback, cloud, upload].
   function storageOptions(fn, options) {
-    if (options === undefined || options === null) return [false, false, false, false];
+    if (options === undefined || options === null) return [false, false, false, false, true];
     if (!isObj(options)) throw new Error(`${fn}: the options must be an object like { compress: true } or { encrypt: true }, but got ${inspect(options)}`);
-    const names = ["compress", "encrypt", "rollback", "cloud"];
+    const names = ["compress", "encrypt", "rollback", "cloud", "upload"];
     for (const k of Object.keys(options)) {
       if (names.includes(k)) continue;
       const sug = closest(k, names);
-      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt, rollback and cloud.`);
+      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt, rollback, cloud and upload.`);
     }
     for (const k of names)
       if (options[k] !== undefined && typeof options[k] !== "boolean") throw new Error(`${fn}: ${k} must be true or false, but got ${inspect(options[k])}`);
@@ -2639,7 +2639,9 @@
       throw new Error(`${fn}: rollback needs encrypt: true (the counter lives inside the sealed file); use { encrypt: true, rollback: true}`);
     if (options.cloud === true && options.encrypt !== true)
       throw new Error(`${fn}: cloud needs encrypt: true (the save is sealed with a key bound to the platform account); use { encrypt: true, cloud: true}`);
-    return [options.compress === true, options.encrypt === true, options.rollback === true, options.cloud === true];
+    if (options.upload === false && options.cloud !== true)
+      throw new Error(`${fn}: upload: false needs cloud: true (it keeps a save bound to the platform account from being copied to the cloud now); use { encrypt: true, cloud: true, upload: false }`);
+    return [options.compress === true, options.encrypt === true, options.rollback === true, options.cloud === true, options.upload !== false];
   }
   // A save sealed for the platform account is copied to the player's cloud (the file's text, under N.storageCloudName(key)) when the
   // platform has cloud saves. Not awaited by set: a failure is a warning, the local file is the save.
@@ -2671,16 +2673,16 @@
     },
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
-      const [compress, encrypt, rollback, cloud] = storageOptions("storage.set(key, value, options)", options);
+      const [compress, encrypt, rollback, cloud, upload] = storageOptions("storage.set(key, value, options)", options);
       storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback, cloud));
-      if (cloud) storageMirror(key);
+      if (cloud && upload) storageMirror(key);
     },
     setAsync(key, value, options) {
-      const [compress, encrypt, rollback, cloud] = storageOptions("storage.setAsync(key, value, options)", options);
+      const [compress, encrypt, rollback, cloud, upload] = storageOptions("storage.setAsync(key, value, options)", options);
       const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback, cloud);
       if (isObj(id)) return Promise.reject(storageError(id.reason, id.message));  // the secret store refused before the write began
       const written = new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
-      return cloud ? written.then((bytes) => { storageMirror(key); return bytes; }) : written;
+      return cloud && upload ? written.then((bytes) => { storageMirror(key); return bytes; }) : written;
     },
     size(key) { return N.storageSize(key); },
     // Removes the value and its file, and the cloud copy of a save made with { cloud: true } (best effort: a failure is a warning).

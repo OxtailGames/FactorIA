@@ -362,7 +362,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     throws with `reason: "notSignedIn"` and writes nothing (save without `cloud` for this device only); a v3 file found while
     nobody is signed in is listed in `storage.problems` as `notSignedIn` and opens when the player signs in. The development
     fake backend and a shipped Steam build have different account ids, so a save made while developing does not open in the
-    shipped game. A key keeps its choice: a `set` of a v3 key without `cloud: true` throws. A `cloud` key written with
+    shipped game. A key keeps its choice: a `set` of a v3 key without `cloud: true` throws. `{ encrypt: true, cloud: true, upload: false }` writes the account-bound file without copying it up now (a game that could not read the cloud copy and must not replace a newer one it has not seen; the next `set` with `cloud: true` uploads). A `cloud` key written with
     `rollback: true` counts its writes in **this device's** secret store: the counter is per device, so a copy another device
     saved later can be refused here (`rolledBack`): leave `rollback` off for a save that moves between devices (the Slots kit
     does). **When the account changes** (the platform's `player` event: the fake, Steam's connect and disconnect, Game Center

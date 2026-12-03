@@ -42,21 +42,29 @@
 // copy's record counter is higher (or equal but a different text: two devices saved from the same point), marks the slot: peek() then
 // says `cloudNewer: true` and the slot screen offers the newer copy. The engine copies a save up the moment it is written, so a save
 // over such a slot would replace the newer cloud copy. THE GUARANTEE: with `cloud`, write() never saves over a slot whose cloud copy is
-// newer, nor over a slot whose cloud copy was not compared since the player signed in (or since the account changed) with the account
-// that is signed in now, unless the caller passes { overwriteNewer: true } after the PLAYER chose to; it throws an error that says what
-// to ask instead. So an autosave, a quick save or a checkpoint cannot lose the newer save: `await slots.syncCloud()` (or `await
-// slots.checkCloud(id)`) when the game starts AND again after a sign-in or an account change (the "player" event of `platform.on`; the
-// slot screen does it each time it opens; a sign-out, a sign-in or another account makes every earlier comparison stale), and ask the player when a write throws or when peek(id).cloudNewer is true before "Continue"
-// loads the slot. A comparison counts only when it was made WITH an account (somebody signed in before and after the cloud answered, the
-// same one) and the cloud answered: a store that is down leaves the slot "not compared", and writing throws until it answers (a game that
-// accepts the risk for an offline save passes { overwriteNewer: true }). The player's three answers:
-// restoreFromCloud(id, { force: true }) brings the newer copy here (the replaced file is kept aside), keepLocal(id) keeps this device's
-// copy (no question again until the cloud copy changes), write(id, save, { overwriteNewer: true }) saves over it (the record then gets
-// a counter above the cloud copy's, so every other device sees it as the newer one). What the kit does NOT guard: a game that calls
-// storage.set(key, ..., { cloud: true }) itself, a game with nobody signed in (no account: nothing is uploaded, so writes are never
-// refused; if the player signs in later, the next write throws until the comparison is made), and a newer save that another device
-// uploads AFTER this device compared. A slot that failed to open and has a cloud copy is restored by restoreFromCloud(id) (the
-// slot screen calls it when the player picks that slot). Nobody signed in: the slot is written for this device only.
+// newer, and throws (`cloudUnchecked`) for a slot whose cloud copy nobody tried to compare for the account signed in now, unless the
+// caller passes { overwriteNewer: true } after the PLAYER chose to. So an autosave, a quick save or a checkpoint cannot lose the newer
+// save: `await slots.syncCloud()` (or `await slots.checkCloud(id)`) when the game starts AND again after a sign-in or an account change
+// (the "player" event of `platform.on`; the slot screen does it each time it opens), and ask the player when a write throws
+// `cloudNewer` or when peek(id).cloudNewer is true before "Continue" loads the slot. A sign-out, a sign-in or another account makes
+// every earlier comparison stale. The player's three answers: restoreFromCloud(id, { force: true }) brings the newer copy here (the
+// replaced file is kept aside), keepLocal(id) keeps this device's copy (no question again until the cloud copy changes),
+// write(id, save, { overwriteNewer: true }) saves over it (the record then gets a counter above the cloud copy's, so every other device
+// sees it as the newer one).
+//
+// OFFLINE. A player who is signed in but cannot reach the cloud (no network, a store that does not answer within CLOUD_WAIT seconds)
+// can still save: when the comparison of a slot was tried for this account and got no answer, write() stores the save on THIS DEVICE
+// ONLY (storage.set with `upload: false`: nothing goes to the cloud) and never throws for it. The slot stays "not compared". The next
+// checkCloud/syncCloud that the cloud answers either marks the slot (`cloudNewer`: the cloud copy has a higher counter, the player
+// decides, nothing is lost: the device-only save is still here until the player picks) or, when this device's counter is higher or the
+// cloud has no copy, uploads it then. The counters keep counting on this device (a device-only save gets the next one, above every slot
+// here), so the comparison after it is the same as between two devices. A `cloudNewer` mark still stops a write while offline.
+// What the kit does NOT guard: a game that calls storage.set(key, ..., { cloud: true }) itself, a game with nobody signed in (no
+// account: nothing is uploaded, so writes are never refused; if the player signs in later, the next write throws until syncCloud
+// runs), a "player" event that arrives while no kit call runs after a scene load that cleared the listener (the next call that looks
+// at the account drops what is stale, and syncCloud registers the listener again), and a newer save that another device uploads AFTER
+// this device compared. A slot that failed to open and has a cloud copy is marked: restoreFromCloud(id) brings it (the slot screen
+// calls it when the player picks that slot). Nobody signed in: the slot is written for this device only.
 //
 //   const slots = new Slots({ version: 2, encrypt: true, upgrade: migrate, describe: (data) => ({ chapter: data.chapter, playTime: data.playTime }) });
 //   slots.write(1, { name: "Before the cellar", data: mySave, chapter: 3, playTime: 3725.5, pic: capturePic() });
@@ -66,7 +74,10 @@
 //
 // The game decides WHEN it may save (a cut-scene or a loading screen may not) and what is in `data`; this file never looks inside it
 // except through `upgrade` (migrates an older save when it is read) and `describe` (chapter and play time of a bare save).
-import { storage, platform, render } from "factoria";
+import { storage, platform, render, scene, time } from "factoria";
+
+/** Seconds (of time.elapsed) a cloud comparison may stay unanswered before a save goes to this device only. */
+export const CLOUD_WAIT = 5;
 
 /** Size of the picture kept with a slot (16:9, a few KB as PNG). */
 export const PIC = Object.freeze({ width: 192, height: 108 });
@@ -142,14 +153,32 @@ export class Slots {
     this.keptLocal = new Map();
     /** Slot id -> the platform account id its cloud copy was compared for (a sign-in or an account change makes the entry stale). */
     this.cloudChecked = new Map();
-    // A player who signs out and in again (or another one) makes every comparison stale: the cloud may have changed meanwhile.
-    if (this.cloud)
-      platform.on("player", (e) => {
-        for (const [id, account] of this.cloudChecked) if (!e.signedIn || String(e.id) !== account) this.cloudChecked.delete(id);
-      });
+    /** Slot id -> { account, since, failed }: a comparison for that account was started (`since` = time.elapsed) and is still waiting (`failed: false`), or got no answer (`failed: true`). A save then stays on this device (see write). */
+    this.cloudTried = new Map();
+    /** The scene.generation the "player" listener was registered in (a scene load clears platform.on's listeners). */
+    this.listenedIn = -1;
+    this.listen();
     this.requireEncrypted = options.requireEncrypted === true;
     this.upgrade = options.upgrade ?? ((data) => ({ ok: true, data }));
     this.describe = options.describe ?? (() => ({}));
+  }
+
+  /**
+   * A player who signs out and in again (or another one) makes every comparison stale: the cloud may have changed meanwhile. The
+   * "player" event drops them; a scene load clears the listener, so the next sync registers it again, and every call of the kit that
+   * looks at the account drops what is stale as well (watchAccount).
+   */
+  listen() {
+    if (!this.cloud || this.listenedIn === scene.generation) return;
+    this.listenedIn = scene.generation;
+    platform.on("player", (e) => this.watchAccount(e.signedIn ? String(e.id) : null));
+  }
+
+  /** Forgets the comparisons, the unanswered ones and the newer-copy marks that were made for another account than `account` (default: the one signed in now). */
+  watchAccount(account = this.account()) {
+    for (const [id, a] of this.cloudChecked) if (a !== account) this.cloudChecked.delete(id);
+    for (const [id, t] of this.cloudTried) if (t.account !== account) this.cloudTried.delete(id);
+    if (account !== null) for (const [id, mark] of this.cloudNewer) if (mark.account !== account) this.cloudNewer.delete(id);
   }
 
   /** The options of the storage.set that writes a slot. */
@@ -162,17 +191,19 @@ export class Slots {
   }
 
   /**
-   * storage.set of a slot's text. A cloud slot with nobody signed in is written for this device only (the engine refuses it with the
-   * reason "notSignedIn"); a slot that was saved with the account before cannot be written without it, and that error is passed on.
+   * storage.set of a slot's text. `deviceOnly` keeps the file from being copied to the cloud now (upload: false). A cloud slot with
+   * nobody signed in is written for this device only (the engine refuses it with the reason "notSignedIn"); a slot that was saved
+   * with the account before cannot be written without it, and that error is passed on.
    */
-  store(key, text) {
+  store(key, text, deviceOnly = false) {
     const options = this.storeOptions();
+    if (deviceOnly && this.cloud) options.upload = false;
     try {
       storage.set(key, text, options);
     } catch (e) {
       if (!this.cloud || e.reason !== "notSignedIn") throw e;
-      const { cloud, ...deviceOnly } = options;
-      storage.set(key, text, deviceOnly);
+      const { cloud, upload, ...local } = options;
+      storage.set(key, text, local);
     }
   }
 
@@ -237,6 +268,7 @@ export class Slots {
 
   /** What the slot screen shows: `{ status: "empty" | "used" | "damaged", reason?, hint?, record? }`. */
   peek(id) {
+    if (this.cloud) this.watchAccount();
     const key = this.key(id);
     const problem = this.problem(id);
     if (problem)
@@ -280,20 +312,22 @@ export class Slots {
   /**
    * Saves into slot `id`: the record gets the next counter, is written to storage and uploaded to the cloud when the player is signed in
    * (a failed upload never matters: the local save stands). `name` is trimmed; empty stays empty (the screen shows "Unnamed").
-   * Returns the record. With `cloud` it THROWS (and saves nothing) when slot `id` has a newer cloud copy, or when its cloud copy was not
-   * compared yet in this session and somebody is signed in: `options.overwriteNewer: true` saves anyway and is for a game that asked the
-   * player (the record then gets a counter above the cloud copy's); otherwise `await slots.checkCloud(id)` first, and ask the player.
+   * Returns the record. With `cloud` it THROWS (and saves nothing) when slot `id` has a newer cloud copy, or when nobody tried to
+   * compare its cloud copy for the account signed in now (`await slots.syncCloud()` first): `options.overwriteNewer: true` saves
+   * anyway and is for a game that asked the player (the record then gets a counter above the cloud copy's). When the comparison was
+   * tried and the cloud did not answer (no network, or no answer within CLOUD_WAIT seconds), the save is written for THIS DEVICE ONLY:
+   * nothing is uploaded, and the next comparison that is answered uploads it, or marks the slot when the cloud copy is newer.
    * @param {number | string} id
    * @param {{ data: any, name?: string, chapter?: number, playTime?: number, pic?: string | null }} save
    * @param {{ overwriteNewer?: boolean }} [options]
    * @returns {SlotRecord}
    */
   write(id, { data, name = "", chapter = 0, playTime = 0, pic = null }, options = {}) {
-    this.guardCloud(id, options.overwriteNewer === true);
+    const deviceOnly = this.guardCloud(id, options.overwriteNewer === true);
     const mark = this.cloudNewer.get(id);
     const record = { version: this.version, counter: this.nextCounter(mark ? mark.counter : 0), name: String(name).trim(), chapter, playTime, pic, data };
     const text = JSON.stringify(record);
-    this.store(this.key(id), text);
+    this.store(this.key(id), text, deviceOnly);
     this.cloudNewer.delete(id); // the save the player chose to make now is the newest
     this.keptLocal.delete(id);
     storage.set(this.lastKey, id);
@@ -301,17 +335,21 @@ export class Slots {
     return record;
   }
 
-  /** Throws when a save into slot `id` would replace a newer cloud copy, or one that was not looked at yet (see write). */
+  /**
+   * Throws when a save into slot `id` would replace a newer cloud copy, or one nobody tried to look at (see write). Returns true when
+   * the cloud did not answer a comparison that was tried: the save then stays on this device (`upload: false`).
+   */
   guardCloud(id, overwrite) {
-    if (!this.cloud || overwrite) return;
+    if (!this.cloud || overwrite) return false;
+    this.watchAccount();
     const slot = JSON.stringify(id);
     const account = this.account();
-    if (account !== null && platform.has("cloudSave") && this.cloudChecked.get(id) !== account)
+    const unchecked = account !== null && platform.has("cloudSave") && this.cloudChecked.get(id) !== account;
+    if (unchecked && !this.cloudWaitOver(id))
       throw Object.assign(
         new Error(
-          `Slots: slot ${slot} was not saved: its cloud copy has not been compared with this device's for the account signed in now, and the engine would upload this save over a newer one. ` +
-            `Call \`await slots.syncCloud()\` when the game starts and after every sign-in or account change (or \`await slots.checkCloud(${slot})\` before this write), then save; ` +
-            `a write that throws "cloudNewer" needs the player's choice, and a cloud that does not answer can be passed with { overwriteNewer: true } when losing a newer cloud copy is acceptable.`,
+          `Slots: slot ${slot} was not saved: its cloud copy was not compared with this device's for the account signed in now, and the engine would upload this save over a newer one. ` +
+            `Call \`await slots.syncCloud()\` when the game starts and after every sign-in or account change (or \`await slots.checkCloud(${slot})\`), then save.`,
         ),
         { reason: "cloudUnchecked" },
       );
@@ -325,6 +363,30 @@ export class Slots {
         ),
         { reason: "cloudNewer" },
       );
+    return unchecked;
+  }
+
+  /** Whether a comparison of slot `id` was tried for the account signed in and got no answer, or has waited CLOUD_WAIT seconds (time.elapsed restarts with a scene: that counts as over). */
+  cloudWaitOver(id) {
+    const t = this.cloudTried.get(id);
+    return t !== undefined && t.account === this.account() && (t.failed || time.elapsed < t.since || time.elapsed - t.since >= CLOUD_WAIT);
+  }
+
+  /** A comparison of slot `id` starts for `account` (null: nobody): it counts as waiting until `noteFailed` or a compared slot. */
+  noteTrying(id, account) {
+    if (account !== null && !this.cloudTried.has(id)) this.cloudTried.set(id, { account, since: time.elapsed, failed: false });
+  }
+
+  /** The cloud did not answer the comparison of slot `id` that started for `account`: saves go to this device only until it does. */
+  noteFailed(id, account) {
+    if (account !== null && account === this.account()) this.cloudTried.set(id, { account, since: time.elapsed, failed: true });
+  }
+
+  /** The cloud answered for slot `id` with `account` signed in before and after: the slot is compared for that account. */
+  noteChecked(id, account) {
+    if (account === null || account !== this.account()) return;
+    this.cloudChecked.set(id, account);
+    this.cloudTried.delete(id);
   }
 
   /** The id of the platform account signed in now, or null (nobody signed in, or no store). */
@@ -353,7 +415,8 @@ export class Slots {
    * Brings back the cloud copy of slot `id` that the engine made (the option `cloud`): checked with this account (and this device's
    * counter when `rollback` is on), so another account's copy is refused. `force: true` replaces a slot that opened fine (the screen
    * asks the player first; the replaced file is kept aside as storage.corrupt.json, or storage.corrupt.2.json, .3... when one is there). Resolves `{ ok: true }` or `{ ok: false, reason }`;
-   * never rejects. The caller checks that its scene is still the current one before it draws the result.
+   * never rejects; `failed` (only on the ok: false answer) is true when the platform did not answer (network, nobody signed in), false for
+   * "no copy" or a copy that does not open. The caller checks that its scene is still the current one before it draws the result.
    * @param {number | string} id
    * @param {{ force?: boolean }} [options]
    * @returns {Promise<{ ok: true } | { ok: false, reason: string, failed: boolean }>}
@@ -364,7 +427,7 @@ export class Slots {
       await storage.restoreFromCloud(this.key(id), options);
       this.cloudNewer.delete(id);
       this.keptLocal.delete(id);
-      if (account !== null && account === this.account()) this.cloudChecked.set(id, account); // the slot is the cloud copy now
+      this.noteChecked(id, account); // the slot is the cloud copy now
       return { ok: true };
     } catch (e) {
       // `failed`: the platform did not answer (a network error, nobody signed in), not "no copy" or a copy that does not open
@@ -373,46 +436,71 @@ export class Slots {
   }
 
   /**
-   * The cloud copy of slot `id` as `{ text, counter }`; null when the cloud answered that there is none or that it does not open
-   * (another account, damaged: nothing to offer); `{ failed: true }` when the platform did not answer (network, nobody signed in).
+   * The cloud copy of slot `id` as `{ text, counter }`; null when the cloud answered that there is none; `{ unusable: true }` when it
+   * holds a copy that does not open here (another account, damaged); `{ failed: true }` when the platform did not answer (network,
+   * nobody signed in).
    */
   async cloudCopy(id) {
     try {
       const text = await storage.peekCloud(this.key(id));
       if (typeof text !== "string") return null;
       const r = this.parse(text);
-      return r.ok ? { text, counter: r.record.counter } : null;
+      return r.ok ? { text, counter: r.record.counter } : { unusable: true };
     } catch (e) {
-      return e.reason === undefined && e.code !== undefined ? { failed: true } : null;
+      return e.reason === undefined && e.code !== undefined ? { failed: true } : { unusable: true };
     }
   }
 
   /**
    * Compares the cloud copy of slot `id` with the save here (with `cloud` only): marks the slot (peek says `cloudNewer`) when the copy
    * has a higher record counter, or the same counter and another text (two devices saved from the same point), and the player did not
-   * choose to keep this device's copy of exactly that text; an empty slot with a cloud copy is marked too (syncCloud restores it).
-   * Afterwards write() may save into the slot, but only when the cloud ANSWERED and somebody was signed in, the same account, before and
-   * after (the slot is then "compared for that account"); a store that does not answer or nobody signed in leaves the slot as it was.
-   * Resolves with true when the slot is marked. The local slot is read AFTER the wait, so a save made meanwhile is not called older than itself.
+   * choose to keep this device's copy of exactly that text; an empty slot or one that does not open, with a cloud copy, is marked too.
+   * When the cloud answered and the same account was signed in before and after, the slot is "compared" and write() may save into it;
+   * if the save here is ahead of the cloud copy (or the cloud has none), it is uploaded now (the saves made while the cloud did not
+   * answer). A store that does not answer, nobody signed in or another account leaves the slot as it was: a save into it then stays on
+   * this device (see write). Resolves with true when the slot is marked. The local slot is read AFTER the wait, so a save made
+   * meanwhile is not called older than itself.
    * @param {number | string} id
    * @returns {Promise<boolean>}
    */
   async checkCloud(id) {
     if (!this.cloud || !platform.has("cloudSave")) return false;
+    this.listen();
+    this.watchAccount();
     const account = this.account();
+    this.noteTrying(id, account);
     const copy = await this.cloudCopy(id);
-    if (copy !== null && copy.failed) return this.cloudNewer.has(id); // no answer: nothing is known now
+    this.watchAccount();
+    if (account === null || account !== this.account()) return this.cloudNewer.has(id); // nobody, or somebody else, answered: nothing is known
+    if (copy !== null && copy.failed) {
+      this.noteFailed(id, account);
+      return this.cloudNewer.has(id);
+    }
     const local = this.peek(id);
-    if (account !== null && account === this.account()) this.cloudChecked.set(id, account);
+    this.noteChecked(id, account);
+    const usable = copy !== null && !copy.unusable;
     let newer = false;
-    if (copy !== null && local.status === "used") {
+    if (usable && local.status === "used") {
       const counter = local.record.counter;
       newer = copy.counter > counter || (copy.counter === counter && copy.text !== storage.get(this.key(id), null));
-    } else if (copy !== null && local.status === "empty") newer = true;
+    } else if (usable) newer = true; // nothing here, or a slot that does not open: the cloud copy is offered
     if (newer && this.keptLocal.get(id) === copy.text) newer = false;
-    if (newer) this.cloudNewer.set(id, copy);
-    else this.cloudNewer.delete(id);
+    if (newer) this.cloudNewer.set(id, { ...copy, account });
+    else {
+      this.cloudNewer.delete(id);
+      if (local.status === "used" && (copy === null || (usable && copy.counter < local.record.counter))) this.uploadLocal(id);
+    }
     return newer;
+  }
+
+  /** Copies the save here up to the cloud (the engine does it when a file is written with `cloud`): the saves that were made while the cloud did not answer. */
+  uploadLocal(id) {
+    try {
+      const key = this.key(id);
+      storage.set(key, storage.get(key), this.storeOptions());
+    } catch (e) {
+      console.warn(`slots: the save of slot ${JSON.stringify(id)} was not copied to the cloud: ${e.message}`);
+    }
   }
 
   upload(id, text) {
@@ -431,15 +519,18 @@ export class Slots {
     if (!platform.has("cloudSave")) return false;
     let replaced = false;
     if (this.cloud) {
+      this.listen();
+      const started = this.account();
+      for (const id of this.ALL) this.noteTrying(id, started); // the slots wait for each other: the wait of every one starts now
       for (const id of this.ALL) {
         const local = this.peek(id);
         if (local.status === "empty") {
+          const account = this.account();
+          this.noteTrying(id, account);
           const r = await this.restoreFromCloud(id); // no copy or a copy that does not open: keep what is here
           if (r.ok) replaced = true;
-          else if (!r.failed) {
-            const account = this.account();
-            if (account !== null && account === this.account()) this.cloudChecked.set(id, account); // the cloud answered: there is nothing to restore
-          }
+          else if (r.failed) this.noteFailed(id, account);
+          else this.noteChecked(id, account); // the cloud answered: there is nothing to restore
         } else if (local.status === "used") {
           const was = this.cloudNewer.has(id);
           if ((await this.checkCloud(id)) !== was) replaced = true;
