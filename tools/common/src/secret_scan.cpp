@@ -161,11 +161,13 @@ struct TextScan {
     std::vector<Hit> hits;
     std::set<std::pair<int, std::string>> seen;  // one hit per line and rule
 
-    void add(const char* rule, int line, std::string excerpt) {
+    // `value`: the whole text the excerpt masks; a named assignment is told apart by it, not by the masked excerpt (two secrets that
+    // share their first four characters and their length are two hits).
+    void add(const char* rule, int line, std::string excerpt, const std::string& value = {}) {
         // A named assignment is exact and rare: every distinct value of a line is a hit (a minified factoria.json holds
         // several on one line, and the export forgets the finding of the storage secret only). The shapes that guess (a
         // random-looking token) stay one per line: a minified bundle holds hundreds.
-        const std::string key = std::string(rule) == "secret-assignment" ? std::string(rule) + ":" + excerpt : rule;
+        const std::string key = std::string(rule) == "secret-assignment" ? std::string(rule) + ":" + value : rule;
         if (seen.insert({line, key}).second) hits.push_back({rule, line, std::move(excerpt)});
     }
 };
@@ -355,7 +357,7 @@ void check_assignment(TextScan& scan, std::string_view line, int lineNo, std::si
         looks_like_path(value) || (n == 36 && all_hex(value)))
         return;
     if (secret_scan_entropy(std::string(value)) < 3.5) return;
-    scan.add("secret-assignment", lineNo, secret_scan_mask(std::string(value)));
+    scan.add("secret-assignment", lineNo, secret_scan_mask(std::string(value)), std::string(value));
 }
 
 // The token-shaped prefixes; `i` is a word start.

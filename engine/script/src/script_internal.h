@@ -393,6 +393,8 @@ struct ScriptSystem::Impl {
         bool blocking = true;  // false: "damaged" (the file was kept aside), the key may be written again
     };
     std::vector<StorageProblem> storageProblems;
+    std::string
+        storageAccount;  // the account id ("backend:id", "" = nobody) the values of the last load were opened with
     std::map<std::uint64_t, std::string> storageProbes;  // cloud.stat requests of the problems, by platform request id
     // Asks the platform's cloud (cloud.stat) whether it holds a copy of each problem key that has none known yet.
     void storage_probe_cloud();

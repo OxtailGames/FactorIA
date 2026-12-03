@@ -295,7 +295,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
   older file if no later write succeeded.
 - `storage.corrupt` — `true` when a storage file (a key's file, or an older `storage.json`) did not parse at the first use
   of `storage` in this run. The damaged file is **kept** as `storage.corrupt.json` in the save folder
-  (`storage.corrupt.2.json`, `.3`... when one is already there: an earlier one is never replaced), the engine logs a
+  (`storage.corrupt.2.json`, `.3`... when one is already there: an earlier one is not replaced, up to `.999`; the last name is reused after that), the engine logs a
   warning naming it, and the game starts without that file's data (the other keys load); the next save writes a new valid
   file and never touches the kept one. Check it at start to tell the player or offer a recovery. A test starts from a
   damaged save with `game.setStorageText('{"broken')` (from `factoria:test`; it sets the text the next storage load reads
@@ -378,7 +378,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     listed in `storage.problems` or absent from storage (`{force: true}` replaces a value that opened fine: ask the player,
     the cloud copy may be older); the copy must be a v3 save (a plain or device-sealed entry is refused); a copy of another
     account, an older one or a changed one is refused with `.reason` and nothing changes; the local file it replaces is kept aside
-    as `storage.corrupt.json`, never overwritten. It rejects without a reason when the platform has no cloud saves or no copy.
+    as `storage.corrupt.json` (`.2.json`, `.3`... when one is there). It rejects without a reason when the platform has no cloud saves or no copy.
     `await storage.peekCloud(key)` only reads the copy (its value, `undefined` without one, `.reason` when it does not open with
     this account) and ignores this device's counters, so a game can compare a counter of its own: the Slots kit does it. A script that awaits it checks that its scene is still the current
     one before it touches UI. The reason `"damaged"` is new in `storage.problems`: a sealed file failed authentication (it was

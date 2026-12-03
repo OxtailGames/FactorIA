@@ -121,6 +121,7 @@
     "usedAutoNewer": "Autosave: {name}\nChapter {chapter}, {time}\nA newer copy is in the cloud",
     "cloudNewerNote": "Another device saved a newer copy of a slot. Select it to choose which copy to use.",
     "cloudNewerTitle": "Slot {n} has a newer copy in the cloud",
+    "cloudNewerTitleAuto": "The autosave has a newer copy in the cloud",
     "confirmOverwrite": "Overwrite it",
     "confirmUseCloud": "Use the cloud copy",
     "keepLocal": "Keep this device's copy",

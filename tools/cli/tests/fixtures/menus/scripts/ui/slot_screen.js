@@ -23,8 +23,10 @@
 // another account) shows why in the note under the title (the string table's "slots.problem..." keys). When the cloud holds a copy
 // of it (Slots option `cloud`), the row says so and picking it in load mode restores that copy. A slot that opened but whose cloud
 // copy has a higher counter (slots.peek says `cloudNewer`: another device saved later) says "a newer copy is in the cloud" on its row:
-// picking it asks which copy to use (load mode: the cloud copy replaces this device's; "keep" loads this device's from then on) or
-// asks before a save overwrites it (the engine copies a save up at once, so the newer cloud copy would be lost).
+// picking it asks which copy to use (load mode: the cloud copy replaces this device's; "keep" loads this device's and asks no more
+// until the cloud copy changes) or asks before a save overwrites it (the engine copies a save up at once, so the newer cloud copy
+// would be lost): the screen then saves with { overwriteNewer: true }. A `save` callback of the host gets `overwriteNewer` in its
+// second argument and passes it on to slots.write; Slots.write throws without it while the slot has a newer cloud copy.
 import { ui, i18n, world, scene, render } from "factoria";
 import { MenuStack } from "./menu_stack.js";
 import OnScreenKeyboard from "./keyboard.js";
@@ -40,7 +42,7 @@ export class SlotScreen {
    * @param {import("../slots.js").Slots} opts.slots the records
    * @param {(data: any) => { ok: boolean, message?: string, hint?: string }} [opts.launch] load mode: starts playing from a slot's data; not ok = it shows `message` and `hint` on the screen. Without it the screen only saves.
    * @param {() => { data: any, chapter?: number, playTime?: number }} [opts.snapshot] save mode: what goes into the slot (the screen adds the name and the picture). Without it (and without `save`) the screen only loads.
-   * @param {(id: number | string, save: { name: string, pic: string | null }) => (import("../slots.js").SlotRecord | null)} [opts.save] save mode, instead of `snapshot`: writes the slot yourself (slots.write) and returns the record, or null when the game cannot be saved now
+   * @param {(id: number | string, save: { name: string, pic: string | null, overwriteNewer: boolean }) => (import("../slots.js").SlotRecord | null)} [opts.save] save mode, instead of `snapshot`: writes the slot yourself (slots.write(id, save, { overwriteNewer })) and returns the record, or null when the game cannot be saved now
    * @param {() => string} [opts.cannotSave] a string-table key that says why saving is not possible now ("" = it is); the save rows are greyed out and the key is the note under the title
    * @param {() => string} [opts.defaultName] the name offered for a new save (and used when the player clears the field)
    * @param {() => (string | null)} [opts.getPic] the picture to keep with a save (base64 PNG) or null
@@ -58,7 +60,7 @@ export class SlotScreen {
     this.mode = "load";
     /** The line under the title: a result ("Saved to slot 2."), else why saving is not possible, else nothing. */
     this.message = "";
-    /** @type {{ kind: "name" | "delete" | "cloud", id: any } | null} */
+    /** @type {{ kind: "name" | "delete" | "cloud", id: any, overwrite?: boolean } | null} */
     this.dialog = null;
     /** Runtime textures of the pictures shown, freed before they are drawn again. */
     this.pics = [];
@@ -206,7 +208,7 @@ export class SlotScreen {
       return;
     }
     if (id === this.slots.AUTO || this.cannotSave()) return;
-    this.openDialog(p.status === "used" && p.cloudNewer ? "cloud" : "name", id);
+    this.openDialog(this.slots.cloudNewer.has(id) ? "cloud" : "name", id); // (an empty slot whose cloud copy was not restored yet counts too)
   }
 
   /** Brings back the cloud copy of slot `id` (`force`: over a slot that opened fine), then draws the rows again (unless the scene or the panel is gone by then). */
@@ -220,13 +222,13 @@ export class SlotScreen {
   }
 
   /** Writes slot `id`; null when the game cannot be saved now. */
-  write(id, typed) {
+  write(id, typed, overwriteNewer = false) {
     if (this.cannotSave()) return null;
     const name = typed.trim() || this.defaultName();
     const pic = this.getPic();
-    if (this.saveSlot) return this.saveSlot(id, { name, pic });
+    if (this.saveSlot) return this.saveSlot(id, { name, pic, overwriteNewer });
     if (!this.snapshot) return null;
-    return this.slots.write(id, { ...this.snapshot(), name, pic });
+    return this.slots.write(id, { ...this.snapshot(), name, pic }, { overwriteNewer });
   }
 
   openDialog(kind, id) {
@@ -238,7 +240,7 @@ export class SlotScreen {
     const cancel = world.find("dialog_cancel").get("Button");
     cancel.key = "slots.cancel";
     if (kind === "cloud") {
-      world.find("dialog_title").get("Text").text = i18n.t("slots.cloudNewerTitle", { n: id === this.slots.AUTO ? i18n.t("slots.autoName") : id });
+      world.find("dialog_title").get("Text").text = id === this.slots.AUTO ? i18n.t("slots.cloudNewerTitleAuto") : i18n.t("slots.cloudNewerTitle", { n: id });
       confirmButton.key = this.mode === "save" ? "slots.confirmOverwrite" : "slots.confirmUseCloud";
       if (this.mode === "load") cancel.key = "slots.keepLocal";
     } else if (kind === "name") {
@@ -258,7 +260,7 @@ export class SlotScreen {
   /** The Cancel button: in load mode the "newer copy in the cloud" question's other answer is to keep this device's copy. */
   decline() {
     const d = this.dialog;
-    if (d && d.kind === "cloud" && this.mode === "load") this.slots.cloudNewer.delete(d.id);
+    if (d && d.kind === "cloud" && this.mode === "load") this.slots.keepLocal(d.id);
     this.closeDialog();
   }
 
@@ -277,16 +279,16 @@ export class SlotScreen {
         this.restore(d.id, true);
         return;
       }
-      this.dialog = { kind: "name", id: d.id }; // the player chose to overwrite the newer copy: the name dialog follows
-      this.menus.back();
+      this.menus.back(); // the player chose to overwrite the newer copy: the name dialog follows
       this.openDialog("name", d.id);
+      this.dialog.overwrite = true;
       return;
     }
     if (d.kind === "name") {
       let record = null;
       let failure = "";
       try {
-        record = this.write(d.id, world.find("save_name").get("TextField").text);
+        record = this.write(d.id, world.find("save_name").get("TextField").text, d.overwrite === true);
       } catch (e) {
         failure = e.message; // the secret store refused the write (a key it would not open, nobody signed in...): the screen says so
       }

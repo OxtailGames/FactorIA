@@ -263,6 +263,7 @@
     "usedAutoNewer": "Autoguardado: {name}\nCapítulo {chapter}, {time}\nHay una copia más reciente en la nube",
     "cloudNewerNote": "Otro dispositivo guardó una copia más reciente de una ranura. Selecciónala para elegir qué copia usar.",
     "cloudNewerTitle": "La ranura {n} tiene una copia más reciente en la nube",
+    "cloudNewerTitleAuto": "El autoguardado tiene una copia más reciente en la nube",
     "confirmOverwrite": "Sobrescribirla",
     "confirmUseCloud": "Usar la copia de la nube",
     "keepLocal": "Conservar la de este dispositivo",

@@ -3609,6 +3609,12 @@ TEST_CASE("cloud saves: an account change drops the account's values and reopens
     CHECK(cloud_text(h, "save.slot") == mirrored);
     CHECK(settle(h, "storage.restoreFromCloud('slot')") == "ok");
     CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+    // the same account signing in again changes nothing: the value stays loaded (a file changed on disk is not read again)
+    tamper_data(file);
+    ev_ok(h, "platform.signIn(); 1");
+    h.step_frames(3);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
 }
 
 TEST_CASE("cloud saves: peekCloud reads without changing, restoreFromCloud needs a copy bound to the account and keeps "
@@ -3641,7 +3647,8 @@ TEST_CASE("cloud saves: peekCloud reads without changing, restoreFromCloud needs
     CHECK(ev_ok(h, "storage.get('slot').n") == 2);  // nothing changed
     CHECK(slurp_file(file) == second);
     CHECK(settle(h, "storage.restoreFromCloud('slot', {force: true})").rfind("rolledBack:", 0) == 0);
-    // another account's copy does not open: typed
+    // a copy that does not open with this account: typed. (The fake platform has one account, so a changed copy stands in for
+    // another account's: both fail the same authentication and answer otherAccount.)
     {
         const std::string code = "platform.cloud.save('save.slot', " + Json(second).dump() + "); 1";
         ev_ok(h, code.c_str());

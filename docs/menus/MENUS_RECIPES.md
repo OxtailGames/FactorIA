@@ -65,14 +65,30 @@ to an account, it does not hide it from its owner. With nobody signed in the kit
 `syncCloud()` restores the slots that are **empty** here from the cloud (`slots.restoreFromCloud(id, { force })` per slot, which resolves
 `{ ok }` or `{ ok: false, reason }` and never rejects). For a slot that has a save here it reads the cloud copy with `storage.peekCloud`
 (nothing changes) and compares the **record's counter** (the kit's own, which every device raises; the engine's rollback counter is
-per device and cannot be compared): when the cloud copy is newer `peek(id)` says `cloudNewer: true`, the slot screen writes "A newer
-copy is in the cloud" on the row, and picking it asks which copy to use ("Use the cloud copy" replaces this device's slot, keeping
-the old file as `storage.corrupt.json`; "Keep this device's copy" loads it). Saving over such a slot asks first, because the engine
-copies each save up as it is written and the newer copy would be lost: the older device never overwrites the newer save unless the
-player chooses. A slot that failed to open and has a cloud copy is restored when the player picks it on the slot screen (the screen
-offers "Restore the cloud copy" and says what happened), because the cloud copy may be older than the player expects. With `cloud`
-the kit writes slots without `rollback` unless you pass `rollback: true`: the counter is per device, so a newer save from another
-device would be refused as an older copy. Without `cloud` the kit keeps its own plain-text copies as before.
+per device and cannot be compared): when the cloud copy has a higher counter, or the same counter and another text (two devices saved
+from the same point), `peek(id)` says `cloudNewer: true` and the slot screen writes "A newer copy is in the cloud" on the row. Picking
+it asks which copy to use: "Use the cloud copy" replaces this device's slot (the old file is kept as `storage.corrupt.json`, or
+`storage.corrupt.2.json`, `.3`... when one is there); "Keep this device's copy" loads it and the kit does not ask again until the cloud
+copy changes (`slots.keepLocal(id)`).
+
+**What the kit guarantees with `cloud`.** The engine copies each save up the moment `storage.set` writes it, so a save over a slot
+whose cloud copy is newer would lose the newer save. `slots.write(id, save)` therefore never saves over such a slot: it **throws**
+(`e.reason` is `"cloudNewer"`, the message names the three answers) when the slot has a newer cloud copy, and (`"cloudUnchecked"`) when
+the slot's cloud copy was not compared yet in this session while somebody is signed in, which closes the start of the game: call
+`await slots.syncCloud()` once at start (the slot screen does it every time it opens), or `await slots.checkCloud(id)` for one slot,
+before the first write. An autosave, a quick save or a checkpoint that gets the error asks the player: `slots.restoreFromCloud(id,
+{ force: true })` brings the newer copy here, `slots.keepLocal(id)` keeps this device's copy (then `write` saves and uploads it),
+`slots.write(id, save, { overwriteNewer: true })` saves over it. The slot screen asks before it saves over a marked slot and passes
+`overwriteNewer` itself after the player says "Overwrite it" (a `save` callback of yours receives it as `overwriteNewer` in its second
+argument; pass it on to `slots.write`). A save made with `overwriteNewer` gets a record counter above the cloud copy's, so every other
+device sees it as the newer one. A "Continue" button that loads `slots.last()` must look at `slots.peek(id).cloudNewer` first and ask
+the same question (the kit has no Continue button of its own). The kit does **not** cover: a game that calls `storage.set(key, ...,
+{ cloud: true })` itself, a cloud that does not answer when the copy is compared (a store that is down, nobody signed in: the slot is
+saved and uploaded as usual), and a newer save another device uploads after this device compared. A slot that failed to open and has a
+cloud copy is restored when the player picks it on the slot screen (the screen offers "Restore the cloud copy" and says what happened),
+because the cloud copy may be older than the player expects. With `cloud` the kit writes slots without `rollback` unless you pass
+`rollback: true`: the counter is per device, so a newer save from another device would be refused as an older copy. Without `cloud` the
+kit keeps its own plain-text copies as before.
 
 The files are read with `docs.read menu-kit` (see "The files" below). `tests/slots.test.js` builds its own scene, so it passes in any game with the part.
 

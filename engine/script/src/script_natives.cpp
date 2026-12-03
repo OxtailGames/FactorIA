@@ -424,12 +424,17 @@ std::string read_whole_file(const std::filesystem::path& file, bool& ok) {
 }
 
 // Keeps a damaged file under a name nothing else uses, and says so. Returns false when it could not be kept.
+// `move` false: the file stays where it is and only a copy is kept (storage.restoreFromCloud, which replaces the file itself afterwards:
+// a write that fails then leaves the old file in place).
 bool keep_damaged(const std::filesystem::path& file, const std::string& text, const std::string& what,
-                  const std::string& why = "does not parse (damaged by a crash or a bad edit?)") {
+                  const std::string& why = "does not parse (damaged by a crash or a bad edit?)", bool move = true) {
     const std::filesystem::path keep = corrupt_keep_path();
     std::error_code ec;
-    fs::replace_file(file, keep, ec);
-    if (ec) {  // e.g. another volume: copy the bytes instead
+    if (move)
+        fs::replace_file(file, keep, ec);
+    else
+        ec = std::make_error_code(std::errc::operation_not_supported);
+    if (ec) {  // e.g. another volume (or a copy was asked for): copy the bytes instead
         auto w = fs::write_bytes(keep.generic_string(), text.data(), text.size());
         if (!w) {
             log(LogLevel::Warn, "script",
@@ -441,7 +446,8 @@ bool keep_damaged(const std::filesystem::path& file, const std::string& text, co
     fs::user_dir_changed();
     log(LogLevel::Warn, "script",
         what + " " + why + "; it was kept as " + keep.filename().string() + " in " + fs::user_dir().string() +
-            " and the game starts without it. A script can check storage.corrupt at start to tell the player.");
+            (move ? " and the game starts without it. A script can check storage.corrupt at start to tell the player."
+                  : "."));
     return true;
 }
 }  // namespace
@@ -738,12 +744,20 @@ bool Impl::storage_probe_answer(const PlatformAnswer& answer) {
 
 void Impl::storage_account_changed() {
     if (!storageLoaded || storageMode != StorageMode::Persistent || storageTextHook) return;
+    // The same account again (a sign-in answer or a player event that names nobody new): what was opened or refused stays so.
+    const std::string account = storage_material().accountId;
+    if (account == storageAccount) return;
+    storageAccount = account;
     storage_drain();
     // A value that was opened with the account before (keyVersion 3) is dropped from memory and read again with the new one: it
     // becomes a notSignedIn or otherAccount problem for an account that is not its owner, instead of being written back, sealed with
     // that account's key and uploaded to its cloud, by the next cloud set. A value that is only in memory (its file could not be
     // written) has nothing to read again and stays.
-    std::vector<std::filesystem::path> again;
+    struct Again {
+        std::string key;
+        std::filesystem::path file;
+    };
+    std::vector<Again> again;
     for (const auto& [key, meta] : std::map<std::string, StorageMeta>(storageMeta.begin(), storageMeta.end())) {
         if (!meta.encrypted || meta.keyVersion != 3) continue;
         const std::filesystem::path file = storage_files::dir() / storage_files::file_name(key);
@@ -752,15 +766,28 @@ void Impl::storage_account_changed() {
         storage.erase(key);
         storageMeta.erase(key);
         storageCounters.erase(key);
-        again.push_back(file);
+        again.push_back({key, file});
     }
     // What a missing or another account refused is read again too (the file is intact: it opens for the account that saved it).
     std::erase_if(storageProblems, [&](const StorageProblem& p) {
         if (p.reason != "notSignedIn" && p.reason != "otherAccount") return false;
-        if (!storage.contains(p.key)) again.push_back(p.file);
+        if (!storage.contains(p.key)) again.push_back({p.key, p.file});
         return true;
     });
-    for (const std::filesystem::path& f : again) load_storage_file(f);
+    for (const Again& a : again) {
+        load_storage_file(a.file);
+        // A file that could not be read now (a share that is gone, a file held by another program) is neither a value nor a
+        // problem after the load: the script would see an empty key and write over the intact file. It is a problem instead.
+        const bool known =
+            storage.contains(a.key) || std::any_of(storageProblems.begin(), storageProblems.end(),
+                                                   [&](const StorageProblem& p) { return p.key == a.key; });
+        if (!known)
+            storageProblems.push_back(
+                {a.key, "unavailable",
+                 "the file could not be read again after the signed-in account changed: it stays where it is "
+                 "and the next start (or a later sign-in) reads it",
+                 a.file});
+    }
     if (!again.empty() && storageProblems.empty() && !storageDamage) storageCorrupt = false;
     storageProbes
         .clear();  // an answer in flight is for the account before (the script ignores an answer nobody asked for)
@@ -837,6 +864,7 @@ void Impl::load_storage() {
     storageProblems.clear();
     storageCounters.clear();
     storageAcceptV1.clear();
+    storageAccount = storage_material().accountId;  // the account every value of this load is opened with
     const bool hooked = storageTextHook.has_value();
     if (storageMode == StorageMode::Memory && !hooked) return;
     if (hooked) {  // a test: the text stands for an old storage.json; nothing is on disk to read or keep
@@ -5420,12 +5448,14 @@ NATIVE(
         const std::string old = read_whole_file(file, ok);
         if (ok)  // the file that is replaced is kept aside, whether it did not open or the game forced the restore
             keep_damaged(file, old, "the storage file " + fs::path_to_utf8(file.filename()),
-                         problemKey ? "did not open and was replaced by the cloud copy"
-                                    : "was replaced by the cloud copy (storage.restoreFromCloud with force)");
+                         problemKey ? "did not open and is replaced by the cloud copy"
+                                    : "is replaced by the cloud copy (storage.restoreFromCloud with force)",
+                         false);
         auto written = fs::write_bytes(file.generic_string(), text.data(), text.size());
         if (!written)
             return throw_long(ctx, what + ": the cloud copy opened, but " + file.string() +
-                                       " could not be written: " + written.error().message + ". Nothing was changed.");
+                                       " could not be written: " + written.error().message +
+                                       ". Nothing was changed: the local file stays where it is.");
         fs::user_dir_changed();
         if (d.raiseTo) {
             storage_files::Reason why = storage_files::Reason::None;
