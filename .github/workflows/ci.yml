@@ -169,7 +169,7 @@ jobs:
       # skipped, i.e. it started (a step that never ran has the outcome `skipped`; one cancelled while running, `cancelled`).
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-gcc-${{ github.run_id }}
@@ -263,7 +263,7 @@ jobs:
 
       - name: Save DXC
         if: ${{ !cancelled() && steps.dxc-install.outcome == 'success' && steps.dxc-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.factoria/tools/dxc
           key: dxc-${{ runner.os }}-${{ steps.dxc-pin.outputs.pin }}
@@ -355,7 +355,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-asan-${{ github.run_id }}
@@ -439,7 +439,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-tsan-${{ github.run_id }}
@@ -502,7 +502,7 @@ jobs:
       # not installed on the host, only in the container, and its own size limit keeps the directory bounded.
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-sniper-${{ github.run_id }}
@@ -627,7 +627,7 @@ jobs:
       # that cancels the round never saves a half-written file.
       - name: Save the NuGet Agility SDK package
         if: ${{ !cancelled() && steps.agility.outcome == 'success' && steps.agility-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/agility-nupkg
           key: agility-nupkg-${{ runner.os }}-1.620.2-70489669
@@ -655,7 +655,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~\AppData\Local\ccache  # ccache's default directory on Windows
           key: ccache-${{ runner.os }}-windows-${{ github.run_id }}
@@ -859,7 +859,7 @@ jobs:
       # when a later step fails; nothing there (the OS's WARP was enough) is a warning of the save action, not an error.
       - name: Save the NuGet WARP package
         if: ${{ !cancelled() && steps.warp-tier.outcome != 'skipped' && steps.warp-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/warp-nupkg
           key: warp-nupkg-${{ runner.os }}-1.0.22-afc058f4
@@ -895,7 +895,7 @@ jobs:
       - name: Save the tests' shader cache
         if: ${{ !cancelled() && steps.test-shaders.outcome == 'success' && steps.test-shaders.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: build/windows-release/test-cache/shaders
           key: test-shaders-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('engine/render/shaders/**', 'engine/render/src/shaders/**', 'engine/render/tests/data/**/*.shader', 'CMakeLists.txt') }}
@@ -986,7 +986,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/Library/Caches/ccache
           key: ccache-${{ runner.os }}-macos-${{ github.run_id }}
@@ -1586,7 +1586,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-web-${{ github.run_id }}
@@ -1681,7 +1681,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-android-release-${{ github.run_id }}
@@ -1926,7 +1926,7 @@ jobs:
       # Saved only after a successful export, so a cache never holds a half-downloaded library set.
       - name: Save Gradle cache
         if: ${{ !cancelled() && steps.gradle-restore.outcome == 'success' && steps.build-apk.outcome == 'success' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -1941,7 +1941,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-cli.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-apk-${{ github.run_id }}
@@ -2147,7 +2147,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-fuzz-${{ github.run_id }}
@@ -2260,7 +2260,7 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
