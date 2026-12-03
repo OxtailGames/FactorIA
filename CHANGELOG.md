@@ -28,6 +28,19 @@ Older versions, one file per minor version with its patch releases: [0.42](chang
   game raised meanwhile is written again once with the next number. A store that fails is asked once per load. Web: the store is
   prepared in `Engine::init` and not at all for a game with no secret; the first `rollback` write of a key answers `unavailable`
   once.
+- **The saves' secret leaves the pack, saves can follow the account, and a failed save offers its cloud copy.** A release export
+  with `encrypt` or `sign` protection writes the project's `storage.encryptionSecret` (128 bytes at most; longer is an export
+  error) into the player binary's slot, masked, and takes it out of the pack's `factoria.json`, so unpacking the game or running
+  `strings` no longer shows it (a debugger still does; the slot keeps version 1 and announces the field with flag bit 2; the iOS
+  blob is 249 bytes with it, and Android's Gradle task reads it from the project). `storage.set(key, value, {encrypt: true, cloud:
+  true})` seals a save with a key made from the secret and the signed-in platform account (`"keyVersion": 3`), so any device of the
+  account opens it and a file copied to another account does not, and the engine copies the file to the player's cloud as `save.<key>`;
+  the account id is not a secret and nobody signed in throws `notSignedIn`. `storage.problems` entries gain `cloud` and the reasons
+  `notSignedIn`, `otherAccount` and `damaged`; `storage.restoreFromCloud(key, {force})` brings the copy back. `storage.remove` and
+  `clear` forget a key's rollback counter, a new key on a device that already moved to v2 throws `unavailable` instead of writing v1
+  while the store is down, and a load reads the rollback flag once instead of one counter per key. The Slots kit gains `rollback`
+  (on with `encrypt`) and `cloud`, shows why a slot did not open and offers to restore the cloud copy. The reference and the
+  Slots kit's locales are updated (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves").
 
 - **The engine can verify signed purchases and tokens (the base for App Store and Google Play receipts).** New `fa/core/pubkey.h`:
   strict DER, PEM and base64url readers, X.509 v3 certificates, ECDSA P-256 and P-384 and RSA PKCS#1 v1.5 (SHA-1, SHA-256,

@@ -21,6 +21,14 @@ int main() {
     } else {
         std::printf("packKeySha256=none\n");
     }
+    if (auto secret = fa::player_slot_storage_secret()) {
+        std::printf("storageSecretSha256=%s\n",
+                    fa::crypto::hex_encode(fa::crypto::sha256(fa::crypto::as_bytes(*secret))).c_str());
+        std::printf("storageSecretLength=%zu\n", secret->size());
+        fa::crypto::secure_zero(secret->data(), secret->size());
+    } else {
+        std::printf("storageSecretSha256=none\n");
+    }
     if (auto pub = fa::player_slot_public_key()) {
         std::printf("publicKey=%s\n", fa::crypto::hex_encode(*pub).c_str());
         std::printf("keyId=%s\n", fa::crypto::hex_encode(fa::crypto::key_id_of(*pub)).c_str());

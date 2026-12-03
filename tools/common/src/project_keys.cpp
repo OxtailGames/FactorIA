@@ -316,6 +316,35 @@ bool path_is_inside(const std::string& path, const std::string& folder) {
     }
 }
 
+Result<std::optional<std::string>> storage_secret_for_slot(const Json& manifest) {
+    if (!manifest.is_object()) return std::optional<std::string>();
+    const auto storage = manifest.find("storage");
+    if (storage == manifest.end() || !storage->is_object()) return std::optional<std::string>();
+    const auto secret = storage->find("encryptionSecret");
+    if (secret == storage->end() || secret->is_null()) return std::optional<std::string>();
+    if (!secret->is_string())
+        return make_error("factoria.json /storage/encryptionSecret is not a string.",
+                          "Delete the field and run `factoria call project.create_storage_secret` for a random one "
+                          "(saves written with the old secret cannot be opened afterwards).");
+    std::string text = secret->get<std::string>();
+    if (text.empty()) return std::optional<std::string>();
+    if (text.size() > kPlayerSlotStorageSecretMax)
+        return make_error(
+            "factoria.json /storage/encryptionSecret is " + std::to_string(text.size()) +
+                " bytes, and the player slot that carries it in a release export holds at most " +
+                std::to_string(kPlayerSlotStorageSecretMax) + ".",
+            "Make a shorter one: delete the field and run `factoria call project.create_storage_secret` (it makes 64 "
+            "hex characters). A NEW secret cannot open the saves written with the old one (they read as damaged), so "
+            "do this before the first release, or write a migration that reads the old saves with the old build.");
+    return std::optional<std::string>(std::move(text));
+}
+
+Result<std::optional<std::string>> project_storage_secret(const std::string& projectDir) {
+    auto j = load_json_file(fs::path_to_utf8(fs::path_from_utf8(projectDir) / "factoria.json"));
+    if (!j) return j.error();
+    return storage_secret_for_slot(*j);
+}
+
 namespace {
 Result<ProjectKeyPaths> key_paths_impl(const std::string& projectDir, const ExportEnvLookup& env, bool requireId) {
     const stdfs::path manifest = fs::path_from_utf8(projectDir) / "factoria.json";
@@ -679,7 +708,9 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         "player library after Gradle merged the native libraries and before it signs the APK. The pack key and the "
         "signing key's public key come from the project's key store or the environment "
         "(FACTORIA_PACK_KEY, FACTORIA_PACK_SIGNING_SEED); they are never written into the Gradle project. `file` is "
-        "rewritten in place (written whole, then swapped). The command fails, and changes nothing, when the file has "
+        "rewritten in place (written whole, then swapped). `storageSecret` true also puts storage.encryptionSecret of "
+        "factoria.json into the slot (the exported pack's factoria.json no longer has it). The command fails, and "
+        "changes nothing, when the file has "
         "no "
         "player slot, when a key it was asked to put in does not exist, or when `keyId` / `packKeySha256` (what the "
         "export recorded) no longer match the keys of this machine. A key is never returned. "
@@ -706,6 +737,16 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
                 Json::object({{"type", "string"},
                               {"description", "Optional: the key id (16 hex characters) the export signed with; "
                                               "the command fails when this machine's signing key has another."}})},
+               {"storageSecret",
+                Json::object({{"type", "boolean"},
+                              {"description", "Put the project's storage.encryptionSecret (factoria.json) into the "
+                                              "slot, so the exported game need not carry it in its factoria.json. "
+                                              "Default false."}})},
+               {"storageSecretSha256",
+                Json::object({{"type", "string"},
+                              {"description", "Optional: the SHA-256 (64 hex characters) of the storage secret the "
+                                              "export left out of the pack; the command fails when this project's "
+                                              "secret is another."}})},
                {"packKeySha256",
                 Json::object({{"type", "string"},
                               {"description", "Optional: the SHA-256 (64 hex characters) of the pack key the "
@@ -719,6 +760,8 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         const bool sign = tooling_detail::arg_bool(args, "sign", false);
         const std::string wantKeyId = tooling_detail::arg_string(args, "keyId", false);
         const std::string wantPackSha = tooling_detail::arg_string(args, "packKeySha256", false);
+        const bool storageSecret = tooling_detail::arg_bool(args, "storageSecret", false);
+        const std::string wantSecretSha = tooling_detail::arg_string(args, "storageSecretSha256", false);
         if (!encrypt && !sign)
             fail("invalid_argument", "/encrypt and /sign: both are false, so there is nothing to put into the player.",
                  "Set encrypt, sign or both to true (what export.protect of factoria.json asks for).");
@@ -751,11 +794,28 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         PlayerSlotValues values;
         if (encrypt) values.packKey = keys->packKey;
         if (sign) values.publicKey = keys->signing.publicKey;
+        if (storageSecret) {
+            auto secret = project_storage_secret(projectDir);
+            if (!secret) fail("failed", secret.error().message, secret.error().hint);
+            if (!*secret)
+                fail("missing_key",
+                     "/storageSecret: factoria.json has no storage.encryptionSecret to put into the player.",
+                     "Run `factoria call project.create_storage_secret`, or leave storageSecret out.");
+            if (!wantSecretSha.empty() &&
+                wantSecretSha != crypto::hex_encode(crypto::sha256(crypto::as_bytes(**secret))))
+                fail(
+                    "key_changed",
+                    "/storageSecretSha256: this project's storage secret is not the one the export left out of the "
+                    "pack.",
+                    "Use the project the export was made from, or export again so that the pack and the player agree.");
+            values.storageSecret = std::move(*secret);
+        }
         if (auto r = patch_player_slot(fs::path_to_utf8(target), values); !r.ok())
             fail("failed", "Cannot put the game's keys into " + fs::path_to_utf8(target) + ": " + r.error().message,
                  r.error().hint);
         Json r = Json::object({{"file", fs::path_to_utf8(target)}, {"encrypted", encrypt}, {"signed", sign}});
         if (sign) r["keyId"] = keys->key_id_hex();
+        r["storageSecret"] = storageSecret;
         return r;
     });
 }

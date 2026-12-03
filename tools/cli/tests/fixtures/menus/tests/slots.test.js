@@ -182,7 +182,7 @@ test("encrypt (the project has a secret): every slot is written sealed, the coun
     const sealed = new Slots({ encrypt: true });
     expect(sealed.encrypt).toBe(true);
     sealed.write(2, { data: { gold: 2 }, name: "Sealed" });
-    expect(calls.find((c) => c.key === "slot2").options).toEqual({ encrypt: true });
+    expect(calls.find((c) => c.key === "slot2").options).toEqual({ encrypt: true, rollback: true });
     expect(calls.find((c) => c.key === "saveCounter").options).toBe(undefined);
     expect(storage.isEncrypted("slot2")).toBe(true);
     expect(storage.isEncrypted("saveCounter")).toBe(false);
@@ -195,7 +195,7 @@ test("encrypt (the project has a secret): every slot is written sealed, the coun
     await platform.cloud.save("slot4", JSON.stringify({ counter: 50, name: "cloud", chapter: 1, playTime: 1, pic: null, data: { gold: 4 } }));
     calls.length = 0;
     expect(await sealed.syncCloud()).toBe(true);
-    expect(calls.find((c) => c.key === "slot4").options).toEqual({ encrypt: true });
+    expect(calls.find((c) => c.key === "slot4").options).toEqual({ encrypt: true, rollback: true });
     expect(storage.isEncrypted("slot4")).toBe(true);
     expect(sealed.peek(4).record.name).toBe("cloud");
   } finally {
@@ -216,6 +216,90 @@ test("encrypt (a project without a secret): the write throws an error that names
   expect(failure).not.toBe(null);
   expect(failure.message).toContain("project.create_storage_secret");
   expect(sealed.peek(2).status).toBe("empty");
+});
+
+test("rollback and cloud options: what a slot file is written with, and what they need", () => {
+  expect(new Slots().storeOptions()).toBe(undefined);
+  expect(new Slots({ encrypt: true }).storeOptions()).toEqual({ encrypt: true, rollback: true });
+  expect(new Slots({ encrypt: true, rollback: false }).storeOptions()).toEqual({ encrypt: true });
+  expect(new Slots({ encrypt: true, cloud: true }).storeOptions()).toEqual({ encrypt: true, rollback: true, cloud: true });
+  expect(() => new Slots({ cloud: true })).toThrow("cloud needs encrypt: true");
+  expect(() => new Slots({ encrypt: true, cloud: "yes" })).toThrow("cloud must be true or false");
+  expect(() => new Slots({ encrypt: true, rollback: 1 })).toThrow("rollback must be true or false");
+});
+
+test("cloud: true: a slot is bound to the account, the engine copies it, and another device restores it", async () => {
+  clean();
+  if (!hasSecret()) return;
+  platform.signIn();
+  await settle();
+  const slots = new Slots({ encrypt: true, cloud: true });
+  slots.write(1, { data: { gold: 5 }, name: "Account" });
+  await settle();
+  expect(typeof (await platform.cloud.load("save.slot1"))).toBe("string"); // the engine's sealed copy
+  expect(await platform.cloud.load("slot1")).toBe(undefined); // this class uploads no plain copy of its own
+  // another device: nothing here, the copy is in the cloud
+  const device = new Slots({ encrypt: true, cloud: true });
+  storage.remove("slot1"); // (removes the engine's copy too)
+  expect(await platform.cloud.load("save.slot1")).toBe(undefined);
+  expect(device.peek(1).status).toBe("empty");
+  // nobody signed in: the slot is written for this device only
+  game.platform.set({ signedIn: false });
+  game.step(2);
+  device.write(2, { data: { gold: 7 } });
+  expect(device.peek(2).record.data.gold).toBe(7);
+  expect(storage.problems.length).toBe(0);
+  expect(storage.isEncrypted("slot2")).toBe(true);
+  clean();
+});
+
+test("a slot the secret store would not open is damaged with its reason, and a cloud copy is offered and restored", async () => {
+  clean();
+  const key = "slot2";
+  const real = Object.getOwnPropertyDescriptor(storage, "problems");
+  const restoreReal = storage.restoreFromCloud;
+  let restored = null;
+  let list = [{ key, reason: "rolledBack", message: "an older copy of this save was put back", cloud: true }];
+  Object.defineProperty(storage, "problems", { configurable: true, get: () => list });
+  storage.restoreFromCloud = async (k) => {
+    if (k !== key) throw new Error("the cloud holds no copy"); // the other slots are empty and have none
+    restored = k;
+    list = [];
+    storage.set(k, JSON.stringify({ version: 0, counter: 4, name: "From the cloud", chapter: 2, playTime: 5, pic: null, data: { gold: 3 } }));
+  };
+  try {
+    const slots = new Slots({ encrypt: true, cloud: true });
+    const p = slots.peek(2);
+    expect(p.status).toBe("damaged");
+    expect(p.problem).toBe("rolledBack");
+    expect(p.cloud).toBe(true);
+    expect(p.reason).toContain("older copy");
+    expect(p.hint).toContain("restoreFromCloud");
+    const menus = new MenuStack(null);
+    const screen = new SlotScreen(menus, { slots, launch: () => ({ ok: true }) });
+    screen.open("load");
+    game.step(2);
+    expect(label("slot_2")).toContain("restore the cloud copy");
+    expect(world.find("slot_2").get("Button").interactable).toBe(true); // picking it restores the copy
+    expect(world.find("slots_note").get("Text").text).toContain("older than the last save");
+    game.click(world.find("slot_2"));
+    await settle();
+    expect(restored).toBe(key);
+    expect(world.find("slots_note").get("Text").text).toBe("Slot 2 restored from the cloud.");
+    expect(label("slot_2")).toContain("From the cloud");
+    // a problem without a cloud copy is not offered: the row is damaged and cannot be picked, only deleted
+    list = [{ key, reason: "keyLost", message: "the key is gone", cloud: false }];
+    expect(slots.peek(2).cloud).toBe(false);
+    screen.message = "";
+    screen.refresh();
+    expect(label("slot_2")).toContain("damaged");
+    expect(world.find("slot_2").get("Button").interactable).toBe(false);
+    expect(world.find("slots_note").get("Text").text).toContain("lost the key");
+    screen.dispose();
+  } finally {
+    Object.defineProperty(storage, "problems", real);
+    storage.restoreFromCloud = restoreReal;
+  }
 });
 
 test("requireEncrypted: a slot that is not sealed is damaged, a sealed one loads, and it needs encrypt", () => {

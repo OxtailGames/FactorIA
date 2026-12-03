@@ -35,8 +35,10 @@ enum class Reason {
     RolledBack,   // rolledBack: an older copy of the save was put back
     Unavailable,  // unavailable: the store does not answer (a locked keyring, no store on this host, storage denied)
     Busy,         // busy: another process holds the store: try again in a moment
+    NotSignedIn,  // notSignedIn: the save is bound to the platform account (keyVersion 3) and nobody is signed in
+    OtherAccount,  // otherAccount: a v3 save does not open with the account that is signed in (another account's save, or edited)
 };
-// The script-visible name: "keyLost", "counterLost", "rolledBack", "unavailable", "busy"; "" for None.
+// The script-visible name: "keyLost", "counterLost", "rolledBack", "unavailable", "busy", "notSignedIn", "otherAccount"; "" for None.
 const char* reason_name(Reason reason);
 
 // What the secret store is asked, per game: one key "save" (the store's name) whose bytes are derived with this fixed info.
@@ -46,9 +48,19 @@ inline constexpr const char* kStoreKeyInfo = "factoria.storage.v2";
 // The store's counter that says "this device has moved to v2 keys": raised to 1 once every v1 file of the folder was sealed again
 // with the store's key. From then on a v1 file (the project's secret alone, which ships in the game) is refused.
 inline constexpr const char* kMigratedCounter = "sv-migrated";
+// The store's counter that says "a rollback counter may exist on this device": raised to 1 before the first counter of any key is
+// made. While it reads nothing, no key has a counter, so a load does not read one per file (a Keychain or D-Bus call each).
+inline constexpr const char* kRollbackCounter = "sv-rollback";
+// A file in the save folder (not a .json: the loader ignores it) that notes "this device moved to v2 keys": written once the
+// migration marker is read set or raised, so a start whose store does not answer still knows that a v1 file would be refused.
+// Only a hint for the game's own writes: the store's marker is what refuses files.
+inline constexpr const char* kMigratedHint = ".migrated";
 // The store's counter name of a storage key: "sv-" and 32 hex characters of the key's SHA-256 (a storage key may hold any
 // characters and be long; a store name may not).
 std::string counter_name(const std::string& key);
+// The platform cloud's key for storage key `key` (cloud keys are 1-64 letters, digits, '_', '.', '-'): "save." + the key when that
+// fits, else "save-" + 32 hex digits of the key's SHA-256. The names are part of the format: never change them.
+std::string cloud_name(const std::string& key);
 
 // A secret store problem: the typed reason and a message that says what to do.
 struct Problem {
@@ -65,6 +77,9 @@ struct StoreCache {
     bool cacheFailures = false;
     std::optional<Problem> failure;
     bool counterDown = false;
+    // The two markers, read once per load (cleared with `failure` at its end): whether this device moved to v2 keys, and whether
+    // any rollback counter may exist (see kRollbackCounter).
+    std::optional<bool> migrated, rollbackCounters;
     StoreCache() = default;
     StoreCache(const StoreCache&) = delete;
     StoreCache& operator=(const StoreCache&) = delete;
@@ -74,6 +89,8 @@ struct StoreCache {
         secret.reset();
         failure.reset();
         counterDown = false;
+        migrated.reset();
+        rollbackCounters.reset();
     }
 };
 
@@ -84,6 +101,8 @@ struct KeyMaterial {
     std::string secret;
     std::string gameId;
     std::string appId;
+    // Who is signed in to the platform: "<backend>:<player id>", "" when nobody is. A keyVersion 3 save is sealed with it.
+    std::string accountId;
     StoreCache* cache = nullptr;  // optional: the store's answer kept between calls
     // Keys whose v1 file the game chose to accept after the move to v2 (storage.resetProtection(key)); optional.
     const std::set<std::string>* acceptV1 = nullptr;
@@ -102,6 +121,12 @@ bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& proble
 // with "factoria.storage.v2:" + key as the context. A file sealed with it only opens on a machine whose store holds the same
 // key, so a save copied to another machine does not open.
 Result<crypto::Key> derive_key_v2(const KeyMaterial& material, const std::string& key, const SecretBytes& storeBytes);
+// The v3 key of storage key `key`: HKDF-SHA256 over (the project's secret, a 0 byte, "account:" and the account id), salted with the
+// game id, with "factoria.storage.v3:" + key as the context. No store bytes: the save travels between devices of one account (the
+// cloud), so a save sealed with it opens wherever the same account is signed in with the same project secret. The account id is not a
+// secret: this binds the save to an account, it does not hide it from the account's owner. NotSignedIn (as `reason` of the caller)
+// when `material.accountId` is empty.
+Result<crypto::Key> derive_key_v3(const KeyMaterial& material, const std::string& key);
 // A problem from the last failed secret store call of this thread (secret_store_last_failure), with its teaching message.
 Problem problem_from_store(const Error& error, const std::string& what);
 
@@ -111,9 +136,10 @@ Problem problem_from_store(const Error& error, const std::string& what);
 //                                    crypto.h sealed blob of the value's JSON text (zlib-compressed when "z")>"}
 //                       Encrypted with the secret store (v2): the same plus "keyVersion": 2 and, for a key written with
 //                                    rollback protection, "counter": <n>, the save's number (1, 2, 3...).
+//                       Encrypted with the platform account (v3, `cloud: true`): the same with "keyVersion": 3.
 // `sealKey` non-null seals the value (a fresh random salt and nonce each time); the blob's associated data is "zlib" or
 // "json", so the unauthenticated "z" flag cannot be flipped without the file failing to open. A v2 blob's associated data is
-// "factoria.save.v2;<zlib|json>;counter=<n|none>": a file without "keyVersion" is v1, and changing, adding or removing
+// "factoria.save.v<version>;<zlib|json>;counter=<n|none>": a file without "keyVersion" is v1, and changing, adding or removing
 // "keyVersion" or "counter" makes it fail to open (another key, another associated data). An Error only when the operating
 // system's random source fails.
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
@@ -121,7 +147,7 @@ Result<std::string> encode(const std::string& key, const std::string& valueText,
 // What seals a v2 value: its key and the save number (0: no rollback protection, no "counter" in the file).
 struct Seal {
     const crypto::Key* key = nullptr;
-    int version = 1;  // 1 or 2
+    int version = 1;  // 1, 2 or 3
     std::uint64_t counter = 0;
 };
 Result<std::string> encode_sealed(const std::string& key, const std::string& valueText, bool compress,
@@ -137,7 +163,7 @@ struct Decoded {
     Json value;
     bool compressed = false;
     bool encrypted = false;
-    int keyVersion = 1;         // 2: sealed with the secret store's bytes too
+    int keyVersion = 1;         // 2: sealed with the secret store's bytes too; 3: sealed with the platform account
     std::uint64_t counter = 0;  // the save number of a rollback-protected file, 0 when it has none
     std::uint64_t raiseTo =
         0;  // nonzero: the store's counter is behind this file's (a crash between the file and the counter, or a
@@ -174,15 +200,18 @@ struct SealPlan {
 // store), plus 1. Fails with `reason` set when the store is the cause (KeyLost, CounterLost, Busy, Unavailable); an Error without
 // a reason is the project's missing or short secret. It never falls back to the v1 key: that is plan_seal_v1, which the caller
 // may use for a key that has no v2 save to protect.
+// With `account` the key is the v3 one (the platform account, no store bytes: the store is asked only for the rollback counter),
+// and a missing account is `reason` NotSignedIn.
 Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, bool rollback,
-                           std::uint64_t plannedBefore, Reason& reason);
+                           std::uint64_t plannedBefore, Reason& reason, bool account = false);
 // The v1 key (the project's secret alone) for a key written while the store does not answer; `note` (why) goes in the plan's
 // fallbackNote for the log.
 Result<SealPlan> plan_seal_v1(const KeyMaterial& material, const std::string& key, const std::string& note);
 // Raises the store's counter `counterName` to `value` once the file that carries that number is written. "" on success;
 // otherwise the message (the file is written and stays valid: a number above the store's is accepted at the next load) and `reason`.
+// It first raises kRollbackCounter (the cache, when given, learns it); the writer thread passes none.
 std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
-                          const std::string& key, Reason& reason);
+                          const std::string& key, Reason& reason, StoreCache* cache = nullptr);
 // What a sealed write needs once its file is on disk: raises the store's counter to `seal.counter`. When another copy of the game
 // took that number in between (the store refuses it: `reason` RolledBack), the file is written again, once, with the number after
 // the store's (the same key seals it: a number is not part of the key) and the counter is raised to that; `seal.counter` and
@@ -193,6 +222,11 @@ std::string finish_sealed_write(const std::filesystem::path& file, const std::st
 // The migration marker (kMigratedCounter): "" when it is set, or was just raised; otherwise why it could not be (the store does
 // not answer): the migration stays pending and the next load tries again.
 std::string ensure_migration_marker(const KeyMaterial& material);
+// Whether the migration marker reads set (once per load with a cache). `answered` false: the store did not say.
+bool migration_marker_set(const KeyMaterial& material, bool& answered);
+// Whether the folder's hint file says this device moved to v2 keys (see kMigratedHint), and writes it. Best effort.
+bool migrated_hint_exists();
+void write_migrated_hint();
 
 // One write that setAsync asked for.
 struct Job {
@@ -203,7 +237,7 @@ struct Job {
     bool encrypt = false;
     KeyBox
         sealKey;  // when `encrypt`: chosen on the main thread (plan_seal); one heap copy that moves with the job and is zeroed once it has run
-    int keyVersion = 1;  // 2: sealKey is a v2 key
+    int keyVersion = 1;  // 2: sealKey is a v2 key, 3: a v3 (account) key
     std::uint64_t counter =
         0;  // the save number written into the file; once the file is written the store's counter is raised to it
     std::string counterApp, counterName;

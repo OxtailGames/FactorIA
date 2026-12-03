@@ -2722,6 +2722,7 @@
     "StorageAPI.problems": "unreleased",
     "StorageAPI.remove": "0.1.0",
     "StorageAPI.resetProtection": "unreleased",
+    "StorageAPI.restoreFromCloud": "unreleased",
     "StorageAPI.set": "0.1.0",
     "StorageAPI.setAsync": "0.3.0",
     "StorageAPI.size": "0.3.0",

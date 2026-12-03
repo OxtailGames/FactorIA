@@ -176,7 +176,7 @@ the game must show itself to them. Keep these in place as the game grows:
 
 After a feature or a fix, and BEFORE you ask the user to play, run `play_auto` (`factoria call play.auto`): a bot plays the
 game headless and fast for `seconds` of game time and writes a play session. Without a hook it explores the declared input
-actions with a seeded generator; with `scripts/autoplay.js` (`game.autoplay`, [SCRIPTING.md](../scripting/SCRIPTING_UI_SCENES.md#the-bot-gameautoplay))
+actions with a seeded generator; with `scripts/autoplay.js` (`game.autoplay`, [SCRIPTING.md](../scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay))
 it plays the way you describe, marks the stages (`game.phase`) and says when the level is done. Read the answer in this order:
 
 1. `ended`: `won`, `lost`, `timeout` (it played the whole time without a problem), `stuck` (nothing moved or changed) or

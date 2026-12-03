@@ -1,6 +1,7 @@
 # Writes the keys of a game into the player slot of a linked iOS app (docs/exporting/EXPORTING_MOBILE.md, "Protecting
 # the game files on iOS"). `factoria export --platform ios --release` with export.protect cannot patch the player
-# itself: Xcode links it afterwards. So the export writes the slot's content (player_slot.bin, 120 bytes) and the build
+# itself: Xcode links it afterwards. So the export writes the slot's content (player_slot.bin, 120 bytes, or 249 when the game
+# has a storage secret) and the build
 # of the app runs this script as a build phase of the factoria_player target, after the link and BEFORE Xcode signs the
 # app (patching a signed app breaks its signature):
 #   cmake -DEXE=<the app's executable> -DSLOT=<player_slot.bin> -P patch_player_slot.cmake
@@ -8,10 +9,11 @@
 # the slot is the one that gets patched, so the dylib next to the executable is looked at too.
 #
 # player_slot.bin is the first 120 bytes of a player slot (engine/core/include/fa/core/player_slot.h): the 16-byte
-# marker, the version, the flags, the mask, the pack key XOR the mask and the signature's public key. The pack key in it
-# is hidden behind the mask exactly as it is in the finished app; the key that signs packs (the private one) never
-# leaves the project's key store. Only the version, flags, mask, masked key and public key are written; the marker and
-# the 136 reserved bytes stay as found.
+# marker, the version, the flags, the mask, the pack key XOR the mask and the signature's public key; with flag bit 2 (a
+# storage secret) it goes on to byte 248: the secret's length byte and its masked bytes (bytes 120..248). The pack key
+# and the secret in it are hidden behind the mask exactly as they are in the finished app; the key that signs packs (the
+# private one) never leaves the project's key store. Only the flags, mask, masked key, public key and (when there is
+# one) the secret field are written; the marker, the version and the other reserved bytes stay as found.
 # Script mode starts with the policies of an old CMake (while(TRUE) is not a boolean there): set the same version as the
 # engine's build.
 cmake_minimum_required(VERSION 3.24)
@@ -24,8 +26,8 @@ if(NOT EXISTS "${SLOT}")
 endif()
 file(READ "${SLOT}" slotHex HEX)
 string(LENGTH "${slotHex}" slotLength)
-if(NOT slotLength EQUAL 240)
-    message(FATAL_ERROR "patch_player_slot: ${SLOT} is not a player slot (${slotLength} hex digits, 240 expected). "
+if(NOT slotLength EQUAL 240 AND NOT slotLength EQUAL 498)
+    message(FATAL_ERROR "patch_player_slot: ${SLOT} is not a player slot (${slotLength} hex digits, 240 or 498 expected). "
         "Export the game again with `factoria export --platform ios --release`.")
 endif()
 string(SUBSTRING "${slotHex}" 0 32 marker)      # bytes 0..15
@@ -36,10 +38,16 @@ string(SUBSTRING "${slotHex}" 48 192 block)     # bytes 24..119: mask, masked pa
 # pack) or both, and no other bit is known. A game that is only signed has the flags 2.
 math(EXPR flagsValue "0x${flags}")
 math(EXPR flagsKnown "${flagsValue} & 3")
-math(EXPR flagsUnknown "${flagsValue} & 252")
-if(flagsKnown EQUAL 0 OR flagsUnknown)
+math(EXPR flagsUnknown "${flagsValue} & 248")
+math(EXPR flagsSecret "${flagsValue} & 4")
+set(withSecret FALSE)
+if(slotLength EQUAL 498)
+    set(withSecret TRUE)
+endif()
+if(flagsKnown EQUAL 0 OR flagsUnknown OR (flagsSecret AND NOT withSecret) OR (withSecret AND NOT flagsSecret))
     message(FATAL_ERROR "patch_player_slot: ${SLOT} has the flags 0x${flags}: a protected game's slot has a pack key "
-        "(bit 0), the public key (bit 1) or both, and no other bit. "
+        "(bit 0), the public key (bit 1) or both, the storage secret (bit 2, and then the file has 249 bytes) or "
+        "not, and no other bit. "
         "Export the game again with `factoria export --platform ios --release`.")
 endif()
 
@@ -106,7 +114,7 @@ if(NOT files)
         "use the mobile/ios libraries of the FactorIA download that exported the project, and export again.")
 endif()
 
-# Pass 2: the flags, then the mask, the masked pack key and the public key, into every slot found.
+# Pass 2: the flags, then the mask, the masked pack key and the public key (and the secret field), into every slot found.
 foreach(file IN LISTS files)
     string(MD5 key "${file}")
     set(written 0)
@@ -117,8 +125,15 @@ foreach(file IN LISTS files)
             RESULT_VARIABLE r1 ERROR_VARIABLE e1 OUTPUT_QUIET)
         execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=24 seek=${blockAt} count=96 conv=notrunc
             RESULT_VARIABLE r2 ERROR_VARIABLE e2 OUTPUT_QUIET)
-        if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0)
-            message(FATAL_ERROR "patch_player_slot: cannot write into ${file}: ${e1}${e2}")
+        set(e3 "")
+        set(r3 0)
+        if(withSecret)
+            math(EXPR secretAt "${byteAt} + 120")
+            execute_process(COMMAND dd "if=${SLOT}" "of=${file}" bs=1 skip=120 seek=${secretAt} count=129 conv=notrunc
+                RESULT_VARIABLE r3 ERROR_VARIABLE e3 OUTPUT_QUIET)
+        endif()
+        if(NOT r1 EQUAL 0 OR NOT r2 EQUAL 0 OR NOT r3 EQUAL 0)
+            message(FATAL_ERROR "patch_player_slot: cannot write into ${file}: ${e1}${e2}${e3}")
         endif()
         math(EXPR written "${written} + 1")
     endforeach()

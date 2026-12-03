@@ -145,8 +145,8 @@ namespace {
 // Writes `values` into the slot at `slot` (kPlayerSlotSize bytes), masked with `mask`.
 void patch_one(std::uint8_t* slot, const PlayerSlotValues& values, const crypto::Key& mask) {
     const std::uint8_t oldVersion = slot[kPlayerSlotVersionAt];
-    std::uint8_t flags =
-        static_cast<std::uint8_t>(slot[kPlayerSlotFlagsAt] & ~(kPlayerSlotHasPackKey | kPlayerSlotHasPublicKey));
+    std::uint8_t flags = static_cast<std::uint8_t>(
+        slot[kPlayerSlotFlagsAt] & ~(kPlayerSlotHasPackKey | kPlayerSlotHasPublicKey | kPlayerSlotHasStorageSecret));
     std::uint8_t masked[crypto::kKeySize];
     std::memset(masked, kFiller, sizeof masked);
     if (values.packKey) {
@@ -160,18 +160,39 @@ void patch_one(std::uint8_t* slot, const PlayerSlotValues& values, const crypto:
         std::memcpy(publicKey, values.publicKey->data(), sizeof publicKey);
     }
 
+    // The storage secret field: the filler when there is none (a slot patched before never keeps an old masked secret).
+    std::uint8_t secretField[1 + kPlayerSlotStorageSecretMax];
+    std::memset(secretField, kFiller, sizeof secretField);
+    if (values.storageSecret) {
+        flags |= kPlayerSlotHasStorageSecret;
+        const std::size_t n = values.storageSecret->size();  // checked by the caller: 1..kPlayerSlotStorageSecretMax
+        secretField[0] = static_cast<std::uint8_t>(n);
+        std::memcpy(secretField + 1, values.storageSecret->data(), n);
+        player_slot_xor_storage_secret(mask, secretField + 1, n);
+    }
+
     slot[kPlayerSlotVersionAt] = std::max<std::uint8_t>(oldVersion, static_cast<std::uint8_t>(kPlayerSlotVersion));
     slot[kPlayerSlotFlagsAt] = flags;
     std::memcpy(slot + kPlayerSlotMaskAt, mask.data(), mask.size());
     std::memcpy(slot + kPlayerSlotMaskedPackKeyAt, masked, sizeof masked);
     std::memcpy(slot + kPlayerSlotPublicKeyAt, publicKey, sizeof publicKey);
+    std::memcpy(slot + kPlayerSlotStorageSecretAt, secretField, sizeof secretField);
     crypto::secure_zero(masked, sizeof masked);
+    crypto::secure_zero(secretField, sizeof secretField);
 }
 
 }  // namespace
 
 Result<void> patch_player_slot_bytes(std::span<std::uint8_t> bytes, const PlayerSlotValues& values,
                                      std::string_view what) {
+    if (values.storageSecret &&
+        (values.storageSecret->empty() || values.storageSecret->size() > kPlayerSlotStorageSecretMax))
+        return make_error(quoted(what) + ": the storage secret is " + std::to_string(values.storageSecret->size()) +
+                              " bytes, and the player slot holds 1 to " + std::to_string(kPlayerSlotStorageSecretMax) +
+                              ".",
+                          "Make a shorter secret: delete storage.encryptionSecret from factoria.json and run "
+                          "`factoria call project.create_storage_secret` (saves written with the old secret cannot be "
+                          "opened afterwards).");
     auto found = find_player_slots(bytes, what);
     if (!found) return found.error();
 
@@ -244,6 +265,14 @@ Result<PlayerSlotInfo> read_one(std::span<const std::uint8_t> bytes, std::size_t
         info.publicKeyHex = crypto::hex_encode(fields->publicKey);
         info.keyIdHex = crypto::hex_encode(crypto::key_id_of(fields->publicKey));
     }
+    if (fields->flags & kPlayerSlotHasStorageSecret) {
+        info.hasStorageSecret = true;
+        info.storageSecretLength = fields->storageSecretLength;
+        if (auto secret = player_slot_unmask_storage_secret(*fields)) {
+            info.storageSecretSha256 = crypto::hex_encode(crypto::sha256(crypto::as_bytes(*secret)));
+            crypto::secure_zero(secret->data(), secret->size());
+        }
+    }
     return info;
 }
 
@@ -259,7 +288,9 @@ Result<PlayerSlotInfo> read_player_slot_bytes(std::span<const std::uint8_t> byte
         auto other = read_one(bytes, (*found)[i], what);
         if (!other) return other;
         if (other->hasPackKey != first->hasPackKey || other->packKeySha256 != first->packKeySha256 ||
-            other->hasPublicKey != first->hasPublicKey || other->publicKeyHex != first->publicKeyHex)
+            other->hasPublicKey != first->hasPublicKey || other->publicKeyHex != first->publicKeyHex ||
+            other->hasStorageSecret != first->hasStorageSecret ||
+            other->storageSecretSha256 != first->storageSecretSha256)
             return make_error(quoted(what) +
                                   " is a universal Mach-O whose slices do not hold the same keys (slice 1 and slice " +
                                   std::to_string(i + 1) + " differ).",

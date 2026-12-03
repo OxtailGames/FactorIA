@@ -3121,7 +3121,7 @@ TEST_CASE("saves v2: a v2 save the store would not open is never made over with 
     CHECK(ev_ok(h, "globalThis.pdReason") == "unavailable");
     CHECK(slurp_file(dir / "a.json") == before);
     CHECK(ev_ok(h, "storage.get('a')").is_null());
-    // a v1 key next to it still writes (no v2 save to protect), with the key of before
+    // a v1 key next to it still writes (no v2 save to protect, and the device has not moved yet), with the key of before
     ev_ok(h, "storage.set('b', {n: 5}, {encrypt: true})");
     CHECK(slurp_file(dir / "b.json").find("keyVersion") == std::string::npos);
     // while the store is away, retrying the key says so and keeps it
@@ -3138,15 +3138,12 @@ TEST_CASE("saves v2: a v2 save the store would not open is never made over with 
     CHECK(reason_of(h, "storage.set('a', {n: 6}, {encrypt: true})") == "unavailable");
     ev_ok(h, "storage.remove('a')");
     CHECK(!std::filesystem::exists(dir / "a.json"));
-    ev_ok(h, "storage.set('a', {n: 7}, {encrypt: true})");
+    CHECK(reason_of(h, "storage.set('a', {n: 7}, {encrypt: true})") == "unavailable");  // not a v1 file on this device
+    CHECK(!std::filesystem::exists(dir / "a.json"));
     store_up(store);
     restart_storage(h);
-    // the device has moved to the store's key (the marker): the v1 file written while the store was away is refused, until the
-    // game accepts it; the other one was sealed again when the store answered
-    CHECK(ev_ok(h, "storage.get('b').n") == 5);
-    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "a:rolledBack");
-    ev_ok(h, "storage.resetProtection('a')");
-    CHECK(ev_ok(h, "storage.get('a').n") == 7);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    ev_ok(h, "storage.set('a', {n: 7}, {encrypt: true})");
     CHECK(slurp_file(dir / "a.json").find("\"keyVersion\": 2") != std::string::npos);
     restart_storage(h);
     CHECK(ev_ok(h, "storage.get('a').n") == 7);
@@ -3179,6 +3176,7 @@ TEST_CASE(
     CHECK(ev_ok(h, "storage.get('slot').n") == 3);
     // a v1 file (the project's secret alone) for a counted key is refused the same way
     h.storeApp.clear();
+    std::filesystem::remove(h.root / "save" / "storage" / storage_files::kMigratedHint);  // a folder that never moved
     restart_storage(h);
     ev_ok(h, "storage.set('old', {n: 1}, {encrypt: true})");
     h.storeApp = store.app;
@@ -3351,4 +3349,326 @@ TEST_CASE("saves v2: a store that fails is asked once for a whole load") {
     cache.clear();  // the next load asks again
     cache.cacheFailures = false;
     CHECK(storage_files::store_secret(material, bytes, problem));
+}
+
+// ======================================================================================================================
+// Saves bound to the platform account (cloud: true), the cloud copy, and what a failed save offers (M150.4)
+// ======================================================================================================================
+namespace {
+void sign_in(TestHost& h) {
+    ev_ok(h, "platform.signIn(); 1");
+    h.step_frames(2);
+    REQUIRE(ev_ok(h, "platform.player.signedIn") == true);
+}
+// Runs a promise-returning call to its end: "ok", or "<reason>:<message>" of the rejection.
+std::string settle(TestHost& h, const std::string& call) {
+    ev_ok(h, "globalThis.pdAnswer = 'pending'; 1");
+    const std::string code = "(" + call +
+                             ").then(() => { globalThis.pdAnswer = 'ok'; }, (e) => { globalThis.pdAnswer = "
+                             "(e.reason || 'none') + ':' + e.message; }); 1";
+    ev_ok(h, code.c_str());
+    h.step_frames(3);
+    return ev_ok(h, "globalThis.pdAnswer").get<std::string>();
+}
+std::string cloud_text(TestHost& h, const std::string& cloudKey) {
+    const std::string code = "globalThis.pdCloud = 'pending'; platform.cloud.load('" + cloudKey +
+                             "').then((t) => { globalThis.pdCloud = t === undefined ? '' : t; }); 1";
+    ev_ok(h, code.c_str());
+    h.step_frames(2);
+    return ev_ok(h, "globalThis.pdCloud").get<std::string>();
+}
+}  // namespace
+
+TEST_CASE("cloud saves: the cloud key of a storage key is stable and valid") {
+    CHECK(storage_files::cloud_name("slot1") == "save.slot1");
+    CHECK(storage_files::cloud_name("a.b-c_D") == "save.a.b-c_D");
+    const std::string hashed = storage_files::cloud_name("slot one");  // a space is not a cloud key character
+    CHECK(hashed.rfind("save-", 0) == 0);
+    CHECK(hashed.size() == 5 + 32);
+    CHECK(storage_files::cloud_name(std::string(60, 'x')).rfind("save-", 0) == 0);  // too long to keep readable
+    CHECK(storage_files::cloud_name(std::string(59, 'x')).size() == 64);
+    CHECK(storage_files::cloud_name("slot one") == hashed);
+    CHECK(storage_files::cloud_name("slot two") != hashed);
+}
+
+TEST_CASE("cloud saves: sealed for the account, copied to the cloud, nobody signed in is a typed refusal") {
+    PdStore store("cloud1");
+    TestHost h("pd2cloud1", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    CHECK(ev_err(h, "storage.set('slot', 1, {cloud: true})").find("cloud needs encrypt") != std::string::npos);
+    CHECK(ev_err(h, "storage.set('slot', 1, {encrypt: true, cloudd: true})").find("did you mean 'cloud'") !=
+          std::string::npos);
+    CHECK(reason_of(h, "storage.set('slot', {n: 1}, {encrypt: true, cloud: true})") == "notSignedIn");
+    CHECK(!std::filesystem::exists(file));
+    CHECK(ev_ok(h, "storage.get('slot')").is_null());  // nothing changed
+    ev_ok(h, "globalThis.pdReason = 'pending'; "
+             "storage.setAsync('slot', 1, {encrypt: true, cloud: true}).catch((e) => { globalThis.pdReason = e.reason; "
+             "}); 1");
+    CHECK(ev_ok(h, "globalThis.pdReason") == "notSignedIn");
+
+    sign_in(h);
+    ev_ok(h, "storage.set('slot', {n: 1, name: 'Zelda'}, {encrypt: true, cloud: true})");
+    h.step_frames(2);
+    const std::string text = slurp_file(file);
+    CHECK(text.find("\"keyVersion\": 3") != std::string::npos);
+    CHECK(text.find("Zelda") == std::string::npos);
+    CHECK(text.find("\"counter\"") == std::string::npos);
+    CHECK(cloud_text(h, "save.slot") == text);  // the file's text is what the cloud holds
+    CHECK(std::filesystem::exists(store.folder() / "save.key") ==
+          false);  // no store key: the save is for the account, not the device
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('slot').name") == "Zelda");
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    for (const Json& row : h.scripts.storage_list()["keys"])
+        if (row["key"] == "slot") CHECK(row["keyVersion"] == 3);
+    CHECK(ev_ok(h, "storage.size('slot')").get<double>() > 0);
+    // a key keeps its choice: a save without cloud: true would leave the cloud copy behind
+    const std::string err = ev_err(h, "storage.set('slot', {n: 2}, {encrypt: true})");
+    CHECK(err.find("cloud: true") != std::string::npos);
+    CHECK(slurp_file(file) == text);
+    // setAsync mirrors too, once the file is written
+    ev_ok(h, "storage.setAsync('later', {n: 9}, {encrypt: true, cloud: true}); 1");
+    CHECK(ev_ok(h, "storage.size('later')").get<double>() > 0);
+    h.step_frames(3);
+    CHECK(cloud_text(h, "save.later") == slurp_file(h.root / "save" / "storage" / "later.json"));
+    // remove takes the cloud copy with it
+    ev_ok(h, "storage.remove('later')");
+    h.step_frames(2);
+    CHECK(cloud_text(h, "save.later").empty());
+    CHECK(!std::filesystem::exists(h.root / "save" / "storage" / "later.json"));
+}
+
+TEST_CASE("cloud saves: another account's file does not open, the right account opens it again by itself") {
+    PdStore store("cloud2");
+    TestHost h("pd2cloud2", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    sign_in(h);
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, cloud: true})");
+    h.step_frames(1);
+    const std::string good = slurp_file(file);
+    // nobody signed in at the start: the file stays, the reason says why
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: false}); 1");
+    h.step_frames(2);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('slot')").is_null());
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason).join()") == "slot:notSignedIn");
+    CHECK(reason_of(h, "storage.set('slot', {n: 5}, {encrypt: true, cloud: true})") == "notSignedIn");
+    CHECK(slurp_file(file) == good);
+    // the player signs in: what the missing account refused opens, with no restart
+    ev_ok(h, "fa.call('platform.set_fake', {signedIn: true}); 1");
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+
+    // a copy that does not open with this account (changed, or another account's): kept where it is, typed, offers the cloud copy
+    tamper_data(file);
+    restart_storage(h);
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.get('slot')").is_null());
+    CHECK(ev_ok(h, "storage.problems[0].reason") == "otherAccount");
+    CHECK(ev_ok(h, "storage.problems[0].message").get<std::string>().find("restoreFromCloud") != std::string::npos);
+    CHECK(ev_ok(h, "storage.problems[0].cloud") == true);  // the cloud holds the copy the first set made
+    CHECK(reason_of(h, "storage.set('slot', {n: 7}, {encrypt: true, cloud: true})") == "otherAccount");
+    CHECK(ev_err(h, "storage.set('slot', {n: 7}, {encrypt: true, cloud: true})").empty() == false);
+    // the cloud copy is checked like a load and replaces it; the file that did not open is kept aside
+    CHECK(settle(h, "storage.restoreFromCloud('slot')") == "ok");
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(slurp_file(file) == good);
+    CHECK(std::filesystem::exists(h.root / "save" / "storage.corrupt.json"));
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 1);
+}
+
+TEST_CASE("cloud saves: restoreFromCloud refuses what a load would refuse, and never replaces a healthy value without "
+          "force") {
+    PdStore store("cloud3");
+    TestHost h("pd2cloud3", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    sign_in(h);
+    CHECK(settle(h, "storage.restoreFromCloud('')").find("non-empty string") != std::string::npos);
+    CHECK(settle(h, "storage.restoreFromCloud('slot', {forse: true})").find("did you mean 'force'") !=
+          std::string::npos);
+    CHECK(settle(h, "storage.restoreFromCloud('nothing')").find("holds no copy") != std::string::npos);
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, cloud: true, rollback: true})");
+    h.step_frames(1);
+    const std::string first = cloud_text(h, "save.slot");
+    CHECK(first.find("\"counter\": 1") != std::string::npos);
+    ev_ok(h, "storage.set('slot', {n: 2}, {encrypt: true, cloud: true, rollback: true})");
+    h.step_frames(1);
+    CHECK(store.counter("slot") == 2);
+    // a healthy value is not replaced unless the game says so
+    const std::string refused = settle(h, "storage.restoreFromCloud('slot')");
+    CHECK(refused.find("force: true") != std::string::npos);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 2);
+    // the cloud holds an older copy (the later save did not reach it): the counter refuses it
+    ev_ok(h, "globalThis.pdOld = 1; 1");
+    {
+        const std::string code = "platform.cloud.save('save.slot', " + Json(first).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    const std::string older = settle(h, "storage.restoreFromCloud('slot', {force: true})");
+    CHECK(older.rfind("rolledBack:", 0) == 0);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 2);
+    // a copy filed under another key does not restore into this one
+    ev_ok(h, "storage.set('other', {n: 3}, {encrypt: true, cloud: true}); 1");
+    h.step_frames(1);
+    {
+        const std::string code =
+            "platform.cloud.save('save.slot', " + Json(cloud_text(h, "save.other")).dump() + "); 1";
+        ev_ok(h, code.c_str());
+        h.step_frames(2);
+    }
+    CHECK(settle(h, "storage.restoreFromCloud('slot', {force: true})").find("not 'slot'") != std::string::npos);
+    // a platform without cloud saves says so
+    ev_ok(h, "fa.call('platform.set_fake', {backend: 'none'}); 1");
+    CHECK(settle(h, "storage.restoreFromCloud('slot', {force: true})").find("no cloud saves") != std::string::npos);
+}
+
+TEST_CASE("cloud saves: a sealed file that failed authentication (damaged) offers the cloud copy too, and may be "
+          "written again") {
+    PdStore store("cloud4");
+    TestHost h("pd2cloud4", encrypted_settings());
+    REQUIRE(h.start());  // no store app: the saves of before
+    sign_in(h);
+    const auto file = h.root / "save" / "storage" / "slot.json";
+    ev_ok(h, "storage.set('slot', {n: 4}, {encrypt: true, cloud: true}); 1");
+    h.step_frames(1);
+    ev_ok(h, "storage.clear(); 1");  // this device forgets it; the cloud copy stays
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true})");
+    tamper_data(file);
+    restart_storage(h);
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.corrupt") == true);
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason + ':' + p.cloud).join()") ==
+          "slot:damaged:true");
+    CHECK(std::filesystem::exists(h.root / "save" / "storage.corrupt.json"));  // kept aside as always
+    CHECK(settle(h, "storage.restoreFromCloud('slot')") == "ok");
+    CHECK(ev_ok(h, "storage.get('slot').n") == 4);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    // a damaged entry does not block a key the game writes again
+    tamper_data(file);
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems[0].reason") == "otherAccount");
+    ev_ok(h, "storage.remove('slot')");
+    h.step_frames(2);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(cloud_text(h, "save.slot").empty());
+    // a key that was damaged and written again is not offered any more
+    ev_ok(h, "storage.set('plain', 1, {encrypt: true})");
+    tamper_data(h.root / "save" / "storage" / "plain.json");
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems.map((p) => p.key + ':' + p.reason + ':' + p.cloud).join()") ==
+          "plain:damaged:false");
+    ev_ok(h, "storage.set('plain', 2, {encrypt: true})");
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+}
+
+TEST_CASE("cloud saves: a memory run seals for the account too (the cloud copy is made from the value)") {
+    PdStore store("cloud5");
+    TestHost h("pd2cloud5", encrypted_settings());
+    REQUIRE(h.start());
+    h.scripts.set_storage_mode(StorageMode::Memory);
+    CHECK(reason_of(h, "storage.set('m', 1, {encrypt: true, cloud: true})") == "notSignedIn");
+    sign_in(h);
+    ev_ok(h, "storage.set('m', {n: 1}, {encrypt: true, cloud: true})");
+    h.step_frames(2);
+    const std::string text = cloud_text(h, "save.m");
+    CHECK(text.find("\"keyVersion\": 3") != std::string::npos);
+    CHECK(ev_ok(h, "storage.size('m')").get<double>() > 0);
+    CHECK(!std::filesystem::exists(h.root / "save" / "storage" / "m.json"));
+}
+
+TEST_CASE("saves v2: removing a rollback key removes its counter, so the next save without rollback opens") {
+    PdStore store("p4");
+    TestHost h("pd2p4", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    ev_ok(h, "storage.set('slot', {n: 1}, {encrypt: true, rollback: true})");
+    CHECK(store.counter("slot") == 1);
+    ev_ok(h, "storage.remove('slot')");
+    CHECK(store.counter("slot") == 0);
+    ev_ok(h, "storage.set('slot', {n: 2}, {encrypt: true})");  // encrypt only now
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(ev_ok(h, "storage.get('slot').n") == 2);
+    // clear() forgets every counter with the files
+    ev_ok(h,
+          "storage.set('a', 1, {encrypt: true, rollback: true}); storage.set('b', 1, {encrypt: true, rollback: true})");
+    CHECK(store.counter("a") == 1);
+    ev_ok(h, "storage.clear()");
+    CHECK(store.counter("a") == 0);
+    CHECK(store.counter("b") == 0);
+}
+
+TEST_CASE("saves v2: the store is asked for a key's counter only once some key made one") {
+    PdStore store("p3");
+    TestHost h("pd2p3", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    ev_ok(h, "storage.set('a', 1, {encrypt: true}); storage.set('b', 2, {encrypt: true})");
+    auto flag = [&] {
+        auto c = secret_store_counter(store.app, storage_files::kRollbackCounter);
+        REQUIRE(c.ok());
+        return c.value().value_or(0);
+    };
+    CHECK(flag() == 0);  // no rollback key: a load reads no per-key counter
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.get('b')") == 2);
+    CHECK(flag() == 0);
+    ev_ok(h, "storage.set('c', 3, {encrypt: true, rollback: true})");
+    CHECK(flag() == 1);  // made before the first counter
+    restart_storage(h);
+    CHECK(ev_ok(h, "storage.problems.length") == 0);
+    CHECK(ev_ok(h, "storage.get('a')") == 1);
+    // a counter made for a key the older file does not carry still refuses that older file
+    ev_ok(h, "storage.set('a', 5, {encrypt: true, rollback: true})");
+    const std::string withNumber = slurp_file(h.root / "save" / "storage" / "a.json");
+    CHECK(withNumber.find("\"counter\": 1") != std::string::npos);
+}
+
+TEST_CASE(
+    "saves v2: a device that moved to the store's keys does not make a key with the v1 key while the store is away") {
+    PdStore store("p1");
+    TestHost h("pd2p1", encrypted_settings());
+    REQUIRE(h.start());
+    const auto dir = h.root / "save" / "storage";
+    ev_ok(h, "storage.set('old', {n: 1}, {encrypt: true})");  // v1: no store yet
+    h.storeApp = store.app;
+    restart_storage(h);                            // the move: 'old' is sealed with the store's key, the marker is set
+    CHECK(ev_ok(h, "storage.get('old').n") == 1);  // the load runs at the first use
+    CHECK(migrated_marker(store) == 1);
+    CHECK(std::filesystem::exists(dir / storage_files::kMigratedHint));
+    store_down(store);
+    restart_storage(h);
+    // a NEW key would be a v1 file, refused at the next start as an older copy: set says so and writes nothing
+    const std::string reason = reason_of(h, "storage.set('fresh', {n: 2}, {encrypt: true})");
+    CHECK(reason.empty() == false);
+    CHECK(!std::filesystem::exists(dir / "fresh.json"));
+    CHECK(ev_err(h, "storage.set('fresh', {n: 2}, {encrypt: true})").find("moved its saves") != std::string::npos);
+    store_up(store);
+    restart_storage(h);
+    ev_ok(h, "storage.set('fresh', {n: 2}, {encrypt: true})");
+    CHECK(slurp_file(dir / "fresh.json").find("\"keyVersion\": 2") != std::string::npos);
+}
+
+TEST_CASE(
+    "saves v2: the refusal of a key that did not open says what retrying does, and the cloud copy when there is one") {
+    PdStore store("p5");
+    TestHost h("pd2p5", encrypted_settings());
+    h.storeApp = store.app;
+    REQUIRE(h.start());
+    ev_ok(h, "storage.set('a', {n: 1}, {encrypt: true})");
+    store_down(store);
+    restart_storage(h);
+    const std::string err = ev_err(h, "storage.set('a', {n: 2}, {encrypt: true})");
+    CHECK(err.find("reads it again now (nothing is erased)") != std::string::npos);
+    CHECK(err.find("tries it again or accepts it") == std::string::npos);
+    store_up(store);
 }

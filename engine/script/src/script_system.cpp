@@ -1656,8 +1656,16 @@ void ScriptSystem::dispatch_platform() {
     I.deliver_websockets();
     PlatformServices* services = I.host->platform_services();
     if (!services) return;
-    const std::vector<PlatformAnswer> answers = services->take_answers();
+    std::vector<PlatformAnswer> answers = services->take_answers();
     const std::vector<PlatformEvent> events = services->take_events();
+    // The cloud probes of storage.problems answer here, and a change of account re-reads what its key refused.
+    bool accountChanged = false;
+    for (const PlatformEvent& e : events)
+        if (e.name == "player") accountChanged = true;
+    for (const PlatformAnswer& a : answers)
+        if (a.ok && a.method == "player.signIn") accountChanged = true;
+    std::erase_if(answers, [&](const PlatformAnswer& a) { return I.storage_probe_answer(a); });
+    if (accountChanged) I.storage_account_changed();
     if (answers.empty() && events.empty()) return;
     Json answersJson = Json::array(), eventsJson = Json::array();
     for (const PlatformAnswer& a : answers) answersJson.push_back(platform_answer_json(a));
@@ -1851,6 +1859,7 @@ void ScriptSystem::set_storage_mode(StorageMode mode) {
     impl_->storageLoaded = false;
     impl_->storageCorrupt = false;
     impl_->storageProblems.clear();
+    for (auto& probe : impl_->storageProbes) probe.second.clear();  // an answer in flight is for the old folder
     impl_->storageCounters.clear();
     impl_->storeCache.clear();
 }

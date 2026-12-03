@@ -28,6 +28,19 @@
 // closes that, a slot that is not sealed is "damaged" (the player can delete it). Turn it on for a new game, or once your players'
 // saves are sealed (a game that already shipped plain saves would show them all as damaged).
 //
+// ROLLBACK. With `encrypt` every slot file is also written with `rollback: true` (the secret store counts the saves of each key, so an
+// older copy of a slot file put back by hand or by a restored backup is refused instead of loaded). `rollback: false` turns that
+// off. A slot the secret store would not open (a lost key or counter, an older copy, a store that does not answer, another account)
+// is not hidden: peek() says "damaged" with the reason (`problem`, a storage.problems reason) and the screen shows it.
+//
+// CLOUD. `cloud: true` (it needs `encrypt`) writes the slot files bound to the platform account (storage.set(key, text, { cloud: true }))
+// and the engine copies each file to the player's cloud: another device of the same account opens it, a file from another account
+// does not. The account id is not a secret: this binds a save to an account, it does not hide it from its owner (docs/scripting/
+// SCRIPTING_UI_SCENES.md, "Encrypted saves"). Then this class uploads no plain copy of its own, and syncCloud() restores the slots
+// that are empty here instead of comparing counters; a slot that failed to open and has a cloud copy is restored by restoreFromCloud(id)
+// (the slot screen calls it when the player picks that slot: the cloud copy may be older than what the player expects). Nobody
+// signed in: the slot is written for this device only.
+//
 //   const slots = new Slots({ version: 2, encrypt: true, upgrade: migrate, describe: (data) => ({ chapter: data.chapter, playTime: data.playTime }) });
 //   slots.write(1, { name: "Before the cellar", data: mySave, chapter: 3, playTime: 3725.5, pic: capturePic() });
 //   const p = slots.peek(1);                  // { status: "used", record } | { status: "empty" } | { status: "damaged", reason, hint }
@@ -80,6 +93,8 @@ export class Slots {
    * @param {string} [options.lastKey] storage key of the id of the slot saved last (for a "Continue" button)
    * @param {number} [options.version] the layout of `data` this build writes (a whole number, default 0); stored in every record and given to `upgrade`
    * @param {boolean} [options.encrypt] seal the slot files with the project's storage secret (default false)
+   * @param {boolean} [options.rollback] with `encrypt`: number every write in the secret store so an older file is refused (default true; false turns it off)
+   * @param {boolean} [options.cloud] with `encrypt`: bind the slot files to the signed-in platform account and let the engine copy them to the cloud (default false)
    * @param {boolean} [options.requireEncrypted] with `encrypt`: a slot that is not sealed is "damaged" instead of read (default false, so saves written before `encrypt` was turned on still load)
    * @param {(data: any, fromVersion: number) => Upgraded} [options.upgrade] migrates the data of a slot to the newest layout when it is read, knowing the version it was written with (0 for a bare save or a record without a version); a not-ok result makes the slot "damaged" with that message
    * @param {(data: any) => { chapter?: number, playTime?: number }} [options.describe] chapter and play time of a bare save (a record's own fields win)
@@ -97,8 +112,13 @@ export class Slots {
     if (options.encrypt !== undefined && typeof options.encrypt !== "boolean") throw new Error(`Slots: encrypt must be true or false, but got ${JSON.stringify(options.encrypt)}.`);
     if (options.requireEncrypted !== undefined && typeof options.requireEncrypted !== "boolean") throw new Error(`Slots: requireEncrypted must be true or false, but got ${JSON.stringify(options.requireEncrypted)}.`);
     if (options.requireEncrypted === true && options.encrypt !== true) throw new Error("Slots: requireEncrypted needs encrypt: true (a game that never seals its slots cannot ask for sealed ones). Add encrypt: true, and run `factoria call project.create_storage_secret` once.");
+    if (options.rollback !== undefined && typeof options.rollback !== "boolean") throw new Error(`Slots: rollback must be true or false, but got ${JSON.stringify(options.rollback)}.`);
+    if (options.cloud !== undefined && typeof options.cloud !== "boolean") throw new Error(`Slots: cloud must be true or false, but got ${JSON.stringify(options.cloud)}.`);
+    if (options.cloud === true && options.encrypt !== true) throw new Error("Slots: cloud needs encrypt: true (the cloud copy is the sealed file). Add encrypt: true, and run `factoria call project.create_storage_secret` once.");
     this.version = version;
     this.encrypt = options.encrypt === true;
+    this.rollback = this.encrypt && options.rollback !== false;
+    this.cloud = options.cloud === true;
     this.requireEncrypted = options.requireEncrypted === true;
     this.upgrade = options.upgrade ?? ((data) => ({ ok: true, data }));
     this.describe = options.describe ?? (() => ({}));
@@ -106,7 +126,32 @@ export class Slots {
 
   /** The options of the storage.set that writes a slot. */
   storeOptions() {
-    return this.encrypt ? { encrypt: true } : undefined;
+    if (!this.encrypt) return undefined;
+    const options = { encrypt: true };
+    if (this.rollback) options.rollback = true;
+    if (this.cloud) options.cloud = true;
+    return options;
+  }
+
+  /**
+   * storage.set of a slot's text. A cloud slot with nobody signed in is written for this device only (the engine refuses it with the
+   * reason "notSignedIn"); a slot that was saved with the account before cannot be written without it, and that error is passed on.
+   */
+  store(key, text) {
+    const options = this.storeOptions();
+    try {
+      storage.set(key, text, options);
+    } catch (e) {
+      if (!this.cloud || e.reason !== "notSignedIn") throw e;
+      const { cloud, ...deviceOnly } = options;
+      storage.set(key, text, deviceOnly);
+    }
+  }
+
+  /** The entry of storage.problems for slot `id` (a file the secret store would not open, or a damaged one), or null. */
+  problem(id) {
+    const key = this.key(id);
+    return storage.problems.find((p) => p.key === key) ?? null;
   }
 
   /** The storage key (and cloud key) of a slot id. */
@@ -165,6 +210,15 @@ export class Slots {
   /** What the slot screen shows: `{ status: "empty" | "used" | "damaged", reason?, hint?, record? }`. */
   peek(id) {
     const key = this.key(id);
+    const problem = this.problem(id);
+    if (problem)
+      return {
+        status: "damaged",
+        reason: problem.message,
+        hint: problem.cloud ? `Restore the cloud copy (restoreFromCloud(${JSON.stringify(id)})), or delete the slot.` : "Delete the slot.",
+        problem: problem.reason,
+        cloud: problem.cloud,
+      };
     if (this.requireEncrypted && storage.isEncrypted(key) === false)
       return {
         status: "damaged",
@@ -205,7 +259,7 @@ export class Slots {
   write(id, { data, name = "", chapter = 0, playTime = 0, pic = null }) {
     const record = { version: this.version, counter: this.nextCounter(), name: String(name).trim(), chapter, playTime, pic, data };
     const text = JSON.stringify(record);
-    storage.set(this.key(id), text, this.storeOptions());
+    this.store(this.key(id), text);
     storage.set(this.lastKey, id);
     this.upload(id, text);
     return record;
@@ -215,10 +269,27 @@ export class Slots {
   remove(id) {
     storage.remove(this.key(id));
     if (storage.get(this.lastKey, null) === id) storage.remove(this.lastKey);
-    if (platform.has("cloudSave")) platform.cloud.remove(this.key(id)).catch(() => {}); // a failed delete can come back at the next sync
+    if (!this.cloud && platform.has("cloudSave")) platform.cloud.remove(this.key(id)).catch(() => {}); // a failed delete can come back at the next sync (storage.remove took the engine's own copy)
+  }
+
+  /**
+   * Brings back the cloud copy of slot `id` that the engine made (the option `cloud`): checked with this account and this device's counter,
+   * so another account's copy or an older one is refused. Resolves `{ ok: true }` or `{ ok: false, reason }`; never rejects. The caller
+   * checks that its scene is still the current one before it draws the result.
+   * @param {number | string} id
+   * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
+   */
+  async restoreFromCloud(id) {
+    try {
+      await storage.restoreFromCloud(this.key(id));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, reason: e.message };
+    }
   }
 
   upload(id, text) {
+    if (this.cloud) return; // the engine copied the sealed file itself
     if (platform.has("cloudSave")) platform.cloud.save(this.key(id), text).catch(() => {}); // the local save stands whatever the store says
   }
 
@@ -230,13 +301,21 @@ export class Slots {
   async syncCloud() {
     if (!platform.has("cloudSave")) return false;
     let replaced = false;
+    if (this.cloud) {
+      for (const id of this.ALL) {
+        const local = this.peek(id);
+        if (local.status !== "empty") continue; // a slot that failed to open is restored only when the player picks it
+        if ((await this.restoreFromCloud(id)).ok) replaced = true; // no copy, nobody signed in or refused: keep what is here
+      }
+      return replaced;
+    }
     for (const id of this.ALL) {
       try {
         const cloud = await platform.cloud.load(this.key(id));
         const local = this.peek(id);
         const remote = cloud === undefined || cloud === null ? null : this.parse(cloud);
         if (remote?.ok && (local.status !== "used" || remote.record.counter > local.record.counter)) {
-          storage.set(this.key(id), JSON.stringify(remote.record), this.storeOptions());
+          this.store(this.key(id), JSON.stringify(remote.record));
           replaced = true;
         } else if (local.status === "used" && (!remote?.ok || local.record.counter > remote.record.counter)) {
           this.upload(id, storage.get(this.key(id)));

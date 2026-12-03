@@ -19,10 +19,16 @@
 // scripts/ui/keyboard.js opens by itself for a gamepad player, and its entity is spawned here); Enter or Done saves, Cancel / Escape / B
 // goes back. The host's ui.on("cancel") handler returns screen.cancel() first, which closes the dialog and consumes the press (ui_cancel).
 // The cloud copies are compared when the screen opens (slots.syncCloud) and the rows are drawn again if one replaced a slot.
+// A slot the secret store would not open (slots.peek says "damaged" with `problem`: a lost key or counter, an older file put back,
+// another account) shows why in the note under the title (the string table's "slots.problem..." keys). When the cloud holds a copy
+// of it (Slots option `cloud`), the row says so and picking it in load mode restores that copy.
 import { ui, i18n, world, scene, render } from "factoria";
 import { MenuStack } from "./menu_stack.js";
 import OnScreenKeyboard from "./keyboard.js";
 import { formatTime } from "../slots.js";
+
+/** The storage.problems reasons that have a note of their own ("slots.problem<Reason>" in the string tables). */
+const PROBLEM_NOTES = ["keyLost", "counterLost", "rolledBack", "unavailable", "busy", "notSignedIn", "otherAccount", "damaged"];
 
 export class SlotScreen {
   /**
@@ -133,6 +139,7 @@ export class SlotScreen {
     this.dispose();
     const reason = this.mode === "save" ? this.cannotSave() : "";
     let damaged = false;
+    let problem = "";
     for (const id of this.slots.ALL) {
       const p = this.slots.peek(id);
       const auto = id === this.slots.AUTO;
@@ -146,12 +153,13 @@ export class SlotScreen {
           time: formatTime(r.playTime),
         });
       } else if (p.status === "damaged") {
-        button.text = i18n.t(auto ? "slots.damagedAuto" : "slots.damaged", { n: id });
+        button.text = i18n.t(p.cloud ? (auto ? "slots.damagedCloudAuto" : "slots.damagedCloud") : auto ? "slots.damagedAuto" : "slots.damaged", { n: id });
         damaged = true;
+        if (p.problem && !problem) problem = p.problem;
       } else {
         button.text = i18n.t(auto ? "slots.emptyAuto" : "slots.empty", { n: id });
       }
-      button.interactable = this.mode === "save" ? !auto && !reason : p.status === "used";
+      button.interactable = this.mode === "save" ? !auto && !reason : p.status === "used" || (p.status === "damaged" && p.cloud === true);
       world.find(`delete_${id}`).get("Button").interactable = p.status !== "empty";
       const pic = world.find(`pic_${id}`).get("Panel");
       if (p.status === "used" && p.record.pic) {
@@ -167,13 +175,18 @@ export class SlotScreen {
       } else pic.color = [0.08, 0.09, 0.12, 1];
     }
     world.find("slots_title").get("Text").text = i18n.t(this.mode === "save" ? "slots.titleSave" : "slots.titleLoad");
-    const note = this.message || (reason ? i18n.t(reason) : damaged ? i18n.t("slots.damagedNote") : "");
+    const problemKey = PROBLEM_NOTES.includes(problem) ? `slots.problem${problem[0].toUpperCase()}${problem.slice(1)}` : "slots.damagedNote";
+    const note = this.message || (reason ? i18n.t(reason) : damaged ? i18n.t(problemKey) : "");
     world.find("slots_note").get("Text").text = note;
   }
 
   pick(id) {
     const p = this.slots.peek(id);
     if (this.mode === "load") {
+      if (p.status === "damaged" && p.cloud) {
+        this.restore(id);
+        return;
+      }
       if (p.status !== "used") return;
       this.dispose();
       const r = this.launch ? this.launch(p.record.data) : { ok: false, message: "this screen has no launch()", hint: "pass launch to the SlotScreen" };
@@ -185,6 +198,16 @@ export class SlotScreen {
     }
     if (id === this.slots.AUTO || this.cannotSave()) return;
     this.openDialog("name", id);
+  }
+
+  /** Brings back the cloud copy of slot `id`, then draws the rows again (unless the scene or the panel is gone by then). */
+  restore(id) {
+    const generation = scene.generation;
+    this.slots.restoreFromCloud(id).then((r) => {
+      if (scene.generation !== generation || this.menus.top !== "slots") return;
+      this.message = r.ok ? i18n.t("slots.restored", { n: id }) : i18n.t("slots.restoreFailed", { n: id, reason: r.reason });
+      this.refresh();
+    });
   }
 
   /** Writes slot `id`; null when the game cannot be saved now. */
@@ -225,8 +248,14 @@ export class SlotScreen {
     const d = this.dialog;
     if (!d || this.menus.top !== "slot_dialog") return;
     if (d.kind === "name") {
-      const record = this.write(d.id, world.find("save_name").get("TextField").text);
-      this.message = record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
+      let record = null;
+      let failure = "";
+      try {
+        record = this.write(d.id, world.find("save_name").get("TextField").text);
+      } catch (e) {
+        failure = e.message; // the secret store refused the write (a key it would not open, nobody signed in...): the screen says so
+      }
+      this.message = failure ? i18n.t("slots.saveFailed", { n: d.id, reason: failure }) : record ? i18n.t("slots.saved", { n: d.id }) : i18n.t(this.cannotSave() || "slots.busy");
     } else {
       this.slots.remove(d.id);
       this.message = "";

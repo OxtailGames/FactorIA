@@ -371,7 +371,7 @@ struct ScriptSystem::Impl {
         bool encrypted = false;
         bool fromDisk =
             false;  // the value was read from a file at the load (and not written since): storage.get(.., {encrypted: true}) judges it
-        int keyVersion = 1;     // 2: sealed with the secret store's bytes too
+        int keyVersion = 1;  // 2: sealed with the secret store's bytes too; 3: with the platform account (cloud: true)
         bool rollback = false;  // the file carries a save number the store's counter checks
         std::filesystem::path
             file;  // where it was read from (a value read from disk), empty for one written in this run
@@ -388,8 +388,18 @@ struct ScriptSystem::Impl {
     struct StorageProblem {
         std::string key, reason, message;
         std::filesystem::path file;
+        bool cloud =
+            false;  // the platform's cloud holds a copy of this key (the probe answered): storage.restoreFromCloud(key)
+        bool blocking = true;  // false: "damaged" (the file was kept aside), the key may be written again
     };
     std::vector<StorageProblem> storageProblems;
+    std::map<std::uint64_t, std::string> storageProbes;  // cloud.stat requests of the problems, by platform request id
+    // Asks the platform's cloud (cloud.stat) whether it holds a copy of each problem key that has none known yet.
+    void storage_probe_cloud();
+    // A platform answer that was one of those probes: true (it is consumed, the scripts never see it).
+    bool storage_probe_answer(const PlatformAnswer& answer);
+    // The player signed in or out: what a missing or other account refused is read again, and the probes repeat.
+    void storage_account_changed();
     storage_files::Writer storageWriter;  // storage.setAsync
     int nextStorageJob = 1;
     // Writes one key's file now. A key that cannot be derived or a value that cannot be encoded is not written: the text goes to
@@ -399,8 +409,11 @@ struct ScriptSystem::Impl {
                        std::string* encodeError = nullptr, storage_files::Reason* reason = nullptr);
     // Chooses how `key` is sealed (the secret store is asked here, on the calling thread). False: `error` says why and `reason`
     // is not None when the store is the cause.
+    // `account`: seal it with the platform account's key (keyVersion 3, storage.set's cloud: true).
     bool storage_plan_seal(const std::string& key, bool rollback, storage_files::SealPlan& plan,
-                           storage_files::Reason& reason, std::string& error);
+                           storage_files::Reason& reason, std::string& error, bool account = false);
+    // Removes the store counters of these keys (a removed rollback key must not leave one that refuses the next file).
+    void storage_forget_counters(const std::set<std::string>& keys);
     // True when `key` has a v2 save the store's key is needed for (it is in storageProblems, was read or written as v2, or its
     // file on disk is v2): a write may not make it over with the v1 key.
     bool storage_v2_locked(const std::string& key) const;

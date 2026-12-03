@@ -63,6 +63,7 @@ namespace {
 constexpr const char* kEncName = "chacha20poly1305";
 constexpr const char* kContext = "factoria.storage.v1:";
 constexpr const char* kContextV2 = "factoria.storage.v2:";
+constexpr const char* kContextV3 = "factoria.storage.v3:";
 constexpr std::size_t kMinSecretSize = 16;  // a random secret is 64 hex characters; shorter is a typed word, not a key
 }  // namespace
 
@@ -74,6 +75,8 @@ const char* reason_name(Reason reason) {
         case Reason::RolledBack: return "rolledBack";
         case Reason::Unavailable: return "unavailable";
         case Reason::Busy: return "busy";
+        case Reason::NotSignedIn: return "notSignedIn";
+        case Reason::OtherAccount: return "otherAccount";
     }
     return "";
 }
@@ -82,6 +85,23 @@ std::string counter_name(const std::string& key) {
     const crypto::Digest d = crypto::sha256(crypto::as_bytes(key));
     static const char* const hex = "0123456789abcdef";
     std::string out = "sv-";
+    for (std::size_t i = 0; i < 16; ++i) {
+        out.push_back(hex[d[i] >> 4]);
+        out.push_back(hex[d[i] & 15]);
+    }
+    return out;
+}
+
+std::string cloud_name(const std::string& key) {
+    bool plain = !key.empty() && key.size() <= 59;
+    for (unsigned char c : key)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' ||
+              c == '-'))
+            plain = false;
+    if (plain) return "save." + key;
+    const crypto::Digest d = crypto::sha256(crypto::as_bytes(key));
+    static const char* const hex = "0123456789abcdef";
+    std::string out = "save-";
     for (std::size_t i = 0; i < 16; ++i) {
         out.push_back(hex[d[i] >> 4]);
         out.push_back(hex[d[i] & 15]);
@@ -132,6 +152,20 @@ Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& k
 Result<crypto::Key> derive_key_v2(const KeyMaterial& material, const std::string& key, const SecretBytes& storeBytes) {
     if (auto e = check_secret(material)) return *e;
     return hkdf_key(material.secret, &storeBytes, material, kContextV2, key);
+}
+
+Result<crypto::Key> derive_key_v3(const KeyMaterial& material, const std::string& key) {
+    if (auto e = check_secret(material)) return *e;
+    if (material.accountId.empty())
+        return Error{"nobody is signed in to the platform, and this save is bound to the player's account",
+                     "Sign in first (await platform.signIn(), or wait for platform.on(\"player\")), then try again."};
+    // The 0 byte keeps "secret" + "account:..." from running into each other.
+    std::string ikm = material.secret;
+    ikm.push_back('\0');
+    ikm += "account:" + material.accountId;
+    auto k = hkdf_key(ikm, nullptr, material, kContextV3, key);
+    crypto::secure_zero(ikm.data(), ikm.size());
+    return k;
 }
 
 Problem problem_from_store(const Error& error, const std::string& what) {
@@ -199,22 +233,30 @@ bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& proble
 }
 
 Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, bool rollback,
-                           std::uint64_t plannedBefore, Reason& reason) {
+                           std::uint64_t plannedBefore, Reason& reason, bool account) {
     reason = Reason::None;
     if (auto e = check_secret(material)) return *e;
     SealPlan plan;
-    SecretBytes storeBytes{};
-    Problem problem;
-    if (!store_secret(material, storeBytes, problem)) {
-        reason = problem.reason;
-        return Error{problem.message, ""};
+    Result<crypto::Key> k = Error{"no key", ""};
+    if (account) {
+        if (material.accountId.empty()) reason = Reason::NotSignedIn;
+        k = derive_key_v3(material, key);
+        if (!k) return k.error();
+        plan.version = 3;
+    } else {
+        SecretBytes storeBytes{};
+        Problem problem;
+        if (!store_secret(material, storeBytes, problem)) {
+            reason = problem.reason;
+            return Error{problem.message, ""};
+        }
+        k = derive_key_v2(material, key, storeBytes);
+        crypto::secure_zero(storeBytes.data(), storeBytes.size());
+        if (!k) return k.error();
+        plan.version = 2;
     }
-    auto k = derive_key_v2(material, key, storeBytes);
-    crypto::secure_zero(storeBytes.data(), storeBytes.size());
-    if (!k) return k.error();
     plan.key = KeyBox(new crypto::Key(k.value()));
     crypto::secure_zero(k.value());
-    plan.version = 2;
     if (rollback) {
         plan.appId = material.appId;
         plan.counterName = counter_name(key);
@@ -244,15 +286,53 @@ std::string ensure_migration_marker(const KeyMaterial& material) {
     if (material.appId.empty()) return "this host has no secret store";
     auto c = secret_store_counter(material.appId, kMigratedCounter);
     if (!c) return problem_from_store(c.error(), "the migration marker").message;
-    if (c.value().value_or(0) > 0) return {};
-    auto r = secret_store_raise_counter(material.appId, kMigratedCounter, 1);
-    if (!r) return problem_from_store(r.error(), "the migration marker").message;
+    if (c.value().value_or(0) == 0) {
+        auto r = secret_store_raise_counter(material.appId, kMigratedCounter, 1);
+        if (!r) return problem_from_store(r.error(), "the migration marker").message;
+    }
+    if (material.cache) material.cache->migrated = true;
+    write_migrated_hint();
     return {};
 }
 
+bool migration_marker_set(const KeyMaterial& material, bool& answered) {
+    answered = true;
+    StoreCache* cache = material.cache;
+    if (cache && cache->migrated) return *cache->migrated;
+    auto marker = secret_store_counter(material.appId, kMigratedCounter);
+    if (!marker) {
+        // A marker that was made and is gone is as good as set (a v1 file is not trusted); any other failure says nothing.
+        if (secret_store_last_failure() == SecretStoreFailure::CounterLost) return true;
+        answered = false;
+        if (cache && cache->cacheFailures) cache->counterDown = true;
+        return false;
+    }
+    const bool set = marker.value().value_or(0) > 0;
+    if (cache) cache->migrated = set;
+    return set;
+}
+
+bool migrated_hint_exists() {
+    std::error_code ec;
+    return std::filesystem::exists(dir() / kMigratedHint, ec);
+}
+
+void write_migrated_hint() {
+    if (migrated_hint_exists()) return;
+    static const char text[] = "this save folder moved to the secret store's keys\n";
+    (void)fs::write_bytes((dir() / kMigratedHint).generic_string(), text, sizeof text - 1);
+}
+
 std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
-                          const std::string& key, Reason& reason) {
+                          const std::string& key, Reason& reason, StoreCache* cache) {
     reason = Reason::None;
+    // A load reads one counter per file only when some counter can exist: say so before the first one is made.
+    if (auto flag = secret_store_raise_counter(appId, kRollbackCounter, 1); !flag) {
+        const Problem p = problem_from_store(flag.error(), "the rollback marker");
+        reason = p.reason;
+        return p.message;
+    }
+    if (cache) cache->rollbackCounters = true;
     auto r = secret_store_raise_counter(appId, counterName, value);
     if (r) return {};
     if (secret_store_last_failure() == SecretStoreFailure::Refused) {
@@ -326,7 +406,8 @@ namespace {
 std::string blob_aad(bool zlibbed, int version, std::uint64_t counter) {
     const char* format = zlibbed ? "zlib" : "json";
     if (version < 2) return format;
-    return std::string("factoria.save.v2;") + format + ";counter=" + (counter ? std::to_string(counter) : "none");
+    return "factoria.save.v" + std::to_string(version) + ";" + format +
+           ";counter=" + (counter ? std::to_string(counter) : "none");
 }
 
 // A sealed file that carries no save number, once it has authenticated: it is refused when
@@ -339,28 +420,40 @@ std::string blob_aad(bool zlibbed, int version, std::uint64_t counter) {
 Problem counterless_problem(const KeyMaterial& material, const std::string& key, int keyVersion) {
     StoreCache* cache = material.cache;
     if (cache && cache->counterDown) return {};
-    auto c = secret_store_counter(material.appId, counter_name(key));
-    if (!c) {
-        const Problem p = problem_from_store(c.error(), "the rollback counter of storage key '" + key + "'");
-        if (p.reason == Reason::CounterLost) return p;
-        if (cache && cache->cacheFailures) cache->counterDown = true;  // do not ask once per file
-        return {};
+    // Whether any key has a counter on this device is read once per load: with none, the per-file counter read is skipped (the
+    // flag is raised before the first counter is made, in raise_counter), so N files do not mean N store calls.
+    bool counters = true;
+    if (cache && cache->rollbackCounters) {
+        counters = *cache->rollbackCounters;
+    } else {
+        auto flag = secret_store_counter(material.appId, kRollbackCounter);
+        if (flag) {
+            counters = flag.value().value_or(0) > 0;
+            if (cache) cache->rollbackCounters = counters;
+        } else if (secret_store_last_failure() != SecretStoreFailure::CounterLost) {
+            if (cache && cache->cacheFailures) cache->counterDown = true;  // do not ask once per file
+            return {};
+        }  // a flag that was made and is gone: any key may have a counter, ask for each
     }
-    if (c.value().value_or(0) > 0)
-        return {Reason::RolledBack, "this file has no save number, but this device counted the saves of '" + key +
-                                        "' (up to number " + std::to_string(*c.value()) +
-                                        "): it is an older copy from before the key was rollback-protected, or a file "
-                                        "made from the project's secret alone. The game can accept it with "
-                                        "storage.resetProtection('" +
-                                        key + "')"};
-    if (keyVersion == 1 && !(material.acceptV1 && material.acceptV1->count(key))) {
-        auto marker = secret_store_counter(material.appId, kMigratedCounter);
-        if (!marker) {
-            if (cache && cache->cacheFailures && secret_store_last_failure() != SecretStoreFailure::CounterLost)
-                cache->counterDown = true;
+    if (counters) {
+        auto c = secret_store_counter(material.appId, counter_name(key));
+        if (!c) {
+            const Problem p = problem_from_store(c.error(), "the rollback counter of storage key '" + key + "'");
+            if (p.reason == Reason::CounterLost) return p;
+            if (cache && cache->cacheFailures) cache->counterDown = true;
             return {};
         }
-        if (marker.value().value_or(0) > 0)
+        if (c.value().value_or(0) > 0)
+            return {Reason::RolledBack,
+                    "this file has no save number, but this device counted the saves of '" + key + "' (up to number " +
+                        std::to_string(*c.value()) +
+                        "): it is an older copy from before the key was rollback-protected, or a file made from the "
+                        "project's secret alone. The game can accept it with storage.resetProtection('" +
+                        key + "')"};
+    }
+    if (keyVersion == 1 && !(material.acceptV1 && material.acceptV1->count(key))) {
+        bool answered = true;
+        if (migration_marker_set(material, answered))
             return {
                 Reason::RolledBack,
                 "this is a v1 save (sealed with the project's secret alone), and this device has moved to the secret "
@@ -397,7 +490,7 @@ Result<std::string> encode_sealed(const std::string& key, const std::string& val
     if (!blob) return blob.error();
     std::string out = "{\"key\": " + keyText + ", \"enc\": \"" + kEncName + "\"";
     if (seal.version >= 2) {
-        out += ", \"keyVersion\": 2";
+        out += ", \"keyVersion\": " + std::to_string(seal.version);
         if (seal.counter) out += ", \"counter\": " + std::to_string(seal.counter);
     }
     if (compress) out += ", \"z\": \"zlib\", \"n\": " + std::to_string(valueText.size());
@@ -450,22 +543,33 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
         }
         int keyVersion = 1;
         if (j.contains("keyVersion")) {
-            if (!j["keyVersion"].is_number_integer() || j["keyVersion"].get<std::int64_t>() != 2) {
-                problem = "its \"keyVersion\" is not 2 (a save from a newer engine version, or a hand edit)";
+            const std::int64_t v = j["keyVersion"].is_number_integer() ? j["keyVersion"].get<std::int64_t>() : 0;
+            if (v != 2 && v != 3) {
+                problem = "its \"keyVersion\" is not 2 or 3 (a save from a newer engine version, or a hand edit)";
                 return false;
             }
-            keyVersion = 2;
+            keyVersion = static_cast<int>(v);
         }
         std::uint64_t counter = 0;
         if (j.contains("counter")) {
-            if (keyVersion != 2 || !j["counter"].is_number_unsigned() || j["counter"].get<std::uint64_t>() == 0) {
-                problem = "its \"counter\" is not a save number of at least 1 next to \"keyVersion\": 2";
+            if (keyVersion < 2 || !j["counter"].is_number_unsigned() || j["counter"].get<std::uint64_t>() == 0) {
+                problem = "its \"counter\" is not a save number of at least 1 next to \"keyVersion\": 2 or 3";
                 return false;
             }
             counter = j["counter"].get<std::uint64_t>();
         }
         crypto::Key key{};
-        if (keyVersion == 2) {
+        if (keyVersion == 3) {
+            auto k = derive_key_v3(*material, out.key);
+            if (!k) {
+                if (!material->secret.empty() && material->accountId.empty()) out.reason = Reason::NotSignedIn;
+                problem = "it is bound to the platform account and cannot be opened now: " + k.error().message + " " +
+                          k.error().hint;
+                return false;
+            }
+            key = k.value();
+            crypto::secure_zero(k.value());
+        } else if (keyVersion == 2) {
             SecretBytes storeBytes{};
             Problem why;
             if (!store_secret(*material, storeBytes, why)) {
@@ -494,6 +598,18 @@ bool decode(const std::string& text, Decoded& out, std::string& problem, const K
         auto opened = crypto::open_blob(key, crypto::as_bytes(aad), body);
         crypto::secure_zero(key);
         if (!opened) {
+            if (keyVersion ==
+                3) {  // not damaged as far as anyone can tell: the file stays, another account may open it
+                out.reason = Reason::OtherAccount;
+                problem =
+                    "it is bound to a platform account, and it does not open with the one signed in now (" +
+                    material->accountId +
+                    "): it was saved by another account on this device, or copied from one, or it was changed, or the "
+                    "project's secret or game id changed. It stays where it is: sign in with the account that saved "
+                    "it, or restore it from the cloud copy of this account with storage.restoreFromCloud('" +
+                    out.key + "')";
+                return false;
+            }
             problem =
                 "its encrypted value failed authentication: the save was modified or damaged, or it was written with "
                 "another storage.encryptionSecret or another game id (\"id\" in factoria.json), or it was copied from "

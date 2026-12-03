@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,7 @@
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
 #include "fa/tooling/project_keys.h"
+#include "fa/tooling/secret_scan.h"
 #include "util.h"
 
 namespace fa::export_detail {
@@ -171,11 +173,23 @@ struct ExportProtection {
     // File name of each player file of the export -> its SHA-256, filled by record_player_hashes; pack_game writes it into a signed
     // pack as kPlayerHashFile (fa/core/integrity.h).
     std::map<std::string, std::string> playerHashes;
+    // `storage.encryptionSecret` of the project, when it has one: it goes into the player slot (every platform) and leaves the
+    // factoria.json of the pack (export_project stages a copy without it). Filled by prepare_protection.
+    std::optional<std::string> storageSecret;
     bool active() const { return encrypt || sign; }
 };
 // The protection of this export: ensure_project_keys when it is on (a teaching Error when the keys cannot be had), and
 // report.protect (encrypted, signed, keyId, keysCreated) filled in. Inactive without options.release.
 Result<ExportProtection> prepare_protection(const ExportOptions& options, const Project& p, ExportReport& report);
+// True when a release export of `p` puts the storage secret into the player slot and takes it out of the shipped factoria.json:
+// options.release, export.protect active, and a storage.encryptionSecret in factoria.json.
+bool storage_secret_leaves_pack(const ExportOptions& options, const Project& p);
+// Stages (p.staged) a copy of factoria.json without storage.encryptionSecret, in .factoria/export-cache/<platform>/. The project's
+// own file is never changed. Call it only when storage_secret_leaves_pack() and after prepare_game_assets.
+Result<void> stage_storage_secret_strip(Project& p, const std::string& platform);
+// The secret scan reads the project's factoria.json, whose "encryptionSecret" line is not what ships when the secret leaves the
+// pack: drops that one finding (and no other) from `found`.
+void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p);
 // Turns encryption and signing on in the writer. `protection` must outlive the write.
 void apply_protection(const ExportProtection& protection, PackWriter& writer);
 // How to open the pack that was written under `protection`: the pack key, the public key, requireSignature (what the player does).
@@ -397,6 +411,9 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
 // pack key is hidden behind the mask as in the finished app, the signing seed is never in it), written to
 // <export>/player_slot.bin and put into the linked player by platforms/common/patch_player_slot.cmake.
 inline constexpr std::size_t kIosPlayerSlotBlobSize = 120;
+// With a storage secret the blob goes on to the end of the secret field (bytes 120..248: the length and the masked bytes).
+inline constexpr std::size_t kIosPlayerSlotBlobSizeWithSecret =
+    120 + 1 + 128;  // kPlayerSlotStorageSecretAt + 1 + ...Max
 Result<std::vector<std::uint8_t>> ios_player_slot_blob(const ExportProtection& protection);
 
 // Prebuilt iOS player: checks that exactly one `.a` of `dir` (<mobile>/ios/<slice>/; the slot is data of fa_core, so

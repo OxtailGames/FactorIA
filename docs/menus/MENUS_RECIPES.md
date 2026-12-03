@@ -39,15 +39,33 @@ the screen and `peek` return shows the version the data has now.
 **Encryption.** `encrypt: true` writes every slot with `storage.set(key, text, { encrypt: true })`: the file is sealed, so a text
 editor shows nothing and an edited or damaged slot is refused instead of loaded (kept aside as a damaged file; `storage.corrupt`
 is `true` and the slot looks empty). It needs the project's secret: run `factoria call project.create_storage_secret` once and commit
-`factoria.json` (without it, the first `write` throws an Error that names that command). The secret ships with the game, so this is
+`factoria.json` (without it, the first `write` throws an Error that names that command). The secret ships with the game (a
+release export with protection moves it out of the pack into the player binary's slot, which only makes it harder to find), so this is
 tamper-evidence against casual editing, not secrecy or anti-cheat: read "Encrypted saves" in `docs/scripting/SCRIPTING_UI_SCENES.md`
 before relying on it. A slot saved before `encrypt` was turned on is still read and is sealed when it is written next, and that is also
 what a player gets by deleting a sealed slot file and writing a plain one by hand: it loads. `requireEncrypted: true` (needs `encrypt`)
 closes that: a slot that is not sealed is `damaged` ("this slot is not encrypted ...", the player can delete it) and the kit reads
 the others with `storage.get(key, null, { encrypted: true })`. Turn it on for a new game, or once your players' slots are sealed (a
 game that shipped plain saves would show all of them as damaged). The counter and
-last-slot keys and the cloud copies stay plain text (the cloud copy that wins a sync is sealed when it is stored locally). Slots are
-sealed per storage key, so a cloud copy moves between a player's devices of the same game.
+last-slot keys and the cloud copies of the kit's own `syncCloud` stay plain text (the cloud copy that wins a sync is sealed when it is stored locally).
+
+**Rollback and the secret store.** With `encrypt` every slot is also written with `rollback: true` (`rollback: false` turns it off): the
+secret store counts the saves of each slot, so an older file put back by hand or by a restored backup is refused instead of loaded.
+A slot the store would not open (a lost key or counter, an older copy, a store that does not answer, another account) is not hidden:
+`peek(id)` is `{ status: "damaged", reason, hint, problem, cloud }` where `problem` is the `storage.problems` reason (`keyLost`,
+`counterLost`, `rolledBack`, `unavailable`, `busy`, `notSignedIn`, `otherAccount`, `damaged`) and `cloud` says that the player's cloud
+holds a copy; the slot screen shows a message for each reason. Do not call `storage.resetProtection` for the player: it accepts whatever
+file is in the folder, so ask first.
+
+**Saves that follow the account.** `cloud: true` (needs `encrypt`) writes the slots with `storage.set(key, text, { encrypt: true, cloud: true })`:
+sealed with a key made from the project's secret and the signed-in platform account (not with the device's store key, which does not
+travel), and the engine copies each file to the player's cloud under a name of its own (`save.<key>`). Another device of the same
+account opens the slot; a file taken from another account does not (`otherAccount`). The account id is not a secret: this ties a save
+to an account, it does not hide it from its owner. With nobody signed in the kit writes the slot for this device only. In this mode
+`syncCloud()` restores the slots that are **empty** here from the cloud (`slots.restoreFromCloud(id)` per slot, which resolves
+`{ ok }` or `{ ok: false, reason }` and never rejects); a slot that failed to open and has a cloud copy is restored when the player
+picks it on the slot screen (the screen offers "Restore the cloud copy" and says what happened), because the cloud copy may be older
+than the player expects. Without `cloud` the kit keeps its own plain-text copies as before.
 
 The files are read with `docs.read menu-kit` (see "The files" below). `tests/slots.test.js` builds its own scene, so it passes in any game with the part.
 

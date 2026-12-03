@@ -2610,8 +2610,8 @@
       else p.reject(storageError(j.reason, `storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
     }
   }
-  // An Error that carries the typed reason of a secret store failure in .reason ("keyLost", "counterLost", "rolledBack",
-  // "unavailable", "busy"); a failure with no reason has none.
+  // An Error that carries the typed reason of a secret store or account failure in .reason ("keyLost", "counterLost",
+  // "rolledBack", "unavailable", "busy", "notSignedIn", "otherAccount", "damaged"); a failure with no reason has none.
   function storageError(reason, message) {
     const e = new Error(message);
     if (reason) e.reason = reason;
@@ -2623,20 +2623,35 @@
     return answer;
   }
   function storageReset() { storageJobs.clear(); }
-  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean, rollback?: boolean } -> [compress, encrypt, rollback].
+  // The options of set / setAsync: { compress?, encrypt?, rollback?, cloud? } (booleans) -> [compress, encrypt, rollback, cloud].
   function storageOptions(fn, options) {
-    if (options === undefined || options === null) return [false, false, false];
+    if (options === undefined || options === null) return [false, false, false, false];
     if (!isObj(options)) throw new Error(`${fn}: the options must be an object like { compress: true } or { encrypt: true }, but got ${inspect(options)}`);
+    const names = ["compress", "encrypt", "rollback", "cloud"];
     for (const k of Object.keys(options)) {
-      if (k === "compress" || k === "encrypt" || k === "rollback") continue;
-      const sug = closest(k, ["compress", "encrypt", "rollback"]);
-      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt and rollback.`);
+      if (names.includes(k)) continue;
+      const sug = closest(k, names);
+      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt, rollback and cloud.`);
     }
-    for (const k of ["compress", "encrypt", "rollback"])
+    for (const k of names)
       if (options[k] !== undefined && typeof options[k] !== "boolean") throw new Error(`${fn}: ${k} must be true or false, but got ${inspect(options[k])}`);
     if (options.rollback === true && options.encrypt !== true)
       throw new Error(`${fn}: rollback needs encrypt: true (the counter lives inside the sealed file); use { encrypt: true, rollback: true}`);
-    return [options.compress === true, options.encrypt === true, options.rollback === true];
+    if (options.cloud === true && options.encrypt !== true)
+      throw new Error(`${fn}: cloud needs encrypt: true (the save is sealed with a key bound to the platform account); use { encrypt: true, cloud: true}`);
+    return [options.compress === true, options.encrypt === true, options.rollback === true, options.cloud === true];
+  }
+  // A save sealed for the platform account is copied to the player's cloud (the file's text, under N.storageCloudName(key)) when the
+  // platform has cloud saves. Not awaited by set: a failure is a warning, the local file is the save.
+  function storageMirror(key) {
+    try {
+      if (!platform.has("cloudSave")) return;
+      const text = N.storageFileText(key);
+      if (!text) return;
+      platform.cloud.save(N.storageCloudName(key), text).catch((e) => console.warn(`storage.set(${JSON.stringify(key)}, value, { cloud: true }): the cloud copy was not saved (${e && e.message ? e.message : e}); the file on this device is saved`));
+    } catch (e) {
+      console.warn(`storage.set(${JSON.stringify(key)}, value, { cloud: true }): the cloud copy was not saved (${e && e.message ? e.message : e}); the file on this device is saved`);
+    }
   }
   const storage = {
     get(key, fallback, options) {
@@ -2656,24 +2671,60 @@
     },
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
-      const [compress, encrypt, rollback] = storageOptions("storage.set(key, value, options)", options);
-      storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback));
+      const [compress, encrypt, rollback, cloud] = storageOptions("storage.set(key, value, options)", options);
+      storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback, cloud));
+      if (cloud) storageMirror(key);
     },
     setAsync(key, value, options) {
-      const [compress, encrypt, rollback] = storageOptions("storage.setAsync(key, value, options)", options);
-      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback);
+      const [compress, encrypt, rollback, cloud] = storageOptions("storage.setAsync(key, value, options)", options);
+      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback, cloud);
       if (isObj(id)) return Promise.reject(storageError(id.reason, id.message));  // the secret store refused before the write began
-      return new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
+      const written = new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
+      return cloud ? written.then((bytes) => { storageMirror(key); return bytes; }) : written;
     },
     size(key) { return N.storageSize(key); },
-    remove(key) { N.storageRemove(key); },
+    // Removes the value and its file, and the cloud copy of a save made with { cloud: true } (best effort: a failure is a warning).
+    remove(key) {
+      if (!N.storageRemove(key)) return;
+      try {
+        if (platform.has("cloudSave")) platform.cloud.remove(N.storageCloudName(key)).catch((e) => console.warn(`storage.remove(${JSON.stringify(key)}): the cloud copy was not removed (${e && e.message ? e.message : e})`));
+      } catch (e) {
+        console.warn(`storage.remove(${JSON.stringify(key)}): the cloud copy was not removed (${e && e.message ? e.message : e})`);
+      }
+    },
     // The keys of the game's own values; the engine's ("factoria.analytics", "factoria.remoteConfig": the player's analytics
     // answer and the cached remote config) are not listed. clear() removes them too: the player is asked again.
     keys() { return N.storageKeys().filter((k) => !k.startsWith("factoria.")); },
     clear() { N.storageClear(); },
     get corrupt() { return N.storageCorrupt(); },
-    // The sealed values the secret store did not let open at the load: [{ key, reason, message }] (docs: "Encrypted saves").
+    // The sealed values that did not open at the load: [{ key, reason, message, cloud }]; cloud: true when the player's cloud holds a
+    // copy that storage.restoreFromCloud(key) can bring back (docs: "Encrypted saves").
     get problems() { return N.storageProblems(); },
+    // Brings back the cloud copy of a save made with { cloud: true }: resolves when the value is in storage, rejects (an Error with
+    // .reason when a check failed) and changes nothing otherwise. Storage is the game's, not a scene's: the result is applied even
+    // when the scene changed while the cloud answered.
+    async restoreFromCloud(key, options) {
+      if (typeof key !== "string" || key === "") throw new Error(`storage.restoreFromCloud(key, options?): key must be a non-empty string, but got ${inspect(key)}`);
+      let force = false;
+      if (options !== undefined && options !== null) {
+        if (!isObj(options)) throw new Error(`storage.restoreFromCloud(key, options?): the options must be an object like { force: true }, but got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "force") continue;
+          const sug = closest(k, ["force"]);
+          throw new Error(`storage.restoreFromCloud(key, options?): unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The only option is force.`);
+        }
+        if (options.force !== undefined && typeof options.force !== "boolean") throw new Error(`storage.restoreFromCloud(key, options?): force must be true or false, but got ${inspect(options.force)}`);
+        force = options.force === true;
+      }
+      if (!platform.has("cloudSave"))
+        throw new Error(`storage.restoreFromCloud(${JSON.stringify(key)}): this platform has no cloud saves (platform.has("cloudSave") is false), so there is no copy to bring back`);
+      const text = await platform.cloud.load(N.storageCloudName(key));
+      if (text === undefined)
+        throw new Error(`storage.restoreFromCloud(${JSON.stringify(key)}): the player's cloud holds no copy of '${key}' (it is saved there by storage.set(key, value, { encrypt: true, cloud: true }) while the player is signed in)`);
+      if (typeof text !== "string")
+        throw storageError("damaged", `storage.restoreFromCloud(${JSON.stringify(key)}): the cloud entry is not a save written by storage.set; nothing was changed`);
+      storageThrow(N.storageRestore(key, text, force));
+    },
     resetProtection(key, options) {
       if (isObj(key) && options === undefined) { options = key; key = undefined; }  // resetProtection({ force: true })
       if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?, options?): key must be a non-empty string or nothing, but got ${inspect(key)}`);

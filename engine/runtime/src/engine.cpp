@@ -1498,8 +1498,10 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         I.startupProblems.push_back("script: " + serr);
     }
     if (config.memoryStorage) I.scripts.set_storage_mode(StorageMode::Memory);
-    I.scripts
-        .prepare_secret_store();  // the web: the save key and counters are prepared now, before the first save is read
+    // The web: the save key and counters are prepared now, before the first save is read. The browser's IndexedDB (where the
+    // store keeps them) is already restored here: the page's startup restores the user folder and the store, then starts the game
+    // (engine init is the last step of that chain), so nothing prepared here reads a store that is still empty.
+    I.scripts.prepare_secret_store();
 
     I.initialized = true;
     set_log_frame(0);
@@ -2049,6 +2051,11 @@ void Engine::storage_key_material(std::string& secret, std::string& gameId) cons
     if (auto st = raw.find("storage"); st != raw.end() && st->is_object())
         if (auto sec = st->find("encryptionSecret"); sec != st->end() && sec->is_string())
             secret = sec->get<std::string>();
+    // A release export put the secret into the player slot and took it out of the packed factoria.json
+    // (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"): the slot wins, factoria.json is the dev run and the unpatched player.
+    if (auto fromSlot = player_slot_storage_secret()) {
+        secret = std::move(*fromSlot);
+    }
 }
 std::string Engine::storage_secret_store_app() const { return impl_->project.id; }
 Json Engine::project_settings() const {

@@ -1,4 +1,4 @@
-Part of [SCRIPTING.md](../SCRIPTING.md): UI widgets and HUD, assets, level generation, background loading, `scene` / `game` / `storage`, the bot, quit and clipboard.
+Part of [SCRIPTING.md](../SCRIPTING.md): UI widgets and HUD, assets, level generation, background loading, `scene` / `game` / `storage`, quit and clipboard.
 
 # Scripting: ui scenes
 
@@ -321,11 +321,9 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     and commit `factoria.json`. A project without it throws on `{encrypt: true}` with an Error that names the command, and
     changes nothing; the running game never creates a secret. The key of each value is HKDF-SHA256 over the secret, salted
     with the game id (`"id"`), with `factoria.storage.v1:` and the storage key as context, so a value moved to another
-    key, another game or another secret does not open, and every file gets a fresh random salt and nonce. The secret is
-    packed with the exported game like the rest of `factoria.json` (the exported pack is not readable text, but it is not
-    a vault either), so it is the same in every build and install of the game: sealed saves survive an update or a
-    reinstall and can be copied between a player's devices (the cloud copy of the Slots kit is plain text). It is never
-    logged, and these channels show it as `"(hidden)"`: `project.info`, `game.project`, `fs.read` and `fs.search` of
+    key, another game or another secret does not open, and every file gets a fresh random salt and nonce. The secret is the
+    same in every build and install of the game: sealed saves survive an update or a reinstall. Where it lives in an exported
+    game depends on the export (the player slot, below). It is never logged, and these channels show it as `"(hidden)"`: `project.info`, `game.project`, `fs.read` and `fs.search` of
     `factoria.json` (any file of that name, also one of a project inside the project, and the copies a checkpoint keeps under
     `.factoria/checkpoints/objects`), `checkpoint.read` of `factoria.json` (its `out` is refused for that file, so a copy over
     256 KB cannot be read: `checkpoint.restore` brings the real file back), the MCP
@@ -336,6 +334,49 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     file without these commands (a shell, a git client, an editor) sees. Do not put the project folder where a person you
     would not trust with the saves' key can read it, and replace the secret (`project.create_storage_secret {"replace": true}`)
     if it leaks. Keep the secret and the game id for the life of the game: changing either one orphans every sealed save.
+  - **Where the secret travels in an exported game (the player slot).** A development run (editor, `factoria run`, a debug
+    export, an export with no protection) reads it from `factoria.json`, which is in the pack. A **release** export with
+    `encrypt` or `sign` protection takes it **out of the pack's `factoria.json`** and writes it into the player binary's
+    256-byte slot (docs/design/ARCHITECTURE_FILES.md, "The player slot", repository only, not in the binary): one length byte (1 to 128; a longer secret is an
+    export error) and the bytes, masked with a keystream made from the slot's per-export random mask, so the secret is not
+    a readable string in the binary. The engine takes the secret from the slot first. On iOS the slot is the 249-byte blob
+    the Xcode project's script patches in, on Android Gradle passes it to the build (`factoria.protect.storageSecret`, the
+    task reads the secret from the game project's `factoria.json`), on the web and desktop it is patched into the player
+    like the pack key. **What this stops:** unzipping the game's pack (or a store package) and reading the secret from
+    `factoria.json`, a `strings` or hex search of the binary, and the export's secret scan (`secret-assignment`, which no
+    longer reports it once it left the pack; without protection it still does). **What it does not:** a player who attaches
+    a debugger or reads the running process's memory still gets it (the engine needs it to open the saves), nor one who
+    unmasks it from the slot (the mask is in the same 256 bytes). It makes the secret hard to find, it does not make it
+    secret. The project folder on your machine keeps it: do not publish it.
+  - **Saves that follow the account (`{encrypt: true, cloud: true}`, `keyVersion` 3).** A sealed save is bound to the device
+    by the store's key (above), so it does not open on another device of the same player. A key written with `cloud: true`
+    is sealed with HKDF-SHA256 over the project's secret and `account:<backend>:<account id>` of the platform account that
+    is signed in (`factoria.storage.v3`, no store bytes), so any device of that account opens it, and a file copied to another
+    account's profile does not (`otherAccount`). The file says `"keyVersion": 3`. After each write the engine copies the file's
+    text to the player's cloud with `platform.cloud.save("save.<key>", text)` (a key that does not fit a cloud name becomes
+    `save-<32 hex>`), when the platform has cloud saves (docs/platform/PLATFORM_API.md, "Cloud copies of encrypted saves"). **What the binding
+    protects:** a save copied to another account does not open. **What it does not:** the account id is not a secret (the
+    stores show it to anyone), so the binding does not hide a save from its owner, and someone who knows the owner's id **and**
+    the project's secret (which ships with the game unless it was moved into the slot, and a debugger still reads it) can seal a
+    save for that account: it is tamper evidence per account, not secrecy. **With nobody signed in** a `set` with `cloud: true`
+    throws with `reason: "notSignedIn"` and writes nothing (save without `cloud` for this device only); a v3 file found while
+    nobody is signed in is listed in `storage.problems` as `notSignedIn` and opens when the player signs in. The development
+    fake backend and a shipped Steam build have different account ids, so a save made while developing does not open in the
+    shipped game. A key keeps its choice: a `set` of a v3 key without `cloud: true` throws. A `cloud` key written with
+    `rollback: true` counts its writes in **this device's** secret store: the counter is per device, so a cloud copy older
+    than this device's counter is refused (`rolledBack`), and another device keeps its own count. `storage.remove(key)` also
+    removes the cloud copy (best effort, a failure is a console warning); `storage.clear()` forgets the counters of the keys it
+    removes but **does not touch the cloud**.
+  - **A failed save offers the cloud copy (`storage.restoreFromCloud`).** `storage.problems` entries carry `cloud: true` when
+    the player's cloud holds a copy of that key (asked at the load and again when the player signs in or out, so it can turn
+    true a moment later). `await storage.restoreFromCloud(key)` opens that copy like any load (the signed-in account's key and
+    the rollback counter), writes it as the local file and removes the key from `storage.problems`. It throws unless the key is
+    listed in `storage.problems` or absent from storage (`{force: true}` replaces a value that opened fine: ask the player,
+    the cloud copy may be older); a copy of another account, an older one or a changed one is refused with `.reason` and nothing
+    changes; a local file that did not open is kept aside as `storage.corrupt.json`, never overwritten. It rejects without a
+    reason when the platform has no cloud saves or no copy. A script that awaits it checks that its scene is still the current
+    one before it touches UI. The reason `"damaged"` is new in `storage.problems`: a sealed file failed authentication (it was
+    kept aside) and the key can be written again or restored from the cloud.
   - **A key the save folder does not hold (secret store, `keyVersion` 2).** Where the engine can reach the operating system's
     secret store (Keychain on macOS and iOS, the Android Keystore, DPAPI on Windows, the Secret Service on Linux, a
     non-extractable WebCrypto key on the web; the engine's own run, the exported game and the editor's play, never a script test,
@@ -366,7 +407,12 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     store was down on a device that had already moved is refused later too; the game decides with `storage.resetProtection(key)`
     (accept it, it is sealed again as v2 at once) or `storage.remove(key)`. With no store on the device, or the store not
     answering, nothing changes: v1 files open as before. A saved game moved to another browser, or after the player cleared the site's data, loses the key
-    (`keyLost` below).
+    (`keyLost` below). On a device that has **already moved**, a `set` of a key that has no file yet while the store does not
+    answer throws with `unavailable` instead of writing a v1 file that the next start would refuse. The engine knows the device
+    moved because it writes a hint file `.migrated` into the save folder after a load that found the marker set; a device that
+    never recorded the marker may still write v1 files while the store is down. The marker is per device and project id, but
+    v1 files are per **save folder**: a second folder with v1 files (another user profile, a `--persist-storage` copy, a
+    restored backup) is refused on the device that moved, and `storage.resetProtection(key)` is the way to accept each.
   - **On your own machine.** The editor, `factoria run` and `storage.list` use the real operating system store under the
     project's id (`project.id`) unless `FA_SECRET_STORE_DIR` names a folder (the tests do), so the saves a dev machine writes
     are sealed for that machine and do not open on another one. On macOS a build that is not signed with a Developer ID
@@ -384,7 +430,12 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     asked for `rollback`) while the store's counter of the key exists and is above 0 is refused as `rolledBack` too (message: an
     older or downgraded file; one counter read for each such file). If another copy of the game raised the counter between the
     write of the file and the raise, the write is made again once with the next number, so no file stays below the store's;
-    a second refusal is reported as the counter's. On the web the first `rollback` write of a key name the game has not
+    a second refusal is reported as the counter's. How the engine knows that **no counter can exist** for a key (so a file
+    with no number is not a rollback): the first `rollback` write raises the store's flag counter `sv-rollback` before it
+    raises the key's counter, and a load asks the store for that flag once and for a key's counter only when the flag is set
+    (both answers are kept for the load, so a save folder with hundreds of keys costs one flag read). A game that never asked
+    for `rollback` never pays a counter read. `storage.remove(key)` and `storage.clear()` forget the counters of the keys they
+    remove, so a later save of that key without `rollback` is not refused as an older copy. On the web the first `rollback` write of a key name the game has not
     written before in this session answers `unavailable` once ("try again in a moment"): the browser's counter is made at that
     moment and a later call (a frame later) finds it; `setAsync` rejects with the same reason, so a game retries it. The granularity is **per storage key, and opt-in**: one counter per key (named `sv-` and the SHA-256 of
     the key, a name the store allows), raised once per write job and never per frame; a burst of `setAsync` writes to one key
@@ -395,7 +446,7 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
   - **Why a save did not open: `storage.problems` and `Error.reason`.** A sealed value the secret store did not let open is not
     treated as a damaged file: the file **stays where it is** (a keyring unlocked later opens it on the next start), the value
     is missing, `storage.corrupt` is `true` (so a game that only checks it stays safe), and `storage.problems` lists
-    `{key, reason, message}`. A write the store refuses throws an Error with the same `reason` (a `setAsync` rejects with it;
+    `{key, reason, message, cloud}`. A write the store refuses throws an Error with the same `reason` (a `setAsync` rejects with it;
     nothing is replaced silently: a new key is never made over a sealed save, and every `set` or `setAsync` of a key listed in
     `storage.problems` is refused with that key's reason until `storage.resetProtection(key)` or `storage.remove(key)`). The reasons:
     - `"keyLost"`: the store held the game's save key once and does not now (removed in Keychain Access, the Credential
@@ -415,8 +466,12 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     - `"busy"`: another program or another copy of the game holds the store; try again in a moment. A read stays in `problems`
       until the next start; a write throws with nothing replaced when the file could not be written, and when the file was
       written but the store's counter was busy the Error says so (the next start counts it).
-    `storage.resetProtection()` and `storage.resetProtection(key)` are the game's decisions: they accept whatever is in the
-    folder, so ask the player first. Both do nothing where there is no store.
+    - `"notSignedIn"`, `"otherAccount"`, `"damaged"`: see "Saves that follow the account" above.
+
+    `storage.resetProtection()` and `storage.resetProtection(key)` are the game's decisions: `resetProtection(key)` accepts
+    **whatever file is in the folder under that key**, one the player put there included, and counts from it, so ask the
+    player first and never call it automatically on every problem (a game that does turns the rollback counter into a
+    suggestion). Both do nothing where there is no store.
   - **What it protects, and what it does not.** It depends on what the game asks for, and none of it is secrecy or anti-cheat:
     the key necessarily ships inside the game, so anyone who takes the secret out of the pack (or out of the running process)
     can read and forge saves (with the store's key, `keyVersion` 2, they must also run on the device that holds it, or have its
@@ -445,51 +500,6 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     - The Slots kit: `encrypt: true` is the first case (`write` seals, `peek` still reads a plain slot); adding
       `requireEncrypted: true` is the second (a slot that is not sealed is `damaged`). Set it for a new game, or after a
       release in which every slot is sealed.
-
-### The bot (`game.autoplay`)
-
-`play.auto` ([DEBUGGING.md](../DEBUGGING.md#let-the-game-play-itself)) plays the game with nobody at the keyboard, headless and fast,
-and reports what it found. The game says how it is played in `scripts/autoplay.js`, a file only `play.auto` imports (a shipped game
-does not contain it: `factoria export` leaves it out, so nothing of it runs in a game people play):
-
-```js
-// scripts/autoplay.js
-import { game, world } from "factoria";
-
-game.autoplay((bot) => {
-  const player = world.find("player");
-  if (!player) return { end: "lost", note: "The player is gone." };
-  const area = world.find("map").bounds();
-  if (player.position.x > area.x + area.w - 96) return { end: "won", score: 12 };
-  const jump = player.isGrounded() && bot.rng.chance(0.03);
-  return jump ? ["move_right", "jump"] : ["move_right"];
-});
-```
-
-`game.autoplay(fn)` calls `fn(bot)` once per step (at `speed` N, once per N steps) and `fn` answers what to press:
-
-- **An array of action names** to HOLD during this step. An action you leave out is released, so `["move_right"]` runs right until
-  an answer without it. Only the actions of `factoria.json` `"input"` and the menu actions (`ui_up`, `ui_down`, `ui_left`, `ui_right`,
-  `ui_next`, `ui_previous`, `ui_submit`, `ui_cancel`) are accepted, because the bot's input is recorded as a replay
-  (`factoria run --headless --input` plays it again). Another name throws with a "did you mean".
-- **An object** `{ actions?, end?, score?, note? }`: `end: "won"` or `"lost"` finishes the run with that result (the session says
-  `ended: "won"`), `score` is the number the session reports, `note` is a line of the session's notes.
-- Nothing (`undefined`) presses nothing.
-
-`bot` is read only: `time` and `step` (game time and fixed steps since the run began), `dt` (the game seconds this decision lasts), `scene`,
-`sceneTime`, `phase`, `actions` (the declared actions), `uiActions`, `held` (what the previous step held), `seed` and `rng`.
-Take every random choice from `bot.rng` (a generator seeded with the run's `seed`), never `Math.random`: the same `seed` then plays the same game.
-`fn` may keep state in the module (the last position, a counter). It reads the world and answers with actions; it must not change the game
-(no teleporting, no spawning), or the replay would not reproduce the run. `fn` must answer at once, not return a promise. A hook that throws
-presses nothing in that step and the error goes to the session's `scriptErrors`; a hook that fails every step is reported as an exception loop.
-
-`game.phase(name, { ends? })` marks a stage of the run for the report ("boss", "shop", "level 2"): the session lists it with its game time and a
-screenshot. `{ ends: "won" }` or `{ ends: "lost" }` also ends the run, so a game without a hook can tell the explorer it is over
-(`game.phase("victory", { ends: "won" })`). Outside `play.auto` both calls do nothing. Every scene a run loads is a phase by itself.
-
-A game without `scripts/autoplay.js` is played by a generic explorer: it holds one or two of the declared actions for 0.5 to 1.5 game seconds, then
-changes, and taps `ui_submit`, `ui_down` or `ui_next` when the scene has buttons, all drawn from the run's `seed`. That finds crashes,
-stuck screens and slow frames, but not a level that needs a plan: write the hook for that. The templates ship one that finishes their sample level.
 
 ### Window close: `game.on("quit", fn)`
 

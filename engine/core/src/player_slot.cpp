@@ -1,6 +1,8 @@
 #include "fa/core/player_slot.h"
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 // The slot is data that nothing in the program writes and the optimiser would like to fold, drop or merge:
 //  - it is NOT const (a const object may sit in a read-only section and be folded), and every read goes through volatile;
@@ -87,6 +89,9 @@ std::optional<PlayerSlotFields> player_slot_parse(std::span<const std::uint8_t> 
     std::memcpy(f.mask.data(), slot.data() + kPlayerSlotMaskAt, f.mask.size());
     std::memcpy(f.maskedPackKey.data(), slot.data() + kPlayerSlotMaskedPackKeyAt, f.maskedPackKey.size());
     std::memcpy(f.publicKey.data(), slot.data() + kPlayerSlotPublicKeyAt, f.publicKey.size());
+    f.storageSecretLength = slot[kPlayerSlotStorageSecretAt];
+    std::memcpy(f.maskedStorageSecret.data(), slot.data() + kPlayerSlotStorageSecretAt + 1,
+                f.maskedStorageSecret.size());
     return f;
 }
 
@@ -95,6 +100,31 @@ std::optional<crypto::Key> player_slot_unmask_pack_key(const PlayerSlotFields& f
     crypto::Key key{};
     for (std::size_t i = 0; i < key.size(); ++i) key[i] = fields.maskedPackKey[i] ^ fields.mask[i];
     return key;
+}
+
+void player_slot_xor_storage_secret(const crypto::Key& mask, std::uint8_t* data, std::size_t size) {
+    static constexpr char kLabel[] = "factoria.slot.storage-secret";
+    for (std::size_t block = 0; block * crypto::kDigestSize < size; ++block) {
+        std::vector<std::uint8_t> input(kLabel, kLabel + sizeof kLabel - 1);
+        input.insert(input.end(), mask.begin(), mask.end());
+        input.push_back(static_cast<std::uint8_t>(block));
+        crypto::Digest stream = crypto::sha256(input);
+        for (std::size_t i = 0; i < crypto::kDigestSize && block * crypto::kDigestSize + i < size; ++i)
+            data[block * crypto::kDigestSize + i] ^= stream[i];
+        crypto::secure_zero(stream);
+        crypto::secure_zero(input.data(), input.size());
+    }
+}
+
+std::optional<std::string> player_slot_unmask_storage_secret(const PlayerSlotFields& fields) {
+    if ((fields.flags & kPlayerSlotHasStorageSecret) == 0) return std::nullopt;
+    const std::size_t n = fields.storageSecretLength;
+    if (n == 0 || n > kPlayerSlotStorageSecretMax) return std::nullopt;
+    std::array<std::uint8_t, kPlayerSlotStorageSecretMax> bytes = fields.maskedStorageSecret;
+    player_slot_xor_storage_secret(fields.mask, bytes.data(), n);
+    std::string out(reinterpret_cast<const char*>(bytes.data()), n);
+    crypto::secure_zero(bytes.data(), bytes.size());
+    return out;
 }
 
 std::optional<PlayerSlotFields> player_slot_fields() {
@@ -108,6 +138,14 @@ std::optional<crypto::Key> player_slot_pack_key() {
     auto f = player_slot_fields();
     if (!f) return std::nullopt;
     return player_slot_unmask_pack_key(*f);
+}
+
+std::optional<std::string> player_slot_storage_secret() {
+    auto f = player_slot_fields();
+    if (!f) return std::nullopt;
+    auto secret = player_slot_unmask_storage_secret(*f);
+    crypto::secure_zero(f->maskedStorageSecret.data(), f->maskedStorageSecret.size());
+    return secret;
 }
 
 std::optional<crypto::Ed25519PublicKey> player_slot_public_key() {

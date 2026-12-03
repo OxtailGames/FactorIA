@@ -496,6 +496,11 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (protection.encrypt)
             protectProperties +=
                 "factoria.protect.packKeySha256=" + crypto::hex_encode(crypto::sha256(protection.keys.packKey)) + "\n";
+        // The storage secret is not in the pack either: the Gradle task puts it into the slot from the project's
+        // factoria.json (only its hash is here, so a project edited after the export is noticed).
+        if (protection.storageSecret)
+            protectProperties += "factoria.protect.storageSecret=true\nfactoria.protect.storageSecretSha256=" +
+                                 crypto::hex_encode(crypto::sha256(crypto::as_bytes(*protection.storageSecret))) + "\n";
     }
 
     auto plugins = export_plugins(p, outRoot);
