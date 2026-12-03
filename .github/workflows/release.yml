@@ -379,7 +379,7 @@ jobs:
 
       # The CI runs on main fill these caches (ci.yml); a release only reads them.
       - name: Restore ccache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ matrix.ccache }}
           key: ccache-${{ runner.os }}-${{ matrix.ccache-key }}-${{ github.run_id }}
@@ -719,7 +719,7 @@ jobs:
       # saved here: a tag's cache is visible to nothing but that tag.
       - name: Restore Gradle cache
         if: runner.os == 'Linux'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
