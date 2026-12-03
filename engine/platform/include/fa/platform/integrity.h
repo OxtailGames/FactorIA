@@ -51,10 +51,12 @@ IntegrityReport integrity_report();
 // boot clock of fa/platform/boot_clock.h, the one the guarded clock uses, because a speed tool usually hooks the clock
 // a game reads and leaves another one alone:
 //   macOS, iOS  mach_continuous_time          (steady_clock is CLOCK_UPTIME_RAW)
-//   Windows     GetTickCount64                (steady_clock is QueryPerformanceCounter)
+//   Windows     the interrupt time, read from the kernel's shared page (steady_clock is QueryPerformanceCounter; a hook
+//               on GetTickCount64 does not see the page)
 //   Linux       CLOCK_BOOTTIME                (steady_clock is CLOCK_MONOTONIC)
 //   Android     CLOCK_BOOTTIME                (steady_clock is CLOCK_MONOTONIC)
-//   Web         Date.now()                    (steady_clock reads performance.now(), which is the boot clock there)
+//   Web         Date.now()                    (steady_clock reads performance.now(), which is the boot clock there;
+//               the wall clock is Date.now() too, so there it never votes: the verdict's voter is always "none")
 // `platform` is < 0 where the system gives no boot clock: SpeedWatch then compares nothing.
 ClockSample sample_clocks();
 

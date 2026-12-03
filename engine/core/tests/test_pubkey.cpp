@@ -641,8 +641,10 @@ TEST_CASE("pubkey: certificate chains of the test PKI") {
         CHECK(has(wrongPosition.error().message, "critical extension 1.2.3.4.5"));
     }
     // a v1 certificate in the chain, a damaged one
-    auto v1 = chain_of({kCert_certV1}, kCert_certV1);
-    CHECK(!v1);
+    auto v1 =
+        chain_of({kCert_certV1}, kCert_rootEc);  // under another root: it fails on its version, not on leaf == root
+    REQUIRE(!v1);
+    CHECK(has(v1.error().message, "v3"));
     Bytes damaged = unhex(kCert_leafEc);
     damaged[damaged.size() / 3] ^= 1;
     CHECK(!verify_chain(std::vector<Bytes>{damaged, unhex(kCert_interEc)}, unhex(kCert_rootEc), kNow));

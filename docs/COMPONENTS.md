@@ -25208,10 +25208,10 @@ declare module "factoria:test" {
      */
     secureBits(s: SecureNumber): number[];
     /**
-     * Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on("tampered") with kind "speed" (voter, when given, is the clock the wall clock sided with: it goes into the event detail). Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8, "platform").
+     * Says what the windowed player's clock comparison would: sets game.integrity().tamper.speed (ratio default 2) and, when suspected becomes true, raises game.on("tampered") with kind "speed" (voter, when given, is the clock the wall clock sided with, "steady" or "platform", and goes into the event detail; "none" or nothing: it sided with neither, as always on the web). Tests and headless runs never run the real comparison. Example: game.speedVerdict(true, 1.8, "platform").
      * @since unreleased
      */
-    speedVerdict(suspected: boolean, ratio?: number, voter?: "steady" | "platform"): void;
+    speedVerdict(suspected: boolean, ratio?: number, voter?: "steady" | "platform" | "none"): void;
     /**
      * Real time passes on the invented device that game.today({ source: "guarded" }) reads: its wall clock (the date game.today() answers) and its monotonic clock move forward together by `seconds`, and the day changes as in game.setDate ("dayChanged"). From the first call on, the guarded clock compares the two clocks: game.setDate() afterwards moves only the wall clock, as a player who sets the clock does, so game.today({ source: "guarded" }).clock.status is "wentBack" or "jumped" and its date keeps counting from the monotonic clock. game.today({ source: "validator" }) answers the time the device really has (what advanceClock made it). A test starts without any of this. Example: game.setDate("2026-10-23T10:00"); game.advanceClock(3600); game.setDate("2026-10-20T11:00"); expect(game.today({ source: "guarded" }).clock.status).toBe("wentBack").
      * @since unreleased

@@ -10,9 +10,11 @@
 //              the app may not read it
 //   macOS/iOS  mach_continuous_time (counts sleep; 1 ms); sysctl kern.bootsessionuuid (kern.boottime when the system
 //              has no uuid)
-//   Windows    GetTickCount64 (10-16 ms); the process session id. That the tick count keeps counting across sleep and
-//              hibernation is what the documentation of the interrupt time says; it is NOT verified here (check it on
-//              a Windows machine, with a sleep and a hibernation). The registry's PrefetchParameters BootId is not
+//   Windows    the interrupt time read from KUSER_SHARED_DATA (0x7FFE0008, 100 ns units, updated by the kernel at each
+//              clock tick: up to 15.6 ms steps), which an API hook on GetTickCount64 or QueryPerformanceCounter does not
+//              see; GetTickCount64 only when that page reads 0; the process session id. That the interrupt time keeps
+//              counting across sleep and hibernation is what its documentation says; it is NOT verified here (check
+//              it on a Windows machine, with a sleep and a hibernation). The registry's PrefetchParameters BootId is not
 //              used: it belongs to the prefetcher, may be absent, may stop updating with the prefetcher (SysMain)
 //              off, and a stale id would call two boots one, which hides a forward step. A per-run id costs only
 //              that every new run is "another boot" (status unknown, "not before the last time seen" checked). Fast
@@ -44,6 +46,10 @@ struct BootClockReading {
 // A name for this run of the program: "process-" and 16 hex digits of random bytes, made once. The boot id where the
 // system has none.
 const std::string& process_session_id();
+
+// The monotonic clock alone, in milliseconds: boot_clock_now().monotonicMs without copying the boot id (a string), for
+// code that reads it every frame (sample_clocks()). Reads 0 where the system gives no such clock.
+std::int64_t boot_clock_ms();
 
 // The monotonic clock and the boot id now. Never fails: a clock the system does not give reads 0; the id is never empty
 // except on the web.

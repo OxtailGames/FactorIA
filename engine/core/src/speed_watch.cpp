@@ -34,7 +34,7 @@ bool SpeedWatch::feed(const ClockSample& s) {
     verdict_.ratio = std::round(ratio * 1000.0) / 1000.0;
     ++verdict_.windows;
     const double toSteady = std::fabs(sumWall_ - sumSteady_), toPlatform = std::fabs(sumWall_ - sumPlatform_);
-    if (sumWall_ <= 0 || std::fabs(toSteady - toPlatform) < 0.02 * span)
+    if (!s.wallIsIndependent || sumWall_ <= 0 || std::fabs(toSteady - toPlatform) < 0.02 * span)
         verdict_.voter = "none";
     else
         verdict_.voter = toSteady < toPlatform ? "steady" : "platform";

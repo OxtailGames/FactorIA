@@ -8,9 +8,11 @@
 
 namespace fa {
 
+std::int64_t boot_clock_ms() { return std::int64_t(emscripten_get_now()); }
+
 BootClockReading boot_clock_now() {
     BootClockReading r;
-    r.monotonicMs = std::int64_t(emscripten_get_now());
+    r.monotonicMs = boot_clock_ms();
     return r;
 }
 

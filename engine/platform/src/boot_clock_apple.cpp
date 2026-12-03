@@ -12,16 +12,21 @@
 
 namespace fa {
 
-BootClockReading boot_clock_now() {
-    BootClockReading r;
+std::int64_t boot_clock_ms() {
     mach_timebase_info_data_t tb{};
     if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.denom != 0) {
         // ticks * numer / denom nanoseconds, split so the product cannot overflow 64 bits after many days of uptime.
         const std::uint64_t ticks = mach_continuous_time();
         const std::uint64_t whole = ticks / tb.denom, rest = ticks % tb.denom;
         const std::uint64_t ns = whole * tb.numer + rest * tb.numer / tb.denom;
-        r.monotonicMs = std::int64_t(ns / 1000000);
+        return std::int64_t(ns / 1000000);
     }
+    return 0;
+}
+
+BootClockReading boot_clock_now() {
+    BootClockReading r;
+    r.monotonicMs = boot_clock_ms();
     // The boot id does not change while the process runs: read it once.
     static const std::string bootId = [] {
         char uuid[64] = {};
