@@ -198,8 +198,12 @@ promises.
 - **Signing is a tool's job.** `fa/tooling/rsa_sign.h` (`rsa_sign_pkcs1_sha256`, `jwt_sign_rs256`, the PEM and DER readers of an
   RSA private key) is in `fa_tooling`, so a game's binary never links a secret-key routine. It uses the constant-time half of
   the bignum (the same memory accesses for every secret value, a masked final subtraction in each Montgomery product, scratch
-  buffers wiped after use), the Chinese remainder theorem, a blinded message, and it checks the signature with the public
+  buffers wiped after use), the Chinese remainder theorem, a blinded message (its inverse mod n by a constant-time binary extended GCD) and it checks the signature with the public
   exponent before it returns it: a key whose numbers do not fit gives an Error and never a signature.
+  `fa/tooling/ecdsa_sign.h` is its P-256 twin (`ecdsa_sign_p256_sha256`, `jwt_sign_es256`, the PKCS#8 and SEC1 readers): RFC 6979
+  nonces, the complete addition formulas of Renes, Costello and Batina over the same constant-time Montgomery code with a masked
+  choice per step, a blinded scalar, Fermat's inverse and the same check with the public key. Its first user is the validator's Apple
+  checker (`validator_apple.cpp`, which pins Apple Root CA - G3 and signs the App Store Server API's token with it).
 - **What is read, and how strictly.** DER is read as DER: shortest lengths, no indefinite length, no tag numbers of 31 or more,
   INTEGERs in their shortest form, BIT STRINGs with the unused bits zero. Caps, in `der_read` and its helpers: 1 MiB per
   document, 16 nested levels (the 17th is refused), 4096 children of one element, 100000 elements in all. An ECDSA signature in
@@ -211,10 +215,14 @@ promises.
 - **Chains.** `parse_certificate` takes X.509 v3 only (the inner and the outer algorithm identifier must be identical).
   `verify_chain(chain, pinnedRoot, now)` takes the time as a parameter (Unix seconds, no clock inside): every validity period
   must contain it, issuer and subject names are compared byte for byte, each issuer is a CA (`basicConstraints`) whose
-  `keyUsage`, when present, has keyCertSign, `pathLenConstraint` counts, a critical extension the code does not process fails
-  the chain, and it ends at ONE pinned root (compared by DER, or the signature checked with its key). At most 8 certificates.
-  It does not check revocation, names or policies; a caller reads `Certificate::extensions` and `subject` for those (App Store
-  receipts: Apple's marker extensions on the leaf and the intermediate).
+  `keyUsage`, when present, has keyCertSign, `pathLenConstraint` counts, and it ends at ONE pinned root (compared by DER, or the
+  signature checked with its key); the leaf must not be the pinned root itself (at least one certificate stands below it).
+  At most 8 certificates. A critical extension fails the chain unless the code knows it: `basicConstraints` and `keyUsage` are
+  checked, while subject and authority key identifiers, extended key usage, subject alternative name and certificate policies are
+  accepted and IGNORED (never processed: a caller that needs an EKU, a name or a policy reads `Certificate::extensions`). A
+  caller that reads a critical extension of its own names it per position of the chain (`handledCriticalOids[i]` excuses
+  `chain[i]` only; never the pinned root). It does not check revocation, names or policies (App Store receipts: Apple's marker
+  extensions on the leaf and the intermediate, named at position 0 and 1 by `validator_apple.cpp`).
 - **JWS.** `jws_parse` never verifies; `jws_verify` takes the algorithm from the KEY (an ES256 token needs a P-256 key), never
   from the token, and `none`, HMAC names and `crit` are refused. `jws_verify_x5c` checks the token's own `x5c` chain against a
   pinned root and then the signature with the leaf's key.

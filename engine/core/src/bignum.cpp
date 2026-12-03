@@ -252,6 +252,7 @@ void Mont::reduce(Limb* out, const Limb* x, std::size_t xlen) const {
         if ((x[i / 32] >> (i % 32)) & 1) add(r, r, plainOne);
     }
     std::memcpy(out, r, len_ * sizeof(Limb));
+    if (secret_) secure_zero(r, sizeof r);  // the value being reduced may be secret (an RSA blinding number's residues)
 }
 
 }  // namespace fa::crypto::detail

@@ -200,6 +200,111 @@ the time zone, and moving to another local day sends `dayChanged` once, so a tes
 (`"2026-03-14T23:59:59"`, then `"2026-03-15T00:00:01"`). An impossible date or time throws an error that says which part is
 wrong.
 
+#### Where the date comes from: `source`, and a daily reward a player cannot move
+`game.today()` reads the device's clock, and the player owns that clock: set it a day forward and a daily reward is ready again.
+`game.today({ source })` chooses how far to trust it:
+
+| `source` | The date is | Use it for |
+|---|---|---|
+| `"device"` (default) | The device's clock as it is. Same answer as `game.today()`. | Anything the player may bend: the daily challenge's seed, a clock on screen. |
+| `"guarded"` | The device's clock checked against the device's monotonic clock (below). It never goes back, and a clock moved by more than a few minutes is noticed (`jumped`, `wentBack`) and the date does not follow it (not on the web: below). | A daily reward, a timer that runs while the game is closed: it needs no server. |
+| `"validator"` | A time the project's validator signed (`platform.validator` in factoria.json, PLATFORM_VALIDATOR.md, "Signed time"), advanced with the monotonic clock. | A reward worth real money, where a player who sets the clock forward and restarts the device must not win. |
+
+The object has one more field, `clock: { source, status }`. `status` is `"unchecked"` (the device source), `"ok"`, `"unknown"`,
+`"wentBack"`, `"jumped"`, `"pending"` or `"unavailable"`. A wrong `source` throws with the three names and a "did you mean".
+
+```js
+import { game, storage } from "factoria";
+
+// A daily reward the player cannot get twice by changing the clock.
+function claimDaily() {
+  const now = game.today({ source: "guarded" });
+  if (now.clock.status === "wentBack" || now.clock.status === "jumped") {
+    console.log("The device's clock changed: the reward is ready at the usual time.");   // the date below is still the trusted one
+  }
+  const last = storage.get("lastDaily", "");
+  if (now.iso <= last) return false;     // the guarded date never goes back, so a clock set back cannot repeat the day
+  // now.iso is the local calendar day on purpose: the reward is ready at the player's midnight; a player who travels west gets
+  // one more reward that day. Use now.utc.iso instead for one reward per UTC day for everybody.
+  storage.set("lastDaily", now.iso);
+  return true;
+}
+```
+
+A game that must be strict asks the validator and waits for its answer, because a pending answer is not a time to grant a reward on:
+
+```js
+function claimStrict() {
+  const now = game.today({ source: "validator" });
+  if (now.clock.status === "pending") return false;           // the first request is in flight: look again next frame
+  if (now.clock.status === "unavailable") { console.log("Cannot reach the game server. Try again later."); return false; }
+  // status "ok": now.iso is the local calendar date of the validator's time
+  const last = storage.get("lastDaily", "");
+  if (now.iso <= last) return false;
+  storage.set("lastDaily", now.iso);
+  return true;
+}
+```
+
+**The guarded rule.** The engine remembers an anchor: the boot id, the device's monotonic clock, the trusted time and the latest
+time ever handed out. It is saved in `clock.json` in the game's save folder (about once a minute while the game runs, and on the
+first read and each new boot; when the folder cannot be written the log says so once and it tries again a minute later), so it also
+covers the time between two runs of the same boot. The anchor is set by a first run or a new boot, and by nothing else: a read that
+agrees with it does not move it. Every read compares the wall clock with `anchor time + the monotonic time elapsed since the anchor`;
+the difference is the drift, and the tolerance is 5 minutes plus 0.2 % of the elapsed time since the anchor (that part at most 30
+minutes: a crystal without network time is off by minutes in two months, never hours). It is the total a clock may be off, not the
+size of one step: a clock pushed 4 minutes forward at every read is `jumped` by its second or third step, and the same backwards is
+`wentBack` while the date keeps advancing with the monotonic clock.
+
+| Situation | Status | The date is |
+|---|---|---|
+| Same boot, drift within the tolerance: NTP steps and corrections, a few minutes of drift, a change of time zone or daylight saving (the clock is compared in UTC; the local date only changes its offset) | `ok` | The wall clock, never before the last time handed out. |
+| Same boot, the wall clock is behind by more than the tolerance | `wentBack` | The time the monotonic clock says: it keeps moving from the anchor. |
+| Same boot, the wall clock is ahead by more than the tolerance | `jumped` | The same: the date does not follow the jump. It stays behind the clock by the size of the jump until the clock is corrected or the boot changes (the device restarts; where the id is per run, the game starts again). |
+| Another boot (the device restarted, or the game started again where the platform has only a per-run id), wall clock not before the last time handed out | `unknown` | The wall clock: nothing is left to compare with. |
+| Another boot, wall clock before the last time handed out | `wentBack` | The last time handed out; it moves on with the monotonic clock. |
+| First run, or `clock.json` is missing or damaged | `unknown` | The wall clock. |
+
+The verdict comes from the saved anchor, so it persists in `clock.json` across runs of the game in the same boot: a `jumped` is still
+`jumped` when the game starts again. An honest player meets the same thing when a virtual machine is resumed, when a clock that was
+wrong at start-up is corrected (by the network time or by hand) and when the clock is fixed by hand after a mistake: the date then
+lags or waits as above until the boot changes (the device restarts; on Windows, and on Android without a boot id, the game starts again). A clock first read in the future and then corrected stays `wentBack` until real
+time reaches the future time that was handed out, because the date never goes back.
+
+What it cannot see: a player who sets the clock forward and then restarts the device (the new boot shows nothing to compare with
+except "not before the last time seen", which a forward jump satisfies; on Windows, and on Android when the app may not read the boot id, closing and reopening the game is enough, because every run is another boot there), and a player who edits or deletes `clock.json` (no more than
+a restart with the clock set forward). Those need a time the device does not own: the `"validator"` source.
+
+Where the guard has the boot id and the sleeping monotonic clock, per platform:
+
+| Platform | Monotonic clock (counts sleep) | Boot id |
+|---|---|---|
+| Linux | `CLOCK_BOOTTIME` | `/proc/sys/kernel/random/boot_id` |
+| Android | `CLOCK_BOOTTIME` | the same; a random per-run id when the app may not read it |
+| macOS, iOS | `mach_continuous_time` | `kern.bootsessionuuid` |
+| Windows | `GetTickCount64` (not yet checked across hibernation) | a random per-run id (the registry's BootId belongs to the prefetcher and may be stale or absent) |
+| Web | `performance.now()`, which several browsers stop in sleep | none |
+
+A per-run id gives every check within one run (`ok`, `jumped`, `wentBack`) and makes each new run of the game "another boot": between
+two runs only "not before the last time seen" is checked. **The web has no id at all**: every read is "another boot", so the status
+is always `unknown` (never `ok`), only "the date does not go back" is checked, and a clock set forward in the middle of a session
+counts at once. A web game that needs protection uses the `"validator"` source (the engine's design notes, "The clock the game can
+trust", repository only, not in the binary).
+
+**The validator source.** The first read starts a request to `POST /v1/time`, answered without blocking a frame; until it arrives
+`today()` answers the guarded date with `clock.status` `"pending"`. When it fails (no `platform.validator`, the server is down, or it is
+not this game's validator) the answer is the guarded date with `"unavailable"` and the log says what to fix; the request is made
+again 30 seconds later. Once an answer verified against the project's key arrives, `today()` is that signed time plus the monotonic
+time since it came (`"ok"`), asked again every hour to follow the server's clock; a refresh that fails keeps the signed time
+running. The time is accurate to the round trip of the request (it takes the middle of it).
+
+In `factoria test`, `factoria run --headless`, `call`, `session`, `mcp` and replays every source answers the run's date and
+`clock.status` is `"ok"` (`"unchecked"` for `"device"`), so tests keep their fixed date. A test of the guard itself moves an invented
+device: `game.advanceClock(seconds)` lets real time pass on it (its wall clock and monotonic clock together), `game.setDate(...)` then
+moves the wall clock alone, like a player who sets it, and `game.rebootClock()` restarts it. Until a test calls `advanceClock` or
+`rebootClock` the sources just answer the test's date. In a test the `"validator"` source answers the time the invented device really
+has (what `advanceClock` made it), with status `"ok"`: it is the clock `setDate` cannot move.
+
 ### Values that resist a memory editor: `game.secure`
 
 A number a player would like to edit (coins, lives, a score, a currency) can live in a `game.secure()` object. The number is never stored as itself: its two 32-bit halves are XOR-masked with random masks, a keyed check value sits beside them, and a second masked copy (other masks, other layout, own check) holds the last good value. The masks change on every read and every write, so a scanner that looks for 100, for "the value that changed" or for "the value that did not", or that freezes an address, finds words that mean nothing a moment later.
@@ -221,8 +326,9 @@ When a read finds that the first copy no longer matches its check (someone edite
 
 - **What a scanner sees.** Only masked words in the script heap: the number itself exists only in the variables your own code copies it into (`const n = coins.value`), not in the object. Editing one word breaks the check; editing the word, its mask and its check together is possible only for someone who has understood the scheme, which means a debugger or a modified game.
 - **What it does NOT stop.** A debugger, a modified game, a program that calls your own functions (`coins.add(1e9)`). It stops the common tools, not an attacker who reads this page. Keep what must be right (purchases, leaderboards, anything shared) on a server.
+- **It is an object, not a number.** `typeof coins` is `"object"` and `coins === 5` is `false` even when the value is 5: compare `coins.value === 5`. The comparisons `>=`, `<` and `==` and arithmetic do read the number.
 - **Cost and determinism.** No native call per read or write (a few integer operations); a value is one small object. The masks come from the operating system's random source, which no simulation reads, so replays and tests behave the same. Only numbers are supported; a string or a list is not.
-- **The speed check.** A player with a window also compares two independent clocks to notice a speed-up tool, and reports it in `game.integrity().tamper.speed` and as `game.on("tampered")` with `kind: "speed"` ([details](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)). Tests use `game.tamperSecure(coins)` to damage a value like a memory editor, `game.secureBits(coins)` to read the stored words and `game.speedVerdict(true, 1.8)` to play the speed verdict.
+- **The speed check.** A player with a window also compares two independent clocks to notice a speed-up tool, and reports it in `game.integrity().tamper.speed` and as `game.on("tampered")` with `kind: "speed"` ([details](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)); the event's `detail` carries the ratio and, when the wall clock sided with one of the two clocks, which. Tests use `game.tamperSecure(coins)` to damage a value like a memory editor, `game.secureBits(coins)` to read the stored words and `game.speedVerdict(true, 1.8)` to play the speed verdict.
 
 ### rng (deterministic, seeded per run)
 `rng.seed(n)` reseeds the world RNG (seed → level determinism from tools/tests) · `rng.float()` [0,1) · `rng.range(a, b)` · `rng.int(a, b)` (inclusive) · `rng.chance(p)` · `rng.pick(array)` · `rng.shuffle(array)` (a shuffled copy)

@@ -8,12 +8,14 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "fa/core/crypto.h"
 #include "fa/core/json.h"
+#include "fa/platform/secret_store.h"
 
 namespace fa::storage_files {
 
@@ -24,26 +26,106 @@ std::filesystem::path dir();
 // in a hash of the whole key; a name Windows reserves (con, nul, com1...) has its first letter escaped.
 std::string file_name(const std::string& key);
 
+// Why a protected save could not be written or opened, as scripts see it (the `reason` of an Error from storage.set /
+// setAsync, and of an entry of storage.problems): see docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves".
+enum class Reason {
+    None,         // not a secret store problem (a damaged file, a bad argument)
+    KeyLost,      // keyLost: the store lost this game's save key
+    CounterLost,  // counterLost: the store lost a rollback counter that was made
+    RolledBack,   // rolledBack: an older copy of the save was put back
+    Unavailable,  // unavailable: the store does not answer (a locked keyring, no store on this host, storage denied)
+    Busy,         // busy: another process holds the store: try again in a moment
+};
+// The script-visible name: "keyLost", "counterLost", "rolledBack", "unavailable", "busy"; "" for None.
+const char* reason_name(Reason reason);
+
+// What the secret store is asked, per game: one key "save" (the store's name) whose bytes are derived with this fixed info.
+// Per saved key the counters are named counter_name(key). The names are part of the file format: never change them.
+inline constexpr const char* kStoreKeyName = "save";
+inline constexpr const char* kStoreKeyInfo = "factoria.storage.v2";
+// The store's counter that says "this device has moved to v2 keys": raised to 1 once every v1 file of the folder was sealed again
+// with the store's key. From then on a v1 file (the project's secret alone, which ships in the game) is refused.
+inline constexpr const char* kMigratedCounter = "sv-migrated";
+// The store's counter name of a storage key: "sv-" and 32 hex characters of the key's SHA-256 (a storage key may hold any
+// characters and be long; a store name may not).
+std::string counter_name(const std::string& key);
+
+// A secret store problem: the typed reason and a message that says what to do.
+struct Problem {
+    Reason reason = Reason::None;
+    std::string message;
+};
+
+// What the secret store gave this run, kept so a game with many sealed keys asks the store once, not once per file. Zeroed
+// by clear() and the destructor. One per script system; not thread safe (main thread only).
+struct StoreCache {
+    std::optional<SecretBytes> secret;
+    // While `cacheFailures` (one load of the save folder): the first failure of the store is kept and answers every later
+    // file, so a keyring that hangs is asked once, not once per file; and a counter read that failed stops the counter reads.
+    bool cacheFailures = false;
+    std::optional<Problem> failure;
+    bool counterDown = false;
+    StoreCache() = default;
+    StoreCache(const StoreCache&) = delete;
+    StoreCache& operator=(const StoreCache&) = delete;
+    ~StoreCache() { clear(); }
+    void clear() {
+        if (secret) crypto::secure_zero(secret->data(), secret->size());
+        secret.reset();
+        failure.reset();
+        counterDown = false;
+    }
+};
+
 // What the encryption key of a value is made of: the project's secret (factoria.json "storage"."encryptionSecret", empty
-// when the project has none) and the game id that salts it.
+// when the project has none) and the game id that salts it, and where the secret store is: `appId` is the id the store
+// keeps this game's items under ("" = this host has no store: every key is a v1 key and a v2 file cannot be opened).
 struct KeyMaterial {
     std::string secret;
     std::string gameId;
+    std::string appId;
+    StoreCache* cache = nullptr;  // optional: the store's answer kept between calls
+    // Keys whose v1 file the game chose to accept after the move to v2 (storage.resetProtection(key)); optional.
+    const std::set<std::string>* acceptV1 = nullptr;
 };
-// The key that seals the value of storage key `key`: HKDF-SHA256 over the secret, salted with the game id, with
+// An Error that teaches when the project has no secret (or one that is too short to be a random value); empty otherwise.
+std::optional<Error> check_secret(const KeyMaterial& material);
+// The v1 key that seals the value of storage key `key`: HKDF-SHA256 over the secret, salted with the game id, with
 // "factoria.storage.v1:" + key as the context, so a file copied under another key (or into another game) does not open.
 // An Error that teaches when the project has no secret (or one that is too short to be a random value).
 Result<crypto::Key> derive_key(const KeyMaterial& material, const std::string& key);
+
+// The bytes the secret store derives for this game (kStoreKeyName, kStoreKeyInfo), from `material.cache` when it has them.
+// False with `problem` set when the store cannot give them (KeyLost, Busy, Unavailable).
+bool store_secret(const KeyMaterial& material, SecretBytes& out, Problem& problem);
+// The v2 key of storage key `key`: HKDF-SHA256 over (the project's secret, then the store's bytes), salted with the game id,
+// with "factoria.storage.v2:" + key as the context. A file sealed with it only opens on a machine whose store holds the same
+// key, so a save copied to another machine does not open.
+Result<crypto::Key> derive_key_v2(const KeyMaterial& material, const std::string& key, const SecretBytes& storeBytes);
+// A problem from the last failed secret store call of this thread (secret_store_last_failure), with its teaching message.
+Problem problem_from_store(const Error& error, const std::string& what);
 
 // What a key's file holds. Plain:      {"key": "slot1", "value": <the value>}
 //                       Compressed: {"key": "slot1", "z": "zlib", "n": <size of the value's JSON text>, "data": "<base64>"}
 //                       Encrypted:  {"key": "slot1", "enc": "chacha20poly1305", "z"?: "zlib", "n"?: ..., "data": "<base64 of a
 //                                    crypto.h sealed blob of the value's JSON text (zlib-compressed when "z")>"}
+//                       Encrypted with the secret store (v2): the same plus "keyVersion": 2 and, for a key written with
+//                                    rollback protection, "counter": <n>, the save's number (1, 2, 3...).
 // `sealKey` non-null seals the value (a fresh random salt and nonce each time); the blob's associated data is "zlib" or
-// "json", so the unauthenticated "z" flag cannot be flipped without the file failing to open. An Error only when the
-// operating system's random source fails.
+// "json", so the unauthenticated "z" flag cannot be flipped without the file failing to open. A v2 blob's associated data is
+// "factoria.save.v2;<zlib|json>;counter=<n|none>": a file without "keyVersion" is v1, and changing, adding or removing
+// "keyVersion" or "counter" makes it fail to open (another key, another associated data). An Error only when the operating
+// system's random source fails.
 Result<std::string> encode(const std::string& key, const std::string& valueText, bool compress,
                            const crypto::Key* sealKey = nullptr);
+// What seals a v2 value: its key and the save number (0: no rollback protection, no "counter" in the file).
+struct Seal {
+    const crypto::Key* key = nullptr;
+    int version = 1;  // 1 or 2
+    std::uint64_t counter = 0;
+};
+Result<std::string> encode_sealed(const std::string& key, const std::string& valueText, bool compress,
+                                  const Seal& seal);
 // "" when a value whose JSON text is `valueText` can be saved under `key`: the file wraps it in one more object, and a file
 // nested deeper than kMaxJsonDepth does not read back. Otherwise a message that teaches (the key, how deep, the limit, the fix).
 std::string too_deep_problem(const std::string& key, const std::string& valueText);
@@ -55,9 +137,18 @@ struct Decoded {
     Json value;
     bool compressed = false;
     bool encrypted = false;
+    int keyVersion = 1;         // 2: sealed with the secret store's bytes too
+    std::uint64_t counter = 0;  // the save number of a rollback-protected file, 0 when it has none
+    std::uint64_t raiseTo =
+        0;  // nonzero: the store's counter is behind this file's (a crash between the file and the counter, or a
+            // counter made again after storage.resetProtection): the caller raises it, decode never writes
+    Reason reason =
+        Reason::None;  // on a failure: not None when the file is intact and the secret store is why it did not open
 };
 // Reads a key file's text. On failure `problem` says what is wrong. An encrypted file needs `material` (null = a reader that
-// cannot decrypt, like a listing of damaged files that does not care); a file that fails authentication is "damaged".
+// cannot decrypt, like a listing of damaged files that does not care); a file that fails authentication is "damaged"
+// (reason None). A v2 file also asks the secret store: when it cannot answer, or the file is an older copy than the
+// store's counter, decode fails with the typed `reason` and the file is NOT damaged: it stays where it is.
 bool decode(const std::string& text, Decoded& out, std::string& problem, const KeyMaterial* material = nullptr);
 
 // A key that is zeroed when it is released, and that a Job can move around without copying the bytes.
@@ -69,6 +160,40 @@ struct KeyDeleter {
 };
 using KeyBox = std::unique_ptr<crypto::Key, KeyDeleter>;
 
+// How a write is sealed, decided on the main thread (the store is asked there) and carried out by whoever writes the file.
+struct SealPlan {
+    KeyBox key;  // set (a heap copy that is zeroed on release)
+    int version = 1;
+    std::uint64_t counter = 0;  // the save number to write, 0: none
+    std::string appId, counterName;
+    std::string
+        fallbackNote;  // not empty: the secret store could not be used and the key is the v1 one: say it in the log
+};
+// Chooses the key for sealing storage key `key`: the v2 key, from the store's bytes. With `rollback` the save number is the
+// larger of the store's counter and `plannedBefore` (the last number this run gave the key, for writes still on their way to the
+// store), plus 1. Fails with `reason` set when the store is the cause (KeyLost, CounterLost, Busy, Unavailable); an Error without
+// a reason is the project's missing or short secret. It never falls back to the v1 key: that is plan_seal_v1, which the caller
+// may use for a key that has no v2 save to protect.
+Result<SealPlan> plan_seal(const KeyMaterial& material, const std::string& key, bool rollback,
+                           std::uint64_t plannedBefore, Reason& reason);
+// The v1 key (the project's secret alone) for a key written while the store does not answer; `note` (why) goes in the plan's
+// fallbackNote for the log.
+Result<SealPlan> plan_seal_v1(const KeyMaterial& material, const std::string& key, const std::string& note);
+// Raises the store's counter `counterName` to `value` once the file that carries that number is written. "" on success;
+// otherwise the message (the file is written and stays valid: a number above the store's is accepted at the next load) and `reason`.
+std::string raise_counter(const std::string& appId, const std::string& counterName, std::uint64_t value,
+                          const std::string& key, Reason& reason);
+// What a sealed write needs once its file is on disk: raises the store's counter to `seal.counter`. When another copy of the game
+// took that number in between (the store refuses it: `reason` RolledBack), the file is written again, once, with the number after
+// the store's (the same key seals it: a number is not part of the key) and the counter is raised to that; `seal.counter` and
+// `text` then hold what the file says. "" on success; otherwise the message (the file stays as it was written last).
+std::string finish_sealed_write(const std::filesystem::path& file, const std::string& key, const std::string& valueText,
+                                bool compress, Seal& seal, const std::string& appId, const std::string& counterName,
+                                std::string& text, Reason& reason);
+// The migration marker (kMigratedCounter): "" when it is set, or was just raised; otherwise why it could not be (the store does
+// not answer): the migration stays pending and the next load tries again.
+std::string ensure_migration_marker(const KeyMaterial& material);
+
 // One write that setAsync asked for.
 struct Job {
     int id = 0;
@@ -77,13 +202,18 @@ struct Job {
     bool compress = false;
     bool encrypt = false;
     KeyBox
-        sealKey;  // when `encrypt`: derived on the main thread (derive_key); one heap copy that moves with the job and is zeroed once it has run
+        sealKey;  // when `encrypt`: chosen on the main thread (plan_seal); one heap copy that moves with the job and is zeroed once it has run
+    int keyVersion = 1;  // 2: sealKey is a v2 key
+    std::uint64_t counter =
+        0;  // the save number written into the file; once the file is written the store's counter is raised to it
+    std::string counterApp, counterName;
     bool persist = false;  // false: nothing goes to disk (memory storage); the job only measures its size
     std::filesystem::path file;
     // result
     bool ok = true;
     std::string error;
-    std::size_t bytes = 0;  // size of the key's file
+    Reason reason = Reason::None;  // when !ok: the secret store's part in it
+    std::size_t bytes = 0;         // size of the key's file
 };
 
 // Runs jobs one after another, in the order they were submitted. With a worker thread (desktop and mobile, persistent

@@ -204,12 +204,22 @@ Result<void> verify_certificate_signature(const Certificate& cert, const PublicK
 //    the pinned root itself (identical DER);
 //  - every issuer (the chain from index 1 on, and the root) has basicConstraints with cA = true, and keyUsage, when present,
 //    has keyCertSign; a pathLenConstraint is respected (counting the certificates below it);
-//  - no certificate has a critical extension this code does not process (it processes basicConstraints, keyUsage, subject
-//    and authority key identifiers, extended key usage, subject alternative name and certificate policies);
-//  - SHA-1 signatures are refused; at most 8 certificates.
+//  - no certificate has a critical extension this code does not know (it knows basicConstraints and keyUsage, which it checks,
+//    and subject and authority key identifiers, extended key usage, subject alternative name and certificate policies, which
+//    it ACCEPTS AND IGNORES: it does not check an EKU, a SAN or a policy, the caller reads them from `Certificate::extensions`);
+//  - SHA-1 signatures are refused; at most 8 certificates;
+//  - the leaf is not the pinned root itself: at least one certificate must stand below the root (a token that only carries
+//    the root would otherwise pass without a single signature being checked). An `x5c` of [leaf, intermediate, root] and of
+//    [leaf, intermediate] are both fine.
+//  - `handledCriticalOids` (default none) lists, PER POSITION, the critical extensions the CALLER reads itself after the call
+//    (Apple marks its receipt certificates with extensions of its own): entry i holds the dotted OIDs accepted on `chain[i]`
+//    (entry 0 the leaf, entry 1 the next certificate...); a position without an entry accepts none. The pinned root, whether
+//    `chain` ends with it or it is added, is never covered by an entry. Naming an OID is a promise that the caller checks it
+//    (`Certificate::find_extension`); every other critical extension still fails the chain.
 // Returns the parsed certificates, the leaf first, then the rest of `chain`, then the root (a caller reads their
 // `extensions`, `subject` and `key`). It does not look at the leaf's key usage or its names.
-Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now);
+Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now,
+                                              const std::vector<std::vector<std::string>>& handledCriticalOids = {});
 
 // ---- JWS compact serialization (RFC 7515) ------------------------------------------------------------------------------
 
@@ -234,7 +244,7 @@ Result<Jws> jws_parse(std::string_view compact);
 Result<void> jws_verify(const Jws& jws, const PublicKey& key);
 
 // Verifies a token that carries its own certificates: `x5c` must be present, `verify_chain` accepts it up to the pinned root
-// at time `now` (an `x5c` that already ends with the root is fine), and the signature verifies with the leaf's key. Returns
+// at time `now` (an `x5c` that already ends with the root is fine; one that is only the root is refused), and the signature verifies with the leaf's key. Returns
 // the parsed chain of `verify_chain` (the leaf first).
 Result<std::vector<Certificate>> jws_verify_x5c(const Jws& jws, ByteView pinnedRootDer, std::int64_t now);
 

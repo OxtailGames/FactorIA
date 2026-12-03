@@ -119,6 +119,11 @@ struct EngineConfig {
     bool forceTouch = false;
     int dateUtcOffsetMinutes =
         0;  // the player's offset from UTC in minutes (utcOffsetMinutes of game.today()); 0 for a fixed date
+    // The date above came from the player's real clock (a window: run_windowed, the editor's Play), so game.today({ source: "guarded" })
+    // reads the device's wall and boot clocks and keeps its anchor in the save folder, and { source: "validator" } asks the project's
+    // validator (platform.validator.url) for a signed time. Off (the default: tests, headless runs, `factoria call`, the MCP server,
+    // replays): every source answers `date` and nothing reads a clock.
+    bool liveClock = false;
     // Windowed runs only (run_windowed / make_app_desc): draw this many frames, then close the window; the exit code is
     // 1 when a script recorded an error by then. For smoke-testing an exported game (factoria_player --frames N). 0 =
     // run until closed.
@@ -340,6 +345,7 @@ public:
     CommandRegistry& commands() override;
     Json project_settings() const override;
     void storage_key_material(std::string& secret, std::string& gameId) const override;
+    std::string storage_secret_store_app() const override;
     Vec2 design_size() const override;
     double fixed_dt() const override;
     Clipboard* clipboard() override;  // the system's in a game window, an in-memory one everywhere else

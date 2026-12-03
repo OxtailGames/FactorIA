@@ -583,7 +583,10 @@ TEST_CASE("pubkey: certificate chains of the test PKI") {
     CHECK(bool(chain_of({kCert_leafRsaUnderEc, kCert_interEc}, kCert_rootEc)));
     CHECK(bool(chain_of({kCert_leafEc2, kCert_interRsa}, kCert_rootRsa)));
     CHECK(bool(chain_of({kCert_interEc}, kCert_rootEc)));
-    CHECK(bool(chain_of({kCert_rootEc}, kCert_rootEc)));
+    // the pinned root alone is no chain: no signature below it would be checked
+    auto rootOnly = chain_of({kCert_rootEc}, kCert_rootEc);
+    REQUIRE(!rootOnly);
+    CHECK(has(rootOnly.error().message, "pinned root itself"));
     CHECK(bool(chain_of({kCert_leafLong, kCert_interEc}, kCert_rootEc)));
 
     // the leaf alone: its issuer is not the root
@@ -623,6 +626,20 @@ TEST_CASE("pubkey: certificate chains of the test PKI") {
     auto crit = chain_of({kCert_leafCrit, kCert_interEc}, kCert_rootEc);
     REQUIRE(!crit);
     CHECK(has(crit.error().message, "critical extension 1.2.3.4.5"));
+    // ... unless the caller says it reads that extension itself (the default, and any other OID, change nothing)
+    {
+        const std::vector<Bytes> critChain{unhex(kCert_leafCrit), unhex(kCert_interEc)};
+        auto handled = verify_chain(critChain, unhex(kCert_rootEc), kNow, {{"1.2.3.4.5"}});  // entry 0: the leaf
+        REQUIRE_MESSAGE(handled, (handled ? "" : handled.error().message));
+        CHECK(handled->front().find_extension("1.2.3.4.5") != nullptr);
+        auto other = verify_chain(critChain, unhex(kCert_rootEc), kNow, {{"1.2.3.4.6"}});
+        REQUIRE(!other);
+        CHECK(has(other.error().message, "critical extension 1.2.3.4.5"));
+        // the OIDs are per position: named for the intermediate (entry 1) they do not excuse the leaf
+        auto wrongPosition = verify_chain(critChain, unhex(kCert_rootEc), kNow, {{}, {"1.2.3.4.5"}});
+        REQUIRE(!wrongPosition);
+        CHECK(has(wrongPosition.error().message, "critical extension 1.2.3.4.5"));
+    }
     // a v1 certificate in the chain, a damaged one
     auto v1 = chain_of({kCert_certV1}, kCert_certV1);
     CHECK(!v1);
@@ -679,7 +696,7 @@ TEST_CASE("pubkey: Apple Root CA - G3 and its Worldwide Developer Relations G6 c
     REQUIRE_MESSAGE(bool(chain), msg(chain));
     CHECK(chain->size() == 2);
     CHECK(bool(chain_of({kAppleWwdrG6, kAppleRootCaG3}, kAppleRootCaG3, now)));
-    CHECK(bool(chain_of({kAppleRootCaG3}, kAppleRootCaG3, now)));
+    CHECK(!chain_of({kAppleRootCaG3}, kAppleRootCaG3, now));  // the root alone is no chain
     CHECK(!chain_of({kAppleWwdrG6}, kIsrgRootX1, now));
     CHECK(!chain_of({kAppleWwdrG6}, kCert_rootEc, now));
     auto expired = chain_of({kAppleWwdrG6}, kAppleRootCaG3, unix_time_utc(2040, 1, 1, 0, 0, 0));
@@ -699,7 +716,7 @@ TEST_CASE("pubkey: public RSA roots (RSA-4096 and RSA-2048, SHA-256 self-signatu
     CHECK(isrg->signatureAlgorithm == SignatureAlgorithm::RsaSha256);
     auto self = verify_certificate_signature(*isrg, isrg->key);
     CHECK_MESSAGE(bool(self), msg(self));
-    CHECK(bool(chain_of({kIsrgRootX1}, kIsrgRootX1, now)));
+    CHECK(!chain_of({kIsrgRootX1}, kIsrgRootX1, now));  // the root alone is no chain (its self-signature checked above)
     auto dc = parse_certificate(unhex(kDigiCertGlobalRootG2));
     REQUIRE_MESSAGE(bool(dc), msg(dc));
     CHECK(dc->key.rsaModulus.size() == 256);

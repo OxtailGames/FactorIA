@@ -168,7 +168,8 @@ Result<ProcessResult> run_process(const ProcessOptions& opt) {
             setpgid(0, 0);
 #if defined(__linux__)
         if (opt.dieWithParent) {
-            // prctl is a plain system call (async-signal-safe). The parent may have gone before it was set: then nobody will signal.
+            // prctl is a plain system call (async-signal-safe). The parent may have gone before it was set: then nobody
+            // will signal.
             prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (getppid() != parentPid) _exit(1);
         }

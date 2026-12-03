@@ -1620,7 +1620,11 @@ bool ScriptSystem::Impl::deliver_storage_done() {
                 log(LogLevel::Warn, "script",
                     "storage.setAsync could not write " + j.file.string() + " for key '" + j.key + "': " + j.error);
         }
-        list.push_back(Json::object({{"id", j.id}, {"ok", j.ok}, {"error", j.error}, {"bytes", j.bytes}}));
+        list.push_back(Json::object({{"id", j.id},
+                                     {"ok", j.ok},
+                                     {"error", j.error},
+                                     {"reason", storage_files::reason_name(j.reason)},
+                                     {"bytes", j.bytes}}));
     }
     JSValue lv = I.from_json(list);
     JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "storageDeliver");
@@ -1846,8 +1850,12 @@ void ScriptSystem::set_storage_mode(StorageMode mode) {
     impl_->storage = Json::object();
     impl_->storageLoaded = false;
     impl_->storageCorrupt = false;
+    impl_->storageProblems.clear();
+    impl_->storageCounters.clear();
+    impl_->storeCache.clear();
 }
 StorageMode ScriptSystem::storage_mode() const { return impl_->storageMode; }
+void ScriptSystem::prepare_secret_store() { impl_->prepare_secret_store(); }
 Json ScriptSystem::storage_list() { return impl_->storage_report(); }
 Json ScriptSystem::storage_clear(const std::string& key, bool all) { return impl_->storage_clear_keys(key, all); }
 
@@ -1875,6 +1883,32 @@ bool ScriptSystem::system_reduce_motion() const {
 }
 
 CalendarDate ScriptSystem::today() const { return impl_->date; }
+
+TodayReading ScriptSystem::today(ClockSource source) {
+    Impl& I = *impl_;
+    std::filesystem::path saveFile;
+    if (I.storageMode == StorageMode::Persistent && !fs::user_dir().empty()) saveFile = fs::user_dir() / "clock.json";
+    return I.clock.read(source, I.date, saveFile);
+}
+
+void ScriptSystem::set_live_clock(std::function<ClockReading()> reader) { impl_->clock.set_live(std::move(reader)); }
+
+void ScriptSystem::set_validator_time(std::function<ValidatorTimeReading()> reader) {
+    impl_->clock.set_validator(std::move(reader));
+}
+
+std::string ScriptSystem::advance_clock(double seconds) {
+    Impl& I = *impl_;
+    if (!(seconds >= 0) || seconds > 3.0e9)  // also NaN
+        return "game.advanceClock(seconds) expects a number of seconds from 0 to 3000000000, but got " +
+               std::to_string(seconds) + ". To move the clock back, as a player who cheats would, use game.setDate().";
+    const std::int64_t ms = std::int64_t(seconds * 1000.0 + 0.5);
+    I.clock.test_advance(I.date, ms);
+    set_clock_date(calendar_date_from_unix_ms(unix_ms_from_calendar_date(I.date) + ms, I.date.utcOffsetMinutes));
+    return {};
+}
+
+void ScriptSystem::reboot_clock() { impl_->clock.test_reboot(impl_->date); }
 
 void ScriptSystem::set_start_date(const CalendarDate& date) { impl_->startDate = impl_->date = date; }
 
@@ -1905,7 +1939,7 @@ void ScriptSystem::report_tamper(std::string_view kind, std::string_view detail)
         "app.tampered", Json::object({{"kind", std::string(kind)}, {"detail", std::string(detail)}}), kNullEntity});
 }
 
-void ScriptSystem::set_speed_verdict(bool suspected, double ratio) {
+void ScriptSystem::set_speed_verdict(bool suspected, double ratio, std::string_view voter) {
     Impl& I = *impl_;
     I.speedRatio = ratio;
     if (suspected == I.speedSuspected) return;
@@ -1915,7 +1949,10 @@ void ScriptSystem::set_speed_verdict(bool suspected, double ratio) {
         I.speedAt = Json::object(
             {{"frame", static_cast<std::uint64_t>(I.host->world().frame())}, {"time", I.host->world().time()}});
     }
-    report_tamper("speed", std::format("the clocks differ: steady/platform ratio {:.2f}", ratio));
+    std::string detail = std::format("the clocks differ: steady/platform ratio {:.2f}", ratio);
+    if (voter == "steady" || voter == "platform")
+        detail += std::format(", the wall clock sides with the {} clock", voter);
+    report_tamper("speed", detail);
     if (I.initialized) dispatch_events();
 }
 
@@ -2027,6 +2064,7 @@ void ScriptSystem::reset_app_state() {
     I.pausedBySuspend = false;
     if (I.initialized) I.host->audio().set_paused(false);
     I.date = I.startDate;
+    I.clock.reset_test();
 }
 
 Json ScriptSystem::stats() const {

@@ -127,6 +127,7 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
 
     // Checkers, routes and validator.json.
     register_builtin_validator_parts(app->checkers_, app->routes_);
+    app->checkers_.set_environment(env);
     if (!options.configPath.empty()) {
         if (auto r = load_validator_config(options.configPath, app->checkers_, &app->settings_); !r.ok())
             return r.error();
@@ -141,6 +142,20 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
                           : "validator.json has no store section: every purchase will be refused.");
     for (const std::string& name : app->checkers_.installed())
         FA_INFO("validator", "store {}: {}", name, app->checkers_.find(name)->describe());
+    if (app->settings_.catalog.present) {
+        FA_INFO("validator", "products: {}", app->settings_.catalog.ids());
+    } else {
+        bool real = false;
+        for (const std::string& name : app->checkers_.installed()) real = real || name != "fake";
+        if (real) {
+            const std::string text = "validator.json has no \"products\" section: every purchase of a real store is "
+                                     "refused (no_catalog) until "
+                                     "it lists the products this game sells, {\"products\": {\"<gameProductId>\": "
+                                     "{\"type\": \"consumable\"}}}.";
+            FA_WARN("validator", "{}", text);
+            out.push_back(text);
+        }
+    }
     {
         // The fake store grants anything that looks like a fake receipt: on an address other computers reach, anyone could
         // grant themselves anything.
@@ -181,6 +196,7 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     app->context_.journal = app->journal_.get();
     app->context_.checkers = &app->checkers_;
     app->context_.scores = app->scores_.get();
+    app->context_.catalog = &app->settings_.catalog;
     app->context_.nowMs = options.nowMs ? options.nowMs : std::function<std::int64_t()>(system_now_ms);
     for (const std::string& name : app->checkers_.installed())
         if (app->checkers_.find(name)->enabled()) app->context_.configuredStores.push_back(name);

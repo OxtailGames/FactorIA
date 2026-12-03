@@ -56,6 +56,12 @@ Result<CalendarDate> parse_calendar_date(std::string_view text, std::string_view
 // Days since 1970-01-01 -> year/month/day (the inverse of CalendarDate::days_since_epoch).
 CalendarDate calendar_date_from_days(long days);
 
+// The local calendar date and time of the instant `utcMs` (milliseconds since 1970-01-01 UTC) in a time zone `utcOffsetMinutes`
+// east of UTC (the guarded clock, fa/core/guarded_clock.h, works in instants and shows them as dates with this), and the inverse:
+// the instant of a local date and time (hour, minute and second; the date's own utcOffsetMinutes is applied).
+CalendarDate calendar_date_from_unix_ms(std::int64_t utcMs, int utcOffsetMinutes);
+std::int64_t unix_ms_from_calendar_date(const CalendarDate& local);
+
 // Wall-clock time for logs (never for simulation): milliseconds since 1970-01-01 UTC now, "YYYY-MM-DDTHH:MM:SS.mmmZ" for
 // a time, and the inverse (false when `text` is not that shape; the ".mmm" part is optional on reading).
 std::int64_t unix_time_ms_now();

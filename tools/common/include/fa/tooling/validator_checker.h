@@ -66,9 +66,16 @@ struct CheckOutcome {
                                 int httpStatus = 403);
 };
 
+// Reads one environment variable of the validator's process ("" when it is unset): where a checker finds a secret that must not
+// be written in validator.json (a service account, a private key). It is the server's `ValidatorOptions::env`.
+using StoreEnvLookup = std::function<std::string(const std::string& name)>;
+
 class StoreChecker {
 public:
     virtual ~StoreChecker() = default;
+    // Called by ValidatorCheckers::create, before configure(): the environment the checker reads its secrets from. A checker
+    // that has no secret ignores it.
+    virtual void set_environment(StoreEnvLookup env) { (void)env; }
     // The name of the store and of the validator.json section: "fake", "apple", "google", "steam".
     virtual std::string store() const = 0;
     // Reads the checker's section. `pointer` is its JSON pointer in validator.json ("/fake") for the error messages. Every
@@ -96,7 +103,9 @@ public:
     void add_factory(const std::string& store, StoreCheckerFactory factory);
     std::vector<std::string> names() const;  // the stores that can be configured, sorted
     bool known(const std::string& store) const;
+    // A new checker of this store (null: unknown), with the environment set by set_environment() already given to it.
     std::unique_ptr<StoreChecker> create(const std::string& store) const;
+    void set_environment(StoreEnvLookup env) { env_ = std::move(env); }
 
     // The configured checkers (set by load_validator_config).
     void install(std::unique_ptr<StoreChecker> checker);
@@ -105,11 +114,15 @@ public:
 
 private:
     std::map<std::string, StoreCheckerFactory> factories_;
+    StoreEnvLookup env_;
     std::map<std::string, std::unique_ptr<StoreChecker>> installed_;
 };
 
-// The `fake` checker (validator_fake.cpp) and the one place that registers every checker (validator_builtin.cpp).
+// The `fake` checker (validator_fake.cpp), the `apple` checker (validator_apple.cpp) and the one place that registers every checker
+// (validator_builtin.cpp).
 void register_fake_checker(ValidatorCheckers& checkers);
+void register_google_checker(ValidatorCheckers& checkers);  // validator_google.cpp
+void register_apple_checker(ValidatorCheckers& checkers);   // validator_apple.cpp
 void register_builtin_validator_parts(ValidatorCheckers& checkers, class ValidatorRoutes& routes);
 
 }  // namespace fa

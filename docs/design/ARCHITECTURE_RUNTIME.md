@@ -123,7 +123,9 @@ Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTI
 ## Secret store
 `fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
 not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a
-counter that refuses an older save put back. No script API reaches it yet; it is C++ for the engine's own features.
+counter that refuses an older save put back. The saves use it (`engine/script/src/script_storage.cpp`: key `save`, info
+`factoria.storage.v2`, one counter per `{rollback: true}` key; docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves"); no other
+script API reaches it, the rest is C++ for the engine's own features.
 - **Keys never leave the store.** `secret_store_derive(appId, name, info)` returns HMAC-SHA256(key, info), never the key, so
   a backend whose key cannot be read (a non-extractable WebCrypto key, an Android Keystore key) computes it itself. The
   key is made the first time (32 bytes from the OS CSPRNG, or a key the system makes) together with the counter of the same
@@ -201,6 +203,12 @@ counter that refuses an older save put back. No script API reaches it yet; it is
   Developer ID signature keeps access across updates, an ad hoc one changes with every build, so macOS may ask the player
   to allow access after an update. A sandboxed Mac App Store build reaches the keychain through its team's access group;
   its app data folder is inside its container.
+- **Which store a run uses.** `ScriptHost::storage_secret_store_app()` is empty by default (a script test: no store); the
+  `Engine` returns `project.id`, so the editor, `factoria run` and `storage.list` use the real OS store under the project's
+  id when `FA_SECRET_STORE_DIR` is unset, and a dev machine's saves are sealed for that machine. A local macOS build is ad hoc
+  signed, so after a rebuild the Keychain may ask once more (docs/scripting/SCRIPTING_UI_SCENES.md, "Encrypted saves", on your own machine).
+  Saves: a v1 file is sealed again as v2 at load and the store counter `sv-migrated` marks the device as moved (a v1 file is
+  refused as `rolledBack` after it); a plain `set` never replaces a v2 file or a key with a problem with a v1 one.
 - **Tests never touch the real store.** The library never reads the environment. The hosts do: the doctest main of every
   test executable and the `factoria` binary call `secret_store_use_directory` with `FA_SECRET_STORE_DIR` when it is set
   (ctest gives each test its own `<build>/test-cache/secret-store/<test>`, `base_child_env` passes it to child processes;
@@ -228,6 +236,33 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
 - **The tools** (`fa_tooling`) check the tables and fonts in `factoria validate` (`validate_localization.cpp`, with
   `FontCoverage` from `fa_render`) and register `i18n.export` / `i18n.import` (`translations.cpp`: CSV and XLIFF 1.2 in
   `translations_formats.cpp`). Both read the tables through the same `read_table` (`localization_tables.cpp`).
+
+## The clock the game can trust
+`game.today({ source })` (docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Where the date comes from") has three sources and one rule for tests.
+- **The device clocks** are `fa_platform` (`fa/platform/boot_clock.h`: `boot_clock_now()` and `device_clock_reading()`, one
+  `boot_clock_<platform>` file each, like `local_date.h` a place where the engine reads the real time). The monotonic clock counts
+  the time the device sleeps: Linux and Android `CLOCK_BOOTTIME`, macOS and iOS `mach_continuous_time`, Windows `GetTickCount64`
+  (10 to 16 ms), the web `performance.now()` (best effort: a hidden tab may stop it). The boot id names one start of the device:
+  `/proc/sys/kernel/random/boot_id` on Linux and Android, `kern.bootsessionuuid` (else `kern.boottime`) on Apple systems.
+  Where the system gives none (an Android app that may not read boot_id) and always on Windows (the registry's
+  `PrefetchParameters` `BootId` belongs to the prefetcher: it may be absent or stop counting with SysMain off, and a
+  stale id would make two boots one; that `GetTickCount64` keeps counting across hibernation is to be checked on a
+  Windows machine), `process_session_id()` stands in: random, made once per process, so a run is checked inside and
+  every new run is another boot. The web has no id (browsers stop `performance.now()` in sleep, so a page cannot tell
+  that from a reload): every read there is "another boot", status `unknown`, and only the last time seen is checked.
+- **The guard** is pure logic in `fa_core` (`fa/core/guarded_clock.h`, `guard_clock(anchor, reading)`): the anchor, the tolerance and
+  the verdicts `ok`, `unknown`, `wentBack` and `jumped` are specified in that header's comment and in the script docs, and tested
+  with invented readings. `ScriptClock` (`engine/script/src/script_clock.cpp`) owns the anchor of a run: it saves it to
+  `<user dir>/clock.json` (`fs::write_bytes`, about once a minute, on the first read and on a new boot; a persistent-storage game
+  only, a Memory-storage run keeps it in memory; after a failed write it warns once and tries again a minute of trusted
+  time later) and reads the device through a function the host installs.
+- **The validator source** is `ValidatorTimeSource` in `fa_runtime` (`fa/runtime/validator_clock.h`): `POST /v1/time` through the
+  `ValidatorClient`, one request in flight, the answer applied on whatever thread it arrives on under a lock, advanced with the
+  monotonic clock, refreshed every `kValidatorTimeRefreshMs` and retried after `kValidatorTimeRetryMs` when it failed.
+- **Only a host with a window reads the real clocks** (`EngineConfig::liveClock`, set by the windowed runner and the editor's play
+  mode; the validator client for the time is created when `liveClock` is on and `platform.validator.url` is set). Everything else
+  (tests, headless, `call`, `mcp`, replays) keeps `EngineConfig::date`: every source answers it with status `ok`. A test moves an
+  invented device with `game.advanceClock` / `game.setDate` / `game.rebootClock`; each test starts without one.
 
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works

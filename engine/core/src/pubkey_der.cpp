@@ -120,7 +120,10 @@ Result<Bytes> pem_decode(std::string_view pem, std::string_view label) {
         if (c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;
         body += c;
     }
-    return b64_decode(body, false, true);
+    auto decoded = b64_decode(body, false, true);
+    // The block may be a private key: the base64 text is as good as the key, so it does not stay in the freed string.
+    if (!body.empty()) secure_zero(body.data(), body.size());
+    return decoded;
 }
 
 // ---- DER ------------------------------------------------------------------------------------------------------------

@@ -2475,15 +2475,26 @@
     // raises game.on("tampered") once and restores the last good value. See docs/scripting/SCRIPTING_RENDER_SERVICES.md, "Values that resist a memory editor: `game.secure`".
     secure(value, name) { return secureNumber(value, name); },
     // The calendar date: { year, month, day, weekday (0 = Sunday), hour, minute, second (the local time of day), utcOffsetMinutes,
-    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards) }. The player's
-    // real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed date
-    // (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay.
-    today() {
-      const t = N.today();
+    // iso: "YYYY-MM-DD", utc: { year, month, day, iso } (the date in UTC, the day stores use for their daily boards), clock: { source, status } }.
+    // The player's real local date and time in a game with a window (read again about once a minute, see game.on("dayChanged")); a fixed
+    // date (2026-01-01 00:00:00, or --date) in tests and headless runs; the recorded one in a replay. options.source chooses where it
+    // comes from: "device" (the default: the device's clock as it is), "guarded" (the device's clock checked against the device's
+    // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
+    // project's validator signed). clock.status says how far to trust it.
+    today(options) {
+      let source = "device";
+      if (options !== undefined) {
+        if (!isObj(options) || Array.isArray(options)) throw new Error(`game.today(options) expects an object like { source: "guarded" }, but got ${inspect(options)}`);
+        if (options.source !== undefined) source = options.source;
+      }
+      const sources = ["device", "guarded", "validator"];
+      const code = sources.indexOf(source);
+      if (code < 0) throw new Error(`game.today({ source }): source is "device" (default), "guarded" or "validator", but got ${inspect(source)}${typeof source === "string" && didYouMean(source, sources) ? ` (did you mean "${didYouMean(source, sources)}"?)` : ""}`);
+      const t = N.today(code);
       const pad = (n, w) => String(n).padStart(w, "0");
       const utc = Object.freeze({ year: t[8], month: t[9], day: t[10], iso: `${pad(t[8], 4)}-${pad(t[9], 2)}-${pad(t[10], 2)}` });
       return Object.freeze({ year: t[0], month: t[1], day: t[2], weekday: t[3], hour: t[5], minute: t[6], second: t[7], utcOffsetMinutes: t[4],
-        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc });
+        iso: `${pad(t[0], 4)}-${pad(t[1], 2)}-${pad(t[2], 2)}`, utc, clock: Object.freeze({ source, status: t[11] }) });
     },
     // True while the game's window has the focus (always true on a phone that is in the foreground).
     get focused() { return N.appState()[0]; },
@@ -2596,22 +2607,36 @@
       if (!p) continue;  // asked for by an earlier test file or run
       storageJobs.delete(j.id);
       if (j.ok) p.resolve(j.bytes);
-      else p.reject(new Error(`storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
+      else p.reject(storageError(j.reason, `storage.setAsync(${JSON.stringify(p.key)}) could not write the file: ${j.error}`));
     }
   }
+  // An Error that carries the typed reason of a secret store failure in .reason ("keyLost", "counterLost", "rolledBack",
+  // "unavailable", "busy"); a failure with no reason has none.
+  function storageError(reason, message) {
+    const e = new Error(message);
+    if (reason) e.reason = reason;
+    return e;
+  }
+  // What a native storage call answered: undefined / a job id, or { reason, message } for a secret store failure.
+  function storageThrow(answer) {
+    if (isObj(answer) && typeof answer.reason === "string") throw storageError(answer.reason, answer.message);
+    return answer;
+  }
   function storageReset() { storageJobs.clear(); }
-  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean } -> [compress, encrypt].
+  // The options of set / setAsync: { compress?: boolean, encrypt?: boolean, rollback?: boolean } -> [compress, encrypt, rollback].
   function storageOptions(fn, options) {
-    if (options === undefined || options === null) return [false, false];
+    if (options === undefined || options === null) return [false, false, false];
     if (!isObj(options)) throw new Error(`${fn}: the options must be an object like { compress: true } or { encrypt: true }, but got ${inspect(options)}`);
     for (const k of Object.keys(options)) {
-      if (k === "compress" || k === "encrypt") continue;
-      const sug = closest(k, ["compress", "encrypt"]);
-      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress and encrypt.`);
+      if (k === "compress" || k === "encrypt" || k === "rollback") continue;
+      const sug = closest(k, ["compress", "encrypt", "rollback"]);
+      throw new Error(`${fn}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are compress, encrypt and rollback.`);
     }
-    for (const k of ["compress", "encrypt"])
+    for (const k of ["compress", "encrypt", "rollback"])
       if (options[k] !== undefined && typeof options[k] !== "boolean") throw new Error(`${fn}: ${k} must be true or false, but got ${inspect(options[k])}`);
-    return [options.compress === true, options.encrypt === true];
+    if (options.rollback === true && options.encrypt !== true)
+      throw new Error(`${fn}: rollback needs encrypt: true (the counter lives inside the sealed file); use { encrypt: true, rollback: true}`);
+    return [options.compress === true, options.encrypt === true, options.rollback === true];
   }
   const storage = {
     get(key, fallback, options) {
@@ -2631,12 +2656,13 @@
     },
     isEncrypted(key) { return N.storageIsEncrypted(key); },
     set(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.set(key, value, options)", options);
-      N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt);
+      const [compress, encrypt, rollback] = storageOptions("storage.set(key, value, options)", options);
+      storageThrow(N.storageSet(key, plainForSave("storage.set(key, value)", key, value), compress, encrypt, rollback));
     },
     setAsync(key, value, options) {
-      const [compress, encrypt] = storageOptions("storage.setAsync(key, value, options)", options);
-      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt);
+      const [compress, encrypt, rollback] = storageOptions("storage.setAsync(key, value, options)", options);
+      const id = N.storageSetAsync(key, plainForSave("storage.setAsync(key, value)", key, value), compress, encrypt, rollback);
+      if (isObj(id)) return Promise.reject(storageError(id.reason, id.message));  // the secret store refused before the write began
       return new Promise((resolve, reject) => { storageJobs.set(id, { key, resolve, reject }); });
     },
     size(key) { return N.storageSize(key); },
@@ -2646,6 +2672,24 @@
     keys() { return N.storageKeys().filter((k) => !k.startsWith("factoria.")); },
     clear() { N.storageClear(); },
     get corrupt() { return N.storageCorrupt(); },
+    // The sealed values the secret store did not let open at the load: [{ key, reason, message }] (docs: "Encrypted saves").
+    get problems() { return N.storageProblems(); },
+    resetProtection(key, options) {
+      if (isObj(key) && options === undefined) { options = key; key = undefined; }  // resetProtection({ force: true })
+      if (key !== undefined && (typeof key !== "string" || key === "")) throw new Error(`storage.resetProtection(key?, options?): key must be a non-empty string or nothing, but got ${inspect(key)}`);
+      let force = false;
+      if (options !== undefined && options !== null) {
+        if (!isObj(options)) throw new Error(`storage.resetProtection(key?, options?): the options must be an object like { force: true }, but got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "force") continue;
+          const sug = closest(k, ["force"]);
+          throw new Error(`storage.resetProtection(key?, options?): unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The only option is force.`);
+        }
+        if (options.force !== undefined && typeof options.force !== "boolean") throw new Error(`storage.resetProtection(key?, options?): force must be true or false, but got ${inspect(options.force)}`);
+        force = options.force === true;
+      }
+      storageThrow(N.storageResetProtection(key === undefined ? "" : key, force));
+    },
   };
 
   // rng.create(seed): an independent seeded generator that never touches the world RNG (see rng in docs/SCRIPTING.md).
@@ -4956,18 +5000,18 @@
   const gameApiBase = {
     get paused() { return game.paused; },
     set paused(v) { game.paused = v; },
-    today() { return game.today(); },
+    today(options) { return game.today(options); },
     get focused() { return game.focused; },
     // setDate("2026-10-23"): the date game.today() answers until the test ends (every test starts from the date of the run:
     // 2026-01-01, or --date). An impossible date (2026-02-29) or a wrong shape throws and says what is wrong.
     // The string may carry a time ("2026-10-23T23:59:30"; midnight otherwise) and options.utcOffsetMinutes sets the time zone. A move
     // to another local day sends the "dayChanged" event to game.on listeners once.
     // Test hooks of game.secure and the speed check: tamperSecure(s) damages the first masked copy of `s` as a memory editor would,
-    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio) says what the
-    // windowed player's clock comparison would.
+    // secureBits(s) reads its stored words (they change on every read and write), speedVerdict(suspected, ratio, voter) says what the
+    // windowed player's clock comparison would (voter: "steady" or "platform", the clock the wall clock sided with).
     tamperSecure(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.tamperSecure(s) expects a value made by game.secure(), but got ${inspect(s)}`); st.a0 ^= 0x5a5a5a5a; },
     secureBits(s) { const st = secureStates.get(s); if (!st) throw new Error(`game.secureBits(s) expects a value made by game.secure(), but got ${inspect(s)}`); return [st.a0, st.a1, st.ac]; },
-    speedVerdict(suspected, ratio = 2) { N.testSpeedVerdict(!!suspected, ratio); },
+    speedVerdict(suspected, ratio = 2, voter = "") { N.testSpeedVerdict(!!suspected, ratio, String(voter)); },
     setDate(iso, options = {}) {
       if (typeof iso !== "string") throw new Error(`game.setDate(iso) expects a string like "2026-10-23" or "2026-10-23T23:59:30", but got ${inspect(iso)}`);
       const off = isObj(options) ? options.utcOffsetMinutes : undefined;
@@ -4975,6 +5019,18 @@
       const err = N.testSetDate(iso, off);
       if (err) throw new Error(err);
     },
+    // advanceClock(seconds): real time passes on the invented device the guarded clock reads: its wall clock (the date game.today()
+    // answers) and its monotonic clock move together. After game.setDate(), which moves only the wall clock (a player who sets the clock),
+    // the "guarded" source says "wentBack" or "jumped" and keeps counting from the monotonic clock. rebootClock(): the device restarts (a
+    // new boot, the monotonic clock from 0), so only "not before the last time seen" can be checked. Every test starts without them:
+    // the "guarded" and "validator" sources answer the test's date with status "ok" until one is called; the "validator" source then
+    // answers the time the device really has (what advanceClock made it), which game.setDate() does not change.
+    advanceClock(seconds) {
+      if (typeof seconds !== "number") throw new Error(`game.advanceClock(seconds) expects a number of seconds, like 3600 for an hour, but got ${inspect(seconds)}`);
+      const err = N.testAdvanceClock(seconds);
+      if (err) throw new Error(err);
+    },
+    rebootClock() { N.testRebootClock(); },
     // suspend() / resume(): the app goes to the background and comes back, as on a phone: sends the "suspend" / "resume" event to
     // game.on listeners at once and, with pauseOnSuspend (default), freezes the game and the music in between. focus() / blur():
     // the window gains or loses the focus (game.focused). Every test starts focused and running.

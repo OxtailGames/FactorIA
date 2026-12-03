@@ -336,10 +336,100 @@ job.promise.catch(() => { if (!this.gone && !job.cancelled) scene.load("scenes/l
     file without these commands (a shell, a git client, an editor) sees. Do not put the project folder where a person you
     would not trust with the saves' key can read it, and replace the secret (`project.create_storage_secret {"replace": true}`)
     if it leaks. Keep the secret and the game id for the life of the game: changing either one orphans every sealed save.
+  - **A key the save folder does not hold (secret store, `keyVersion` 2).** Where the engine can reach the operating system's
+    secret store (Keychain on macOS and iOS, the Android Keystore, DPAPI on Windows, the Secret Service on Linux, a
+    non-extractable WebCrypto key on the web; the engine's own run, the exported game and the editor's play, never a script test,
+    which keeps saves in memory), a sealed value's key is HKDF-SHA256 over the project's secret **followed by 32 bytes only the
+    store can compute** (`secret_store_derive(<game id>, "save", "factoria.storage.v2")`: the item is named `save` and the
+    derivation info is `factoria.storage.v2`, fixed for every game; the context of the HKDF is `factoria.storage.v2:` and the
+    storage key). The file says so (`"keyVersion": 2`, in the clear and covered by the authentication, like the counter below).
+    The store's key never leaves it, so a save copied to another device, or a game whose pack was taken apart, does not open
+    there: the secret of `factoria.json` alone is no longer enough. Where there is no store (a host without one, a locked
+    keyring on a Linux with no libsecret session, a refused permission) a plain `encrypt` write of a key that has **no v2 file**
+    falls back to the key of before (`keyVersion` 1, the file has no such field) and logs it once per run. It never does it over
+    a save that is already `keyVersion` 2, nor over a key listed in `storage.problems`: that `set` throws (and `setAsync`
+    rejects) with the reason (`unavailable`, `busy`, ...) and the file stays, because a game that sees an empty value and starts
+    fresh would otherwise replace the player's sealed save with one the store no longer protects; only
+    `storage.resetProtection(key)` or `storage.remove(key)` lift that. A v1 file opens where the store does not answer (`storage.list`
+    shows `keyVersion` and `rollback` for each sealed key), and is **sealed again as v2 at load** once the store answers (below).
+    On the web the engine prepares the store when the engine starts, before the game reads its saves
+    (`ScriptSystem::prepare_secret_store`, called by `Engine::init`, after the save folder was restored from the browser's
+    IndexedDB), because there the browser answers later; sealed values that were read before the answer arrived open on a later
+    frame, a value the game already wrote in that time is kept, and a game that does not encrypt (no secret in `factoria.json`)
+    makes no store call at all.
+  - **From v1 to v2 (the move).** Every `keyVersion` 1 sealed file is written again as v2 at load (atomically, like any write,
+    and a file under another name than its key's is replaced by the new one) when the store answers. When none is left the
+    engine raises the store counter `sv-migrated` to 1: *this device has moved*. From then on a v1 file is refused as
+    `rolledBack` (message: "a v1 save ... the project's secret alone") and left in place, because anyone who extracted the
+    project's secret from the game could otherwise seal a valid v1 file for any key. A file that cannot be sealed again keeps
+    the move pending (a log line names the key and why) and v1 files open as before until it can. A v1 save written while the
+    store was down on a device that had already moved is refused later too; the game decides with `storage.resetProtection(key)`
+    (accept it, it is sealed again as v2 at once) or `storage.remove(key)`. With no store on the device, or the store not
+    answering, nothing changes: v1 files open as before. A saved game moved to another browser, or after the player cleared the site's data, loses the key
+    (`keyLost` below).
+  - **On your own machine.** The editor, `factoria run` and `storage.list` use the real operating system store under the
+    project's id (`project.id`) unless `FA_SECRET_STORE_DIR` names a folder (the tests do), so the saves a dev machine writes
+    are sealed for that machine and do not open on another one. On macOS a build that is not signed with a Developer ID
+    (a local build of the editor is ad hoc signed, the release packages are signed and notarized when the signing secrets are
+    set) has a different code signature after each rebuild, and the Keychain may ask for access to the save key once more; the
+    answer "Always Allow" lasts until the next rebuild. A signed release keeps access across updates.
+  - **Rolling back (`{encrypt: true, rollback: true}`).** A player can put an older copy of a sealed file back (a backup made
+    before a purchase). With `rollback: true` each write of that storage key gets the next number (the highest of the store's
+    counter and the numbers this run already used, plus one), the file carries it (`"counter": N`, authenticated), and after
+    the file is written the secret store's counter for that key is raised to N. A read of a file whose number is **lower**
+    than the store's is refused as `rolledBack` and left where it is. A file whose number is **higher** (a crash between the
+    two writes, or a store that was busy) is accepted and the store's counter catches up at that read; an **empty** counter
+    (a first run on this device, or after `storage.resetProtection(key)`) is not a rollback: the file is accepted and counted
+    from its number. A sealed file of such a key **without a number** (a v1 file, or a copy the player kept from before the key
+    asked for `rollback`) while the store's counter of the key exists and is above 0 is refused as `rolledBack` too (message: an
+    older or downgraded file; one counter read for each such file). If another copy of the game raised the counter between the
+    write of the file and the raise, the write is made again once with the next number, so no file stays below the store's;
+    a second refusal is reported as the counter's. On the web the first `rollback` write of a key name the game has not
+    written before in this session answers `unavailable` once ("try again in a moment"): the browser's counter is made at that
+    moment and a later call (a frame later) finds it; `setAsync` rejects with the same reason, so a game retries it. The granularity is **per storage key, and opt-in**: one counter per key (named `sv-` and the SHA-256 of
+    the key, a name the store allows), raised once per write job and never per frame; a burst of `setAsync` writes to one key
+    raises it once per write, and a save you do not ask to count costs no store I/O. A counter for the whole save folder was
+    not chosen because it would refuse every file you did not write last, and a counter for every key would be an operating
+    system item and a store write per key of a game that keeps hundreds. Ask for it on the few keys that matter (the player's
+    progress, purchases), not on settings.
+  - **Why a save did not open: `storage.problems` and `Error.reason`.** A sealed value the secret store did not let open is not
+    treated as a damaged file: the file **stays where it is** (a keyring unlocked later opens it on the next start), the value
+    is missing, `storage.corrupt` is `true` (so a game that only checks it stays safe), and `storage.problems` lists
+    `{key, reason, message}`. A write the store refuses throws an Error with the same `reason` (a `setAsync` rejects with it;
+    nothing is replaced silently: a new key is never made over a sealed save, and every `set` or `setAsync` of a key listed in
+    `storage.problems` is refused with that key's reason until `storage.resetProtection(key)` or `storage.remove(key)`). The reasons:
+    - `"keyLost"`: the store held the game's save key once and does not now (removed in Keychain Access, the Credential
+      Manager or the keyring, an unencrypted backup restored on a new computer). The sealed saves cannot open on this device.
+      Tell the player; `storage.resetProtection()` makes a new key and keeps the old files aside (`storage.corrupt.json`), and
+      the game starts fresh. Called with no key it is refused unless `storage.problems` has a `keyLost` entry or you pass
+      `{force: true}` (`storage.resetProtection({force: true})`), because it deletes the save key of every sealed save.
+    - `"counterLost"`: the counter of a key with `rollback` was removed (by hand or by a cleaner). Nothing can tell whether the
+      file is the latest, so treat it as suspicious. `storage.resetProtection(key)` accepts the file and starts counting again.
+    - `"rolledBack"`: the file's number is lower than the store's: an older copy of this save was put back. The same
+      `storage.resetProtection(key)` accepts it (ask the player first).
+    - `"unavailable"`: the store does not answer (a locked Linux keyring: the message says to unlock it; no keyring session; a
+      browser that refuses storage). A sealed read waits (the file stays and the next start tries again, and `storage.resetProtection(key)`
+      tries again at once); a write of a key that has no v2 file and no problem, without `rollback`, uses the key of before; a
+      write with `rollback`, or over a v2 file or a key with a problem, throws, because a counter that cannot be raised would let
+      the old file back and a v1 file would replace the sealed one. A store that fails is asked once for a whole load.
+    - `"busy"`: another program or another copy of the game holds the store; try again in a moment. A read stays in `problems`
+      until the next start; a write throws with nothing replaced when the file could not be written, and when the file was
+      written but the store's counter was busy the Error says so (the next start counts it).
+    `storage.resetProtection()` and `storage.resetProtection(key)` are the game's decisions: they accept whatever is in the
+    folder, so ask the player first. Both do nothing where there is no store.
   - **What it protects, and what it does not.** It depends on what the game asks for, and none of it is secrecy or anti-cheat:
     the key necessarily ships inside the game, so anyone who takes the secret out of the pack (or out of the running process)
-    can read and forge saves; the file size is visible; and an older sealed file can be put back (a rollback: keep a counter or
-    a timestamp in the data and check it if that matters). Do not keep passwords or purchase state in it.
+    can read and forge saves (with the store's key, `keyVersion` 2, they must also run on the device that holds it, or have its
+    HMAC computed: a debugger attached to the running game, or a rooted or jailbroken device, can ask the store for it); the file
+    size is visible; and without `rollback: true` an older sealed file can be put back. With it, an older file is refused as
+    long as the store's counter survives (and a file with no number is refused too, so a downgraded copy does not slip in); a v1 file
+    is refused once this device has moved to v2 (above). **Still not refused:** a device with no store (v1 files open there), a
+    store that does not answer (a file with no number opens, a v1 file opens), a player who deletes the store's items
+    (`keyLost` or `counterLost`, as above, and the game decides), the marker (`sv-migrated`) deleted on its own (the store
+    then reports it lost, the engine logs it and v1 files open as before); a player who deletes the file altogether (a missing save is a new game, it cannot be
+    told apart), a rooted Android device that restores the whole app data together with the counter files, a web player who
+    clears the site's data, or an older file when the counter was never made, are not caught. Do not keep passwords or purchase
+    state in it.
     - `storage.set(key, value, {encrypt: true})` alone: a player cannot READ the save with a text or hex editor, and a sealed
       file that was edited (one changed byte, a changed flag, a file moved to another key) is refused. But `storage.get(key)`
       still reads a PLAIN file for that key, because a game that turns encryption on later must keep its players' old saves:

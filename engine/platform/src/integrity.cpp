@@ -10,6 +10,10 @@
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/pack.h"
+#include "fa/platform/boot_clock.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 namespace fa {
 
@@ -110,7 +114,15 @@ std::shared_future<Computed> start_or_get() {
 ClockSample sample_clocks() {
     ClockSample s;
     s.steady = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    s.platform = platform_clock_seconds();
+#ifdef __EMSCRIPTEN__
+    // std::chrono::steady_clock reads performance.now() there, which is also the boot clock (boot_clock_web.cpp): the second
+    // clock is Date.now() (a step of the user's clock longer than a second is dropped by SpeedWatch like a sleep).
+    s.platform = emscripten_date_now() * 1e-3;
+#else
+    // The boot clock (fa/platform/boot_clock.h) is a different OS clock from steady_clock on every other platform.
+    const std::int64_t bootMs = boot_clock_now().monotonicMs;
+    s.platform = bootMs > 0 ? double(bootMs) * 1e-3 : -1.0;  // 0: the system gives no boot clock, nothing to compare
+#endif
     s.wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     return s;
 }

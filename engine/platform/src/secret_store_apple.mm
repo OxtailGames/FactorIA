@@ -194,6 +194,7 @@ std::string system_new_record() {
 }
 
 std::optional<std::string> system_record_status(std::string_view recorded) {
+    t_placed = Placed::Unknown;  // see system_erase
 #if TARGET_OS_OSX
     if (recorded == kRecordLogin) return std::string();
     if (recorded == kRecordDataProtection) {
@@ -292,6 +293,7 @@ Result<void> system_write(const Call& call, Item item, std::string_view name, st
 
 Result<void> system_erase(const Call& call, Item item, std::string_view name, SecretStoreFailure& why) {
     const std::string account = item_account(item, name);
+    t_placed = Placed::Unknown;  // system_new_record only trusts the keychain this thread's last read or write used
     for (Where where : places(call)) {
         CF q(item_query(call.appId, account, where));
         const OSStatus status = SecItemDelete(static_cast<CFDictionaryRef>(q.ref));

@@ -1806,7 +1806,10 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                     "reads or writes the save folder, so a stale save cannot change a test result. `damaged` lists key "
                     "files that do not "
                     "parse or, for an encrypted one, do not authenticate (edited, damaged, or written with another "
-                    "storage.encryptionSecret). Example: storage.list {}",
+                    "storage.encryptionSecret; a `reason` (keyLost, counterLost, rolledBack, unavailable, busy) says "
+                    "that the secret store, not the file, kept it from opening). A sealed key also has `keyVersion` "
+                    "(1: the key of the project's secret alone, 2: mixed with a key of the system's secret store) and "
+                    "`rollback: true` when its writes are counted. Example: storage.list {}",
                     parse_schema(R"({"type":"object","properties":{}})"), true, "script"},
                    [&I](const Json&) { return I.scripts.storage_list(); });
 

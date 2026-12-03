@@ -5,8 +5,10 @@
 
 #include "fa/core/build_info.h"
 #include "fa/core/hash.h"
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/validator_checker.h"
+#include "fa/tooling/validator_config.h"
 #include "fa/tooling/validator_journal.h"
 
 namespace fa {
@@ -112,6 +114,29 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         return ctx.error(req, 403, "store_disabled", "The store \"" + store + "\" is switched off on this validator.",
                          checker->describe());
 
+    // The product, its type and the store's id for it come from validator.json's "products", never from the request: a body that
+    // names an expensive product with a cheap item's store id and receipt would pass every check below. Without a catalog only
+    // the fake store (tests) works, with what the request says.
+    const ValidatorProduct* product = nullptr;
+    if (ctx.catalog && ctx.catalog->present) {
+        product = ctx.catalog->find(c.productId);
+        if (!product) {
+            FA_WARN("validator", "purchase of the product \"{}\" refused: it is not in validator.json's products ({})",
+                    c.productId, ctx.catalog->ids());
+            return ctx.error(req, 403, "unknown_product",
+                             "The product \"" + c.productId + "\" is not one this validator sells.",
+                             "Check the product id of the game; the validator's log lists the ids it knows.");
+        }
+        c.storeProductId = product->store_id(store, c.productId);
+        c.productType = purchase_kind_name(product->type);
+    } else if (store != "fake") {
+        return ctx.error(req, 403, "no_catalog",
+                         "This validator has no product catalog, so it cannot tell what a receipt may buy.",
+                         "Add a \"products\" section to the server's validator.json, for example {\"products\": "
+                         "{\"<gameProductId>\": {\"type\": \"consumable\", \"" +
+                             store + "\": \"<the store's id>\"}}}.");
+    }
+
     // A transaction that was granted answers the same entitlement again, and nothing is granted twice, but only for the receipt
     // it was granted with: transaction ids are easy to guess, so an id alone proves nothing.
     const std::string receiptHash = c.receipt.empty() ? std::string() : sha256_hex(c.receipt);
@@ -122,7 +147,11 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
                              "The transaction \"" + c.transactionId + "\" was granted for the product \"" +
                                  earlier->productId + "\", not \"" + c.productId + "\".",
                              "A transaction belongs to one product: check the catalog ids of the game.");
-        if (!receiptHash.empty() && receiptHash == earlier->receiptHash)
+        // A subscription whose recorded period has ended is asked again, with the same receipt too: the store may have renewed
+        // it (or extended it in a grace period) since, which only its checker knows.
+        const bool periodEnded =
+            earlier->kind == PurchaseKind::Subscription && earlier->expiresAtMs && *earlier->expiresAtMs <= c.nowMs;
+        if (!receiptHash.empty() && receiptHash == earlier->receiptHash && !periodEnded)
             return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
         // Another receipt (or a grant written without a hash): the store's checker decides below.
     }
@@ -141,7 +170,24 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         return ctx.error(req, 403, "product_mismatch",
                          "The store says the purchase is for \"" + p.productId + "\", the game asked for \"" +
                              c.storeProductId + "\".",
-                         "Check the storeIds of the product in factoria.json platform.products.");
+                         "The store id of the product in validator.json's products must be the one the store sells.");
+    if (product && p.kind != product->type)
+        return ctx.error(req, 403, "product_mismatch",
+                         std::string("The store says the purchase is a ") + purchase_kind_name(p.kind) +
+                             ", the validator's catalog says the product is a " + purchase_kind_name(product->type) +
+                             ".",
+                         "The type of the product in validator.json's products must be the one set in the store.");
+
+    if (earlier && earlier->kind == PurchaseKind::Subscription && p.kind == PurchaseKind::Subscription &&
+        p.expiresAtMs) {
+        // A renewal of a subscription granted before: the same grant with the new end of the period.
+        auto renewed = ctx.journal->extend(store, earlier->transactionId, *p.expiresAtMs, receiptHash, ctx.nowMs());
+        if (!renewed.ok())
+            return ctx.error(req, 503, "journal_unavailable",
+                             "The validator could not record the renewal: " + renewed.error().message,
+                             "The game keeps the purchase and asks again. " + renewed.error().hint, true);
+        return ctx.ok(req, "purchase", entitlement_fields(renewed->record, true));
+    }
 
     GrantRecord g;
     g.store = store;

@@ -186,20 +186,22 @@ struct ValidatorServer::Impl {
             const auto bodyStart = Clock::now();
             const std::size_t bodyAtStart = body.size();
             while (body.size() < head.contentLength) {
+                const std::ptrdiff_t n =
+                    net::recv_some(s, chunk, std::min(sizeof chunk, head.contentLength - body.size()));
+                if (n <= 0) return false;
+                body.append(chunk, static_cast<std::size_t>(n));
+                if (body.size() >= head.contentLength) break;
+                // Checked after the read, on what has arrived: a client that sends a byte every few seconds would
+                // otherwise hold a worker for the whole deadline.
                 const auto now = Clock::now();
                 if (now > bodyDeadline) return false;
                 if (bodyLimit > kDefaultBodyBytes) {
-                    // A client that sends a byte every few seconds would hold a worker for the whole deadline.
                     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - bodyStart).count();
                     if (ms > kLargeBodyGraceMs && static_cast<unsigned long long>(body.size() - bodyAtStart) * 1000ull <
                                                       static_cast<unsigned long long>(kLargeBodyMinBytesPerSec) *
                                                           static_cast<unsigned long long>(ms))
                         return false;
                 }
-                const std::ptrdiff_t n =
-                    net::recv_some(s, chunk, std::min(sizeof chunk, head.contentLength - body.size()));
-                if (n <= 0) return false;
-                body.append(chunk, static_cast<std::size_t>(n));
             }
         } else if (head.method != "GET" && head.method != "HEAD") {
             ValidatorResponse r;

@@ -25,7 +25,9 @@ Result<void> write_private(std::string_view path, std::string_view bytes);
 // exists at `path` (a symlink there is never followed). For a secret that must never replace another file. The bytes go to a
 // private temporary file next to it, which is flushed to disk and then given the name only if nothing has it (POSIX: link();
 // Windows: MoveFileExW without replace), so the file appears complete or not at all; a failure removes the temporary file.
-// On a file system without hard links (some FUSE and network mounts) the name is checked, then renamed.
+// On a file system without hard links (some FUSE and network mounts) the name is checked, then renamed. A leftover temporary
+// file of a crashed write is removed by the next write to the same target once it is a minute old (a younger one may be
+// another writer's, still in flight).
 Result<void> write_private_new(std::string_view path, std::string_view bytes);
 
 // Makes an existing FILE readable by its owner only (0600 / the protected DACL above), for a file a tool created with the

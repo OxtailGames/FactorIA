@@ -1,5 +1,8 @@
 #include "fa/tooling/validator_config.h"
 
+#include <algorithm>
+#include <optional>
+
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "util.h"
@@ -91,7 +94,87 @@ Result<void> read_server_section(const Json& section, const std::string& source,
     return {};
 }
 
+Result<void> read_products_section(const Json& section, const std::string& source,
+                                   const std::vector<std::string>& stores, ValidatorCatalog& out) {
+    const std::string pointer = "/products";
+    constexpr std::size_t kMaxProducts = 10000;
+    const char* example =
+        "Write \"products\": {\"gems_100\": {\"type\": \"consumable\", \"apple\": \"com.example.gems100\"}}.";
+    if (!section.is_object())
+        return make_error(source + " " + pointer + ": the products section must be an object keyed by product id.",
+                          example);
+    if (section.size() > kMaxProducts)
+        return make_error(source + " " + pointer + ": " + std::to_string(section.size()) + " products; at most " +
+                              std::to_string(kMaxProducts) + " are accepted.",
+                          "Remove the products this game does not sell.");
+    const std::string kinds = "\"consumable\", \"nonConsumable\" or \"subscription\"";
+    ValidatorCatalog catalog;
+    catalog.present = true;
+    for (auto it = section.begin(); it != section.end(); ++it) {
+        const std::string where = source + " " + pointer + "/" + it.key();
+        if (it.key().empty() || it.key().size() > 256)
+            return make_error(source + " " + pointer + ": a product id must have 1 to 256 characters.", example);
+        if (!it.value().is_object())
+            return make_error(where + ": a product must be an object with \"type\" and optional store ids.", example);
+        ValidatorProduct product;
+        bool hasType = false;
+        for (auto f = it.value().begin(); f != it.value().end(); ++f) {
+            if (f.key() == "type") {
+                const auto kind =
+                    f.value().is_string() ? purchase_kind_from_name(f.value().get<std::string>()) : std::nullopt;
+                if (!kind)
+                    return make_error(where + "/type: " + f.value().dump() + " is not a product type.",
+                                      "Use " + kinds + ".");
+                product.type = *kind;
+                hasType = true;
+            } else if (std::find(stores.begin(), stores.end(), f.key()) != stores.end()) {
+                if (!f.value().is_string() || f.value().get<std::string>().empty() ||
+                    f.value().get<std::string>().size() > 256)
+                    return make_error(where + "/" + f.key() +
+                                          ": must be the store's product id, a string of 1 to 256 "
+                                          "characters.",
+                                      "Leave it out when the store sells the product under the game's id (\"" +
+                                          it.key() + "\").");
+                product.storeIds[f.key()] = f.value().get<std::string>();
+            } else {
+                std::vector<std::string> keys = stores;
+                keys.push_back("type");
+                return make_error(where + "/" + f.key() + ": unknown key of a product.",
+                                  did_you_mean(f.key(), keys) + " Keys: \"type\" and the stores (" +
+                                      join(stores, ", ") + ").");
+            }
+        }
+        if (!hasType)
+            return make_error(where + "/type: the product has no type.",
+                              "Add \"type\": " + kinds + ": the validator checks the store's receipt against it.");
+        catalog.products[it.key()] = std::move(product);
+    }
+    out = std::move(catalog);
+    return {};
+}
+
 }  // namespace
+
+std::string ValidatorProduct::store_id(const std::string& store, const std::string& gameId) const {
+    const auto it = storeIds.find(store);
+    return it == storeIds.end() ? gameId : it->second;
+}
+
+const ValidatorProduct* ValidatorCatalog::find(const std::string& gameId) const {
+    const auto it = products.find(gameId);
+    return it == products.end() ? nullptr : &it->second;
+}
+
+std::string ValidatorCatalog::ids() const {
+    std::string out;
+    int n = 0;
+    for (const auto& p : products) {
+        if (n++ == 20) return out + ", ...";
+        if (!out.empty()) out += ", ";
+        out += p.first;
+    }
+    return out;
+}
 
 Result<void> parse_validator_config(const std::string& text, const std::string& source, ValidatorCheckers& checkers,
                                     ValidatorServerSettings* settings) {
@@ -117,10 +200,22 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
             if (settings) settings->scores = it.value();
             continue;
         }
+        if (it.key() == "products") {
+            ValidatorServerSettings local;
+            // A store key is any store this validator can check, or "steam", which has its section in a later checker.
+            std::vector<std::string> stores = names;
+            if (std::find(stores.begin(), stores.end(), "steam") == stores.end()) stores.push_back("steam");
+            std::sort(stores.begin(), stores.end());
+            if (auto r = read_products_section(it.value(), source, stores, (settings ? *settings : local).catalog);
+                !r.ok())
+                return r.error();
+            continue;
+        }
         if (!checkers.known(it.key()))
-            return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a store this validator knows.",
-                              "The sections of validator.json are store names (and \"server\", \"scores\"). " +
-                                  did_you_mean(it.key(), names));
+            return make_error(
+                source + " " + pointer + ": \"" + it.key() + "\" is not a store this validator knows.",
+                "The sections of validator.json are store names, \"server\", \"products\" and \"scores\". " +
+                    did_you_mean(it.key(), names));
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());
         if (auto r = checker->configure(it.value(), pointer); !r.ok())
             return make_error(source + " " + r.error().message, r.error().hint);

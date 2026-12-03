@@ -27,9 +27,11 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
-// The child's report (`factoria run --json`) is read up to this size; a longer one is cut and the replay is refused as unreadable.
+// The child's report (`factoria run --json`) is read up to this size; a longer one is cut and the replay is refused as
+// unreadable.
 constexpr std::size_t kMaxReportBytes = 16u << 20;
-// A recording older than this is an orphan of a crashed run: the longest replay is 600 s (the ceiling of wallSeconds), plus a margin.
+// A recording older than this is an orphan of a crashed run: the longest replay is 600 s (the ceiling of wallSeconds),
+// plus a margin.
 constexpr int kOrphanRecordingSeconds = 600 + 300;
 
 struct Bad {
@@ -107,7 +109,8 @@ std::string trim_text(std::string s, std::size_t maxChars) {
     return s;
 }
 
-// Waits for the answer, up to `seconds` + 5; `cancel` set (the server is stopping) ends the wait at once with `cancelled`.
+// Waits for the answer, up to `seconds` + 5; `cancel` set (the server is stopping) ends the wait at once with
+// `cancelled`.
 HttpResponse send_sync(HttpClient& client, HttpRequest request, double seconds, const CancelFlag& cancel,
                        bool& cancelled) {
     auto promise = std::make_shared<std::promise<HttpResponse>>();
@@ -415,8 +418,8 @@ std::optional<Refusal> check_limits(const PlatformLeaderboard& board, long long 
 // What the wrapper prints on stderr when `ulimit` refuses a limit.
 constexpr const char* kLimitMarker = "fa-validator-limit-not-set:";
 
-// The child's wrapper says on stderr which `ulimit` it could not set (one line each): takes those lines out of `text` (they are
-// not the replay's words) and returns what they name, "CPU" and/or "memory".
+// The child's wrapper says on stderr which `ulimit` it could not set (one line each): takes those lines out of `text`
+// (they are not the replay's words) and returns what they name, "CPU" and/or "memory".
 std::vector<std::string> take_limit_markers(std::string& text) {
     std::vector<std::string> limits;
     const std::string marker = kLimitMarker;
@@ -604,7 +607,7 @@ ValidatorResponse ValidatorScores::handle(const ValidatorRequest& req, Validator
             if (cur >= settings_.maxConcurrent) {
                 ValidatorResponse busy =
                     ctx.error(req, 503, "busy",
-                              "The validator is working on " + std::to_string(cur) + " scores already (at most " +
+                              "There are " + std::to_string(cur) + " scores in progress (at most " +
                                   std::to_string(settings_.maxConcurrent) + " at a time).",
                               "Try again in a few seconds.", true);
                 busy.headers.emplace_back("Retry-After", "5");

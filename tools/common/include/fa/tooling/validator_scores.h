@@ -5,7 +5,8 @@
 //      from the request) and reads the board's declaration from that copy's factoria.json (proof, limits),
 //   2. refuses what the declared limits make impossible (a score above maxScore, a run shorter than minTimeMs) without any replay,
 //   3. for a replay: unpacks the recording (bounded), runs `factoria run <build> --headless --frames N --input F --seed S --json` in
-//      a child process of its own (wall-clock and CPU limits, a memory cap on Linux, at most `maxConcurrent` replays and Steam forwards at a time: more is
+//      a child process of its own (wall-clock and CPU limits, a memory cap on Linux, at most `maxConcurrent` replays and Steam
+//      forwards at a time: more is
 //      "busy", retryable) and accepts only when the run's own report lists a submit of EXACTLY this board, score, level, time and
 //      frame,
 //   4. puts an accepted score on the store's board through the store's server-side API where there is one (Steam's
@@ -41,7 +42,8 @@
 namespace fa {
 
 // The connections the server answers at the same time (validator_server.cpp). A replay holds one of them for up to
-// `wallSeconds` and a Steam forward for up to 40 s, so the two together take at most kScoresMaxConcurrent of them: /v1/purchase and /v1/health always find a free worker.
+// `wallSeconds` and a Steam forward for up to 40 s, so the two together take at most kScoresMaxConcurrent of them:
+// /v1/purchase and /v1/health always find a free worker.
 inline constexpr int kValidatorServerWorkers = 8;
 inline constexpr int kScoresMaxConcurrent = kValidatorServerWorkers - 2;
 

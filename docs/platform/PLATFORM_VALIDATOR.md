@@ -16,10 +16,11 @@ not trust the client (scores, the time), each on its own route.
  game  <-- signed entitlement --                       journal (grants.jsonl)
 ```
 
-Which stores can be checked: the validator knows a **store checker** per store, named in `validator.json` (below). This page
-describes the frame and the `fake` checker, which accepts the fake backend's receipts so a game's whole purchase path can be
-tried with no store account. A checker for a real store is one more file and one more section of `validator.json`: until the
-section exists the validator answers a purchase of that store with a signed `store_not_configured` refusal.
+Which stores can be checked: the validator knows a **store checker** per store, named in `validator.json` (below). Two ship:
+`fake`, which accepts the fake backend's receipts so a game's whole purchase path can be tried with no store account, and
+`apple`, which checks App Store purchases (see "Apple" below). A checker for another store is one more file and one more
+section of `validator.json`: until the section exists the validator answers a purchase of that store with a signed
+`store_not_configured` refusal.
 
 ### Run it
 
@@ -135,24 +136,214 @@ repository and out of the validator's data folder.
 
 ### `validator.json`
 
-The server's own configuration, on the server (never in the game project, never exported: later store checkers keep the stores'
-credentials in it). Its top-level keys are **store names**; each value is that store's settings. An unknown key is an error that
+The server's own configuration, on the server (never in the game project, never exported). It holds no secret: the Apple key is
+read from an environment variable it only names. Its top-level keys are **store names**; each value is that store's settings. An unknown key is an error that
 names the file, the JSON pointer and the closest store name (`"fak"`: did you mean `fake`?), and the server does not start.
 
 ```json
 { "fake": { "enabled": true } }
 ```
 
+or, for the App Store:
+
+```json
+{ "apple": { "bundleId": "com.example.game", "serverApi": { "issuerId": "57246542-96fe-1a63-e053-0824d011072a", "keyId": "ABCDE12345", "privateKeyEnv": "APPLE_IAP_KEY" } } }
+```
+
 | Section | Settings |
 |---|---|
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
+| `products` | Not a store: the catalog (below). |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
+| `google` | Google Play: `enabled` (boolean, default true), `packageName`, `licenseKey` and `developerApi` (`{"serviceAccountEnv": "<variable>"}`). Needs `packageName` and at least one of the other two; see "Google Play" below. |
+| `apple` | The App Store (StoreKit 2). `bundleId` (text, required unless `enabled` is false) is the app's bundle id; `enabled` (boolean, default true); `allowSandbox` (boolean, default false) accepts sandbox and TestFlight purchases, for a validator used for testing; `serverApi` (object, optional) turns on the online check: `issuerId`, `keyId` and `privateKeyEnv`, the NAME of the environment variable that holds the App Store Connect key. See "Apple" below. |
+
+#### `products`: what the validator sells
+
+The purchase route believes the server's catalog, never the request. A patched game that bought a cheap item could otherwise send
+the expensive product's id with the cheap item's store id and receipt, and every check would pass.
+
+```json
+{ "apple": { "bundleId": "com.example.game" },
+  "products": {
+    "gems_100":   { "type": "consumable", "apple": "com.example.gems100", "google": "gems_100_gp" },
+    "remove_ads": { "type": "nonConsumable" },
+    "vip":        { "type": "subscription", "apple": "com.example.vip.monthly", "google": "vip_monthly" } } }
+```
+
+The key is the game's product id (the `id` of `platform.products`). `type` (required) is `"consumable"`, `"nonConsumable"` or
+`"subscription"`. Each store key (`apple`, `google`, `steam`, `fake`) is the id that store sells the product under and defaults to
+the game's id. Unknown keys, a missing `type` and a value of the wrong type stop the start with the JSON pointer and a "did you mean".
+
+For every purchase the route takes the store id and the type from this entry, never from the body: a product that is not in the
+catalog is a signed `unknown_product` (its message names only the id the client sent; the server's log lists the ids that exist), a
+receipt for another store id than the catalog's is `product_mismatch`, and so is a receipt whose proven kind (a store receipt or answer
+decides it) differs from the catalog's `type`. The `storeProductId` and `productType` that `platform.products` makes the game send are
+still accepted, so a game built before this change keeps talking to the server, but the server ignores both.
+
+A `validator.json` without `products` keeps working only for the `fake` store (tests; it then takes the request's fields as before). Any
+real store is refused with a signed `no_catalog` that says to add `products`, and the start logs that once (and puts it in the status
+`warnings`); the server still starts, so `/v1/health`, `/v1/time` and the fake store stay available while the file is fixed.
 
 | `scores` | Not a store: the builds the validator can replay a score on, the child process's limits and the Steam forward. See [Scores](#scores-a-leaderboard-entry-with-a-proof). |
 
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
 fake backend (`platform.set_fake`).
+
+### Google Play
+
+The `google` section makes the validator check purchases made with the Google Play plugin (store name `google`). It can check in two ways, and
+uses both when both are configured:
+
+```json
+{
+  "google": {
+    "packageName": "com.example.mygame",
+    "licenseKey": "MIIBIjANBgkqhkiG9w0BAQEF...",
+    "developerApi": { "serviceAccountEnv": "GOOGLE_PLAY_SERVICE_ACCOUNT" }
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `enabled` | Boolean, default `true` (the section being there is the operator's wish to check Google purchases). `false` refuses every Google purchase with `store_disabled`. |
+| `packageName` | The app's package name (`com.example.mygame`), the one of the Android export. A receipt or an answer for another package is refused. |
+| `licenseKey` | The app's licence key: Play Console, your app, Monetize with Play, Monetization setup, "Licensing". Base64 of the public key (the text Play Console shows) or a PEM `-----BEGIN PUBLIC KEY-----` block; RSA only. It is public, not a secret. |
+| `developerApi` | `{"serviceAccountEnv": "<NAME>"}`: the **name** of an environment variable that holds the service account's JSON key (the file Google Cloud gives you). The key is never written in `validator.json`; no log line, error or status repeats it. The variable is read **once, when the validator starts**: a variable that is missing or empty, or JSON that is not a service account, stops the start with an error that names the pointer; to change the account (a rotated key) change the variable and restart the validator. |
+
+**Offline (`licenseKey`).** The game's plugin sends the purchase as `{"signedData": "<the purchase JSON>", "signature": "<base64>"}`. The
+validator checks the SHA1withRSA signature with the licence key and then that the signed JSON names this `packageName`, this product (the
+catalog entry's `storeIds.google`) and this purchase token. It catches a receipt that was made up or changed (another product, another app,
+another token) and a purchase that was cancelled when the receipt was made. It cannot know what happened after: a refund, a charge-back, a
+subscription that was cancelled or ran out, a token that was used before. Reusing a valid receipt for the same transaction is caught by
+the validator's own journal (`duplicate: true`). A **subscription cannot be granted from the receipt alone** (it says nothing about renewals or
+the end of the period): without `developerApi` it is refused with `developer_api_required`.
+
+**Online (`developerApi`).** The validator signs a JWT (RS256) with the service account's key, exchanges it at
+`https://oauth2.googleapis.com/token` for an access token (scope `androidpublisher`; kept until a minute before it expires, one request at a time
+for all of the server's threads, and renewed after a `401`), and asks Google about the purchase token: `purchases.products.get` for a
+consumable or non-consumable, `purchases.subscriptionsv2.get` for a subscription. The answer is the state **now**: refunded or cancelled
+(`purchase_voided`), pending (`pending`), a consumable whose token was already consumed (`already_consumed`) and, for a subscription, its state and
+expiry (`expiresAt` of the answer is the line item's `expiryTime`; a subscription in its grace period is granted for 24 hours at a time). Set
+up: in Google Cloud create a service account and a JSON key, turn on the Google Play Android Developer API for its project, and in Play Console,
+Users and permissions, invite the service account's email with access to the app and the "View financial data" permission (it can take
+hours to apply). With both settings the receipt is checked first (a forged one costs no call to Google) and Google's answer decides; the
+online check also works without a receipt.
+
+**What the product is does not come from the game.** The route takes the product's type from the `products` catalog of `validator.json`
+(never from the request's `productType`), and a patched game could send anything, so the type only says which question to ask first. A signed receipt that has `autoRenewing` is a subscription's whatever
+the game says (without `developerApi` it is refused with `developer_api_required`, never granted as a consumable that does not end).
+Online, the validator asks the endpoint the type points to, and when Google does not know the token there, asks the other one; what
+is granted is what Google answered for (a subscription with its `expiresAt`, or a one-time product). A consumable's
+`consumptionState` "consumed" is refused for every product that is not a subscription (`already_consumed`), whatever type the game
+claims. Google can leave the product out of a one-time purchase's answer: without `licenseKey` (no signed receipt to name it) that
+answer is refused with `product_mismatch`, so set both for a fail-closed check.
+
+**A renewal.** A subscription is granted until the end of the period Google reports (a grace period: 24 hours at a time). When that
+time has passed and the game asks about the same transaction again, the validator asks Google again, even for the
+same receipt: the answer carries the new `expiresAt` (see "What it stores"). One that Google says ended is refused.
+
+**The transaction id is the purchase token**, not the order id: it is what the plugin sends as `transactionId`, it is the key of the Developer
+API and it is unique per purchase, while a subscription's renewals get new order ids on the same token. The answer carries the id the game
+sent (after the receipt, if any, was checked to name it).
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `store_disabled` | `"enabled": false`. | no |
+| `invalid_receipt` | No receipt (offline only), not the `{signedData, signature}` JSON, a signature that is not base64, or an unknown subscription state. | no |
+| `invalid_signature` | The signature does not verify with the licence key. | no |
+| `package_mismatch` | The signed purchase is for another app. | no |
+| `product_mismatch` | The receipt or Google's answer is for another product than the one the game asked for. | no |
+| `transaction_mismatch` | The receipt's purchase token is not the one the game sent (`409`). | no |
+| `purchase_canceled` | The receipt says the purchase was cancelled or refunded. | no |
+| `pending` | The payment is not complete (`409`): grant nothing yet, the store delivers it again. | yes |
+| `developer_api_required` | A subscription with no `developerApi`. | no |
+| `purchase_not_found` | Google does not know the token (HTTP 400, 404 or 410). | no |
+| `purchase_voided` | Google says refunded or cancelled. | no |
+| `already_consumed` | A consumable's token was consumed before. | no |
+| `subscription_expired`, `subscription_on_hold` | Ended, paused or on hold (the renewal payment failed). | no |
+| `store_unavailable` | Google or its token server is unreachable, answered 5xx, or refused the validator's service account or permissions (`503`). The answer says only "Google Play cannot be asked right now": what happened (the service account's email, the environment variable, what Google said, what permission is missing) goes to the validator's log, never to the player's game. After a failed request for an access token the validator answers at once for 5 seconds instead of making every waiting request try again. | yes |
+
+`environment` of a granted purchase is `"sandbox"` for a test purchase (the Developer API says so) and `"production"` otherwise; from the receipt alone
+it is `"unknown"`, because a signed receipt does not tell test from real.
+
+### Apple
+
+The `apple` checker decides whether a StoreKit 2 **signed transaction** is a real purchase of your app. The game sends it as the
+receipt: on Apple platforms the purchase plugin sends `Transaction.jwsRepresentation` and `String(transaction.id)` as the
+`transactionId`. Nothing else is needed on the server for the offline check: no Apple account, no network.
+
+**What is checked, offline, every time** (each refusal is a signed error with a stable `code`, a message and a hint):
+
+| Code | When |
+|---|---|
+| `invalid_receipt` | The receipt is empty, is not a JWS, is not signed with ES256, has no `x5c` certificate chain, has a payload that is not a transaction, or a quantity that is not a count. |
+| `untrusted_certificate_chain` | The `x5c` chain does not end at **Apple Root CA - G3** (pinned in the validator's source; its SHA-256 is `63343abf...e9179`), is expired, or is not issued as it claims. |
+| `not_an_app_store_certificate` | The leaf lacks Apple's receipt-signing extension (`1.2.840.113635.100.6.11.1`) or the intermediate lacks Apple's developer-relations marker (`1.2.840.113635.100.6.2.1`): another certificate of Apple's (one that signs apps, say) cannot vouch for a purchase. |
+| `invalid_signature` | The signature does not verify with the leaf's key: the receipt was changed after Apple signed it. |
+| `bundle_mismatch` | The transaction is for another app than the section's `bundleId`. |
+| `transaction_mismatch` (`409`) | The transaction is not the one the game named. |
+| `product_mismatch` | The product is not the store id the game asked for (`storeIds` of the catalog). |
+| `environment_not_allowed` | `Sandbox` (TestFlight, sandbox testers) without `allowSandbox`, or an environment the validator does not know (`Xcode` counts as a sandbox one, but see "Sandbox and Xcode" below). |
+| `purchase_revoked` | The transaction has a `revocationDate` (a refund or a family-sharing change). |
+| `unsupported_product_type` | The transaction type is not Consumable, Non-Consumable, Auto-Renewable Subscription or Non-Renewing Subscription. |
+| `receipt_from_future` | `signedDate` is more than five minutes ahead of the server's clock. |
+| `subscription_expired` | A subscription whose `expiresDate` has passed. |
+| `store_disabled` | The section says `"enabled": false`. |
+
+The chain is judged at the time Apple **signed** the receipt (`signedDate`, never later than now): a signing certificate that has
+expired since still vouches for what it signed while it was valid, which is what lets a purchase made last year still be checked.
+`signedDate` is unproven until the signature verifies and the only thing it moves is that date: it cannot make a chain valid that
+was never valid. The price is that whoever got hold of the private key of a leaf that has since expired could sign receipts dated
+inside that leaf's validity, and the offline check would grant them. The online check (`serverApi`, below) closes that gap: Apple's own
+answer decides there. A receipt of
+the types above becomes a granted purchase of kind `consumable`, `nonConsumable` or `subscription` (with `expiresAt`) and the
+transaction's `quantity`; `environment` is `production`, `sandbox` or `test`.
+
+**What the offline check cannot see:** a refund or revocation Apple recorded after it signed the receipt. The receipt in the
+player's hands stays valid forever. For a game that must not grant a refunded purchase, turn on the online check.
+
+**The online check (`serverApi`).** The validator asks Apple's **App Store Server API** (`GET /inApps/v1/transactions/{id}`) for the
+same transaction, with a token it signs with your App Store Connect In-App Purchase key, verifies Apple's answer exactly as the
+receipt and requires that it agrees (same transaction, product and app); then the same rules above apply to Apple's answer, so a
+revocation is refused with `purchase_revoked` and an ended subscription with `subscription_expired`. It asks production first
+and, only when `allowSandbox` is on and Apple says it has no such transaction (error `4040010`), the sandbox. The server's own
+failures are refusals that are **retryable**, so the game keeps the purchase unfinished and asks again later; none of them is ever a
+grant:
+
+| Code | When |
+|---|---|
+| `store_unreachable` | No connection, a timeout or no answer (`503`, retryable). |
+| `store_unauthorized` | Apple answered `401`: the key, the issuer id or the key id is wrong, or the server's clock is (`503`, retryable). |
+| `store_unavailable` | Apple answered `429` or a `5xx` (`503`, retryable). |
+| `store_bad_answer` | Apple's answer has no `signedTransactionInfo`, is not JSON, or is about another transaction than the receipt (`503`, retryable). |
+| `transaction_not_found` | Apple has no such transaction (`4040010`) in production (or the sandbox). |
+| `store_rejected` | Apple refused the request for another reason (the message has Apple's error code). |
+
+The key never goes into `validator.json`: `privateKeyEnv` is the NAME of an environment variable of the validator's process that
+holds the text of the key file (`AuthKey_<keyId>.p8`, the lines from `-----BEGIN PRIVATE KEY-----` to
+`-----END PRIVATE KEY-----`). The validator reads it when it starts: an unset variable, an encrypted or unreadable key, or a name
+that is not a variable name (a pasted key) stops the server with an error that names the pointer (`/apple/serverApi/privateKeyEnv`)
+and never repeats the key. `issuerId` is the UUID above the keys in App Store Connect (Users and Access, Integrations, In-App
+Purchase) and `keyId` its ten characters. The token (ES256, `aud` `appstoreconnect-v1`, the app's `bid`) lives 20 minutes, under the
+hour Apple allows. The signature uses a deterministic nonce (RFC 6979), a blinded constant-time point multiplication and a check
+with the public key before it leaves (`fa/tooling/ecdsa_sign.h`). The validator's own copies of the key are overwritten when it
+has read it and when the server stops, but the process's environment block keeps the `.p8` text for as long as the process lives
+(whoever can read the process's memory or `/proc/<pid>/environ` can read it), so give the variable to the validator only, through
+a secrets store or a file of mode 600. A value written on one line with a literal `\n` between the lines (an `EnvironmentFile`, a
+`.env` file or a hosting panel keeps it so) is accepted.
+The validator reaches Apple through libcurl on Linux and macOS (WinHTTP on Windows): a Linux server needs `libcurl4`.
+
+**Sandbox and Xcode.** `allowSandbox` is for a validator used for TestFlight and testers: a sandbox purchase costs nothing, so never
+set it on the one that serves the released app. An `Xcode` transaction (StoreKit testing in Xcode) is signed with a local test
+certificate, not Apple's chain, so it is refused with `untrusted_certificate_chain` whatever `allowSandbox` says; test the validator
+with sandbox purchases, or with the `fake` store.
+
+The checker is covered by tests that build their own certificate chain and a loopback App Store (`validator_apple_test.cpp`), and
+the pinned root and the real intermediate (WWDR G6) are checked against Apple's published fingerprint. What those cannot show is
+Apple's live servers: try one sandbox purchase through your validator before shipping.
 
 ### What it stores
 
@@ -172,6 +363,13 @@ in its privacy policy: the transaction and the optional player id are what the s
   easy to guess, so a request with another receipt goes to the store's checker again, and the record answers only when the checker
   confirms that receipt is for that very transaction (otherwise the refusal is signed). A grant written without a hash is checked
   again once. The same transaction for another product is a `transaction_mismatch` refusal.
+- **A subscription renews.** A subscription whose recorded `expiresAt` has passed is not answered from the journal, even for the same
+  receipt: the store's checker is asked again (the store may have renewed it, or kept it alive in a grace period). When it confirms
+  a later end of the period, the journal appends an **update line** to the grant, `{"update":"expiresAt","store","transactionId","expiresAt","updatedAt","receiptHash"?}`,
+  and the answer carries the new `expiresAt` with `duplicate: true` (it is the same grant: the first line stays its identity and
+  `grantedAt`). The expiry only ever rises. A load folds the update lines into their grants in file order; a journal without
+  update lines loads as before, and an update line of a grant the file does not have is skipped with a warning. A refusal (expired,
+  on hold) leaves the journal as it was.
 - **Loaded at start.** A line that is not a valid grant (a write cut short by a crash, or edited by hand) is skipped with a warning
   that names its line number; the next grant starts on a new line, so the damaged one stays apart. The journal holds at most 2,000,000
   grants; past that the answer is a refusal that says to archive `grants.jsonl` and start a new file.
@@ -188,6 +386,16 @@ Every limit is a count, not a measure of how fast the machine is.
 | A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it, and is dropped after 2 s if it arrives slower than 8 KB/s on average). |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
+
+### Signed time: `game.today({ source: "validator" })`
+`POST /v1/time` is what the script API reads for a date the player cannot move (SCRIPTING_RENDER_SERVICES.md, "Where the date comes
+from"). The game asks once when a script first reads the validator source, checks the signature, nonce and `kind` like every answer,
+and takes `utcMs` as the validator's time at the middle of the request. From then on the time is that plus the device's monotonic
+clock (which counts sleep and which the player cannot set); the game asks again every hour and, after a failed request, every 30
+seconds. Until the first answer `today()` says `clock.status: "pending"` and answers the guarded device date; when the validator
+cannot be reached or is not this game's, it says `"unavailable"` with the same date and the log names the setting to fix.
+A game that must be strict does nothing on `pending` and `unavailable`. The request is only made by a game with a window
+(`factoria.json` `platform.validator.url` set); tests, headless runs and replays answer their fixed date with status `ok`.
 
 ### Routes
 

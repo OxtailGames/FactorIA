@@ -107,6 +107,23 @@ std::optional<GrantRecord> GrantRecord::from_json(const Json& j) {
 
 ValidatorJournal::~ValidatorJournal() = default;
 
+// {"update":"expiresAt", store, transactionId, expiresAt, receiptHash?}: false when its grant is not (yet) in the map or the line
+// is malformed; the expiry never goes down.
+bool ValidatorJournal::apply_update(const Json& line) {
+    const auto text = [&](const char* key) {
+        const auto it = line.find(key);
+        return it != line.end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    const auto expires = line.find("expiresAt");
+    if (line.value("update", "") != "expiresAt" || expires == line.end() || !expires->is_number_integer()) return false;
+    const auto it = grants_.find(key_of(text("store"), text("transactionId")));
+    if (it == grants_.end()) return false;
+    const long long value = expires->get<long long>();
+    if (!it->second.expiresAtMs || value > *it->second.expiresAtMs) it->second.expiresAtMs = value;
+    if (const std::string hash = text("receiptHash"); !hash.empty()) it->second.receiptHash = hash;
+    return true;
+}
+
 Result<std::unique_ptr<ValidatorJournal>> ValidatorJournal::open(const std::string& dataDir,
                                                                  std::vector<std::string>* warnings) {
     if (dataDir.empty())
@@ -154,7 +171,17 @@ Result<void> ValidatorJournal::catch_up_locked(std::vector<std::string>* warning
         ++lineNumber_;
         if (line.empty() && !oversize) return;
         std::optional<GrantRecord> rec;
-        if (!oversize) rec = GrantRecord::from_json(parse_json_lenient(line));
+        Json parsed;
+        if (!oversize) {
+            parsed = parse_json_lenient(line);
+            if (parsed.is_object() && parsed.contains("update")) {  // an update of a grant above: fold it in
+                if (!apply_update(parsed))
+                    warn("journal " + path_ + ", line " + std::to_string(lineNumber_) +
+                         " is an update of a grant this journal does not have: skipped.");
+                return;
+            }
+            rec = GrantRecord::from_json(parsed);
+        }
         if (!rec) {
             warn("journal " + path_ + ", line " + std::to_string(lineNumber_) +
                  " is not a valid grant (a write cut short by a crash, or edited by hand): skipped.");
@@ -241,6 +268,61 @@ Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
     GrantResult r;
     r.record = candidate;
     return r;
+}
+
+Result<GrantResult> ValidatorJournal::extend(const std::string& store, const std::string& transactionId,
+                                             std::int64_t expiresAtMs, const std::string& receiptHash,
+                                             std::int64_t nowMs) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string key = key_of(store, transactionId);
+    const auto answer = [&]() -> Result<GrantResult> {
+        const auto it = grants_.find(key);
+        if (it == grants_.end())
+            return make_error("The journal has no grant of the transaction \"" + transactionId + "\" to extend.", "");
+        GrantResult r;
+        r.record = it->second;
+        r.duplicate = true;
+        return r;
+    };
+    const auto current = answer();
+    if (!current.ok()) return current;
+    if (current->record.expiresAtMs && *current->record.expiresAtMs >= expiresAtMs) return current;  // nothing to raise
+    ShareLock fileLock(share_env(), fs::path_from_utf8(dir_), -1, kJournalLock);
+    if (!fileLock.held())
+        return make_error("Cannot take the journal's lock: " + (fileLock.error().empty()
+                                                                    ? std::string("the lock file could not be created")
+                                                                    : fileLock.error()),
+                          "Another validator process may hold it; try again in a few seconds.");
+    if (auto r = catch_up_locked(nullptr); !r.ok()) return r.error();
+    const auto after = answer();  // another process may have renewed it already
+    if (!after.ok()) return after;
+    if (after->record.expiresAtMs && *after->record.expiresAtMs >= expiresAtMs) return after;
+    Json line = Json::object();
+    line["update"] = "expiresAt";
+    line["store"] = store;
+    line["transactionId"] = transactionId;
+    line["expiresAt"] = expiresAtMs;
+    line["updatedAt"] = nowMs;
+    if (!receiptHash.empty()) line["receiptHash"] = receiptHash;
+    std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
+    text.push_back('\n');
+    if (text.size() > kMaxLineBytes) return make_error("The update is over the journal's line limit.", "");
+    std::FILE* f = open_append(fs::path_from_utf8(path_));
+    if (!f)
+        return make_error("Cannot open the journal '" + path_ + "' for writing.",
+                          "Check the data folder's permissions.");
+    const std::string all = (endsWithNewline_ ? std::string() : std::string("\n")) + text;
+    const bool written = std::fwrite(all.data(), 1, all.size(), f) == all.size() && flush_to_disk(f);
+    std::fclose(f);
+    if (!written)
+        return make_error("Cannot write the journal '" + path_ + "' (disk full?).",
+                          "Free space in the data folder; nothing was renewed.");
+    offset_ += all.size();
+    ++lineNumber_;
+    endsWithNewline_ = true;
+    Json parsed = line;
+    apply_update(parsed);
+    return answer();
 }
 
 std::optional<GrantRecord> ValidatorJournal::find(const std::string& store, const std::string& transactionId) const {
