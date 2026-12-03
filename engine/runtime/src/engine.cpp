@@ -7,6 +7,7 @@
 #include "engine_impl.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/fs.h"
+#include "fa/core/player_slot.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
@@ -18,6 +19,7 @@
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
 #include "fa/runtime/platform_backend.h"
+#include "fa/runtime/validator_client.h"
 #include "fa/runtime/plugins.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
@@ -1441,6 +1443,27 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             FA_INFO("platform", "http.fetch is not available on this computer: {}", why);
         }
         I.platform.set_http_backend(make_http_backend(std::move(client)), why);
+    }
+    // platform.purchases.validate: the gate that checks every store purchase with the developer's validator before the game gets it.
+    // It does not depend on the http.fetch backend: the validator is the engine's own call, also in front of the fake backend.
+    I.platform.set_purchase_gate(nullptr);
+    if (I.platform.catalog().validatePurchases) {
+        ValidatorClientConfig vc;
+        vc.url = I.platform.catalog().validatorUrl;
+        vc.gameId = I.project.id;
+        vc.timeoutMs = I.platform.catalog().validatorTimeoutMs;
+        vc.network = I.platform.network();
+        if (config.validatorPublicKey) {
+            vc.hasPublicKey = true;
+            vc.publicKey = *config.validatorPublicKey;
+        } else if (auto slotKey = player_slot_public_key()) {
+            vc.hasPublicKey = true;
+            vc.publicKey = *slotKey;
+        }
+        std::shared_ptr<HttpClient> http = config.validatorHttp;
+        if (!http) http = std::shared_ptr<HttpClient>(make_system_http_client().release());
+        I.platform.set_purchase_gate(
+            make_validator_purchase_gate(std::make_shared<ValidatorClient>(http, std::move(vc))));
     }
     // websocket.connect: the platform's WebSocket client, except where the fake backend is asked for (headless runs, tests, `factoria
     // call`, the MCP server): there a scripted in-memory server answers (game.websocket) and nothing touches the network.

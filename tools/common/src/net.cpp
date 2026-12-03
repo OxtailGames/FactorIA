@@ -212,6 +212,18 @@ void disable_sigpipe(Socket s) {
 }
 
 Result<Listener> listen_tcp(bool allInterfaces, int backlog) {
+    return listen_tcp_on(allInterfaces ? "0.0.0.0" : "127.0.0.1", 0, backlog);
+}
+
+Result<Listener> listen_tcp_on(const std::string& host, int port, int backlog) {
+    if (port < 0 || port > 65535)
+        return make_error("Port " + std::to_string(port) + " is not a port number.",
+                          "Use a port from 1 to 65535, or 0 for a free one.");
+    in_addr ip{};
+    const std::string hostName = (host.empty() || host == "localhost") ? "127.0.0.1" : host;
+    if (::inet_pton(AF_INET, hostName.c_str(), &ip) != 1)
+        return make_error("Cannot listen on host \"" + host + "\": it is not an IPv4 address.",
+                          "Use an IPv4 address such as 127.0.0.1 (this computer only) or 0.0.0.0 (every interface).");
     auto fail = [](Socket s, const std::string& what) -> Result<Listener> {
         close_socket(s);
         return make_error("Cannot listen for connections: " + what + " failed.",
@@ -222,8 +234,8 @@ Result<Listener> listen_tcp(bool allInterfaces, int backlog) {
     if (s == kNoSocket) return fail(kNoSocket, "socket()");
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(allInterfaces ? INADDR_ANY : INADDR_LOOPBACK);
-    addr.sin_port = 0;  // any free port
+    addr.sin_addr = ip;
+    addr.sin_port = htons(static_cast<std::uint16_t>(port));  // 0 = any free port
 #ifdef _WIN32
     {
         // Without it another program can bind the same port on a more specific address and receive our connections.
@@ -231,8 +243,24 @@ Result<Listener> listen_tcp(bool allInterfaces, int backlog) {
         ::setsockopt(native(s), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
                      sizeof exclusive);
     }
+#else
+    {
+        // A restart must not wait for the TIME_WAIT sockets of the last run (about a minute): without it the same port fails with
+        // "address in use". A port that a program is listening on is still refused.
+        const int reuse = 1;
+        ::setsockopt(native(s), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+    }
 #endif
-    if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) return fail(s, "bind()");
+    if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+        if (port != 0) {
+            close_socket(s);
+            return make_error(
+                "Cannot listen on " + host + ":" + std::to_string(port) + ": the port is in use or not allowed.",
+                "Another program (another copy of this server) may be using port " + std::to_string(port) +
+                    ": stop it, or pick another port (--port). Ports below 1024 need extra rights on Linux.");
+        }
+        return fail(s, "bind()");
+    }
     socklen_t length = sizeof addr;
     if (::getsockname(native(s), reinterpret_cast<sockaddr*>(&addr), &length) != 0) return fail(s, "getsockname()");
     if (::listen(native(s), backlog) != 0) return fail(s, "listen()");
@@ -240,6 +268,17 @@ Result<Listener> listen_tcp(bool allInterfaces, int backlog) {
     l.socket = s;
     l.port = ntohs(addr.sin_port);
     return l;
+}
+
+std::string peer_address(Socket s) {
+    sockaddr_in addr{};
+    socklen_t length = sizeof addr;
+    if (s == kNoSocket || ::getpeername(native(s), reinterpret_cast<sockaddr*>(&addr), &length) != 0 ||
+        addr.sin_family != AF_INET)
+        return "";
+    char text[INET_ADDRSTRLEN] = {};
+    if (::inet_ntop(AF_INET, &addr.sin_addr, text, sizeof text) == nullptr) return "";
+    return text;
 }
 
 int wait_readable(Socket s, int timeoutMs) {

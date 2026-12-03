@@ -7,7 +7,9 @@
 
 #include "fa/core/capability.h"
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/core/private_file.h"
+#include "fa/runtime/engine.h"
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/player_slot_patch.h"
 #include "util.h"
@@ -756,6 +758,33 @@ void register_project_keys_commands(CommandRegistry& registry, const std::string
         if (sign) r["keyId"] = keys->key_id_hex();
         return r;
     });
+}
+
+void apply_project_validator_key(EngineConfig& cfg, const std::string& projectDir, const ExportEnvLookup& env) {
+    if (cfg.validatorPublicKey) return;  // a host that chose the key (tests) keeps it
+    auto manifest = load_json_file(fs::path_to_utf8(fs::path_from_utf8(projectDir) / "factoria.json"));
+    if (!manifest || !manifest->is_object()) return;
+    const auto platform = manifest->find("platform");
+    if (platform == manifest->end() || !platform->is_object()) return;
+    const auto purchases = platform->find("purchases");
+    if (purchases == platform->end() || !purchases->is_object() || !purchases->value("validate", false)) return;
+    auto keys = load_project_keys(projectDir, env);
+    if (!keys.ok()) {
+        FA_WARN("platform",
+                "purchases.validate is on but the project's keys cannot be read, so purchases stay pending: {}",
+                keys.error().message);
+        return;
+    }
+    if (!keys->hasSigningKey) {
+        FA_WARN(
+            "platform",
+            "purchases.validate is on but this machine has no signing key for the project, so the validator's answers "
+            "cannot be checked and purchases stay pending. Make the keys with `factoria call project.keys "
+            "'{{\"action\":\"create\"}}'` or set {} (docs/platform/PLATFORM_VALIDATOR.md).",
+            kPackSigningSeedEnv);
+        return;
+    }
+    cfg.validatorPublicKey = keys->signing.publicKey;
 }
 
 }  // namespace fa

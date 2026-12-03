@@ -318,6 +318,13 @@ JSON merge-patch (RFC 7386) so that `Script.props` can be changed key by key: `f
 (`null` deletes a key). `scene.import_ascii`'s `edits` do the same per edit with `"$merge": true`.
 `physics.raycast` takes `mask`, `ignore` and `ignoreTriggers` like `physics.shape_cast`.
 
+### `factoria validator --data-dir DIR (--project DIR | --game-id ID) [--config FILE] [--host ADDR] [--port N] [--json]`
+Runs the purchase validator (`platform.serve_validator`) until Ctrl+C or SIGTERM: plain HTTP/1.1 for a TLS terminator in front,
+answers signed with the project's key, every grant written to `<data-dir>/grants.jsonl` before the answer. `--project` (default: the
+project here) takes the id and the signing key from the key store; `--game-id` takes the key from `FACTORIA_PACK_SIGNING_SEED`
+(a server that never sees the project). `--config` is the server's `validator.json`. Everything about it, the limits and what it
+stores: [PLATFORM_VALIDATOR.md](platform/PLATFORM_VALIDATOR.md).
+
 ### `factoria session [project] [options]`
 A JSON-lines loop on ONE engine for AIs without MCP: read one request per stdin line, write one JSON answer per stdout
 line. State persists between lines. Same options as `call` (`--scene`, `--no-scene`, `--press`, `--input`, `--frames-before`, ...).

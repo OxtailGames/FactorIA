@@ -7724,6 +7724,28 @@ The product leaves purchases.restore() and its unfinished transaction is dropped
 |---|---|---|---|
 | `productId` | string | yes | The catalog id of the product to take back, e.g. "remove_ads". |
 
+### `platform.serve_validator` (modifies state)
+
+Not released yet (on main after 0.43.0).
+
+Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.
+
+Capabilities: read, writeAnywhere, network
+
+Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain HTTP/1.1 (put a TLS terminator in front of it for real players), POST /v1/purchase checks a store purchase against its store (validator.json says which stores and with what credentials), remembers what it granted in <dataDir>/grants.jsonl (a transaction granted twice answers the same entitlement) and answers {v, payload, keyId, sig}, signed with the project's Ed25519 signing key (project.keys): the game, with platform.purchases.validate on, grants only on an answer it can verify. POST /v1/time answers the server's clock, signed; GET /v1/health says who answers. The key comes from the project's key store, or from the environment variable FACTORIA_PACK_SIGNING_SEED (a server with only the game's id). Returns {running, url, port, gameId, keyId, stores, journal, warnings}. {stop:true} stops it. The server lives in the process that runs it: `factoria validator` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends it when the call returns. Limits: 8 connections at a time (32 waiting), head 32 KB, body 64 KB, and 120 requests per address per minute (429).
+
+A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `port` | integer | no | TCP port to listen on. 0 (the default) picks a free one: the result says which. Default 0. |
+| `host` | string | no | IPv4 address to listen on. 127.0.0.1 (the default) accepts only this computer, which is what a TLS terminator on the same machine needs; 0.0.0.0 listens on every interface (the publish capability). The traffic is plain HTTP. Default "127.0.0.1". |
+| `dataDir` | string | no | Folder where the server keeps its journal of grants (grants.jsonl); created when missing. Required. A relative path is relative to the current folder of the process, not to the project. |
+| `config` | string | no | Path of the server's validator.json: top-level keys are store names (fake, ...), each with that store's settings and credentials. Without it no store is configured and every purchase is refused. Keep this file out of the game project. |
+| `projectDir` | string | no | A folder with factoria.json: its `id` is the game the validator serves and its signing key (from the key store or FACTORIA_PACK_SIGNING_SEED) signs the answers. Defaults to the project of this session when neither projectDir nor gameId is given. |
+| `gameId` | string | no | Instead of projectDir: the game's id (factoria.json `id`); the signing key must then be in the environment variable FACTORIA_PACK_SIGNING_SEED. For a server that never sees the project. |
+| `stop` | boolean | no | Stop the server (instead of starting it). Cannot be combined with the other arguments. Default false. |
+
 ### `platform.set_ad` (modifies state)
 
 Since 0.3.0.
@@ -15840,10 +15862,35 @@ declare module "factoria" {
    */
   export interface PlatformPurchase {
     /**
-     * revoked (only in a "purchase" event): the store took the purchase back (a refund): take the goods away. purchased: paid, deliver the goods and call purchases.finish(transactionId). pending: waiting for approval (Ask to Buy, a slow payment): a "purchase" event follows when it is decided. cancelled: the player backed out (not an error).
+     * revoked (only in a "purchase" event): the store took the purchase back (a refund): take the goods away. purchased: paid, deliver the goods and call purchases.finish(transactionId). pending: waiting for approval (Ask to Buy, a slow payment) or, with platform.purchases.validate on, the validator could not be reached (see `reason`): nothing is granted, the transaction stays unfinished and a "purchase" event follows when the store delivers it again. cancelled: the player backed out (not an error). failed (only in a "purchase" event; buy() rejects with code "failed" instead): the validator refused the purchase, `message` says why.
      * @since 0.2.0
      */
-    readonly status: "purchased" | "pending" | "cancelled" | "revoked";
+    readonly status: "purchased" | "pending" | "cancelled" | "revoked" | "failed";
+    /**
+     * Only when pending because of the purchase validator: why the answer is not there yet (no connection, a timeout, the server asked to try later). Show it or log it; the purchase is delivered again by itself.
+     * @since unreleased
+     */
+    readonly reason?: string;
+    /**
+     * Only when failed: the validator's explanation of the refusal. `code` is its stable name.
+     * @since unreleased
+     */
+    readonly message?: string;
+    /**
+     * Only when failed: the validator's error code ("invalid_receipt", "store_disabled"...).
+     * @since unreleased
+     */
+    readonly code?: string;
+    /**
+     * With platform.purchases.validate on: true when the validator granted this purchase (and `entitlement` is its signed payload), false while it did not. Absent when validation is off.
+     * @since unreleased
+     */
+    readonly validated?: boolean;
+    /**
+     * Only when validated: what the validator granted, checked against this game's key: store, productId, transactionId, type ("consumable", "nonConsumable", "subscription"), quantity, expiresAt (subscriptions, UTC ms), environment, duplicate (this transaction was granted before), grantedAt. Grant `quantity` of the product, not what the client asked for.
+     * @since unreleased
+     */
+    readonly entitlement?: Record<string, unknown>;
     /**
      * The catalog id of the product (as in factoria.json platform.products).
      * @since 0.2.0

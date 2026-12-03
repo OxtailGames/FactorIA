@@ -1226,6 +1226,14 @@ void check_project_file(Ctx& c, std::string& mainScene, std::string& feedbackFil
         for (const AdsIssue& i : check_ads(c.dir)) c.warn(kProjectFileName, i.pointer, i.message, i.hint);
     c.catalogKeys = platform.catalog.textKeyRefs;
     check_network(c, network);
+    // The validator is a host the game calls: it must be declared like the hosts of http.fetch.
+    if (platform.ok() && network.ok() && !platform.catalog.validatorUrl.empty()) {
+        const Result<HttpUrl> reachable = check_http_url(platform.catalog.validatorUrl, network.policy);
+        if (!reachable.ok())
+            c.error(kProjectFileName, "/platform/validator/url", reachable.error().message,
+                    reachable.error().hint.empty() ? "Add the validator's host to \"network\".\"hosts\"."
+                                                   : reachable.error().hint);
+    }
     check_services(c, analytics, remoteConfig);
     check_localization(c, localization);
     check_audio(c, audio);

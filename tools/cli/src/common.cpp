@@ -20,6 +20,7 @@
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
 #include "fa/tooling/examples.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/tooling.h"
 #include "fa/tooling/agent_cost.h"
@@ -163,6 +164,7 @@ EngineConfig project_engine_config(const std::string& projectDir, const std::str
     cfg.seed = seed;
     cfg.date = date;
     apply_project_trust(cfg, projectDir);  // `factoria run` and `dap`: native plugins open only for a trusted project
+    apply_project_validator_key(cfg, projectDir);
     return cfg;
 }
 
@@ -236,6 +238,7 @@ std::unique_ptr<Session> Session::open(const std::string& projectDirIn, const Se
         };  // the scratch project is made here, empty: nothing of anybody's to run
     else
         apply_project_trust(cfg, s->projectDir_);  // call, session, test, mcp: plugins open only for a trusted project
+    apply_project_validator_key(cfg, s->projectDir_);
 
     std::string firstError;
     if (opt.gfx != Gfx::None) {

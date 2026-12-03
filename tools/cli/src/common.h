@@ -37,6 +37,7 @@ Command make_feedback_command();
 Command make_docs_command();
 Command make_hooks_command();
 Command make_trust_command();
+Command make_validator_command();
 // Tests only: what `factoria trust` takes for "stdin is a terminal" (an empty function = ask the operating system).
 void set_trust_terminal_probe_for_test(std::function<bool()> probe);
 
