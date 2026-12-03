@@ -4,6 +4,7 @@
 #include <set>
 
 #include "fa/core/strings.h"
+#include "fa/services/network.h"
 #include "fa/services/platform.h"
 
 namespace fa {
@@ -315,6 +316,63 @@ struct Parser {
         }
     }
 
+    // "validator": {"url", "timeoutMs"} and "purchases": {"validate"}: the purchase validator (docs/platform/PLATFORM_VALIDATOR.md).
+    void read_validator(const Json& root) {
+        PlatformCatalog& c = out.catalog;
+        if (auto it = root.find("validator"); it != root.end() && !it->is_null()) {
+            if (!it->is_object()) {
+                issue("/platform/validator",
+                      "expected an object like {\"url\": \"https://validator.example.com\"}, got " +
+                          describe_json_value(*it),
+                      "Example: \"validator\": {\"url\": \"https://validator.example.com\", \"timeoutMs\": 10000} "
+                      "(docs/platform/PLATFORM_VALIDATOR.md).");
+            } else {
+                unknown_keys(*it, "/platform/validator", {"url", "timeoutMs"});
+                opt_string(*it, "/platform/validator", "url", c.validatorUrl);
+                if (!c.validatorUrl.empty()) {
+                    auto url = parse_http_url(c.validatorUrl);
+                    if (!url.ok())
+                        issue("/platform/validator/url", "the address is not usable: " + url.error().message,
+                              "Write the base address of the validator, e.g. \"https://validator.example.com\".");
+                    else if (url->scheme != "https" && !NetworkPolicy::is_loopback(url->host))
+                        issue("/platform/validator/url",
+                              "the validator address " + in_quotes(c.validatorUrl) +
+                                  " is plain http: it must be https unless the host is loopback",
+                              "Put a TLS terminator in front of the validator and write \"https://" + url->host +
+                                  "...\" (http://localhost works while developing; "
+                                  "docs/platform/PLATFORM_VALIDATOR.md).");
+                }
+                if (auto t = it->find("timeoutMs"); t != it->end() && !t->is_null()) {
+                    if (!t->is_number_integer() || t->get<long long>() < 1000 || t->get<long long>() > 60000)
+                        issue("/platform/validator/timeoutMs",
+                              "expected a whole number of milliseconds from 1000 to 60000, got " +
+                                  describe_json_value(*t),
+                              "How long the game waits for the validator before it keeps the purchase unfinished; the "
+                              "default is 10000.");
+                    else
+                        c.validatorTimeoutMs = static_cast<int>(t->get<long long>());
+                }
+            }
+        }
+        if (auto it = root.find("purchases"); it != root.end() && !it->is_null()) {
+            if (!it->is_object()) {
+                issue("/platform/purchases",
+                      "expected an object like {\"validate\": true}, got " + describe_json_value(*it),
+                      "Example: \"purchases\": {\"validate\": true} (docs/platform/PLATFORM_VALIDATOR.md).");
+            } else {
+                unknown_keys(*it, "/platform/purchases", {"validate"});
+                opt_bool(*it, "/platform/purchases", "validate", c.validatePurchases);
+            }
+        }
+        if (c.validatePurchases && c.validatorUrl.empty())
+            issue(
+                "/platform/purchases/validate",
+                "purchases.validate is on but platform.validator.url is not set, so there is nothing to validate with",
+                "Add \"validator\": {\"url\": \"https://validator.example.com\"} next to \"purchases\", or set "
+                "\"validate\": false "
+                "(run the validator with `factoria validator`, docs/platform/PLATFORM_VALIDATOR.md).");
+    }
+
     void read_backend(const Json& root) {
         auto it = root.find("backend");
         if (it == root.end() || it->is_null()) return;
@@ -413,7 +471,8 @@ PlatformCatalogParse parse_platform_catalog(const Json& section) {
                 "(docs/PLATFORM.md).");
         return std::move(p.out);
     }
-    p.unknown_keys(section, "/platform", {"backend", "achievements", "stats", "leaderboards", "products", "ads"});
+    p.unknown_keys(section, "/platform",
+                   {"backend", "achievements", "stats", "leaderboards", "products", "ads", "validator", "purchases"});
     p.read_backend(section);
 
     p.read_section<PlatformAchievement>(
@@ -502,6 +561,7 @@ PlatformCatalogParse parse_platform_catalog(const Json& section) {
         }
     }
 
+    p.read_validator(section);
     return std::move(p.out);
 }
 

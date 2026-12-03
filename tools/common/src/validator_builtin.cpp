@@ -1,0 +1,15 @@
+// The one place that lists what a validator server has: its store checkers and its routes. A new store or route adds its file
+// and one line here.
+#include "fa/tooling/validator_checker.h"
+#include "fa/tooling/validator_routes.h"
+
+namespace fa {
+
+void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRoutes& routes) {
+    register_fake_checker(checkers);
+    register_health_route(routes);
+    register_purchase_route(routes);
+    register_time_route(routes);
+}
+
+}  // namespace fa

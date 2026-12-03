@@ -1,4 +1,4 @@
-# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 3 of 4
+# Store and platform services: achievements, stats, leaderboards, cloud saves, purchases, page 3 of 5
 
 Part of [Store and platform services: achievements, stats, leaderboards, cloud saves, purchases](../PLATFORM.md) (the entry page lists every page).
 

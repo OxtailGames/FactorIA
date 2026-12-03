@@ -4071,10 +4071,35 @@ declare module "factoria" {
    */
   export interface PlatformPurchase {
     /**
-     * revoked (only in a "purchase" event): the store took the purchase back (a refund): take the goods away. purchased: paid, deliver the goods and call purchases.finish(transactionId). pending: waiting for approval (Ask to Buy, a slow payment): a "purchase" event follows when it is decided. cancelled: the player backed out (not an error).
+     * revoked (only in a "purchase" event): the store took the purchase back (a refund): take the goods away. purchased: paid, deliver the goods and call purchases.finish(transactionId). pending: waiting for approval (Ask to Buy, a slow payment) or, with platform.purchases.validate on, the validator could not be reached (see `reason`): nothing is granted, the transaction stays unfinished and a "purchase" event follows when the store delivers it again. cancelled: the player backed out (not an error). failed (only in a "purchase" event; buy() rejects with code "failed" instead): the validator refused the purchase, `message` says why.
      * @since 0.2.0
      */
-    readonly status: "purchased" | "pending" | "cancelled" | "revoked";
+    readonly status: "purchased" | "pending" | "cancelled" | "revoked" | "failed";
+    /**
+     * Only when pending because of the purchase validator: why the answer is not there yet (no connection, a timeout, the server asked to try later). Show it or log it; the purchase is delivered again by itself.
+     * @since unreleased
+     */
+    readonly reason?: string;
+    /**
+     * Only when failed: the validator's explanation of the refusal. `code` is its stable name.
+     * @since unreleased
+     */
+    readonly message?: string;
+    /**
+     * Only when failed: the validator's error code ("invalid_receipt", "store_disabled"...).
+     * @since unreleased
+     */
+    readonly code?: string;
+    /**
+     * With platform.purchases.validate on: true when the validator granted this purchase (and `entitlement` is its signed payload), false while it did not. Absent when validation is off.
+     * @since unreleased
+     */
+    readonly validated?: boolean;
+    /**
+     * Only when validated: what the validator granted, checked against this game's key: store, productId, transactionId, type ("consumable", "nonConsumable", "subscription"), quantity, expiresAt (subscriptions, UTC ms), environment, duplicate (this transaction was granted before), grantedAt. Grant `quantity` of the product, not what the client asked for.
+     * @since unreleased
+     */
+    readonly entitlement?: Record<string, unknown>;
     /**
      * The catalog id of the product (as in factoria.json platform.products).
      * @since 0.2.0

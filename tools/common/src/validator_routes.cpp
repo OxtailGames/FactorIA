@@ -1,0 +1,165 @@
+// The routes P0 ships: GET /v1/health, POST /v1/purchase, POST /v1/time (the registry itself is in validator_core.cpp).
+#include "fa/tooling/validator_routes.h"
+
+#include <optional>
+
+#include "fa/core/build_info.h"
+#include "fa/core/strings.h"
+#include "fa/tooling/validator_checker.h"
+#include "fa/tooling/validator_journal.h"
+
+namespace fa {
+
+namespace {
+
+// ---- GET /v1/health: not signed (a load balancer asks it), tells who answers ----
+ValidatorResponse health(const ValidatorRequest&, ValidatorContext& ctx) {
+    Json j = Json::object();
+    j["ok"] = true;
+    j["service"] = "factoria-validator";
+    j["version"] = engine_version();
+    j["protocol"] = kValidatorProtocolVersion;
+    j["gameId"] = ctx.signer->game_id();
+    j["keyId"] = ctx.signer->key_id_hex();
+    j["stores"] = ctx.configuredStores;
+    ValidatorResponse r;
+    r.body = j.dump();
+    return r;
+}
+
+// ---- POST /v1/time: the server's UTC clock, signed ----
+ValidatorResponse time_route(const ValidatorRequest& req, ValidatorContext& ctx) {
+    return ctx.ok(req, "time", Json::object({{"utcMs", ctx.nowMs()}}));
+}
+
+// ---- POST /v1/purchase ----
+
+struct Bad {
+    std::string pointer, message;
+};
+
+// A string field of the request body: absent -> `fallback` (or an error when required), wrong type or too long -> an error.
+std::string text_field(const Json& body, const char* key, std::size_t maxBytes, bool required, std::string fallback = {}) {
+    const auto it = body.find(key);
+    if (it == body.end() || it->is_null()) {
+        if (required) throw Bad{std::string("/") + key, "the field is missing"};
+        return fallback;
+    }
+    if (!it->is_string()) throw Bad{std::string("/") + key, "must be a string"};
+    const std::string& s = it->get_ref<const std::string&>();
+    if (required && s.empty()) throw Bad{std::string("/") + key, "must not be empty"};
+    if (s.size() > maxBytes)
+        throw Bad{std::string("/") + key, "is " + std::to_string(s.size()) + " bytes; at most " + std::to_string(maxBytes) + " are accepted"};
+    return s;
+}
+
+Json entitlement_fields(const GrantRecord& g, bool duplicate) {
+    Json f = Json::object();
+    f["store"] = g.store;
+    f["productId"] = g.productId;
+    f["storeProductId"] = g.storeProductId;
+    f["transactionId"] = g.transactionId;
+    f["type"] = purchase_kind_name(g.kind);
+    f["quantity"] = g.quantity;
+    if (g.expiresAtMs) f["expiresAt"] = *g.expiresAtMs;
+    f["environment"] = g.environment;
+    f["duplicate"] = duplicate;
+    f["grantedAt"] = g.grantedAtMs;
+    if (!g.playerId.empty()) f["playerId"] = g.playerId;
+    return f;
+}
+
+ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
+    CheckContext c;
+    std::string store;
+    try {
+        store = text_field(req.body, "store", 32, true);
+        c.productId = text_field(req.body, "productId", 256, true);
+        c.storeProductId = text_field(req.body, "storeProductId", 256, false, c.productId);
+        c.transactionId = text_field(req.body, "transactionId", 512, true);
+        c.receipt = text_field(req.body, "receipt", 60 * 1024, false);
+        c.productType = text_field(req.body, "productType", 32, false);
+        c.playerId = text_field(req.body, "playerId", 256, false);
+        c.integrityToken = text_field(req.body, "integrityToken", 16 * 1024, false);
+    } catch (const Bad& b) {
+        return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".",
+                         "POST /v1/purchase takes {v, gameId, nonce, store, productId, transactionId, receipt, "
+                         "storeProductId?, productType?, playerId?, integrityToken?} (docs/platform/PLATFORM_VALIDATOR.md).");
+    }
+    std::string challenge;
+    try {
+        challenge = text_field(req.body, "integrityChallenge", 512, false);
+    } catch (const Bad& b) {
+        return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".", "");
+    }
+    c.gameId = ctx.signer->game_id();
+    c.nowMs = ctx.nowMs();
+
+    const StoreChecker* checker = ctx.checkers->find(store);
+    if (!checker) {
+        const std::vector<std::string> names = ctx.checkers->installed();
+        return ctx.error(req, 403, "store_not_configured",
+                         "This validator has no section for the store \"" + store + "\" in its validator.json.",
+                         names.empty() ? "validator.json has no store section: add one (for tests: {\"fake\": {\"enabled\": true}})."
+                                       : "Configured stores: " + join(names, ", ") + ".");
+    }
+    if (!checker->enabled())
+        return ctx.error(req, 403, "store_disabled",
+                         "The store \"" + store + "\" is switched off on this validator.", checker->describe());
+
+    // A transaction that was granted answers the same entitlement again, and nothing is granted twice.
+    if (const auto earlier = ctx.journal->find(store, c.transactionId)) {
+        if (earlier->productId != c.productId)
+            return ctx.error(req, 409, "transaction_mismatch",
+                             "The transaction \"" + c.transactionId + "\" was granted for the product \"" + earlier->productId +
+                                 "\", not \"" + c.productId + "\".",
+                             "A transaction belongs to one product: check the catalog ids of the game.");
+        return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
+    }
+
+    const CheckOutcome outcome = checker->check(c);
+    if (!outcome.ok())
+        return ctx.error(req, outcome.refusal.httpStatus, outcome.refusal.code, outcome.refusal.message,
+                         outcome.refusal.hint, outcome.refusal.retryable);
+    const CheckedPurchase& p = *outcome.purchase;
+    if (p.productId != c.storeProductId)
+        return ctx.error(req, 403, "product_mismatch",
+                         "The store says the purchase is for \"" + p.productId + "\", the game asked for \"" + c.storeProductId + "\".",
+                         "Check the storeIds of the product in factoria.json platform.products.");
+
+    GrantRecord g;
+    g.store = store;
+    g.transactionId = p.transactionId;
+    g.productId = c.productId;
+    g.storeProductId = p.productId;
+    g.kind = p.kind;
+    g.quantity = p.quantity;
+    g.expiresAtMs = p.expiresAtMs;
+    g.environment = p.environment;
+    g.playerId = c.playerId;
+    g.integrityToken = c.integrityToken;
+    g.integrityChallenge = challenge;
+    g.grantedAtMs = ctx.nowMs();
+    auto granted = ctx.journal->grant(g);
+    if (!granted.ok())
+        return ctx.error(req, 503, "journal_unavailable", "The validator could not record the grant: " + granted.error().message,
+                         "Nothing was granted; the game keeps the purchase unfinished and asks again. " + granted.error().hint, true);
+    if (granted->productMismatch)
+        return ctx.error(req, 409, "transaction_mismatch",
+                         "The transaction \"" + p.transactionId + "\" was granted for another product.", "");
+    return ctx.ok(req, "purchase", entitlement_fields(granted->record, granted->duplicate));
+}
+
+}  // namespace
+
+void register_health_route(ValidatorRoutes& routes) {
+    routes.add({"GET", "/v1/health", health, "who answers: game, key id and stores (not signed)"});
+}
+void register_purchase_route(ValidatorRoutes& routes) {
+    routes.add({"POST", "/v1/purchase", purchase, "checks a store purchase and answers the signed entitlement"});
+}
+void register_time_route(ValidatorRoutes& routes) {
+    routes.add({"POST", "/v1/time", time_route, "the server's UTC clock, signed"});
+}
+
+}  // namespace fa

@@ -33,6 +33,7 @@
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/setup.h"
+#include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
 
@@ -724,6 +725,7 @@ bool Editor::boot(const std::string& dirIn) {
         EngineConfig cfg;
         cfg.projectDir = dir;
         cfg.shaderCompiler = make_engine_shader_compiler(dir);
+        apply_project_validator_key(cfg, dir);
         // What a Play reads first, per scene, goes into .factoria/cache/load-order.json for the release export's pack order,
         // written on a background thread: Stop never waits for the project's lock or the disk (fa/tooling/load_order.h).
         // `dir` is native, as cfg.projectDir is (never UTF-8 on Windows).

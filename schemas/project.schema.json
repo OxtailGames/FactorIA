@@ -1344,6 +1344,34 @@
             }
           }
         },
+        "validator": {
+          "type": "object",
+          "description": "The developer's purchase validator (`factoria platform.serve_validator`, docs/platform/PLATFORM_VALIDATOR.md): the server that checks store purchases and answers with an entitlement signed with the project's key. Used when platform.purchases.validate is on.",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The validator's base address, https unless the host is this computer (127.0.0.1, localhost, [::1]): \"https://validator.example.com\". The route (/v1/purchase) is appended. Its host must also be listed in \"network\".\"hosts\". The server speaks plain HTTP: put a TLS terminator in front of it."
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 60000,
+              "default": 10000,
+              "description": "How long the game waits for the validator's answer, in milliseconds (1000 to 60000). Past it the purchase stays pending: the store delivers it again and it is checked then."
+            }
+          }
+        },
+        "purchases": {
+          "type": "object",
+          "description": "How the game treats store purchases.",
+          "properties": {
+            "validate": {
+              "type": "boolean",
+              "default": false,
+              "description": "true: platform.purchases.buy, .restore and the `purchase` events deliver a store purchase to the game only after the validator (platform.validator) confirmed it with an entitlement signed by the project's key; the transaction can be finished only then. A purchase the validator cannot be asked about is answered {status: \"pending\", reason} and stays unfinished at the store; one it refuses is a failed answer with its message. Needs platform.validator.url. docs/platform/PLATFORM_VALIDATOR.md."
+            }
+          }
+        },
         "ads": {
           "type": "object",
           "description": "Advertising: the placements the game shows ads at (platform.ads.showRewarded(\"<id>\")). Development runs and tests show a scripted test ad; real ad networks (AdMob) come with M12 (docs/PLATFORM.md, \"Ads\").",

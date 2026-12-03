@@ -33,11 +33,13 @@
 
 #include "fa/audio/audio.h"
 #include "fa/core/command.h"
+#include "fa/core/crypto.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/profiler.h"
 #include "fa/core/startup.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/app.h"
+#include "fa/platform/http.h"
 #include "fa/platform/input.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/project.h"
@@ -159,6 +161,13 @@ struct EngineConfig {
     // What automatic falls back to when no plugin offers a backend: "fake" (development: purchases are not real) or "none"
     // (exported games: a shipped game must never get free purchases from the fake).
     std::string platformFallback = "fake";
+    // The public key that checks the answers of the purchase validator (platform.purchases.validate, docs/platform/
+    // PLATFORM_VALIDATOR.md): the project's signing key. An exported player carries it in its player slot and uses that when this is
+    // empty; the editor, the CLI and tests set it (tooling's apply_project_validator_key reads it from the project's key store).
+    // Without any key every purchase stays pending, with the reason.
+    std::optional<crypto::Ed25519PublicKey> validatorPublicKey;
+    // The HTTP client that talks to the validator; null = the system's client. Tests pass their own (no network).
+    std::shared_ptr<HttpClient> validatorHttp;
     // The language to start in (a tag of factoria.json localization.languages, "" = automatic): overrides the choice below and
     // the FA_LANGUAGE environment variable. Automatic: headless runs (tests, the MCP server, `factoria call`) and the editor
     // always start in localization.defaultLanguage so that what they print and save does not depend on the machine; a game in

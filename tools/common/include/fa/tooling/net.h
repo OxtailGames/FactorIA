@@ -69,6 +69,12 @@ struct Listener {
 // on a more specific address and receive the connections meant for this one.
 // The caller owns the socket (close_socket). The error says which call failed.
 Result<Listener> listen_tcp(bool allInterfaces, int backlog = 16);
+// Listens on an IPv4 address ("127.0.0.1", "0.0.0.0", a LAN address; "" and "localhost" mean 127.0.0.1) and a port (0 = a free
+// one; Listener::port is the one the system gave). The error says what is wrong with the host or the port, or which call failed
+// (a port in use). Windows: the port is taken exclusively, like listen_tcp.
+Result<Listener> listen_tcp_on(const std::string& host, int port, int backlog = 16);
+// The IPv4 address of the other end of a connection ("203.0.113.5"), "" when it is not known.
+std::string peer_address(Socket s);
 // accept(); kNoSocket when the listener was shut down or the call failed.
 Socket accept_connection(Socket listener);
 // Waits at most `timeoutMs` for `s` to be readable (a listener: a connection to accept; a connection: data or its end).

@@ -92,6 +92,12 @@ struct PlatformCatalog {
     bool adsTrackingPrompt = false;
     std::string adsTrackingDescription, adsTrackingDescriptionKey;
 
+    // The purchase validator (docs/platform/PLATFORM_VALIDATOR.md): platform.validator {url, timeoutMs} and platform.purchases.validate.
+    // With validatePurchases on, a store purchase reaches the game as purchased only after the validator's signed entitlement verifies.
+    std::string validatorUrl;
+    int validatorTimeoutMs = 10000;
+    bool validatePurchases = false;
+
     // "backend": the plugin to use. `backend` is the plain string ("" = auto), `backendByPlatform` the per-platform
     // object ({"windows": "steam", "ios": "apple"}); the plugin names written in either are in `backendRefs` with their
     // JSON pointer, for the checks that need the project's plugins (`factoria validate`).
@@ -201,6 +207,8 @@ inline constexpr double kPlatformInteractiveTimeoutSeconds =
 inline constexpr double kPlatformAdsFlowTimeoutSeconds = 600.0;
 // How many purchases.buy / .restore requests the engine gave up on are remembered, to deliver a late successful answer as an event.
 inline constexpr std::size_t kPlatformMaxWatchedPurchases = 64;
+// Purchases that may wait for the validator at once (a count): past it a purchase is answered "pending" at once.
+inline constexpr std::size_t kPlatformMaxGatedJobs = 64;
 inline constexpr double kPlatformHttpGraceSeconds =
     5.0;  // http.fetch: its own `timeout` argument (default 15 s) plus this
 // The most events kept for the game between two take_events() calls: past it the OLDEST are dropped (counted, one warning), the
@@ -256,6 +264,45 @@ public:
 std::unique_ptr<PlatformBackend> make_none_backend();
 
 class FakeBackend;
+
+// ------------------------------------------------------------------------------------------------- purchase gate --
+// With `platform.purchases.validate` on, a store purchase reaches the game only after a validator (the developer's server,
+// docs/platform/PLATFORM_VALIDATOR.md) confirmed it: PlatformServices holds the `purchased` answer of purchases.buy, the
+// entries of purchases.restore and the `purchase` events back, hands each to the gate, and delivers it with
+// `validated: true` and the signed `entitlement` once the gate says Granted. The transaction is remembered (so the game can
+// finish it) only then. The gate lives in the runtime (it needs an HTTP client and the project's key); the services only
+// know this interface.
+struct PurchaseGateRequest {
+    std::string store;           // the backend's name ("fake", "steam", "apple", "google"...)
+    std::string productId;       // the catalog id
+    std::string storeProductId;  // the store's id for it (the catalog id when the catalog has none for this store)
+    std::string productType;  // "consumable" | "nonConsumable" | "subscription" ("" when the catalog lacks the product)
+    std::string transactionId;
+    std::string receipt;
+    std::string playerId;            // the signed-in player's id, "" when unknown
+    std::string integrityToken;      // platform.integrity.token's answer when the backend offers it, else ""
+    std::string integrityChallenge;  // the challenge that token was made for
+};
+
+struct PurchaseGateVerdict {
+    enum class Outcome {
+        Granted,  // `entitlement` is the signed payload the validator answered (a JSON object)
+        Pending,  // the validator could not be reached or could not decide yet: the transaction stays unfinished
+        Refused   // the validator said no: `code` and `message` are its words
+    };
+    Outcome outcome = Outcome::Pending;
+    Json entitlement;
+    std::string code, message;
+};
+
+class PurchaseGate {
+public:
+    virtual ~PurchaseGate() = default;
+    // A fresh challenge for platform.integrity.token (16 to 500 URL-safe Base64 characters); "" = do not ask for a token.
+    virtual std::string make_challenge() { return {}; }
+    // Verifies one purchase. `done` is called exactly once, on any thread, also inside check(); never block the caller.
+    virtual void check(PurchaseGateRequest request, std::function<void(PurchaseGateVerdict)> done) = 0;
+};
 
 class PlatformServices {
 public:
@@ -358,12 +405,18 @@ public:
     std::size_t pending() const;
     // Forgets requests, answers, events and transactions, and resets the fake (a new test file starts like this).
     void reset_session();
+    // The gate that checks store purchases when the catalog's `validatePurchases` is on. With it on and no gate set, every
+    // purchase stays "pending" with the reason (it fails closed: nothing is granted without a check).
+    void set_purchase_gate(std::shared_ptr<PurchaseGate> gate);
+    // Purchases handed to the gate whose verdict has not come yet (they count in pending() too).
+    std::size_t gated() const;
     // Forgets the answer of ads.setUnderAge (platform.reset does, so tests that share a session can ask again).
     void forget_under_age();
     // The sink the backend got in attach(): for code that sends events on a backend's behalf.
     PlatformSink sink() const;
 
 private:
+    void pump_gate();  // frame(): hands held purchases to the gate (game thread)
     std::shared_ptr<PlatformSink::State> state_;
     std::unique_ptr<PlatformBackend> backend_;
     std::string why_;

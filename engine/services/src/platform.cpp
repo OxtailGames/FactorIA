@@ -698,6 +698,8 @@ struct PlatformSink::State {
             -1.0;              // on the clock: the engine answers "network" from here on; < 0 = none (the fake backend)
         double seconds = 0.0;  // the time the request was given, for the message
         int route = 0;         // who got it: 0 the store backend, 1 the ads backend, 2 the http backend
+        std::uint64_t gateKey =
+            0;  // an integrity.token the purchase gate asked for (its answer goes to that job, not to the game)
     };
     std::map<std::uint64_t, Pending> pending;
     // The http log (log_http): requests in the order they were made, each with its answer once it has one.
@@ -856,12 +858,15 @@ struct PlatformSink::State {
             }
         } else if (m == "purchases.buy") {
             fix_purchase(result, p.args.value("id", std::string()));
-            if (result.is_object() && result.value("status", std::string()) == "purchased") remember(result);
+            // With validation on, the transaction is remembered when the validator grants it (finish_gate_job_locked).
+            if (result.is_object() && result.value("status", std::string()) == "purchased" &&
+                !catalog.validatePurchases)
+                remember(result);
         } else if (m == "purchases.restore") {
             if (!result.is_array()) return;
             for (Json& e : result) {
                 fix_purchase(e, std::string());
-                remember(e);
+                if (!catalog.validatePurchases) remember(e);
             }
         } else if (m == "purchases.finish") {
             transactions.erase(p.args.value("transactionId", std::string()));
@@ -932,6 +937,10 @@ struct PlatformSink::State {
         }
         Pending p = std::move(it->second);
         pending.erase(it);
+        if (p.gateKey != 0) {  // the integrity token a gated purchase asked for: it rides with the purchase
+            gate_token_answered_locked(p.gateKey, ok, result);
+            return;
+        }
         // A game sends this answer to its server: one without a token is a failure here, not something to forward.
         if (ok && p.method == "integrity.token" &&
             !(result.is_object() && result.contains("token") && result["token"].is_string())) {
@@ -964,6 +973,7 @@ struct PlatformSink::State {
         a.ok = ok;
         if (ok) {
             fix_result(p, result);
+            if (catalog.validatePurchases && start_gate_for_answer_locked(id, p, result)) return;
             a.result = std::move(result);
         } else {
             if (!contains(platform_error_codes(), error.code)) {
@@ -1015,15 +1025,238 @@ struct PlatformSink::State {
         if (event == "purchase" && data.is_object()) {
             fix_purchase(data, std::string());
             const std::string status = data.value("status", std::string());
-            if (status == "purchased")
+            if (status == "purchased") {
+                if (catalog.validatePurchases) {  // delivered once the validator granted it
+                    GateJob job;
+                    job.kind = GateJob::Kind::Event;
+                    job.entries.push_back({std::move(data), true, GateEntry::Phase::Waiting, {}});
+                    submit_gate_locked(std::move(job));
+                    return;
+                }
                 remember(data);
-            else if (status == "revoked")
+            } else if (status == "revoked")
                 transactions.erase(data.value("transactionId", std::string()));  // refunded: nothing left to finish
         } else if (event == "player" && data.is_object()) {
             merge_player(data);
         }
+        push_event_locked(event, std::move(data));
+    }
+
+    void push_event_locked(const std::string& event, Json data) {
         events.push_back({event, std::move(data)});
         cap_events();
+    }
+
+    void push_answer_locked(PlatformAnswer a) {
+        answers.push_back(std::move(a));
+        cap_queue(answers, kPlatformMaxQueuedAnswers, droppedAnswers, warnedAnswerOverflow,
+                  "answers of platform requests");
+    }
+
+    // ---- the purchase gate (PurchaseGate in platform.h) ----
+    struct GateEntry {
+        Json data;          // the purchase as the game gets it (productId is the catalog's)
+        bool check = true;  // false: delivered as it is (a restore entry that is not a purchase)
+        enum class Phase { Waiting, Sent, Done } phase = Phase::Waiting;
+        PurchaseGateVerdict verdict;
+    };
+    struct GateJob {
+        enum class Kind { Buy, Event, Restore } kind = Kind::Buy;
+        std::uint64_t answerId = 0;  // Buy and Restore: the request the game waits on
+        std::string method;
+        std::vector<GateEntry> entries;
+        std::string token, challenge;  // the integrity token that rides along, "" when there is none
+        std::size_t open = 0;          // entries without a verdict
+    };
+    std::shared_ptr<PurchaseGate> gate;
+    std::map<std::uint64_t, GateJob> gateJobs;
+    std::deque<std::uint64_t> gateInbox;  // jobs that wait for the decision about the integrity token
+    std::deque<std::uint64_t> gateReady;  // jobs ready to go to the gate
+    std::uint64_t nextGateKey = 1;
+    std::uint64_t markGateKey = 0;  // set while the gate's own integrity.token is being started
+
+    void clear_gate() {
+        gateJobs.clear();
+        gateInbox.clear();
+        gateReady.clear();
+        markGateKey = 0;
+    }
+
+    // Takes a job: the game's answer or event waits until every entry has a verdict. The lock is held.
+    void submit_gate_locked(GateJob job) {
+        job.open = 0;
+        for (const GateEntry& e : job.entries)
+            if (e.check) ++job.open;
+        if (gateJobs.size() >= kPlatformMaxGatedJobs) {  // a backend that never stops: answer now, grant nothing
+            for (GateEntry& e : job.entries)
+                if (e.check) {
+                    e.verdict.outcome = PurchaseGateVerdict::Outcome::Pending;
+                    e.verdict.message = "too many purchases are waiting for the validator (" +
+                                        std::to_string(kPlatformMaxGatedJobs) + ")";
+                    e.phase = GateEntry::Phase::Done;
+                }
+            finish_gate_job_locked(job);
+            return;
+        }
+        const std::uint64_t key = nextGateKey++;
+        gateJobs[key] = std::move(job);
+        gateInbox.push_back(key);
+    }
+
+    // A purchases.buy or purchases.restore answer that holds purchases to check: true when it was taken (the game gets its answer later).
+    bool start_gate_for_answer_locked(std::uint64_t id, const Pending& p, Json& result) {
+        GateJob job;
+        job.answerId = id;
+        job.method = p.method;
+        if (p.method == "purchases.buy") {
+            if (!result.is_object() || result.value("status", std::string()) != "purchased") return false;
+            job.kind = GateJob::Kind::Buy;
+            job.entries.push_back({std::move(result), true, GateEntry::Phase::Waiting, {}});
+        } else if (p.method == "purchases.restore") {
+            if (!result.is_array()) return false;
+            job.kind = GateJob::Kind::Restore;
+            bool any = false;
+            for (Json& e : result) {
+                const bool purchase = e.is_object() && e.contains("transactionId") && e["transactionId"].is_string() &&
+                                      (!e.contains("status") || e["status"] == "purchased");
+                any = any || purchase;
+                job.entries.push_back({std::move(e), purchase, GateEntry::Phase::Waiting, {}});
+            }
+            if (!any) {
+                for (GateEntry& e : job.entries) result[&e - job.entries.data()] = std::move(e.data);
+                return false;
+            }
+        } else {
+            return false;
+        }
+        submit_gate_locked(std::move(job));
+        return true;
+    }
+
+    void gate_token_answered_locked(std::uint64_t key, bool ok, const Json& result) {
+        const auto it = gateJobs.find(key);
+        if (it == gateJobs.end()) return;
+        if (ok && result.is_object() && result.contains("token") && result["token"].is_string())
+            it->second.token = result["token"].get<std::string>();
+        else
+            it->second.challenge.clear();  // no token: nothing rides along
+        gateReady.push_back(key);
+    }
+
+    PurchaseGateRequest gate_request_locked(const GateJob& job, const GateEntry& e) const {
+        PurchaseGateRequest r;
+        r.store = backendName;
+        r.productId = e.data.value("productId", std::string());
+        r.storeProductId = r.productId;
+        if (const PlatformProduct* product = catalog.find_product(r.productId)) {
+            r.productType = product->type;
+            r.storeProductId = product->store_id(backendName);
+        }
+        r.transactionId = e.data.value("transactionId", std::string());
+        r.receipt = e.data.value("receipt", std::string());
+        if (player.is_object() && player.value("signedIn", false) && player.contains("id") && player["id"].is_string())
+            r.playerId = player["id"].get<std::string>();
+        r.integrityToken = job.token;
+        r.integrityChallenge = job.challenge;
+        return r;
+    }
+
+    void gate_verdict_locked(std::uint64_t key, std::size_t index, PurchaseGateVerdict verdict) {
+        const auto it = gateJobs.find(key);
+        if (it == gateJobs.end() || index >= it->second.entries.size()) return;
+        GateEntry& e = it->second.entries[index];
+        if (e.phase != GateEntry::Phase::Sent) return;
+        e.verdict = std::move(verdict);
+        e.phase = GateEntry::Phase::Done;
+        if (it->second.open > 0) --it->second.open;
+        if (it->second.open > 0) return;
+        GateJob job = std::move(it->second);
+        gateJobs.erase(it);
+        finish_gate_job_locked(job);
+    }
+
+    // A purchase the validator granted, as the game gets it.
+    void grant_entry_locked(GateEntry& e) {
+        if (e.data.is_object()) {
+            e.data["validated"] = true;
+            e.data["entitlement"] = e.verdict.entitlement;
+        }
+        remember(e.data);
+    }
+
+    static std::string verdict_reason(const PurchaseGateVerdict& v) {
+        return v.message.empty() ? std::string("the purchase validator gave no reason") : v.message;
+    }
+
+    void finish_gate_job_locked(GateJob& job) {
+        using Outcome = PurchaseGateVerdict::Outcome;
+        if (job.kind == GateJob::Kind::Event) {
+            GateEntry& e = job.entries.front();
+            if (e.verdict.outcome == Outcome::Granted) {
+                grant_entry_locked(e);
+                push_event_locked("purchase", std::move(e.data));
+                return;
+            }
+            Json d = Json::object({{"status", e.verdict.outcome == Outcome::Pending ? "pending" : "failed"},
+                                   {"productId", e.data.value("productId", std::string())},
+                                   {"transactionId", e.data.value("transactionId", std::string())},
+                                   {"validated", false}});
+            d[e.verdict.outcome == Outcome::Pending ? "reason" : "message"] = verdict_reason(e.verdict);
+            if (!e.verdict.code.empty()) d["code"] = e.verdict.code;
+            push_event_locked("purchase", std::move(d));
+            return;
+        }
+        PlatformAnswer a;
+        a.id = job.answerId;
+        a.method = job.method;
+        if (job.kind == GateJob::Kind::Buy) {
+            GateEntry& e = job.entries.front();
+            if (e.verdict.outcome == Outcome::Granted) {
+                grant_entry_locked(e);
+                a.result = std::move(e.data);
+            } else if (e.verdict.outcome == Outcome::Pending) {
+                a.result = Json::object({{"status", "pending"},
+                                         {"productId", e.data.value("productId", std::string())},
+                                         {"reason", verdict_reason(e.verdict)},
+                                         {"validated", false}});
+            } else {
+                a.ok = false;
+                a.error = {"failed", verdict_reason(e.verdict),
+                           "The validator refused this purchase" +
+                               (e.verdict.code.empty() ? std::string() : " (" + e.verdict.code + ")") +
+                               ": nothing was granted."};
+            }
+        } else {  // restore
+            std::size_t unsure = 0;
+            std::string reason;
+            for (const GateEntry& e : job.entries)
+                if (e.check && e.verdict.outcome == Outcome::Pending) {
+                    if (unsure++ == 0) reason = verdict_reason(e.verdict);
+                }
+            if (unsure > 0) {  // nothing is delivered: the game restores again later, the validator answers the same
+                a.ok = false;
+                a.error = {"network",
+                           std::to_string(unsure) +
+                               " restored purchase(s) could not be checked by the validator: " + reason,
+                           "Nothing was granted; offer the restore again later."};
+            } else {
+                Json list = Json::array();
+                for (GateEntry& e : job.entries) {
+                    if (!e.check) {
+                        list.push_back(std::move(e.data));
+                    } else if (e.verdict.outcome == Outcome::Granted) {
+                        grant_entry_locked(e);
+                        list.push_back(std::move(e.data));
+                    } else {
+                        FA_WARN("platform", "the validator refused the restored purchase {} of {}: {}",
+                                e.data.value("transactionId", std::string()), e.data.value("productId", std::string()),
+                                verdict_reason(e.verdict));
+                    }
+                }
+                a.result = std::move(list);
+            }
+        }
+        push_answer_locked(std::move(a));
     }
 };
 
@@ -1074,6 +1307,7 @@ PlatformServices::~PlatformServices() {
     ++state_->generation;
     state_->pending.clear();
     state_->watched.clear();
+    state_->clear_gate();
 }
 
 void PlatformServices::set_catalog(PlatformCatalog catalog) {
@@ -1110,6 +1344,7 @@ void PlatformServices::set_backend(std::unique_ptr<PlatformBackend> backend, std
         ++state_->generation;
         state_->pending.clear();
         state_->watched.clear();
+        state_->clear_gate();
         state_->answers.clear();
         state_->transactions.clear();
         state_->backendName = backend->name();
@@ -1281,7 +1516,8 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
                                  seconds,
                                  viaAds    ? 1
                                  : viaHttp ? 2
-                                           : 0};
+                                           : 0,
+                                 s.markGateKey};
             if (s.logHttp && method == "http.fetch") s.httpLog.emplace_back(out.id, std::nullopt);
             s.startingId = out.id;
             s.startingThread = std::this_thread::get_id();
@@ -1332,10 +1568,102 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
     return out;
 }
 
+void PlatformServices::pump_gate() {
+    PlatformSink::State& s = *state_;
+    std::shared_ptr<PurchaseGate> gate;
+    std::vector<std::uint64_t> inbox;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.gateInbox.empty() && s.gateReady.empty()) return;
+        gate = s.gate;
+        inbox.assign(s.gateInbox.begin(), s.gateInbox.end());
+        s.gateInbox.clear();
+    }
+    // Step 1: a backend that offers integrity.token is asked for one, so it rides along with the purchase. A failure only
+    // means no token (the validator stores it, it does not need it).
+    for (const std::uint64_t key : inbox) {
+        bool offered = false;
+        {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            offered = s.gateJobs.count(key) != 0 && contains(s.services, "integrity");
+        }
+        const std::string challenge = offered && gate ? gate->make_challenge() : std::string();
+        if (challenge.empty()) {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            if (s.gateJobs.count(key) != 0) s.gateReady.push_back(key);
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            const auto it = s.gateJobs.find(key);
+            if (it == s.gateJobs.end()) continue;
+            it->second.challenge = challenge;
+            s.markGateKey = key;
+        }
+        const Result<StartInfo> r = start("integrity.token", Json::object({{"challenge", challenge}}));
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.markGateKey = 0;
+        if (!r.ok() || r.value().answer) {  // nothing was sent: go on without a token
+            const auto it = s.gateJobs.find(key);
+            if (it == s.gateJobs.end()) continue;
+            it->second.challenge.clear();
+            s.gateReady.push_back(key);
+        }
+    }
+
+    // Step 2: every job that is ready goes to the gate, outside the lock (check() may answer at once).
+    struct Send {
+        std::uint64_t key;
+        std::size_t index;
+        PurchaseGateRequest request;
+    };
+    std::vector<Send> sends;
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        gate = s.gate;
+        generation = s.generation;
+        for (; !s.gateReady.empty(); s.gateReady.pop_front()) {
+            const auto it = s.gateJobs.find(s.gateReady.front());
+            if (it == s.gateJobs.end()) continue;
+            for (std::size_t i = 0; i < it->second.entries.size(); ++i) {
+                PlatformSink::State::GateEntry& e = it->second.entries[i];
+                if (!e.check || e.phase != PlatformSink::State::GateEntry::Phase::Waiting) continue;
+                e.phase = PlatformSink::State::GateEntry::Phase::Sent;
+                sends.push_back({it->first, i, s.gate_request_locked(it->second, e)});
+            }
+        }
+    }
+    for (Send& send : sends) {
+        auto done = [weak = std::weak_ptr<PlatformSink::State>(state_), generation, key = send.key,
+                     index = send.index](PurchaseGateVerdict verdict) {
+            const auto st = weak.lock();
+            if (!st) return;
+            std::lock_guard<std::mutex> lock(st->mutex);
+            if (st->generation == generation) st->gate_verdict_locked(key, index, std::move(verdict));
+        };
+        if (!gate) {
+            PurchaseGateVerdict v;
+            v.outcome = PurchaseGateVerdict::Outcome::Pending;
+            v.message = "no purchase validator is set up in this run, so nothing can be granted";
+            done(std::move(v));
+            continue;
+        }
+        try {
+            gate->check(std::move(send.request), done);
+        } catch (const std::exception& e) {  // a gate must not throw; the purchase stays pending
+            PurchaseGateVerdict v;
+            v.message = std::string("the purchase validator failed: ") + e.what();
+            done(std::move(v));
+        }
+    }
+}
+
 void PlatformServices::frame() {
     backend_->frame();
     if (adsBackend_) adsBackend_->frame();
     if (httpBackend_) httpBackend_->frame();
+    pump_gate();
 
     // Requests past their deadline. Each is taken out of `pending` and answered under ONE lock, so a backend's answer cannot land in
     // between and be counted as a timeout; the backends are told (cancel) after the lock is released, since cancel() may call back.
@@ -1430,7 +1758,17 @@ Json PlatformServices::player() const {
 
 std::size_t PlatformServices::pending() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    return state_->pending.size();
+    return state_->pending.size() + state_->gateJobs.size();
+}
+
+std::size_t PlatformServices::gated() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->gateJobs.size();
+}
+
+void PlatformServices::set_purchase_gate(std::shared_ptr<PurchaseGate> gate) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->gate = std::move(gate);
 }
 
 Json PlatformServices::info() const {
@@ -1458,7 +1796,7 @@ Json PlatformServices::info() const {
                                       : state_->underAge                        ? Json(*state_->underAge)
                                                                                 : Json(nullptr)},
                          {"player", state_->player},
-                         {"pending", state_->pending.size()},
+                         {"pending", state_->pending.size() + state_->gateJobs.size()},
                          {"droppedEvents", state_->droppedEvents},
                          {"timedOut", state_->timedOut}});
 }
@@ -1473,6 +1811,7 @@ void PlatformServices::reset_session() {
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->pending.clear();
         state_->watched.clear();
+        state_->clear_gate();
         state_->answers.clear();
         state_->events.clear();
         state_->transactions.clear();

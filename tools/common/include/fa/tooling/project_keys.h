@@ -36,6 +36,8 @@
 
 namespace fa {
 
+struct EngineConfig;
+
 inline constexpr const char* kPackKeyEnv = "FACTORIA_PACK_KEY";
 inline constexpr const char* kPackSigningSeedEnv = "FACTORIA_PACK_SIGNING_SEED";
 
@@ -120,6 +122,13 @@ Result<std::array<std::uint8_t, 32>> parse_key_hex(std::string_view text, const 
 // FAILS CLOSED: an empty path, or a path or folder that cannot be resolved (a symlink loop, ...), is reported as inside, because
 // the callers use it to keep secrets out of the project.
 bool path_is_inside(const std::string& path, const std::string& folder);
+
+// For a run of the project in the editor, the CLI or a test: when factoria.json has platform.purchases.validate on, puts the project's
+// signing public key into `cfg.validatorPublicKey`, so the game can verify the purchase validator's answers (an exported player
+// reads the key from its player slot instead). Never creates a key: without one the game warns and every purchase stays pending.
+// A key already set in `cfg` is kept.
+void apply_project_validator_key(EngineConfig& cfg, const std::string& projectDir,
+                                 const ExportEnvLookup& env = system_export_env());
 
 // Registers `project.keys` (status, create, exportEnv) for the project in `projectDir`.
 void register_project_keys_commands(CommandRegistry& registry, const std::string& projectDir);

@@ -3152,7 +3152,8 @@
       // Titles and prices as the store shows them (ids: catalog ids; all products when omitted).
       products(ids) { return platformCall("purchases.products", platformLabel("purchases.products", [ids]), ids === undefined ? {} : { ids }); },
       // Resolves { status: "purchased" | "pending" | "cancelled", productId, transactionId?, receipt? }. Finish a purchased
-      // transaction once the game delivered the goods.
+      // transaction once the game delivered the goods. With platform.purchases.validate on, "purchased" also carries
+      // validated: true and the validator's entitlement, and "pending" carries the reason the validator was not reached.
       buy(id) { return platformCall("purchases.buy", platformLabel("purchases.buy", [id]), { id }); },
       finish(transactionId) { return platformCall("purchases.finish", platformLabel("purchases.finish", [transactionId]), { transactionId }, noResult); },
       restore() { return platformCall("purchases.restore", "platform.purchases.restore()", {}); },
