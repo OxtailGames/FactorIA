@@ -125,6 +125,7 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
 
     // Checkers, routes and validator.json.
     register_builtin_validator_parts(app->checkers_, app->routes_);
+    app->checkers_.set_environment(env);
     if (!options.configPath.empty()) {
         if (auto r = load_validator_config(options.configPath, app->checkers_, &app->settings_); !r.ok())
             return r.error();

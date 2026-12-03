@@ -127,6 +127,9 @@ void Work::invert_mod_p(Limb* out, const Limb* base, bool useQ) {
 constexpr std::uint8_t kSha256DigestInfo[] = {0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
                                               0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20};
 
+constexpr std::uint8_t kSha1DigestInfo[] = {0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
+                                            0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14};
+
 // Reads the nine numbers of an RSAPrivateKey (PKCS#1) from the SEQUENCE `seq`.
 Result<RsaPrivateKey> from_pkcs1(const crypto::DerElement& seq) {
     auto kids = crypto::der_children(seq);
@@ -263,19 +266,22 @@ Result<RsaPrivateKey> rsa_private_key_from_pem(std::string_view pem) {
                      "A key file starts with '-----BEGIN PRIVATE KEY-----'.");
 }
 
-Result<Bytes> rsa_sign_pkcs1_sha256(const RsaPrivateKey& key, ByteView message) {
+namespace {
+
+// The signature of RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.1) over a digest that the caller computed, with the DigestInfo prefix of
+// its hash. Everything below the encoding is the same for every hash.
+Result<Bytes> sign_pkcs1_digest(const RsaPrivateKey& key, ByteView digestInfoPrefix, ByteView digest) {
     auto w = std::make_unique<Work>();
     if (auto r = w->load(key); !r) return r.error();
     const std::size_t L = w->L, H = w->H, k = w->k;
 
-    // The encoded message: 00 01 FF..FF 00 DigestInfo(SHA-256) (public: it comes from the message)
+    // The encoded message: 00 01 FF..FF 00 DigestInfo (public: it comes from the message)
     Bytes em(k, 0xff);
-    const crypto::Digest digest = crypto::sha256(message);
-    const std::size_t tLen = sizeof kSha256DigestInfo + digest.size();
+    const std::size_t tLen = digestInfoPrefix.size() + digest.size();
     em[0] = 0x00;
     em[1] = 0x01;
     em[k - tLen - 1] = 0x00;
-    std::copy(std::begin(kSha256DigestInfo), std::end(kSha256DigestInfo), em.begin() + std::ptrdiff_t(k - tLen));
+    std::copy(digestInfoPrefix.begin(), digestInfoPrefix.end(), em.begin() + std::ptrdiff_t(k - tLen));
     std::copy(digest.begin(), digest.end(), em.end() - std::ptrdiff_t(digest.size()));
     num_from_be(w->m, em);
 
@@ -355,6 +361,20 @@ Result<Bytes> rsa_sign_pkcs1_sha256(const RsaPrivateKey& key, ByteView message) 
     if (!num_to_be(w->s.data(), L, out.data(), k))
         return key_error("internal error: the signature does not fit the modulus", "Report this.");
     return out;
+}
+
+}  // namespace
+
+Result<Bytes> rsa_sign_pkcs1_sha256(const RsaPrivateKey& key, ByteView message) {
+    const crypto::Digest digest = crypto::sha256(message);
+    return sign_pkcs1_digest(key, ByteView(kSha256DigestInfo, sizeof kSha256DigestInfo),
+                             ByteView(digest.data(), digest.size()));
+}
+
+Result<Bytes> rsa_sign_pkcs1_sha1(const RsaPrivateKey& key, ByteView message) {
+    const crypto::Digest1 digest = crypto::sha1(message);
+    return sign_pkcs1_digest(key, ByteView(kSha1DigestInfo, sizeof kSha1DigestInfo),
+                             ByteView(digest.data(), digest.size()));
 }
 
 Result<std::string> jwt_sign_rs256(const RsaPrivateKey& key, std::string_view claimsJson, std::string_view kid) {

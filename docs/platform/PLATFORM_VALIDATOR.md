@@ -147,10 +147,89 @@ names the file, the JSON pointer and the closest store name (`"fak"`: did you me
 |---|---|
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
+| `google` | Google Play: `enabled` (boolean, default true), `packageName`, `licenseKey` and `developerApi` (`{"serviceAccountEnv": "<variable>"}`). Needs `packageName` and at least one of the other two; see "Google Play" below. |
 
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
 fake backend (`platform.set_fake`).
+
+### Google Play
+
+The `google` section makes the validator check purchases made with the Google Play plugin (store name `google`). It can check in two ways, and
+uses both when both are configured:
+
+```json
+{
+  "google": {
+    "packageName": "com.example.mygame",
+    "licenseKey": "MIIBIjANBgkqhkiG9w0BAQEF...",
+    "developerApi": { "serviceAccountEnv": "GOOGLE_PLAY_SERVICE_ACCOUNT" }
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `enabled` | Boolean, default `true` (the section being there is the operator's wish to check Google purchases). `false` refuses every Google purchase with `store_disabled`. |
+| `packageName` | The app's package name (`com.example.mygame`), the one of the Android export. A receipt or an answer for another package is refused. |
+| `licenseKey` | The app's licence key: Play Console, your app, Monetize with Play, Monetization setup, "Licensing". Base64 of the public key (the text Play Console shows) or a PEM `-----BEGIN PUBLIC KEY-----` block; RSA only. It is public, not a secret. |
+| `developerApi` | `{"serviceAccountEnv": "<NAME>"}`: the **name** of an environment variable that holds the service account's JSON key (the file Google Cloud gives you). The key is never written in `validator.json`; no log line, error or status repeats it. The variable is read **once, when the validator starts**: a variable that is missing or empty, or JSON that is not a service account, stops the start with an error that names the pointer; to change the account (a rotated key) change the variable and restart the validator. |
+
+**Offline (`licenseKey`).** The game's plugin sends the purchase as `{"signedData": "<the purchase JSON>", "signature": "<base64>"}`. The
+validator checks the SHA1withRSA signature with the licence key and then that the signed JSON names this `packageName`, this product (the
+catalog entry's `storeIds.google`) and this purchase token. It catches a receipt that was made up or changed (another product, another app,
+another token) and a purchase that was cancelled when the receipt was made. It cannot know what happened after: a refund, a charge-back, a
+subscription that was cancelled or ran out, a token that was used before. Reusing a valid receipt for the same transaction is caught by
+the validator's own journal (`duplicate: true`). A **subscription cannot be granted from the receipt alone** (it says nothing about renewals or
+the end of the period): without `developerApi` it is refused with `developer_api_required`.
+
+**Online (`developerApi`).** The validator signs a JWT (RS256) with the service account's key, exchanges it at
+`https://oauth2.googleapis.com/token` for an access token (scope `androidpublisher`; kept until a minute before it expires, one request at a time
+for all of the server's threads, and renewed after a `401`), and asks Google about the purchase token: `purchases.products.get` for a
+consumable or non-consumable, `purchases.subscriptionsv2.get` for a subscription. The answer is the state **now**: refunded or cancelled
+(`purchase_voided`), pending (`pending`), a consumable whose token was already consumed (`already_consumed`) and, for a subscription, its state and
+expiry (`expiresAt` of the answer is the line item's `expiryTime`; a subscription in its grace period is granted for 24 hours at a time). Set
+up: in Google Cloud create a service account and a JSON key, turn on the Google Play Android Developer API for its project, and in Play Console,
+Users and permissions, invite the service account's email with access to the app and the "View financial data" permission (it can take
+hours to apply). With both settings the receipt is checked first (a forged one costs no call to Google) and Google's answer decides; the
+online check also works without a receipt.
+
+**What the product is does not come from the game.** The game sends `productType` and `storeProductId` with the request, and a patched
+game can send anything, so they only say which question to ask first. A signed receipt that has `autoRenewing` is a subscription's whatever
+the game says (without `developerApi` it is refused with `developer_api_required`, never granted as a consumable that does not end).
+Online, the validator asks the endpoint the type points to, and when Google does not know the token there, asks the other one; what
+is granted is what Google answered for (a subscription with its `expiresAt`, or a one-time product). A consumable's
+`consumptionState` "consumed" is refused for every product that is not a subscription (`already_consumed`), whatever type the game
+claims. Google can leave the product out of a one-time purchase's answer: without `licenseKey` (no signed receipt to name it) that
+answer is refused with `product_mismatch`, so set both for a fail-closed check.
+
+**A renewal.** A subscription is granted until the end of the period Google reports (a grace period: 24 hours at a time). When that
+time has passed and the game asks about the same transaction again, the validator asks Google again, even for the
+same receipt: the answer carries the new `expiresAt` (see "What it stores"). One that Google says ended is refused.
+
+**The transaction id is the purchase token**, not the order id: it is what the plugin sends as `transactionId`, it is the key of the Developer
+API and it is unique per purchase, while a subscription's renewals get new order ids on the same token. The answer carries the id the game
+sent (after the receipt, if any, was checked to name it).
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `store_disabled` | `"enabled": false`. | no |
+| `invalid_receipt` | No receipt (offline only), not the `{signedData, signature}` JSON, a signature that is not base64, or an unknown subscription state. | no |
+| `invalid_signature` | The signature does not verify with the licence key. | no |
+| `package_mismatch` | The signed purchase is for another app. | no |
+| `product_mismatch` | The receipt or Google's answer is for another product than the one the game asked for. | no |
+| `transaction_mismatch` | The receipt's purchase token is not the one the game sent (`409`). | no |
+| `purchase_canceled` | The receipt says the purchase was cancelled or refunded. | no |
+| `pending` | The payment is not complete (`409`): grant nothing yet, the store delivers it again. | yes |
+| `developer_api_required` | A subscription with no `developerApi`. | no |
+| `purchase_not_found` | Google does not know the token (HTTP 400, 404 or 410). | no |
+| `purchase_voided` | Google says refunded or cancelled. | no |
+| `already_consumed` | A consumable's token was consumed before. | no |
+| `subscription_expired`, `subscription_on_hold` | Ended, paused or on hold (the renewal payment failed). | no |
+| `store_unavailable` | Google or its token server is unreachable, answered 5xx, or refused the validator's service account or permissions (`503`). The answer says only "Google Play cannot be asked right now": what happened (the service account's email, the environment variable, what Google said, what permission is missing) goes to the validator's log, never to the player's game. After a failed request for an access token the validator answers at once for 5 seconds instead of making every waiting request try again. | yes |
+
+`environment` of a granted purchase is `"sandbox"` for a test purchase (the Developer API says so) and `"production"` otherwise; from the receipt alone
+it is `"unknown"`, because a signed receipt does not tell test from real.
 
 ### What it stores
 
@@ -170,6 +249,13 @@ in its privacy policy: the transaction and the optional player id are what the s
   easy to guess, so a request with another receipt goes to the store's checker again, and the record answers only when the checker
   confirms that receipt is for that very transaction (otherwise the refusal is signed). A grant written without a hash is checked
   again once. The same transaction for another product is a `transaction_mismatch` refusal.
+- **A subscription renews.** A subscription whose recorded `expiresAt` has passed is not answered from the journal, even for the same
+  receipt: the store's checker is asked again (the store may have renewed it, or kept it alive in a grace period). When it confirms
+  a later end of the period, the journal appends an **update line** to the grant, `{"update":"expiresAt","store","transactionId","expiresAt","updatedAt","receiptHash"?}`,
+  and the answer carries the new `expiresAt` with `duplicate: true` (it is the same grant: the first line stays its identity and
+  `grantedAt`). The expiry only ever rises. A load folds the update lines into their grants in file order; a journal without
+  update lines loads as before, and an update line of a grant the file does not have is skipped with a warning. A refusal (expired,
+  on hold) leaves the journal as it was.
 - **Loaded at start.** A line that is not a valid grant (a write cut short by a crash, or edited by hand) is skipped with a warning
   that names its line number; the next grant starts on a new line, so the damaged one stays apart. The journal holds at most 2,000,000
   grants; past that the answer is a refusal that says to archive `grants.jsonl` and start a new file.

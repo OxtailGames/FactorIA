@@ -2,6 +2,7 @@
 // secrets of the stores). Its top-level keys are the checkers' names; each value is that checker's section:
 //
 //   { "fake": { "enabled": true } }
+//   { "google": { "packageName": "com.example.game", "licenseKey": "<base64 SPKI>", "developerApi": { "serviceAccountEnv": "VAR" } } }
 //   { "server": { "trustedProxies": ["127.0.0.1", "10.0.0.0/8"], "globalRateLimit": 6000 } }
 //
 // "server" is the one section that is not a store: the settings of the HTTP side. `trustedProxies` lists the peers (IPv4 addresses

@@ -60,6 +60,11 @@ Result<RsaPrivateKey> rsa_private_key_from_pem(std::string_view pem);
 // before it is returned; an Error (and no signature) when the check fails.
 Result<crypto::Bytes> rsa_sign_pkcs1_sha256(const RsaPrivateKey& key, crypto::ByteView message);
 
+// RSASSA-PKCS1-v1_5 with SHA-1 over `message`, the signature Google Play puts on a purchase (SHA1withRSA). SHA-1 is broken for
+// collisions: this exists so the tests of the purchase validator can sign what Google's Billing library signs, and nothing
+// that is new should be signed with it. Same protections and the same check with the public key as the SHA-256 one.
+Result<crypto::Bytes> rsa_sign_pkcs1_sha1(const RsaPrivateKey& key, crypto::ByteView message);
+
 // A compact JWT signed with RS256 (RFC 7519, 7515): `header.claims.signature`, each part base64url without padding. The header is
 // {"alg":"RS256","typ":"JWT"} with "kid" added when `kid` is not empty. `claimsJson` must be a JSON object (an Error says what
 // is wrong otherwise); it is signed exactly as given, byte for byte.
