@@ -623,6 +623,16 @@ TEST_CASE("pubkey: certificate chains of the test PKI") {
     auto crit = chain_of({kCert_leafCrit, kCert_interEc}, kCert_rootEc);
     REQUIRE(!crit);
     CHECK(has(crit.error().message, "critical extension 1.2.3.4.5"));
+    // ... unless the caller says it reads that extension itself (the default, and any other OID, change nothing)
+    {
+        const std::vector<Bytes> critChain{unhex(kCert_leafCrit), unhex(kCert_interEc)};
+        auto handled = verify_chain(critChain, unhex(kCert_rootEc), kNow, {"1.2.3.4.5"});
+        REQUIRE_MESSAGE(handled, (handled ? "" : handled.error().message));
+        CHECK(handled->front().find_extension("1.2.3.4.5") != nullptr);
+        auto other = verify_chain(critChain, unhex(kCert_rootEc), kNow, {"1.2.3.4.6"});
+        REQUIRE(!other);
+        CHECK(has(other.error().message, "critical extension 1.2.3.4.5"));
+    }
     // a v1 certificate in the chain, a damaged one
     auto v1 = chain_of({kCert_certV1}, kCert_certV1);
     CHECK(!v1);

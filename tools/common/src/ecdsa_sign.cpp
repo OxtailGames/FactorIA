@@ -240,7 +240,10 @@ public:
         v_.fill(0x01);
         k_.fill(0x00);
         for (std::uint8_t tag : {std::uint8_t(0x00), std::uint8_t(0x01)}) {
-            Bytes data(v_.begin(), v_.end());
+            Bytes data;
+            data.reserve(v_.size() + 1 + x.size() +
+                         h1Octets.size());  // no reallocation: no stray copy of x is left behind
+            data.insert(data.end(), v_.begin(), v_.end());
             data.push_back(tag);
             data.insert(data.end(), x.begin(), x.end());
             data.insert(data.end(), h1Octets.begin(), h1Octets.end());
@@ -264,17 +267,22 @@ public:
     Num next() {
         for (;;) {
             if (started_) {
-                Bytes data(v_.begin(), v_.end());
+                Bytes data;
+                data.reserve(v_.size() + 1);
+                data.insert(data.end(), v_.begin(), v_.end());
                 data.push_back(0x00);
                 k_ = crypto::hmac_sha256(k_, data);
                 v_ = crypto::hmac_sha256(k_, v_);
+                wipe_bytes(data);
             }
             started_ = true;
             v_ = crypto::hmac_sha256(k_, v_);
             Num k{};
-            if (num_from_be(k, ByteView(v_.data(), v_.size())) == kLimbs && !num_is_zero(k.data(), kLimbs) &&
-                num_cmp_vartime(k.data(), curve_.order.data(), kLimbs) < 0)
-                return k;
+            const bool usable = num_from_be(k, ByteView(v_.data(), v_.size())) == kLimbs &&
+                                !num_is_zero(k.data(), kLimbs) &&
+                                num_cmp_vartime(k.data(), curve_.order.data(), kLimbs) < 0;
+            if (usable) return k;
+            crypto::secure_zero(&k, sizeof k);  // a candidate that was refused is still a secret-derived value
         }
     }
 

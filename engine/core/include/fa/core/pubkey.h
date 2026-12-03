@@ -207,9 +207,13 @@ Result<void> verify_certificate_signature(const Certificate& cert, const PublicK
 //  - no certificate has a critical extension this code does not process (it processes basicConstraints, keyUsage, subject
 //    and authority key identifiers, extended key usage, subject alternative name and certificate policies);
 //  - SHA-1 signatures are refused; at most 8 certificates.
+//  - `handledCriticalOids` (dotted OIDs, default none) are critical extensions the CALLER reads itself after the call (Apple
+//    marks its receipt certificates with extensions of its own): they no longer make the chain fail. Naming one is a promise
+//    that the caller checks it (`Certificate::find_extension`); the default keeps the rule above for every other extension.
 // Returns the parsed certificates, the leaf first, then the rest of `chain`, then the root (a caller reads their
 // `extensions`, `subject` and `key`). It does not look at the leaf's key usage or its names.
-Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now);
+Result<std::vector<Certificate>> verify_chain(std::span<const Bytes> chain, ByteView pinnedRootDer, std::int64_t now,
+                                              const std::vector<std::string>& handledCriticalOids = {});
 
 // ---- JWS compact serialization (RFC 7515) ------------------------------------------------------------------------------
 

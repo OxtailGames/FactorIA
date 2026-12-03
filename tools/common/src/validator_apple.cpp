@@ -138,7 +138,7 @@ Verified verify_apple_jws(const crypto::Bytes& root, std::string_view compact, s
     std::int64_t at = nowMs / 1000;
     if (std::int64_t signedDate = 0; read_integer(payload, "signedDate", signedDate) && signedDate > 0)
         at = std::min(at, signedDate / 1000);
-    auto chain = crypto::verify_chain(jws->x5c, root, at);
+    auto chain = crypto::verify_chain(jws->x5c, root, at, {kOidReceiptSigningLeaf, kOidDeveloperRelationsIntermediate});
     if (!chain)
         return failed(refusal(
             "untrusted_certificate_chain",
@@ -184,8 +184,16 @@ Result<Transaction> read_transaction(const Json& payload) {
                 std::string("the transaction has no \"") + key + "\" text",
                 "A StoreKit 2 transaction always has bundleId, productId, transactionId, type and environment.");
     read_integer(payload, "signedDate", t.signedDateMs);
-    if (std::int64_t v = 0; read_integer(payload, "expiresDate", v)) t.expiresDateMs = v;
-    if (std::int64_t v = 0; read_integer(payload, "revocationDate", v)) t.revocationDateMs = v;
+    for (const auto& [key, out] :
+         {std::pair<const char*, std::optional<std::int64_t>*>{"expiresDate", &t.expiresDateMs},
+          {"revocationDate", &t.revocationDateMs}}) {
+        const auto it = payload.find(key);
+        if (it == payload.end() || it->is_null()) continue;
+        if (!it->is_number_integer())
+            return make_error(std::string("the transaction's ") + key + " is not a whole number",
+                              "Apple's dates are whole milliseconds since 1970 (UTC).");
+        *out = it->get<std::int64_t>();
+    }
     read_integer(payload, "revocationReason", t.revocationReason);
     if (const auto it = payload.find("quantity"); it != payload.end() && !it->is_null()) {
         if (!it->is_number_integer() || it->get<std::int64_t>() < 1 || it->get<std::int64_t>() > 1000000)
@@ -473,11 +481,29 @@ private:
                                   ".p8 (the lines between BEGIN PRIVATE KEY "
                                   "and END PRIVATE KEY) in the validator's environment, or remove \"serverApi\" to "
                                   "check receipts offline only.");
+        // An EnvironmentFile, a .env file or a hosting panel keeps a multi-line value on ONE line, with a literal backslash and n
+        // between the lines: put the line breaks back.
+        if (pem.find('\n') == std::string::npos && pem.find("\\n") != std::string::npos) {
+            std::string fixed;
+            fixed.reserve(pem.size());
+            for (std::size_t i = 0; i < pem.size(); ++i) {
+                if (pem[i] == '\\' && i + 1 < pem.size() && pem[i + 1] == 'n') {
+                    fixed += '\n';
+                    ++i;
+                } else {
+                    fixed += pem[i];
+                }
+            }
+            crypto::secure_zero(pem.data(), pem.size());
+            pem = std::move(fixed);
+        }
         auto key = ec_private_key_from_pem(pem);
         if (!key)
-            return make_error(
-                pointer + "/privateKeyEnv: the key in " + privateKeyEnv_ + " cannot be used: " + key.error().message,
-                key.error().hint + " It must be the .p8 file of an App Store Connect In-App Purchase key, as text.");
+            return make_error(pointer + "/privateKeyEnv: the key in " + privateKeyEnv_ +
+                                  " cannot be used: " + key.error().message,
+                              key.error().hint + " It must be the .p8 file of an App Store Connect In-App Purchase "
+                                                 "key, as text (a value written on one "
+                                                 "line with \\n between the lines is accepted too).");
         serverApi_ = std::make_shared<EcPrivateKey>(std::move(*key));
         return {};
     }
@@ -558,8 +584,10 @@ private:
             }
             std::int64_t errorCode = 0;
             if (body.is_object()) read_integer(body, "errorCode", errorCode);
-            const std::string errorMessage =
-                body.is_object() ? body.value("errorMessage", std::string()) : std::string();
+            std::string errorMessage;
+            if (body.is_object())
+                if (const auto m = body.find("errorMessage"); m != body.end() && m->is_string())
+                    errorMessage = m->get<std::string>();
             if (response.status == 404 && errorCode == kAppleTransactionNotFound) {
                 if (i + 1 < bases.size()) continue;  // not in production: the sandbox is next
                 return failed(refusal(

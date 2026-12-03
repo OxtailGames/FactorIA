@@ -184,9 +184,12 @@ receipt: on Apple platforms the purchase plugin sends `Transaction.jwsRepresenta
 | `subscription_expired` | A subscription whose `expiresDate` has passed. |
 | `store_disabled` | The section says `"enabled": false`. |
 
-The chain is judged at the time Apple **signed** the receipt (`signedDate`, never later than now), as Apple's own libraries do: a
-signing certificate that has expired since still vouches for what it signed while it was valid. `signedDate` is unproven until the
-signature verifies and the only thing it moves is that date: it cannot make a chain valid that was never valid. A receipt of
+The chain is judged at the time Apple **signed** the receipt (`signedDate`, never later than now): a signing certificate that has
+expired since still vouches for what it signed while it was valid, which is what lets a purchase made last year still be checked.
+`signedDate` is unproven until the signature verifies and the only thing it moves is that date: it cannot make a chain valid that
+was never valid. The price is that whoever got hold of the private key of a leaf that has since expired could sign receipts dated
+inside that leaf's validity, and the offline check would grant them. The online check (`serverApi`, below) closes that gap: Apple's own
+answer decides there. A receipt of
 the types above becomes a granted purchase of kind `consumable`, `nonConsumable` or `subscription` (with `expiresAt`) and the
 transaction's `quantity`; `environment` is `production`, `sandbox` or `test`.
 
@@ -217,7 +220,11 @@ that is not a variable name (a pasted key) stops the server with an error that n
 and never repeats the key. `issuerId` is the UUID above the keys in App Store Connect (Users and Access, Integrations, In-App
 Purchase) and `keyId` its ten characters. The token (ES256, `aud` `appstoreconnect-v1`, the app's `bid`) lives 20 minutes, under the
 hour Apple allows. The signature uses a deterministic nonce (RFC 6979), a blinded constant-time point multiplication and a check
-with the public key before it leaves, and the key's bytes are overwritten when the server stops (`fa/tooling/ecdsa_sign.h`).
+with the public key before it leaves (`fa/tooling/ecdsa_sign.h`). The validator's own copies of the key are overwritten when it
+has read it and when the server stops, but the process's environment block keeps the `.p8` text for as long as the process lives
+(whoever can read the process's memory or `/proc/<pid>/environ` can read it), so give the variable to the validator only, through
+a secrets store or a file of mode 600. A value written on one line with a literal `\n` between the lines (an `EnvironmentFile`, a
+`.env` file or a hosting panel keeps it so) is accepted.
 The validator reaches Apple through libcurl on Linux and macOS (WinHTTP on Windows): a Linux server needs `libcurl4`.
 
 **Sandbox and Xcode.** `allowSandbox` is for a validator used for TestFlight and testers: a sandbox purchase costs nothing, so never

@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -140,7 +141,8 @@ constexpr const char* kOidLeafMarker = "2a864886f76364060b01";          // 1.2.8
 constexpr const char* kOidIntermediateMarker = "2a864886f76364060201";  // 1.2.840.113635.100.6.2.1
 
 Bytes make_certificate(const std::string& subject, const EcPrivateKey& subjectKey, const std::string& issuer,
-                       const EcPrivateKey& issuerKey, int serial, Day from, Day to, bool ca, const char* markerOid) {
+                       const EcPrivateKey& issuerKey, int serial, Day from, Day to, bool ca, const char* markerOid,
+                       bool markerCritical = false) {
     Bytes extensions;
     if (ca) {
         extensions = join({extension("551d13", true, sequence({Bytes{0x01, 0x01, 0xff}})),
@@ -148,7 +150,7 @@ Bytes make_certificate(const std::string& subject, const EcPrivateKey& subjectKe
     }
     if (!ca && !markerOid)
         extensions = extension("551d13", false, sequence({}));  // an empty extension list is not a certificate
-    if (markerOid) extensions = join({extensions, extension(markerOid, false, Bytes{0x05, 0x00})});
+    if (markerOid) extensions = join({extensions, extension(markerOid, markerCritical, Bytes{0x05, 0x00})});
     Bytes spki = sequence({sequence({oid_of("2a8648ce3d0201"), oid_of("2a8648ce3d030107")}),
                            tlv(0x03, join({Bytes{0x00}, subjectKey.publicPoint}))});
     Bytes tbs = sequence({tlv(0xa0, Bytes{0x02, 0x01, 0x02}), integer_of(Bytes{std::uint8_t(serial)}),
@@ -167,6 +169,7 @@ struct PkiOptions {
     std::uint8_t seed = 0x10;  // another seed is another PKI
     const char* leafMarker = kOidLeafMarker;
     const char* intermediateMarker = kOidIntermediateMarker;
+    bool markersCritical = false;  // Apple's certificates may mark their own extensions critical
     Day leafFrom{2024, 1, 1}, leafTo{2035, 1, 1};
 };
 
@@ -179,9 +182,9 @@ struct Pki {
         root = make_certificate("Test Apple Root", rootKey, "Test Apple Root", rootKey, 1, {2000, 1, 1}, {2049, 1, 1},
                                 true, nullptr);
         intermediate = make_certificate("Test WWDR", intermediateKey, "Test Apple Root", rootKey, 2, {2010, 1, 1},
-                                        {2045, 1, 1}, true, o.intermediateMarker);
+                                        {2045, 1, 1}, true, o.intermediateMarker, o.markersCritical);
         leaf = make_certificate("Test Receipt Signer", leafKey, "Test WWDR", intermediateKey, 3, o.leafFrom, o.leafTo,
-                                false, o.leafMarker);
+                                false, o.leafMarker, o.markersCritical);
     }
     std::vector<Bytes> x5c(bool withRoot = true) const {
         std::vector<Bytes> chain = {leaf, intermediate};
@@ -525,6 +528,27 @@ TEST_CASE("apple checker: a consumable receipt of the test chain is granted, wit
     }
 }
 
+TEST_CASE(
+    "apple checker: Apple's markers may be critical extensions (the checker reads them itself), the others may not") {
+    for (bool critical : {false, true}) {
+        PkiOptions options;
+        options.markersCritical = critical;
+        Rig rig(options);
+        rig.ready();
+        const auto outcome = rig.check(receipt_of(rig.pki, transaction()));
+        REQUIRE_MESSAGE(outcome.ok(), ((critical ? "critical markers: " : "plain markers: ") + outcome.refusal.code +
+                                       " " + outcome.refusal.message));
+        CHECK(outcome.purchase->productId == "gems_100");
+    }
+    // A critical marker is only forgiven because the checker looks for it: a missing one still refuses.
+    PkiOptions noLeaf;
+    noLeaf.markersCritical = true;
+    noLeaf.leafMarker = nullptr;
+    Rig rig(noLeaf);
+    rig.ready();
+    expect_refused(rig.check(receipt_of(rig.pki, transaction())), "not_an_app_store_certificate");
+}
+
 TEST_CASE("apple checker: non-consumables, quantities and subscriptions map to what the validator grants") {
     Rig rig;
     rig.ready();
@@ -754,6 +778,25 @@ TEST_CASE(
     expect_refused(rig.check(receipt_of(rig.pki, t)), "subscription_expired");
     t.erase("expiresDate");
     expect_refused(rig.check(receipt_of(rig.pki, t)), "invalid_receipt");
+
+    // A date that is there but is not a whole number is a damaged receipt, never "absent" (a revocation must not vanish that way).
+    for (const char* key : {"revocationDate", "expiresDate"}) {
+        for (const Json& bad : {Json("1700000000000"), Json(1.5), Json(true), Json::array(), Json::object()}) {
+            Json d = transaction();
+            d["type"] = "Auto-Renewable Subscription";
+            d["expiresDate"] = kNowMs + 1000000;
+            d[key] = bad;
+            const auto o = rig.check(receipt_of(rig.pki, d));
+            expect_refused(o, "invalid_receipt");
+            CHECK(o.refusal.message.find(key) != std::string::npos);
+        }
+        Json nul = transaction();
+        nul[key] = nullptr;  // null still means "not set"
+        nul["type"] = "Auto-Renewable Subscription";
+        nul["expiresDate"] = kNowMs + 1000000;
+        nul["revocationDate"] = nullptr;
+        expect_granted(rig.check(receipt_of(rig.pki, nul)));
+    }
 }
 
 TEST_CASE("apple checker: a section that says enabled false refuses with store_disabled") {
@@ -853,6 +896,22 @@ TEST_CASE(
     CHECK(rig.configure(section).ok());
     CHECK(rig.checker->describe().find("App Store Server API") != std::string::npos);
 
+    // An EnvironmentFile, a .env file or a hosting panel keeps the key on one line with a literal backslash-n between the lines.
+    apple_seams().env = [](const std::string&) {
+        std::string text = p8_pem();
+        std::string oneLine;
+        for (char c : text) {
+            if (c == '\n')
+                oneLine += "\\n";
+            else
+                oneLine += c;
+        }
+        REQUIRE(oneLine.find('\n') == std::string::npos);
+        return oneLine;
+    };
+    auto escaped = rig.configure(section);
+    CHECK_MESSAGE(escaped.ok(), (escaped.ok() ? "" : escaped.error().message));
+
     // Switched off: the key is neither needed nor read.
     apple_seams().env = [](const std::string&) { return std::string(); };
     CHECK(rig.configure(Json::object({{"enabled", false}, {"serverApi", server_api_section()}})).ok());
@@ -941,6 +1000,29 @@ TEST_CASE("apple checker online: Apple not knowing the transaction anywhere is t
     outcome = rig.check(receipt_of(rig.pki, transaction()));
     expect_refused(outcome, "transaction_not_found");
     CHECK(store.seen().size() == 3);  // one more for production and one for the sandbox
+}
+
+TEST_CASE("apple checker online: an error body of Apple's with odd types is a refusal, never a crash") {
+    Rig rig;
+    std::atomic<int> variant{0};
+    FakeAppStore store([&](const SeenRequest&) {
+        switch (variant.load()) {
+            case 0: return FakeReply{500, R"({"errorCode":5000001,"errorMessage":42})"};
+            case 1: return FakeReply{400, R"({"errorCode":"4000006","errorMessage":["x"]})"};
+            case 2: return FakeReply{404, R"({"errorCode":4040010,"errorMessage":{"a":1}})"};
+            default: return FakeReply{400, R"([1,2,3])"};
+        }
+    });
+    point_at(store);
+    rig.ready(online_section());
+    const std::string receipt = receipt_of(rig.pki, transaction());
+    expect_refused(rig.check(receipt), "store_unavailable", 503, true);
+    variant = 1;
+    expect_refused(rig.check(receipt), "store_rejected");
+    variant = 2;
+    expect_refused(rig.check(receipt), "transaction_not_found");
+    variant = 3;
+    expect_refused(rig.check(receipt), "store_rejected");
 }
 
 TEST_CASE("apple checker online: a store that does not answer is a retryable refusal, never a grant") {
@@ -1069,8 +1151,36 @@ TEST_CASE("apple checker online: a receipt the offline check refuses never reach
     CHECK(store.seen().empty());
 }
 
+namespace {
+// An environment variable set for one scope (a CI machine's http_proxy must not reroute a request to the loopback store).
+struct ScopedVariable {
+    std::string name;
+    std::optional<std::string> old;
+    ScopedVariable(const char* n, const char* value) : name(n) {
+        if (const char* cur = std::getenv(n)) old = cur;
+        set(value);
+    }
+    ~ScopedVariable() { set(old ? old->c_str() : nullptr); }
+    ScopedVariable(const ScopedVariable&) = delete;
+    ScopedVariable& operator=(const ScopedVariable&) = delete;
+    void set(const char* value) const {
+#if defined(_WIN32)
+        _putenv_s(name.c_str(), value ? value : "");
+#else
+        if (value)
+            setenv(name.c_str(), value, 1);
+        else
+            unsetenv(name.c_str());
+#endif
+    }
+};
+}  // namespace
+
 TEST_CASE("apple checker online: the system's own HTTP client reaches the server API too") {
     Rig rig;
+    // libcurl takes proxies from the environment; the loopback store is never behind one.
+    ScopedVariable noProxyUpper("NO_PROXY", "127.0.0.1,localhost");
+    ScopedVariable noProxyLower("no_proxy", "127.0.0.1,localhost");
     FakeAppStore store([&](const SeenRequest&) { return FakeReply{200, answer_body(rig.pki, transaction())}; });
 #if defined(_WIN32)
     const bool available = make_system_http_client()->available();

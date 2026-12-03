@@ -11,8 +11,9 @@
 // case, over the constant-time Montgomery arithmetic of fa/core/detail/bignum.h, with a fixed number of doublings and
 // additions and a MASKED choice of the result of each step (no branch and no table read depends on a secret bit). The scalar is
 // BLINDED (k + r * n for a fresh random 64-bit r, which gives the same point), and s is found with Fermat's inverse. The result
-// is VERIFIED with the public key before it is returned: a computation a fault disturbed gives an Error and no bytes. Every
-// secret buffer the code owns is overwritten before the function returns.
+// is VERIFIED with the public key before it is returned: a computation a fault disturbed gives an Error and no bytes. The
+// buffers this code owns that hold the key, the nonce or the HMAC state are overwritten before the function returns (best
+// effort: the standard library's HMAC and SHA-256 keep their own temporaries, which this code cannot reach).
 //
 // WHAT IT DOES NOT PROTECT: the PEM text or DER bytes the caller holds, and the process's memory against someone who can read it.
 // Only the curve P-256 (prime256v1) is supported, which is what Apple's keys use.
