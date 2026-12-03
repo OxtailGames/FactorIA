@@ -40,9 +40,10 @@ public:
 
     CheckOutcome check(const CheckContext& c) const override {
         if (!enabled_)
-            return CheckOutcome::refused("store_disabled", "The fake store is switched off on this validator.",
-                                         "Put {\"fake\": {\"enabled\": true}} in validator.json to try the fake backend (never on a "
-                                         "server that serves real players).");
+            return CheckOutcome::refused(
+                "store_disabled", "The fake store is switched off on this validator.",
+                "Put {\"fake\": {\"enabled\": true}} in validator.json to try the fake backend (never on a "
+                "server that serves real players).");
         if (!starts_with(c.receipt, "fake-receipt-") || c.transactionId.empty())
             return CheckOutcome::refused("invalid_receipt",
                                          "The receipt is not one the fake backend made (\"fake-receipt-<n>\").",

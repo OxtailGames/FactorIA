@@ -93,7 +93,8 @@ ValidatorResult validator_verify_answer(std::string_view answerText, const crypt
         return it != payload.end() && it->is_string() ? it->get<std::string>() : std::string();
     };
     if (text("gameId") != expectedGameId)
-        return bad("the answer is for the game \"" + text("gameId") + "\", not \"" + std::string(expectedGameId) + "\"");
+        return bad("the answer is for the game \"" + text("gameId") + "\", not \"" + std::string(expectedGameId) +
+                   "\"");
     if (expectedNonce.empty() || text("nonce") != expectedNonce)
         return bad("the answer repeats another request's nonce (an old answer sent again?)");
     const std::string kind = text("kind");
@@ -137,7 +138,8 @@ bool ValidatorClient::configured(std::string* why) const {
         return no(http_ ? "the HTTP client is not available here: " + http_->unavailable_reason()
                         : std::string("no HTTP client"));
     if (auto u = check_http_url(config_.url, config_.network); !u.ok())
-        return no("platform.validator.url: " + u.error().message + (u.error().hint.empty() ? "" : " " + u.error().hint));
+        return no("platform.validator.url: " + u.error().message +
+                  (u.error().hint.empty() ? "" : " " + u.error().hint));
     return true;
 }
 
@@ -145,7 +147,8 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
     std::string why;
     if (!configured(&why)) {
         done(fail(ValidatorFailure::NotConfigured, "not_configured", "The validator cannot be asked: " + why + ".",
-                  "Set platform.validator.url (https) and declare its host in network.hosts (docs/platform/PLATFORM_VALIDATOR.md)."));
+                  "Set platform.validator.url (https) and declare its host in network.hosts "
+                  "(docs/platform/PLATFORM_VALIDATOR.md)."));
         return;
     }
     const std::string nonce = make_nonce();
@@ -180,15 +183,17 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
     http_->send(std::move(request), [key, nonce, gameId, expectedKind, done = std::move(done)](HttpResponse response) {
         if (!response.ok) {
             done(fail(ValidatorFailure::Network, "network",
-                      "The validator did not answer: " + (response.error.empty() ? std::string("no connection") : response.error),
-                      response.hint.empty() ? "Check the connection and platform.validator.url; the purchase stays unfinished "
-                                              "at the store and is checked again later."
-                                            : response.hint));
+                      "The validator did not answer: " +
+                          (response.error.empty() ? std::string("no connection") : response.error),
+                      response.hint.empty()
+                          ? "Check the connection and platform.validator.url; the purchase stays unfinished "
+                            "at the store and is checked again later."
+                          : response.hint));
             return;
         }
         ValidatorResult r = validator_verify_answer(response.body, key, expectedKind, nonce, gameId);
-        if (!r.ok && r.failure == ValidatorFailure::BadAnswer && (response.status >= 500 || response.status == 429 ||
-                                                                 response.status == 408)) {
+        if (!r.ok && r.failure == ValidatorFailure::BadAnswer &&
+            (response.status >= 500 || response.status == 429 || response.status == 408)) {
             // A proxy or an overloaded host in front of the validator answered with its own page: the server did not answer.
             done(fail(ValidatorFailure::Network, "network",
                       "The validator answered HTTP " + std::to_string(response.status) + " without a signed answer.",
@@ -234,7 +239,8 @@ public:
                           PurchaseGateVerdict v;
                           if (r.ok) {
                               // The entitlement must be for this very purchase: a valid answer to another one proves nothing.
-                              if (r.payload.value("transactionId", std::string()) != request.transactionId ||
+                              if (r.payload.value("store", std::string()) != request.store ||
+                                  r.payload.value("transactionId", std::string()) != request.transactionId ||
                                   r.payload.value("productId", std::string()) != request.productId) {
                                   v.outcome = Outcome::Pending;
                                   v.code = "bad_answer";

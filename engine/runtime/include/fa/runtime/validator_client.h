@@ -44,9 +44,9 @@ inline constexpr std::size_t kValidatorMaxAnswerBytes = 64 * 1024;
 enum class ValidatorFailure {
     None,
     NotConfigured,  // no url, no public key or a url the network policy refuses: nothing was sent
-    Network,        // no answer from the server (no connection, a timeout, a 5xx or 429 that is not a signed answer): retry later
-    BadAnswer,      // an answer that is not what the server of this game sends (wrong key, nonce, game or kind, or tampered)
-    Refused         // the server answered, signed, and said no: `code`, `message` and `hint` are the server's
+    Network,  // no answer from the server (no connection, a timeout, a 5xx or 429 that is not a signed answer): retry later
+    BadAnswer,  // an answer that is not what the server of this game sends (wrong key, nonce, game or kind, or tampered)
+    Refused     // the server answered, signed, and said no: `code`, `message` and `hint` are the server's
 };
 const char* validator_failure_name(ValidatorFailure f);  // "none", "notConfigured", "network", "badAnswer", "refused"
 
@@ -54,7 +54,8 @@ struct ValidatorResult {
     bool ok = false;
     Json payload;  // ok: the verified payload object
     ValidatorFailure failure = ValidatorFailure::None;
-    std::string code;     // Refused: the server's code ("rate_limited", "refused_receipt"...); otherwise a short name of the failure
+    std::string
+        code;  // Refused: the server's code ("rate_limited", "refused_receipt"...); otherwise a short name of the failure
     std::string message;  // what happened, in a sentence
     std::string hint;
     // Refused: the server marked the refusal as temporary (a store that did not answer, the rate limit): try again later.

@@ -204,8 +204,8 @@ ValidatorClientConfig config(const std::string& url = "https://validator.example
 }
 
 // An answer the way the server builds it, for the nonce the client put in the request.
-HttpResponse signed_reply(const HttpRequest& req, const char* seedHex, const std::string& kind, Json extra = Json::object(),
-                          int status = 200) {
+HttpResponse signed_reply(const HttpRequest& req, const char* seedHex, const std::string& kind,
+                          Json extra = Json::object(), int status = 200) {
     const Json body = Json::parse(req.body);
     Json payload = Json::object({{"kind", kind}, {"gameId", kGame}, {"nonce", body["nonce"]}, {"issuedAt", 1}});
     for (auto it = extra.begin(); it != extra.end(); ++it) payload[it.key()] = it.value();
@@ -231,7 +231,9 @@ ValidatorResult post_sync(ValidatorClient& client, const std::string& route, Jso
 
 TEST_CASE("validator client: post sends v, gameId and a fresh nonce, and returns the verified payload") {
     auto http = std::make_shared<ScriptedHttp>();
-    http->reply = [](const HttpRequest& req) { return signed_reply(req, kSeedHex, "time", Json::object({{"utcMs", 42}})); };
+    http->reply = [](const HttpRequest& req) {
+        return signed_reply(req, kSeedHex, "time", Json::object({{"utcMs", 42}}));
+    };
     ValidatorClient client(http, config());
     std::string why;
     CHECK(client.configured(&why));
@@ -254,8 +256,9 @@ TEST_CASE("validator client: post sends v, gameId and a fresh nonce, and returns
 TEST_CASE("validator client: a missing url, key or allowed host sends nothing and says what to set") {
     auto http = std::make_shared<ScriptedHttp>();
     http->reply = [](const HttpRequest& req) { return signed_reply(req, kSeedHex, "time"); };
-    for (const ValidatorClientConfig& c : {config(""), config("https://validator.example.com", false),
-                                           config("http://validator.example.com"), config("https://other.example.org")}) {
+    for (const ValidatorClientConfig& c :
+         {config(""), config("https://validator.example.com", false), config("http://validator.example.com"),
+          config("https://other.example.org")}) {
         ValidatorClient client(http, c);
         std::string why;
         CHECK_FALSE(client.configured(&why));
@@ -304,9 +307,10 @@ TEST_CASE("validator client: no answer or an unsigned 5xx is a network failure; 
     CHECK(post_sync(client, "/v1/time", Json::object(), "time").failure == ValidatorFailure::BadAnswer);
 
     http->reply = [](const HttpRequest& req) {
-        return signed_reply(req, kSeedHex, "error",
-                            Json::object({{"code", "rate_limited"}, {"message", "Slow down."}, {"hint", "Wait."}, {"retryable", true}}),
-                            429);
+        return signed_reply(
+            req, kSeedHex, "error",
+            Json::object({{"code", "rate_limited"}, {"message", "Slow down."}, {"hint", "Wait."}, {"retryable", true}}),
+            429);
     };
     r = post_sync(client, "/v1/time", Json::object(), "time");
     CHECK(r.failure == ValidatorFailure::Refused);
@@ -344,7 +348,8 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     using Outcome = PurchaseGateVerdict::Outcome;
 
     http->reply = [](const HttpRequest& r) {
-        return signed_reply(r, kSeedHex, "purchase", Json::object({{"transactionId", "fake-1"}, {"productId", "gems_100"}}));
+        return signed_reply(r, kSeedHex, "purchase",
+                            Json::object({{"store", "fake"}, {"transactionId", "fake-1"}, {"productId", "gems_100"}}));
     };
     auto v = ask();
     CHECK(v.outcome == Outcome::Granted);
@@ -359,9 +364,17 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     CHECK(sent["integrityToken"] == "token");
     CHECK(sent["integrityChallenge"] == "challenge");
 
+    // A valid answer for another store is no proof for this one.
+    http->reply = [](const HttpRequest& r) {
+        return signed_reply(r, kSeedHex, "purchase",
+                            Json::object({{"store", "steam"}, {"transactionId", "fake-1"}, {"productId", "gems_100"}}));
+    };
+    CHECK(ask().outcome == Outcome::Pending);
+
     // A valid answer for another transaction is no proof for this one.
     http->reply = [](const HttpRequest& r) {
-        return signed_reply(r, kSeedHex, "purchase", Json::object({{"transactionId", "fake-2"}, {"productId", "gems_100"}}));
+        return signed_reply(r, kSeedHex, "purchase",
+                            Json::object({{"store", "fake"}, {"transactionId", "fake-2"}, {"productId", "gems_100"}}));
     };
     v = ask();
     CHECK(v.outcome == Outcome::Pending);
@@ -370,14 +383,17 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
 
     // A refusal is final, a refusal marked retryable is not, a network failure is not.
     http->reply = [](const HttpRequest& r) {
-        return signed_reply(r, kSeedHex, "error", Json::object({{"code", "invalid_receipt"}, {"message", "Nope."}}), 403);
+        return signed_reply(r, kSeedHex, "error", Json::object({{"code", "invalid_receipt"}, {"message", "Nope."}}),
+                            403);
     };
     v = ask();
     CHECK(v.outcome == Outcome::Refused);
     CHECK(v.code == "invalid_receipt");
     CHECK(v.message == "Nope.");
     http->reply = [](const HttpRequest& r) {
-        return signed_reply(r, kSeedHex, "error", Json::object({{"code", "store_unreachable"}, {"message", "Later."}, {"retryable", true}}), 503);
+        return signed_reply(r, kSeedHex, "error",
+                            Json::object({{"code", "store_unreachable"}, {"message", "Later."}, {"retryable", true}}),
+                            503);
     };
     CHECK(ask().outcome == Outcome::Pending);
     http->reply = [](const HttpRequest&) { return HttpResponse{}; };
@@ -422,7 +438,8 @@ private:
             return out;
         }
         net::set_io_timeouts(s, 30000, 30000);
-        net::send_all(s, request.method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: " +
+        net::send_all(s, request.method + " " + path +
+                             " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: " +
                              std::to_string(request.body.size()) + "\r\nConnection: close\r\n\r\n" + request.body);
         std::string all;
         char buf[8192];
@@ -512,7 +529,8 @@ struct EndToEnd {
 
 }  // namespace
 
-TEST_CASE("validator end to end: the grant arrives only after the validator's answer, and a second delivery grants once") {
+TEST_CASE(
+    "validator end to end: the grant arrives only after the validator's answer, and a second delivery grants once") {
     EndToEnd e;
     FakeBackend& fake = *e.ps.fake();
 
@@ -547,7 +565,8 @@ TEST_CASE("validator end to end: the grant arrives only after the validator's an
     // The store delivers the same transaction again (an unfinished purchase of an earlier run): one more answer from the validator,
     // the same entitlement, nothing granted twice.
     REQUIRE(fake.emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"fake-1",
-                                                   "receipt":"fake-receipt-1"})")).ok());
+                                                   "receipt":"fake-receipt-1"})"))
+                .ok());
     const auto events = e.wait_events(1);
     REQUIRE(events.size() == 1);
     CHECK(events[0].data["status"] == "purchased");
@@ -563,7 +582,8 @@ TEST_CASE("validator end to end: the grant arrives only after the validator's an
     CHECK(fin->answer->ok);
 }
 
-TEST_CASE("validator end to end: a validator that is down leaves the purchase pending and unfinished, and it is granted when it is back") {
+TEST_CASE("validator end to end: a validator that is down leaves the purchase pending and unfinished, and it is "
+          "granted when it is back") {
     EndToEnd e;
     const int port = e.server.status().port;
     const std::string config = (e.tmp.path / "validator.json").string();
@@ -592,8 +612,10 @@ TEST_CASE("validator end to end: a validator that is down leaves the purchase pe
     o.env = [](const std::string& name) -> std::string { return name == kPackSigningSeedEnv ? kSeedHex : ""; };
     auto started = e.server.start(o);
     if (!started.ok()) return;  // the port was taken by another program in between: nothing more to show
-    REQUIRE(e.ps.fake()->emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"fake-1",
-                                                           "receipt":"fake-receipt-1"})")).ok());
+    REQUIRE(e.ps.fake()
+                ->emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"fake-1",
+                                                           "receipt":"fake-receipt-1"})"))
+                .ok());
     const auto events = e.wait_events(1);
     REQUIRE(events.size() == 1);
     CHECK(events[0].data["status"] == "purchased");
@@ -603,8 +625,9 @@ TEST_CASE("validator end to end: a validator that is down leaves the purchase pe
 
 TEST_CASE("validator end to end: a receipt the checker refuses fails the purchase and grants nothing") {
     EndToEnd e;
-    REQUIRE(e.ps.fake()->respond("purchases.buy",
-                                 Json::parse(R"({"transactionId":"x-1","receipt":"not-a-fake-receipt"})")).ok());
+    REQUIRE(e.ps.fake()
+                ->respond("purchases.buy", Json::parse(R"({"transactionId":"x-1","receipt":"not-a-fake-receipt"})"))
+                .ok());
     REQUIRE(e.ps.start("purchases.buy", Json::object({{"id", "gems_100"}})).ok());
     const auto answers = e.wait_answers(1);
     REQUIRE(answers.size() == 1);

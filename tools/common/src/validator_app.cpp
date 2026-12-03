@@ -61,10 +61,12 @@ bool valid_nonce(const std::string& s) {
 }
 
 std::int64_t system_now_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
 }
 
-ValidatorResponse plain_error(int status, const std::string& code, const std::string& message, const std::string& hint) {
+ValidatorResponse plain_error(int status, const std::string& code, const std::string& message,
+                              const std::string& hint) {
     ValidatorResponse r;
     r.status = status;
     r.body = Json::object({{"error", Json::object({{"code", code}, {"message", message}, {"hint", hint}})}})
@@ -89,28 +91,34 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
         auto keys = load_project_keys(options.projectDir, env);
         if (!keys.ok()) return keys.error();
         if (!options.gameId.empty() && options.gameId != keys->paths.projectId)
-            return make_error("gameId \"" + options.gameId + "\" is not the id of the project in '" + options.projectDir +
-                                  "' (\"" + keys->paths.projectId + "\").",
+            return make_error("gameId \"" + options.gameId + "\" is not the id of the project in '" +
+                                  options.projectDir + "' (\"" + keys->paths.projectId + "\").",
                               "Pass only one of projectDir and gameId, or the matching ones.");
         if (!keys->hasSigningKey)
-            return make_error("The project \"" + keys->paths.projectId + "\" has no signing key to sign answers with.",
-                              std::string("Create the keys on this machine (factoria call project.keys '{\"action\":\"create\"}') or set ") +
-                                  kPackSigningSeedEnv + " to the key's 64 hex characters.");
+            return make_error(
+                "The project \"" + keys->paths.projectId + "\" has no signing key to sign answers with.",
+                std::string(
+                    "Create the keys on this machine (factoria call project.keys '{\"action\":\"create\"}') or set ") +
+                    kPackSigningSeedEnv + " to the key's 64 hex characters.");
         gameId = keys->paths.projectId;
         key = std::make_unique<Ed25519KeyPair>(std::move(keys->signing));
     } else {
         if (gameId.empty())
             return make_error("The validator does not know which game it serves.",
-                              "Pass projectDir (a folder with factoria.json) or gameId (factoria.json's \"id\") with the signing key in " +
+                              "Pass projectDir (a folder with factoria.json) or gameId (factoria.json's \"id\") with "
+                              "the signing key in " +
                                   std::string(kPackSigningSeedEnv) + ".");
         const std::string seedText = env(kPackSigningSeedEnv);
         if (seedText.empty())
-            return make_error(std::string("There is no signing key for the game \"") + gameId + "\": " + kPackSigningSeedEnv + " is not set.",
-                              std::string("Set ") + kPackSigningSeedEnv +
-                                  " in the server's environment to the project's signing seed (64 hex characters; `factoria call "
-                                  "project.keys '{\"action\":\"exportEnv\",\"file\":\"...\"}'` writes it).");
+            return make_error(
+                std::string("There is no signing key for the game \"") + gameId + "\": " + kPackSigningSeedEnv +
+                    " is not set.",
+                std::string("Set ") + kPackSigningSeedEnv +
+                    " in the server's environment to the project's signing seed (64 hex characters; `factoria call "
+                    "project.keys '{\"action\":\"exportEnv\",\"file\":\"...\"}'` writes it).");
         auto seed = seed_from_hex(seedText);
-        if (!seed.ok()) return make_error(std::string(kPackSigningSeedEnv) + ": " + seed.error().message, seed.error().hint);
+        if (!seed.ok())
+            return make_error(std::string(kPackSigningSeedEnv) + ": " + seed.error().message, seed.error().hint);
         key = std::make_unique<Ed25519KeyPair>(ed25519_keypair_from_seed(*seed));
     }
     app->signer_ = std::make_unique<ValidatorSigner>(std::move(*key), gameId);
@@ -118,8 +126,10 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     // Checkers, routes and validator.json.
     register_builtin_validator_parts(app->checkers_, app->routes_);
     if (!options.configPath.empty()) {
-        if (auto r = load_validator_config(options.configPath, app->checkers_); !r.ok()) return r.error();
+        if (auto r = load_validator_config(options.configPath, app->checkers_, &app->settings_); !r.ok())
+            return r.error();
     }
+    if (app->settings_.globalRateLimit > 0) app->options_.globalRateLimit = app->settings_.globalRateLimit;
     std::vector<std::string> local;
     std::vector<std::string>& out = warnings ? *warnings : local;
     if (app->checkers_.installed().empty())
@@ -129,12 +139,30 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
                           : "validator.json has no store section: every purchase will be refused.");
     for (const std::string& name : app->checkers_.installed())
         FA_INFO("validator", "store {}: {}", name, app->checkers_.find(name)->describe());
+    {
+        // The fake store grants anything that looks like a fake receipt: on an address other computers reach, anyone could
+        // grant themselves anything.
+        const std::string& host = options.host;
+        const bool loopback = host.empty() || host == "localhost" || host.rfind("127.", 0) == 0;
+        const StoreChecker* fake = app->checkers_.find("fake");
+        if (fake && fake->enabled() && !loopback) {
+            const std::string text =
+                "WARNING: the fake store is enabled while the validator listens on " + host +
+                ", which other computers can reach: anyone can grant themselves anything. Use the fake store "
+                "only on 127.0.0.1, never on a server that serves real players.";
+            FA_WARN("validator", "{}", text);
+            out.push_back(text);
+        }
+    }
 
     auto journal = ValidatorJournal::open(options.dataDir, &out);
     if (!journal.ok()) return journal.error();
     app->journal_ = std::move(*journal);
 
-    app->limiter_ = std::make_unique<ValidatorRateLimiter>(options.rateLimit, options.rateWindowMs, options.maxAddresses);
+    app->limiter_ =
+        std::make_unique<ValidatorRateLimiter>(options.rateLimit, options.rateWindowMs, options.maxAddresses);
+    app->globalLimiter_ =
+        std::make_unique<ValidatorRateLimiter>(app->options_.globalRateLimit, options.rateWindowMs, 1);
     app->context_.signer = app->signer_.get();
     app->context_.journal = app->journal_.get();
     app->context_.checkers = &app->checkers_;
@@ -153,8 +181,47 @@ std::uint64_t ValidatorApp::rate_limited() const {
     return rateLimited_;
 }
 
+namespace {
+
+// An entry of X-Forwarded-For / X-Real-IP that looks like an address (IPv4 or IPv6 text), so it is safe as a key and in a log.
+bool plausible_address(const std::string& s) {
+    if (s.empty() || s.size() > 45) return false;
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isxdigit(c) || c == '.' || c == ':'; });
+}
+
+}  // namespace
+
+std::string ValidatorApp::client_address(const std::string& peer, const std::string& forwardedFor,
+                                         const std::string& realIp) const {
+    if (!settings_.is_trusted(peer)) return peer;  // a header from anyone else is a claim, not a fact
+    // The right-most entry that is not itself a trusted proxy: what the nearest proxy saw. Entries to its left are the client's own
+    // claims.
+    std::vector<std::string> entries;
+    std::size_t at = 0;
+    while (at <= forwardedFor.size()) {
+        std::size_t end = forwardedFor.find(',', at);
+        if (end == std::string::npos) end = forwardedFor.size();
+        std::string e = forwardedFor.substr(at, end - at);
+        const std::size_t a = e.find_first_not_of(" \t"), b = e.find_last_not_of(" \t");
+        entries.push_back(a == std::string::npos ? std::string() : e.substr(a, b - a + 1));
+        at = end + 1;
+    }
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        if (it->empty()) continue;
+        if (!plausible_address(*it)) return peer;
+        if (settings_.is_trusted(*it)) continue;
+        return *it;
+    }
+    std::string real = realIp;
+    const std::size_t a = real.find_first_not_of(" \t"), b = real.find_last_not_of(" \t");
+    real = a == std::string::npos ? std::string() : real.substr(a, b - a + 1);
+    if (plausible_address(real) && !settings_.is_trusted(real)) return real;
+    return peer;
+}
+
 ValidatorResponse ValidatorApp::handle(const std::string& method, const std::string& path, const std::string& bodyText,
-                                       const std::string& peer, std::int64_t monotonicMs) {
+                                       const std::string& peer, std::int64_t monotonicMs,
+                                       const std::string& forwardedFor, const std::string& realIp) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         ++requests_;
@@ -169,12 +236,13 @@ ValidatorResponse ValidatorApp::handle(const std::string& method, const std::str
             body = parse_json_lenient(bodyText);
             if (body.is_object()) {
                 const auto it = body.find("nonce");
-                if (it != body.end() && it->is_string() && valid_nonce(it->get<std::string>())) req.nonce = it->get<std::string>();
+                if (it != body.end() && it->is_string() && valid_nonce(it->get<std::string>()))
+                    req.nonce = it->get<std::string>();
             }
         }
         // An error is signed when the request carried a nonce to repeat; otherwise the sender gets plain JSON.
-        const auto refuse = [&](int status, const std::string& code, const std::string& message, const std::string& hint,
-                                bool retryable) {
+        const auto refuse = [&](int status, const std::string& code, const std::string& message,
+                                const std::string& hint, bool retryable) {
             if (!req.nonce.empty()) return context_.error(req, status, code, message, hint, retryable);
             return plain_error(status, code, message, hint);
         };
@@ -188,35 +256,48 @@ ValidatorResponse ValidatorApp::handle(const std::string& method, const std::str
                 r.headers.emplace_back("Allow", allowed);
                 return r;
             }
-            return refuse(404, "not_found", "There is no route " + path + ".", did_you_mean(path, routes_.paths()), false);
+            return refuse(404, "not_found", "There is no route " + path + ".", did_you_mean(path, routes_.paths()),
+                          false);
         }
         if (method == "POST") {
             int retryAfter = 1;
-            if (!limiter_->allow(peer, monotonicMs, &retryAfter)) {
+            const std::string client = client_address(peer, forwardedFor, realIp);
+            // The window of this address first (a refused request does not use the host's ceiling), then every address together.
+            const bool addressOk = limiter_->allow(client, monotonicMs, &retryAfter);
+            const bool globalOk = !addressOk || globalLimiter_->allow("*", monotonicMs, &retryAfter);
+            if (!addressOk || !globalOk) {
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     ++rateLimited_;
                 }
-                ValidatorResponse r = refuse(429, "rate_limited",
-                                             "Too many requests from this address (at most " + std::to_string(options_.rateLimit) +
-                                                 " per " + std::to_string(options_.rateWindowMs / 1000) + " s).",
-                                             "Try again in " + std::to_string(retryAfter) + " s.", true);
+                ValidatorResponse r = refuse(
+                    429, "rate_limited",
+                    addressOk ? "The validator is receiving too many requests (at most " +
+                                    std::to_string(options_.globalRateLimit) + " per " +
+                                    std::to_string(options_.rateWindowMs / 1000) + " s in all)."
+                              : "Too many requests from this address (at most " + std::to_string(options_.rateLimit) +
+                                    " per " + std::to_string(options_.rateWindowMs / 1000) + " s).",
+                    "Try again in " + std::to_string(retryAfter) + " s.", true);
                 r.headers.emplace_back("Retry-After", std::to_string(retryAfter));
                 return r;
             }
             if (!body.is_object())
                 return refuse(400, "bad_request", "The body is not a JSON object.",
-                              "POST a JSON object with v, gameId and nonce (docs/platform/PLATFORM_VALIDATOR.md).", false);
+                              "POST a JSON object with v, gameId and nonce (docs/platform/PLATFORM_VALIDATOR.md).",
+                              false);
             const auto v = body.find("v");
             if (v == body.end() || !v->is_number_integer() || v->get<long long>() != kValidatorProtocolVersion)
                 return refuse(400, "bad_request", "The request does not say \"v\": 1.",
                               "This validator speaks version 1 of the protocol.", false);
             if (req.nonce.empty())
-                return refuse(400, "bad_request", "The request has no valid \"nonce\" (16 to 128 characters of A-Z a-z 0-9 - _).",
+                return refuse(400, "bad_request",
+                              "The request has no valid \"nonce\" (16 to 128 characters of A-Z a-z 0-9 - _).",
                               "The game makes a fresh random nonce for each request; the answer repeats it.", false);
             const auto g = body.find("gameId");
             if (g == body.end() || !g->is_string() || g->get<std::string>() != signer_->game_id())
-                return refuse(400, "wrong_game", "This validator serves the game \"" + signer_->game_id() + "\", not the one in the request.",
+                return refuse(400, "wrong_game",
+                              "This validator serves the game \"" + signer_->game_id() +
+                                  "\", not the one in the request.",
                               "Check platform.validator.url: it points at another game's validator.", false);
             req.body = std::move(body);
         }
@@ -227,8 +308,10 @@ ValidatorResponse ValidatorApp::handle(const std::string& method, const std::str
         FA_WARN("validator", "{} {}: unknown exception", method, path);
     }
     if (!req.nonce.empty())
-        return context_.error(req, 500, "internal_error", "The validator failed while answering.", "Try again; the server log has the reason.", true);
-    return plain_error(500, "internal_error", "The validator failed while answering.", "Try again; the server log has the reason.");
+        return context_.error(req, 500, "internal_error", "The validator failed while answering.",
+                              "Try again; the server log has the reason.", true);
+    return plain_error(500, "internal_error", "The validator failed while answering.",
+                       "Try again; the server log has the reason.");
 }
 
 }  // namespace fa

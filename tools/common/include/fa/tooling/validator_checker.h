@@ -44,8 +44,8 @@ struct CheckContext {
     std::string productType;     // the catalog's type ("consumable", "nonConsumable", "subscription"), a hint
     std::string transactionId;
     std::string receipt;
-    std::string playerId;       // optional, the game's own
-    std::string integrityToken; // optional (platform.integrity.token); stored, not judged
+    std::string playerId;        // optional, the game's own
+    std::string integrityToken;  // optional (platform.integrity.token); stored, not judged
     std::int64_t nowMs = 0;
 };
 
@@ -80,6 +80,10 @@ public:
     virtual bool enabled() const = 0;
     // One line on what this store is for the log and /v1/health ("fake receipts of the fake backend: for tests only").
     virtual std::string describe() const = 0;
+    // Decides whether `context.receipt` is a real purchase. CONTRACT: the transaction id in the outcome is the one the game sent
+    // (`context.transactionId`), or the store's own spelling of it only when the store proves it is the same transaction; the
+    // journal is keyed by the outcome's id, the duplicate check by the sent one, and the route refuses an outcome whose id differs
+    // from the record of a transaction it already granted.
     virtual CheckOutcome check(const CheckContext& context) const = 0;
 };
 

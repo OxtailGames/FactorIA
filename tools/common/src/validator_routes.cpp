@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "fa/core/build_info.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_journal.h"
@@ -39,7 +40,8 @@ struct Bad {
 };
 
 // A string field of the request body: absent -> `fallback` (or an error when required), wrong type or too long -> an error.
-std::string text_field(const Json& body, const char* key, std::size_t maxBytes, bool required, std::string fallback = {}) {
+std::string text_field(const Json& body, const char* key, std::size_t maxBytes, bool required,
+                       std::string fallback = {}) {
     const auto it = body.find(key);
     if (it == body.end() || it->is_null()) {
         if (required) throw Bad{std::string("/") + key, "the field is missing"};
@@ -49,7 +51,8 @@ std::string text_field(const Json& body, const char* key, std::size_t maxBytes, 
     const std::string& s = it->get_ref<const std::string&>();
     if (required && s.empty()) throw Bad{std::string("/") + key, "must not be empty"};
     if (s.size() > maxBytes)
-        throw Bad{std::string("/") + key, "is " + std::to_string(s.size()) + " bytes; at most " + std::to_string(maxBytes) + " are accepted"};
+        throw Bad{std::string("/") + key,
+                  "is " + std::to_string(s.size()) + " bytes; at most " + std::to_string(maxBytes) + " are accepted"};
     return s;
 }
 
@@ -82,9 +85,10 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         c.playerId = text_field(req.body, "playerId", 256, false);
         c.integrityToken = text_field(req.body, "integrityToken", 16 * 1024, false);
     } catch (const Bad& b) {
-        return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".",
-                         "POST /v1/purchase takes {v, gameId, nonce, store, productId, transactionId, receipt, "
-                         "storeProductId?, productType?, playerId?, integrityToken?} (docs/platform/PLATFORM_VALIDATOR.md).");
+        return ctx.error(
+            req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".",
+            "POST /v1/purchase takes {v, gameId, nonce, store, productId, transactionId, receipt, "
+            "storeProductId?, productType?, playerId?, integrityToken?} (docs/platform/PLATFORM_VALIDATOR.md).");
     }
     std::string challenge;
     try {
@@ -98,23 +102,29 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     const StoreChecker* checker = ctx.checkers->find(store);
     if (!checker) {
         const std::vector<std::string> names = ctx.checkers->installed();
-        return ctx.error(req, 403, "store_not_configured",
-                         "This validator has no section for the store \"" + store + "\" in its validator.json.",
-                         names.empty() ? "validator.json has no store section: add one (for tests: {\"fake\": {\"enabled\": true}})."
-                                       : "Configured stores: " + join(names, ", ") + ".");
+        return ctx.error(
+            req, 403, "store_not_configured",
+            "This validator has no section for the store \"" + store + "\" in its validator.json.",
+            names.empty() ? "validator.json has no store section: add one (for tests: {\"fake\": {\"enabled\": true}})."
+                          : "Configured stores: " + join(names, ", ") + ".");
     }
     if (!checker->enabled())
-        return ctx.error(req, 403, "store_disabled",
-                         "The store \"" + store + "\" is switched off on this validator.", checker->describe());
+        return ctx.error(req, 403, "store_disabled", "The store \"" + store + "\" is switched off on this validator.",
+                         checker->describe());
 
-    // A transaction that was granted answers the same entitlement again, and nothing is granted twice.
-    if (const auto earlier = ctx.journal->find(store, c.transactionId)) {
+    // A transaction that was granted answers the same entitlement again, and nothing is granted twice, but only for the receipt
+    // it was granted with: transaction ids are easy to guess, so an id alone proves nothing.
+    const std::string receiptHash = c.receipt.empty() ? std::string() : sha256_hex(c.receipt);
+    const auto earlier = ctx.journal->find(store, c.transactionId);
+    if (earlier) {
         if (earlier->productId != c.productId)
             return ctx.error(req, 409, "transaction_mismatch",
-                             "The transaction \"" + c.transactionId + "\" was granted for the product \"" + earlier->productId +
-                                 "\", not \"" + c.productId + "\".",
+                             "The transaction \"" + c.transactionId + "\" was granted for the product \"" +
+                                 earlier->productId + "\", not \"" + c.productId + "\".",
                              "A transaction belongs to one product: check the catalog ids of the game.");
-        return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
+        if (!receiptHash.empty() && receiptHash == earlier->receiptHash)
+            return ctx.ok(req, "purchase", entitlement_fields(*earlier, true));
+        // Another receipt (or a grant written without a hash): the store's checker decides below.
     }
 
     const CheckOutcome outcome = checker->check(c);
@@ -122,9 +132,15 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         return ctx.error(req, outcome.refusal.httpStatus, outcome.refusal.code, outcome.refusal.message,
                          outcome.refusal.hint, outcome.refusal.retryable);
     const CheckedPurchase& p = *outcome.purchase;
+    if (earlier && p.transactionId != earlier->transactionId)
+        return ctx.error(req, 409, "transaction_mismatch",
+                         "The store says this receipt is for the transaction \"" + p.transactionId + "\", not \"" +
+                             c.transactionId + "\", which was granted before.",
+                         "Send the transaction id the receipt belongs to.");
     if (p.productId != c.storeProductId)
         return ctx.error(req, 403, "product_mismatch",
-                         "The store says the purchase is for \"" + p.productId + "\", the game asked for \"" + c.storeProductId + "\".",
+                         "The store says the purchase is for \"" + p.productId + "\", the game asked for \"" +
+                             c.storeProductId + "\".",
                          "Check the storeIds of the product in factoria.json platform.products.");
 
     GrantRecord g;
@@ -139,11 +155,14 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     g.playerId = c.playerId;
     g.integrityToken = c.integrityToken;
     g.integrityChallenge = challenge;
+    g.receiptHash = receiptHash;
     g.grantedAtMs = ctx.nowMs();
     auto granted = ctx.journal->grant(g);
     if (!granted.ok())
-        return ctx.error(req, 503, "journal_unavailable", "The validator could not record the grant: " + granted.error().message,
-                         "Nothing was granted; the game keeps the purchase unfinished and asks again. " + granted.error().hint, true);
+        return ctx.error(
+            req, 503, "journal_unavailable", "The validator could not record the grant: " + granted.error().message,
+            "Nothing was granted; the game keeps the purchase unfinished and asks again. " + granted.error().hint,
+            true);
     if (granted->productMismatch)
         return ctx.error(req, 409, "transaction_mismatch",
                          "The transaction \"" + p.transactionId + "\" was granted for another product.", "");

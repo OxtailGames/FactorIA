@@ -8,8 +8,8 @@
 //     address that is not https unless it is loopback.
 //   - Limits, all counts: head 32 KB, body 64 KB, 8 connections served at a time and 32 waiting (more are closed), a request
 //     that does not arrive within 5 s (a byte) / 10 s (the whole head) is closed, and at most `rateLimit` requests per address
-//     per `rateWindowMs` (429, signed, retryable). Behind a terminator every request comes from the terminator's address: the
-//     limit is then one for the whole game.
+//     per `rateWindowMs` (429, signed, retryable), plus a much higher ceiling for all addresses together. Behind a terminator on
+//     this machine (a trusted proxy) the client address is the one X-Forwarded-For names, so each player has their own window.
 //   - One request per connection ("Connection: close").
 //
 // The pieces, each in its own header: validator_core.h (request, response, signer), validator_routes.h (the route registry),
@@ -28,6 +28,7 @@
 #include "fa/core/json.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/validator_checker.h"
+#include "fa/tooling/validator_config.h"
 #include "fa/tooling/validator_core.h"
 #include "fa/tooling/validator_journal.h"
 #include "fa/tooling/validator_routes.h"
@@ -39,16 +40,21 @@ struct ValidatorOptions {
     int port = 0;                    // 0 = a free port (the status says which)
     std::string dataDir;             // the journal's folder (created); required
     std::string configPath;          // validator.json; "" = none (no store is configured)
-    std::string projectDir;          // a folder with factoria.json: its `id` is the game and its signing key (key store or environment) signs
-    std::string gameId;              // without projectDir: the game's id; the key must come from FACTORIA_PACK_SIGNING_SEED
+    std::string
+        projectDir;  // a folder with factoria.json: its `id` is the game and its signing key (key store or environment) signs
+    std::string gameId;  // without projectDir: the game's id; the key must come from FACTORIA_PACK_SIGNING_SEED
     // Limits (counts; the defaults are what the docs say, tests make them smaller).
     int rateLimit = 120;       // requests per address per window
     int rateWindowMs = 60000;  // the window
-    int maxAddresses = 4096;   // addresses the limiter remembers at once; past it, new addresses wait for the window to end
+    int maxAddresses =
+        4096;  // addresses the limiter remembers at once; past it, new addresses wait for the window to end
+    // The ceiling for ALL addresses together (POST requests per window), so a flood from many addresses cannot starve the host;
+    // validator.json's server.globalRateLimit overrides it.
+    int globalRateLimit = 6000;
     std::size_t maxBodyBytes = kValidatorMaxBodyBytes;
     // Tests and embedding.
-    ExportEnvLookup env;                    // empty = the process environment
-    std::function<std::int64_t()> nowMs;    // empty = the system clock
+    ExportEnvLookup env;                  // empty = the process environment
+    std::function<std::int64_t()> nowMs;  // empty = the system clock
 };
 
 // A fixed window per address. Thread-safe.
@@ -75,12 +81,19 @@ class ValidatorApp {
 public:
     // Loads the key and the game id, the config and the journal. `warnings` gets what the start should say (a torn journal
     // line, no store configured). The error says what stopped the start.
-    static Result<std::unique_ptr<ValidatorApp>> create(const ValidatorOptions& options, std::vector<std::string>* warnings);
+    static Result<std::unique_ptr<ValidatorApp>> create(const ValidatorOptions& options,
+                                                        std::vector<std::string>* warnings);
     ~ValidatorApp();
     // Answers one request: `bodyText` is the raw body of a POST (at most options.maxBodyBytes: the server checks that first).
-    // `monotonicMs` feeds the rate limiter. Never throws.
+    // `monotonicMs` feeds the rate limiter. `forwardedFor` (the X-Forwarded-For headers joined with ",") and `realIp` are believed
+    // only when `peer` is one of the trusted proxies (validator.json server.trustedProxies, default: loopback); then the rate
+    // limit counts the client address they name. Never throws.
     ValidatorResponse handle(const std::string& method, const std::string& path, const std::string& bodyText,
-                             const std::string& peer, std::int64_t monotonicMs);
+                             const std::string& peer, std::int64_t monotonicMs, const std::string& forwardedFor = {},
+                             const std::string& realIp = {});
+    // The address a request counts as for the rate limit (public for tests): `peer`, or the one a trusted proxy forwarded.
+    std::string client_address(const std::string& peer, const std::string& forwardedFor,
+                               const std::string& realIp) const;
     ValidatorRoutes& routes() { return routes_; }
     ValidatorCheckers& checkers() { return checkers_; }
     ValidatorJournal& journal() { return *journal_; }
@@ -96,7 +109,8 @@ private:
     std::unique_ptr<ValidatorJournal> journal_;
     ValidatorCheckers checkers_;
     ValidatorRoutes routes_;
-    std::unique_ptr<ValidatorRateLimiter> limiter_;
+    std::unique_ptr<ValidatorRateLimiter> limiter_, globalLimiter_;
+    ValidatorServerSettings settings_;
     ValidatorContext context_;
     mutable std::mutex mutex_;
     std::uint64_t requests_ = 0, rateLimited_ = 0;

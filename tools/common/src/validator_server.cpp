@@ -23,12 +23,12 @@ namespace fa {
 
 namespace {
 
-constexpr int kWorkers = 8;               // connections answered at the same time
-constexpr std::size_t kMaxWaiting = 32;   // accepted connections waiting for a worker; more are closed
-constexpr int kRecvTimeoutMs = 5000;      // a connection that sends nothing for this long is closed
+constexpr int kWorkers = 8;              // connections answered at the same time
+constexpr std::size_t kMaxWaiting = 32;  // accepted connections waiting for a worker; more are closed
+constexpr int kRecvTimeoutMs = 5000;     // a connection that sends nothing for this long is closed
 constexpr int kSendTimeoutMs = 30000;
-constexpr int kReadDeadlineMs = 10000;    // the whole head, and then the whole body, must arrive within this
-constexpr int kAcceptPollMs = 200;        // how often the accept thread looks at the stop flag
+constexpr int kReadDeadlineMs = 10000;  // the whole head, and then the whole body, must arrive within this
+constexpr int kAcceptPollMs = 200;      // how often the accept thread looks at the stop flag
 
 using Clock = std::chrono::steady_clock;
 
@@ -160,6 +160,13 @@ struct ValidatorServer::Impl {
         }
         std::string body = buf.substr(headEnd + 4);
         if (head.method == "POST") {
+            if (head.hasTransferEncoding || !head.hasContentLength) {
+                // A chunked body, or one with no length, is not read: the sender is told what to do (not an empty-body 400).
+                send_plain(s, 411, "length_required",
+                           "The request has no Content-Length (chunked bodies are not supported): send Content-Length "
+                           "with the size of the JSON body.");
+                return true;
+            }
             if (head.contentLength > opts.maxBodyBytes) {
                 send_plain(s, 413, "body_too_large",
                            "The body is larger than " + std::to_string(opts.maxBodyBytes) + " bytes.");
@@ -179,13 +186,14 @@ struct ValidatorServer::Impl {
             r.status = 405;
             r.headers.emplace_back("Allow", "GET, POST");
             r.body = Json::object({{"error", Json::object({{"code", "method_not_allowed"},
-                                                           {"message", head.method + " is not supported."}})}}).dump();
+                                                           {"message", head.method + " is not supported."}})}})
+                         .dump();
             send_response(s, r);
             return true;
         }
         const bool headOnly = head.method == "HEAD";
-        const ValidatorResponse r =
-            app->handle(headOnly ? "GET" : head.method, head.path, body, net::peer_address(s), steady_ms());
+        const ValidatorResponse r = app->handle(headOnly ? "GET" : head.method, head.path, body, net::peer_address(s),
+                                                steady_ms(), head.forwardedFor, head.realIp);
         send_response(s, r, headOnly);
         return r.status == 400 || r.status == 413;
     }
@@ -234,7 +242,8 @@ Result<void> ValidatorServer::start(const ValidatorOptions& options) {
         std::lock_guard<std::mutex> lock(ptrMutex_);
         impl_ = std::move(impl);
     }
-    FA_INFO("validator", "validating purchases of \"{}\" on {}:{}", raw->app->signer().game_id(), options.host, raw->listener.port);
+    FA_INFO("validator", "validating purchases of \"{}\" on {}:{}", raw->app->signer().game_id(), options.host,
+            raw->listener.port);
     for (const std::string& w : raw->warnings) FA_WARN("validator", "{}", w);
     return {};
 }
@@ -318,7 +327,8 @@ Json ValidatorStatus::to_json() const {
 }
 
 ValidatorServer& validator_server() {
-    static ValidatorServer* server = new ValidatorServer();  // never destroyed: threads must not outlive static destruction
+    static ValidatorServer* server =
+        new ValidatorServer();  // never destroyed: threads must not outlive static destruction
     return *server;
 }
 
@@ -331,19 +341,29 @@ void register_validator_commands(CommandRegistry& registry, const std::string& p
     info.name = "platform.serve_validator";
     info.category = "platform";
     info.readOnly = false;
-    info.summary = "Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.";
-    info.description =
-        "Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain HTTP/1.1 (put a TLS terminator "
-        "in front of it for real players), POST /v1/purchase checks a store purchase against its store (validator.json says which "
-        "stores and with what credentials), remembers what it granted in <dataDir>/grants.jsonl (a transaction granted twice "
-        "answers the same entitlement) and answers {v, payload, keyId, sig}, signed with the project's Ed25519 signing key "
-        "(project.keys): the game, with platform.purchases.validate on, grants only on an answer it can verify. POST /v1/time "
-        "answers the server's clock, signed; GET /v1/health says who answers. The key comes from the project's key store, or "
-        "from the environment variable FACTORIA_PACK_SIGNING_SEED (a server with only the game's id). Returns {running, url, "
-        "port, gameId, keyId, stores, journal, warnings}. {stop:true} stops it. The server lives in the process that runs it: "
-        "`factoria validator` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends it when the call returns. "
-        "Limits: 8 connections at a time (32 waiting), head 32 KB, body 64 KB, and 120 requests per address per minute (429)." FA_COMMAND_DETAILS
-        "A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.";
+    info.summary =
+        "Run the purchase validator: checks store purchases and answers entitlements signed with the project's key.";
+    info.description = "Starts the validator server of docs/platform/PLATFORM_VALIDATOR.md in this process: plain "
+                       "HTTP/1.1 (put a TLS terminator "
+                       "in front of it for real players), POST /v1/purchase checks a store purchase against its store "
+                       "(validator.json says which "
+                       "stores and with what credentials), remembers what it granted in <dataDir>/grants.jsonl (a "
+                       "transaction granted twice "
+                       "answers the same entitlement) and answers {v, payload, keyId, sig}, signed with the project's "
+                       "Ed25519 signing key "
+                       "(project.keys): the game, with platform.purchases.validate on, grants only on an answer it can "
+                       "verify. POST /v1/time "
+                       "answers the server's clock, signed; GET /v1/health says who answers. The key comes from the "
+                       "project's key store, or "
+                       "from the environment variable FACTORIA_PACK_SIGNING_SEED (a server with only the game's id). "
+                       "Returns {running, url, "
+                       "port, gameId, keyId, stores, journal, warnings}. {stop:true} stops it. The server lives in the "
+                       "process that runs it: "
+                       "`factoria validator` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends "
+                       "it when the call returns. "
+                       "Limits: 8 connections at a time (32 waiting), head 32 KB, body 64 KB, and 120 requests per "
+                       "address per minute (429)." FA_COMMAND_DETAILS
+                       "A host other than 127.0.0.1 (every interface with 0.0.0.0) needs the publish capability.";
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "additionalProperties":false,
@@ -362,7 +382,9 @@ void register_validator_commands(CommandRegistry& registry, const std::string& p
             for (const char* key : {"dataDir", "config", "projectDir", "gameId", "host"}) {
                 const std::string given = tooling_detail::arg_string(args, key, false);
                 if (!given.empty() && !(std::string(key) == "host" && given == "127.0.0.1"))
-                    throw CommandError("invalid_argument", std::string("/stop cannot be combined with /") + key + ": stopping takes no other argument.",
+                    throw CommandError("invalid_argument",
+                                       std::string("/stop cannot be combined with /") + key +
+                                           ": stopping takes no other argument.",
                                        "call platform.serve_validator {\"stop\":true} alone");
             }
             const bool was = server.running();
@@ -381,7 +403,8 @@ void register_validator_commands(CommandRegistry& registry, const std::string& p
             require_capability(Capability::Publish, "platform.serve_validator",
                                "`host` \"" + o.host + "\" (serving the validator to the network)");
         if (o.dataDir.empty())
-            throw CommandError("invalid_argument", "/dataDir is required: the validator needs a folder for its journal of grants.",
+            throw CommandError("invalid_argument",
+                               "/dataDir is required: the validator needs a folder for its journal of grants.",
                                "pass dataDir, for example \"/var/lib/factoria-validator\"");
         if (!o.projectDir.empty() && !o.gameId.empty())
             throw CommandError("invalid_argument", "/projectDir and /gameId both given: the validator serves one game.",
@@ -393,8 +416,9 @@ void register_validator_commands(CommandRegistry& registry, const std::string& p
         if (auto r = server.start(o); !r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
         return server.status().to_json();
     });
-    declare_command_capabilities(registry, {{"platform.serve_validator",
-                                             CapabilitySet{Capability::Read, Capability::WriteAnywhere, Capability::Network}}});
+    declare_command_capabilities(registry,
+                                 {{"platform.serve_validator",
+                                   CapabilitySet{Capability::Read, Capability::WriteAnywhere, Capability::Network}}});
 }
 
 }  // namespace fa

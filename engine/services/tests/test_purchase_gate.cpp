@@ -198,8 +198,10 @@ TEST_CASE("purchase gate: without a gate every store purchase stays pending with
 
 TEST_CASE("purchase gate: a purchase event waits for the verdict; pending and refused events say why") {
     Game g;
-    REQUIRE(g.fake().emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-1",
-                                                       "receipt":"fake-receipt-late-1"})")).ok());
+    REQUIRE(g.fake()
+                .emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-1",
+                                                       "receipt":"fake-receipt-late-1"})"))
+                .ok());
     g.settle();
     CHECK(g.ps.take_events().empty());
     REQUIRE(g.gate->waiting() == 1);
@@ -213,8 +215,10 @@ TEST_CASE("purchase gate: a purchase event waits for the verdict; pending and re
     CHECK(events[0].data["entitlement"]["transactionId"] == "late-1");
     CHECK(g.finish("late-1").ok);
 
-    REQUIRE(g.fake().emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-2",
-                                                       "receipt":"fake-receipt-late-2"})")).ok());
+    REQUIRE(g.fake()
+                .emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-2",
+                                                       "receipt":"fake-receipt-late-2"})"))
+                .ok());
     g.settle();
     g.gate->answer(ScriptedGate::pending("the validator timed out"));
     g.settle();
@@ -224,8 +228,10 @@ TEST_CASE("purchase gate: a purchase event waits for the verdict; pending and re
     CHECK(events[0].data["reason"] == "the validator timed out");
     CHECK_FALSE(g.finish("late-2").ok);
 
-    REQUIRE(g.fake().emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-3",
-                                                       "receipt":"fake-receipt-late-3"})")).ok());
+    REQUIRE(g.fake()
+                .emit("purchase", Json::parse(R"({"status":"purchased","productId":"gems_100","transactionId":"late-3",
+                                                       "receipt":"fake-receipt-late-3"})"))
+                .ok());
     g.settle();
     g.gate->answer(ScriptedGate::refused("invalid_receipt", "Not a receipt."));
     g.settle();
@@ -237,14 +243,18 @@ TEST_CASE("purchase gate: a purchase event waits for the verdict; pending and re
     CHECK_FALSE(g.finish("late-3").ok);
 
     // A refund is not a purchase to check: it reaches the game as it is.
-    REQUIRE(g.fake().emit("purchase", Json::parse(R"({"status":"revoked","productId":"gems_100","transactionId":"late-1"})")).ok());
+    REQUIRE(
+        g.fake()
+            .emit("purchase", Json::parse(R"({"status":"revoked","productId":"gems_100","transactionId":"late-1"})"))
+            .ok());
     g.settle();
     events = g.ps.take_events();
     REQUIRE(events.size() == 1);
     CHECK(events[0].data["status"] == "revoked");
 }
 
-TEST_CASE("purchase gate: restore checks every entry, grants nothing when one cannot be checked, and leaves out a refused one") {
+TEST_CASE("purchase gate: restore checks every entry, grants nothing when one cannot be checked, and leaves out a "
+          "refused one") {
     Game g;
     g.start_held("purchases.buy", Json::object({{"id", "remove_ads"}}));
     g.settle();
@@ -306,4 +316,29 @@ TEST_CASE("purchase gate: a gate that is replaced or a session that is reset dro
     g.gate->answer(ScriptedGate::granted(g.gate->held[0].request));
     CHECK(g.settle().empty());
     CHECK(g.ps.take_events().empty());
+}
+
+TEST_CASE("purchase gate: a gate that never calls back leaves the purchase pending after the validator's timeout plus "
+          "a grace") {
+    Game g;
+    double now = 1000.0;
+    g.ps.set_clock([&now] { return now; });
+    g.start_held("purchases.buy", kBuy);
+    CHECK(g.settle().empty());
+    REQUIRE(g.gate->waiting() == 1);
+    now += 10.0 + kPlatformGateGraceSeconds - 1.0;  // timeoutMs 10000 in the catalog
+    CHECK(g.settle().empty());
+    CHECK(g.ps.gated() == 1);
+    now += 2.0;
+    const auto answers = g.settle();
+    REQUIRE(answers.size() == 1);
+    REQUIRE(answers[0].ok);
+    CHECK(answers[0].result["status"] == "pending");
+    CHECK(answers[0].result["validated"] == false);
+    CHECK(answers[0].result["reason"].get<std::string>().find("did not answer") != std::string::npos);
+    CHECK(g.ps.gated() == 0);
+    CHECK(g.fake().state()["unfinished"].size() == 1);  // the store still has it
+    // A verdict that comes after the timeout changes nothing.
+    g.gate->answer(ScriptedGate::granted(g.gate->held[0].request));
+    CHECK(g.settle().empty());
 }

@@ -1058,6 +1058,7 @@ struct PlatformSink::State {
         Json data;          // the purchase as the game gets it (productId is the catalog's)
         bool check = true;  // false: delivered as it is (a restore entry that is not a purchase)
         enum class Phase { Waiting, Sent, Done } phase = Phase::Waiting;
+        double sentAt = 0.0;  // the clock when it went to the gate
         PurchaseGateVerdict verdict;
     };
     struct GateJob {
@@ -1630,6 +1631,7 @@ void PlatformServices::pump_gate() {
                 PlatformSink::State::GateEntry& e = it->second.entries[i];
                 if (!e.check || e.phase != PlatformSink::State::GateEntry::Phase::Waiting) continue;
                 e.phase = PlatformSink::State::GateEntry::Phase::Sent;
+                e.sentAt = s.now();
                 sends.push_back({it->first, i, s.gate_request_locked(it->second, e)});
             }
         }
@@ -1664,6 +1666,29 @@ void PlatformServices::frame() {
     if (adsBackend_) adsBackend_->frame();
     if (httpBackend_) httpBackend_->frame();
     pump_gate();
+    {
+        // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not wait for ever.
+        PlatformSink::State& s = *state_;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.gateJobs.empty()) {
+            const double now = s.now();
+            const double limit = s.catalog.validatorTimeoutMs / 1000.0 + kPlatformGateGraceSeconds;
+            std::vector<std::pair<std::uint64_t, std::size_t>> overdue;
+            for (const auto& [key, job] : s.gateJobs)
+                for (std::size_t i = 0; i < job.entries.size(); ++i)
+                    if (job.entries[i].check && job.entries[i].phase == PlatformSink::State::GateEntry::Phase::Sent &&
+                        now - job.entries[i].sentAt >= limit)
+                        overdue.emplace_back(key, i);
+            for (const auto& [key, index] : overdue) {
+                PurchaseGateVerdict v;
+                v.outcome = PurchaseGateVerdict::Outcome::Pending;
+                v.code = "timeout";
+                v.message =
+                    "the purchase validator did not answer in " + std::to_string(static_cast<int>(limit)) + " s";
+                s.gate_verdict_locked(key, index, std::move(v));
+            }
+        }
+    }
 
     // Requests past their deadline. Each is taken out of `pending` and answered under ONE lock, so a backend's answer cannot land in
     // between and be counted as a timeout; the backends are told (cancel) after the lock is released, since cancel() may call back.

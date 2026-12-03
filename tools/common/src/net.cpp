@@ -243,8 +243,24 @@ Result<Listener> listen_tcp_on(const std::string& host, int port, int backlog) {
         ::setsockopt(native(s), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
                      sizeof exclusive);
     }
+#else
+    {
+        // A restart must not wait for the TIME_WAIT sockets of the last run (about a minute): without it the same port fails with
+        // "address in use". A port that a program is listening on is still refused.
+        const int reuse = 1;
+        ::setsockopt(native(s), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+    }
 #endif
-    if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) return fail(s, "bind()");
+    if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+        if (port != 0) {
+            close_socket(s);
+            return make_error(
+                "Cannot listen on " + host + ":" + std::to_string(port) + ": the port is in use or not allowed.",
+                "Another program (another copy of this server) may be using port " + std::to_string(port) +
+                    ": stop it, or pick another port (--port). Ports below 1024 need extra rights on Linux.");
+        }
+        return fail(s, "bind()");
+    }
     socklen_t length = sizeof addr;
     if (::getsockname(native(s), reinterpret_cast<sockaddr*>(&addr), &length) != 0) return fail(s, "getsockname()");
     if (::listen(native(s), backlog) != 0) return fail(s, "listen()");

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fa/core/crypto.h"
+#include "fa/core/hash.h"
 #include "fa/runtime/validator_client.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/net.h"
@@ -68,9 +69,7 @@ struct Fixture {
     std::unique_ptr<ValidatorApp> app() { return app(options()); }
 };
 
-Json base_body(const std::string& nonce) {
-    return Json::object({{"v", 1}, {"gameId", kGame}, {"nonce", nonce}});
-}
+Json base_body(const std::string& nonce) { return Json::object({{"v", 1}, {"gameId", kGame}, {"nonce", nonce}}); }
 
 Json purchase_body(const std::string& nonce, const std::string& transaction, const std::string& product = "coins100",
                    const std::string& receipt = "fake-receipt-1") {
@@ -83,8 +82,8 @@ Json purchase_body(const std::string& nonce, const std::string& transaction, con
     return b;
 }
 
-ValidatorResponse post(ValidatorApp& app, const std::string& path, const Json& body, const std::string& peer = "10.0.0.1",
-                       std::int64_t mono = 0) {
+ValidatorResponse post(ValidatorApp& app, const std::string& path, const Json& body,
+                       const std::string& peer = "10.0.0.1", std::int64_t mono = 0) {
     return app.handle("POST", path, body.dump(), peer, mono);
 }
 
@@ -209,7 +208,8 @@ TEST_CASE("validator: an error is signed too, with code, message and hint") {
     CHECK(app->journal().size() == 0);
 }
 
-TEST_CASE("validator: a purchase is granted, answered signed and a second request with the same transaction answers the same entitlement") {
+TEST_CASE("validator: a purchase is granted, answered signed and a second request with the same transaction answers "
+          "the same entitlement") {
     Fixture f;
     auto app = f.app();
     const auto first = post(*app, "/v1/purchase", purchase_body(nonce_of(6), "fake-1"));
@@ -269,7 +269,8 @@ TEST_CASE("validator: the journal is one JSON line per grant and survives a rest
     CHECK(app->journal().size() == 2);
 }
 
-TEST_CASE("validator: a torn last line of the journal is skipped with a warning and the next grant starts on a new line") {
+TEST_CASE(
+    "validator: a torn last line of the journal is skipped with a warning and the next grant starts on a new line") {
     Fixture f;
     std::string journalPath;
     {
@@ -384,7 +385,8 @@ TEST_CASE("validator: the rate limit is a count per address and window, signed a
     o.rateLimit = 3;
     o.rateWindowMs = 60000;
     auto app = f.app(o);
-    for (int i = 0; i < 3; ++i) CHECK(post(*app, "/v1/time", base_body(nonce_of(20 + i)), "10.0.0.1", 1000 + i).status == 200);
+    for (int i = 0; i < 3; ++i)
+        CHECK(post(*app, "/v1/time", base_body(nonce_of(20 + i)), "10.0.0.1", 1000 + i).status == 200);
     const auto limited = post(*app, "/v1/time", base_body(nonce_of(30)), "10.0.0.1", 1010);
     CHECK(limited.status == 429);
     const auto v = verify(limited, "time", nonce_of(30));
@@ -465,7 +467,8 @@ Reply raw_request(int port, const std::string& request) {
 }
 
 Reply http_post(int port, const std::string& path, const std::string& body) {
-    return raw_request(port, "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: " +
+    return raw_request(port, "POST " + path +
+                                 " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: " +
                                  std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
 }
 
@@ -498,13 +501,15 @@ TEST_CASE("validator server: answers over a socket, caps the body at 64 KB and s
     CHECK(validator_verify_answer(bought.body, public_key(), "purchase", nonce_of(41), kGame).ok);
 
     // The body cap is a count of bytes: a Content-Length above it is refused before the body is read.
-    const Reply big = raw_request(status.port, "POST /v1/time HTTP/1.1\r\nHost: x\r\nContent-Length: " +
-                                                   std::to_string(kValidatorMaxBodyBytes + 1) + "\r\nConnection: close\r\n\r\n");
+    const Reply big =
+        raw_request(status.port, "POST /v1/time HTTP/1.1\r\nHost: x\r\nContent-Length: " +
+                                     std::to_string(kValidatorMaxBodyBytes + 1) + "\r\nConnection: close\r\n\r\n");
     CHECK(big.status == 413);
     // Exactly the cap is still read (and then refused by its content, not its size).
     Json pad = base_body(nonce_of(42));
     std::string padded = pad.dump();
-    padded.insert(padded.size() - 1, ",\"pad\":\"" + std::string(kValidatorMaxBodyBytes - padded.size() - 10, 'x') + "\"");
+    padded.insert(padded.size() - 1,
+                  ",\"pad\":\"" + std::string(kValidatorMaxBodyBytes - padded.size() - 10, 'x') + "\"");
     REQUIRE(padded.size() <= kValidatorMaxBodyBytes);
     CHECK(http_post(status.port, "/v1/time", padded).status == 200);
 
@@ -539,4 +544,204 @@ TEST_CASE("platform.serve_validator: starts, reports the status and stops; a sta
     REQUIRE(stop.ok);
     CHECK(stop.result["running"] == false);
     validator_shutdown();
+}
+
+// ---- the review's round: receipts behind duplicates, the address behind a proxy, restarts ----
+
+TEST_CASE("validator: a granted transaction answers again only for the receipt it was granted with") {
+    Fixture f;
+    auto app = f.app();
+    const auto first = post(*app, "/v1/purchase", purchase_body(nonce_of(50), "fake-7", "coins100", "fake-receipt-7"));
+    REQUIRE(first.status == 200);
+    const auto granted = verify(first, "purchase", nonce_of(50));
+    REQUIRE(granted.ok);
+
+    // The same receipt: the stored answer, nothing written.
+    const auto same =
+        verify(post(*app, "/v1/purchase", purchase_body(nonce_of(51), "fake-7", "coins100", "fake-receipt-7")),
+               "purchase", nonce_of(51));
+    REQUIRE_MESSAGE(same.ok, same.message);
+    CHECK(same.payload["duplicate"] == true);
+    CHECK(same.payload["grantedAt"] == granted.payload["grantedAt"]);
+
+    // The id of a transaction alone is not a proof: another receipt that the checker refuses gets no entitlement...
+    const auto forged = post(*app, "/v1/purchase", purchase_body(nonce_of(52), "fake-7", "coins100", "guessed-the-id"));
+    CHECK(forged.status == 403);
+    const auto refused = verify(forged, "purchase", nonce_of(52));
+    CHECK(refused.failure == ValidatorFailure::Refused);
+    CHECK(refused.code == "invalid_receipt");
+    // ... and so does no receipt at all.
+    CHECK(post(*app, "/v1/purchase", purchase_body(nonce_of(53), "fake-7", "coins100", "")).status == 403);
+
+    // Another receipt that the store accepts is looked at by the checker and answers the old record: still one grant.
+    const auto other =
+        verify(post(*app, "/v1/purchase", purchase_body(nonce_of(54), "fake-7", "coins100", "fake-receipt-99")),
+               "purchase", nonce_of(54));
+    REQUIRE_MESSAGE(other.ok, other.message);
+    CHECK(other.payload["duplicate"] == true);
+    CHECK(app->journal().size() == 1);
+}
+
+TEST_CASE("validator: the journal keeps a hash of the receipt, never the receipt, and a reload keeps it") {
+    Fixture f;
+    std::string journalPath;
+    {
+        auto app = f.app();
+        journalPath = app->journal().path();
+        REQUIRE(
+            post(*app, "/v1/purchase", purchase_body(nonce_of(55), "fake-8", "coins100", "fake-receipt-8")).status ==
+            200);
+    }
+    std::ifstream in(stdfs::path(journalPath), std::ios::binary);
+    std::string line;
+    REQUIRE(std::getline(in, line));
+    const Json grant = Json::parse(line);
+    CHECK(grant["receiptHash"] == sha256_hex(std::string("fake-receipt-8")));
+    CHECK(line.find("fake-receipt-8") == std::string::npos);
+    CHECK(grant.contains("receipt") == false);
+
+    auto app = f.app();  // reloaded
+    CHECK(app->journal().find("fake", "fake-8")->receiptHash == sha256_hex(std::string("fake-receipt-8")));
+    CHECK(post(*app, "/v1/purchase", purchase_body(nonce_of(56), "fake-8", "coins100", "wrong")).status == 403);
+    const auto same =
+        verify(post(*app, "/v1/purchase", purchase_body(nonce_of(57), "fake-8", "coins100", "fake-receipt-8")),
+               "purchase", nonce_of(57));
+    REQUIRE(same.ok);
+    CHECK(same.payload["duplicate"] == true);
+}
+
+#ifndef _WIN32
+TEST_CASE("validator: grants.jsonl is readable by its owner only") {
+    Fixture f;
+    auto app = f.app();
+    const auto perms = stdfs::status(stdfs::path(app->journal().path())).permissions();
+    CHECK((perms & (stdfs::perms::group_all | stdfs::perms::others_all)) == stdfs::perms::none);
+}
+#endif
+
+TEST_CASE("validator: behind a trusted proxy each forwarded address has its own rate window; a forged header from "
+          "anyone else is ignored") {
+    Fixture f;
+    ValidatorOptions o = f.options();
+    o.rateLimit = 2;
+    auto app = f.app(o);
+    const auto post_from = [&](const std::string& peer, const std::string& forwarded, int n,
+                               const std::string& realIp = {}) {
+        return app->handle("POST", "/v1/time", base_body(nonce_of(n)).dump(), peer, 1000, forwarded, realIp).status;
+    };
+    // The terminator on this machine: two players behind it, two requests each.
+    CHECK(post_from("127.0.0.1", "203.0.113.5", 60) == 200);
+    CHECK(post_from("127.0.0.1", "203.0.113.5", 61) == 200);
+    CHECK(post_from("127.0.0.1", "203.0.113.5", 62) == 429);
+    CHECK(post_from("127.0.0.1", "203.0.113.6", 63) == 200);
+    CHECK(post_from("127.0.0.1", "", 64, "203.0.113.7") == 200);  // X-Real-IP when there is no X-Forwarded-For
+    // The right-most entry that is not a proxy is the one the proxy saw; what the client wrote to its left is its own claim.
+    CHECK(app->client_address("127.0.0.1", "1.1.1.1, 203.0.113.5, 127.0.0.1", "") == "203.0.113.5");
+    CHECK(app->client_address("127.0.0.1", "garbage", "") == "127.0.0.1");
+    CHECK(app->client_address("127.0.0.1", "", "") == "127.0.0.1");
+    // A peer that is not a proxy cannot choose its address.
+    CHECK(app->client_address("198.51.100.9", "203.0.113.99", "203.0.113.98") == "198.51.100.9");
+    CHECK(post_from("198.51.100.9", "10.9.9.1", 65) == 200);
+    CHECK(post_from("198.51.100.9", "10.9.9.2", 66) == 200);
+    CHECK(post_from("198.51.100.9", "10.9.9.3", 67) ==
+          429);  // one bucket for the peer: the forged headers changed nothing
+}
+
+TEST_CASE("validator: a ceiling for all addresses together stops a flood from many addresses") {
+    Fixture f;
+    ValidatorOptions o = f.options();
+    o.globalRateLimit = 5;
+    auto app = f.app(o);
+    int ok = 0, limited = 0;
+    for (int i = 0; i < 8; ++i) {
+        const auto r = app->handle("POST", "/v1/time", base_body(nonce_of(70 + i)).dump(), "127.0.0.1", 1000,
+                                   "198.51.100." + std::to_string(i + 1), "");
+        (r.status == 200 ? ok : limited) += 1;
+    }
+    CHECK(ok == 5);
+    CHECK(limited == 3);
+    // The window ends: counting starts again.
+    CHECK(app->handle("POST", "/v1/time", base_body(nonce_of(80)).dump(), "127.0.0.1", 1000 + 60001, "198.51.100.1", "")
+              .status == 200);
+}
+
+TEST_CASE(
+    "validator.json: the server section sets the trusted proxies and the global ceiling, and its mistakes say where") {
+    Fixture f;
+    write_text(
+        f.config,
+        R"({"fake":{"enabled":true},"server":{"trustedProxies":["10.0.0.0/8","192.168.1.5"],"globalRateLimit":50}})");
+    auto app = f.app();
+    // 127.0.0.1 is no longer a proxy: a header from it is ignored; 10.x is.
+    CHECK(app->client_address("127.0.0.1", "203.0.113.5", "") == "127.0.0.1");
+    CHECK(app->client_address("10.2.3.4", "203.0.113.5", "") == "203.0.113.5");
+    CHECK(app->client_address("192.168.1.5", "203.0.113.5", "") == "203.0.113.5");
+    CHECK(app->client_address("192.168.1.6", "203.0.113.5", "") == "192.168.1.6");
+    CHECK(app->options().globalRateLimit == 50);
+
+    const auto bad = [&](const std::string& text) {
+        write_text(f.config, text);
+        auto r = ValidatorApp::create(f.options(), nullptr);
+        REQUIRE_FALSE(r.ok());
+        return r.error().message + " " + r.error().hint;
+    };
+    CHECK(bad(R"({"server":{"trustedProxies":["10.0.0.0/33"]}})").find("/server/trustedProxies/0") !=
+          std::string::npos);
+    CHECK(bad(R"({"server":{"trustedProxies":["not an address"]}})").find("/server/trustedProxies/0") !=
+          std::string::npos);
+    CHECK(bad(R"({"server":{"trustedProxies":"127.0.0.1"}})").find("/server/trustedProxies") != std::string::npos);
+    CHECK(bad(R"({"server":{"globalRateLimit":0}})").find("/server/globalRateLimit") != std::string::npos);
+    const std::string typo = bad(R"({"server":{"trustedProxy":[]}})");
+    CHECK(typo.find("/server/trustedProxy") != std::string::npos);
+    CHECK(typo.find("trustedProxies") != std::string::npos);
+}
+
+TEST_CASE("validator: the fake store on an address other computers reach is a loud warning in the status") {
+    Fixture f;
+    std::vector<std::string> warnings;
+    ValidatorOptions o = f.options();
+    o.host = "0.0.0.0";
+    auto app = f.app(o, &warnings);
+    bool loud = false;
+    for (const std::string& w : warnings)
+        loud = loud || (w.find("WARNING") != std::string::npos && w.find("fake") != std::string::npos);
+    CHECK(loud);
+    warnings.clear();
+    o.host = "127.0.0.1";
+    auto local = f.app(o, &warnings);
+    for (const std::string& w : warnings) CHECK(w.find("fake store is enabled") == std::string::npos);
+}
+
+TEST_CASE("validator server: a POST without Content-Length or with a chunked body is 411, and a port is free again "
+          "after a stop") {
+    Fixture f;
+    net::SocketRuntime sockets;
+    ValidatorServer server;
+    REQUIRE(server.start(f.options()).ok());
+    const int port = server.status().port;
+    const Reply none = raw_request(port, "POST /v1/time HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    CHECK(none.status == 411);
+    CHECK(none.body.find("Content-Length") != std::string::npos);
+    const Reply chunked = raw_request(
+        port, "POST /v1/time HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n");
+    CHECK(chunked.status == 411);
+    // A request was served and its connection closed: the next start on the same port must not wait for TIME_WAIT.
+    REQUIRE(http_post(port, "/v1/time", base_body(nonce_of(90)).dump()).status == 200);
+
+    // A second server on the port that is in use says so.
+    ValidatorServer second;
+    ValidatorOptions o = f.options();
+    o.port = port;
+    o.dataDir = (f.tmp.path / "data2").string();
+    const auto busy = second.start(o);
+    REQUIRE_FALSE(busy.ok());
+    CHECK(busy.error().message.find("in use") != std::string::npos);
+    CHECK(busy.error().hint.find("--port") != std::string::npos);
+
+    server.stop();
+    o.dataDir = (f.tmp.path / "data").string();
+    const auto again = second.start(o);
+    REQUIRE_MESSAGE(again.ok(), (again.ok() ? "" : again.error().to_string()));
+    CHECK(second.status().port == port);
+    CHECK(http_post(port, "/v1/time", base_body(nonce_of(91)).dump()).status == 200);
 }

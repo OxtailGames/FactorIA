@@ -209,6 +209,9 @@ inline constexpr double kPlatformAdsFlowTimeoutSeconds = 600.0;
 inline constexpr std::size_t kPlatformMaxWatchedPurchases = 64;
 // Purchases that may wait for the validator at once (a count): past it a purchase is answered "pending" at once.
 inline constexpr std::size_t kPlatformMaxGatedJobs = 64;
+// A purchase handed to the gate is closed as pending when no verdict came within the validator's timeoutMs plus this many seconds
+// (a gate whose HTTP client never calls back must not leave buy() waiting for ever).
+inline constexpr double kPlatformGateGraceSeconds = 15.0;
 inline constexpr double kPlatformHttpGraceSeconds =
     5.0;  // http.fetch: its own `timeout` argument (default 15 s) plus this
 // The most events kept for the game between two take_events() calls: past it the OLDEST are dropped (counted, one warning), the

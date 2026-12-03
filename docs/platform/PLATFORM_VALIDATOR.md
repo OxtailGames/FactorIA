@@ -33,7 +33,8 @@ FACTORIA_PACK_SIGNING_SEED=<64 hex characters> \
   --config /etc/fa-validator/validator.json --host 127.0.0.1 --port 8787
 ```
 
-`factoria validator` starts the command and stays until Ctrl+C or SIGTERM (a service manager's stop). Inside a session the command is
+`factoria validator` starts the command and stays until Ctrl+C or SIGTERM (a service manager's stop; the port can be bound again at once
+after a stop, with no wait for the old connections). A port that another program holds is an error that says so and suggests `--port`. Inside a session the command is
 `platform.serve_validator {port, host, dataDir, config, projectDir | gameId, stop}`: it returns the status (`url`, `port`,
 `gameId`, `keyId`, `publicKey`, `stores`, `journalEntries`, `warnings`) at once, and `{"stop": true}` stops it. `port` 0 picks a
 free port (the status says which). `host` is `127.0.0.1` by default; any other address is the `publish` capability of the
@@ -48,7 +49,11 @@ The validator speaks **plain HTTP/1.1**, one request per connection. Put a TLS t
 cloud load balancer, your host's HTTPS proxy), keep the validator on `127.0.0.1`, and write the terminator's `https://` address in
 the game. The game refuses a validator address that is not `https` unless the host is this computer (`127.0.0.1`,
 `localhost`, `[::1]`), so a purchase and its receipt never cross the network in the clear. Behind a terminator every request
-comes from the terminator's address: the rate limit (below) is then one for the whole game, so size it for the game's traffic.
+comes from the terminator's address, so the validator believes `X-Forwarded-For` (then `X-Real-IP`) **only from a trusted proxy**
+(`server.trustedProxies` in `validator.json`, by default every `127.x.x.x` address, i.e. a terminator on the same machine): the rate limit
+(below) then counts the right-most forwarded address that is not itself a proxy, so each player has their own window. A header from any other
+peer is ignored (it is a claim, not a fact). Put the terminator's address in `trustedProxies` when it is on another machine, and make it
+set `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`, which replaces what the client wrote).
 
 ### The game's side: `factoria.json`
 
@@ -67,7 +72,8 @@ comes from the terminator's address: the rate limit (below) is then one for the 
   it is missing, and when the address is plain `http` on a host that is not this computer.
 - The validator's host must also be listed in `network.hosts` ([NETWORKING.md](../NETWORKING.md)): it is a connection of
   the game like any other.
-- `timeoutMs` (1000 to 60000, default 10000) is how long the game waits for one answer.
+- `timeoutMs` (1000 to 60000, default 10000) is how long the game waits for one answer. A purchase with no verdict after `timeoutMs` plus
+  15 seconds is closed as `pending`, so `buy()` never waits for ever.
 
 What the game does with `validate` on:
 
@@ -103,7 +109,7 @@ A purchase payload adds `store`, `productId` (the catalog id), `storeProductId`,
 `message`, `hint` and `retryable`: it is signed too, so the game can tell a refusal from a broken network.
 
 The game believes an answer only when the key id is the project's, the signature verifies, the payload is a JSON object, its `gameId` and
-`nonce` are the request's, its `kind` is the one asked for (or `"error"`), and, for a purchase, the transaction and product are the
+`nonce` are the request's, its `kind` is the one asked for (or `"error"`), and, for a purchase, the store, the transaction and product are the
 ones it sent. The nonce is 16 random bytes made for each request, so an old answer cannot be replayed for a new purchase. The public
 key is the one in the exported player's slot (a release export puts it there with the pack's keys, [EXPORTING.md](../EXPORTING.md)); a run
 in the editor or with the CLI reads it from the project's key store or from `FACTORIA_PACK_SIGNING_SEED`, and never creates a key. The
@@ -117,6 +123,12 @@ The signing seed is a secret. On the machine that made it, `factoria validator -
    for a secret store (the pack key is not needed by the validator: copy only `FACTORIA_PACK_SIGNING_SEED`).
 2. Set `FACTORIA_PACK_SIGNING_SEED` in the validator's environment (a systemd `EnvironmentFile`, the host's secrets) and run with
    `--game-id <the id>`.
+
+A patched copy of the game can skip the check: the gate runs in the player's own binary, so a modified client can simply grant
+itself the item. What the validator gives you is a signed fact that a store transaction exists, once; the real protection is to keep what
+the player owns (coins, unlocks) **on a server of yours** that asks the validator, and not only in the game's save. `duplicate: true` means
+"granted before": the game deduplicates by `transactionId` (keep the ids it has applied), the validator does not stop the game from
+applying one entitlement twice.
 
 No answer, log line or error ever repeats the seed. Anyone who has it can sign entitlements: keep it out of backups of the game's
 repository and out of the validator's data folder.
@@ -133,7 +145,8 @@ names the file, the JSON pointer and the closest store name (`"fak"`: did you me
 
 | Section | Settings |
 |---|---|
-| `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
+| `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
+| `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
 
 Without `--config` no store is configured and every purchase is a refusal that says how to add one. To try a game: run the validator with
 `{"fake":{"enabled":true}}`, set `platform.validator.url` to `http://127.0.0.1:<port>` and `network.hosts` to `["127.0.0.1"]`, and buy with the
@@ -141,7 +154,7 @@ fake backend (`platform.set_fake`).
 
 ### What it stores
 
-One file, `<dataDir>/grants.jsonl`: append-only, **one JSON line per granted transaction**, plus a lock file next to it. A line holds the
+One file, `<dataDir>/grants.jsonl` (readable by its owner only on Linux and macOS): append-only, **one JSON line per granted transaction**, plus a lock file next to it. A line holds the
 store's name, the store's `transactionId`, the catalog `productId` and the store's `storeProductId`, the kind (`type`), `quantity`,
 `expiresAt`, the `environment`, `grantedAt` (UTC ms) and, only when the game sent them, `playerId` (what `platform.player` says, the
 store's own id of the signed-in player), `integrityToken` and `integrityChallenge` (kept as received, not judged). It holds no
@@ -151,9 +164,12 @@ in its privacy policy: the transaction and the optional player id are what the s
 - **Written before the answer.** The line is appended under the repository's file lock (two validators on one folder cannot grant a
   transaction twice) and flushed to disk before the answer leaves. An answer the game got is a grant the journal has; a grant that
   could not be written is a retryable error and grants nothing.
-- **Idempotent.** The key is the store plus the `transactionId`. Asking again answers the same entitlement (`duplicate: true`, the
-  first `grantedAt`) and writes nothing: a purchase delivered twice by the store is granted once. The same transaction for another
-  product is a `transaction_mismatch` refusal.
+- **Idempotent, for the same receipt.** The key is the store plus the `transactionId`. Asking again with the same receipt answers the
+  same entitlement (`duplicate: true`, the first `grantedAt`) and writes nothing: a purchase delivered twice by the store is granted
+  once. The journal keeps the SHA-256 of the receipt each grant was made for (`receiptHash`, never the receipt): a transaction id is
+  easy to guess, so a request with another receipt goes to the store's checker again, and the record answers only when the checker
+  confirms that receipt is for that very transaction (otherwise the refusal is signed). A grant written without a hash is checked
+  again once. The same transaction for another product is a `transaction_mismatch` refusal.
 - **Loaded at start.** A line that is not a valid grant (a write cut short by a crash, or edited by hand) is skipped with a warning
   that names its line number; the next grant starts on a new line, so the damaged one stays apart. The journal holds at most 2,000,000
   grants; past that the answer is a refusal that says to archive `grants.jsonl` and start a new file.
@@ -165,10 +181,10 @@ Every limit is a count, not a measure of how fast the machine is.
 | Limit | Value |
 |---|---|
 | Request head | 32 KB (`431`). |
-| Request body | 64 KB (`413`, answered before the body is read). |
+| Request body | 64 KB (`413`, answered before the body is read). A `POST` needs `Content-Length`: without it, or with `Transfer-Encoding: chunked`, the answer is `411` ("send Content-Length"). |
 | Served at the same time | 8 connections, 32 more waiting; further ones are closed. |
 | A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body. |
-| Rate | 120 `POST` requests per address in 60 s; past it `429` with `Retry-After`, a signed `rate_limited` error with `retryable: true`. The table remembers 4096 addresses at once; new ones wait for the window to end. |
+| Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
 | Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
 
 ### Routes
