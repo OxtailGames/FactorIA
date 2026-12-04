@@ -4,10 +4,11 @@
   "runners": {
     "windows-msvc-d3d11-warp": {
       "frames": 300,
-      "cpuMsAvg": 63.446,
-      "cpuMsP95": 79.123,
-      "cpuMsMax": 348.95,
-      "peakMemoryMB": 269.4,
+      "cpuMsAvg": 142.8,
+      "cpuMsP95": 142.3,
+      "cpuMsMax": 793.8,
+      "cpuMsMedian": 140.0,
+      "peakMemoryMB": 158.7,
       "drawCalls": 18,
       "entities": 31,
       "graphics": "D3D11 hardware / Microsoft Basic Render Driver (feature level 0xb100)"

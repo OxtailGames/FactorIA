@@ -6,8 +6,10 @@
 // Only some sections: FA_EDITOR_AUTOTEST_SECTIONS=K,M (autotest_sections.h; this file is section S).
 #include "fa/core/engine_version.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <thread>
 
 #include "editor_internal.h"
 #include "fa/ai/session.h"
@@ -105,7 +107,15 @@ void Editor::save_screenshot_now(const std::string& path) {
     // times the pixels to encode (about a second per PNG in a Debug build) for no more detail than an AI looks at.
     // The pixel checks (bloom) read capture_window() at full resolution.
     if (dpi_ > 1.0f) img = downscale(img, int(std::lround(img.width / dpi_)), int(std::lround(img.height / dpi_)));
+    // On Windows a just-written PNG can stay open in a virus scanner for longer than fs's own retries wait (about two
+    // seconds; seen on loaded CI runners as "Cannot replace ...: being used by another process"). A screenshot is a
+    // test artifact, so a failed save is tried again a few times, two seconds apart, before it counts as a failure.
     auto r = save_png(img, path);
+    for (int attempt = 1; !r && attempt <= 4; ++attempt) {
+        FA_WARN("autotest", "saving {} failed ({}), trying again ({} of 4)", path, r.error().to_string(), attempt);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        r = save_png(img, path);
+    }
     at_check(bool(r), "saved window screenshot " + path + (r ? "" : " (" + r.error().to_string() + ")"));
 }
 
