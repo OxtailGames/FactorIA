@@ -10,10 +10,6 @@
 #include <functional>
 #include <optional>
 
-#if !defined(_WIN32)
-#include <sys/wait.h>
-#endif
-
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/json.h"
@@ -1583,17 +1579,21 @@ TEST_CASE("export: the exported linux player runs the game" * doctest::skip(!kIs
     auto r = export_project(o);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     std::string log = tmp.sub("run.log");
-    std::string cmd = "cd '" + r->outputDir + "' && xvfb-run -a -s '-screen 0 1280x720x24' timeout 5 ./space-dodge >'" +
-                      log + "' 2>&1";
+    // The game's own exit status is written to a file from inside xvfb-run: xvfb-run's status replaces it with 5 when
+    // its temporary directory cannot be removed afterwards ("problem while cleaning up temporary directory"), which
+    // happens on loaded CI runners after the game ran fine.
+    std::string rcFile = tmp.sub("run.rc");
+    std::string cmd = "cd '" + r->outputDir + "' && xvfb-run -a -s '-screen 0 1280x720x24' sh -c 'timeout 5 " +
+                      "./space-dodge; echo $? >\"" + rcFile + "\"' >'" + log + "' 2>&1";
     int rc = std::system(cmd.c_str());
     std::string out = testing::read_all(log);
     INFO(out);
+    INFO("xvfb-run exit status: " << rc);
     // timeout exits with 124 when the game was still running after 5 s.
-#ifdef _WIN32
-    (void)rc;
-#else
-    CHECK(WEXITSTATUS(rc) == 124);
-#endif
+    std::string gameRc = testing::read_all(rcFile);
+    while (!gameRc.empty() && (gameRc.back() == '\n' || gameRc.back() == '\r')) gameRc.pop_back();
+    CHECK_MESSAGE(gameRc == "124",
+                  "the game's exit status under timeout was '" << gameRc << "' (empty: xvfb-run did not start it)");
     CHECK(out.find("Loaded scenes/main.scene.json") != std::string::npos);
     // Engine log lines look like "[  0.101] ERROR script: ...". Engine/platform/render errors fail the test;
     // script errors are reported (they are the template's business) but do not.
