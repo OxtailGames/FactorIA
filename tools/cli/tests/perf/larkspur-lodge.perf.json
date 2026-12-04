@@ -54,7 +54,7 @@
       "cpuMsAvg": 540.882,
       "cpuMsP95": 686.587,
       "cpuMsMax": 692.731,
-      "peakMemoryMB": 588.6,
+      "peakMemoryMB": 204.0,
       "drawCalls": 225,
       "entities": 331,
       "graphics": "D3D11 hardware / Microsoft Basic Render Driver (feature level 0xb100)",
