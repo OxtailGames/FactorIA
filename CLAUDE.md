@@ -27,8 +27,9 @@ ctest --test-dir build/dev --output-on-failure
 - One module's tests: `cmake --build build/dev --target fa_test_core`.
 - Agents (Linux, macOS): `scripts/agent-build.sh build/agent-<name> [--target fa_test_core] [--tests core | --test]
   [--examples]` configures the first time, builds and tests, and prints only errors, distinct warnings, failing tests
-  and ctest's summary (full logs in the build dir). It returns within 100 s: when its last line says `RUNNING`, call it
-  again with `--wait` until it says `DONE` (docs/design/BUILDING_SCRIPTS.md, "Linux and macOS, short output"). `DONE INCOMPLETE`
+  and ctest's summary (full logs in the build dir). It returns within 170 s (pass the Bash call `timeout: 200000`):
+  when its last line says `RUNNING`, call it again with `--wait` until it says `DONE` (docs/design/BUILDING_SCRIPTS.md,
+  "Linux and macOS, short output"). `DONE INCOMPLETE`
   (a Mac whose displays are asleep) is not a pass: nothing failed, but the tests that open a window did not run, so
   they need the display awake or CI. Its Debug tree is built with `-O1 -g1` (assertions on, the suite in less than
   half the time); a debugger session needs a plain Debug tree.
@@ -110,7 +111,8 @@ ctest --test-dir build/dev --output-on-failure
     browser pane: general-purpose with `sonnet`.
   - Reviewers (`subagent_type: "reviewer"`): every package, before it merges into the milestone branch. `sonnet`
     `high`; `opus` only for subtle concurrency or Windows path/file code. Give it the branch and the base, not the
-    worker's report or your view of the change.
+    worker's report or your view of the change. A re-review after a fix round runs at `medium` and its brief names
+    the fix commits and the findings: it reads that diff, not the whole package again.
   - Researchers (`subagent_type: "researcher"`, read-only): module audits, checking reported findings, feedback
     triage against the code, web research. `sonnet` `medium`; `high` for an audit of threads or platform code. Never
     `general-purpose` or `Explore` for these: they start with every tool of the session in their context (52k and
@@ -121,10 +123,13 @@ ctest --test-dir build/dev --output-on-failure
   (docs/design/BUILDING.md, "What the agents cost"). The workers are two thirds to three quarters of a milestone, the
   reviewers an eighth, the orchestrator the rest. A worker that ends within ~150 turns fills its context once at
   most; one that fills it again and again costs several times an average worker and forgets details at each
-  summary. So split until every package is S or M: one module or one slice of a feature, with a brief that names the
-  files, the entry points and the tests to add, so the worker does not spend its first forty turns finding them. An L
-  package becomes two, the shared interface in the first. A large package on `opus` is the most expensive case of
-  all: `opus` needs the reason above, never the size of the package.
+  summary. So split until every package is S or M: one module or one slice of a feature, split by the files it
+  changes, not by the feature it serves (more than about six files to change, or more than two modules, is L). Before
+  the briefs, one researcher maps the milestone's code: for each package the files, the functions with their line
+  ranges and the tests to extend. Each brief carries its package's map, and the worker reads all of it in its first
+  message instead of exploring for forty turns (M150: code read with `sed`, `cat` and `grep` was four fifths of
+  what filled the workers' contexts). An L package becomes two, the shared interface in the first. A large package
+  on `opus` is the most expensive case of all: `opus` needs the reason above, never the size of the package.
 - **What a milestone takes.** Its hours are the longest chain of packages that wait for each other, not their sum.
   Draw the order before the first brief: a first small package lands what the others share (headers, command names,
   stubs), so the rest run side by side, three workers at a time. A chain where each package needs the one before
@@ -134,11 +139,17 @@ ctest --test-dir build/dev --output-on-failure
   Send a `fast` agent (a lookup) or a researcher (a question that takes judgement) to read code instead of reading
   files into this context, put independent tool calls in one message, and never poll a worker or a build: the
   notification arrives by itself. Its own full build and suite run as one background command with a long wait
-  (`scripts/agent-build.sh build/agent-main --test --examples --wait-s 3000`), not as a `--wait` every 100 s.
+  (`scripts/agent-build.sh build/agent-main --test --examples --wait-s 3000`), not as a `--wait` every 170 s.
 - **Fix rounds.** Only BLOCKING review findings send a package back, strictly: a review with no BLOCKING finding gets
-  no round, however important its POLISH items look. POLISH goes on one list per area, fixed in one package per area:
-  it starts as soon as the last feature package that touches the area has merged, next to the packages still running
-  (not all at the end), and every one merges before the version bump. Items that arrive later go to one last package.
+  no round, however important its POLISH items look. At most two rounds go back to the worker that wrote the package:
+  by then its context is full and summarized, and each round costs more and fixes worse (M150: one package took six
+  rounds in the same worker, 15% of the milestone). Before a third round, check that each finding really is BLOCKING,
+  then give the rest to a fresh worker with the findings and the branch.
+- **POLISH.** Only items with a real effect are kept: a failure on another platform, compiler or slow VM, docs, a
+  message or a doc string that says what the code does not do, a behaviour with no test. Wording, naming and tidiness
+  are dropped unless they mislead. Each POLISH package starts from zero and reads the code again (M150: seven of them,
+  13% of the milestone), so a milestone has at most two: one that starts once most feature packages have merged, next
+  to those still running, and one last for the items that arrive later. Both merge before the version bump.
 
 ## Finishing a task (every session on this project)
 

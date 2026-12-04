@@ -130,10 +130,13 @@ A debugger does not show local variables in such a tree: for a debugging session
 `scripts/test-all.sh`) or a new directory with `FA_AGENT_DEBUG_FLAGS=-g`. A directory keeps the flags it was
 configured with, and trees with different flags do not share compiler-cache entries, so agents keep the default.
 
-**It never runs longer than 100 seconds.** An agent's harness stops a command, or moves it to the background, after two
-or three minutes, and the agent then spends a turn on every look at it (measured over three milestones: one tool call
-in ten was a wait or a look at a build). So the work runs as a job of its own, detached from the shell, and the command
-waits for it for at most `--wait-s` seconds (default 100). The last line tells what happened:
+**It never runs longer than 170 seconds.** Claude Code moves a command to the background after 180 seconds (measured
+in December 2026, whatever timeout the call passes), and the agent then spends a turn on every look at it (measured
+over three milestones: one tool call in ten was a wait or a look at a build). So the work runs as a job of its own,
+detached from the shell, and the command waits for it for at most `--wait-s` seconds (default 170, up from 100 after
+M150, where 320 calls of the workers only asked whether a build had finished). The Bash call needs a timeout above
+that (`timeout: 200000`): the tool's default is 120 seconds. A call cut short loses nothing: the job runs on, and
+`--wait` picks it up. The last line tells what happened:
 
 | Last line | Exit status | Meaning |
 |---|---|---|
