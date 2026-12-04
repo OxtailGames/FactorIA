@@ -324,9 +324,9 @@ materials, so a cold cache was most of the render test's 15 minutes on Windows.
 
 What a workflow runs is named by its content, never by a name someone can move.
 
-- **Actions.** Every `uses:` is `<action>@<40-hex commit>  # v<release>`: `actions/checkout@<sha>  # v4.4.0`. A tag or a
-  branch is moved by whoever owns the action; a commit is not. The commit is the newest release of the same major (`v4`
-  stays `v4`; a major is its own change). `actions/cache`, `cache/restore` and `cache/save` are one repository and one
+- **Actions.** Every `uses:` is `<action>@<40-hex commit>  # v<release>`: `actions/checkout@<sha>  # v7.0.1`. A tag or a
+  branch is moved by whoever owns the action; a commit is not. The commit is the newest release of the same major (`v7`
+  stays `v7`; a major is its own change). `actions/cache`, `cache/restore` and `cache/save` are one repository and one
   commit. `scripts/check-ci-pins.py` (the `lint` job and `ci-preflight.sh --lint-only`) and the test `ci_pins_test.cpp`
   fail on any `uses:` that is a tag, a branch or a short SHA, or has no version comment; `./` actions and `docker://`
   images are not checked. `.github/dependabot.yml` opens ONE grouped pull request a week with every newer minor or patch
