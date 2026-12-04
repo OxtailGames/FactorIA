@@ -138,6 +138,21 @@ What three milestones (M70, M90, M91) showed, and what the rules in CLAUDE.md an
 - A one-hour prompt cache would cost more than it saves here (a one-hour write costs 2 x, a five-minute one 1.25 x,
   and most rewrites follow a summary or a pause of hours).
 
+What M150 showed (about 80 million units: workers 72%, reviewers 15%, the orchestrator 13%), and the rules added for
+it:
+
+- A worker starts with about 16,000 tokens of context and is near 100,000 within a few dozen calls: code read with
+  `sed`, `cat`, `grep` and Read is four fifths of what fills it. So a call costs about the same early or late, and a
+  package costs its number of calls. Briefs now carry a map of the files and line ranges to read (one researcher maps
+  the whole milestone), and the worker reads it in its first message.
+- Seven workers that went past 150 calls were 44% of the milestone. Packages are split by the files they change.
+- One package went through six fix rounds in the same worker (579 calls, nine summaries): 15% of the milestone. At
+  most two rounds go back to the same worker; a third goes to a fresh one, after the orchestrator checks that each
+  finding is BLOCKING. Re-reviews read only the fix commits, at `medium`.
+- Seven POLISH packages were 13%: each starts from zero and reads the code again. A milestone has at most two, and
+  reviewers keep only POLISH items with a real effect (wrong docs or messages, untested behaviour, other platforms).
+- 93% of the workers' calls still carried one tool call, and 320 calls (4%) only asked whether a build had finished.
+
 ## Troubleshooting
 
 **`CMake Error: Could not use disabled preset "windows-release"`**

@@ -7,8 +7,9 @@
 #   scripts/agent-build.sh <build dir> --wait | --status | --stop
 #
 # The work runs as a job detached from the calling shell, and the command waits for it for at most --wait-s seconds
-# (default 100: agent harnesses stop or background a command after two or three minutes, and the agent then spends its
-# turns polling). A job that is still running prints one `agent-build: RUNNING ...` line and exits with status 3: call
+# (default 170: Claude Code moves a command to the background after 180 s, measured in December 2026, and the agent then
+# spends its turns polling; the Bash call needs a timeout above 170 s, its default is 120 s). A job that is still
+# running prints one `agent-build: RUNNING ...` line and exits with status 3: call
 # `--wait` until the last line is `agent-build: DONE ok` (status 0), `agent-build: DONE FAILED` (status 1) or
 # `agent-build: DONE INCOMPLETE` (status 77: nothing failed, but tests were left out, see below). One job per build dir;
 # `--status` reports without waiting and `--stop` ends the job.
@@ -86,7 +87,7 @@ share=$(( (ncpu + MAX_JOBS - 1) / MAX_JOBS ))
 [ $share -lt 2 ] && share=2
 JOBS="${FA_AGENT_JOBS:-$(( share < 8 ? share : 8 ))}"
 CTEST_JOBS="${FA_AGENT_CTEST_JOBS:-3}"
-WAIT_S="${FA_AGENT_WAIT_S:-100}"
+WAIT_S="${FA_AGENT_WAIT_S:-170}"
 DEBUG_FLAGS="${FA_AGENT_DEBUG_FLAGS:--O1 -g1}"
 TARGETS=""; DO_TEST=0; TESTS_RE=""; EXAMPLES=0; EXAMPLES_ONLY=0; MODE=start
 ORIG=("$@")

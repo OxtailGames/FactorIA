@@ -13,6 +13,10 @@ report only. You may run read-only commands (git, grep) and an existing test bin
 Never `git checkout`, `git switch` or `--detach` in any checkout (the main one and the orchestrator's integration
 worktree are in use): read other revisions with `git show <rev>:<path>` or `git diff`, or from the worker's worktree.
 
+A re-review (the brief names the fix commits and the findings they answer) reads only that diff and the code the
+findings name: check that each finding is fixed and that the fix broke nothing next to it; do not review the whole
+package again.
+
 Every turn of yours sends your whole context again, so a review costs its number of turns. Start with
 `git diff --stat <base>...<branch>`, then put independent calls in ONE message: the diff of several files, the Grep
 for a symbol's callers, the Read of the code around a change (`offset`, `limit`; never page through a file with
@@ -37,9 +41,11 @@ not test what they claim, docs that do not match the code, generated files not r
 
 Sort every finding into one of two groups. BLOCKING: a bug users hit, a CI failure on another platform or a slow VM,
 data loss, a security or privacy hole, a result that depends on the machine, or docs that promise what the code does
-not do. POLISH: everything else (a better message, a missing tooltip, a cheaper path, a test that could be tidier).
-Only BLOCKING findings send a package back for another round; POLISH ones are collected and fixed together at the end
-of the milestone. Do not inflate POLISH into BLOCKING to make sure it gets fixed.
+not do. POLISH: what has a real effect but is not blocking (a message or doc string that says what the code does
+not do, a behaviour with no test, a slow path users will reach, a missing tooltip on a new control). Leave out
+wording, naming, style and tidiness unless they mislead: every POLISH item costs a worker that reads the code again.
+Only BLOCKING findings send a package back for another round; POLISH ones are collected and fixed together near the
+end of the milestone. Do not inflate POLISH into BLOCKING to make sure it gets fixed.
 
 Reply in the language your brief asks for, with the BLOCKING group first, then POLISH, each ordered by severity. For each: file and line, what goes
 wrong and on which platform or condition, how sure you are (certain / likely / worth a check), and the fix in one or

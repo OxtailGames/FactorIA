@@ -47,7 +47,7 @@ Part of [Building FactorIA](BUILDING.md) (the entry page lists every page).
   `ctest -L example`. `--debug-only` and `--examples-only` run one half; `FA_TEST_DEBUG_DIR`, `FA_TEST_RELEASE_DIR`,
   `FA_TEST_JOBS` and `FA_TEST_CTEST_JOBS` (default 3) tune it; ccache is used when installed. CI already builds Release,
   so its `ctest` runs the examples with no extra job. An AI agent runs that check as
-  `scripts/agent-build.sh <dir> --test --examples`, which prints only what failed, never blocks for more than 100 s and
+  `scripts/agent-build.sh <dir> --test --examples`, which prints only what failed, never blocks for more than 170 s and
   builds its Debug tree with `-O1 -g1` (the suite takes less than half the time; see "Linux and macOS, short output" in [BUILDING_SCRIPTS.md](BUILDING_SCRIPTS.md#linux-and-macos-short-output-scriptsagent-buildsh)).
 - **A scratch shader cache in tests.** `add_test` also gives every test `FA_CACHE_DIR=<build dir>/test-cache`, so a test run never
   reads or writes your real per-user cache folder (`fs::cache_dir()`, docs/PERFORMANCE.md "Startup"); delete the folder for a cold-cache run.
