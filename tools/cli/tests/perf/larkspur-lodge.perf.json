@@ -51,9 +51,10 @@
     },
     "windows-msvc-d3d11-warp": {
       "frames": 300,
-      "cpuMsAvg": 540.882,
-      "cpuMsP95": 686.587,
-      "cpuMsMax": 692.731,
+      "cpuMsAvg": 1725.3,
+      "cpuMsP95": 1755.4,
+      "cpuMsMax": 2319.6,
+      "cpuMsMedian": 1726.9,
       "peakMemoryMB": 204.0,
       "drawCalls": 225,
       "entities": 331,

@@ -12,9 +12,10 @@
   "runners": {
     "windows-msvc-d3d11-warp": {
       "frames": 300,
-      "cpuMsAvg": 222.8,
-      "cpuMsP95": 274.2,
-      "cpuMsMax": 1946.3,
+      "cpuMsAvg": 769.6,
+      "cpuMsP95": 775.6,
+      "cpuMsMax": 1422.5,
+      "cpuMsMedian": 767.7,
       "peakMemoryMB": 184.0,
       "drawCalls": 38,
       "entities": 164,
