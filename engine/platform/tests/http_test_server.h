@@ -121,6 +121,12 @@ private:
                 close_socket(c);
                 break;
             }
+#ifdef SO_NOSIGPIPE
+            // A client that hangs up before the answer is sent must not kill the test with SIGPIPE (macOS; Linux passes
+            // MSG_NOSIGNAL to send()).
+            const int one = 1;
+            ::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
             std::lock_guard<std::mutex> lock(mutex_);
             workers_.emplace_back([this, c] { serve(c); });
         }
@@ -181,7 +187,12 @@ private:
     static void send_all(Socket c, const std::string& data) {
         std::size_t sent = 0;
         while (sent < data.size()) {
-            const auto n = ::send(c, data.data() + sent, static_cast<int>(data.size() - sent), 0);
+#ifdef MSG_NOSIGNAL
+            const int flags = MSG_NOSIGNAL;  // a client that hung up gets an error, not SIGPIPE
+#else
+            const int flags = 0;
+#endif
+            const auto n = ::send(c, data.data() + sent, static_cast<int>(data.size() - sent), flags);
             if (n <= 0) return;
             sent += static_cast<std::size_t>(n);
         }
