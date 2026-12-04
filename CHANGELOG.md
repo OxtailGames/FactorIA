@@ -6,6 +6,10 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+## 0.44.1
+
+The release build of 0.44.0 stopped at the size check of the Android x86_64 player (emulators and Chromebooks), which had grown 12% since its budget was last set, over several milestones of rendering, runtime and security work. Its budget now starts from the 0.44.0 player; nothing else changed.
+
 ## 0.44.0
 
 Money, scores, time and saves a player cannot forge (M150): `factoria validator` is a purchase validator a game runs on its own server, with a product catalog, App Store, Google Play and Steam receipt checks built on the engine's own signature verification, grants written to a journal, a currency balance kept on the server and scores proved by replaying the run; saves are sealed with a key from the operating system's secret store, can refuse an older file put back, can follow the platform account between devices, and the slots kit offers the cloud copy when a save fails; `game.today({ source })` gives a date the player cannot move, and protected values plus a speed-up check resist a memory editor.
