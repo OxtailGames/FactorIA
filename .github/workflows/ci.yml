@@ -2134,9 +2134,13 @@ jobs:
         id: build
         run: |
           ccache --zero-stats
+          # Forty instrumented fuzz executables link in the last minutes of the build: with every core linking at once
+          # GitHub lost this job's runner twice in a row (0.44.1). Links go through a pool of two, as in the linux-asan job;
+          # compiles keep every core.
           cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-              -DFA_FUZZ=ON -DFA_WARNINGS_AS_ERRORS=ON -DFA_BUILD_EDITOR=OFF -DFA_BUILD_TESTS=OFF
+              -DFA_FUZZ=ON -DFA_WARNINGS_AS_ERRORS=ON -DFA_BUILD_EDITOR=OFF -DFA_BUILD_TESTS=OFF \
+              -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link
           cmake --build build/fuzz --target fa_fuzz_all -- -k 0
           ccache --show-stats --verbose
 
