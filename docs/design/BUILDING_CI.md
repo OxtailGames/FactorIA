@@ -220,7 +220,7 @@ source files and test cases of every test executable whose cases took 60 s or mo
 GPU, a slower disk) says where the time goes. Locally: `FA_TEST_SLOWEST_MIN_S=0 <test executable>` prints them after any
 run, `FA_TEST_SLOWEST=<n>` lists n of each (0 turns them off).
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
-leaves the next run a warm cache. Three rules keep that cache from shrinking or piling up:
+leaves the next run a warm cache. Four rules keep that cache from shrinking, piling up or being pushed out:
 
 - The trim (`ccache --evict-older-than 7200s`, which keeps only the entries this build used) runs only after a build
   that succeeded. A build that fails after a minute used almost nothing: trimming then would save a cache smaller than the
@@ -241,6 +241,16 @@ leaves the next run a warm cache. Three rules keep that cache from shrinking or 
   cancelled job saves but deletes nothing (`if: !cancelled() && ...`): the newer round that cancelled it may be
   downloading the very cache it would delete; that round deletes them all once it has saved its own. `CI result` still
   deletes the older ccaches of the ref at the end of a round, as a net under that.
+- The same script then keeps the repository's caches under a budget (`FA_CI_CACHE_BUDGET_BYTES`, 8.5e9 bytes by
+  default, about what one round's jobs save at once below GitHub's 10 GB). GitHub evicts the least recently used caches
+  past its limit, and those are `main`'s: a pull request restores them when its round starts and saves its own, newer
+  copies after its builds. `main`'s set is about 6 GB and a big pull request's about 4.5, so a single pull request pushed
+  out `main`'s ASan cache and the next `main` run built cold (134 minutes on a slow runner, past the job's time limit,
+  2026-12-05). Over the budget the script deletes the caches of every ref except `refs/heads/main`
+  (`FA_CI_CACHE_KEEP_REF`), least recently used first, never the one the job just saved. A pull request that loses a
+  cache restores `main`'s in its next round and compiles only what it changed. `scripts/ci-prune-caches.sh
+  --budget-only` runs that step alone. The ASan jobs' time limit (200 minutes) still fits a cold build and a shard's
+  tests, for a cache that expires anyway (GitHub deletes caches unused for 7 days).
 
 **Windows: the compiler is hashed by its content.** The Windows jobs that compile (`windows`, `bench-baselines`,
 `perf-baselines`, and `package` of `release.yml`) run ccache as `cl.exe` (`CLToolPath`, `UseMultiToolTask`) and also

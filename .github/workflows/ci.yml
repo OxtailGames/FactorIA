@@ -175,7 +175,8 @@ jobs:
           key: ccache-${{ runner.os }}-gcc-${{ github.run_id }}
 
       # Every round that saves also deletes this ref's older caches of the same ccache, so the failed and cancelled rounds of
-      # a pull request do not pile up (the repository's 10 GB; the least recently used caches go first, and those are main's).
+      # a pull request do not pile up, then keeps the repository under a budget by deleting other refs' caches before
+      # main's (GitHub's 10 GB eviction takes the least recently used first, and those are main's): scripts/ci-prune-caches.sh.
       - name: Delete this ref's older ccaches
         if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         continue-on-error: true
@@ -314,7 +315,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150  # instrumented code runs 2-3x slower than the Debug build of the linux job; a cold ccache adds the build
+    # Instrumented code runs 2-3x slower than the Debug build of the linux job, and a cold ccache adds the whole build: 134 min
+    # on a slow runner (2026-12-05, main's cache evicted), so 150 was not enough for a cold build and a shard's tests.
+    timeout-minutes: 200
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (shard 1)
