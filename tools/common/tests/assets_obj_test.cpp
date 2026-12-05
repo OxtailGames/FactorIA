@@ -167,6 +167,13 @@ TEST_CASE("assets.import: broken OBJ files are errors with the line") {
     CHECK(range.error["message"].get<std::string>().find("range.obj:4") != std::string::npos);
     CHECK(range.error["message"].get<std::string>().find("vertex 7") != std::string::npos);
 
+    // A face vertex with no position ("/1/1", a fuzz find) read the position before the first one.
+    write_all(art / "novertex.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf /1/1 2/1/1 3/1/1\n");
+    CommandResult novertex = p.call("assets.import", {{"source", (art / "novertex.obj").string()}});
+    REQUIRE_FALSE(novertex.ok);
+    CHECK(novertex.error["message"].get<std::string>().find("novertex.obj:6") != std::string::npos);
+    CHECK(novertex.error["message"].get<std::string>().find("no vertex index") != std::string::npos);
+
     write_all(art / "nan.obj", "v 0 zero 0\n");
     CommandResult nan = p.call("assets.import", {{"source", (art / "nan.obj").string()}});
     REQUIRE_FALSE(nan.ok);

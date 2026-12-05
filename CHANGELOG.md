@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
+  it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
+  pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of
+  the decoder now has a zeroed tail that covers that read. Both inputs are in the fuzz corpus (`ctest -L fuzz`).
+
 ## 0.44.1
 
 The release build of 0.44.0 stopped at the size check of the Android x86_64 player (emulators and Chromebooks), which had grown 12% since its budget was last set, over several milestones of rendering, runtime and security work. Its budget now starts from the 0.44.0 player; nothing else changed.
