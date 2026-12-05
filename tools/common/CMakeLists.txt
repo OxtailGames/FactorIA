@@ -157,6 +157,11 @@ if(FA_BUILD_TESTS)
         add_test(NAME tooling_${tooling_test_rest} COMMAND fa_test_tooling "--fa-files-exclude=${tooling_test_named_list}" WORKING_DIRECTORY ${FA_ROOT})
         list(APPEND tooling_test_args "--fa-files-exclude=${tooling_test_named_list}")
         set_tests_properties(tooling_${tooling_test_rest} PROPERTIES LABELS "tooling")
+        # The rest entry gets every new test file: under ASan + UBSan it is one of the three heaviest tests, so it takes two of
+        # the four slots of `ctest --parallel 4` (the CI runner died with four heavy tests at once; scripts/ctest_shard.py).
+        if(FA_SANITIZE_ADDRESS)
+            set_tests_properties(tooling_${tooling_test_rest} PROPERTIES PROCESSORS 2)
+        endif()
         string(REPLACE ";" "|" tooling_test_entry_args "${tooling_test_args}")
         add_test(NAME tooling_split_check
             COMMAND ${CMAKE_COMMAND} -DFA_TEST_EXE=$<TARGET_FILE:fa_test_tooling> "-DFA_SPLIT_ENTRIES=${tooling_test_entry_args}"

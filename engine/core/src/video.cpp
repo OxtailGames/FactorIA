@@ -6,6 +6,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+// pl_mpeg's motion compensation (plm_video_process_macroblock) checks that a predicted block starts inside its plane, but
+// a half-pixel motion vector also reads the row below and the column right of the block: with a corrupt vector it reads
+// up to one row of the plane plus one byte past the end of the last plane of its frame allocation (found by the fuzz
+// target `video`; upstream at c871f2b has no fix). Every pl_mpeg allocation therefore gets a zeroed tail of 1/64 of its
+// size plus 64 bytes. That is more than a row of any plane: the frames are one allocation of at least 72 rows of the luma
+// width (three frames of 16 luma rows and their two chroma planes), and a row of chroma is half a row of luma. Zeroes keep
+// the pixels of a corrupt stream deterministic. Remove these wrappers when pl_mpeg bounds that read itself.
+static size_t fa_plm_padded_size(size_t size) { return size + size / 64 + 64; }
+static void* fa_plm_malloc(size_t size) {
+    auto* bytes = static_cast<unsigned char*>(malloc(fa_plm_padded_size(size)));
+    if (bytes) memset(bytes + size, 0, fa_plm_padded_size(size) - size);
+    return bytes;
+}
+static void* fa_plm_realloc(void* old, size_t size) {
+    auto* bytes = static_cast<unsigned char*>(realloc(old, fa_plm_padded_size(size)));
+    if (bytes) memset(bytes + size, 0, fa_plm_padded_size(size) - size);
+    return bytes;
+}
+#define PLM_MALLOC(sz) fa_plm_malloc(sz)
+#define PLM_FREE(p) free(p)
+#define PLM_REALLOC(p, sz) fa_plm_realloc(p, sz)
+
 // MSVC: no warnings from the vendored implementation compiled here (its flow-analysis warnings, such as C4701
 // and C4702, are reported in this file under /WX; external/ is not edited).
 #if defined(_MSC_VER)

@@ -105,6 +105,10 @@ Result<std::array<int, 3>> face_vertex(const Parser& p, std::string_view word, i
         if (end == std::string_view::npos) end = word.size();
         const std::string_view part = word.substr(start, end - start);
         start = end + 1;
+        if (part.empty() && k == 0)  // "/1/1": the position is the one index a face vertex cannot leave out
+            return line_error(p, line, "'" + std::string(word) + "' has no vertex index.",
+                              "Faces are written f v/vt/vn v/vt/vn v/vt/vn: the first number, the vertex, is required "
+                              "(f 1/1/1 2/2/1 3/3/1).");
         if (part.empty()) continue;
         char* stop = nullptr;
         const long value = std::strtol(part.data(), &stop, 10);

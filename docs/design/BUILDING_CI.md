@@ -200,12 +200,14 @@ so a new test runs in exactly one shard (the script checks that before it runs a
 physics replay hash. `python scripts/ctest_shard.py --preset <preset> --shard 1 --of 3` runs one third on your machine too.
 The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, only
 shard 1 trims, saves and prunes the ccache, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
-times of the run with all tests on one machine, measured four tests at a time. The `tooling` test, then one process, took
-19 of that run's 21 minutes of testing and so set the length of the round; it is now the five entries `tooling_1` ...
-`tooling_5` (`ctest -L tooling` runs them; `tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"), which the table
-lists with estimates (a fifth of the old time each) until a green run of the split gives real ones. With them the two
-shards are expected to take about 6.6 and 6.7 minutes of testing, and a third machine would only bring that to 5.3 (the
-longest test, `runtime`, is the floor), so two stay. The performance
+medians of green runs of the two shards (`tooling` is five entries, `tooling_1` ... `tooling_5`, which `ctest -L tooling` runs;
+`tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Three tests are much heavier than the rest under ASan +
+UBSan: `render` (about 22 minutes on llvmpipe), `tooling_5` (about 14) and `runtime` (about 9). An ASan build gives them
+the ctest property `PROCESSORS 2`, so each takes two of the four slots and at most two of them run at once: with four heavy
+processes together the runner stopped answering and GitHub lost it a few minutes into the tests (when a table that counted
+`render` as 35 seconds put all of them on one machine). `render` is the floor of its shard, about 22 minutes, and the other
+shard takes about 15; a third machine would not shorten the round, so two stay. When a test grows much heavier, update its
+time in the table from the shard's log (`ctest` prints each test's seconds). The performance
 budgets have the `RUN_SERIAL` property, so `ctest` runs each of them alone and the other tests cannot skew their times.
 A newer push to the same pull request or branch cancels the older run (not a manual "Perf baselines" run
 of that ref: the event and the `perfBaselines` and `benchBaselines` ticks are part of the concurrency group). The `bench`
@@ -324,9 +326,9 @@ materials, so a cold cache was most of the render test's 15 minutes on Windows.
 
 What a workflow runs is named by its content, never by a name someone can move.
 
-- **Actions.** Every `uses:` is `<action>@<40-hex commit>  # v<release>`: `actions/checkout@<sha>  # v4.4.0`. A tag or a
-  branch is moved by whoever owns the action; a commit is not. The commit is the newest release of the same major (`v4`
-  stays `v4`; a major is its own change). `actions/cache`, `cache/restore` and `cache/save` are one repository and one
+- **Actions.** Every `uses:` is `<action>@<40-hex commit>  # v<release>`: `actions/checkout@<sha>  # v7.0.1`. A tag or a
+  branch is moved by whoever owns the action; a commit is not. The commit is the newest release of the same major (`v7`
+  stays `v7`; a major is its own change). `actions/cache`, `cache/restore` and `cache/save` are one repository and one
   commit. `scripts/check-ci-pins.py` (the `lint` job and `ci-preflight.sh --lint-only`) and the test `ci_pins_test.cpp`
   fail on any `uses:` that is a tag, a branch or a short SHA, or has no version comment; `./` actions and `docker://`
   images are not checked. `.github/dependabot.yml` opens ONE grouped pull request a week with every newer minor or patch

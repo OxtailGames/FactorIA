@@ -96,6 +96,10 @@ public:
         thread_ = std::thread([this] {
             const int c = ::accept(listener_, nullptr, nullptr);
             if (c < 0) return;
+#ifdef SO_NOSIGPIPE
+            const int one = 1;  // a client that hangs up before the answer must not raise SIGPIPE
+            ::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
             std::string head;
             char buffer[1024];
             while (ws::find_head_end(head) == std::string::npos) {
