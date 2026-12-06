@@ -4981,6 +4981,17 @@ NATIVE(upscalerSet) {  // "" or the reason it did not happen
     return JS_NewString(ctx, err.c_str());
 }
 
+NATIVE(lowResGet) {  // {enabled, width, height, scaling, filter, pixelAspect, hud}
+    SETUP;
+    return I->from_json(render::low_res_to_json(I->host->low_res()));
+}
+
+NATIVE(lowResSet) {  // "" or the reason it did not happen
+    SETUP;
+    const std::string err = I->host->set_low_res(I->to_json(argc > 0 ? argv[0] : JS_UNDEFINED));
+    return JS_NewString(ctx, err.c_str());
+}
+
 NATIVE(graphicsPreset) {  // (args object): {ok: true, value} or {ok: false, error}
     SETUP;
     std::string err;
@@ -6640,6 +6651,8 @@ const Reg kRegs[] = {
     R(renderScaleSet, 1),
     R(upscalerGet, 0),
     R(upscalerSet, 1),
+    R(lowResGet, 0),
+    R(lowResSet, 1),
     R(dynamicResolutionGet, 0),
     R(dynamicResolutionSet, 1),
     R(graphicsPreset, 1),

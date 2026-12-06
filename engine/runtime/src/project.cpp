@@ -94,8 +94,9 @@ Json ProjectSettings::to_json() const {
     if (renderInterpolation || renderInterpolationSnapDistance > 0.0f || upscaler != render::UpscalerSettings{} ||
         latency != render::LatencySettings{} || frameGeneration != render::FrameGenSettings{} ||
         rayTracing != render::RayTracingSettings{} || pathTracer != render::PathTracerSettings{} ||
-        dynamicResolution != render::DynamicResolutionSettings{} || graphicsPreset != render::GraphicsPreset::Custom ||
-        renderBackend != "auto" || !renderAsyncCompute || !renderMultiThreadRecording) {
+        dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
+        graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
+        !renderMultiThreadRecording) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -129,6 +130,10 @@ Json ProjectSettings::to_json() const {
             render["dynamicResolution"] = render::dynamic_resolution_to_json(dynamicResolution);
         else
             render.erase("dynamicResolution");
+        if (lowRes != render::LowResSettings{})
+            render["lowRes"] = render::low_res_to_json(lowRes);
+        else
+            render.erase("lowRes");
         if (graphicsPreset != render::GraphicsPreset::Custom)
             render["graphicsPreset"] = std::string(render::graphics_preset_name(graphicsPreset));
         else
@@ -153,6 +158,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("latency");
         j["render"].erase("frameGeneration");
         j["render"].erase("rayTracing");
+        j["render"].erase("lowRes");
         j["render"].erase("pathTracer");
         j["render"].erase("dynamicResolution");
         j["render"].erase("graphicsPreset");
@@ -743,6 +749,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 *dr, at("/render/dynamicResolution"), render::DynamicResolutionSettings{});
             if (!dynamicSet.ok()) return dynamicSet.error();
             s.dynamicResolution = dynamicSet.value();
+        }
+        if (auto lr = it->find("lowRes"); lr != it->end() && !lr->is_null()) {
+            Result<render::LowResSettings> lowResSet =
+                render::parse_low_res_settings(*lr, at("/render/lowRes"), render::LowResSettings{});
+            if (!lowResSet.ok()) return lowResSet.error();
+            s.lowRes = lowResSet.value();
         }
         if (auto gp = it->find("graphicsPreset"); gp != it->end() && !gp->is_null()) {
             std::optional<render::GraphicsPreset> preset;
@@ -1353,6 +1365,56 @@ constexpr const char* kSchemaText =
               "maximum": 1,
               "default": 1,
               "description": "The largest share, where it starts, minScale to 1. Default 1."
+            }
+          }
+        },
+)JSON"
+    R"JSON(        "lowRes": {
+          "type": "object",
+          "description": "Low-resolution rendering (M80.1, docs/UPSCALING.md, \"Low-resolution rendering\"): the game is drawn at a fixed console-like size (320x240, 256x224, 160x144...) whatever the window or the design size is, and scaled to the window by whole pixels or by aspect, with a nearest, sharp-bilinear or linear filter. Design coordinates, layouts, cameras and the pointer mapping do not change. While enabled, window.renderScale, the dynamic resolution and render.upscaler are ignored (the upscalers draw as stretch). Off by default (nothing is allocated). Scripts change it with window.lowRes.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true draws the game at width x height; false (default) draws it as usual."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 320,
+              "description": "The picture's width in pixels, 8 to 4096. Default 320. With display.scaleMode \"expand\" the height is kept and the width follows the window's aspect."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 240,
+              "description": "The picture's height in pixels, 8 to 4096. Default 240."
+            },
+            "scaling": {
+              "type": "string",
+              "enum": ["integer", "fit", "stretch"],
+              "default": "integer",
+              "description": "How the picture fits the window: integer (the largest whole multiple, the rest black bars; a window smaller than the picture falls back to fit), fit (as large as fits with the right aspect, black bars) or stretch (fills the window, any aspect). Default integer."
+            },
+            "filter": {
+              "type": "string",
+              "enum": ["nearest", "sharpBilinear", "linear"],
+              "default": "nearest",
+              "description": "How a pixel of the picture is read when it is scaled up: nearest (hard edges), sharpBilinear (hard pixels with a smooth one-pixel edge at any scale: whole-number prescale, bilinear only across the remainder) or linear (soft). Default nearest."
+            },
+            "pixelAspect": {
+              "type": "number",
+              "default": 0,
+              "description": "The shape of one pixel on the screen, width over height: 0 (default) is a square pixel; 1.1428 (8/7) shows 256x224 as almost 4:3. 0 or 0.25 to 4."
+            },
+            "hud": {
+              "type": "string",
+              "enum": ["low", "native"],
+              "default": "low",
+              "description": "Where the HUD and the UI (screen-space items) are drawn: low (into the low-resolution picture, as pixelated as the world) or native (at the design size over the scaled-up picture, so text stays sharp; one more image of the design size). Default low."
             }
           }
         },

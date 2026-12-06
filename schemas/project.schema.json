@@ -425,6 +425,66 @@
             }
           }
         },
+        "lowRes": {
+          "type": "object",
+          "description": "Low-resolution rendering (M80.1, docs/UPSCALING.md, \"Low-resolution rendering\"): the game is drawn at a fixed console-like size (320x240, 256x224, 160x144...) whatever the window or the design size is, and scaled to the window by whole pixels or by aspect, with a nearest, sharp-bilinear or linear filter. Design coordinates, layouts, cameras and the pointer mapping do not change. While enabled, window.renderScale, the dynamic resolution and render.upscaler are ignored (the upscalers draw as stretch). Off by default (nothing is allocated). Scripts change it with window.lowRes.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true draws the game at width x height; false (default) draws it as usual."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 320,
+              "description": "The picture's width in pixels, 8 to 4096. Default 320. With display.scaleMode \"expand\" the height is kept and the width follows the window's aspect."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 240,
+              "description": "The picture's height in pixels, 8 to 4096. Default 240."
+            },
+            "scaling": {
+              "type": "string",
+              "enum": [
+                "integer",
+                "fit",
+                "stretch"
+              ],
+              "default": "integer",
+              "description": "How the picture fits the window: integer (the largest whole multiple, the rest black bars; a window smaller than the picture falls back to fit), fit (as large as fits with the right aspect, black bars) or stretch (fills the window, any aspect). Default integer."
+            },
+            "filter": {
+              "type": "string",
+              "enum": [
+                "nearest",
+                "sharpBilinear",
+                "linear"
+              ],
+              "default": "nearest",
+              "description": "How a pixel of the picture is read when it is scaled up: nearest (hard edges), sharpBilinear (hard pixels with a smooth one-pixel edge at any scale: whole-number prescale, bilinear only across the remainder) or linear (soft). Default nearest."
+            },
+            "pixelAspect": {
+              "type": "number",
+              "default": 0,
+              "description": "The shape of one pixel on the screen, width over height: 0 (default) is a square pixel; 1.1428 (8/7) shows 256x224 as almost 4:3. 0 or 0.25 to 4."
+            },
+            "hud": {
+              "type": "string",
+              "enum": [
+                "low",
+                "native"
+              ],
+              "default": "low",
+              "description": "Where the HUD and the UI (screen-space items) are drawn: low (into the low-resolution picture, as pixelated as the world) or native (at the design size over the scaled-up picture, so text stays sharp; one more image of the design size). Default low."
+            }
+          }
+        },
         "backend": {
           "type": "string",
           "enum": [

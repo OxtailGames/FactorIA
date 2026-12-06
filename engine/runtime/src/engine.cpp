@@ -119,10 +119,19 @@ bool Engine::Impl::inject_named(const std::string& name, bool down, std::string*
 void Engine::Impl::apply_render_scale() {
     if (!renderer) return;
     renderer->set_scale_mode(project.scaleMode);
+    // Low-resolution rendering (M80.1) is an absolute size: it wins over the render scale and the upscalers while it is on, and the renderer
+    // ignores both. A scale held as a size (--render-scale, the video recorder, a screenshot at a scale) is a picture of that many pixels, so the
+    // low resolution is off for it. With the HUD "native" the stage draws the HUD over the placed picture at the design size.
+    render::LowResSettings lowRes = self->low_res();
+    const bool lowOn = lowRes.enabled && (playerScale || heldScale == 1.0);
+    lowRes.enabled = lowOn;
+    renderer->set_low_res(lowRes);
     float scale = float(heldScale);
     float base = 0.0f;  // 0: no dynamic factor in `scale`
     bool stage = false;
-    if (playerScale || heldScale == 1.0) {
+    if (lowOn) {
+        stage = lowRes.hud == render::LowResHud::Native;
+    } else if (playerScale || heldScale == 1.0) {
         const render::UpscalerMode mode = renderer->effective_upscaler_mode();
         const render::UpscalerQuality quality = renderer->upscaler().quality;
         const float dyn = dynamic_factor();
@@ -338,6 +347,12 @@ void Engine::Impl::apply_project_settings() {
     if (!appliedProjectDynRes || *appliedProjectDynRes != project.dynamicResolution) {
         appliedProjectDynRes = project.dynamicResolution;
         self->set_dynamic_resolution(render::dynamic_resolution_to_json(project.dynamicResolution), "factoria.json");
+    }
+    // The low-resolution setting of factoria.json ("render.lowRes"), applied when it changes (a script's window.lowRes survives an unrelated
+    // reload). Always valid: load_project checked it.
+    if (!appliedProjectLowRes || *appliedProjectLowRes != project.lowRes) {
+        appliedProjectLowRes = project.lowRes;
+        self->set_low_res(render::low_res_to_json(project.lowRes), "factoria.json");
     }
     // The graphics preset of factoria.json ("render.graphicsPreset"), applied when it changes (a player's choice survives an unrelated
     // reload). After the upscaler: a preset writes it. Always valid: load_project checked it.
@@ -1895,6 +1910,8 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
     } guard{I, scale != I.heldScale};
     if (guard
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
+        I.renderer->set_low_res(
+            {});  // a screenshot at a scale is that many pixels of the design: the low resolution is off for it (ScaleGuard)
         I.renderer->set_upscale_stage(false);
         I.renderer->set_render_scale(float(scale));
     }
@@ -2245,6 +2262,15 @@ std::string Engine::set_upscaler(const Json& value, const std::string& where) {
     if (err.empty() && impl_->renderer) {
         impl_->renderer->set_upscaler(upscaler());
         impl_->apply_render_scale();  // the quality and the mode decide the render scale and the stage
+        impl_->renderStale = true;
+    }
+    return err;
+}
+
+std::string Engine::set_low_res(const Json& value, const std::string& where) {
+    std::string err = ScriptHost::set_low_res(value, where);
+    if (err.empty() && impl_->renderer) {
+        impl_->apply_render_scale();  // hands the setting to the renderer and decides the stage
         impl_->renderStale = true;
     }
     return err;
@@ -2639,6 +2665,7 @@ render::UpscalerCaps Engine::upscaler_caps() const {
     // The vendor SDK upscalers (DLSS, XeSS, FSR) stay false here: they need a renderer to probe the GPU and load the SDK library, so a
     // headless run reports spatial or temporal for them (M78).
     caps.pixelArt = impl_->project.scaleMode == ScaleMode::PixelPerfect;
+    caps.lowRes = low_res().enabled;  // low-resolution rendering draws no upscaler: stretch
     return caps;
 }
 
@@ -2691,10 +2718,10 @@ Json Engine::render_stats_now() {
     j.erase("cpuMs");  // wall-clock: not for scripts that must stay reproducible
     j["textureMB"] = std::round(double(I.renderer->texture_bytes()) / (1024.0 * 1024.0) * 100.0) / 100.0;
     const double drawnScale =
-        I.renderer->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale)
-    j["width"] =
-        std::max(1, int(std::lround(I.renderer->target_width() * drawnScale)));  // the size of the picture drawn
-    j["height"] = std::max(1, int(std::lround(I.renderer->target_height() * drawnScale)));
+        I.renderer
+            ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to
+    j["width"] = std::max(1, I.renderer->render_width());  // the size of the picture drawn
+    j["height"] = std::max(1, I.renderer->render_height());
     j["renderScale"] = std::round(drawnScale * 1000.0) / 1000.0;
     const render::DynamicResolutionState dyn = dynamic_resolution_state();
     j["dynamicScale"] =

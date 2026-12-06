@@ -6,6 +6,13 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
 
 ## Unreleased
 
+- **Low-resolution rendering (M80.1).** `render.lowRes` in `factoria.json` and `window.lowRes` draw the game at a fixed console-like size
+  (320x240, 256x224, 160x144...) and scale it to the window by whole pixels (`integer`), by aspect (`fit`) or to fill (`stretch`), with a
+  `nearest`, `sharpBilinear` (hard pixels, smooth one-pixel edges at any scale) or `linear` filter, an optional `pixelAspect` (8/7 for a 256x224
+  console) and the HUD drawn into the low picture or over it at the design size (`hud`). It wins over `window.renderScale`, the dynamic
+  resolution and the upscalers while it is on, changes no design coordinate or pointer position, and off draws what earlier versions draw.
+  `render.supports` has a `lowRes` row. See docs/UPSCALING.md, "Low-resolution rendering".
+
 ## 0.45.0
 
 Ownership a game can trust, on every store and on the web (M149): `platform.ownership()` answers whether the player owns the game and each DLC, and how (`purchased`, `familyShared`, `free`), from Steam, Google Play and the App Store, and the game's validator checks the store's proof (`POST /v1/ownership`: Play Integrity, App Attest, AppTransaction and Steam session tickets, each proof accepted once) before `verified` is true. Purchases carry an integrity token the validator checks too (`integrity.require`). A `--release` Steam build starts through Steam (`export.steam.requireSteam`), an Android player notices an APK signed with another key, and a web export runs only on the hosts and inside the pages the developer lists (`export.web.allowedHosts`, `frameAncestors`). Plugin API version 6 lets a plugin read the game's settings and end the game at start.

@@ -4,6 +4,21 @@
 
 @include color_space.glsl
 
+@block sharp_bilinear
+// Sharp bilinear (M80.1): the sampler is Linear, and the uv is moved so that the inside of every texel reads as the texel's own colour and only a
+// band of one output pixel around its edge blends with the next texel: an integer prescale with nearest, then bilinear for the fractional remainder,
+// in one pass and with no extra image. `scale` is the whole number of output pixels one texel covers (>= 1).
+vec2 sharp_bilinear_uv(vec2 uv_in, vec2 size, vec2 scale) {
+    vec2 texel = uv_in * size;
+    vec2 texel_floored = floor(texel);
+    vec2 s = fract(texel);
+    vec2 region_range = 0.5 - 0.5 / scale;
+    vec2 center_dist = s - 0.5;
+    vec2 f = (center_dist - clamp(center_dist, -region_range, region_range)) * scale + 0.5;
+    return (texel_floored + f) / size;
+}
+@end
+
 @vs vs
 layout(binding=0) uniform blit_vs_params {
     vec4 flip;      // x = 1 when the source render target has its origin at the bottom (OpenGL)
@@ -32,10 +47,13 @@ layout(binding=1) uniform blit_fs_params {
     vec4 hdr;       // the output (fs only): x = 0 sdr, 1 scRGB, 2 HDR10 (PQ), 3 EDR extended linear sRGB; y = the brightest light
                     // written, in paper whites (the headroom when the final pass drew above white, else 1); z = paper white / 80
                     // nits (scRGB); w = paper white / 10000 nits (PQ)
+    vec4 sharp;     // the sharp-bilinear read of a low-resolution picture (M80.1, docs/UPSCALING.md): xy = the source size in texels, zw = the whole
+                    // number of output pixels one texel covers on each axis (the prescale); z = 0 (the zero block of every other blit): the plain read
 };
 in vec2 uv;
 out vec4 frag_color;
 @include_block color_space
+@include_block sharp_bilinear
 // SMPTE ST 2084 (PQ), luminance over 10000 nits (0..1) -> the signal.
 vec3 pq_encode(vec3 y) {
     const float m1 = 0.1593017578125;
@@ -47,7 +65,8 @@ vec3 pq_encode(vec3 y) {
     return pow((c1 + c2 * p) / (1.0 + c3 * p), vec3(m2));
 }
 void main() {
-    vec4 c = texture(sampler2D(tex, smp), uv);
+    vec2 read_uv = sharp.z > 0.5 ? sharp_bilinear_uv(uv, sharp.xy, max(sharp.zw, vec2(1.0))) : uv;
+    vec4 c = texture(sampler2D(tex, smp), read_uv);
     vec3 rgb = c.rgb;
     if (hdr.x < 0.5) {
         // sdr: sRGB-encoded within white, what an 8-bit swapchain does by itself
@@ -78,12 +97,15 @@ layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform blit_fs_params {
     vec4 encode;    // as in fs (the readback of a final pass picture, x = 0, copies its display values as they are)
     vec4 hdr;       // as in fs (not read here: the copy keeps the source's range)
+    vec4 sharp;     // as in fs (the sharp-bilinear read of the low-resolution stage image)
 };
 in vec2 uv;
 out vec4 frag_color;
 @include_block color_space
+@include_block sharp_bilinear
 void main() {
-    vec4 c = texture(sampler2D(tex, smp), uv);
+    vec2 read_uv = sharp.z > 0.5 ? sharp_bilinear_uv(uv, sharp.xy, max(sharp.zw, vec2(1.0))) : uv;
+    vec4 c = texture(sampler2D(tex, smp), read_uv);
     if (encode.x > 0.5) {
         // Premultiplied (a world capture drawn on a transparent background): encode the straight colour, then multiply back.
         float a = encode.y > 0.5 ? max(c.a, 1e-5) : 1.0;

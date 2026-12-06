@@ -38,6 +38,7 @@
 #include "fa/core/log.h"
 #include "fa/platform/speech.h"
 #include "fa/render/dynamic_resolution.h"
+#include "fa/render/lowres.h"
 #include "fa/render/upscaler.h"
 #include "fa/scene/captions.h"
 #include "fa/scene/rich_text.h"
@@ -284,6 +285,17 @@ public:
         upscaler_ = r.value();
         return {};
     }
+    // The low-resolution setting (`window.lowRes`, M80.1, docs/UPSCALING.md "Low-resolution rendering"): the game drawn at a fixed console-like size.
+    // set_low_res takes a partial object ({"enabled", "width", "height", "scaling", "filter", "pixelAspect", "hud"}: the keys present change, the
+    // rest stays) and returns "" when done, else the error sentence (what is wrong, the valid values, a "did you mean"); nothing changes on an
+    // error. While enabled, the render scale and the upscalers are ignored. Engine also hands it to the renderer; the default only keeps it.
+    virtual render::LowResSettings low_res() const { return lowRes_; }
+    virtual std::string set_low_res(const Json& value, const std::string& where = "window.lowRes") {
+        auto r = render::parse_low_res_settings(value, where, lowRes_);
+        if (!r.ok()) return r.error().message + " Hint: " + r.error().hint;
+        lowRes_ = r.value();
+        return {};
+    }
     // The dynamic resolution setting (`window.dynamicResolution`, M76, docs/UPSCALING.md "Dynamic resolution"): the render scale follows the
     // frame time. set_dynamic_resolution takes a partial object ({"enabled", "targetMs", "minScale", "maxScale"}) and returns "" when done, else
     // the error sentence; nothing changes on an error. dynamic_resolution_state() is what the controller does now (read-only: the factor in
@@ -390,6 +402,7 @@ private:
     float uiScale_ = 1.0f;
     double renderScale_ = 1.0;
     render::UpscalerSettings upscaler_;
+    render::LowResSettings lowRes_;
     render::DynamicResolutionSettings dynamicResolution_;
     Speech speech_;
     CaptionList captions_;

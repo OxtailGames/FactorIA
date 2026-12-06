@@ -323,6 +323,12 @@ editor's game view), so check `window.available` first or offer the option only 
   is the scaled size the game is drawn at, and `game.screenshot` the full size picture with the HUD. With a pixel-art game
   (`PixelPerfect` scaling) the scale-up keeps hard pixel edges, otherwise it is smooth. The engine saves nothing;
   keep the player's choice with `storage.set`.
+- `lowRes` (M80.1, docs/UPSCALING.md, "Low-resolution rendering"): draws the game at a fixed console-like size and scales it to the
+  window. Read `{ enabled, width, height, scaling, filter, pixelAspect, hud }` (all seven always there); write an object with any of
+  them, the keys left out keep their value: `window.lowRes = { enabled: true, width: 256, height: 224, scaling: "integer", filter:
+  "sharpBilinear", pixelAspect: 1.1428, hud: "low" }`. A wrong name, key or number throws with the valid values and a "did you mean",
+  and changes nothing. While `enabled` is true it wins over `window.renderScale` and the dynamic resolution (both are kept and apply
+  again when it is off) and no upscaler is used. The start value is `factoria.json` `render.lowRes`. The engine saves nothing.
 
 ### Pad rumble: `input.rumble(pad, low, high, seconds)`
 `input.rumble(0, 0.7, 0.3, 0.2)` shakes the motors of the pad in slot 0 (the slot `input.gamepad(i)` reads): `low` is the heavy,

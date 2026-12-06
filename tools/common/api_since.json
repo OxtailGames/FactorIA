@@ -3033,6 +3033,7 @@
     "WindowAPI.fullscreen": "0.1.6",
     "WindowAPI.mode": "0.3.0",
     "WindowAPI.monitor": "0.3.0",
+    "WindowAPI.lowRes": "unreleased",
     "WindowAPI.monitors": "0.3.0",
     "WindowAPI.renderScale": "0.3.0",
     "WindowAPI.resolutions": "0.1.6",

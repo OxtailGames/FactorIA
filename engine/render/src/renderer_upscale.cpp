@@ -71,6 +71,7 @@ render::UpscalerCaps Renderer::Impl::upscaler_caps() {
     }
     render::UpscalerCaps caps;
     caps.pixelArt = scaleMode == ScaleMode::PixelPerfect;
+    caps.lowRes = lowActive;
     caps.spatial = spatialSupported > 0;
     if (gpu.has_device() &&
         (upscaler.mode == render::UpscalerMode::Temporal || upscaler.mode == render::UpscalerMode::Auto ||
@@ -130,6 +131,8 @@ render::UpscalerMode Renderer::Impl::effective_upscaler_mode() {
 // (sharpness above 0): then it is that one pass and nothing else. Spatial with sharpness 0 at scale 1, and stretch, draw nothing.
 bool Renderer::Impl::upscale_active() {
     if (!upscaleStage || physW <= 0 || physH <= 0) return false;
+    if (lowActive)
+        return low_staged();  // the picture is placed in the design-size image, the HUD drawn over it (hud "native")
     if (physW < targetW || physH < targetH) return true;
     return physW == targetW && physH == targetH && upscaler.sharpness > 0.0f &&
            effective_upscaler_mode() == render::UpscalerMode::Spatial;
@@ -194,21 +197,32 @@ void Renderer::Impl::free_output_targets() {
 // display values, and present() encodes it as it would have the render-resolution picture.
 void Renderer::Impl::stretch_upscale(const UpscaleInput& in, Target& out, const PassContext& c) {
     PassDesc p = pass_into(out, "upscale-stretch");
-    p.colorLoad = gpu::LoadAction::DontCare;  // every pixel is drawn
+    // render.lowRes (M80.1): the picture is placed in the output image by the scaling rule, the bars are black.
+    render::LowResPlacement place;
+    if (lowActive)
+        place = render::low_res_placement(lowRes.scaling, in.renderW, in.renderH, lowRes.pixelAspect, out.w, out.h);
+    const bool placed = lowActive && place.w > 0 && place.h > 0;
+    p.colorLoad =
+        placed ? gpu::LoadAction::Clear : gpu::LoadAction::DontCare;  // every pixel is drawn unless there are bars
+    p.clearColor = {0, 0, 0, 1};
     p.colorStore = gpu::StoreAction::Store;
     gpu::CommandList& list = pass_list(c, gpu);
     list.begin_pass(p);
+    if (placed) list.set_viewport_f(float(place.x), float(place.y), float(place.w), float(place.h), true);
     list.set_pipeline(gpu.blit_keep_pipeline(p.format));
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
     b.views[VIEW_blit_tex] = in.color;
-    b.samplers[SMP_blit_smp] = gpu.sampler(in.pixelArt ? SamplerKind::Nearest : SamplerKind::Linear);
+    b.samplers[SMP_blit_smp] = gpu.sampler(placed        ? low_res_sampler(lowRes.filter)
+                                           : in.pixelArt ? SamplerKind::Nearest
+                                                         : SamplerKind::Linear);
     list.set_bindings(b);
     // A copy between two render targets: the storage layout is kept, so flip is 1 on OpenGL (bottom-up).
     blit_blit_vs_params_t u{};
     u.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;
     list.set_uniforms(UB_blit_blit_vs_params, gpu::Range{&u, sizeof(u)});
     blit_blit_fs_params_t fu{};  // encode 0: copied as it is
+    if (placed) low_res_sharp(fu, lowRes.filter, in.renderW, in.renderH, place);
     list.set_uniforms(UB_blit_blit_fs_params, gpu::Range{&fu, sizeof(fu)});
     list.draw(0, 3, 1);
     list.end_pass();
