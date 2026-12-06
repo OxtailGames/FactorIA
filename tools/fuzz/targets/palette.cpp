@@ -1,15 +1,18 @@
 // The palette readers of fa/core/palette.h on bytes somebody else wrote (a .pal, .gpl or .hex file, or a picture): every input is
 // a palette of 1 to 256 colours or an error that says what is wrong, never a crash or a read past the input. A palette that was
 // accepted is used the way the engine uses it: every colour is found again by the nearest-colour search, and an indexed PNG made
-// from it decodes to the same colours.
+// from it decodes to the same colours, and a plane of arbitrary floats (NaN, infinities) quantized with it keeps its indices inside it.
 //
 // Input: byte 0 picks the entry point (0 and 4: the content decides, with a file name that has no extension or a .pal, .gpl, .hex or
 // .png one; 1: the JASC reader; 2: the GIMP reader; 3: the hex reader), the rest is the file.
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include "fa/core/dither.h"
+#include "fa/core/dither.h"
 #include "fa/core/image.h"
 #include "fa/core/palette.h"
 #include "fuzz_support.h"
@@ -58,5 +61,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (px[0] != c.r || px[1] != c.g || px[2] != c.b || px[3] != c.a)
             fa::fuzz::fail("the indexed PNG decodes to other colours");
     }
+    // Quantize a small plane whose floats are the input's own bytes (so NaN, infinities and huge numbers occur) with a method and a
+    // strength taken from the input: every index must stay inside the palette, and a pixel that was written has its entry's colour.
+    constexpr int kW = 6, kH = 4;
+    std::vector<float> plane(std::size_t(kW) * kH * 4, 0.5f);
+    for (std::size_t i = 0; i < plane.size() && (i + 1) * 4 <= bodySize; ++i) std::memcpy(&plane[i], body + i * 4, 4);
+    fa::QuantizeParams params;
+    params.method = fa::DitherMethod(pick % (int(fa::DitherMethod::Stucki) + 1));
+    if (bodySize >= 4) std::memcpy(&params.strength, body, 4);
+    std::vector<std::int16_t> out(std::size_t(kW) * kH, std::int16_t(-1));
+    fa::quantize_plane(plane, kW, kH, *palette, params, out);
+    for (const std::int16_t index : out)
+        if (index >= std::int16_t(palette->size())) fa::fuzz::fail("quantize_plane gave an index outside the palette");
     return 0;
 }

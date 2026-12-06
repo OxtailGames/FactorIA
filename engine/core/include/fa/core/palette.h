@@ -1,12 +1,14 @@
 // Colour palettes (M80): an ordered list of at most 256 RGBA8 colours, the built-in ones, the readers of the palette file formats
 // artists already have (JASC .pal, RIFF .pal, GIMP .gpl, .hex, a picture) and the nearest-colour search that maps any colour to an
-// entry. Pure and deterministic: the runtime palette pass and the image tools build on the same code (fa/core/dither.h has the
+// entry. Pure functions of their arguments: the runtime palette pass and the image tools build on the same code (fa/core/dither.h has the
 // dithering, fa/core/image.h the indexed PNG writer).
 //
 // Matching. Colours are compared in OKLab (a perceptual space: "nearest" is what the eye calls nearest, not what the byte
 // distance says). Two precisions exist because the image tools' results are pinned by tests and must not change: `nearest_index`
 // takes bytes and works in double (the pixel-art tools), `PaletteMatcher::nearest` takes floats 0..1 and works in float (the
-// quantize/dither operations). Both pick the FIRST entry among equally near ones and ignore alpha.
+// quantize/dither operations). Both pick the FIRST entry among equally near ones and ignore alpha. The built-in palettes and the
+// readers are bit-identical everywhere; the choice of the nearest entry goes through powf/cbrtf (floats) and pow/cbrt (doubles), so
+// two libms or FMA settings may disagree on a near tie. A NaN colour takes entry 0 (a palette that has entries never answers -1).
 #pragma once
 
 #include <array>

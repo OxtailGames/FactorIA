@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -240,6 +241,12 @@ TEST_CASE("nearest_index and PaletteMatcher: OKLab nearest, first entry on a tie
     CHECK(nearest_index(twins, 10, 10, 10) == 0);
     const float dark[3] = {10 / 255.0f, 10 / 255.0f, 10 / 255.0f};
     CHECK(PaletteMatcher(twins).nearest(dark) == 0);
+    // A colour that is NaN compares less than nothing: it takes entry 0, never "no entry" (-1) on a palette that has some.
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    const float notANumber[3] = {nan, 0.5f, nan}, infinite[3] = {inf, -inf, nan};
+    CHECK(PaletteMatcher(twins).nearest(notANumber) == 0);
+    CHECK(PaletteMatcher(twins).nearest(infinite) >= 0);
+    CHECK(PaletteMatcher(Palette{}).nearest(notANumber) == -1);
     const auto lab = oklab_from_srgb(none);
     CHECK(lab[0] == doctest::Approx(0.5981f).epsilon(0.001));  // OKLab lightness of sRGB 0.5 grey
     CHECK(std::abs(lab[1]) < 0.001f);
