@@ -453,7 +453,7 @@ FA_PLUGIN_INIT(example) {
 - **Platform backends (version 2).** A plugin that wraps a store SDK registers a backend with
   `add_backend(api, &FaBackendDesc)` (one per plugin, inside the entry point): `name` (the key of the catalog's `ids`),
   `services` (a JSON array: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`,
-  `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`), `request(req, method, args_json, user)` and an optional `frame(user)` (once per frame on the game
+  `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, `"ownership"`), `request(req, method, args_json, user)` and an optional `frame(user)` (once per frame on the game
   thread, before scripts: `SteamAPI_RunCallbacks`, or Steam's manual dispatch as the Steam plugin does). The game's `platform.*` calls arrive in `request` with their ids
   already checked; answer each `FaRequest*` exactly once with `resolve(req, result_json)` or `reject(req, code,
   message, hint)`, now or later and from any thread, and push unasked news with `emit(api, "purchase" | "overlay" |
@@ -484,6 +484,24 @@ FA_PLUGIN_INIT(example) {
   `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted
   all of them (a game script gets `read` and `state`) gets `capability_denied`; `read_only` follows the declaration (1 only
   for `["read"]`). A plugin built for version 5 checks `api->version >= 5` first.
+- **The game's settings and how it starts (version 6).** Three functions, all callable from the entry point (the first two
+  from any thread). `read_project_json(api, "/export/steam", buffer, capacity)` reads one value of the running game's
+  `factoria.json` as JSON text (an exported game reads the copy in its pack, where the export wrote its resolved settings,
+  e.g. `export.steam.requireSteam` and `appId`). The pointer is an RFC 6901 JSON pointer (`""` is the whole file; a key with
+  `/` or `~` in it is written `~1` or `~0`). The text goes to `buffer` with a NUL and its length without the NUL is the
+  answer: when that is `>= capacity` nothing but a NUL at `buffer[0]` was written, and you ask again with a buffer of
+  length + 1 bytes (`capacity` 0 and a NULL buffer ask only the length). Negative answers leave the buffer alone: `-1` no
+  such value, `-2` the value's text is over 65536 bytes (ask for a smaller part), `-3` the pointer is not `""` or does not
+  start with `/`, `-4` no game is loaded. It is read only. `is_exported_game(api)` is 1 when the game is the player running
+  its own export (the pack or game folder that came with it), 0 in `factoria run`, the editor, tests and a player pointed
+  at another folder: a plugin that restricts a shipped game (a store that wants its own launcher) checks it, so developer
+  runs are never turned away. `request_quit(api, exit_code, message)`, inside the entry point only, asks the engine to end
+  the game before its first frame: `exit_code` becomes the process's exit code (0 when a launcher restarted the game
+  elsewhere), `message` (may be NULL) is a sentence for the player, shown in a message box where the platform has one and
+  written to the log and standard error. Only an exported game obeys; any other run only logs it. Return nonzero from the
+  entry point too. A plugin built for version 6 checks `api->version >= 6` first; version 1 to 5 plugins keep loading
+  unchanged. The Steam plugin uses all three for `export.steam.requireSteam`
+  ([EXPORTING_STORES.md](exporting/EXPORTING_STORES.md#steam)).
 
 ### G.5 Project trust
 

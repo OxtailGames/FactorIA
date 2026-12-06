@@ -107,6 +107,14 @@ library), and takes over Steam's callbacks (manual dispatch: it calls Steam once
 after Steam's own DLL is gone; Steam notices the process ending, and stats are stored every frame anyway). When Steam
 cannot start (it is not running, there is no app id, the library is missing or from another SDK) the plugin **logs why, with
 what to do** (a warning, not an error: `project.new_plugin` and `platform.add_backend` declare the plugin `optional`), and the game falls back: the fake backend in a development run, **none** in an exported game.
+**Unless the export requires Steam** (`export.steam.requireSteam`, an exported game only, plugin API 6): then the plugin
+first calls `SteamAPI_RestartAppIfNecessary(appId)` (before `SteamAPI_Init`, as Valve asks), and when Steam answers that it
+will start the game itself, the game quits at once with exit code 0; when Steam does not start (or its library is missing)
+the plugin logs the reason as an error and the game quits with exit code 1 and a message for the player ("This game must be
+started from Steam..."), with no fallback. The plugin reads `/export/steam` of the pack's `factoria.json` through the plugin
+API's `read_project_json` (EXTENDING.md, "G.4 The API"); in `factoria run`, the editor and tests it does nothing of
+this, so a development run is never restarted or closed. Nothing is started before the quit, but a windowed game's window
+may show for a moment. Never ship a `steam_appid.txt`: it disables the restart.
 `factoria call platform.state` shows the backend and `why`; `factoria call steam.status` shows what the plugin found (app id and
 where it came from, player, library and interface versions, overlay, Cloud).
 
@@ -385,6 +393,7 @@ the `id`s in an `achievements.list` or `purchases.products` answer the same way.
 | `ads.showRewarded` | `{ placement, adUnitId, type }` | `{ rewarded, reason? }` |
 | `ads.consent` | `{}` | `{ gdpr, tracking, canShowAds }` |
 | `integrity.token` | `{ challenge }` | `{ token }` (`token` is a string; the engine has checked `challenge` is 16 to 500 characters of URL-safe Base64) |
+| `ownership.get` | `{}` (no arguments are sent today; a backend ignores `nonce` if one is ever added) | `{ owned, kind, dlc, source, proof? }`: `owned` is `true`, `false` or `null`; `kind` is `"purchased"`, `"familyShared"`, `"free"` or `"unknown"`; `dlc` is `[{ id, owned }]`; `source` names the store (`"steam"`). `proof` is optional: `{ kind: "playIntegrity" \| "appTransaction", token }` (a non-empty string, up to 64 KiB), which the engine keeps apart from what scripts see and passes to the game's validator; the engine always sets `verified` itself (to `false` from a backend: only the validator's verdict sets it), so a backend never sends it. Steam answers with no proof. |
 
 The C++ side is `fa/services/platform.h` (`PlatformBackend`, `PlatformServices`, `platform_methods()` with this table)
 and `fa/runtime/platform_backend.h` (the plugin adapter and the choice of backend). The fake backend

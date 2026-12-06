@@ -14,8 +14,10 @@
  *   methods_store.cpp  purchases (DLC), microtransactions (orders and the session ticket), overlay, rich presence
  *   remote_play.cpp    Remote Play Together guests (sessions and the connect and disconnect events)
  */
+#include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "backend.h"
 
@@ -70,6 +72,41 @@ void status(FaCall* call, const char*, void*) {
     b.api->reply(call, out.dump().c_str());
 }
 
+// What the export wrote for this game: export.steam.appId and export.steam.requireSteam of the factoria.json in the pack (the
+// export resolves the default: the pack carries the EFFECTIVE values, docs/exporting/EXPORTING_STORES.md, "Steam"). Only an
+// exported game obeys them (plugin API 6): in `factoria run`, the editor and tests the policy stays "not enforced", so a
+// developer's game is never restarted through Steam or closed because Steam is not running. An engine older than API 6 has
+// no accessor either, and the plugin then behaves as it always did.
+StartPolicy read_start_policy(const FaPluginApi* api) {
+    StartPolicy policy;
+    if (api->version < 6 || !api->read_project_json || !api->is_exported_game || api->is_exported_game(api) != 1)
+        return policy;
+    const int length = api->read_project_json(api, "/export/steam", nullptr, 0);
+    if (length < 0) return policy;  // -1: the pack has no export.steam
+    std::vector<char> text(static_cast<std::size_t>(length) + 1, '\0');
+    if (api->read_project_json(api, "/export/steam", text.data(), static_cast<uint32_t>(text.size())) != length)
+        return policy;
+    Json steam;
+    std::string parseError;
+    if (!Json::parse(std::string(text.data(), static_cast<std::size_t>(length)), steam, parseError) ||
+        !steam.is_object()) {
+        const std::string why = "export.steam in this game's factoria.json is not a JSON object (" + parseError +
+                                "); the Steam plugin starts without requireSteam. Export the game again.";
+        api->log(api, 2, why.c_str());
+        return policy;
+    }
+    if (const Json* id = steam.find("appId"); id && id->is_number() && id->num() >= 1 && id->num() <= 4294967295.0)
+        policy.appId = static_cast<u32>(id->num());
+    if (const Json* require = steam.find("requireSteam"); require && require->type() == Json::Type::Bool)
+        policy.enforced = require->boolean();
+    return policy;
+}
+
+// The sentences a player reads when a game that requires Steam cannot reach it. Short on purpose: the log (and
+// `factoria`'s standard error) carry the long teaching text.
+constexpr const char* kStartFromSteam =
+    "This game must be started from Steam. Open Steam, sign in, and start it from your Library.";
+
 }  // namespace
 
 }  // namespace steam_plugin
@@ -87,8 +124,31 @@ FA_PLUGIN_INIT(FA_PLUGIN_NAME) {
     }
     b.api = api;
 
+    const StartPolicy policy = read_start_policy(api);
     std::string error;
-    if (!load_library(b.steam, error) || !start_steam(b.steam, error)) {
+    StartOutcome outcome = StartOutcome::Failed;
+    const bool loaded = load_library(b.steam, error);
+    if (loaded) outcome = start_steam(b.steam, policy, error);
+    if (outcome == StartOutcome::Restarting) {
+        // Steam starts the game again itself (SteamAPI_RestartAppIfNecessary): this process ends at once, with exit code 0.
+        const std::string restart = "This game was not started by Steam: asking Steam to start app " +
+                                    std::to_string(policy.appId) + " and quitting (export.steam.requireSteam).";
+        api->log(api, 1, restart.c_str());
+        api->request_quit(api, 0, nullptr);
+        return 1;
+    }
+    if (outcome != StartOutcome::Started) {
+        if (policy.enforced) {
+            // The export requires Steam: running on without it would let a copy that did not come from Steam play. Quit with
+            // a message the player can act on.
+            api->log(api, 3, error.c_str());
+            api->request_quit(api, 1,
+                              loaded
+                                  ? kStartFromSteam
+                                  : "This game needs Steam, and the Steam library it came with is missing or damaged. "
+                                    "Reinstall or verify the game's files in Steam, then start it from your Library.");
+            return 1;
+        }
         // Not an error: the plugin is meant to be declared "optional", and a game runs without Steam (a build for a store
         // other than Steam, a computer without Valve's library). The engine logs the plugin as skipped, too.
         api->log(api, 2, error.c_str());
@@ -119,7 +179,7 @@ FA_PLUGIN_INIT(FA_PLUGIN_NAME) {
     // engine answers "unavailable" to remotePlay.sessions on a library that has not.
     // integrity (the session ticket a game server verifies) only when the library has GetAuthTicketForWebApi (SDK 1.57+).
     std::string services = "[\"achievements\",\"stats\",\"leaderboards\",\"cloudSave\",\"purchases\",\"overlay\","
-                           "\"presence\"";
+                           "\"presence\",\"ownership\"";
     if (s.remotePlay) services += ",\"remotePlay\"";
     if (s.SteamAPI_ISteamUser_GetAuthTicketForWebApi) services += ",\"integrity\"";
     services += "]";

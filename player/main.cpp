@@ -763,6 +763,7 @@ int main(int argc, char** argv) {
     // project is trusted and run with `factoria run`; the player cannot read the trust record and has no flag that skips it.
     if (fromExport) cfg.projectTrusted = [] { return true; };
     cfg.maxFrames = frames;
+    cfg.startupMessage = [](const std::string& message) { startup_error(message + "\n"); };  // a plugin ended the game
     cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     if (auto proj = fa::load_project(cfg.projectDir); proj.ok()) {

@@ -1229,9 +1229,12 @@ TEST_CASE("export settings: export.steam defaults, require_steam_for and the err
     auto none = parse_export_settings(parse(R"({"export": {}})"));
     CHECK_FALSE(none.settings.steam.app_id.has_value());
     CHECK_FALSE(none.settings.steam.require_steam.has_value());
-    CHECK(none.settings.steam.require_steam_for(true, true));  // on by default in a release export with the plugin
-    CHECK_FALSE(none.settings.steam.require_steam_for(false, true));
-    CHECK_FALSE(none.settings.steam.require_steam_for(true, false));
+    // The default needs an app id: without one nothing can restart through Steam, so it stays off.
+    CHECK_FALSE(none.settings.steam.require_steam_for(true, true));
+    auto withId = parse_export_settings(parse(R"({"export": {"steam": {"appId": 480}}})"));
+    CHECK(withId.settings.steam.require_steam_for(true, true));  // on by default in a release export with the plugin
+    CHECK_FALSE(withId.settings.steam.require_steam_for(false, true));
+    CHECK_FALSE(withId.settings.steam.require_steam_for(true, false));
 
     auto on = parse_export_settings(parse(R"({"export": {"steam": {"appId": 4294967295, "requireSteam": false}}})"));
     CHECK(on.errors.empty());
@@ -1248,7 +1251,7 @@ TEST_CASE("export settings: export.steam defaults, require_steam_for and the err
         parse_export_settings(parse(R"({"export": {"steam": {"appId": 480, "requireSteam": true}}})")).errors.empty());
 
     for (const char* bad : {R"({"appId": 0})", R"({"appId": -3})", R"({"appId": 4294967296})", R"({"appId": "480"})",
-                            R"({"appId": 480.5})"}) {
+                            R"({"appId": 480.5})", R"({"appId": 18446744073709551615})"}) {
         INFO(bad);
         auto r = parse_export_settings(parse((std::string(R"({"export": {"steam": )") + bad + "}}").c_str()));
         const ExportSettingsIssue* i = find_issue(r.errors, "/export/steam/appId");
@@ -1386,27 +1389,42 @@ TEST_CASE("export settings: saving keeps export.steam, export.web and signingCer
 
 TEST_CASE("export settings: project_ships_steam_plugin by name, by the plugin's own source, and by platform") {
     testing::TempDir tmp;
+    const std::string dir = tmp.path.string();
+    auto project_of = [](std::vector<PluginSettings> plugins, std::vector<std::string> platforms = {}) {
+        ProjectSettings project;
+        project.plugins = std::move(plugins);
+        project.platforms = std::move(platforms);
+        return project;
+    };
     PluginSettings named;
     named.name = "steam";
     named.path = "plugins/steam";
-    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "windows"));
-    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "linux"));
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "android"));
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "web"));
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {}, "windows"));
+    CHECK(project_ships_steam_plugin(dir, project_of({named}), "windows"));
+    CHECK(project_ships_steam_plugin(dir, project_of({named}), "linux"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({named}), "android"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({named}), "web"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({}), "windows"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({named}, {"linux"}), "windows"));  // the project's list
     named.platforms = {"macos"};
-    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "macos"));
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "windows"));
+    CHECK(project_ships_steam_plugin(dir, project_of({named}), "macos"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({named}), "windows"));
+    named.platforms.clear();
+
+    // Only what the export really copies counts: a plugin left out (allowMissingPlugins) ships nothing.
+    const std::vector<std::string> none;
+    const std::vector<std::string> steamShipped = {"steam"};
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({named}), "windows", &none));
+    CHECK(project_ships_steam_plugin(dir, project_of({named}), "windows", &steamShipped));
 
     PluginSettings renamed;
     renamed.name = "valve";
     renamed.path = "plugins/valve";
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {renamed}, "windows"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({renamed}), "windows"));
     testing::write_all((tmp.path / "plugins" / "valve" / "src" / "steam_loader.cpp").string(),
                        "// copy of the steam plugin");
-    CHECK(project_ships_steam_plugin(tmp.path.string(), {renamed}, "windows"));
+    CHECK(project_ships_steam_plugin(dir, project_of({renamed}), "windows"));
     PluginSettings other;
     other.name = "ads";
     other.path = "plugins/ads";
-    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {other}, "windows"));
+    CHECK_FALSE(project_ships_steam_plugin(dir, project_of({other}), "windows"));
 }

@@ -141,6 +141,11 @@ struct EngineConfig {
     // errors may say the player is older than the game's engine (ScriptSystem::set_exported_player). `factoria test` /
     // `run` / `mcp` and the editor leave it false: engine and player are one binary there.
     bool exportedPlayer = false;
+    // Windowed runs: called with a sentence for the player when a native plugin ended the game before it started (plugin API
+    // 6, api->request_quit with a message: "Start the game from Steam."). The exported player shows it where its platform has
+    // a way to (a message box on Windows when nobody reads the console) and always writes it to standard error and the log.
+    // Not set = only the log.
+    std::function<void(const std::string& message)> startupMessage;
     bool hotReload = true;  // watch scripts/scenes/assets (desktop, not headless)
     // Watch only the files that are replaced in place (materials, shader snippets, textures, fonts, models, audio clips
     // and songs: a song reloads in the MusicPlayers that play it) and leave scripts, scenes and locales alone. For
@@ -213,6 +218,15 @@ struct EngineConfig {
     std::function<bool()> projectTrusted;
 };
 
+// Why Engine::init returned false without an error: a native plugin asked the game to end before it started (plugin API 6,
+// api->request_quit; only an exported game obeys). The host shows `message` to the player when it is not empty and exits
+// with `exitCode`.
+struct StartupQuit {
+    std::string plugin;
+    int exitCode = 0;
+    std::string message;
+};
+
 class Engine final : public ScriptHost {
 public:
     Engine();
@@ -277,6 +291,9 @@ public:
     std::uint64_t frame_index() const;
     std::uint64_t fixed_step_index() const;  // fixed simulation steps run so far (frame(dt) runs 0..5 of them)
     bool quit_requested() const;
+    // Set when init() returned false because a plugin asked the game to end (the error text then says only that). The
+    // windowed run (start_game) and the player read it: exit code, message box. Empty otherwise.
+    const std::optional<StartupQuit>& startup_quit() const;
 
     // Applies one input-replay entry ({"press":[..],"release":[..],"keys":{..},"mouse":{..}}, format in
     // HeadlessRunOptions below) to the input state; problems (unknown names...) are appended to `problems`.

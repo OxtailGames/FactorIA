@@ -46,6 +46,7 @@ struct CallbackMsg;  // steam_types.h
     X(SteamAPI_ISteamApps_BIsDlcInstalled, bool, (void*, u32))                                                         \
     X(SteamAPI_ISteamApps_GetDLCCount, int, (void*))                                                                   \
     X(SteamAPI_ISteamApps_BGetDLCDataByIndex, bool, (void*, int, u32*, bool*, char*, int))                             \
+    X(SteamAPI_ISteamApps_BIsSubscribedApp, bool, (void*, u32))                                                        \
     /* ISteamUserStats */                                                                                              \
     X(SteamAPI_ISteamUserStats_GetStatInt32, bool, (void*, const char*, i32*))                                         \
     X(SteamAPI_ISteamUserStats_GetStatFloat, bool, (void*, const char*, float*))                                       \
@@ -81,6 +82,10 @@ struct CallbackMsg;  // steam_types.h
 //   ISteamRemotePlay                  Remote Play Together guests (SDK 1.49 and newer); all six functions or the service is off.
 //   ISteamUser::GetAuthTicketForWebApi  the session ticket a game server verifies (SDK 1.57 and newer): without it the
 //                                     "integrity" service is not offered and microtransactions cannot be checked.
+//   SteamAPI_RestartAppIfNecessary    starts the game through Steam when it was not started by it (export.steam.appId); without
+//                                     it the plugin cannot restart a game, and requireSteam alone still quits when Init fails.
+//   ISteamApps::BIsSubscribedFromFamilySharing, BIsSubscribedFromFreeWeekend  how the player owns the game (the "kind" of
+//                                     ownership.get): without them the kind is "purchased".
 //   ISteamUser::CancelAuthTicket      ends a session ticket the plugin issued (expired, never answered, the oldest of
 //                                     64 live ones, or the game exits: not on Windows, where Steam releases them when
 //                                     the process ends); without it the ticket lives until the game exits.
@@ -105,7 +110,10 @@ struct CallbackMsg;  // steam_types.h
     X(SteamAPI_ISteamRemotePlay_BGetSessionClientResolution, bool, (void*, u32, int*, int*))                           \
     /* HAuthTicket is a u32; the ticket itself arrives in GetTicketForWebApiResponse_t */                              \
     X(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))                                           \
-    X(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))
+    X(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))                                                        \
+    X(SteamAPI_RestartAppIfNecessary, bool, (u32))                                                                     \
+    X(SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing, bool, (void*))                                               \
+    X(SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend, bool, (void*))
 
 // The interface accessors of the SDK versions the plugin was checked against, newest first. Each interface is looked up
 // under its candidates in order; the first the library exports wins. Verified against the headers of SDK 1.58a, 1.59, 1.60,

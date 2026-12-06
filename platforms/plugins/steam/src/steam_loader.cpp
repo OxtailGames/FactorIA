@@ -271,7 +271,7 @@ std::string tried_names(const AccessorSpec& spec) {
     return out;
 }
 
-std::string init_failure(const SteamApi& api, int result, const char* sdkMessage) {
+std::string init_failure(const SteamApi& api, int result, const char* sdkMessage, bool enforced) {
     std::string out = "Steam did not start";
     if (sdkMessage && *sdkMessage) out += std::string(" (") + sdkMessage + ")";
     out += ". ";
@@ -290,9 +290,10 @@ std::string init_failure(const SteamApi& api, int result, const char* sdkMessage
                      "the game started in or in the project folder. "
                    : "The app id came from " + api.appIdSource + ". ";
     }
-    out += how_to_start_steam() +
-           " The game runs without Steam's services (the fake platform backend in development, none in an "
-           "exported game).";
+    out += how_to_start_steam();
+    out += enforced ? " This export requires Steam (export.steam.requireSteam), so the game quits."
+                    : " The game runs without Steam's services (the fake platform backend in development, none in an "
+                      "exported game).";
     return out;
 }
 
@@ -405,18 +406,24 @@ bool load_library(SteamApi& api, std::string& error) {
     return true;
 }
 
-bool start_steam(SteamApi& api, std::string& error) {
+StartOutcome start_steam(SteamApi& api, const StartPolicy& policy, std::string& error) {
+    // Before anything else of Steam: a game that Steam did not start is started again by Steam (it may then own the process's
+    // app id, overlay and DRM). true = Steam launches the game itself and this process must end; false = it was started by Steam
+    // (or steam_appid.txt / SteamAppId is set, which is why an export must never ship that file).
+    if (policy.enforced && policy.appId != 0 && api.SteamAPI_RestartAppIfNecessary &&
+        api.SteamAPI_RestartAppIfNecessary(policy.appId))
+        return StartOutcome::Restarting;
     api.appIdSource = prepare_app_id();
     if (api.SteamAPI_InitFlat) {
         char message[1024] = {0};  // k_cchMaxSteamErrMsg
         const int result = api.SteamAPI_InitFlat(message);
         if (result != kInitOk) {
-            error = init_failure(api, result, message);
-            return false;
+            error = init_failure(api, result, message, policy.enforced);
+            return StartOutcome::Failed;
         }
     } else if (!api.SteamAPI_Init()) {
-        error = init_failure(api, kInitFailedGeneric, "");
-        return false;
+        error = init_failure(api, kInitFailedGeneric, "", policy.enforced);
+        return StartOutcome::Failed;
     }
     // "ManualDispatch_Init: must be called after SteamAPI_Init, but before you use any of the other manual dispatch functions"
     // (steam_api.h). From here on the plugin pumps callbacks itself; SteamAPI_RunCallbacks must never be called.
@@ -442,7 +449,7 @@ bool start_steam(SteamApi& api, std::string& error) {
                 ": it does not match the client. Update "
                 "Steam, or use the redistributable of a checked SDK (" +
                 kCheckedSdk + ").";
-        return false;
+        return StartOutcome::Failed;
     }
     // Optional interfaces: an older client or library has none, and the service they give is then simply not offered. A
     // newer version than the ones listed is not probed for (the plugin has no warning to give about a service it can do
@@ -467,7 +474,7 @@ bool start_steam(SteamApi& api, std::string& error) {
         }
     }
     api.needsStatsRequest = api.SteamAPI_ISteamUserStats_RequestCurrentStats != nullptr;
-    return true;
+    return StartOutcome::Started;
 }
 
 }  // namespace steam_plugin

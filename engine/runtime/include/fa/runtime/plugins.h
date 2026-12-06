@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,13 @@ struct PluginTextInput {
     void* user = nullptr;
 };
 
+// What a plugin asked with api->request_quit (ABI version 6): the game ends before its first frame.
+struct PluginQuit {
+    std::string plugin;
+    int exitCode = 0;
+    std::string message;  // for the player ("" = nothing to say: a launcher restarted the game elsewhere)
+};
+
 struct PluginInstall {
     std::vector<std::string> problems;    // one teaching message per plugin that did not load; also logged as warnings
     std::vector<std::string> failed;      // the names of those plugins
@@ -68,6 +76,9 @@ struct PluginInstall {
     // What the plugins said with api->set_device_fact("steamDeck", v) (ABI version 4): -1 nobody said, else 0 or 1 (a plugin that
     // says 1 wins).
     int steamDeck = -1;
+    // The first request_quit of a plugin that loaded or failed to start (ABI version 6), set only when the gate says the
+    // game is an exported one (PluginGate::exportedGame); a plugin's request in any other run is logged and dropped.
+    std::optional<PluginQuit> quit;
     // At least one plugin of this platform was left out because the gate said the project is not trusted (the host can ask
     // again once the project is trusted, and start the engine over so they load). False when no plugin was due.
     bool heldBackForTrust = false;
@@ -81,6 +92,9 @@ struct PluginInstall {
 struct PluginGate {
     std::function<bool()> trusted;
     std::function<bool(const std::string& file, std::string& why)> libraryUnchanged;
+    // The game is an exported one: the player the export made, running the game that came with it (what
+    // api->is_exported_game answers, ABI version 6).
+    bool exportedGame = false;
 };
 
 // What Engine::init does: loads (once per process) the plugins `project` declares for this platform and installs what
