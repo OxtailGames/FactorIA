@@ -28,15 +28,16 @@ namespace {
 
 constexpr const char* kStoreFile = "appattest.jsonl";
 constexpr const char* kStoreLock = "journal.lock";  // the lock of the grants journal: one lock for the data folder
-constexpr std::size_t kMaxLineBytes = 4096;          // a line is about 200 bytes
-constexpr std::size_t kTailBytes = 32;               // the bytes read last, to see that the file was replaced
+constexpr std::size_t kMaxLineBytes = 4096;         // a line is about 200 bytes
+constexpr std::size_t kTailBytes = 32;              // the bytes read last, to see that the file was replaced
 constexpr std::uint32_t kKeepAliveBlocks = 64;
 
 std::FILE* open_for_append(const stdfs::path& p) {
 #ifdef _WIN32
     return ::_wfopen(fs::os_path(p).c_str(), L"ab");
 #else
-    const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);  // owner only: the keys of the players' devices
+    const int fd =
+        ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);  // owner only: the keys of the players' devices
     if (fd < 0) return nullptr;
     std::FILE* f = ::fdopen(fd, "ab");
     if (!f) ::close(fd);
@@ -56,10 +57,11 @@ bool flush_to_disk(std::FILE* f) {
 std::string base64_of(const crypto::Bytes& bytes) { return base64_encode(bytes.data(), bytes.size()); }
 
 Error lock_error(const ShareLock& lock) {
-    return Error{"Cannot take the data folder's lock: " +
-                     (lock.error().empty() ? std::string("the lock file could not be created") : lock.error()),
-                 "Another validator process may be stuck on the data folder, or the folder is read-only. Nothing was judged: "
-                 "the game asks again."};
+    return Error{
+        "Cannot take the data folder's lock: " +
+            (lock.error().empty() ? std::string("the lock file could not be created") : lock.error()),
+        "Another validator process may be stuck on the data folder, or the folder is read-only. Nothing was judged: "
+        "the game asks again."};
 }
 
 }  // namespace
@@ -71,9 +73,8 @@ AppAttestStoreLimits& app_attest_store_limits() {
 
 AppAttestKeyStore::~AppAttestKeyStore() = default;
 
-Result<std::unique_ptr<AppAttestKeyStore>> AppAttestKeyStore::open(const std::string& dataDir,
-                                                                   std::vector<std::string>* warnings,
-                                                                   AppAttestStoreLimits limits) {
+Result<std::unique_ptr<AppAttestKeyStore>>
+AppAttestKeyStore::open(const std::string& dataDir, std::vector<std::string>* warnings, AppAttestStoreLimits limits) {
     if (dataDir.empty())
         return make_error("The validator has no data folder for the App Attest keys.",
                           "Pass dataDir (the folder where the journal of grants is kept).");
@@ -103,12 +104,12 @@ Result<std::unique_ptr<AppAttestKeyStore>> AppAttestKeyStore::open(const std::st
         const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
         if (!permissionError && (status.permissions() & others) != stdfs::perms::none) {
             stdfs::permissions(fs::os_path(dir / kStoreFile), others, stdfs::perm_options::remove, permissionError);
-            const std::string text = permissionError
-                                         ? "The App Attest key file " + s->path_ +
-                                               " can be read by other users and its permissions could not be changed (" +
-                                               permissionError.message() + "): run chmod 600 on it."
-                                         : "The App Attest key file " + s->path_ +
-                                               " could be read by other users: its permissions are now owner-only.";
+            const std::string text =
+                permissionError ? "The App Attest key file " + s->path_ +
+                                      " can be read by other users and its permissions could not be changed (" +
+                                      permissionError.message() + "): run chmod 600 on it."
+                                : "The App Attest key file " + s->path_ +
+                                      " could be read by other users: its permissions are now owner-only.";
             FA_WARN("validator", "{}", text);
             if (warnings) warnings->push_back(text);
         }
@@ -139,7 +140,8 @@ Result<void> AppAttestKeyStore::catch_up_locked(std::vector<std::string>* warnin
         replaced = static_cast<std::size_t>(in.gcount()) != now.size() || now != tail_;
     }
     if (replaced) {
-        FA_WARN("validator", "The App Attest key file {} was replaced while the server was running: reading it again.", path_);
+        FA_WARN("validator", "The App Attest key file {} was replaced while the server was running: reading it again.",
+                path_);
         keys_.clear();
         offset_ = 0;
         lines_ = 0;
@@ -156,7 +158,8 @@ Result<void> AppAttestKeyStore::catch_up_locked(std::vector<std::string>* warnin
         ++lines_;
         if (line.empty() && !oversize) return;
         const Json j = oversize ? Json() : parse_json_lenient(line);
-        const auto keyId = j.is_object() && j.contains("keyId") && j["keyId"].is_string() ? j["keyId"].get<std::string>() : "";
+        const auto keyId =
+            j.is_object() && j.contains("keyId") && j["keyId"].is_string() ? j["keyId"].get<std::string>() : "";
         const bool counterOk = j.is_object() && j.contains("counter") && j["counter"].is_number_unsigned() &&
                                j["counter"].get<std::uint64_t>() <= 0xFFFFFFFFull;
         if (keyId.empty() || !counterOk) {
@@ -234,10 +237,11 @@ Result<void> AppAttestKeyStore::append_locked(const Json& line) {
         std::vector<std::string> ignored;
         compact_locked(&ignored);
         if (offset_ + text.size() > limits_.maxBytes)
-            return make_error("The App Attest key file '" + path_ + "' holds " + std::to_string(offset_) +
-                                  " bytes for " + std::to_string(keys_.size()) + " keys, its limit.",
-                              "Archive appattest.jsonl in the data folder and start a new one: the devices attest their keys "
-                              "again (App Attest keys are made once per install, and the attestation is in every token).");
+            return make_error(
+                "The App Attest key file '" + path_ + "' holds " + std::to_string(offset_) + " bytes for " +
+                    std::to_string(keys_.size()) + " keys, its limit.",
+                "Archive appattest.jsonl in the data folder and start a new one: the devices attest their keys "
+                "again (App Attest keys are made once per install, and the attestation is in every token).");
     }
     std::FILE* f = open_for_append(fs::path_from_utf8(path_));
     if (!f)
@@ -262,7 +266,8 @@ void AppAttestKeyStore::compact_locked(std::vector<std::string>* warnings) {
     };
     std::string text;
     for (const auto& [keyId, key] : keys_) {
-        Json line = Json::object({{"keyId", keyId}, {"publicKey", base64_of(key.publicKey.ecPoint)}, {"counter", key.counter}});
+        Json line =
+            Json::object({{"keyId", keyId}, {"publicKey", base64_of(key.publicKey.ecPoint)}, {"counter", key.counter}});
         text += line.dump(-1, ' ', false, Json::error_handler_t::replace);
         text.push_back('\n');
     }
@@ -280,7 +285,8 @@ void AppAttestKeyStore::compact_locked(std::vector<std::string>* warnings) {
         if (f) std::fclose(f);
         if (!written) {
             stdfs::remove(fs::os_path(temp), ec);
-            warn("The App Attest key file " + path_ + " could not be compacted (the temporary file cannot be written).");
+            warn("The App Attest key file " + path_ +
+                 " could not be compacted (the temporary file cannot be written).");
             return;
         }
     }
@@ -325,23 +331,24 @@ const StoredAppKey* AppAttestKeyStore::Session::find(const std::string& keyId) c
 
 Result<void> AppAttestKeyStore::Session::add(const std::string& keyId, const StoredAppKey& key, std::int64_t nowMs) {
     if (store_.keys_.size() >= store_.limits_.maxKeys && !store_.keys_.count(keyId))
-        return make_error("The validator already knows " + std::to_string(store_.keys_.size()) +
-                              " App Attest keys, the most it keeps.",
-                          "Archive appattest.jsonl in the data folder and start a new one: the devices attest their keys "
-                          "again with their next token.");
-    Json line = Json::object({{"keyId", keyId},
-                              {"publicKey", base64_of(key.publicKey.ecPoint)},
-                              {"counter", key.counter},
-                              {"at", nowMs}});
+        return make_error(
+            "The validator already knows " + std::to_string(store_.keys_.size()) +
+                " App Attest keys, the most it keeps.",
+            "Archive appattest.jsonl in the data folder and start a new one: the devices attest their keys "
+            "again with their next token.");
+    Json line = Json::object(
+        {{"keyId", keyId}, {"publicKey", base64_of(key.publicKey.ecPoint)}, {"counter", key.counter}, {"at", nowMs}});
     if (auto r = store_.append_locked(line); !r.ok()) return r;
     store_.keys_[keyId] = key;
     return {};
 }
 
-Result<void> AppAttestKeyStore::Session::set_counter(const std::string& keyId, std::uint32_t counter, std::int64_t nowMs) {
+Result<void> AppAttestKeyStore::Session::set_counter(const std::string& keyId, std::uint32_t counter,
+                                                     std::int64_t nowMs) {
     const auto it = store_.keys_.find(keyId);
     if (it == store_.keys_.end())
-        return make_error("The App Attest key " + keyId + " is not in the key file.", "Ask again with the key's attestation.");
+        return make_error("The App Attest key " + keyId + " is not in the key file.",
+                          "Ask again with the key's attestation.");
     Json line = Json::object({{"keyId", keyId}, {"counter", counter}, {"at", nowMs}});
     if (auto r = store_.append_locked(line); !r.ok()) return r;
     it->second.counter = counter;

@@ -941,6 +941,34 @@ TEST_CASE("purchase: integrity.require refuses a missing token, a bad verdict an
     CHECK(f.app->journal().size() == 1);
 }
 
+TEST_CASE("purchase: a restore of several purchases sends one token per purchase and every one is granted and judged") {
+    // The engine's purchase gate sends each restored purchase as its own request with its own token and challenge (a token is
+    // used once), one after the other.
+    for (const bool require : {true, false}) {
+        INFO("require: " << require);
+        Fixture f(Fixture::standard(Fixture::integrity_on(require)));
+        for (int i = 1; i <= 3; ++i) {
+            const std::string challenge = "restore-challenge-00000" + std::to_string(i);
+            f.world.answers(payload_for(challenge));
+            const auto a = f.post("/v1/purchase",
+                                  f.purchase_body("purchase-token-" + std::to_string(i),
+                                                  "play-integrity-token-100" + std::to_string(i), challenge),
+                                  "purchase");
+            REQUIRE_MESSAGE(a.verified.ok, a.verified.message);
+            CHECK(a.verified.payload["integrity"]["judged"] == true);
+            CHECK(a.verified.payload["integrity"]["ok"] == true);
+        }
+        CHECK(f.app->journal().size() == 3);
+        const std::string journal = f.read_file("grants.jsonl");
+        std::size_t judged = 0;
+        for (std::size_t at = journal.find("\"judged\":true"); at != std::string::npos;
+             at = journal.find("\"judged\":true", at + 1))
+            ++judged;
+        CHECK(judged == 3);
+        CHECK(journal.find("proof_reused") == std::string::npos);
+    }
+}
+
 TEST_CASE("purchase: the verdict survives a restart of the validator as a summary") {
     Fixture f(Fixture::standard(Fixture::integrity_on(false)));
     const std::string challenge = "challenge-0000000001";

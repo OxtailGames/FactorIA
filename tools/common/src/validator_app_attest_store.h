@@ -42,7 +42,8 @@ struct StoredAppKey {
 class AppAttestKeyStore {
 public:
     // Opens (creates) <dataDir>/appattest.jsonl and loads it. `warnings` gets one sentence per skipped line.
-    static Result<std::unique_ptr<AppAttestKeyStore>> open(const std::string& dataDir, std::vector<std::string>* warnings,
+    static Result<std::unique_ptr<AppAttestKeyStore>> open(const std::string& dataDir,
+                                                           std::vector<std::string>* warnings,
                                                            AppAttestStoreLimits limits = app_attest_store_limits());
     ~AppAttestKeyStore();
 
