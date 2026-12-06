@@ -1526,10 +1526,15 @@ TEST_CASE(
     REQUIRE(after.refusal.has_value());
     CHECK(after.refusal->code == "proof_reused");
     CHECK(after.refusal->httpStatus == 403);
-    // a transaction that was granted before is asked again with its token: not claimed, so no proof_reused
+    // a transaction that was granted before is asked again with the SAME token: not claimed (so no proof_reused), but the
+    // assertion's counter is spent, so the judge says so and, with `require`, the purchase is refused. The engine does not
+    // do this: it asks for a token of its own for every purchase of a restore (a new assertion, a higher counter).
     auto asked = judge_purchase_integrity(judges, "apple", token, challenge, f.clock + 2000, false);
-    CHECK(asked.record["judged"] == false);  // its counter is spent: the judge says so, the route keeps the grant
+    CHECK(asked.record["judged"] == false);
     CHECK(asked.record["error"] == "assertion_replay");
+    REQUIRE(asked.refusal.has_value());
+    CHECK(asked.refusal->code == "assertion_replay");
+    CHECK(asked.refusal->httpStatus == 403);
     // a claim that is not committed is released: the token may be tried again
     ValidatorJudges& mutableJudges = f.app->checkers().judges();
     {
@@ -1543,6 +1548,30 @@ TEST_CASE(
     CHECK_FALSE(mutableJudges.claim_proof("hash-1", f.clock + 1000).held());
     // a proof is remembered for maxAgeSeconds, then forgotten
     CHECK(mutableJudges.claim_proof("hash-1", f.clock + 301 * 1000).held());
+}
+
+TEST_CASE(
+    "judges: a restore of several purchases, one App Attest token each, is judged and granted with require on or off") {
+    // The engine's purchase gate sends every purchase of a restore as its own request with its own challenge and token (an
+    // assertion with the next counter), one after the other; an Apple restore re-signs each transaction.
+    for (const bool require : {true, false}) {
+        INFO("require: " << require);
+        JudgeFixture f(JudgeFixture::config(JudgeFixture::integrity(require)));
+        REQUIRE_MESSAGE(f.app != nullptr, f.error);
+        const ValidatorJudges& judges = f.app->checkers().judges();
+        for (std::uint32_t i = 1; i <= 3; ++i) {
+            const std::string challenge = "restore-challenge-000000" + std::to_string(i);
+            const std::string token = appattest_token(f.device, challenge, i, i == 1);
+            auto judged = judge_purchase_integrity(judges, "apple", token, challenge, f.clock + i);
+            INFO("purchase " << i);
+            REQUIRE_MESSAGE(!judged.refusal.has_value(), (judged.refusal ? judged.refusal->message : std::string()));
+            CHECK(judged.record["judged"] == true);
+            CHECK(judged.record["ok"] == true);
+            CHECK(judged.record["counter"] == i);
+            REQUIRE(judged.claim.held());
+            judged.claim.commit();
+        }
+    }
 }
 
 TEST_CASE("validator.json: the Apple judges' settings are checked with a JSON pointer, a hint and a suggestion") {

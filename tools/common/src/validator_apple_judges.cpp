@@ -50,34 +50,41 @@ class AppTransactionJudge final : public IntegrityJudge {
 public:
     std::string kind() const override { return "appTransaction"; }
     // Not a purchase's integrity token (a purchase carries a StoreKit transaction already): ownership proofs only.
-    bool single_use() const override { return false; }  // Apple signs one for the install; the same text is valid every time
+    bool single_use() const override {
+        return false;
+    }  // Apple signs one for the install; the same text is valid every time
 
-    Result<void> configure(const Json& section, const std::string& pointer, const IntegrityConfigContext& context) override {
+    Result<void> configure(const Json& section, const std::string& pointer,
+                           const IntegrityConfigContext& context) override {
         if (!section.is_object() || !section.empty())
-            return make_error(pointer + ": the appTransaction judge takes no settings, got " + clip(section.dump(), 40) + ".",
-                              "Write \"appTransaction\": {}. It judges against the bundleId and allowSandbox of the \"apple\" "
-                              "section, so the bundle id is written once.");
+            return make_error(
+                pointer + ": the appTransaction judge takes no settings, got " + clip(section.dump(), 40) + ".",
+                "Write \"appTransaction\": {}. It judges against the bundleId and allowSandbox of the \"apple\" "
+                "section, so the bundle id is written once.");
         const Json& apple = context.appleSection;
         const Json bundle = apple.is_object() && apple.contains("bundleId") ? apple["bundleId"] : Json();
         if (!bundle.is_string() || bundle.get<std::string>().empty())
-            return make_error(pointer + ": the appTransaction judge needs the \"apple\" section's bundleId, and there is none.",
-                              "Add \"apple\": {\"bundleId\": \"com.example.game\"} to validator.json (the bundle id of the app "
-                              "whose installs count as owning it).");
+            return make_error(
+                pointer + ": the appTransaction judge needs the \"apple\" section's bundleId, and there is none.",
+                "Add \"apple\": {\"bundleId\": \"com.example.game\"} to validator.json (the bundle id of the app "
+                "whose installs count as owning it).");
         bundleId_ = bundle.get<std::string>();
-        if (const auto it = apple.find("allowSandbox"); it != apple.end() && it->is_boolean()) allowSandbox_ = it->get<bool>();
+        if (const auto it = apple.find("allowSandbox"); it != apple.end() && it->is_boolean())
+            allowSandbox_ = it->get<bool>();
         return {};
     }
 
     std::string describe() const override {
-        return "AppTransactions of " + bundleId_ + " are checked against Apple Root CA - G3 (a bearer token: bound to the install, not to " +
+        return "AppTransactions of " + bundleId_ +
+               " are checked against Apple Root CA - G3 (a bearer token: bound to the install, not to " +
                "the request)" + (allowSandbox_ ? "; sandbox, TestFlight and Xcode installs are accepted" : "");
     }
 
     IntegrityOutcome judge(const IntegrityRequest& request) const override {
         if (request.token.empty())
-            return IntegrityOutcome::refused(bad_token("The proof has no token.",
-                                                       "Send the AppTransaction's `jwsRepresentation` (the Apple plugin's "
-                                                       "platform.ownership() sends it)."));
+            return IntegrityOutcome::refused(bad_token(
+                "The proof has no token.", "Send the AppTransaction's `jwsRepresentation` (the Apple plugin's "
+                                           "platform.ownership() sends it)."));
         const AppleProof<AppTransactionInfo> info = verify_app_transaction(request.token, request.nowMs);
         if (!info.ok()) return IntegrityOutcome::refused(refusal_of(info.error()));
         const std::optional<AppleProofError> refused = app_transaction_ownership(*info, bundleId_, allowSandbox_);
@@ -95,7 +102,8 @@ public:
         f["environment"] = info->environment;
         f["appleEnvironment"] = clip(info->appleEnvironment, 32);
         if (info->appAppleId) f["appAppleId"] = *info->appAppleId;
-        if (!info->originalApplicationVersion.empty()) f["originalApplicationVersion"] = clip(info->originalApplicationVersion, 64);
+        if (!info->originalApplicationVersion.empty())
+            f["originalApplicationVersion"] = clip(info->originalApplicationVersion, 64);
         if (info->originalPurchaseDateMs) f["originalPurchaseDateMs"] = *info->originalPurchaseDateMs;
         if (info->preorderDateMs) f["preorderDateMs"] = *info->preorderDateMs;
         f["receiptCreationDateMs"] = info->receiptCreationDateMs;
@@ -134,8 +142,8 @@ std::optional<CheckRefusal> parse_token(const std::string& token, ParsedToken& o
     const std::string hint =
         "Send the token the Apple plugin's integrity.token returned (base64url of a JSON document), unchanged.";
     if (token.size() > kMaxTokenBytes)
-        return bad_token("The token is " + std::to_string(token.size()) + " bytes; at most " + std::to_string(kMaxTokenBytes) +
-                             " are read.",
+        return bad_token("The token is " + std::to_string(token.size()) + " bytes; at most " +
+                             std::to_string(kMaxTokenBytes) + " are read.",
                          hint);
     const auto bytes = crypto::base64url_decode(token);
     if (!bytes) return bad_token("The token is not unpadded base64url: " + bytes.error().message, hint);
@@ -147,7 +155,8 @@ std::optional<CheckRefusal> parse_token(const std::string& token, ParsedToken& o
     if (const auto v = doc.find("v"); v == doc.end() || !v->is_number_integer() || v->get<long long>() != 1)
         return wrong("/v", "must be the number 1 (the only version of the token this validator reads)");
     std::string kind, assertion, attestation, challenge;
-    if (text_of(doc, "kind", kind) != Member::Text || kind != "appAttest") return wrong("/kind", "must be \"appAttest\"");
+    if (text_of(doc, "kind", kind) != Member::Text || kind != "appAttest")
+        return wrong("/kind", "must be \"appAttest\"");
     if (text_of(doc, "keyId", out.keyId) != Member::Text || out.keyId.empty() || out.keyId.size() > 64)
         return wrong("/keyId", "must be the key id text `generateKey` returned (44 characters of base64)");
     if (text_of(doc, "assertion", assertion) != Member::Text || assertion.empty())
@@ -161,7 +170,8 @@ std::optional<CheckRefusal> parse_token(const std::string& token, ParsedToken& o
         auto b = crypto::base64_decode_strict(attestation);
         if (!b) return wrong("/attestation", "is not standard base64 (" + b.error().message + ")");
         out.attestation = std::move(*b);
-        if (text_of(doc, "attestationChallenge", challenge) != Member::Text || challenge.empty() || challenge.size() > 500)
+        if (text_of(doc, "attestationChallenge", challenge) != Member::Text || challenge.empty() ||
+            challenge.size() > 500)
             return wrong("/attestationChallenge",
                          "must be the challenge text the attestation was made for (the plugin keeps it with the key)");
         out.attestationChallenge = challenge;
@@ -170,8 +180,9 @@ std::optional<CheckRefusal> parse_token(const std::string& token, ParsedToken& o
 }
 
 CheckRefusal store_unavailable(const std::string& what) {
-    return CheckRefusal{"integrity_store_unavailable", "The validator cannot use its App Attest key file: " + what,
-                        "Nothing was judged; the game asks again. If it keeps failing, the data folder needs attention.", true, 503};
+    return CheckRefusal{
+        "integrity_store_unavailable", "The validator cannot use its App Attest key file: " + what,
+        "Nothing was judged; the game asks again. If it keeps failing, the data folder needs attention.", true, 503};
 }
 
 class AppAttestJudge final : public IntegrityJudge {
@@ -179,31 +190,37 @@ public:
     std::string kind() const override { return "appAttest"; }
     std::string store() const override { return "apple"; }
 
-    Result<void> configure(const Json& section, const std::string& pointer, const IntegrityConfigContext& context) override {
+    Result<void> configure(const Json& section, const std::string& pointer,
+                           const IntegrityConfigContext& context) override {
         static const std::vector<std::string> keys = {"appId", "environment"};
         if (!section.is_object())
-            return make_error(pointer + ": the appAttest section must be an object.",
-                              "Write \"appAttest\": {\"appId\": \"ABCDE12345.com.example.game\"}: the Team ID, a dot and the "
-                              "bundle id (docs/platform/PLATFORM_VALIDATOR_STORES.md, \"App Attest and AppTransaction\").");
+            return make_error(
+                pointer + ": the appAttest section must be an object.",
+                "Write \"appAttest\": {\"appId\": \"ABCDE12345.com.example.game\"}: the Team ID, a dot and the "
+                "bundle id (docs/platform/PLATFORM_VALIDATOR_STORES.md, \"App Attest and AppTransaction\").");
         for (auto it = section.begin(); it != section.end(); ++it)
             if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
                 return make_error(pointer + "/" + it.key() + ": unknown key of the appAttest judge.",
                                   did_you_mean(it.key(), keys) + " The keys are appId and environment.");
         const auto id = section.find("appId");
         if (id == section.end() || !id->is_string())
-            return make_error(pointer + "/appId: " + (id == section.end() ? "missing" : "must be a string, got " + clip(id->dump(), 40)) +
-                                  ".",
-                              "Write the Team ID and the bundle id joined by a dot, for example \"ABCDE12345.com.example.game\" "
-                              "(Team ID: developer.apple.com, Membership details). App Attest binds every key to it.");
+            return make_error(
+                pointer + "/appId: " +
+                    (id == section.end() ? "missing" : "must be a string, got " + clip(id->dump(), 40)) + ".",
+                "Write the Team ID and the bundle id joined by a dot, for example \"ABCDE12345.com.example.game\" "
+                "(Team ID: developer.apple.com, Membership details). App Attest binds every key to it.");
         if (auto bad = check_app_attest_app_id(id->get<std::string>()))
             return make_error(pointer + "/appId: " + bad->message, bad->hint);
         appId_ = id->get<std::string>();
         if (context.appleSection.is_object()) {
             const auto bundle = context.appleSection.find("bundleId");
-            if (bundle != context.appleSection.end() && bundle->is_string() && appId_.substr(11) != bundle->get<std::string>())
+            if (bundle != context.appleSection.end() && bundle->is_string() &&
+                appId_.substr(11) != bundle->get<std::string>())
                 return make_error(pointer + "/appId: the bundle id of \"" + appId_ + "\" is \"" + appId_.substr(11) +
-                                      "\", and the \"apple\" section's bundleId is \"" + bundle->get<std::string>() + "\".",
-                                  "Both must name the same app: write the bundleId of the apple section after the Team ID and a dot.");
+                                      "\", and the \"apple\" section's bundleId is \"" + bundle->get<std::string>() +
+                                      "\".",
+                                  "Both must name the same app: write the bundleId of the apple section after the Team "
+                                  "ID and a dot.");
         }
         if (const auto it = section.find("environment"); it != section.end()) {
             const std::string text = it->is_string() ? it->get<std::string>() : std::string();
@@ -212,18 +229,22 @@ public:
             else if (text == "development")
                 environment_ = AppAttestEnvironment::Development;
             else
-                return make_error(pointer + "/environment: must be \"production\" or \"development\", got " + clip(it->dump(), 40) + ".",
-                                  did_you_mean(text, kEnvironments) +
-                                      " \"production\" is what the App Store and TestFlight builds attest with; \"development\" "
-                                      "is a build run from Xcode (the entitlement com.apple.developer.devicecheck."
-                                      "appattest-environment is development).");
+                return make_error(
+                    pointer + "/environment: must be \"production\" or \"development\", got " + clip(it->dump(), 40) +
+                        ".",
+                    did_you_mean(text, kEnvironments) +
+                        " \"production\" is what the App Store and TestFlight builds attest with; \"development\" "
+                        "is a build run from Xcode (the entitlement com.apple.developer.devicecheck."
+                        "appattest-environment is development).");
         }
         return {};
     }
 
     std::string describe() const override {
-        return "App Attest of " + appId_ + " (" + (environment_ == AppAttestEnvironment::Production ? "production" : "development") +
-               " keys): each key is attested once against Apple's App Attestation Root CA, then every assertion must carry a counter "
+        return "App Attest of " + appId_ + " (" +
+               (environment_ == AppAttestEnvironment::Production ? "production" : "development") +
+               " keys): each key is attested once against Apple's App Attestation Root CA, then every assertion must "
+               "carry a counter "
                "above the last (keys in appattest.jsonl)";
     }
 
@@ -235,7 +256,9 @@ public:
     }
 
     IntegrityOutcome judge(const IntegrityRequest& request) const override {
-        if (!store_) return IntegrityOutcome::refused(store_unavailable("it was not opened (the validator did not start the judge)."));
+        if (!store_)
+            return IntegrityOutcome::refused(
+                store_unavailable("it was not opened (the validator did not start the judge)."));
         ParsedToken token;
         if (std::optional<CheckRefusal> bad = parse_token(request.token, token)) return IntegrityOutcome::refused(*bad);
         IntegrityVerdict v;
@@ -256,13 +279,16 @@ public:
             key = *known;
         } else {
             if (token.attestation.empty())
-                return IntegrityOutcome::refused(CheckRefusal{
-                    "unknown_key",
-                    "This validator has not seen the App Attest key " + clip(token.keyId, 64) + ", and the token has no attestation.",
-                    "A key is attested once: the token of its first use must carry `attestation` and `attestationChallenge`. The "
-                    "Apple plugin sends both in every token, so a token made by an older plugin needs updating (platform.add_backend "
-                    "{\"backend\": \"apple\"}).",
-                    false, 403});
+                return IntegrityOutcome::refused(CheckRefusal{"unknown_key",
+                                                              "This validator has not seen the App Attest key " +
+                                                                  clip(token.keyId, 64) +
+                                                                  ", and the token has no attestation.",
+                                                              "A key is attested once: the token of its first use must "
+                                                              "carry `attestation` and `attestationChallenge`. The "
+                                                              "Apple plugin sends both in every token, so a token made "
+                                                              "by an older plugin needs updating (platform.add_backend "
+                                                              "{\"backend\": \"apple\"}).",
+                                                              false, 403});
             session.value().reset();  // the attestation's chain is checked without the key file's lock held
             AppAttestRequest attest;
             attest.keyId = token.keyId;

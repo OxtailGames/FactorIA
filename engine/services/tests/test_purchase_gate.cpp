@@ -20,7 +20,8 @@ const char* kCatalog = R"({
   "purchases": { "validate": true },
   "products": [
     { "id": "gems_100", "type": "consumable", "title": "100 gems", "price": 0.99, "ids": { "fake": "com.studio.gems100" } },
-    { "id": "remove_ads", "type": "nonConsumable", "title": "Remove ads", "price": 2.99 }
+    { "id": "remove_ads", "type": "nonConsumable", "title": "Remove ads", "price": 2.99 },
+    { "id": "extra_levels", "type": "nonConsumable", "title": "Extra levels", "price": 1.99 }
   ]
 })";
 
@@ -303,6 +304,43 @@ TEST_CASE("purchase gate: the integrity token of the backend rides along with th
     CHECK(g.ps.take_answers().empty());
     g.gate->answer(ScriptedGate::granted(sent));
     CHECK(g.settle().size() == 1);
+}
+
+TEST_CASE(
+    "purchase gate: a restore asks one integrity token per purchase and sends the purchases one after the other") {
+    Game g;
+    g.gate->challenge = "AAAAAAAAAAAAAAAAAAAAAA";
+    for (const char* id : {"remove_ads", "extra_levels"}) {
+        g.start_held("purchases.buy", Json::object({{"id", id}}));
+        g.settle();
+        g.gate->answer(ScriptedGate::granted(g.gate->held[g.gate->answered].request));
+        REQUIRE(g.settle().size() == 1);
+    }
+    const std::size_t before = g.gate->held.size();
+
+    // A token is used once (a Play Integrity token, an App Attest assertion with its counter): the restore must not send one
+    // token with every entry, and the entries go in order, so a counter rises in the order the validator sees it.
+    const std::uint64_t id = g.start_held("purchases.restore", Json::object());
+    g.settle();
+    REQUIRE(g.gate->waiting() == 1);
+    const PurchaseGateRequest first = g.gate->answer(ScriptedGate::granted(g.gate->held[before].request));
+    CHECK(g.ps.take_answers().empty());  // the restore waits for the second entry
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 2);
+    REQUIRE(g.gate->waiting() == 1);
+    const PurchaseGateRequest second = g.gate->held[before + 1].request;
+    CHECK_FALSE(first.integrityToken.empty());
+    CHECK_FALSE(second.integrityToken.empty());
+    CHECK(first.integrityToken != second.integrityToken);
+    CHECK(first.integrityChallenge == "AAAAAAAAAAAAAAAAAAAAAA");
+    CHECK(second.integrityChallenge == "AAAAAAAAAAAAAAAAAAAAAA");
+    CHECK(first.transactionId != second.transactionId);
+    g.gate->answer(ScriptedGate::granted(second));
+    const auto answers = g.settle();
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].id == id);
+    REQUIRE(answers[0].ok);
+    CHECK(answers[0].result.size() == 2);
 }
 
 TEST_CASE("purchase gate: a gate that is replaced or a session that is reset drops the purchases waiting for it") {
