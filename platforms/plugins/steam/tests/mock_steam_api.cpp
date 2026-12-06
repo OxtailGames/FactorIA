@@ -659,6 +659,9 @@ MOCK_API u64 SteamAPI_ISteamUser_GetSteamID(void* self) {
     return g.steamId;
 }
 
+// The legacy variant has no web API tickets either (SDK 1.57 added them: a library without them offers no "integrity" service, and
+// an ownership.get with a nonce answers without a proof).
+#if !defined(MOCK_LEGACY)
 MOCK_API u32 SteamAPI_ISteamUser_GetAuthTicketForWebApi(void* self, const char* identity) {
     expect(self, &g_user, "ISteamUser::GetAuthTicketForWebApi");
     const std::string id = identity ? identity : "";
@@ -680,6 +683,7 @@ MOCK_API void SteamAPI_ISteamUser_CancelAuthTicket(void* self, u32 ticket) {
     record("CancelAuthTicket " + std::to_string(ticket));
     log_line("CancelAuthTicket " + std::to_string(ticket));
 }
+#endif
 
 // ISteamFriends.
 MOCK_API const char* SteamAPI_ISteamFriends_GetPersonaName(void* self) {
@@ -1095,8 +1099,10 @@ MOCK_CHECK_SIGNATURE(SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend, bool, (vo
 MOCK_CHECK_SIGNATURE(SteamAPI_RestartAppIfNecessary, bool, (u32))
 #endif
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck, bool, (void*))
+#if !defined(MOCK_LEGACY)
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))
+#endif
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamInBigPictureMode, bool, (void*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_ShowFloatingGamepadTextInput, bool, (void*, int, int, int, int, int))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_DismissFloatingGamepadTextInput, bool, (void*))

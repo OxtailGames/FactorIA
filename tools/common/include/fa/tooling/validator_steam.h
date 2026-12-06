@@ -29,7 +29,8 @@ void set_steam_hooks(SteamHooks hooks);
 
 // The answer of steam_resolve_ticket: the player's SteamID64, or the refusal to give the game.
 struct SteamTicketResult {
-    std::string steamId;  // the 17-digit SteamID64 Steam proves for the ticket; empty when the ticket was refused
+    std::string steamId;      // the 17-digit SteamID64 Steam proves for the ticket; empty when the ticket was refused
+    std::string steamReason;  // when Steam itself refused the ticket: its own words (clipped, one line), for a message
     CheckRefusal
         refusal;  // set when steamId is empty: code, message, hint, retryable and httpStatus, ready for ctx.error
     bool ok() const { return !steamId.empty(); }

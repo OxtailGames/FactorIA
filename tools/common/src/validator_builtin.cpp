@@ -14,6 +14,7 @@ void register_builtin_validator_parts(ValidatorCheckers& checkers, ValidatorRout
     register_steam_checker(checkers);
     register_play_integrity_judge(checkers.judges());
     register_apple_judges(checkers.judges());
+    register_steam_ticket_judge(checkers.judges());
     register_health_route(routes);
     register_purchase_route(routes);
     register_ownership_route(routes);

@@ -54,9 +54,13 @@ struct Backend {
     // requests that wait for their ticket (HAuthTicket -> request).
     std::map<u64, std::string> orders;
     // A request that waits for its ticket, and since when (it is cancelled and rejected when Steam never answers).
+    // `ownership`: the request is an ownership.get, which answers `local` (the licence the Steam client reports) with the ticket
+    // as its proof, or without it when the ticket does not come in time or fails: a ticket is never what makes ownership.get fail.
     struct PendingTicket {
         FaRequest* request = nullptr;
         std::chrono::steady_clock::time_point since;
+        bool ownership = false;
+        Json local;
     };
     std::map<u32, PendingTicket> tickets;
     // The tickets handed to the game, and when each was given: every one stays valid for the server to verify (the

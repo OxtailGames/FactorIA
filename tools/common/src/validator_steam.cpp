@@ -181,6 +181,11 @@ public:
         return api_.authenticate_ticket(ticket, identity);
     }
 
+    SteamOwnershipResult check_app_ownership(const std::string& steamId, const std::string& app) const override {
+        return api_.check_app_ownership(steamId, app);
+    }
+    const std::string& app_id() const override { return api_.appId; }
+
     const SteamApi& api() const { return api_; }
     const std::string& currency() const { return currency_; }
     const std::string& language() const { return language_; }

@@ -383,3 +383,59 @@ the checker ask again forever instead of answering `transaction_not_found`), `Qu
 **`platform.purchases.validate` off is not safe for Steam.** The checker is what calls `FinalizeTxn`. With validation off the game
 trusts the plugin's `purchase` event, and the order stays `Approved` at Steam: the player is **never charged** (Steam cancels an
 approved order that is not finalised) while the game has granted the item. Keep validation on for a Steam game that sells items.
+
+#### Steam ownership: the `steamTicket` judge
+
+`POST /v1/ownership` can judge a Steam session ticket (see [Ownership proofs](PLATFORM_VALIDATOR.md#ownership-proofs)). It needs the `steam`
+section above (the publisher key is what asks Steam) and a line in `integrity`; nothing else is configured:
+
+```json
+{
+  "steam": { "appId": "480", "publisherKeyEnv": "STEAM_PUBLISHER_KEY" },
+  "integrity": { "steamTicket": { "dlcAppIds": ["1234560", "1234561"] } }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `integrity.steamTicket` | An object turns the judge on; the server does not start when the `steam` section is missing or switched off (the error names `/integrity/steamTicket`). It judges the `appId` of the `steam` section. |
+| `integrity.steamTicket.dlcAppIds` | Optional list of up to 64 DLC app ids (text or whole numbers, no repeats) whose ownership the answer reports as `dlc`. Without it `dlc` is `[]`. |
+
+The game's side is the Steam plugin: `platform.ownership()` asks Steam for a web API session ticket (`GetAuthTicketForWebApi`) with the
+request's nonce as its **identity**, and sends `proof: {kind: "steamTicket", token: <the ticket as hex>}`. If Steam gives no ticket
+within 20 seconds, or the Steam library cannot make one, there is no proof and the game keeps the device's unverified answer.
+
+**What the judge does**, in this order:
+
+1. `ISteamUserAuth/AuthenticateUserTicket` with the ticket and the nonce as `identity` (`steam_resolve_ticket`). Steam accepts a ticket only for
+   the identity it was made for, so a ticket made for another request, or by a plugin that did not use this nonce, is refused. The SteamID64
+   is the one Steam proves, never one from the request.
+2. `ISteamUser/CheckAppOwnership/v2` for that SteamID and the app: `ownsapp`, `permanent`, `ownersteamid`, `sitelicense`, `timedtrial` and
+   the licence's `timestamp`. The verdict (`fields` of the signed answer) has `steamId`, `appId`, `permanent`, `siteLicense`, `timedTrial`,
+   `ownerSteamId` (only for a borrowed licence), `licenseSince` and `checks` (`ticket`, `identity`, `ownsApp`).
+3. For each `dlcAppIds` entry, the same ownership call for the DLC: `dlc` is `[{id, owned}]` in the configured order, and **replaces the device's
+   list** in the game. If any of those calls cannot be answered, the whole request is a retryable `store_unavailable` (503): a list with
+   holes would read as "not owned".
+
+| Steam says | `owned` | `ownershipKind` |
+|---|---|---|
+| no licence (`ownsapp` false) | `false` | `unknown` |
+| licence held by another account (`ownersteamid` is not the player's: Family Sharing) | `true` | `familyShared` |
+| the player's own licence, `permanent` | `true` | `purchased` |
+| the player's own licence that does not last (a free weekend, a timed trial) | `true` | `free` |
+
+Steam's `ownsapp` is the only thing `owned` reads, and the answer never uses a kind outside `purchased`, `familyShared`, `free` and
+`unknown`. The proof is single use: the same ticket again is `403 proof_reused`, and Steam is not asked.
+
+| Refusal `code` | When | Retryable |
+|---|---|---|
+| `invalid_proof` (`403`) | Steam does not accept the ticket (Steam's own reason is in the message), or the ticket is not hex. Steam gives the same answer for an expired ticket and for one made for another nonce: the hint says both. | no |
+| `player_banned` | Steam says the account is banned from this publisher's games. | no |
+| `proof_kind_not_configured` | There is no `integrity.steamTicket` in `validator.json`. | no |
+| `store_unavailable` (`503`) | Steam did not answer, answered 5xx or 429, or refused the publisher key, in any of the calls. Nothing was accepted, so the same proof can be sent again. | yes |
+
+The ticket is a credential until Steam expires it: it is never logged and never written to `ownership.jsonl` (the journal keeps its SHA-256).
+Covered by `validator_steam_test.cpp` against the loopback fake of Steam's Web API (purchased, family shared, free, not owned, refused ticket,
+mismatched identity, Steam down, DLC, replay, and the whole path from the game's client); as for the rest of this section, Valve's live
+service is not: try one ownership check with a real ticket from a build run by Steam before shipping. Two things only that test can confirm: that
+`CheckAppOwnership` answers under `appownership` as the code expects, and that `ownersteamid` is the lender's account for a borrowed licence.
