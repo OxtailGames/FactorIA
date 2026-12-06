@@ -121,9 +121,7 @@ bool read_integer(const Json& payload, const char* key, std::int64_t& out) {
     return true;
 }
 
-// Verifies one signed JWS of Apple's (the receipt, or the server API's answer): ES256, the chain to the pinned root at the time of
-// signing, Apple's two certificate markers, the signature. `what` names the document in the messages.
-// `document` says what the token is: a purchase's signedTransaction (the default) or an AppTransaction.
+// What a signed JWS is: a purchase's signedTransaction (the default) or an AppTransaction.
 struct AppleDocument {
     const char* signedDateKey = "signedDate";  // the payload field that holds the time Apple signed it
     const char* name = "StoreKit 2 signedTransaction";
@@ -131,6 +129,8 @@ struct AppleDocument {
     const char* payloadHas = "a JSON object with bundleId, productId and transactionId";
 };
 
+// Verifies one signed JWS of Apple's (the receipt, or the server API's answer): ES256, the chain to the pinned root at the time of
+// signing, Apple's two certificate markers, the signature. `what` names the document in the messages; `document` says what it is.
 Verified verify_apple_jws(const crypto::Bytes& root, std::string_view compact, std::int64_t nowMs,
                           const std::string& what, const AppleDocument& document = {}) {
     auto jws = crypto::jws_parse(compact);

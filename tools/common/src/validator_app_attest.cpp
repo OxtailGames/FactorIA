@@ -82,6 +82,8 @@ crypto::Bytes concat(crypto::ByteView a, crypto::ByteView b) {
     return out;
 }
 
+constexpr std::size_t kMinChallengeBytes = 16;
+
 // "ABCDE12345.com.example.game": a 10-character team id, a dot and a bundle id.
 std::optional<AppleProofError> check_app_id(const std::string& appId) {
     const std::size_t dot = appId.find('.');
@@ -151,6 +153,8 @@ const crypto::Bytes& apple_app_attest_root_der() {
     return der;
 }
 
+std::optional<AppleProofError> check_app_attest_app_id(const std::string& appId) { return check_app_id(appId); }
+
 AppleProof<AttestedKey> verify_app_attestation(std::span<const std::uint8_t> attestationObject,
                                                const AppAttestRequest& request) {
     // the request itself, before the object is read
@@ -163,6 +167,14 @@ AppleProof<AttestedKey> verify_app_attestation(std::span<const std::uint8_t> att
                        : "(" + keyId.error().message + ")."),
             "Send the string `DCAppAttestService.generateKey` returned (standard base64, 44 characters), unchanged.");
     if (auto bad = check_app_id(request.appId)) return *bad;
+    if (request.challenge.size() < kMinChallengeBytes)
+        return fail("invalid_challenge",
+                    "The challenge the attestation was made for is " + std::to_string(request.challenge.size()) +
+                        " bytes; at least " + std::to_string(kMinChallengeBytes) + " are needed.",
+                    "A challenge is a fresh random value from the server (16 bytes at least; 16 to 500 characters of "
+                    "URL-safe Base64 "
+                    "when the game sends it as text): a short one can be guessed, and an attestation made for it "
+                    "proves nothing.");
 
     auto object = cbor_decode(attestationObject, object_limits());
     if (!object)

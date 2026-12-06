@@ -262,6 +262,10 @@ struct Fixture {
     }
 
     std::string nonce() { return "ownership-nonce-" + std::to_string(1000 + counter++); }
+    // kPlayToken for the first request, another text for each one after it.
+    static std::string tokenText(int n) {
+        return n == 0 ? std::string(kPlayToken) : std::string(kPlayToken) + "-" + std::to_string(n);
+    }
 
     // A request and its signed answer, verified with the project's key.
     struct Answer {
@@ -288,9 +292,10 @@ struct Fixture {
     // The ownership of a token made for the request's own nonce, with `replace` changing the decoded payload.
     Answer own(const std::map<std::string, Json>& replace = {}, const std::string& expectedKind = "ownership") {
         REQUIRE_MESSAGE(app != nullptr, error);
+        const std::string token = tokenText(counter);  // a token is accepted once: every request has its own
         const std::string n = nonce();
         world.answers(payload_for(n, replace));
-        return post("/v1/ownership", ownership_body(n), expectedKind);
+        return post("/v1/ownership", ownership_body(n, "playIntegrity", token), expectedKind);
     }
     Json purchase_body(const std::string& transactionId, const std::string& token, const std::string& challenge) {
         Json b = Json::object({{"v", 1},
@@ -614,18 +619,17 @@ TEST_CASE("ownership: a request without a usable proof is a signed bad_request t
     CHECK(f.world.decode_calls() == 1);
 }
 
-TEST_CASE(
-    "ownership: an unknown kind says the closest, the Apple kinds are not supported, an unconfigured kind says how") {
+TEST_CASE("ownership: an unknown kind says the closest, an unconfigured kind (the Apple ones included) says how") {
     Fixture f;
     const auto typo = f.post("/v1/ownership", f.ownership_body(f.nonce(), "playIntegrty"), "ownership");
     expect_refused(typo, 400, "unknown_proof_kind", false);
     CHECK(typo.verified.hint.find("playIntegrity") != std::string::npos);
 
     const auto txn = f.post("/v1/ownership", f.ownership_body(f.nonce(), "appTransaction"), "ownership");
-    expect_refused(txn, 501, "proof_not_supported", false);
-    CHECK(txn.verified.message.find("not supported by this validator build") != std::string::npos);
-    expect_refused(f.post("/v1/ownership", f.ownership_body(f.nonce(), "appAttest"), "ownership"), 501,
-                   "proof_not_supported", false);
+    expect_refused(txn, 403, "proof_kind_not_configured", false);
+    CHECK(txn.verified.hint.find("integrity") != std::string::npos);
+    expect_refused(f.post("/v1/ownership", f.ownership_body(f.nonce(), "appAttest"), "ownership"), 403,
+                   "proof_kind_not_configured", false);
 
     Fixture without(Fixture::standard(Json()));
     const auto off = without.post("/v1/ownership", without.ownership_body(without.nonce()), "ownership");
@@ -638,14 +642,50 @@ TEST_CASE(
     CHECK(get.status == 405);
 }
 
-TEST_CASE("ownership: a request made with the same nonce twice has no effect on the second token") {
-    // The nonce is the one of the request; a token made for it cannot be used for another request.
+TEST_CASE("ownership: a token that was accepted is refused the second time, with its nonce or with another") {
     Fixture f;
     const std::string n = f.nonce();
     f.world.answers(payload_for(n));
     REQUIRE(f.post("/v1/ownership", f.ownership_body(n), "ownership").verified.ok);
+    CHECK(f.world.decode_calls() == 1);
+    const std::size_t lines = f.read_file("ownership.jsonl").size();
+
+    // The same token and nonce again (a replay, or a loop that would fill ownership.jsonl): refused before Google is asked.
+    const auto replay = f.post("/v1/ownership", f.ownership_body(n), "ownership");
+    expect_refused(replay, 403, "proof_reused", false);
+    CHECK(replay.verified.hint.find("new one") != std::string::npos);
+    CHECK(f.world.decode_calls() == 1);
+    CHECK(f.read_file("ownership.jsonl").size() == lines);
+    // The same token for another request is the same token.
+    expect_refused(f.post("/v1/ownership", f.ownership_body(f.nonce()), "ownership"), 403, "proof_reused", false);
+
+    // Another token for a nonce it was not made for is judged, and refused as before.
     const std::string n2 = f.nonce();
-    expect_refused(f.post("/v1/ownership", f.ownership_body(n2), "ownership"), 403, "proof_refused", false);
+    expect_refused(
+        f.post("/v1/ownership", f.ownership_body(n2, "playIntegrity", "play-integrity-token-0002"), "ownership"), 403,
+        "proof_refused", false);
+
+    // A token is remembered for maxAgeSeconds: when its age no longer passes the judge, it may be used again (it is stale then).
+    f.clock += 301 * 1000;
+    f.world.answers(
+        payload_for(n2, {{"requestDetails", Json::object({{"requestPackageName", kPackage},
+                                                          {"nonce", n2},
+                                                          {"timestampMillis", std::to_string(f.clock - 1000)}})}}));
+    REQUIRE(f.post("/v1/ownership", f.ownership_body(n2), "ownership").verified.ok);
+}
+
+TEST_CASE("ownership: a token whose answer failed (the journal could not be written) can be sent again") {
+    Fixture f;
+    std::error_code ec;
+    stdfs::create_directories(f.tmp.path / "data" / "ownership.jsonl", ec);  // a folder where the file should be
+    REQUIRE(!ec);
+    const std::string n = f.nonce();
+    f.world.answers(payload_for(n));
+    const auto failed = f.post("/v1/ownership", f.ownership_body(n), "error");
+    CHECK(failed.status == 503);
+    stdfs::remove(f.tmp.path / "data" / "ownership.jsonl", ec);
+    REQUIRE(!ec);
+    CHECK(f.post("/v1/ownership", f.ownership_body(n), "ownership").verified.ok);
 }
 
 // ---- what is written -------------------------------------------------------------------------------------------------------
@@ -739,9 +779,18 @@ TEST_CASE("validator.json: the integrity section is checked with a JSON pointer,
     REQUIRE(missing.app == nullptr);
     CHECK(contains(missing.error, "NOT_SET"));
     // A kind this build cannot judge is a clear error, not a silent no-op.
+    // The Apple judges are judged by their own tests (validator_app_attest_test.cpp, "judges"): appTransaction needs the apple
+    // section's bundleId, which a Google-only validator.json does not have.
     const std::string apple = error_of(Json::object({{"appTransaction", Json::object()}}));
     CHECK(contains(apple, "/integrity/appTransaction"));
-    CHECK(contains(apple, "not supported by this validator build"));
+    CHECK(contains(apple, "bundleId"));
+    // require with no judge of a store's integrity token would refuse nothing: an error that says what to add.
+    const std::string required = error_of(Json::object({{"require", true}}));
+    CHECK(contains(required, "/integrity/require"));
+    CHECK(contains(required, "playIntegrity"));
+    CHECK(contains(required, "appAttest"));
+    const std::string ownershipOnly = error_of(Json::object({{"require", true}, {"appTransaction", Json::object()}}));
+    CHECK(contains(ownershipOnly, "/integrity/appTransaction"));  // its own error first: no bundleId
     // The section is for the judges only: a purchase of the google store still works without it.
     Fixture fine(Fixture::standard(Json()));
     CHECK(fine.app != nullptr);
@@ -809,7 +858,8 @@ TEST_CASE(
 
     // A token judged bad is recorded and answered; the purchase stands.
     f.world.answers(payload_for("another-challenge-0000000"));
-    const auto bad = f.post("/v1/purchase", f.purchase_body("purchase-token-2", kPlayToken, challenge), "purchase");
+    const auto bad =
+        f.post("/v1/purchase", f.purchase_body("purchase-token-2", "play-integrity-token-0002", challenge), "purchase");
     REQUIRE_MESSAGE(bad.verified.ok, bad.verified.message);
     CHECK(bad.verified.payload["integrity"]["ok"] == false);
     CHECK(bad.verified.payload["integrity"]["problem"] == "nonce_mismatch");
@@ -817,7 +867,7 @@ TEST_CASE(
     // The Play Integrity API that cannot be asked: the purchase stands, the answer says it was not judged.
     f.world.decodeDown = true;
     const auto unjudged =
-        f.post("/v1/purchase", f.purchase_body("purchase-token-3", kPlayToken, challenge), "purchase");
+        f.post("/v1/purchase", f.purchase_body("purchase-token-3", "play-integrity-token-0003", challenge), "purchase");
     f.world.decodeDown = false;
     REQUIRE_MESSAGE(unjudged.verified.ok, unjudged.verified.message);
     CHECK(unjudged.verified.payload["integrity"]["judged"] == false);

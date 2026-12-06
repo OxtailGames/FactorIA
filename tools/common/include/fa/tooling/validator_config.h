@@ -37,11 +37,14 @@
 // device and that the player has it (docs/platform/PLATFORM_VALIDATOR.md, "Ownership proofs"; validator_integrity.h):
 //
 //   { "integrity": { "require": false, "maxAgeSeconds": 300,
-//                    "playIntegrity": { "deviceVerdicts": ["MEETS_DEVICE_INTEGRITY"], "requireRecognizedApp": true } } }
+//                    "playIntegrity": { "deviceVerdicts": ["MEETS_DEVICE_INTEGRITY"], "requireRecognizedApp": true },
+//                    "appAttest": { "appId": "ABCDE12345.com.example.game", "environment": "production" },
+//                    "appTransaction": {} } }
 //
 // `require` (default false) refuses a purchase of a store that has a judge when its integrity token is missing or judged bad;
 // `maxAgeSeconds` is how old a token may be (default 300); each other key configures the judge of that proof kind (its
-// packageName and serviceAccountEnv default to the "google" section's). Without the section no proof is judged.
+// packageName and serviceAccountEnv default to the "google" section's; appAttest and appTransaction judge against the
+// "apple" section's bundleId and allowSandbox). Without the section no proof is judged.
 //
 // An unknown section is an error with "did you mean". A missing file is not an error for `fake`-less tests, but the
 // server says that no store is configured, and every purchase request is then a signed refusal that names the sections

@@ -3,19 +3,21 @@
 // POST /v1/ownership (the proof of platform.ownership()) and by POST /v1/purchase (the `integrityToken` of the game's
 // platform.integrity.token). A judge is configured by its key in the "integrity" section of validator.json; a store adds one
 // with a file that has an IntegrityJudge subclass and a `register_x_judge(ValidatorJudges&)` function, and one line in
-// validator_builtin.cpp (Play Integrity: validator_play_integrity.cpp; the Apple kinds are registered as "not supported by this
-// validator build" until their judges exist, and a real judge registered under the same kind replaces the stub).
+// validator_builtin.cpp (Play Integrity: validator_play_integrity.cpp; the Apple kinds: validator_apple_judges.cpp).
 //
 // judge() may take a while (a call to the store's server): it runs on one of the server's worker threads and several run at the
 // same time, so a judge keeps no unsynchronised state.
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -77,6 +79,15 @@ struct IntegrityConfigContext {
     // The "google" section of validator.json (null: none): the defaults of the Play Integrity judge's packageName and
     // serviceAccountEnv, so one service account and one package are written once.
     Json googleSection;
+    // The "apple" section of validator.json (null: none): the appTransaction judge takes its bundleId and allowSandbox from it, so
+    // the bundle id is written once.
+    Json appleSection;
+};
+
+// What start() gets: the server's data folder, once the judge's configuration is read and the folder exists.
+struct IntegrityStartContext {
+    std::string dataDir;                           // UTF-8
+    std::vector<std::string>* warnings = nullptr;  // one sentence per thing the operator should look at (may be null)
 };
 
 class IntegrityJudge {
@@ -87,20 +98,55 @@ public:
     // The store whose purchases this judge's token belongs to ("google"): the purchase route judges an `integrityToken` with the
     // judge of its store. "": the judge is only for POST /v1/ownership.
     virtual std::string store() const { return {}; }
-    // False for a kind this build knows by name but cannot judge yet: the ownership route answers 501 for it.
-    virtual bool supported() const { return true; }
+    // True (the default): a token that was judged valid is accepted ONCE (the same token a second time is `proof_reused`), because
+    // it was made for one request. False for a proof that is the same every time it is asked for (an AppTransaction: the App
+    // Store signs it once per install), which only a replay cap on the route can limit.
+    virtual bool single_use() const { return true; }
     // Reads the judge's section of validator.json; every error says the pointer, what is wrong and how to fix it.
     virtual Result<void> configure(const Json& section, const std::string& pointer,
                                    const IntegrityConfigContext& context) = 0;
     // One line for the log: what this judge checks.
     virtual std::string describe() const = 0;
+    // Called once, after configure() and before the first judge(), by ValidatorApp::create: a judge that keeps state on disk
+    // opens it here. An Error stops the server. The default has nothing to open.
+    virtual Result<void> start(const IntegrityStartContext& context) {
+        (void)context;
+        return {};
+    }
     virtual IntegrityOutcome judge(const IntegrityRequest& request) const = 0;
 };
 
 using IntegrityJudgeFactory = std::function<std::unique_ptr<IntegrityJudge>()>;
 
+// A token's single use: claimed before it is judged, committed once the answer that accepted it is made, released (by the
+// destructor) when it was not. Move-only.
+class ValidatorJudges;
+class ProofClaim {
+public:
+    ProofClaim() = default;
+    ProofClaim(ProofClaim&& other) noexcept;
+    ProofClaim& operator=(ProofClaim&& other) noexcept;
+    ProofClaim(const ProofClaim&) = delete;
+    ProofClaim& operator=(const ProofClaim&) = delete;
+    ~ProofClaim();
+    bool held() const { return owner_ != nullptr; }
+    // The token was accepted: it stays refused for the token's maximum age (IntegritySettings::maxAgeMs).
+    void commit();
+
+private:
+    friend class ValidatorJudges;
+    ProofClaim(const ValidatorJudges* owner, std::string hash) : owner_(owner), hash_(std::move(hash)) {}
+    void release();
+    const ValidatorJudges* owner_ = nullptr;
+    std::string hash_;
+};
+
 class ValidatorJudges {
 public:
+    // The tokens of this many accepted proofs are remembered (the oldest forgotten first): a safety net, far above what the rate
+    // limit lets through in `maxAgeSeconds`.
+    static constexpr std::size_t kMaxRememberedProofs = 200000;
+
     void add_factory(const std::string& kind,
                      IntegrityJudgeFactory factory);  // a second one for a kind replaces the first
     std::vector<std::string> names() const;           // the kinds that exist, sorted
@@ -112,23 +158,47 @@ public:
     const IntegrityJudge* find_for_store(const std::string& store) const;  // null: no configured judge for that store
     std::vector<std::string> installed() const;                            // sorted
 
+    // Starts every installed judge (IntegrityJudge::start); the first Error is returned.
+    Result<void> start(const IntegrityStartContext& context);
+
     const IntegritySettings& settings() const { return settings_; }
     void set_settings(IntegritySettings settings) { settings_ = settings; }
 
+    // One use per proof: the claim on the SHA-256 (hex) of `token` at `nowMs`, or an empty claim (held() false) when that token was
+    // accepted less than maxAgeSeconds ago or another request is judging it right now. Thread-safe.
+    ProofClaim claim_proof(const std::string& tokenHash, std::int64_t nowMs) const;
+
 private:
+    friend class ProofClaim;
+    struct ProofUse {
+        std::int64_t untilMs = 0;
+        std::uint64_t sequence = 0;
+        bool committed = false;
+    };
+    void commit_proof(const std::string& hash) const;
+    void release_proof(const std::string& hash) const;
+    mutable std::mutex proofMutex_;
+    mutable std::unordered_map<std::string, ProofUse> proofs_;
+    mutable std::deque<std::pair<std::string, std::uint64_t>> proofOrder_;  // committed ones, oldest first
+    mutable std::uint64_t proofSequence_ = 0;
+    mutable std::int64_t proofClockMs_ = 0;  // the `nowMs` of the last claim: commit() stamps the expiry with it
     std::map<std::string, IntegrityJudgeFactory> factories_;
     std::map<std::string, std::unique_ptr<IntegrityJudge>> installed_;
     IntegritySettings settings_;
 };
 
 // Reads the "integrity" section of validator.json into `checkers.judges()`: `require`, `maxAgeSeconds` and one key per judge
-// kind. `source` names the file in errors; `googleSection` is the "google" section (null when there is none).
+// kind. `source` names the file in errors; `googleSection` and `appleSection` are the "google" and "apple" sections (null when
+// there is none). `require: true` with no judge of a store installed is an error (nothing could ever satisfy it).
 Result<void> read_integrity_section(const Json& section, const std::string& source, ValidatorCheckers& checkers,
-                                    const Json& googleSection);
+                                    const Json& googleSection, const Json& appleSection = Json());
 
 // The judges of this build (validator_builtin.cpp calls these).
-void register_play_integrity_judge(ValidatorJudges& judges);      // validator_play_integrity.cpp
-void register_unsupported_proof_judges(ValidatorJudges& judges);  // the Apple kinds, until PV2b
+void register_play_integrity_judge(ValidatorJudges& judges);  // validator_play_integrity.cpp
+void register_apple_judges(ValidatorJudges& judges);          // validator_apple_judges.cpp: appTransaction, appAttest
+
+// The refusal of a token that was accepted before (`proof_reused`, 403): one proof, one use.
+CheckRefusal proof_reused_refusal();
 
 // What judging a purchase's `integrityToken` came to: `record` is what goes in the journal and the answer (null: nothing was
 // judged: the store has no judge, or there was no token and nothing requires one), `refusal` the answer to give instead of
@@ -136,12 +206,17 @@ void register_unsupported_proof_judges(ValidatorJudges& judges);  // the Apple k
 struct PurchaseIntegrity {
     Json record;
     std::optional<CheckRefusal> refusal;
+    // Held while the token is judged valid: the route commits it once the purchase was answered, so a purchase that failed (the
+    // journal could not be written) can be asked again with the same token.
+    ProofClaim claim;
 };
 // Judges `token` with the judge of `store` (the nonce it must be bound to is the game's `challenge`). The verdict is only a
 // record unless the "integrity" section says `require`: then a missing token, a verdict that is not ok and a store that
 // cannot be asked refuse the purchase.
+// `singleUse` false (a transaction that was granted before is asked again) judges the token without claiming it.
 PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const std::string& store,
-                                           const std::string& token, const std::string& challenge, std::int64_t nowMs);
+                                           const std::string& token, const std::string& challenge, std::int64_t nowMs,
+                                           bool singleUse = true);
 
 // The signed `integrity` of a purchase answer for a record kept in the journal: what the journal keeps in memory is the summary
 // (kind, judged, ok, problem).

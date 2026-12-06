@@ -440,7 +440,10 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
     }
     if (const auto it = doc.find("integrity"); it != doc.end()) {
         const auto google = doc.find("google");
-        if (auto r = read_integrity_section(*it, source, checkers, google == doc.end() ? Json() : *google); !r.ok())
+        const auto apple = doc.find("apple");
+        if (auto r = read_integrity_section(*it, source, checkers, google == doc.end() ? Json() : *google,
+                                            apple == doc.end() ? Json() : *apple);
+            !r.ok())
             return r.error();
     }
     if (settings)
