@@ -31,7 +31,7 @@ the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite`
 first byte 0 .r16, else .png) `probes` (decode_probe_set and a re-encode), `websocket` (Session::feed as client and
 server, the input cut into chunks it picks, plus the handshake parsers), `sealed_blob` (open_blob, the key readers, a
 seal and open round trip), `der_x509` (the DER reader, PEM and base64, X.509, public keys, chains, ECDSA and RSA checks;
-byte 0 picks the reader), `jws` (jws_parse, jws_verify, jws_verify_x5c), `script_storage` (storage_files::decode, plain, zlib and sealed, and an encode/decode round
+byte 0 picks the reader), `jws` (jws_parse, jws_verify, jws_verify_x5c), `cbor` (cbor_decode with the default limits and a tight set, byte 0 picks; an accepted item is walked), `script_storage` (storage_files::decode, plain, zlib and sealed, and an encode/decode round
 trip), `blob_cache` (BlobCache::load of a .facache, encode then load), `gamepad_mapping` (parse_gamepad_mapping(s),
 GamepadMappingDb, GamepadMapper), `hid_reports` (the DualShock 4, DualSense and Switch Pro report decoders),
 `audio_docs` (parse_song, parse_sfx, parse_audio_doc, parse_audio_step), `text_formats` (parse_world_index,

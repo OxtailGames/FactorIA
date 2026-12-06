@@ -195,6 +195,12 @@ promises.
   checks take variable time. What they must never do is crash, loop for long or read out of bounds on bytes an attacker chose;
   the fuzz targets `der_x509` and `jws` (`tools/fuzz/`) run exactly that. SHA-1 (`sha1`) and SHA-384 (`sha384`) joined SHA-256
   and SHA-512 in `core/crypto.h` for it (`Sha1::finish()` of `core/hash.h` returns the digest as an array).
+- **CBOR for App Attest** (`fa/core/cbor.h`, `src/cbor.cpp`): Apple's attestation object is CBOR, so `cbor_decode` reads an RFC 8949
+  item from untrusted bytes into a `CborValue` tree (typed accessors that return a `Result`, map lookup by text or integer
+  key). It refuses what a validator should never meet: indefinite lengths, `undefined`, a repeated map key, text that is not
+  UTF-8, bytes after the item. Its `CborLimits` (input bytes, nesting depth 16, 100000 items, string bytes) are counts checked
+  before anything is allocated; they sit next to the DER caps, not in the asset `ImportLimits` table (a project setting
+  must not loosen what a server accepts). The fuzz target is `cbor`.
 - **Signing is a tool's job.** `fa/tooling/rsa_sign.h` (`rsa_sign_pkcs1_sha256`, `jwt_sign_rs256`, the PEM and DER readers of an
   RSA private key) is in `fa_tooling`, so a game's binary never links a secret-key routine. It uses the constant-time half of
   the bignum (the same memory accesses for every secret value, a masked final subtraction in each Montgomery product, scratch
