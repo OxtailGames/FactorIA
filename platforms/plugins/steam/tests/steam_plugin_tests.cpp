@@ -39,6 +39,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/platform/input.h"
 #include "fa/runtime/plugins.h"
+#include "fa/services/platform.h"
 #include "fa/scene/components.h"
 #include "fa/ui/ui.h"
 
@@ -1420,6 +1421,108 @@ TEST_CASE("steam services: ownership answers the licence, how the player got it 
     expect_clean(s, mock);
 }
 
+// A validator's gate that records what the engine hands it and answers a verdict of its own (a real one is the engine's
+// validator client; the plugin only has to hand the engine the proof).
+struct RecordingGate : fa::OwnershipGate {
+    std::vector<fa::OwnershipGateRequest> seen;
+    fa::OwnershipGateVerdict verdict;
+    RecordingGate() {
+        verdict.ok = true;
+        verdict.result =
+            Json::parse(R"({"owned":true,"ownershipKind":"familyShared","dlc":[{"id":"480002","owned":true}]})");
+    }
+    void check(fa::OwnershipGateRequest request, std::function<void(fa::OwnershipGateVerdict)> done) override {
+        seen.push_back(std::move(request));
+        done(verdict);
+    }
+};
+
+TEST_CASE("steam services: ownership with a nonce carries a session ticket as its proof") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+
+    // The engine hands the backend a nonce; the ticket is made for it as its identity and travels as the proof, and the
+    // validator's verdict replaces the Steam client's own answer.
+    Json o = settle(s.engine, "platform.ownership()");
+    REQUIRE_MESSAGE(o["ok"] == true, o.dump());
+    REQUIRE(gate->seen.size() == 1);
+    const std::string nonce = gate->seen[0].nonce;
+    CHECK(nonce.size() == 43);
+    CHECK(gate->seen[0].proofKind == "steamTicket");
+    CHECK(gate->seen[0].source == "steam");
+    CHECK(gate->seen[0].token == hex_of_text("ticket:" + nonce));
+    CHECK(mock.called("GetAuthTicketForWebApi " + nonce));
+    CHECK(canon(o["value"]) ==
+          canon(Json::parse(R"({"owned":true,"kind":"familyShared","dlc":[{"id":"480002","owned":true}],)"
+                            R"("verified":true,"source":"steam"})")));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));  // the validator checks the ticket after this: it stays live
+
+    // A validator that refuses leaves the Steam client's answer, unverified, with the reason.
+    gate->verdict = fa::OwnershipGateVerdict();
+    gate->verdict.code = "proof_refused";
+    gate->verdict.message = "no";
+    Json refused = settle(s.engine, "platform.ownership()");
+    REQUIRE(refused["ok"] == true);
+    CHECK(refused["value"]["verified"] == false);
+    CHECK(refused["value"]["kind"] == "purchased");
+    CHECK(refused["value"]["validatorError"]["code"] == "proof_refused");
+    REQUIRE(gate->seen.size() == 2);
+    CHECK(gate->seen[1].nonce != nonce);  // one nonce per request
+
+    // The ticket never reaches a log or the script.
+    CHECK_FALSE(has(s.logs(), gate->seen[0].token.c_str()));
+    CHECK_FALSE(has(refused.dump() + o.dump(), gate->seen[0].token.c_str()));
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: ownership still answers when the ticket does not come, with no proof and one warning") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+
+    // Steam never sends the callback: after the wait (shortened here) the Steam client's answer comes, unverified, the ticket
+    // is cancelled, and the gate is never asked.
+    mock.set(Json{{"holdTicket", true}});
+    set_environment("FA_STEAM_OWNERSHIP_WAIT_MS", "1");
+    const std::uint64_t seq = log_last_seq();
+    Json silent = settle(s.engine, "platform.ownership()", 5000);
+    clear_environment("FA_STEAM_OWNERSHIP_WAIT_MS");
+    mock.set(Json{{"holdTicket", false}});
+    REQUIRE(silent["ok"] == true);
+    CHECK(silent["value"]["owned"] == true);
+    CHECK(silent["value"]["verified"] == false);
+    CHECK(silent["value"]["source"] == "steam");
+    CHECK_FALSE(silent["value"].contains("validatorError"));  // no proof was offered, so nothing was refused
+    CHECK(gate->seen.empty());
+    CHECK(mock.called("CancelAuthTicket 7001"));
+    CHECK(has(logs_since(seq), "did not give a session ticket in time"));
+
+    // Steam answers the ticket with an error, and refuses to start one: the same answer; the warning came once already.
+    mock.set(Json{{"ticketResult", 3}});
+    Json offline = settle(s.engine, "platform.ownership()");
+    mock.set(Json{{"ticketResult", 1}, {"refuseTicket", true}});
+    Json refused = settle(s.engine, "platform.ownership()");
+    mock.set(Json{{"refuseTicket", false}});
+    for (const Json* answer : {&offline, &refused}) {
+        REQUIRE((*answer)["ok"] == true);
+        CHECK((*answer)["value"]["owned"] == true);
+        CHECK((*answer)["value"]["verified"] == false);
+    }
+    CHECK(mock.called("CancelAuthTicket 7002"));
+    CHECK(gate->seen.empty());
+    const std::string logs = logs_since(seq);
+    CHECK_FALSE(has(logs, "EResult 3"));  // one warning in all, the first
+    CHECK_FALSE(has(logs, "gave no session ticket"));
+    expect_clean(s, mock);
+}
+
 // ============================================================================================ steam restart =========
 // export.steam.requireSteam with an appId, in a game that Steam did not start: the plugin asks Steam to start it
 // (SteamAPI_RestartAppIfNecessary, before SteamAPI_Init) and the game quits at once with exit code 0.
@@ -1542,6 +1645,16 @@ TEST_CASE("steam without restart: missing optional functions are skipped") {
     REQUIRE(o["ok"] == true);
     CHECK(o["value"]["owned"] == true);
     CHECK(o["value"]["kind"] == "purchased");
+    // A library without GetAuthTicketForWebApi (before SDK 1.57): no "integrity" service, and a nonce gets no proof, only
+    // the Steam client's answer.
+    CHECK(run(s.engine, "platform.has('integrity')") == false);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+    Json noProof = settle(s.engine, "platform.ownership()");
+    REQUIRE(noProof["ok"] == true);
+    CHECK(noProof["value"]["owned"] == true);
+    CHECK(noProof["value"]["verified"] == false);
+    CHECK(gate->seen.empty());
     CHECK(game.mock->state()["violations"].empty());
 }
 

@@ -4598,7 +4598,7 @@ declare module "factoria" {
      */
     readonly verified: boolean;
     /**
-     * Which backend answered: "steam", "google", "apple" or "fake" (development runs and tests).
+     * Which backend answered: "steam", "appstore" (Apple), "googleplay" (Google Play) or "fake" (development runs and tests).
      * @since unreleased
      */
     readonly source: string;

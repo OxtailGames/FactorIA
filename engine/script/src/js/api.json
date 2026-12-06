@@ -4426,7 +4426,7 @@
       },
       {
        "sig": "readonly source: string",
-       "doc": "Which backend answered: \"steam\", \"google\", \"apple\" or \"fake\" (development runs and tests)."
+       "doc": "Which backend answered: \"steam\", \"appstore\" (Apple), \"googleplay\" (Google Play) or \"fake\" (development runs and tests)."
       },
       {
        "sig": "readonly validatorError?: { code: string, message: string }",

@@ -177,6 +177,7 @@ TEST_CASE("platform.add_backend googleplay: writes the plugin for Android, keeps
         CHECK(steps.find("SHA-1") != std::string::npos);
         CHECK(steps.find("Play Integrity") != std::string::npos);
         CHECK(steps.find("googleplay.status") != std::string::npos);
+        CHECK(steps.find("integrity.playIntegrity") != std::string::npos);  // the ownership line
 
         // Without a playGamesId the file is left as it is (empty).
         CHECK(testing::read_all(stdfs::path(dir) / kIdsFile).find("translatable=\"false\"></string>") !=

@@ -191,6 +191,11 @@ struct PlatformError {
     std::string code, message, hint;
 };
 
+// What the services make of a backend's ownership.get answer: {owned, kind, dlc, verified: false, source}, with the `proof` it
+// carried (null when none) in `proof`, or the error that names the field when the answer cannot be read (no token in it). The fake
+// backend's call log uses it to tell a rejected answer from a good one.
+Result<Json> normalise_ownership_answer(const Json& in, const std::string& backendName, Json& proof);
+
 // One answered http.fetch for a replay: the engine frame the request was made in and the answer in the shape of
 // FakeBackend::respond ({"result": {status, headers, text}} or {"error": code, "message", "hint"}).
 struct HttpLogEntry {
@@ -204,7 +209,7 @@ struct PlatformAnswer {
     bool ok = true;
     Json result;          // when ok
     PlatformError error;  // when !ok
-    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction", token} the backend's answer carried, null
+    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction" | "steamTicket", token} the backend's answer carried, null
     // when it had none. It is never in `result` (the script's copy): only the validator step may read it.
     Json proof;
 };
@@ -423,7 +428,7 @@ public:
 // a script or a log.
 struct OwnershipGateRequest {
     std::string nonce;      // the one the backend bound into the proof; the validator must echo it
-    std::string proofKind;  // "playIntegrity" | "appTransaction"
+    std::string proofKind;  // "playIntegrity" | "appTransaction" | "steamTicket"
     std::string token;      // the proof: a credential until it expires, never logged
     std::string source;     // the backend that made it
 };

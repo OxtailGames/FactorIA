@@ -28,6 +28,20 @@ bool hex_decode_exact(std::string_view text, std::uint8_t* out, std::size_t byte
     return true;
 }
 
+// Text that came from outside before the answer's signature is checked (a key id, the HTTP client's error): printable ASCII only,
+// at most `most` characters, "..." when cut, so a hostile server cannot fill the game's messages with its own words.
+std::string printable_capped(std::string_view text, std::size_t most) {
+    std::string out;
+    for (const char c : text) {
+        if (out.size() >= most) {
+            out += "...";
+            break;
+        }
+        out += (c >= 0x20 && c < 0x7f) ? c : '?';
+    }
+    return out;
+}
+
 ValidatorResult fail(ValidatorFailure kind, std::string code, std::string message, std::string hint = {}) {
     ValidatorResult r;
     r.failure = kind;
@@ -76,7 +90,7 @@ ValidatorResult validator_verify_answer(std::string_view answerText, const crypt
     if (!payloadText || !keyIdText || !sigText) return bad("the answer lacks payload, keyId or sig");
     const crypto::KeyId ownKeyId = crypto::key_id_of(publicKey);
     if (crypto::hex_encode(ownKeyId) != to_lower(*keyIdText))
-        return bad("the answer is signed by key " + *keyIdText + ", not by this project's key " +
+        return bad("the answer is signed by key " + printable_capped(*keyIdText, 16) + ", not by this project's key " +
                    crypto::hex_encode(ownKeyId));
     crypto::Ed25519Signature sig{};
     if (!hex_decode_exact(*sigText, sig.data(), sig.size())) return bad("the signature is not 128 hex characters");
@@ -199,8 +213,9 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
     http_->send(std::move(request), [key, nonce, gameId, expectedKind, done = std::move(done)](HttpResponse response) {
         if (!response.ok) {
             done(fail(ValidatorFailure::Network, "network",
-                      "The validator did not answer: " +
-                          (response.error.empty() ? std::string("no connection") : response.error),
+                      "The validator did not answer: " + (response.error.empty()
+                                                              ? std::string("no connection")
+                                                              : printable_capped(response.error, 300)),
                       response.hint.empty()
                           ? "Check the connection and platform.validator.url; the purchase stays unfinished "
                             "at the store and is checked again later."

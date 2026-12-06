@@ -139,11 +139,14 @@ if (platform.has("integrity")) {
 - The **server makes the challenge**: 16 or more random bytes as URL-safe Base64 (a nonce), used once. It sends it to
   the game, gets the token back, **verifies the token with the store's server API** (for Google Play, Google's Play
   Integrity API) and **checks that the decoded token holds the same challenge**. A token without a fresh challenge can
-  be replayed by anyone who copied it.
+  be replayed by anyone who copied it. On Apple the token is an App Attest attestation plus an assertion over the
+  SHA-256 of the challenge text instead of a token that holds the challenge
+  ([how a server checks it](PLATFORM_VALIDATOR_STORES.md#app-attest-and-apptransaction)); it is about 10 KB, and the
+  plugin rejects `failed` rather than send one over the 16 KB a validator request takes.
 - **Never trust the client's word.** A modified game can claim anything it likes ("the check passed") but cannot
   forge a token; send the token itself and let the server read the verdict.
-- **The game must work without it.** Not every store offers the service (Google Play does; Steam and Apple do not, and
-  the answer there is `unavailable`), and a request can fail (`network`, `unavailable`). Check
+- **The game must work without it.** Not every store offers the service (Google Play and Apple do; Steam does not, and
+  the answer there is `unavailable`, as it is on an Apple device without App Attest, like the Simulator), and a request can fail (`network`, `unavailable`). Check
   `platform.has("integrity")`, treat a missing or failed token as "unknown", and let the server choose what that
   means (a limit on a feature, say) instead of locking the player out.
 - A challenge that is not a string of 16 to 500 characters from `A-Z a-z 0-9 - _ =` throws before anything is sent,
@@ -176,15 +179,15 @@ if (platform.has("ownership")) {
 fake store library says `owned: true` just as well. Use it to be kind to honest players (unlock DLC, hide a buy button,
 say "buy the game to keep playing"), never as the only guard of something a server pays out. For that, set
 `platform.validator.url` ([the validator](PLATFORM_VALIDATOR.md#ownership-the-games-side)): the engine gives the backend a fresh
-nonce, the backend binds it into a proof when its store can make one (a Play Integrity token or an App Store `AppTransaction`), the
+nonce, the backend binds it into a proof when its store can make one (a Play Integrity token, an App Store `AppTransaction` or a Steam session ticket), the
 game posts the proof to the validator's `POST /v1/ownership` and `verified` becomes `true` only when the validator checked the proof
 with the store and its signed answer passed the game's checks (the project's key, this game, this call's nonce, a date within an
-hour of the device's clock). Then `owned`, `kind` and `dlc` are the validator's, not the device's. The proof itself never reaches
-your scripts or the logs. With no `platform.validator.url`, or from a backend that makes no proof (Steam), `verified` is `false`.
+hour of the device's clock: the answer's `time` may be at most one hour before or after it). Then `owned`, `kind` and `dlc` are the validator's, not the device's. The proof itself never reaches
+your scripts or the logs. With no `platform.validator.url`, or from a backend that makes no proof (Steam with a library that lacks `GetAuthTicketForWebApi`), `verified` is `false`.
 
 When a proof was sent and the validator could not judge it, you still get the device's answer, `verified: false`, plus
 `validatorError: { code, message }`: never a silent "verified". Codes: `network` (no answer: down, or a page of a proxy),
-`bad_answer` (the answer is not this game's validator's: another key, game, nonce or kind, a verdict with no `owned`),
+`bad_answer` (the answer is not this game's validator's: another key, game, nonce or kind, a verdict about another kind of proof than the one sent, a verdict with no `owned`),
 `stale_answer` (its date is more than an hour from the device's clock: check the date and time), `timeout` (no answer in the
 validator's `timeoutMs` plus 15 s), `busy` (eight proofs were already waiting), `not_configured` (no key or url to ask with), or
 the validator's own refusal code (`proof_refused`: the proof is not for this app or this call; `rate_limited`). A verified
@@ -202,8 +205,8 @@ a store whose backend is not built yet answers `unavailable` from `platform.owne
 
 | Store | `owned` and `kind` | `dlc` | Proof for the validator |
 |---|---|---|---|
-| Steam | `ISteamApps::BIsSubscribedApp` for the game: `owned`; `kind` is `free` (a free weekend), `familyShared` (borrowed through Family Sharing) or `purchased` (also what a Steam library without those two functions can say). Not owned: `owned` false, `kind` `unknown`. | Every DLC Steam lists for the game: `id` is its app id as text (the `ids.steam` of the product), `owned` is `BIsSubscribedApp` of it (a licensed DLC counts even when it is not installed). | None: the unverified answer is the Steam client's own (`source: "steam"`). |
-| Google Play | On the device, only the installer of the app: `owned: true`, `kind: "purchased"` when Google Play installed it, else `owned: null`, `kind: "unknown"` (a device cannot know a licence, and a sideloaded copy is not a Play licence). The licence itself is the `appLicensingVerdict` of the Play Integrity token, which the validator reads. | None (Google Play has no DLC; a DLC is an in-app product, see `platform.purchases`). | `{ kind: "playIntegrity", token }`, made with the nonce the engine sends when `platform.validator.url` is set; without a nonce, or when Google cannot make a token (no Play services, an app Play did not install, no network), none, and the answer stays unverified. |
+| Steam | `ISteamApps::BIsSubscribedApp` for the game: `owned`; `kind` is `free` (a free weekend), `familyShared` (borrowed through Family Sharing) or `purchased` (also what a Steam library without those two functions can say). Not owned: `owned` false, `kind` `unknown`. | Every DLC Steam lists for the game: `id` is its app id as text (the `ids.steam` of the product), `owned` is `BIsSubscribedApp` of it (a licensed DLC counts even when it is not installed). | `{ kind: "steamTicket", token }`: a web API session ticket (`GetAuthTicketForWebApi`, hex) made with the nonce the engine sends as its identity. The plugin waits for it up to 20 s (`FA_STEAM_OWNERSHIP_WAIT_MS`); when it does not come, or the library cannot make one, the answer has no proof and stays unverified (`source: "steam"`), and the plugin logs it once. The validator's `integrity.steamTicket` judge asks Steam who holds the ticket and whether that account has the app; verified, `kind` is `familyShared` (borrowed), `purchased` (a permanent licence) or `free` (a licence that does not last), and `dlc` is the validator's list ([Steam](PLATFORM_VALIDATOR_STORES.md#steam)). |
+| Google Play | On the device, only the installer of the app: `owned: true` when Google Play installed it, else `owned: null`; `kind` is `"unknown"` either way (a device cannot know whether a licence was bought, free or borrowed, and a sideloaded copy is not a Play licence). The licence itself is the `appLicensingVerdict` of the Play Integrity token, which the validator reads. | None (Google Play has no DLC; a DLC is an in-app product, see `platform.purchases`). | `{ kind: "playIntegrity", token }`, made with the nonce the engine sends when `platform.validator.url` is set; without a nonce, or when Google cannot make a token (no Play services, an app Play did not install, no network), none, and the answer stays unverified. |
 | App Store | The `AppTransaction` of the app, verified on the device and not revoked: `purchased`. It cannot tell a free app from a paid one or a family-shared copy, so `free` and `familyShared` are not used; a revoked record (a refund) is `owned: false`, one that does not verify is `owned: null`. | The verified non-consumable purchases the player owns, by the App Store's product id (only owned ones are listed). | `{ kind: "appTransaction", token }` |
 
 To test the validator path, script a proof on the fake store

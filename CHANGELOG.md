@@ -6,6 +6,15 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Steam ownership is verified by the validator.** With a game validator, the Steam plugin's `platform.ownership()` also
+  sends a `steamTicket` proof: a web API session ticket made for the request's nonce (it waits up to 20 s for the ticket;
+  without one the answer stays unverified and the plugin logs it once; the ticket is never logged). The new `steamTicket`
+  judge of `POST /v1/ownership` (`integrity.steamTicket`, needs the `steam` section) asks Steam who holds the ticket
+  (`AuthenticateUserTicket`, identity = the nonce) and then `CheckAppOwnership`: `owned` is `ownsapp`, `ownershipKind` is
+  `familyShared`, `purchased` or `free`, and `dlcAppIds` (up to 64) fills the answer's `dlc`. A refused ticket is
+  `403 invalid_proof` with Steam's reason, Steam down is a retryable `503 store_unavailable`, and a ticket is accepted once.
+  The engine now accepts `steamTicket` as a proof kind from a backend.
+
 - **Steam: start through Steam, `requireSteam`, `platform.ownership()`.** A `--release` export that ships the Steam plugin and
   has `export.steam.appId` now requires Steam by default (`export.steam.requireSteam`; without an `appId` it warns
   `requireSteam not applied: no export.steam.appId`): the export writes the effective `requireSteam` and `appId` into the pack's
@@ -57,6 +66,9 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   validator's `POST /v1/ownership` with a fresh nonce, checks the signed answer (key, game, nonce, kind, time within an hour)
   and resolves `verified: true` with the server's `owned`, `kind` and `dlc`; any failure keeps the store's own answer with
   `verified: false` and a `validatorError {code, message}`. The proof token never reaches scripts or logs.
+  The fake backend's call log hides every proof token and marks an ownership answer the services reject as failed; the
+  Apple plugin's App Attest call stops at 25 s (`network`), answers `unavailable` while the keychain is locked instead of
+  making a second key, and refuses a token over the validator's 16 KB; a Google Play ownership answer has `kind: "unknown"`.
 - **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
   it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
   pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of

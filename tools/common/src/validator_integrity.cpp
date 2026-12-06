@@ -194,6 +194,7 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
     context.env = checkers.environment();
     context.googleSection = googleSection;
     context.appleSection = appleSection;
+    context.checkers = &checkers;
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (it.key() == "require" || it.key() == "maxAgeSeconds") continue;
         std::unique_ptr<IntegrityJudge> judge = judges.create(it.key());
@@ -212,7 +213,8 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
                                   "/require: true, but no judge of a store's integrity token is configured.",
                               "Add \"playIntegrity\" (Google Play purchases) or \"appAttest\" (Apple purchases) to the "
                               "integrity section, or "
-                              "write \"require\": false. (\"appTransaction\" judges ownership proofs, not purchases.)");
+                              "write \"require\": false. (\"appTransaction\" and \"steamTicket\" judge ownership "
+                              "proofs, not purchases.)");
     }
     return {};
 }

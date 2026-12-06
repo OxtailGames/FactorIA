@@ -30,19 +30,22 @@ final class ApplePlugin: @unchecked Sendable {
     }
 
     func handle(_ request: Request) {
-        if let seconds = patience(for: request.method) {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
-                if request.isInteracting { return }
-                request.reject(Failure(.network, "\(request.method) got no answer from Apple within \(Int(seconds)) seconds",
-                                       hint: "Check the internet connection and try again. An app that is not signed with a development "
-                                           + "team gets no answers from the App Store, Game Center or iCloud: the command apple.status (fa.call from a script) lists what is missing."))
-            }
-        }
-        Task {
+        let task = Task {
             do {
                 if let result = try await self.run(request) { request.resolve(result) }
             } catch {
                 request.reject(foundationFailure(error, doing: request.method))
+            }
+        }
+        if let seconds = patience(for: request.method) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+                if request.isInteracting { return }
+                // An App Attest call that nobody waits for any more stops at its next step, so it does not keep the calls queued behind it
+                // waiting (a purchase is never cancelled: the engine turns its late answer into a `purchase` event).
+                if request.method == "integrity.token" { task.cancel() }
+                request.reject(Failure(.network, "\(request.method) got no answer from Apple within \(Int(seconds)) seconds",
+                                       hint: "Check the internet connection and try again. An app that is not signed with a development "
+                                           + "team gets no answers from the App Store, Game Center or iCloud: the command apple.status (fa.call from a script) lists what is missing."))
             }
         }
     }
