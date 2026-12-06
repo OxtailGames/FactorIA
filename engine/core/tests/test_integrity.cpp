@@ -47,9 +47,10 @@ crypto::Ed25519PublicKey public_of(std::uint8_t first) {
 
 Bytes bytes_of(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
-// A pack of two files (and the player-hash entry when `hashes` is not empty), opened with the given options.
+// A pack of two files (the player-hash entry when `hashes` is not empty, the signing-certificate entry when `certs` is not),
+// opened with the given options.
 std::shared_ptr<const PackReader> make_pack(bool encrypt, bool sign, const std::map<std::string, std::string>& hashes,
-                                            const PackOpenOptions& open) {
+                                            const PackOpenOptions& open, const std::vector<std::string>& certs = {}) {
     PackWriter w;
     w.set_flags(kPackFlagRelease);
     REQUIRE(w.add_bytes("factoria.json", bytes_of("{}")).ok());
@@ -58,6 +59,7 @@ std::shared_ptr<const PackReader> make_pack(bool encrypt, bool sign, const std::
         const std::string text = serialize_player_hashes(hashes);
         REQUIRE(w.add_bytes(kPlayerHashFile, bytes_of(text)).ok());
     }
+    if (!certs.empty()) REQUIRE(w.add_bytes(kSigningCertFile, bytes_of(serialize_signing_certs(certs))).ok());
     if (encrypt) w.set_encryption(test_key());
     if (sign)
         w.set_signer([](std::span<const std::uint8_t> message) -> Result<Bytes> {
@@ -351,4 +353,69 @@ TEST_CASE("integrity: the signer of the system's verdict reaches the report") {
     CHECK(no.checkedBy == "none");
     CHECK_FALSE(no.ok);
     CHECK(no.signerSha256 == std::string(64, 'b'));
+}
+
+TEST_CASE("integrity: the signing-certificate entry round-trips and rejects what is not a SHA-256") {
+    const std::vector<std::string> certs{kHashA, std::string(64, '0')};
+    auto back = parse_signing_certs(serialize_signing_certs(certs));
+    REQUIRE(back.ok());
+    CHECK(back.value() == certs);
+    CHECK(serialize_signing_certs({std::string(64, 'A')}).find(std::string(64, 'a')) !=
+          std::string::npos);  // lower case
+    CHECK_FALSE(parse_signing_certs("not json").ok());
+    CHECK_FALSE(parse_signing_certs("{\"version\":2,\"certs\":[]}").ok());
+    CHECK_FALSE(parse_signing_certs("{\"version\":1}").ok());
+    CHECK_FALSE(parse_signing_certs("{\"version\":1,\"certs\":[\"ABC\"]}").ok());
+    CHECK_FALSE(parse_signing_certs("{\"version\":1,\"certs\":[7]}").ok());
+    CHECK_FALSE(
+        parse_signing_certs("{\"version\":1,\"certs\":[\"" + std::string(64, 'A') + "\"]}").ok());  // upper case
+}
+
+TEST_CASE("integrity: pack_integrity reads the signing certificates only from a pack whose signature verified") {
+    const std::vector<std::string> certs{kHashA};
+    SUBCASE("verified") {
+        auto pack = make_pack(false, true, {}, trusting(1, false), certs);
+        const PackIntegrity p = pack_integrity(pack.get());
+        CHECK(p.signingCerts == certs);
+        CHECK(p.signingCertsNote.empty());
+    }
+    SUBCASE("signed, but this player trusts no key: the list is not believed") {
+        auto pack = make_pack(false, true, {}, {}, certs);
+        const PackIntegrity p = pack_integrity(pack.get());
+        CHECK(p.signingCerts.empty());
+        CHECK_FALSE(p.signingCertsNote.empty());
+    }
+    SUBCASE("not signed") {
+        auto pack = make_pack(false, false, {}, {}, certs);
+        CHECK(pack_integrity(pack.get()).signingCerts.empty());
+    }
+    SUBCASE("verified, with no entry (not an Android export): the note names the file") {
+        auto pack = make_pack(false, true, {}, trusting(1, false));
+        const PackIntegrity p = pack_integrity(pack.get());
+        CHECK(p.signingCerts.empty());
+        CHECK(p.signingCertsNote.find(kSigningCertFile) != std::string::npos);
+    }
+    SUBCASE("verified, with both entries: each is read on its own") {
+        auto pack = make_pack(false, true, {{"mygame", kHashA}}, trusting(1, false), certs);
+        const PackIntegrity p = pack_integrity(pack.get());
+        CHECK(p.playerHashes.size() == 1);
+        CHECK(p.signingCerts == certs);
+    }
+    CHECK(pack_integrity(nullptr).signingCerts.empty());
+}
+
+TEST_CASE("integrity: judge_signing_certs needs every signer of the app inside the recorded list") {
+    const std::string a(64, 'a'), b(64, 'b'), c(64, 'c');
+    CHECK(judge_signing_certs({a}, {a}) == SigningMatch::Match);
+    CHECK(judge_signing_certs({a, b}, {b}) == SigningMatch::Match);     // Play's key is one of two recorded
+    CHECK(judge_signing_certs({a, b}, {a, b}) == SigningMatch::Match);  // a multi-signer app, all recorded
+    CHECK(judge_signing_certs({a}, {c}) == SigningMatch::Mismatch);     // repacked and signed by someone else
+    CHECK(judge_signing_certs({a}, {a, c}) == SigningMatch::Mismatch);  // one recorded signer does not excuse another
+    CHECK(judge_signing_certs({a}, {std::string(64, 'A')}) == SigningMatch::Match);  // hex case does not matter
+    CHECK(judge_signing_certs({}, {a}) == SigningMatch::Unknown);  // nothing recorded: nothing claimed
+    CHECK(judge_signing_certs({a}, {}) == SigningMatch::Unknown);  // the system gave no signer
+    CHECK(judge_signing_certs({}, {}) == SigningMatch::Unknown);
+    CHECK(std::string(signing_match_name(SigningMatch::Match)) == "match");
+    CHECK(std::string(signing_match_name(SigningMatch::Mismatch)) == "mismatch");
+    CHECK(std::string(signing_match_name(SigningMatch::Unknown)) == "unknown");
 }

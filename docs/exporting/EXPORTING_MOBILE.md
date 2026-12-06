@@ -134,7 +134,30 @@ library, calling Java from C, `hasCode` and the details: [MOBILE.md](../mobile/M
 lower case without colons) of certificates the app may be signed with besides the one the export signs with. Google Play
 re-signs an app with its own app signing key, so add the "App signing key certificate" SHA-256 of Play Console (Test and
 release > Setup > App signing); the upload key's certificate is the export's own. A fingerprint of another length (40 digits
-is SHA-1) is an error. The player compares the installed app's certificate with the recorded ones from 0.45.0.
+is SHA-1) is an error. The list is recorded in the pack together with the export's own certificate (below).
+
+**The recorded certificate: how the player notices a repacked APK.** A signed pack (`export.protect.sign`, on by default with
+`--release`) carries a `.signing-cert` entry: the SHA-256 of the certificate the APK will be signed with, followed by the ones of
+`export.android.signingCerts`, without repeats. Gradle signs the APK after the pack is written, so the export reads that
+certificate from the keystore itself with the `keytool` of the JDK it builds with (`keytool -exportcert`, hashed by FactorIA;
+the password goes to `keytool` through its environment, never on a command line): the release keystore of
+`export.android.signing`, or, for a `--release --allow-debug-key` build, the machine's debug key (`~/.android/debug.keystore`; a
+machine that has not built an Android app yet has none, and then nothing is recorded and the export says so). A JDK without
+`keytool` or a keystore it cannot read stops an `apk` or `aab` export with the cause and `factoria setup android` as the fix; a
+`gradle` export (built somewhere else) only warns. At start the Android player compares the certificates the system reports for
+the installed app with the recorded ones: if one of them is not recorded, `game.integrity().repacked` is `true`,
+`game.integrity().signature` is `"mismatch"` and `game.on("tampered")` is raised once with kind `"signature"` (see
+[game.integrity()](../platform/PLATFORM_API.md#gameintegrity-what-the-game-can-tell-about-its-own-files)). Three limits:
+- The entry is meaningful only in a signed pack. An unsigned pack could be edited together with the player, so a pack that is not
+  signed records nothing, and a game without `export.protect` has no pack.
+- **An Android App Bundle is signed again by Google Play** (Play App Signing), with a key the export cannot see. An `aab` export
+  with no `export.android.signingCerts` records nothing and warns, and the app reports `signature: "unknown"`; add the "App signing
+  key certificate" fingerprint of the Play Console to record it (the upload key's certificate is recorded too: a bundle sideloaded
+  from a test build then matches as well).
+- Only the signers the system reports now count (`getApkContentsSigners`); a certificate an APK rotated away from (signature scheme
+  v3) is not looked at. Add the new certificate to `signingCerts` before shipping a rotated build.
+It is a signal made by the game itself: someone who patches the player out of the APK also removes the check, so keep the decision
+that matters on a server that asks Play Integrity (`platform.integrity.token`).
 
 **Signing**. A debug build is signed with the debug key of the machine (fine for trying the app). `--release` signs with the
 keystore of `export.android.signing` (`keystore`, `alias`; a project-relative path is resolved against the project and the

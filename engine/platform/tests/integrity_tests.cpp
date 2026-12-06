@@ -83,6 +83,67 @@ TEST_CASE("integrity: the JSON the script gets") {
     CHECK(j["checkedAt"]["frame"] == 7);
     CHECK(j["checkedAt"]["time"] == 1.5);
     CHECK_FALSE(j.contains("installer"));
+    // Off Android nothing is compared: unknown, never "repacked".
+    CHECK(j["signature"] == "unknown");
+    CHECK(j["repacked"] == false);
+    CHECK(j["signatureDetail"].is_string());
+}
+
+TEST_CASE("integrity: signature and repacked in the JSON follow the verdict, and only a mismatch is repacked") {
+    IntegrityReport r;
+    r.signing.state = SigningMatch::Match;
+    r.signing.detail = "recorded";
+    Json j = integrity_to_json(r, 0, 0);
+    CHECK(j["signature"] == "match");
+    CHECK(j["repacked"] == false);
+    CHECK(j["signatureDetail"] == "recorded");
+    r.signing.state = SigningMatch::Mismatch;
+    j = integrity_to_json(r, 0, 0);
+    CHECK(j["signature"] == "mismatch");
+    CHECK(j["repacked"] == true);
+}
+
+TEST_CASE("integrity: judge_signing compares the pack's recorded certificates with the app's signers") {
+    const std::string mine(64, 'a'), theirs(64, 'b');
+    PackIntegrity pack;
+    pack.present = true;
+    pack.isSigned = pack.signatureVerified = true;
+    pack.signingCerts = {mine};
+    InstallerIntegrity installer;
+    installer.packageName = "com.example.game";
+    installer.signingCertSha256 = {mine};
+    SUBCASE("the same certificate") {
+        const SigningReport r = judge_signing(pack, installer);
+        CHECK(r.state == SigningMatch::Match);
+        CHECK_FALSE(r.detail.empty());
+    }
+    SUBCASE("another certificate: a repacked APK, and the detail names what the app is signed with") {
+        installer.signingCertSha256 = {theirs};
+        const SigningReport r = judge_signing(pack, installer);
+        CHECK(r.state == SigningMatch::Mismatch);
+        CHECK(r.detail.find(theirs) != std::string::npos);
+    }
+    SUBCASE(
+        "no recorded certificate (an App Bundle without signingCerts, an unsigned pack): unknown, with the reason") {
+        pack.signingCerts.clear();
+        pack.signingCertsNote = "the game pack is not signed";
+        const SigningReport r = judge_signing(pack, installer);
+        CHECK(r.state == SigningMatch::Unknown);
+        CHECK(r.detail.find("not signed") != std::string::npos);
+    }
+    SUBCASE("the system gave no signer: unknown, with its reason") {
+        installer.signingCertSha256.clear();
+        installer.detail = "the APK's signing certificates could not be read";
+        const SigningReport r = judge_signing(pack, installer);
+        CHECK(r.state == SigningMatch::Unknown);
+        CHECK(r.detail == installer.detail);
+    }
+    SUBCASE("not Android") { CHECK(judge_signing(pack, std::nullopt).state == SigningMatch::Unknown); }
+}
+
+TEST_CASE("integrity: signing_report is unknown where there is no PackageManager, and reads nothing") {
+    CHECK(signing_report().state == SigningMatch::Unknown);
+    CHECK(integrity_report().signing.state == SigningMatch::Unknown);
 }
 
 TEST_CASE("integrity: the signer fields carry what the report holds") {

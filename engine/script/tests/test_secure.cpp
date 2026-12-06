@@ -121,3 +121,26 @@ test("a secure value is an object: === 5 is false, .value === 5 and == 5 are tru
     CHECK(rep.ok());
     CHECK(rep.passed == 8);
 }
+
+TEST_CASE("the player's signature check raises tampered with kind \"signature\" (ScriptSystem::report_tamper)") {
+    TestHost h("tamper_signature", Json::object());
+    REQUIRE(h.start());
+    auto listen = h.scripts.eval(R"(
+        import("factoria").then(m => { globalThis.seen = []; m.game.on("tampered", e => seen.push(e.kind + "|" + e.detail)); }); 0)");
+    // The import resolves on a later turn of the job queue: pump it with a frame.
+    REQUIRE(listen.ok());
+    h.step_frames(1);
+    h.scripts.report_tamper("signature", "the app is signed with someone else's certificate");
+    h.step_frames(1);
+    auto seen = h.scripts.eval("JSON.stringify(globalThis.seen)");
+    REQUIRE_MESSAGE(seen.ok(), (seen.ok() ? "" : seen.error().to_string()));
+    CHECK(seen.value().dump().find("signature|the app is signed with someone else's certificate") != std::string::npos);
+    // A signature mismatch is not a damaged game.secure() value: tamper.secure stays 0.
+    auto count =
+        h.scripts.eval("import('factoria').then(m => { globalThis.n = m.game.integrity().tamper.secure; }); 0");
+    REQUIRE(count.ok());
+    h.step_frames(1);
+    auto n = h.scripts.eval("globalThis.n");
+    REQUIRE(n.ok());
+    CHECK(n.value() == 0);
+}

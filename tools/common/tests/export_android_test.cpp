@@ -15,6 +15,7 @@
 #include "fa/core/command.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
+#include "fa/core/integrity.h"
 #include "fa/core/pack.h"
 #include "fa/core/image.h"
 #include "fa/tooling/export.h"
@@ -109,9 +110,34 @@ std::string make_fake_mobile(const testing::TempDir& tmp) {
     return root.string();
 }
 
+// The certificate the fake keytool prints (PEM of these bytes), and what the pack must then record.
+const char* const kFakeCertBytes = "fake certificate";
+std::string fake_cert_sha256() {
+    return crypto::hex_encode(crypto::sha256(crypto::as_bytes(std::string(kFakeCertBytes))));
+}
+
+// A keytool that is a shell script (POSIX only: no test of the export runs a script on Windows): it writes its arguments and the
+// password variable to keytool-record.txt next to itself and then prints the certificate, or fails when FAKE_KEYTOOL is "fail".
+void write_fake_keytool([[maybe_unused]] const stdfs::path& file) {
+#if !defined(_WIN32)
+    testing::write_all(file, R"SH(#!/bin/sh
+{
+  echo "args=$*"
+  echo "password=${FACTORIA_KEYTOOL_STOREPASS-unset}"
+} > "$(dirname "$0")/keytool-record.txt"
+if [ "$FAKE_KEYTOOL" = fail ]; then
+  echo "keytool error: java.io.IOException: keystore password was incorrect" >&2
+  exit 1
+fi
+printf -- '-----BEGIN CERTIFICATE-----\nZmFrZSBjZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n'
+)SH");
+    stdfs::permissions(file, stdfs::perms::owner_all, stdfs::perm_options::add);
+#endif
+}
+
 // A JDK 17 and an Android SDK that only look like ones, and the lookup that points at them (and at a machine config).
 struct FakeToolchain {
-    std::string jdk, sdk, config;
+    std::string jdk, sdk, config, androidHome;
     std::map<std::string, std::string> vars;
     AndroidToolchainSearch search;
 
@@ -122,9 +148,14 @@ struct FakeToolchain {
         testing::write_all(stdfs::path(jdk) / "bin" / "java", "");
         testing::write_all(stdfs::path(jdk) / "bin" / "javac", "");
         testing::write_all(stdfs::path(jdk) / "release", "JAVA_VERSION=\"17.0.9\"\n");
+        write_fake_keytool(stdfs::path(jdk) / "bin" / "keytool");
         testing::write_all(stdfs::path(sdk) / "platform-tools" / "adb", "");
         testing::write_all(stdfs::path(sdk) / "licenses" / "android-sdk-license", "ok");
-        vars = {{"JAVA_HOME", jdk}, {"ANDROID_HOME", sdk}, {"FACTORIA_EXPORT_CONFIG", config}};
+        androidHome = tmp.sub("android-home");  // the user's .android folder: no debug.keystore until a test makes one
+        vars = {{"JAVA_HOME", jdk},
+                {"ANDROID_HOME", sdk},
+                {"ANDROID_USER_HOME", androidHome},
+                {"FACTORIA_EXPORT_CONFIG", config}};
         search.env = [this](const std::string& name) {
             auto it = vars.find(name);
             return it == vars.end() ? std::string() : it->second;
@@ -1690,6 +1721,207 @@ TEST_CASE("android export: a game with a storage secret hands the Gradle task it
         if (stdfs::file_size(file) > 2 * 1024 * 1024) continue;
         CHECK_MESSAGE(testing::read_all(file).find(secret) == std::string::npos, f);
     }
+}
+
+// ---- the signing certificate the pack records (M149) -----------------------------------------------------------------
+
+namespace {
+
+// export.android.<key> of the game's factoria.json.
+void set_android_setting(const std::string& game, const char* key, Json value) {
+    const stdfs::path file = stdfs::path(game) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["android"][key] = std::move(value);
+    testing::write_all(file, j->dump(2));
+}
+
+// A protected release game with a release keystore; its password is the environment's (set by the test).
+std::string make_signed_game(const testing::TempDir& tmp) {
+    const std::string game = make_game(
+        tmp, R"("export": { "android": { "signing": { "keystore": "keys/upload.jks", "alias": "upload" } } })");
+    testing::write_all(stdfs::path(game) / "keys" / "upload.jks", "keystore");
+    set_protect(game, true, true);
+    return game;
+}
+
+// The signing certificates the exported pack records; nullopt when the pack has no such entry.
+std::optional<std::vector<std::string>> recorded_certs(const ExportReport& r, const std::string& game,
+                                                       const testing::TempDir& tmp) {
+    auto keys = load_project_keys(game, test_key_env(tmp));
+    REQUIRE(keys.ok());
+    PackOpenOptions open;
+    open.key = *parse_key_hex(kProtectKeyHex, "test");
+    open.trustedKeys.push_back(keys->signing.publicKey);
+    open.requireSignature = true;
+    auto pack =
+        PackReader::open((stdfs::path(r.outputDir) / "app" / "src" / "main" / "assets" / "game.pak").string(), open);
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
+    if (!(*pack)->contains(kSigningCertFile)) return std::nullopt;
+    auto bytes = (*pack)->read(kSigningCertFile);
+    REQUIRE(bytes.ok());
+    auto certs = parse_signing_certs(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    REQUIRE_MESSAGE(certs.ok(), (certs.ok() ? "" : certs.error().message));
+    return certs.value();
+}
+
+std::string keytool_record(const FakeToolchain& tc) {
+    return testing::read_all(stdfs::path(tc.jdk) / "bin" / "keytool-record.txt");
+}
+
+const char* const kOtherCert = "1111111111111111111111111111111111111111111111111111111111111111";
+
+}  // namespace
+
+TEST_CASE("android export: a signed pack records the certificate of the release keystore, read with keytool") {
+    testing::TempDir tmp;
+    ScopedEnv noMode("FAKE_GRADLE", nullptr);
+    ScopedEnv noKeytoolMode("FAKE_KEYTOOL", nullptr);
+    const std::string game = make_signed_game(tmp);
+    FakeToolchain tc(tmp);
+    tc.vars["FACTORIA_ANDROID_KEYSTORE_PASSWORD"] = "store-secret-1";
+    ExportOptions o = options(game, tmp, "apk");
+    o.mobileDir.clear();
+    o.engineRoot = make_fake_engine(tmp);
+    o.androidSearch = &tc.search;
+    o.release = true;
+
+    SUBCASE("the keystore's certificate, and only the environment knows the password") {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        auto certs = recorded_certs(*r, game, tmp);
+        REQUIRE(certs.has_value());
+        CHECK(*certs == std::vector<std::string>{fake_cert_sha256()});
+        CHECK(has(r->files, "app/src/main/assets/game.pak"));
+        const std::string record = keytool_record(tc);
+        CHECK(record.find("-exportcert") != std::string::npos);
+        CHECK(record.find("-alias upload") != std::string::npos);
+        CHECK(record.find("-storepass:env FACTORIA_KEYTOOL_STOREPASS") != std::string::npos);
+        CHECK(record.find("password=store-secret-1\n") != std::string::npos);  // in the child's environment
+        CHECK(record.find("args=") != std::string::npos);
+        CHECK(record.substr(0, record.find("password=")).find("store-secret-1") == std::string::npos);  // not in argv
+        CHECK_FALSE(any_contains(r->warnings, "no signing certificate"));
+    }
+    SUBCASE("export.android.signingCerts are recorded after it, without repeats") {
+        set_android_setting(game, "signingCerts", Json::array({kOtherCert, fake_cert_sha256()}));
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        auto certs = recorded_certs(*r, game, tmp);
+        REQUIRE(certs.has_value());
+        CHECK(*certs == std::vector<std::string>{fake_cert_sha256(), kOtherCert});
+    }
+    SUBCASE("a bundle is signed again by Google Play: nothing is recorded and the export says why") {
+        o.format = "aab";
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(any_contains(r->warnings, "Play App Signing"));
+        CHECK(any_contains(r->warnings, "export.android.signingCerts"));
+        CHECK_FALSE(stdfs::exists(stdfs::path(tc.jdk) / "bin" / "keytool-record.txt"));  // keytool was not even run
+    }
+    SUBCASE("a bundle with the Play Console's certificate records it, and the upload key's") {
+        o.format = "aab";
+        set_android_setting(game, "signingCerts", Json::array({kOtherCert}));
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(any_contains(r->warnings, "Play App Signing"));
+        auto certs = recorded_certs(*r, game, tmp);
+        REQUIRE(certs.has_value());
+        CHECK(*certs == std::vector<std::string>{fake_cert_sha256(), kOtherCert});
+    }
+    SUBCASE("a keystore keytool cannot read stops an apk export and says what keytool said") {
+        ScopedEnv fail("FAKE_KEYTOOL", "fail");
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("keytool could not read the certificate 'upload'") != std::string::npos);
+        CHECK(r.error().message.find("keystore password was incorrect") != std::string::npos);
+        CHECK(r.error().hint.find("FACTORIA_ANDROID_KEYSTORE_PASSWORD") != std::string::npos);
+        CHECK(r.error().message.find("store-secret-1") == std::string::npos);
+    }
+    SUBCASE("a JDK without keytool is a teaching error") {
+        stdfs::remove(stdfs::path(tc.jdk) / "bin" / "keytool");
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("keytool was not found") != std::string::npos);
+        CHECK(r.error().hint.find("factoria setup android") != std::string::npos);
+    }
+    SUBCASE("a Gradle project is built elsewhere: a keystore keytool cannot read only loses the record") {
+        ScopedEnv fail("FAKE_KEYTOOL", "fail");
+        o.format = "gradle";
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(any_contains(r->warnings, "The pack records no signing certificate"));
+        CHECK_FALSE(recorded_certs(*r, game, tmp).has_value());
+    }
+    SUBCASE("a Gradle project without the keystore password records nothing and says so") {
+        tc.vars.erase("FACTORIA_ANDROID_KEYSTORE_PASSWORD");
+        o.format = "gradle";
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(any_contains(r->warnings, "password is not set"));
+        CHECK_FALSE(recorded_certs(*r, game, tmp).has_value());
+    }
+    SUBCASE("a pack that is not signed records nothing, and a certificate list that cannot be used is said") {
+        set_protect(game, true, false);
+        set_android_setting(game, "signingCerts", Json::array({kOtherCert}));
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(any_contains(r->warnings, "the pack is not signed"));
+        CHECK_FALSE(stdfs::exists(stdfs::path(tc.jdk) / "bin" / "keytool-record.txt"));
+    }
+}
+
+TEST_CASE(
+    "android export: a release signed with the debug key records the debug certificate when the machine has one") {
+    testing::TempDir tmp;
+    ScopedEnv noMode("FAKE_GRADLE", nullptr);
+    ScopedEnv noKeytoolMode("FAKE_KEYTOOL", nullptr);
+    const std::string game = make_game(tmp);
+    set_protect(game, true, true);
+    FakeToolchain tc(tmp);
+    ExportOptions o = options(game, tmp, "apk");
+    o.mobileDir.clear();
+    o.engineRoot = make_fake_engine(tmp);
+    o.androidSearch = &tc.search;
+    o.release = true;
+    o.allowDebugKey = true;
+
+    SUBCASE("the debug keystore exists") {
+        testing::write_all(stdfs::path(tc.androidHome) / "debug.keystore", "debug keystore");
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        auto certs = recorded_certs(*r, game, tmp);
+        REQUIRE(certs.has_value());
+        CHECK(*certs == std::vector<std::string>{fake_cert_sha256()});
+        const std::string record = keytool_record(tc);
+        CHECK(record.find("-alias androiddebugkey") != std::string::npos);
+        CHECK(record.find("password=android\n") != std::string::npos);
+        CHECK(record.find("debug.keystore") != std::string::npos);
+    }
+    SUBCASE("no debug keystore yet: nothing is recorded, with a warning that names where it will be") {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(any_contains(r->warnings, "has no debug keystore yet"));
+        CHECK_FALSE(recorded_certs(*r, game, tmp).has_value());
+    }
+}
+
+TEST_CASE(
+    "keystore_cert_sha256 hashes the DER of the certificate keytool prints, with the password in the environment") {
+    testing::TempDir tmp;
+    ScopedEnv noKeytoolMode("FAKE_KEYTOOL", nullptr);
+    FakeToolchain tc(tmp);
+    auto sha =
+        export_detail::keystore_cert_sha256(tc.jdk, (stdfs::path(tmp.sub("k")) / "a.jks").string(), "alias", "pw-1");
+    REQUIRE_MESSAGE(sha.ok(), (sha.ok() ? "" : sha.error().to_string()));
+    CHECK(*sha == fake_cert_sha256());
+    const std::string record = keytool_record(tc);
+    CHECK(record.find("password=pw-1\n") != std::string::npos);
+    CHECK(record.find("-storepass:env") != std::string::npos);
+    CHECK(record.substr(0, record.find("password=")).find("pw-1") == std::string::npos);
+
+    auto none = export_detail::keystore_cert_sha256("", "a.jks", "alias", "pw-1");
+    REQUIRE_FALSE(none.ok());
+    CHECK(none.error().message.find("no JDK was found") != std::string::npos);
 }
 
 #endif  // !_WIN32

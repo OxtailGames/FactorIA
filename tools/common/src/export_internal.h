@@ -173,6 +173,9 @@ struct ExportProtection {
     // File name of each player file of the export -> its SHA-256, filled by record_player_hashes; pack_game writes it into a signed
     // pack as kPlayerHashFile (fa/core/integrity.h).
     std::map<std::string, std::string> playerHashes;
+    // The SHA-256 of the certificate(s) an Android app is meant to be signed with (android_signing_certs); pack_game writes them
+    // into a signed pack as kSigningCertFile (fa/core/integrity.h). Empty = nothing recorded.
+    std::vector<std::string> signingCerts;
     // `storage.encryptionSecret` of the project, when it has one: it goes into the player slot (every platform) and leaves the
     // factoria.json of the pack (export_project stages a copy without it). Filled by prepare_protection.
     std::optional<std::string> storageSecret;
@@ -374,6 +377,9 @@ struct AndroidPlan {
     // the debug key (only when ExportOptions::allowDebugKey, with a warning).
     std::string keystore, alias;
     AndroidSigningSecrets secrets;
+    // The debug keystore Gradle signs with when there is no release keystore (debug.keystore of the Android user folder, alias
+    // androiddebugkey, password android); "" when this computer names no home folder. Read by android_signing_certs.
+    std::string debugKeystore;
     // The icons, decoded once by the plan (empty/none = no icon set).
     bool hasIcon = false;
     Image icon;
@@ -386,13 +392,28 @@ struct AndroidPlan {
 Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const stdfs::path& outRoot,
                                  std::vector<std::string>& warnings, bool decodeIcons);
 
+// The SHA-256 (lower-case hex) of the certificate `alias` of `keystore` (native path), read with the `keytool` of the JDK at
+// `jdkDir`: `keytool -exportcert -rfc`, the certificate hashed here. The password goes to keytool in an environment variable
+// (-storepass:env), never on its command line. Errors teach (no keytool: `factoria setup android`; a wrong password or alias:
+// what keytool said).
+Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::string& keystore,
+                                         const std::string& alias, const std::string& password);
+
+// The certificates a signed Android pack records (kSigningCertFile): the one the export's APK is signed with (the release
+// keystore, else the debug key; keytool, see keystore_cert_sha256) followed by export.android.signingCerts, without repeats.
+// Returns an empty list and a warning (never an error) when there is nothing honest to record: an App Bundle with no
+// signingCerts (Google Play re-signs it), a debug keystore that does not exist yet, a Gradle-project export whose JDK or
+// passwords are missing. A keytool that cannot read an existing release keystore is an error.
+Result<std::vector<std::string>> android_signing_certs(const Project& p, const AndroidPlan& a,
+                                                       std::vector<std::string>& warnings);
+
 // Writes the Gradle project into outRoot (templates, icons, game, prebuilt players). Sets report.format.
 // `protection` (prepare_protection; inactive = none): the game goes into one game.pak in app/src/main/assets instead of loose
 // files, and the keys go into the player libraries: every ABI's prebuilt library now, the libraries of a source build through a
 // Gradle task that runs project.protect_player (gradle.properties factoria.protect.*).
 Result<void> export_android(const Project& p, const MobileSetup& setup, const AndroidPlan& a,
                             const stdfs::path& outRoot, const std::vector<std::string>& files,
-                            const ExportProtection& protection, ExportReport& report);
+                            ExportProtection& protection, ExportReport& report);  // fills protection.signingCerts
 
 // After FACTORIA_NOTICES.txt is in the project: runs Gradle unless the format is "gradle", copies the APK/AAB next to the
 // project and writes the next steps (before the ones already in the report). `keepOutput` is set when a failed export must

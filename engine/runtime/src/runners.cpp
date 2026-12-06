@@ -59,6 +59,7 @@ struct WindowedState {
     // Host-side only: headless runs, tests and a window that plays an input replay never feed it.
     SpeedWatch speedWatch;
     std::uint64_t speedWindows = 0;  // windows of speedWatch already told to the scripts
+    bool signatureChecked = false;   // the signing-certificate check (signing_report) ran, once, at the first frame
 };
 
 void apply_input_requests(WindowedState& st) {
@@ -306,6 +307,15 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
         // recording (docs/platform/PLATFORM_API.md, "Tampering signals"). No test covers this branch (it needs a
         // window); the SpeedWatch rules are tested in engine/core/tests/test_speed_watch.cpp.
         if (st->replay.empty() && !st->cfg.editorMode) {
+            // The one integrity check made at start: an Android app signed with a certificate its export did not record
+            // (a repacked APK) raises "tampered" {kind: "signature"} once, before the first game frame. Off Android the
+            // report is "unknown" and reads nothing. Like the speed check, not part of a recording.
+            if (!st->signatureChecked) {
+                st->signatureChecked = true;
+                const SigningReport signing = signing_report();
+                if (signing.state == SigningMatch::Mismatch)
+                    st->engine.scripts().report_tamper("signature", signing.detail);
+            }
             st->speedWatch.feed(sample_clocks());
             const SpeedVerdict& v = st->speedWatch.verdict();
             if (v.windows != st->speedWindows) {
