@@ -163,6 +163,40 @@ The checker is covered by tests that build their own certificate chain and a loo
 the pinned root and the real intermediate (WWDR G6) are checked against Apple's published fingerprint. What those cannot show is
 Apple's live servers: try one sandbox purchase through your validator before shipping.
 
+#### App Attest and AppTransaction
+
+Two more Apple proofs have verifiers in the validator's source (`tools/common/src/validator_app_attest.h`, `validator_apple.h`); they
+are pure functions (bytes and a clock in, a verdict out, no network) and are not reachable through a route yet. Every failure is a
+typed error: a `code` that names the check that failed, a message and a hint.
+
+**App Attest attestation** (once per key, `DCAppAttestService.attestKey`). Given the key id, the challenge the server issued, the app
+id (`<teamId>.<bundleId>`) and the environment (`development` or `production`), the server checks, in Apple's order: the object is
+CBOR with `fmt` `apple-appattest` (`attestation_malformed`, `attestation_format`); the `x5c` chain ends at the **Apple App Attestation
+Root CA** (pinned in the source; it is not Apple Root CA - G3; its SHA-256 is `1cb9823b...c932`) at the server's clock, and the key's
+certificate lives only a few days, so verify right after the device sends it (`attestation_chain`); the certificate's nonce extension
+(`1.2.840.113635.100.8.2`) is `SHA-256(authData || SHA-256(challenge))` (`attestation_nonce`); SHA-256 of the certificate's public
+key is the key id (`attestation_key_id`); the authData's `rpIdHash` is `SHA-256(appId)` (`attestation_app_id`); its counter is 0
+(`attestation_counter`); its AAGUID is the one of the environment (`attestation_environment`); and its credential id is the key id
+(`attestation_credential`). The result is the key's public key and Apple's receipt, to store with the key id and counter 0. The
+challenge must be fresh and used once: the server keeps that, the verifier only compares.
+
+**App Attest assertion** (every protected request, `generateAssertion`). Given the stored public key, the stored counter, the client
+data the device hashed and the app id: the signature (ECDSA P-256, DER) verifies over `SHA-256(authenticatorData ||
+SHA-256(clientData))` (`assertion_signature`), the `rpIdHash` is the app's (`assertion_app_id`) and the counter is strictly greater than
+the stored one (`assertion_replay`). It returns the new counter, which the server stores only after this check.
+
+**AppTransaction** (`AppTransaction.shared`, `jwsRepresentation`). It is a JWS on the same chain as a transaction (Apple Root CA - G3,
+the receipt-signing leaf `1.2.840.113635.100.6.11.1`, the developer-relations intermediate `1.2.840.113635.100.6.2.1`), judged at its
+`receiptCreationDate`. The verifier returns `bundleId`, `appAppleId`, the environment (`receiptType`), `originalApplicationVersion`,
+`originalPurchaseDate` and `preorderDate` when they are present. The install **owns** the app when its bundle id is the `apple`
+section's `bundleId` (`bundle_mismatch`) and its environment is `Production`, or `Sandbox`, `Xcode` or `LocalTesting` with
+`allowSandbox` on, the same rule as for purchases (`environment_not_allowed`). A refused token reuses the purchase codes
+(`invalid_receipt`, `untrusted_certificate_chain`, `not_an_app_store_certificate`, `invalid_signature`, `receipt_from_future`).
+
+The tests (`validator_app_attest_test.cpp`) build their own root, intermediate and device (with a three-day leaf, like Apple's) for
+every failing check, and check the pinned root's bytes, name, validity and SHA-256. What they cannot show is an attestation made by a
+real device or an AppTransaction signed by Apple: try one of each from a TestFlight build before relying on them.
+
 ### Steam
 
 Steam sells consumables and other in-game items as **microtransactions** (`ISteamMicroTxn`), an order that the publisher's server
