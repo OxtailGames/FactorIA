@@ -2639,17 +2639,17 @@ declare module "factoria" {
     readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
     /**
      * Android only ("unknown" everywhere else): whether the APK is signed with a certificate its export recorded. The export reads the SHA-256 of the certificate it will sign the APK with (the release keystore, or the debug key of a build made with allowDebugKey) and writes it, with the ones in export.android.signingCerts, into the signed pack; the player compares them once at start with the certificates the system reports for the installed app. "match": every certificate the APK is signed with is one the export recorded. "mismatch": at least one is not, which is what a repacked APK looks like (someone unpacked it, changed it and signed it with their own key); game.on("tampered") is raised once with kind "signature". "unknown": nothing could be compared: not Android, the pack is not signed (only a signed pack can hold a certificate someone cannot edit), the export recorded none (an Android App Bundle that lists no export.android.signingCerts: Google Play signs it again with its own key, so the export cannot know it; an export before 0.45; a debug build with no debug keystore yet) or the system named no signer. Only the current signers count: a certificate that was rotated away (APK signature scheme v3 key rotation) is not looked at, so add the new certificate to export.android.signingCerts before you ship a rotated build. Made by the game itself, so a modified client can print "match": a signal, not a proof (for a server that must be sure, ask Play Integrity).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly signature: "match" | "mismatch" | "unknown";
     /**
      * One sentence that says what signature compared, or why it could not. Log it; do not branch on its text (use signature).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly signatureDetail: string;
     /**
      * True only when signature is "mismatch": the APK carries a signing certificate its export did not record. False for "match" and for "unknown" (a copy that could not be checked is not called repacked).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly repacked: boolean;
     /**
@@ -4572,54 +4572,54 @@ declare module "factoria" {
 
   /**
    * One piece of DLC in a PlatformOwnership answer.
-   * @since unreleased
+   * @since 0.45.0
    */
   export interface PlatformOwnershipDlc {
     /**
      * The store's id of the DLC (Steam: the app id of the DLC, as text).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly id: string;
     /**
      * True when the player owns this DLC.
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly owned: boolean;
   }
 
   /**
    * What the store says about the player's licence for this game (platform.ownership()). Unless `verified` is true the answer comes from the player's own device and can be forged: use it for the player's convenience (unlock DLC, hide a buy button), never as the only protection of something valuable.
-   * @since unreleased
+   * @since 0.45.0
    */
   export interface PlatformOwnership {
     /**
      * True when the player owns the game, false when the store says they do not (a free weekend, a refunded or shared licence that ended), null when the store could not tell.
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly owned: boolean | null;
     /**
      * How the player got the game: purchased (they bought it), familyShared (borrowed through the store's family sharing), free (a free game or a free licence), unknown (the store does not say, or the answer carried a kind this engine does not know).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly kind: "purchased" | "familyShared" | "free" | "unknown";
     /**
      * The DLC the store lists for this game and whether the player owns each; empty when the store lists none or has no DLC.
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly dlc: PlatformOwnershipDlc[];
     /**
      * True only when the game's validator (factoria.json platform.validator.url) checked a proof from the store and signed this verdict. False for everything the device said by itself, which a modified game or a patched device can fake.
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly verified: boolean;
     /**
      * Which backend answered: "steam", "appstore" (Apple), "googleplay" (Google Play) or "fake" (development runs and tests).
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly source: string;
     /**
      * Present only when the store sent a proof and the game's validator could not judge it (no answer, an answer that is not this game's validator's, a refusal, a verdict dated more than an hour from the device's clock): the answer is then the device's own with `verified` false, and this says why (`code`: "network", "bad_answer", "stale_answer", "timeout", "busy", "proof_refused" or another code the validator sent). Absent when the answer was verified, when the store made no proof, and in a game with no validator.
-     * @since unreleased
+     * @since 0.45.0
      */
     readonly validatorError?: { code: string, message: string };
   }
@@ -4733,7 +4733,7 @@ declare module "factoria" {
     readonly presence: PlatformPresenceAPI;
     /**
      * Asks the store whether the player owns this game and which DLC they own, for a "you do not own this" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store (its verdict then also supplies `owned`, `kind` and `dlc`), otherwise the answer comes from the device and can be forged; `validatorError` says why a proof could not be judged. Offered by the store backends that can answer (check platform.has("ownership")); the fake backend answers owned, "purchased", source "fake" (game.platform.respond("ownership.get", ...) scripts another). Rejects with code "unavailable" when the backend does not offer it.
-     * @since unreleased
+     * @since 0.45.0
      */
     ownership(): Promise<PlatformOwnership>;
     /**
@@ -13074,11 +13074,6 @@ declare module "factoria" {
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).
    */
   export interface PluginsAPI {
-    /**
-     * Native plugin 'apple' (not loaded when these typings were generated, so its functions are not listed: build it, then run `factoria api --dts` again; `factoria validate` says why it did not load).
-     */
-    readonly apple: {
-    };
     readonly [plugin: string]: Record<string, (...args: any[]) => any> | undefined;
   }
 }
