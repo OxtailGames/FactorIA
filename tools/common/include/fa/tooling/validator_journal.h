@@ -46,6 +46,9 @@ struct GrantRecord {
     // 16 KB each, a million grants would be gigabytes); the token stays in the file.
     std::string integrityTokenHash;
     std::string integrityChallenge;
+    // What the integrity judge found about integrityToken (validator_integrity.h, PurchaseIntegrity::record): null when nothing
+    // was judged. The file keeps the whole verdict; in memory only its summary (kind, judged, ok, problem, error) stays.
+    Json integrityVerdict;
     // SHA-256 (64 hex characters) of the receipt the grant was made for; "" for a line written without one. Never the receipt
     // itself. A transaction asked again answers from this record only when the new receipt has the same hash; otherwise the
     // store's checker looks at the new receipt again (a transaction id alone is not a proof of purchase).
@@ -70,6 +73,8 @@ public:
     // start.
     static constexpr std::size_t kMaxEntries = 2'000'000;
     static constexpr std::size_t kMaxLineBytes = 64 * 1024;
+    // ownership.jsonl stops taking lines at this size (a safety net, like kMaxEntries: archive the file to go on).
+    static constexpr std::uint64_t kMaxProofBytes = 256ull * 1024 * 1024;
 
     // Opens <dataDir>/grants.jsonl (creating the folder and the file) and loads it. `warnings` gets one sentence per skipped
     // line. The error says what could not be opened.
@@ -86,6 +91,10 @@ public:
     // no such grant) changes nothing. Thread-safe and safe against other processes, like grant().
     Result<GrantResult> extend(const std::string& store, const std::string& transactionId, std::int64_t expiresAtMs,
                                const std::string& receiptHash, std::int64_t nowMs);
+    // Appends one line to <dataDir>/ownership.jsonl, the record of an ownership proof the validator judged (what the game sent
+    // as proof is never in it, only its SHA-256), flushed to disk before the server answers. Under the same file lock as
+    // grant(). An Error (the lock, the disk, the file is over kMaxProofBytes) records nothing: the game gets a retryable answer.
+    Result<void> record_proof(const Json& line);
     std::optional<GrantRecord> find(const std::string& store, const std::string& transactionId) const;
     std::size_t size() const;
     const std::string& path() const { return path_; }

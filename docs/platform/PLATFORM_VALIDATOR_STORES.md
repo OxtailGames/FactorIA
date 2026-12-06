@@ -87,6 +87,35 @@ sent (after the receipt, if any, was checked to name it).
 `environment` of a granted purchase is `"sandbox"` for a test purchase (the Developer API says so) and `"production"` otherwise; from the receipt alone
 it is `"unknown"`, because a signed receipt does not tell test from real.
 
+#### Play Integrity
+
+The `integrity.playIntegrity` section turns on the judge of Google's Play Integrity API: the game's `integrityToken` of a purchase and the `proof` of `POST /v1/ownership` (see [Ownership proofs](PLATFORM_VALIDATOR.md#ownership-proofs)) are decoded by Google, and the validator reads the verdict from Google's answer, not from the token the player holds.
+
+```json
+{
+  "google": { "packageName": "com.example.mygame", "developerApi": { "serviceAccountEnv": "GOOGLE_PLAY_SERVICE_ACCOUNT" } },
+  "integrity": { "require": false, "maxAgeSeconds": 300, "playIntegrity": {} }
+}
+```
+
+| Setting of `integrity.playIntegrity` | Meaning |
+|---|---|
+| `packageName` | The app's package name. Default: the `google` section's. A token made for another app (`requestDetails.requestPackageName`) is `package_mismatch`. |
+| `serviceAccountEnv` | The NAME of the environment variable that holds the service account's JSON key. Default: the `google` section's `developerApi.serviceAccountEnv`; the same account can serve purchases and Play Integrity. |
+| `deviceVerdicts` | Which `deviceIntegrity.deviceRecognitionVerdict` values are accepted (one of them is enough). Default `["MEETS_DEVICE_INTEGRITY"]`; `["MEETS_STRONG_INTEGRITY"]` accepts only hardware-backed devices; `[]` does not look at the device. Otherwise `device_not_trusted`. |
+| `requireRecognizedApp` | Boolean, default true: `appIntegrity.appRecognitionVerdict` must be `PLAY_RECOGNIZED` (the binary Google Play distributes). Otherwise `app_not_recognized`. Set false only for builds you sideload while testing. |
+
+What the judge checks, in this order: the package, the nonce, the age (a token older than `integrity.maxAgeSeconds` or more than a minute in the future is `stale_token`), the app, the device and, for `owned`, `accountDetails.appLicensingVerdict` equal to `LICENSED`. The nonce is `requestDetails.nonce` (the *classic* request, `setNonce`) or `requestHash` (the *standard* request) and must equal the request's `nonce` (`/v1/ownership`) or the purchase's `integrityChallenge`.
+
+To turn it on on Google's side:
+
+1. In the Google Cloud project linked to your app (Play Console, your app, Release, App integrity, Play Integrity API, "Link a Cloud project"), enable the **Play Integrity API**. Without the link, Google refuses every decode.
+2. Use the service account of the `developerApi` or make another one in that project, and give it a role that can call the API: **Service Usage Consumer** on the project is enough for `decodeIntegrityToken`; the app's Play Console permissions are not needed for it. The validator asks for the scope `https://www.googleapis.com/auth/playintegrity`.
+3. Put the service account's JSON key in the environment variable the section names, as for purchases.
+4. The game makes its token for the challenge the request carries (`platform.integrity.token(challenge)`, [Play Integrity](PLATFORM_APPLE_GOOGLE.md#7-google-play-billing-play-games-services-and-play-integrity)): the nonce of `/v1/ownership`, or the `integrityChallenge` of a purchase.
+
+The validator decodes on Google's server (`POST https://playintegrity.googleapis.com/v1/<packageName>:decodeIntegrityToken`) with a 10-second timeout. An answer of 400 is `invalid_proof` (not retryable); a timeout, a 5xx, an unreachable server or a refused service account (a missing role or a project that is not linked) is a retryable `503 store_unavailable`, with the cause in the validator's log only. Google limits the decodes per day (see the quota of the Play Integrity API in the Cloud console): past it the answers are `503 store_unavailable`, so ask Google for more before a launch.
+
 ### Apple
 
 The `apple` checker decides whether a StoreKit 2 **signed transaction** is a real purchase of your app. The game sends it as the
