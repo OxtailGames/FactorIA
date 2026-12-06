@@ -204,7 +204,7 @@ a store whose backend is not built yet answers `unavailable` from `platform.owne
 |---|---|---|---|
 | Steam | The player's Steam subscription to the app: `purchased`, or `familyShared` when the licence is borrowed through Family Sharing. | The DLC of the app and whether each is owned. | None: the unverified answer is the Steam client's own. |
 | Google Play | The licence verdict of the Play Integrity service, judged by the validator, plus the installer of the app (a sideloaded copy is not a Play licence). | None. | `{ kind: "playIntegrity", token }` |
-| App Store | The `AppTransaction` of the app: `purchased`, or `free` for a free app. | None. | `{ kind: "appTransaction", token }` |
+| App Store | The `AppTransaction` of the app, verified on the device and not revoked: `purchased`. It cannot tell a free app from a paid one or a family-shared copy, so `free` and `familyShared` are not used; a revoked record (a refund) is `owned: false`, one that does not verify is `owned: null`. | The verified non-consumable purchases the player owns, by the App Store's product id (only owned ones are listed). | `{ kind: "appTransaction", token }` |
 
 To test the validator path, script a proof on the fake store
 (`game.platform.respond("ownership.get", { proof: { kind: "playIntegrity", token: "fake" } })`) with a validator that answers

@@ -1087,7 +1087,8 @@ static const char* kAppleIosManifest = R"json({
   "frameworks": ["StoreKit", "GameKit"],
   "swift": true,
   "entitlements": {"com.apple.developer.game-center": true,
-                   "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"}
+                   "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)",
+                   "com.apple.developer.devicecheck.appattest-environment": "development"}
 })json";
 
 TEST_CASE(
@@ -1121,6 +1122,10 @@ TEST_CASE(
         const std::string entitlements = testing::read_all(root / "factoria_player.entitlements");
         CHECK(entitlements.find("<key>com.apple.developer.game-center</key>\n\t<true/>") != std::string::npos);
         CHECK(entitlements.find("<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>") != std::string::npos);
+        // App Attest: a development export (no --release) asks for the development environment.
+        CHECK(entitlements.find(
+                  "<key>com.apple.developer.devicecheck.appattest-environment</key>\n\t<string>development</string>") !=
+              std::string::npos);
 
         auto config = parse_json(testing::read_all(root / "Products.storekit"), "Products.storekit");
         REQUIRE(config.ok());
@@ -1141,6 +1146,25 @@ TEST_CASE(
         }
         CHECK(capabilities);
         CHECK(storekit);
+    }
+    SUBCASE("--release writes the production App Attest environment; a game without the entitlement gets none") {
+        Json project = Json::parse(testing::read_all(stdfs::path(proj) / "factoria.json"));
+        project["export"]["protect"] = Json::parse(R"({"sign": false, "encrypt": false})");
+        testing::write_all(stdfs::path(proj) / "factoria.json", project.dump(2));
+        o.release = true;
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const std::string entitlements = testing::read_all(stdfs::path(r->outputDir) / "factoria_player.entitlements");
+        CHECK(entitlements.find(
+                  "<key>com.apple.developer.devicecheck.appattest-environment</key>\n\t<string>production</string>") !=
+              std::string::npos);
+        CHECK(entitlements.find("<string>development</string>") == std::string::npos);
+
+        add_apple_plugin(proj, R"({"entitlements": {"com.apple.developer.game-center": true}})", nullptr);
+        auto without = export_project(o);
+        REQUIRE_MESSAGE(without.ok(), (without.ok() ? "" : without.error().to_string()));
+        CHECK(testing::read_all(stdfs::path(without->outputDir) / "factoria_player.entitlements").find("appattest") ==
+              std::string::npos);
     }
     SUBCASE("a plugin without StoreKit still gets the catalog's configuration, and no manifest means no extras") {
         add_apple_plugin(proj, R"({"entitlements": {"com.apple.developer.game-center": true}})", nullptr);
@@ -1421,7 +1445,8 @@ TEST_CASE("export: macOS keeps plugin.json out of the app and writes the entitle
     const std::string proj = make_project(tmp);
     add_apple_plugin(proj, kAppleIosManifest,
                      R"json({"entitlements": {"com.apple.developer.game-center": true,
-                                              "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"}})json");
+                                              "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)",
+                                              "com.apple.developer.devicecheck.appattest-environment": "development"}})json");
     ExportOptions o;
     o.projectDir = proj;
     o.platform = "macos";
@@ -1437,6 +1462,9 @@ TEST_CASE("export: macOS keeps plugin.json out of the app and writes the entitle
     CHECK(entitlements.find("<key>com.apple.developer.game-center</key>") != std::string::npos);
     CHECK(entitlements.find("<string>TEAMID.com.example.spacedodge</string>") != std::string::npos);
     CHECK(entitlements.find("com.apple.developer.team-identifier") != std::string::npos);
+    CHECK(entitlements.find(
+              "<key>com.apple.developer.devicecheck.appattest-environment</key>\n\t<string>development</string>") !=
+          std::string::npos);
     CHECK(entitlements.find("$(") == std::string::npos);
     bool signing = false;
     for (const std::string& s : r->nextSteps)
@@ -1444,6 +1472,24 @@ TEST_CASE("export: macOS keeps plugin.json out of the app and writes the entitle
                   (s.find("provisioningProfile") != std::string::npos && s.find("sign.macos") != std::string::npos &&
                    s.find("space-dodge.entitlements") != std::string::npos);
     CHECK(signing);
+    // A --release export asks for App Attest's production environment.
+    {
+        Json relProject = Json::parse(testing::read_all(stdfs::path(proj) / "factoria.json"));
+        relProject["export"]["protect"] = Json::parse(R"({"sign": false, "encrypt": false})");
+        testing::write_all(stdfs::path(proj) / "factoria.json", relProject.dump(2));
+        ExportOptions rel = o;
+        rel.release = true;
+        rel.outDir = tmp.sub("out-release");
+        auto released = export_project(rel);
+        REQUIRE_MESSAGE(released.ok(), (released.ok() ? "" : released.error().to_string()));
+        const std::string relEntitlements =
+            testing::read_all(stdfs::path(released->outputDir) / "space-dodge.entitlements");
+        CHECK(relEntitlements.find(
+                  "<key>com.apple.developer.devicecheck.appattest-environment</key>\n\t<string>production</string>") !=
+              std::string::npos);
+        relProject["export"].erase("protect");
+        testing::write_all(stdfs::path(proj) / "factoria.json", relProject.dump(2));
+    }
     // Windows and Linux builds of the same game drop the manifest too, and write nothing else.
     add_apple_plugin(proj, kAppleIosManifest, "{}");
     testing::write_all(stdfs::path(proj) / "plugins/apple/linux/libapple.so", "so");

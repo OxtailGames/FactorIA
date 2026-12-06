@@ -250,6 +250,11 @@ std::string info_plist_entries(const Json& entries) {
     return s;
 }
 
+void set_app_attest_environment(Json& entitlements, bool release) {
+    if (entitlements.is_object() && entitlements.contains(kAppAttestEnvironmentEntitlement))
+        entitlements[kAppAttestEnvironmentEntitlement] = release ? "production" : "development";
+}
+
 std::string entitlements_plist(const Json& entitlements) {
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "

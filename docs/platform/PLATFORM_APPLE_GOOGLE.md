@@ -13,6 +13,8 @@ The backend `"apple"` is a Swift plugin (`platforms/plugins/apple`, written into
 | `achievements`, `leaderboards` | Game Center | the sign-in sheet, the banners, global / around the player / friends boards. |
 | `overlay` | Game Center | `"achievements"`, `"leaderboards"` and `"friends"` through the Game Center access point. `"store"` is `unavailable`: `purchases.buy` shows the purchase sheet. |
 | `cloudSave` | iCloud key-value store | 1 MB and 1024 keys for the whole game. |
+| `integrity` | App Attest (DeviceCheck) | a token that vouches for the app and the device, for your server (the validator) to check. Real devices only: the Simulator answers `unavailable`. See "App Attest and ownership" below. |
+| `ownership` | StoreKit 2 `AppTransaction` | whether this Apple Account has this app (and which non-consumable DLC), with the signed record as the proof the validator checks. iOS 16 / macOS 13 and later. |
 
 Game Center has no stats and no presence: `platform.has("stats")` and `platform.has("presence")` are false and the engine
 answers those calls `unavailable`. Keep the numbers you need in `cloud.save` or on a leaderboard.
@@ -62,6 +64,8 @@ of the App ID, from the Apple Developer portal) signs the app with them ([EXPORT
 | `purchases.buy(id)` | Shows the purchase sheet. `purchased` (with `transactionId` and the JWS `receipt`), `cancelled`, or `pending` (Ask to Buy). `notAllowed` when Screen Time forbids purchases. The call waits as long as the player takes with the sheet, but gives up after 30 s when the App Store never shows it. |
 | `purchases.finish(transactionId)` | `Transaction.finish()`. The id must come from a `buy()` result, a `purchase` event or a `restore()` entry of this run. |
 | `purchases.restore()` | Syncs with the App Store (it may ask for the Apple Account password) and returns the verified entitlements: non-consumables and active subscriptions. |
+| `integrity.token(challenge)` | The App Attest token for the challenge your server made (see "App Attest and ownership"). `unavailable` where App Attest is not supported, `network` when Apple's attestation service cannot be reached (try again). |
+| `ownership.get()` | `{ owned, kind, dlc, source: "appstore", proof }` from the app's `AppTransaction` and the player's non-consumables (see "App Attest and ownership"). |
 | `overlay.open(page, id?)` | Opens the Game Center dashboard on the page (an `id` goes straight to that achievement or leaderboard on iOS 18 / macOS 15). Needs a signed-in player. |
 
 **Events.** `purchase` for a transaction that did not come from `buy()`: an Ask to Buy approval, a purchase made on another
@@ -103,6 +107,53 @@ file. Launching the app any other way (`build_ios.sh --run`, `simctl launch`, th
 products then come from the App Store (sandbox for development-signed builds, TestFlight for TestFlight builds). Game Center
 has no such file: a sign-in needs a real or sandbox Apple Account (on the simulator: Settings > Game Center).
 
+### App Attest and ownership
+
+**`integrity.token`** is App Attest. The first call makes a key in the device's Secure Enclave (`generateKey`), asks Apple to attest it
+(`attestKey`, which needs the internet: one call per install, bound to the first challenge) and keeps the key id, the attestation and
+that challenge in the keychain (`AfterFirstUnlockThisDeviceOnly`: they do not travel to another device). Every call then signs the
+challenge with the key (`generateAssertion`; the signed hash is SHA-256 of the challenge text's UTF-8 bytes) and answers
+`{ token }`, the base64url of this JSON:
+
+```json
+{ "v": 1, "kind": "appAttest", "keyId": "<base64>", "attestation": "<base64>", "attestationChallenge": "<the challenge of the first call>", "assertion": "<base64>" }
+```
+
+The attestation (about 5 KB) rides along every time, with the challenge it was made for, so a server that never saw the first call
+can still attest the key. The plugin judges nothing: your server does (the [validator](PLATFORM_VALIDATOR.md) checks the
+attestation chain to Apple's App Attestation root, the app id, the environment and the assertion's signature and counter).
+If Apple forgets the key (the app was reinstalled and the keychain item stayed, a restore) the plugin makes a new key and a new
+attestation once, by itself.
+
+What it needs:
+
+- The App ID has the **App Attest** capability (Certificates, Identifiers & Profiles) and the signed app carries the entitlement
+  `com.apple.developer.devicecheck.appattest-environment`. The plugin's `ios/plugin.json` and `macos/plugin.json` list it, and the
+  export decides its value: `production` in a `--release` export, `development` otherwise. An attestation says which of the two it
+  came from, and a server that expects production refuses a development one. A plugin written before this entitlement existed
+  (`plugins/apple/ios/plugin.json` without it) needs the line added by hand, or `platform.add_backend {"backend": "apple"}` run
+  again to write the newer template.
+- A real iPhone or iPad. The **Simulator does not support App Attest**: `integrity.token` rejects `unavailable`, and so do older
+  devices, some managed devices and a Mac below macOS 14 or without a signed app. On a Mac, App Attest also needs the
+  provisioning profile of the App ID (the entitlement is restricted, like Game Center's).
+- The internet at the first call of an install (Apple's attestation service). `network` is the answer when it cannot be
+  reached: try again; the key is kept.
+- A server that checks the token (the validator's ownership check reads this format). A token nobody verifies proves
+  nothing: it is made on the device and the game's own code could print any text.
+
+`apple.status` lists `appAttestSupported` and, on macOS, a missing entitlement under `problems`.
+
+**`ownership.get`** reads StoreKit 2's `AppTransaction.shared`: the App Store's signed record that this Apple Account got this
+app. A record that verifies and is not revoked answers `owned: true`, `kind: "purchased"`, `source: "appstore"`. `AppTransaction`
+exists for every app the App Store delivered, free or paid, and has no family-sharing flag (that exists on the transactions of
+in-app purchases only), so the plugin never answers `free` or `familyShared`: the signed record in `proof`
+(`{ kind: "appTransaction", token: <the JWS> }`) is what your server reads. A record the App Store revoked (a refund) answers
+`owned: false`; one that does not verify on the device (a modified device) answers `owned: null` and still carries the proof, so the
+server decides. `dlc` lists the verified, not revoked **non-consumable** purchases the player holds, by the App Store's product id
+(`[{ id, owned: true }]`; products the player does not own are not listed). Subscriptions and consumables are not DLC. The record
+has no nonce: the game's challenge comes back in the server's answer. Where the App Store cannot be reached the call rejects
+(`network` or `unavailable`); below iOS 16 / macOS 13 it rejects `unavailable`.
+
 ### When something does not work: `apple.status`
 
 The plugin registers the command **`apple.status`** (from a script: `fa.call("apple.status", {})`): whether a Game Center
@@ -120,6 +171,8 @@ reject `unavailable` with a hint that points here.
 | No answer from Apple in 30 s (restore: 120 s) | `network`. |
 | iCloud signed out, or the entitlement missing | `unavailable` (cloud saves), naming the entitlement. |
 | Apple's servers cannot be reached | `network`. |
+| App Attest not supported (Simulator, old device) | `unavailable` from `integrity.token`, naming the Simulator. |
+| App Attest key rejected by Apple | A new key is made once; if that fails too, `failed`. |
 
 ### Manual checks
 
@@ -137,6 +190,12 @@ launches an app with the plugin linked. Before a release, on a device with a san
    event.
 6. Kill the app after a `buy` and before `finish`: the next run delivers the purchase as a `purchase` event.
 7. `cloud.save` on one device, `cloud.load` on another with the same iCloud account.
+8. `integrity.token` on a real device returns a token (the first call needs the internet), a second call returns one with the same
+   `keyId`, and your validator accepts both; on the Simulator it rejects `unavailable`. Delete the app, install it again and call
+   it once more: it makes a new key. These need a device, a signed build with the App Attest entitlement and the validator, so only a
+   person runs them (App Attest has no fake and no Simulator support).
+9. `ownership.get` in a TestFlight or App Store build returns `owned: true` with a `proof`; in an Xcode run the record is Xcode's
+   test one and the validator refuses it.
 
 Record what a real check finds in `ENGINE_FEEDBACK.json`.
 
