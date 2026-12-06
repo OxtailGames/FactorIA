@@ -85,6 +85,15 @@ CheckRefusal steam_unavailable(const std::string& detail) {
                       "The game keeps the purchase and asks again later; nothing was granted.", 503, true);
 }
 
+CheckRefusal steam_ownership_unavailable(const std::string& detail) {
+    FA_WARN("validator", "Steam checker: {}", detail);
+    return refusal_of(
+        "store_unavailable", "Steam cannot be asked right now.",
+        "No ownership was decided: platform.ownership() can be asked again later, and until then the game keeps the "
+        "device's own answer.",
+        503, true);
+}
+
 bool SteamReply::has_error() const {
     if (!json.is_object()) return false;
     if (const auto it = json.find("error"); it != json.end() && it->is_object()) return true;
@@ -241,16 +250,22 @@ SteamOwnershipResult SteamApi::check_app_ownership(const std::string& steamId, c
     SteamOwnershipResult out;
     const SteamReply reply = get("ISteamUser", "CheckAppOwnership", 2, {{"steamid", steamId}, {"appid", app}});
     if (!reply.reachable) {
-        out.refusal = steam_unavailable(reply.failure);
+        out.refusal = steam_ownership_unavailable(reply.failure + " for CheckAppOwnership of app " + app);
         return out;
     }
+    if (reply.status == 400 || reply.status == 404)
+        FA_WARN("validator",
+                "Steam checker: CheckAppOwnership answered HTTP {} for app {}: that is a configuration problem, not an "
+                "outage "
+                "(check the app id in the \"steam\" section or in integrity.steamTicket.dlcAppIds of validator.json)",
+                reply.status, app);
     if (reply.status != 200 || !reply.json.is_object() || reply.has_error()) {
-        out.refusal =
-            steam_unavailable(reply.failure + " for CheckAppOwnership" +
-                              (reply.has_error() ? " (error " + std::to_string(reply.error_code()) + ")" : "") +
-                              (reply.status == 401 || reply.status == 403
-                                   ? " (check the publisher key in the environment variable of validator.json)"
-                                   : ""));
+        out.refusal = steam_ownership_unavailable(
+            reply.failure + " for CheckAppOwnership of app " + app +
+            (reply.has_error() ? " (error " + std::to_string(reply.error_code()) + ")" : "") +
+            (reply.status == 401 || reply.status == 403
+                 ? " (check the publisher key in the environment variable of validator.json)"
+                 : ""));
         return out;
     }
     const auto flag = [&reply](const char* name, bool& into) {
@@ -261,7 +276,7 @@ SteamOwnershipResult SteamApi::check_app_ownership(const std::string& steamId, c
     };
     SteamAppOwnership found;
     if (!flag("ownsapp", found.ownsApp)) {
-        out.refusal = steam_unavailable("CheckAppOwnership answered without ownsapp");
+        out.refusal = steam_ownership_unavailable("CheckAppOwnership answered without ownsapp for app " + app);
         return out;
     }
     flag("permanent", found.permanent);

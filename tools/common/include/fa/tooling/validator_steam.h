@@ -20,6 +20,10 @@ struct SteamHooks {
     // Sends one request and waits for the answer (called from the server's worker threads, several at a time). Empty: the
     // system's HTTP client of this platform.
     std::function<HttpResponse(const HttpRequest&)> transport;
+    // For tests: the clock (milliseconds) and the length of the budget the steamTicket judge has for all of one proof's DLC
+    // lookups. Empty / 0: the steady clock and 8000 ms.
+    std::function<long long()> clockMs;
+    long long ownershipBudgetMs = 0;
 };
 
 // The hooks the next Steam checker will use (a copy), and a replacement for them; `set_steam_hooks({})` restores the defaults.

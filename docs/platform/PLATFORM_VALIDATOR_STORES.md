@@ -438,8 +438,11 @@ within 20 seconds, or the Steam library cannot make one, there is no proof and t
    the licence's `timestamp`. The verdict (`fields` of the signed answer) has `steamId`, `appId`, `permanent`, `siteLicense`, `timedTrial`,
    `ownerSteamId` (only for a borrowed licence), `licenseSince` and `checks` (`ticket`, `identity`, `ownsApp`).
 3. For each `dlcAppIds` entry, the same ownership call for the DLC: `dlc` is `[{id, owned}]` in the configured order, and **replaces the device's
-   list** in the game. If any of those calls cannot be answered, the whole request is a retryable `store_unavailable` (503): a list with
-   holes would read as "not owned".
+   list** in the game, so with no `dlcAppIds` every answer says `dlc: []` and the device's own list is replaced by an empty one (the
+   validator logs a warning at start). The calls run one after the other and share a budget of 8 seconds (each one may take up to 10): if
+   one cannot be answered, or the budget is spent, the whole request is a retryable `store_unavailable` (503): a list with holes would
+   read as "not owned". Every DLC is one more round trip to Steam, so list only the DLC the game checks, and keep the game's
+   `validator.timeoutMs` (default 10000) above the time Steam needs for the app and all of them.
 
 | Steam says | `owned` | `ownershipKind` |
 |---|---|---|
@@ -449,7 +452,8 @@ within 20 seconds, or the Steam library cannot make one, there is no proof and t
 | the player's own licence that does not last (a free weekend, a timed trial) | `true` | `free` |
 
 Steam's `ownsapp` is the only thing `owned` reads, and the answer never uses a kind outside `purchased`, `familyShared`, `free` and
-`unknown`. The proof is single use: the same ticket again is `403 proof_reused`, and Steam is not asked.
+`unknown`. The proof is single use within `maxAgeSeconds` (the server remembers an accepted ticket for that long, in this process: a
+restart forgets it): the same ticket again in that time is `403 proof_reused`, and Steam is not asked.
 
 | Refusal `code` | When | Retryable |
 |---|---|---|
@@ -461,5 +465,8 @@ Steam's `ownsapp` is the only thing `owned` reads, and the answer never uses a k
 The ticket is a credential until Steam expires it: it is never logged and never written to `ownership.jsonl` (the journal keeps its SHA-256).
 Covered by `validator_steam_test.cpp` against the loopback fake of Steam's Web API (purchased, family shared, free, not owned, refused ticket,
 mismatched identity, Steam down, DLC, replay, and the whole path from the game's client); as for the rest of this section, Valve's live
-service is not: try one ownership check with a real ticket from a build run by Steam before shipping. Two things only that test can confirm: that
-`CheckAppOwnership` answers under `appownership` as the code expects, and that `ownersteamid` is the lender's account for a borrowed licence.
+service is not: try one ownership check with a real ticket from a build run by Steam before shipping. Things only that test can confirm: that
+`CheckAppOwnership` answers under `appownership` as the code expects, that `ownersteamid` is the lender's account for a borrowed licence,
+that a ticket made with the nonce as `identity` is accepted by `AuthenticateUserTicket` for that same identity only, how Steam answers
+`CheckAppOwnership` for a DLC app id that does not exist (the validator logs HTTP 400 and 404 as a configuration problem and
+answers `store_unavailable`), and that the ticket's lifetime is longer than a slow round trip.
