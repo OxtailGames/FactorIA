@@ -8,6 +8,8 @@ Backend `"apple"` for the game's `platform` API (docs/PLATFORM.md, section "Appl
 | `achievements`, `leaderboards` | Game Center | sign-in sheet, banners, global / around-the-player / friends boards. |
 | `overlay` | Game Center | `achievements`, `leaderboards` and `friends` pages through `GKAccessPoint`; `store` is `unavailable` (`purchases.buy` shows the purchase sheet). |
 | `cloudSave` | iCloud key-value store | 1 MB and 1024 keys in all; needs the iCloud capability. `cloud.stat` answers the size and `modified: null`: the store keeps no time for a key. |
+| `integrity` | App Attest | `integrity.token(challenge)`: a token for your server to check (real devices only; the Simulator answers `unavailable`). Needs the App Attest capability on the App ID; the export writes the entitlement. |
+| `ownership` | StoreKit 2 `AppTransaction` | `ownership.get()`: whether this account has the app, the non-consumable DLC it holds and the signed record as proof. iOS 16 / macOS 13 and later. |
 
 There are no `stats` and no `presence` on Apple's platforms: the engine answers those `unavailable`.
 
@@ -26,11 +28,12 @@ It writes `macos/lib{{NAME}}.dylib`, `ios/iphoneos/lib{{NAME}}.a` and `ios/iphon
 
 ```json
 {
-  "frameworks": ["StoreKit", "GameKit"],
+  "frameworks": ["StoreKit", "GameKit", "DeviceCheck"],
   "swift": true,
   "entitlements": {
     "com.apple.developer.game-center": true,
-    "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"
+    "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)",
+    "com.apple.developer.devicecheck.appattest-environment": "development"
   }
 }
 ```
@@ -39,6 +42,7 @@ It writes `macos/lib{{NAME}}.dylib`, `ios/iphoneos/lib{{NAME}}.a` and `ios/iphon
 `entitlements` of every plugin into the Xcode project's `<Game>.entitlements`, and writes `Products.storekit` (the
 catalog's products) into the scheme, so running the exported project from Xcode sells them locally. The macOS export
 writes the entitlements next to the app as `<Game>.entitlements` (docs/MOBILE.md and docs/EXTENDING.md have the format).
+The App Attest entitlement is written `development` and becomes `production` in a `--release` export.
 
 ## Before real purchases and Game Center work
 

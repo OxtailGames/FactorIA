@@ -196,6 +196,8 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
     }
     auto merged = merge_plugin_manifests(manifests);
     if (!merged.ok()) return err("export: " + merged.error().message, merged.error().hint);
+    set_app_attest_environment(merged->entitlements,
+                               o.release);  // App Attest (the Apple plugin): production only in --release
     const PluginManifest& needs = merged.value();
     const bool hasEntitlements = !needs.entitlements.empty();
     if (hasEntitlements)

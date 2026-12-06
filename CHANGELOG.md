@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **The Apple plugin has `integrity` and `ownership`.** `platform.integrity.token(challenge)` makes an App Attest token (one
+  key per install, attested once, an assertion per call; real devices only, the Simulator answers `unavailable`) and
+  `platform.ownership.get()` reads StoreKit 2's `AppTransaction` and the non-consumable DLC the player holds. The iOS and
+  macOS exports write the App Attest entitlement of a plugin that asks for it: `development`, `production` with `--release`.
+  The plugin's Swift logic has a self-test that runs on a Mac (`apple_plugin_selftest`).
 - **A CBOR reader in the engine core.** `fa/core/cbor.h` (`cbor_decode`) reads RFC 8949 data from untrusted bytes with
   limits on size, nesting and item count; it is what the validator will use to read Apple App Attest attestation objects.
   It refuses indefinite lengths, repeated map keys, text that is not UTF-8 and bytes after the item, and has its own fuzz

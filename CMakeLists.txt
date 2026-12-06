@@ -176,6 +176,11 @@ if(FA_BUILD_TESTS AND FA_DESKTOP)
     add_subdirectory(platforms/plugins/steam/tests)
 endif()
 
+# The Apple backend plugin (platforms/plugins/apple/): the pure parts of its Swift sources, compiled with swiftc on a Mac.
+if(FA_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    add_subdirectory(platforms/plugins/apple/tests)
+endif()
+
 # ---- developer tools (desktop only) -----------------------------------------
 if(FA_BUILD_TOOLS)
     add_subdirectory(tools/authoring)  # fa_authoring  the commands only developer tools need (not in the player)

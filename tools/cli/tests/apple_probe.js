@@ -16,5 +16,11 @@ export default class AppleProbe extends Behaviour {
       () => console.log("probe unlock=ok"),
       (e) => console.log(`probe unlock=${e.code}`),
     );
+    // App Attest: the Simulator has none, so the answer is the teaching "unavailable" from the Swift code; a real device answers a
+    // token. Logged only: no CI check depends on it (docs/platform/PLATFORM_APPLE_GOOGLE.md, "Manual checks").
+    platform.integrity.token("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").then(
+      (t) => console.log(`probe integrity=ok:${t.length}`),
+      (e) => console.log(`probe integrity=${e.code}`),
+    );
   }
 }
