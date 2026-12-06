@@ -58,6 +58,8 @@ public:
     Result<std::uint64_t> as_uint() const;
     // Unsigned that fits int64, or a Negative: the value.
     Result<std::int64_t> as_int() const;
+    // The views of as_bytes() and as_text() point into this item and live as long as the ROOT value that owns it: never
+    // keep one past the CborValue, and never take one from a temporary (`cbor_decode(x)->as_text()` dangles at the `;`).
     Result<std::span<const std::uint8_t>> as_bytes() const;
     Result<std::string_view> as_text() const;  // valid UTF-8
     Result<bool> as_bool() const;              // False or True
@@ -70,8 +72,11 @@ public:
     // Map: the entries in the order they were written. Keys are Unsigned, Negative or Text, and all different.
     // map_size() is 0 for any other type.
     std::size_t map_size() const { return type_ == CborType::Map ? items_.size() / 2 : 0; }
-    const CborValue& map_key(std::size_t index) const { return items_.at(index * 2); }
-    const CborValue& map_value(std::size_t index) const { return items_.at(index * 2 + 1); }
+    // nullptr when this is not a map or `index >= map_size()`.
+    const CborValue* map_key(std::size_t index) const { return index < map_size() ? &items_[index * 2] : nullptr; }
+    const CborValue* map_value(std::size_t index) const {
+        return index < map_size() ? &items_[index * 2 + 1] : nullptr;
+    }
     // The value under a text key or an integer key, nullptr when the key is absent or this is not a map. A linear search:
     // maps of real objects have a handful of entries.
     const CborValue* find_text(std::string_view key) const;

@@ -210,8 +210,11 @@ TEST_CASE("cbor: arrays, maps and tags of Appendix A") {
     CHECK(*mixed->find_text("a")->as_uint() == 1);
     CHECK(mixed->find_text("b")->array()->size() == 2);
     CHECK(mixed->find_text("c") == nullptr);
-    CHECK(*mixed->map_key(1).as_text() == "b");
-    CHECK(mixed->map_value(1).array() != nullptr);
+    CHECK(*mixed->map_key(1)->as_text() == "b");
+    CHECK(mixed->map_value(1)->array() != nullptr);
+    CHECK(mixed->map_key(2) == nullptr);  // past map_size(): no throw
+    CHECK(mixed->map_value(2) == nullptr);
+    CHECK(decode_hex("01")->map_key(0) == nullptr);
     CHECK(decode_hex("01")->array() == nullptr);
     CHECK(decode_hex("01")->find_text("a") == nullptr);
 
@@ -399,6 +402,39 @@ TEST_CASE("cbor: nesting and item bombs are refused by a count, before the work"
     small.maxItems = 5;
     CHECK(cbor_decode(unhex("83010203"), small));              // 4 items
     CHECK_FALSE(cbor_decode(unhex("83018202038100"), small));  // 7 items
+}
+
+TEST_CASE("cbor: counts declared by nested containers add up against maxItems before anything is reserved") {
+    // 64 nested headers of "an array of 99999 items" (9a 00 01 86 9f) and 100 KB of padding. Each level alone fits maxItems
+    // (100000) and the padding has the bytes for it, but together they declare 64 x 99999 items: the second header is refused,
+    // before a second vector of 99999 values (about 10 MB) is reserved.
+    Buf bomb;
+    for (int i = 0; i < 64; ++i) {
+        const Buf header = unhex("9a0001869f");
+        bomb.insert(bomb.end(), header.begin(), header.end());
+    }
+    bomb.insert(bomb.end(), 100000, 0x00);
+    CborLimits deep;
+    deep.maxDepth = 64;
+    for (const CborLimits& limits : {CborLimits{}, deep}) {
+        auto r = cbor_decode(bomb, limits);
+        REQUIRE_FALSE(r);
+        CHECK(has(r.error().message, "maxItems = 100000"));
+        CHECK(has(r.error().message, "CBOR at byte 5"));
+    }
+    // The same for tags and map entries: a count is paid when declared, and an item is not counted twice.
+    CborLimits tight;
+    tight.maxItems = 4;
+    CHECK(cbor_decode(unhex("83000000"), tight));  // 1 + 3
+    CHECK_FALSE(cbor_decode(unhex("830000"
+                                  "00"
+                                  "00"),
+                            tight));
+    CHECK(cbor_decode(unhex("a10101"), tight));    // 1 + 2
+    CHECK(cbor_decode(unhex("c1c1c100"), tight));  // 1 + 1 + 1 + 1
+    CHECK_FALSE(cbor_decode(unhex("c1c1c1c100"), tight));
+    tight.maxItems = 0;
+    CHECK(has(refusal(decode_hex("00", tight)), "maxItems = 0"));
 }
 
 TEST_CASE("cbor: a huge declared length with few bytes is refused before it is allocated") {

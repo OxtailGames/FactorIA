@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <unordered_set>
 
 #include "fa/core/strings.h"
@@ -114,6 +115,8 @@ public:
                 "A real attestation object is a few KB; this is not one. CborLimits::maxInputBytes raises "
                 "the limit for data you trust.");
         CborValue root;
+        if (auto r = count_item(0); !r)
+            return r.error();  // the root; a container counts its children when it declares them
         if (auto r = item(root, 0); !r) return r.error();
         if (pos_ != in_.size())
             return make_error(at_byte(pos_) + std::to_string(in_.size() - pos_) +
@@ -175,7 +178,6 @@ private:
 
     Result<void> item(CborValue& out, std::uint32_t depth) {
         const std::size_t start = pos_;
-        if (auto r = count_item(start); !r) return r;
         if (remaining() == 0) return truncated(start, 1);
         const std::uint8_t initial = in_[pos_++];
         const std::uint8_t major = initial >> 5;
@@ -256,15 +258,16 @@ private:
         return {};
     }
 
-    // The items a container declares count against maxItems before its children exist (resize), so the memory a count can
-    // ask for is bounded by the limit and not by the bytes left.
-    Result<void> declare(std::uint64_t children, std::size_t start) const {
+    // The items a container declares are counted when it declares them (and not again when they are read), before they exist
+    // (resize): the memory the whole tree reserves is at most maxItems items, however the counts are nested.
+    Result<void> declare(std::uint64_t children, std::size_t start) {
         if (children > limits_.maxItems - items_)
             return make_error(at_byte(start) + "a container declares " + std::to_string(children) +
                                   " more items, over the limit maxItems = " + std::to_string(limits_.maxItems) +
                                   " (data items in the whole input)",
                               "The count is damaged or hostile. CborLimits::maxItems raises the limit for data you "
                               "trust.");
+        items_ += children;
         return {};
     }
 
@@ -335,6 +338,7 @@ private:
 
     Result<void> tag(CborValue& out, std::uint64_t number, std::size_t start, std::uint32_t depth) {
         if (auto r = enter(start, depth); !r) return r;
+        if (auto r = declare(1, start); !r) return r;
         out.type_ = CborType::Tag;
         out.number_ = number;
         out.items_.resize(1);
@@ -389,7 +393,7 @@ private:
         else if (exponent != 31)
             v = std::ldexp(double(mantissa + 1024), exponent - 25);
         else
-            v = mantissa == 0 ? HUGE_VAL : std::nan("");
+            v = mantissa == 0 ? std::numeric_limits<double>::infinity() : std::nan("");
         return (h & 0x8000) ? -v : v;
     }
 };

@@ -49,18 +49,19 @@ void walk(const CborValue& v, std::uint32_t depth, Walk& w) {
         case CborType::Map: {
             w.deepest = depth + 1 > w.deepest ? depth + 1 : w.deepest;
             for (std::size_t i = 0; i < v.map_size(); ++i) {
-                const CborValue& key = v.map_key(i);
+                const CborValue& key = *v.map_key(i);
+                const CborValue& value = *v.map_value(i);
                 if (key.type() == CborType::Text) {
                     // The first entry with this text is this entry: a repeated key would find an earlier one.
-                    if (v.find_text(*key.as_text()) != &v.map_value(i)) fa::fuzz::fail("a repeated text map key");
+                    if (v.find_text(*key.as_text()) != &value) fa::fuzz::fail("a repeated text map key");
                 } else if (key.type() == CborType::Negative || key.type() == CborType::Unsigned) {
                     const auto asInt = key.as_int();
-                    if (asInt && v.find_int(*asInt) != &v.map_value(i)) fa::fuzz::fail("a repeated integer map key");
+                    if (asInt && v.find_int(*asInt) != &value) fa::fuzz::fail("a repeated integer map key");
                 } else {
                     fa::fuzz::fail("a map key that is not an integer or text");
                 }
                 walk(key, depth + 1, w);
-                walk(v.map_value(i), depth + 1, w);
+                walk(value, depth + 1, w);
             }
             return;
         }
