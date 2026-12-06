@@ -862,14 +862,16 @@ TEST_CASE("ownership: a journal that cannot be written answers a retryable error
 
 TEST_CASE("ownership: a journal at its size limit answers journal_unavailable and says to archive it") {
     Fixture f;
-    const std::uint64_t saved = validator_proof_journal_limit();
+    struct LimitGuard {
+        std::uint64_t saved = validator_proof_journal_limit();
+        ~LimitGuard() { validator_proof_journal_limit() = saved; }
+    } guard;
     validator_proof_journal_limit() = 100;  // one verdict line is more than that
     const auto first = f.own();
     REQUIRE_MESSAGE(first.verified.ok, first.verified.message);  // it was empty: the line is written
     const std::string before = f.read_file("ownership.jsonl");
     CHECK(before.size() > 100);
     const auto second = f.own({}, "error");
-    validator_proof_journal_limit() = saved;
     CHECK(second.status == 503);
     CHECK(second.verified.code == "journal_unavailable");
     CHECK(second.verified.retryable);

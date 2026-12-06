@@ -142,8 +142,9 @@ public:
         if (!found.ok()) return IntegrityOutcome::refused(found.refusal);
         const SteamAppOwnership& own = *found.ownership;
         Json dlc = Json::array();
-        // One Steam call per DLC, one after the other: all of them share one budget, so a slow Steam fails the proof (retryable)
-        // before the game's own time-out (validator.timeoutMs) gives up on it.
+        // One Steam call per DLC, one after the other: all of them share one budget, checked before each call, so a slow Steam
+        // fails the proof (retryable) instead of making every DLC call. A call already started can still take its own time-out,
+        // so a game with many DLC raises validator.timeoutMs (PLATFORM_VALIDATOR_STORES.md, Steam).
         const SteamHooks hooks = steam_hooks();
         const auto now_ms = [&hooks]() -> long long {
             return hooks.clockMs ? hooks.clockMs()
