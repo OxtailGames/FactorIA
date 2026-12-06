@@ -179,9 +179,12 @@ is deliberately untouched: its outputs are baked into fixtures.
   (`fa_bench`).
 
 ## Palettes and dithering (fa_core, M80)
-`fa/core/palette.h` and `fa/core/dither.h` are the one shared, deterministic implementation of palettes and dithering: the image
+`fa/core/palette.h` and `fa/core/dither.h` are the one shared implementation of palettes and dithering: the image
 tools (quantize, dither, indexed export) and the runtime palette pass are built on them, because `tools/common` sits above
-`runtime` and a runtime pass cannot call it.
+`runtime` and a runtime pass cannot call it. The threshold matrices, the blue noise, the built-in palettes and the readers are
+bit-identical on every platform (integer maths); the nearest-colour choice uses `powf`/`cbrtf` (floats) and `pow`/`cbrt` (doubles),
+so two libms or FMA settings may disagree on a colour that is almost exactly between two palette entries. A NaN colour takes entry 0:
+`nearest` answers -1 only for an empty palette.
 
 - **Palette.** `Palette{name, colors}` is an ordered list of at most 256 RGBA8 colours (`kMaxPaletteColors`). `builtin_palette(name)`
   / `builtin_palette_names()`: `1bit`, `handheld4`, `grey4`, `grey8`, `pc16`, `rgb332`, `websafe216` (generic names only). Readers
@@ -203,7 +206,8 @@ tools (quantize, dither, indexed export) and the runtime palette pass are built 
   (`test_dither.cpp` pins an FNV-1a hash of the default 64x64 texture). It is built on first use (tens of milliseconds for 64x64; sizes
   16..128, the work is a deterministic function of the size). Error-diffusion kernels are tap tables (`diffusion_kernel`, weights
   over a divisor); error diffusion is sequential, so it exists on the CPU only (`quantize_plane`, `quantize`,
-  `quantize_indices`) and never in a shader.
+  `quantize_indices`) and never in a shader. `quantize` stops at `kMaxQuantizePixels` (2^25) before allocating; at the cap an
+  error-diffusion method holds the float plane, its copy and the index list, about 36 bytes per pixel (1.2 GB).
 - **`quantize_plane`** repeats the loops the image tools had (same float maths, same order, not serpentine, transparent pixels
   skipped and never receiving error); `test_dither.cpp` compares it bit for bit with a copy of those loops. `originX/originY` keep an
   ordered pattern aligned for a crop.

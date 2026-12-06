@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -385,6 +386,35 @@ TEST_CASE("quantize_plane: every method keeps the palette and leaves transparent
     CHECK(untouched == src);
     quantize_plane(untouched, w + 1, h, *builtin_palette("1bit"), QuantizeParams{});
     CHECK(untouched == src);
+}
+
+TEST_CASE("quantize_plane: a NaN pixel or a huge strength keeps every index inside the palette") {
+    const Palette& palette = *builtin_palette("grey4");
+    const int w = 24, h = 16;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (int i = 0; i <= int(DitherMethod::Stucki); ++i) {
+        const auto method = DitherMethod(i);
+        CAPTURE(dither_method_name(method));
+        for (const float strength : {1.0f, 1e30f, 3e38f}) {
+            CAPTURE(strength);
+            auto plane = test_plane(w, h);
+            plane[(5 * w + 7) * 4] = nan;  // a NaN channel; with a huge strength the error grows to inf and then NaN
+            plane[(9 * w + 3) * 4 + 1] = nan;
+            QuantizeParams params;
+            params.method = method;
+            params.strength = strength;
+            std::vector<std::int16_t> indices(std::size_t(w) * h, std::int16_t(-2));
+            quantize_plane(plane, w, h, palette, params, indices);
+            bool inside = true, written = true;
+            for (std::size_t p = 0; p < indices.size(); ++p) {
+                if (plane[p * 4 + 3] <= 0) continue;  // transparent pixels get no index
+                inside = inside && indices[p] >= 0 && std::size_t(indices[p]) < palette.size();
+                if (inside) written = written && plane[p * 4] == palette.colors[std::size_t(indices[p])].r / 255.0f;
+            }
+            CHECK(inside);
+            CHECK(written);
+        }
+    }
 }
 
 TEST_CASE(

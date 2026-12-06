@@ -200,7 +200,7 @@ std::array<float, 3> oklab_from_srgb(const float* rgb) {
 
 int nearest_index(const Palette& palette, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
     const auto p = oklab_from_bytes(r, g, b);
-    int best = -1;
+    int best = palette.colors.empty() ? -1 : 0;  // entry 0 when nothing compares less (a NaN distance)
     double bestD = 1e30;
     for (std::size_t i = 0; i < palette.colors.size(); ++i) {
         const auto& c = palette.colors[i];
@@ -225,7 +225,7 @@ PaletteMatcher::PaletteMatcher(const Palette& palette) {
 
 int PaletteMatcher::nearest(const float* rgb) const {
     const auto p = oklab_from_srgb(rgb);
-    int best = -1;
+    int best = lab_.empty() ? -1 : 0;  // entry 0 when nothing compares less (a NaN input)
     float bestD = 1e30f;
     for (std::size_t i = 0; i < lab_.size(); ++i) {
         const float dl = p[0] - lab_[i][0], da = p[1] - lab_[i][1], db = p[2] - lab_[i][2],
@@ -237,7 +237,7 @@ int PaletteMatcher::nearest(const float* rgb) const {
 
 int PaletteMatcher::nearest(std::uint8_t r, std::uint8_t g, std::uint8_t b) const {
     const auto p = oklab_from_bytes(r, g, b);
-    int best = -1;
+    int best = labD_.empty() ? -1 : 0;
     double bestD = 1e30;
     for (std::size_t i = 0; i < labD_.size(); ++i) {
         const double dl = p[0] - labD_[i][0], da = p[1] - labD_[i][1], db = p[2] - labD_[i][2],

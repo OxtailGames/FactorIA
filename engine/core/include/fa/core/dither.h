@@ -5,7 +5,9 @@
 //
 // Determinism. Everything here is a pure function of its arguments: the matrices and the blue-noise texture are made with integer
 // maths only (the blue noise is void-and-cluster with a fixed-point Gaussian and an integer random generator), so every platform
-// and compiler gives the same bytes. `quantize` uses the float maths of the image tools (OKLab in fa/core/palette.h).
+// and compiler gives the same bytes. `quantize` uses the float maths of the image tools (OKLab in fa/core/palette.h): its nearest
+// colour goes through powf/cbrtf, so two libms or FMA settings may pick different entries for a colour that is almost exactly
+// between two palette colours.
 #pragma once
 
 #include <cstdint>
@@ -103,7 +105,8 @@ float dither_spread(std::size_t colors);
 // An empty palette or a size below 1 changes nothing.
 void quantize_plane(std::span<float> rgba, int width, int height, const Palette& palette, const QuantizeParams& params,
                     std::span<std::int16_t> indices = {});
-// The most pixels `quantize` and `quantize_indices` work on (2^25, 8192 x 4096: they hold a float plane of 16 bytes per pixel).
+// The most pixels `quantize` and `quantize_indices` work on (2^25, 8192 x 4096: they hold a float plane of 16 bytes per pixel; an
+// error-diffusion method also copies the plane (16 bytes) and the index list takes 2 more, about 36 bytes per pixel, 1.2 GB, at the cap).
 // A deterministic count checked before anything is allocated.
 inline constexpr std::uint64_t kMaxQuantizePixels = std::uint64_t(1) << 25;
 // The same on an RGBA8 picture. Pixels with alpha 0 are left as they are. An empty palette or a picture above kMaxQuantizePixels is
