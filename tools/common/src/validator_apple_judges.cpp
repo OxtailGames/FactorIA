@@ -185,6 +185,13 @@ CheckRefusal store_unavailable(const std::string& what) {
         "Nothing was judged; the game asks again. If it keeps failing, the data folder needs attention.", true, 503};
 }
 
+// The answer says what happened to the game; what to do about it (the store's own hint: archive appattest.jsonl) is for the
+// operator, so it goes to the log, with the store's message.
+CheckRefusal store_unavailable(const Error& e) {
+    FA_WARN("validator", "App Attest key file: {} {}", e.message, e.hint);
+    return store_unavailable(e.message);
+}
+
 class AppAttestJudge final : public IntegrityJudge {
 public:
     std::string kind() const override { return "appAttest"; }
@@ -272,7 +279,7 @@ public:
         }
         const std::int64_t nowSeconds = request.nowMs / 1000;
         auto session = store_->begin();
-        if (!session.ok()) return IntegrityOutcome::refused(store_unavailable(session.error().message));
+        if (!session.ok()) return IntegrityOutcome::refused(store_unavailable(session.error()));
         StoredAppKey key;
         bool firstSeen = false;
         if (const StoredAppKey* known = (*session)->find(token.keyId)) {
@@ -299,7 +306,7 @@ public:
             const AppleProof<AttestedKey> attested = verify_app_attestation(token.attestation, attest);
             if (!attested.ok()) return IntegrityOutcome::refused(refusal_of(attested.error()));
             session = store_->begin();
-            if (!session.ok()) return IntegrityOutcome::refused(store_unavailable(session.error().message));
+            if (!session.ok()) return IntegrityOutcome::refused(store_unavailable(session.error()));
             if (const StoredAppKey* now = (*session)->find(token.keyId)) {
                 key = *now;  // another request attested the same key meanwhile
             } else {
@@ -318,7 +325,7 @@ public:
         key.counter = *verified;
         const Result<void> stored = firstSeen ? (*session)->add(token.keyId, key, request.nowMs)
                                               : (*session)->set_counter(token.keyId, key.counter, request.nowMs);
-        if (!stored.ok()) return IntegrityOutcome::refused(store_unavailable(stored.error().message));
+        if (!stored.ok()) return IntegrityOutcome::refused(store_unavailable(stored.error()));
         v.valid = true;
         v.trusted = true;
         Json f = Json::object();

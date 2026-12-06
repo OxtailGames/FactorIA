@@ -400,7 +400,7 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     req.receipt = "fake-receipt-1";
     req.playerId = "player-7";
     req.integrityToken = "token";
-    req.integrityChallenge = "challenge";
+    req.integrityChallenge = "challenge-0123456789";
     const auto ask = [&] {
         PurchaseGateVerdict out;
         bool called = false;
@@ -428,7 +428,8 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     CHECK(sent["receipt"] == "fake-receipt-1");
     CHECK(sent["playerId"] == "player-7");
     CHECK(sent["integrityToken"] == "token");
-    CHECK(sent["integrityChallenge"] == "challenge");
+    CHECK(sent["integrityChallenge"] == "challenge-0123456789");
+    CHECK(sent["nonce"] == sent["integrityChallenge"]);  // the server refuses a challenge that is not the request nonce
 
     // A valid answer for another store is no proof for this one.
     http->reply = [](const HttpRequest& r) {

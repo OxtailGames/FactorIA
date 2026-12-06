@@ -226,15 +226,18 @@ text) with a counter that only rises. A token that carries a key's attestation a
 validator has not seen is `403 unknown_key` ("send the first token of the install, with the attestation").
 
 The attestation proves the key is genuine, not that it was made for this request: that is the assertion's signature over the nonce
-and its counter. **A token is used once**: its SHA-256 is remembered (bounded in number, and for `integrity.maxAgeSeconds`; the counter, which only rises, refuses an older token for good) and a second send
-is `403 proof_reused`, so the same bytes cannot answer two requests; a token whose answer failed on the validator's side (a
-`503`) can be sent again. The counter is stored when the assertion verifies, **before** the route finishes: a purchase refused later
-(for example by the store) has used its counter, so the game makes a new token for the retry.
+and its counter. **A token is used once**: its SHA-256 is remembered (in this process only; bounded in number, and for `integrity.maxAgeSeconds`; the counter, which only rises, refuses an older token for good) and a second send
+is `403 proof_reused`, so the same bytes cannot answer two requests. The counter is stored when the assertion verifies, **before**
+the route finishes: only the judge's own `503 integrity_store_unavailable` leaves the token unused. After a `journal_unavailable`, a
+grant that failed or a purchase refused later (for example by the store) the counter is used, so the same token answers
+`assertion_replay` and the game makes a new one for the retry. `integrity.maxAgeSeconds` does not apply to `appAttest`: an assertion
+carries no time, only the counter and the nonce (on the purchase route the nonce is the request's, a challenge the game chose, so a
+device could make assertions ahead and keep them).
 
 **Where the keys live.** `<dataDir>/appattest.jsonl` (readable by its owner only, flushed, under the same lock file as the other
-journals, so two validators on one `dataDir` agree): one line per new key (key id, public key, counter, time) and one per counter
-that rose. It stops at 500000 keys or 256 MiB (the answer is `503 integrity_store_unavailable`, retryable, and the message says
-to archive the file), and a file bigger than 8 MB is compacted to one line per key when the validator starts and when it is full. A
+journals, so two validators on one `dataDir` agree on the keys and counters; the memory of used tokens above is not shared): one line
+per new key (key id, public key, counter, time) and one per counter that rose. It stops at 500000 keys or 256 MiB (the answer is
+`503 integrity_store_unavailable`, retryable; the validator's log, a warning, says to archive the file), and a file bigger than 8 MB is compacted to one line per key when the validator starts and when it is full. A
 torn last line (a crash while writing) is skipped with a warning in the log. Keep the file when you move the server: the
 counters are what refuses a replay.
 
@@ -268,7 +271,8 @@ the stored one (`assertion_replay`); a jump is fine (the device made assertions 
 **`appTransaction`** (`AppTransaction.shared`, `jwsRepresentation`) is a JWS on the same chain as a transaction (Apple Root CA - G3,
 the receipt-signing leaf `1.2.840.113635.100.6.11.1`, the developer-relations intermediate `1.2.840.113635.100.6.2.1`), judged at its
 `receiptCreationDate`. It is a **bearer token**: nothing in it is bound to the request (`deviceVerification` is not checked), so a
-valid token answers every request, is not single-use, and proves "this install belongs to a player who got the app", not "this
+valid token answers every request, is not single-use (a token seen less than `integrity.maxAgeSeconds` ago, in this process, is
+answered but not written to `ownership.jsonl` again, so a replayed token cannot fill it), and proves "this install belongs to a player who got the app", not "this
 device made the request": the device binding is `appAttest`, on the purchase route. Its verdict: `valid` is the bundle id being the
 `apple` section's (`bundle_mismatch`), `trusted` is the environment being allowed (`Production`, or `Sandbox`, `Xcode` or `LocalTesting`
 with `allowSandbox` on, like purchases: `environment_not_allowed`) and `owned` follows `trusted`, with `ownershipKind: "purchased"`
@@ -281,6 +285,26 @@ The tests build their own root, intermediate and device (with a three-day leaf, 
 pinned root's bytes, name, validity and SHA-256. What they cannot show is an attestation made by a real device or an AppTransaction
 signed by Apple: try one of each from a TestFlight build (a `development` or sandbox one, with `allowSandbox` for the AppTransaction)
 before relying on them.
+
+#### Integrity token of a purchase
+
+`POST /v1/purchase` judges an `integrityToken` of a store that has a judge, with the same registry as `POST /v1/ownership`, after the
+store's own check. The token's nonce is `integrityChallenge`, and it must be the request's `nonce`: the engine's purchase gate posts
+with the challenge it asked the token for as the nonce (a client cannot keep one token and one challenge for all its purchases;
+`400 integrity_challenge_mismatch` otherwise, before anything is asked of a store). A token with no challenge is judged with no nonce
+to bind (`nonce_missing`).
+
+- `integrity` in the answer is `{kind, judged, valid, trusted, ok, problem?, ...}` for the purchase just judged; `judged: false` with an
+  `error` code when the store could not be asked. A purchase asked again for a transaction already granted answers only the summary
+  the journal kept: `{kind, judged, ok, problem, error}`.
+- By default a bad verdict refuses nothing. With `integrity.require: true` a purchase of a store with a judge and no token is
+  `403 integrity_required`, a verdict that is not ok `403 integrity_refused`, and a store that cannot be asked `503 store_unavailable`
+  (retryable). `require: true` with no judge of a store is a configuration error at start. A renewal keeps the grant's verdict.
+- With `require` off, a store that was found down (Play Integrity) is not asked again for 5 seconds: those purchases are granted at
+  once with `judged: false, error: "store_unavailable"` instead of each waiting for the store's time-out.
+- `appAttest` refusals, as on `/v1/ownership` (they only apply with `require: true`; otherwise the purchase stands and the `integrity`
+  answer carries the code in `error`): `403 unknown_key`, `403 attestation_*`, `403 assertion_*`, `400 invalid_proof` (a token that cannot be
+  read), `403 proof_reused` and `503 integrity_store_unavailable`.
 
 ### Steam
 
@@ -414,8 +438,11 @@ within 20 seconds, or the Steam library cannot make one, there is no proof and t
    the licence's `timestamp`. The verdict (`fields` of the signed answer) has `steamId`, `appId`, `permanent`, `siteLicense`, `timedTrial`,
    `ownerSteamId` (only for a borrowed licence), `licenseSince` and `checks` (`ticket`, `identity`, `ownsApp`).
 3. For each `dlcAppIds` entry, the same ownership call for the DLC: `dlc` is `[{id, owned}]` in the configured order, and **replaces the device's
-   list** in the game. If any of those calls cannot be answered, the whole request is a retryable `store_unavailable` (503): a list with
-   holes would read as "not owned".
+   list** in the game, so with no `dlcAppIds` every answer says `dlc: []` and the device's own list is replaced by an empty one (the
+   validator logs a warning at start). The calls run one after the other and share a budget of 8 seconds (each one may take up to 10): if
+   one cannot be answered, or the budget is spent, the whole request is a retryable `store_unavailable` (503): a list with holes would
+   read as "not owned". Every DLC is one more round trip to Steam, so list only the DLC the game checks, and keep the game's
+   `validator.timeoutMs` (default 10000) above the time Steam needs for the app and all of them.
 
 | Steam says | `owned` | `ownershipKind` |
 |---|---|---|
@@ -425,7 +452,8 @@ within 20 seconds, or the Steam library cannot make one, there is no proof and t
 | the player's own licence that does not last (a free weekend, a timed trial) | `true` | `free` |
 
 Steam's `ownsapp` is the only thing `owned` reads, and the answer never uses a kind outside `purchased`, `familyShared`, `free` and
-`unknown`. The proof is single use: the same ticket again is `403 proof_reused`, and Steam is not asked.
+`unknown`. The proof is single use within `maxAgeSeconds` (the server remembers an accepted ticket for that long, in this process: a
+restart forgets it): the same ticket again in that time is `403 proof_reused`, and Steam is not asked.
 
 | Refusal `code` | When | Retryable |
 |---|---|---|
@@ -437,5 +465,8 @@ Steam's `ownsapp` is the only thing `owned` reads, and the answer never uses a k
 The ticket is a credential until Steam expires it: it is never logged and never written to `ownership.jsonl` (the journal keeps its SHA-256).
 Covered by `validator_steam_test.cpp` against the loopback fake of Steam's Web API (purchased, family shared, free, not owned, refused ticket,
 mismatched identity, Steam down, DLC, replay, and the whole path from the game's client); as for the rest of this section, Valve's live
-service is not: try one ownership check with a real ticket from a build run by Steam before shipping. Two things only that test can confirm: that
-`CheckAppOwnership` answers under `appownership` as the code expects, and that `ownersteamid` is the lender's account for a borrowed licence.
+service is not: try one ownership check with a real ticket from a build run by Steam before shipping. Things only that test can confirm: that
+`CheckAppOwnership` answers under `appownership` as the code expects, that `ownersteamid` is the lender's account for a borrowed licence,
+that a ticket made with the nonce as `identity` is accepted by `AuthenticateUserTicket` for that same identity only, how Steam answers
+`CheckAppOwnership` for a DLC app id that does not exist (the validator logs HTTP 400 and 404 as a configuration problem and
+answers `store_unavailable`), and that the ticket's lifetime is longer than a slow round trip.

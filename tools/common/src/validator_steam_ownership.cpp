@@ -9,10 +9,12 @@
 //
 // The ticket is a bearer credential until it expires and is never logged or journaled (the route keeps its SHA-256).
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/validator_integrity.h"
 #include "validator_steam_api.h"
@@ -21,6 +23,8 @@ namespace fa {
 
 namespace {
 
+constexpr long long kDlcBudgetMs =
+    8000;  // all the DLC lookups of one proof together (the game's validator.timeoutMs defaults to 10 s)
 constexpr std::size_t kMaxDlcApps = 64;  // one CheckAppOwnership call each: a bound on the work of one request
 
 std::string clip(const std::string& text, std::size_t most) {
@@ -87,6 +91,10 @@ public:
                 pointer + ": the steamTicket judge needs an enabled \"steam\" section, and there is none.",
                 "Add {\"steam\": {\"appId\": \"480\", \"publisherKeyEnv\": \"STEAM_PUBLISHER_KEY\"}} to validator.json "
                 "(the publisher key is what asks Steam who owns the app), or remove \"steamTicket\".");
+        if (dlcAppIds_.empty())
+            FA_WARN("validator", "integrity.steamTicket lists no dlcAppIds: every ownership answer says dlc [] and "
+                                 "replaces the device's own "
+                                 "DLC list, so DLC the game checks with platform.ownership() will read as not owned");
         checkers_ = context.checkers;
         return {};
     }
@@ -134,7 +142,29 @@ public:
         if (!found.ok()) return IntegrityOutcome::refused(found.refusal);
         const SteamAppOwnership& own = *found.ownership;
         Json dlc = Json::array();
+        // One Steam call per DLC, one after the other: all of them share one budget, so a slow Steam fails the proof (retryable)
+        // before the game's own time-out (validator.timeoutMs) gives up on it.
+        const SteamHooks hooks = steam_hooks();
+        const auto now_ms = [&hooks]() -> long long {
+            return hooks.clockMs ? hooks.clockMs()
+                                 : std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count();
+        };
+        const long long budgetMs = hooks.ownershipBudgetMs > 0 ? hooks.ownershipBudgetMs : kDlcBudgetMs;
+        const long long startedMs = now_ms();
         for (const std::string& id : dlcAppIds_) {
+            if (now_ms() - startedMs > budgetMs) {
+                FA_WARN("validator",
+                        "Steam checker: the DLC lookups of one ownership proof took more than {} ms (stopped before "
+                        "app {})",
+                        budgetMs, id);
+                return IntegrityOutcome::refused(CheckRefusal{
+                    "store_unavailable", "Steam answered too slowly to look up every DLC.",
+                    "Nothing was accepted: ask platform.ownership() again. If it keeps happening, list fewer DLC in "
+                    "integrity.steamTicket.dlcAppIds of validator.json (each one is a call to Steam).",
+                    true, 503});
+            }
             // The device's list is replaced by this one: a DLC that could not be asked about must not read as "not owned".
             const SteamOwnershipResult extra = service->check_app_ownership(who.steamId, id);
             if (!extra.ok()) return IntegrityOutcome::refused(extra.refusal);

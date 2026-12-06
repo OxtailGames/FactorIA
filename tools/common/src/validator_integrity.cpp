@@ -143,6 +143,18 @@ void ValidatorJudges::commit_proof(const std::string& hash) const {
     }
 }
 
+void ValidatorJudges::note_unavailable(const std::string& kind, std::int64_t nowMs) const {
+    std::lock_guard<std::mutex> lock(proofMutex_);
+    unavailableUntilMs_[kind] = nowMs + kUnavailableMemoryMs;
+}
+
+bool ValidatorJudges::recently_unavailable(const std::string& kind, std::int64_t nowMs) const {
+    std::lock_guard<std::mutex> lock(proofMutex_);
+    const auto it = unavailableUntilMs_.find(kind);
+    // A clock that stepped back far enough to make the memory longer than it was made is ignored.
+    return it != unavailableUntilMs_.end() && it->second > nowMs && it->second - nowMs <= kUnavailableMemoryMs;
+}
+
 void ValidatorJudges::release_proof(const std::string& hash) const {
     std::lock_guard<std::mutex> lock(proofMutex_);
     const auto it = proofs_.find(hash);
@@ -245,6 +257,12 @@ PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const 
                 false, 403};
         return out;
     }
+    // A store that was just found down is not asked again at once when nothing depends on its answer (a purchase waits for the
+    // store's time-out each time, and the verdict is only a record).
+    if (!require && judges.recently_unavailable(judge->kind(), nowMs)) {
+        out.record = Json::object({{"kind", judge->kind()}, {"judged", false}, {"error", "store_unavailable"}});
+        return out;
+    }
     // One use per proof: a token judged valid for an earlier purchase is not a proof for this one.
     ProofClaim claim;
     if (singleUse && judge->single_use()) {
@@ -263,6 +281,7 @@ PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const 
     const IntegrityOutcome outcome = judge->judge(request);
     if (!outcome.ok()) {
         out.record = Json::object({{"kind", judge->kind()}, {"judged", false}, {"error", outcome.refusal.code}});
+        if (!require && outcome.refusal.code == "store_unavailable") judges.note_unavailable(judge->kind(), nowMs);
         if (require) out.refusal = outcome.refusal;
         return out;
     }

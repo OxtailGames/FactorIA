@@ -1233,7 +1233,6 @@ TEST_CASE("steamTicket judge: the configuration says what is wrong and how to fi
     struct Case {
         std::string steam, integrity, pointer, hint;
     };
-    const std::string noSteam = Json::object({{"enabled", false}}).dump();
     const std::vector<Case> cases = {
         {section().dump(), R"({"steamTicket":{"dlcId":["1"]}})", "/integrity/steamTicket/dlcId", "dlcAppIds"},
         {section().dump(), R"({"steamTicket":7})", "/integrity/steamTicket", "steamTicket\": {}"},
@@ -1330,11 +1329,11 @@ TEST_CASE("steamTicket judge: family sharing, a free licence and an app that is 
 
     // A licence that does not last (a free weekend, a timed trial): free.
     r.g.world.steam.licenses[licence_key(kPlayer)] = {false, false, true, ""};
-    ValidatorResult free = r.g.ownership(kNonce2, "b2b2");
-    REQUIRE_MESSAGE(free.ok, why(free));
-    CHECK(free.payload["owned"] == true);
-    CHECK(free.payload["ownershipKind"] == "free");
-    CHECK(free.payload["verdict"]["timedTrial"] == true);
+    ValidatorResult trial = r.g.ownership(kNonce2, "b2b2");
+    REQUIRE_MESSAGE(trial.ok, why(trial));
+    CHECK(trial.payload["owned"] == true);
+    CHECK(trial.payload["ownershipKind"] == "free");
+    CHECK(trial.payload["verdict"]["timedTrial"] == true);
 
     // No licence: a verified answer that says the player does not have the app (never an error).
     r.g.world.steam.licenses.clear();
@@ -1446,6 +1445,37 @@ TEST_CASE("steamTicket judge: the DLC the configuration lists are asked one by o
     CHECK_FALSE(down.ok);
     CHECK(down.code == "store_unavailable");
     CHECK(down.retryable);
+}
+
+TEST_CASE(
+    "steamTicket judge: the DLC lookups of one proof share a budget, and a slow Steam fails the proof, retryable") {
+    const std::string integrity = R"({"steamTicket":{"dlcAppIds":["1001","1002","1003"]}})";
+    GameAndValidator g(section().dump(), kProducts, integrity);
+    g.world.steam.tickets["c1c1"] = {kPlayer, kNonce1};
+    g.world.steam.licenses[licence_key(kPlayer)] = {};
+    // A clock that moves 5 s at every look: the first DLC is asked (5 s since the start), the second is past the 8 s budget.
+    auto ticks = std::make_shared<std::atomic<long long>>(0);
+    SteamHooks hooks = steam_hooks();
+    hooks.clockMs = [ticks] { return ticks->fetch_add(5000); };
+    hooks.ownershipBudgetMs = 8000;
+    set_steam_hooks(std::move(hooks));
+    // The judge reads the hooks of the moment, so the proof below runs with this clock.
+    const ValidatorResult slow = g.ownership(kNonce1, "c1c1");
+    CHECK_FALSE(slow.ok);
+    CHECK(slow.code == "store_unavailable");
+    CHECK(slow.retryable);
+    CHECK(slow.message.find("too slowly") != std::string::npos);
+    CHECK(slow.hint.find("dlcAppIds") != std::string::npos);
+    CHECK(g.world.steam.count("CheckAppOwnership") == 2);  // the app and the first DLC, then it stopped
+
+    // Nothing was accepted: with the normal clock the same ticket is judged.
+    SteamHooks normal = steam_hooks();
+    normal.clockMs = nullptr;
+    normal.ownershipBudgetMs = 0;
+    set_steam_hooks(std::move(normal));
+    const ValidatorResult back = g.ownership(kNonce1, "c1c1");
+    REQUIRE_MESSAGE(back.ok, why(back));
+    CHECK(back.payload["dlc"].size() == 3);
 }
 
 TEST_CASE(

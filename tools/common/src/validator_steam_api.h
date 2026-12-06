@@ -68,6 +68,8 @@ private:
 
 // "Steam cannot be asked right now": the generic retryable answer; `detail` goes to the log, never to the player.
 CheckRefusal steam_unavailable(const std::string& detail);
+// The same for POST /v1/ownership: nothing was accepted, and the game asks again (the device's own answer stays meanwhile).
+CheckRefusal steam_ownership_unavailable(const std::string& detail);
 
 // What the steam checker lets the start-an-order route and the ticket helper reach, through the installed StoreChecker.
 class SteamService {

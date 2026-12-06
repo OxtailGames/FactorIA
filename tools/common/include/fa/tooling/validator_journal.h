@@ -118,4 +118,8 @@ private:
     std::string head_, tail_;  // the first and the last (up to 128) bytes of the first `offset_` bytes of the file
 };
 
+// The size at which ownership.jsonl stops taking lines (ValidatorJournal::kMaxProofBytes). Only tests write it, to reach the limit
+// without writing 256 MiB (restored after).
+std::uint64_t& validator_proof_journal_limit();
+
 }  // namespace fa

@@ -63,15 +63,19 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
 
     // One proof, one use: a token that was accepted before (less than maxAgeSeconds ago) is refused, which also keeps a loop that
     // replays one token from filling ownership.jsonl. The claim is committed below, once the answer is made, so a request that
-    // failed (the journal could not be written) can be asked again with the same token.
+    // failed on the validator's side (the journal could not be written, or the store could not be asked) can be asked again with
+    // the same token. That holds for what is undone: the App Attest judge stores its counter as soon as the assertion verifies, so
+    // after a `journal_unavailable` the same appAttest token is an `assertion_replay`: the game makes a new one. The memory of
+    // used tokens is per process.
+    // A judge whose token is the same every time (appTransaction) is answered every time, but a token seen less than
+    // maxAgeSeconds ago is not journaled again: replayed at the rate limit it would fill ownership.jsonl.
     const std::int64_t nowMs = ctx.nowMs();
-    ProofClaim claim;
-    if (judge->single_use()) {
-        claim = judges.claim_proof(sha256_hex(token), nowMs);
-        if (!claim.held()) {
-            const CheckRefusal r = proof_reused_refusal();
-            return ctx.error(req, r.httpStatus, r.code, r.message, r.hint, r.retryable);
-        }
+    const std::string tokenHash = sha256_hex(token);
+    ProofClaim claim = judges.claim_proof(tokenHash, nowMs);
+    const bool repeat = !claim.held();
+    if (repeat && judge->single_use()) {
+        const CheckRefusal r = proof_reused_refusal();
+        return ctx.error(req, r.httpStatus, r.code, r.message, r.hint, r.retryable);
     }
     IntegrityRequest request;
     request.token = token;
@@ -84,20 +88,23 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
     const IntegrityVerdict& v = *outcome.verdict;
 
     // The journal line keeps who asked and what was found, never the proof itself (a token is a credential until it expires).
-    Json line = Json::object();
-    line["at"] = request.nowMs;
-    line["gameId"] = ctx.signer->game_id();
-    line["nonce"] = req.nonce;
-    line["proofKind"] = kind;
-    line["tokenHash"] = sha256_hex(token);
-    line["owned"] = v.owned;
-    line["ownershipKind"] = v.ownershipKind;
-    if (!v.dlc.empty()) line["dlc"] = v.dlc;
-    line["verdict"] = v.to_json();
-    if (auto r = ctx.journal->record_proof(line); !r.ok())
-        return ctx.error(req, 503, "journal_unavailable",
-                         "The validator could not record the verdict: " + r.error().message,
-                         "Nothing was answered; ask again. " + r.error().hint, true);
+    if (!repeat) {
+        Json line = Json::object();
+        line["at"] = request.nowMs;
+        line["gameId"] = ctx.signer->game_id();
+        line["nonce"] = req.nonce;
+        line["proofKind"] = kind;
+        line["tokenHash"] = tokenHash;
+        line["owned"] = v.owned;
+        line["ownershipKind"] = v.ownershipKind;
+        if (!v.dlc.empty()) line["dlc"] = v.dlc;
+        line["verdict"] = v.to_json();
+        if (auto r = ctx.journal->record_proof(line); !r.ok())
+            return ctx.error(req, 503, "journal_unavailable",
+                             "The validator could not record the verdict: " + r.error().message,
+                             "Nothing was answered; ask again. " + r.error().hint, true);
+        if (!judge->single_use()) claim.commit();  // journaled: the same token is answered but not journaled again
+    }
 
     if (!v.valid)
         return ctx.error(
