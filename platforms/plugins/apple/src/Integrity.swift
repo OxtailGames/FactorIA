@@ -32,7 +32,9 @@ extension DCAppAttestService: AppAttestProvider {}
 
 /// Where the key id, the attestation and the challenge live between runs: the keychain in the app, a dictionary in the tests.
 protocol SecretStore {
-    func read(_ name: String) -> Data?
+    /// nil when the item is not there. Throws (`unavailable`) when the store cannot be read now (the keychain before the first unlock
+    /// after a restart): that is not "no key yet", and a new key made then would be a second one for the same install.
+    func read(_ name: String) throws -> Data?
     /// False when the item could not be stored (the keychain refused it).
     func write(_ name: String, _ value: Data) -> Bool
     func remove(_ name: String)
@@ -46,16 +48,31 @@ final class KeychainStore: SecretStore {
     init(service: String = "factoria.appattest") { self.service = service }
 
     private func query(_ name: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
+        #if os(macOS)
+        // The data protection keychain (the one iOS has): without it a Mac app uses the file-based login keychain, which asks the
+        // player for a password after a lock and has no AfterFirstUnlock class.
+        q[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return q
     }
 
-    func read(_ name: String) -> Data? {
+    func read(_ name: String) throws -> Data? {
         var q = query(name)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainStore.unreadable(status) }
         return out as? Data
+    }
+
+    /// Any other answer than "found" and "not there" (errSecInteractionNotAllowed before the first unlock, errSecNotAvailable...).
+    static func unreadable(_ status: OSStatus) -> Failure {
+        Failure(.unavailable, "the keychain cannot be read now (error \(status)), so the App Attest key cannot be looked up",
+                hint: "Unlock the device once after a restart and try again; the keychain stays closed until then. Nothing was changed: "
+                    + "making a new key now would be a second key for this install, and Apple limits that.")
     }
 
     func write(_ name: String, _ value: Data) -> Bool {
@@ -82,6 +99,9 @@ enum IntegrityToken {
     }
 
     /// The token the server reads: base64url of the JSON document in this file's header, keys sorted so two runs write the same text.
+    /// The most a validator takes for a token (its `integrityToken` and `proof.token` limit): 16 KB. An App Attest token is about 10 KB.
+    static let maxBytes = 16 * 1024
+
     static func assemble(keyId: String, attestation: Data, attestationChallenge: String, assertion: Data) -> String {
         let document: JSONObject = [
             "v": 1, "kind": "appAttest", "keyId": keyId, "attestation": attestation.base64EncodedString(),
@@ -146,12 +166,16 @@ actor Integrity {
 
     private let provider: AppAttestProvider
     private let store: SecretStore
+    /// Seconds `attestKey` may take. It is the one call that waits on Apple's servers; the engine gives up on the whole request after 30 s
+    /// (Plugin.swift), and a call that hangs here would keep every next call queued behind it, so it has a deadline of its own.
+    private let attestSeconds: TimeInterval
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    init(provider: AppAttestProvider, store: SecretStore) {
+    init(provider: AppAttestProvider, store: SecretStore, attestSeconds: TimeInterval = 25) {
         self.provider = provider
         self.store = store
+        self.attestSeconds = attestSeconds
     }
 
     /// `integrity.token`: the token for this challenge (a nonce from the server).
@@ -172,6 +196,7 @@ actor Integrity {
                           hint: "Pass {challenge: \"<16 to 500 characters of URL-safe Base64>\"}; the engine sends it from platform.integrity.token(challenge).")
         }
         guard provider.isSupported else { throw AppAttestError.unsupported() }
+        try Task.checkCancellation()  // the engine gave up while this call waited for its turn
         do {
             return try await tokenOnce(challenge)
         } catch where AppAttestError.isInvalidKey(error) {
@@ -195,22 +220,24 @@ actor Integrity {
 
     private func tokenOnce(_ challenge: String) async throws -> String {
         let keyId: String
-        if let data = store.read(Integrity.keyName), let text = String(data: data, encoding: .utf8), !text.isEmpty {
+        if let data = try store.read(Integrity.keyName), let text = String(data: data, encoding: .utf8), !text.isEmpty {
             keyId = text
         } else {
             keyId = try await provider.generateKey()
+            try Task.checkCancellation()
             forget()  // an attestation or challenge left from an earlier key does not belong to this one
             guard store.write(Integrity.keyName, Data(keyId.utf8)) else { throw keychainFailure() }
         }
 
         let attestation: Data
         let attestedFor: String
-        if let data = store.read(Integrity.attestationName), let c = store.read(Integrity.challengeName).flatMap({ String(data: $0, encoding: .utf8) }),
-           !data.isEmpty, !c.isEmpty {
+        if let data = try store.read(Integrity.attestationName),
+           let c = try store.read(Integrity.challengeName).flatMap({ String(data: $0, encoding: .utf8) }), !data.isEmpty, !c.isEmpty {
             attestation = data
             attestedFor = c
         } else {
-            attestation = try await provider.attestKey(keyId, clientDataHash: IntegrityToken.clientDataHash(challenge))
+            attestation = try await attest(keyId, challenge)
+            try Task.checkCancellation()  // the engine already answered: do not store what nobody waits for
             attestedFor = challenge
             guard store.write(Integrity.attestationName, attestation), store.write(Integrity.challengeName, Data(challenge.utf8)) else {
                 store.remove(Integrity.attestationName)
@@ -219,13 +246,68 @@ actor Integrity {
         }
 
         let assertion = try await provider.generateAssertion(keyId, clientDataHash: IntegrityToken.clientDataHash(challenge))
-        return IntegrityToken.assemble(keyId: keyId, attestation: attestation, attestationChallenge: attestedFor, assertion: assertion)
+        try Task.checkCancellation()
+        let token = IntegrityToken.assemble(keyId: keyId, attestation: attestation, attestationChallenge: attestedFor, assertion: assertion)
+        guard token.utf8.count <= IntegrityToken.maxBytes else {
+            throw Failure(.failed, "the App Attest token is \(token.utf8.count) bytes, over the \(IntegrityToken.maxBytes / 1024) KB the validator takes",
+                          hint: "A token is about 10 KB (the attestation Apple made is most of it). This one is larger than Apple's documents are: "
+                              + "report it with the engine's version; the validator would refuse it with HTTP 400.")
+        }
+        return token
+    }
+
+    /// `attestKey` with a deadline: the answer of Apple, or a `network` failure after `attestSeconds`. A call that hangs is left to finish
+    /// (it cannot be stopped) and its late answer is dropped; the key stays, and the next call attests it again.
+    private func attest(_ keyId: String, _ challenge: String) async throws -> Data {
+        let provider = self.provider
+        let hash = IntegrityToken.clientDataHash(challenge)
+        let seconds = attestSeconds
+        return try await withDeadline(
+            seconds,
+            Failure(.network, "App Attest: Apple's attestation service did not answer within \(Int(seconds)) seconds",
+                    hint: "This is temporary: try again in a moment, and check the internet connection. The key is kept, and the next call attests it.")
+        ) { try await provider.attestKey(keyId, clientDataHash: hash) }
     }
 
     private func keychainFailure() -> Failure {
         Failure(.failed, "App Attest made a key but the keychain would not keep it",
                 hint: "Without the stored key id every call would make a new key, and Apple limits that. The app needs keychain access "
                     + "(a signed app; on macOS a profile with the keychain-access-groups entitlement when sandboxed) and the device must be unlocked once after a restart.")
+    }
+}
+
+/// Lets the first of several racing paths win, once.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if taken { return false }
+        taken = true
+        return true
+    }
+}
+
+/// Whichever comes first: `work`'s result, or `timeout` thrown after `seconds`. Unlike a task group it does not wait for `work` once the
+/// deadline passed (a system call that ignores cancellation would hold the caller for as long as it likes).
+func withDeadline<T>(_ seconds: TimeInterval, _ timeout: Failure, _ work: @escaping () async throws -> T) async throws -> T {
+    return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+        let once = Once()
+        let task = Task {
+            do {
+                let value = try await work()
+                if once.claim() { continuation.resume(returning: value) }
+            } catch {
+                if once.claim() { continuation.resume(throwing: error) }
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+            if once.claim() {
+                task.cancel()
+                continuation.resume(throwing: timeout)
+            }
+        }
     }
 }
 

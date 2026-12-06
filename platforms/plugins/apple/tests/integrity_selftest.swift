@@ -20,7 +20,11 @@ private func dcError(_ code: Int) -> NSError { NSError(domain: AppAttestError.do
 private final class FakeStore: SecretStore {
     var items: [String: Data] = [:]
     var refuse = false
-    func read(_ name: String) -> Data? { items[name] }
+    var locked = false  // the keychain before the first unlock after a restart: every read fails with something that is not "not found"
+    func read(_ name: String) throws -> Data? {
+        if locked { throw KeychainStore.unreadable(errSecInteractionNotAllowed) }
+        return items[name]
+    }
     func write(_ name: String, _ value: Data) -> Bool {
         if refuse { return false }
         items[name] = value
@@ -38,6 +42,8 @@ private final class FakeProvider: AppAttestProvider, @unchecked Sendable {
     var assertError: Error?
     var invalidKeys: Set<String> = []  // key ids Apple "forgot": attest and assert answer invalidKey for them
     var delay = false
+    var attestHangSeconds = 0.0  // attestKey blocks this long and ignores cancellation, like a system call stuck on the network
+    var attestBytes = 0  // when set, attestKey answers this many bytes
 
     func generateKey() async throws -> String {
         if delay { try await Task.sleep(nanoseconds: 20_000_000) }
@@ -46,8 +52,10 @@ private final class FakeProvider: AppAttestProvider, @unchecked Sendable {
     }
     func attestKey(_ keyId: String, clientDataHash: Data) async throws -> Data {
         if invalidKeys.contains(keyId) { throw dcError(AppAttestError.invalidKey) }
+        if attestHangSeconds > 0 { usleep(UInt32(attestHangSeconds * 1_000_000)) }
         if let e = attestError { throw e }
         attests.append((keyId, clientDataHash))
+        if attestBytes > 0 { return Data(repeating: 7, count: attestBytes) }
         return Data("attestation-of-\(keyId)".utf8)
     }
     func generateAssertion(_ keyId: String, clientDataHash: Data) async throws -> Data {
@@ -179,6 +187,57 @@ struct SelfTest {
             check(r?.code == .failed && r?.message.contains("keychain") == true, "a keychain that refuses is reported")
             check(AppAttestError.isInvalidKey(dcError(AppAttestError.invalidKey)) && !AppAttestError.isInvalidKey(dcError(4)), "isInvalidKey")
             check(!AppAttestError.isInvalidKey(NSError(domain: "other", code: 3)), "another domain with code 3 is not invalidKey")
+        }
+        // ---- a keychain that cannot be read now (locked before the first unlock) is not "no key yet": no new key, a clear failure
+        do {
+            let p = FakeProvider(), s = FakeStore()
+            let integrity = Integrity(provider: p, store: s)
+            _ = try! await integrity.token(challenge: nonceA)
+            s.locked = true
+            let f = await failure { _ = try await integrity.token(challenge: nonceB) }
+            check(f?.code == .unavailable && f?.message.contains("keychain") == true && f?.hint?.contains("Unlock the device once") == true,
+                  "a locked keychain is `unavailable` and says to unlock the device once")
+            check(p.keys == 1 && p.attests.count == 1 && p.assertions.count == 1, "nothing is made or asked of Apple while the keychain is locked")
+            s.locked = false
+            _ = try! await integrity.token(challenge: nonceB)
+            check(p.keys == 1 && p.attests.count == 1, "once unlocked the same key and attestation are found")
+        }
+        // ---- a slow attestKey has a deadline of its own, and the call behind it is not stuck
+        do {
+            let p = FakeProvider(), s = FakeStore()
+            p.attestHangSeconds = 0.8
+            let integrity = Integrity(provider: p, store: s, attestSeconds: 0.2)
+            let started = Date()
+            let f = await failure { _ = try await integrity.token(challenge: nonceA) }
+            let took = Date().timeIntervalSince(started)
+            check(f?.code == .network && f?.message.contains("did not answer") == true, "a slow attestKey is `network`")
+            check(took < 0.6, "the caller is not held until the slow call ends (took \(took))")
+            check(s.items[Integrity.keyName] != nil && s.items[Integrity.attestationName] == nil, "the key is kept, nothing is half-stored")
+            p.attestHangSeconds = 0
+            let d = decode(try! await integrity.token(challenge: nonceB))
+            check(d["keyId"] as? String == "key1==" && p.keys == 1, "the next call attests the same key")
+            try? await Task.sleep(nanoseconds: 900_000_000)  // the slow call ends and its answer is dropped
+            check(String(data: s.items[Integrity.challengeName] ?? Data(), encoding: .utf8) == nonceB, "the late answer changed nothing")
+        }
+        // ---- a call the engine gave up on (its task was cancelled) stops before it makes a key
+        do {
+            let p = FakeProvider(), s = FakeStore()
+            p.delay = true
+            let integrity = Integrity(provider: p, store: s)
+            let task = Task { try await integrity.token(challenge: nonceA) }
+            task.cancel()
+            let f = await failure { _ = try await task.value }
+            check(f != nil && p.keys == 0 && s.items.isEmpty, "a cancelled call makes and stores nothing")
+        }
+        // ---- a token over the 16 KB a validator takes is refused here, with a message, not by the server with a 400
+        do {
+            let p = FakeProvider(), s = FakeStore()
+            p.attestBytes = 20_000
+            let f = await failure { _ = try await Integrity(provider: p, store: s).token(challenge: nonceA) }
+            check(f?.code == .failed && f?.message.contains("16 KB") == true, "a token over 16 KB is `failed` and says so")
+            p.attestBytes = 7_000  // a real attestation is about 5 KB: its token is about 10 KB
+            let token = try! await Integrity(provider: p, store: FakeStore()).token(challenge: nonceA)
+            check(token.utf8.count > 9_000 && token.utf8.count <= IntegrityToken.maxBytes, "a token of the usual size goes out (\(token.utf8.count) bytes)")
         }
         // ---- two calls at once make one key
         do {

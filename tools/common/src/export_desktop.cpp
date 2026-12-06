@@ -411,6 +411,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (auto r = writer.add_bytes(kPlayerHashFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
             return err("export: cannot add " + std::string(kPlayerHashFile) + " to the pack: " + r.error().message);
     }
+    // The signing certificates of an Android app, also under the pack's signature (export_android.cpp, android_signing_certs).
+    if (protection && protection->sign && !protection->signingCerts.empty()) {
+        const std::string text = serialize_signing_certs(protection->signingCerts);
+        if (auto r = writer.add_bytes(kSigningCertFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
+            return err("export: cannot add " + std::string(kSigningCertFile) + " to the pack: " + r.error().message);
+    }
     const bool protectedPack = protection && protection->active();
     PackWriter plainWriter;
     if (protectedPack) {
@@ -439,6 +445,10 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
     }
     if (protection && protection->sign && !protection->playerHashes.empty()) {
         report.packed.push_back(kPlayerHashFile);
+        std::sort(report.packed.begin(), report.packed.end());
+    }
+    if (protection && protection->sign && !protection->signingCerts.empty()) {
+        report.packed.push_back(kSigningCertFile);
         std::sort(report.packed.begin(), report.packed.end());
     }
     report.packBytes = st.packBytes;

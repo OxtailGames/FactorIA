@@ -141,6 +141,18 @@ What it needs:
 - A server that checks the token (the validator's ownership check reads this format). A token nobody verifies proves
   nothing: it is made on the device and the game's own code could print any text.
 
+Three limits to know:
+
+- **The keychain.** The key id and the attestation are kept in the keychain (on macOS, the data protection keychain, the one iOS has,
+  so a Mac app never asks the player for a password). After a restart the keychain stays closed until the first unlock: a call then
+  rejects `unavailable` ("the keychain cannot be read now") and changes nothing. It does not make a new key, because a second key
+  for the same install counts against Apple's limit. Unlock the device once and call again.
+- **The deadline.** The call that waits on Apple's servers (the key's first attestation) gives up after 25 seconds with `network`,
+  before the engine's 30 seconds for the whole request, so a hung call never keeps the next ones waiting. The key is kept and the
+  next call attests it again. A call the engine has already given up on stops at its next step and stores nothing.
+- **The size.** A token is about 10 KB and the validator takes at most 16 KB. A larger one is never sent: the call rejects `failed`
+  with the size.
+
 `apple.status` lists `appAttestSupported` and, on macOS, a missing entitlement under `problems`.
 
 **`ownership.get`** reads StoreKit 2's `AppTransaction.shared`: the App Store's signed record that this Apple Account got this
@@ -280,7 +292,7 @@ Google answers with its own ids: the engine maps the catalog ids to the `ids.goo
 | `purchases.restore()` | Returns what the player owns: non-consumables and active subscriptions of the catalog (consumables are used up). Waits up to 120 s. |
 | `overlay.open(page, id?)` | `"achievements"`: Google's achievements screen. `"leaderboards"`: all boards, or the one of `id`. `"store"`: the game's page in the Play Store app (a browser when there is none). The first two need Play Games on. |
 | `integrity.token(...)` | Asks Google for an integrity token for the challenge your server made (the Play Integrity nonce: URL-safe Base64, 16 to 500 characters, as section 2 says). Needs Google Play services and a Play Store; for an app that Play did not install it answers `unavailable` (`APP_NOT_INSTALLED`). |
-| `ownership.get({ nonce? })` | The installer of the app (`getInstallSourceInfo` on API 30 and later, `getInstallerPackageName` before): installed by Google Play (`com.android.vending`) answers `owned: true`, `kind: "purchased"`, anything else (adb, another store, a file manager) `owned: null`, `kind: "unknown"`. `dlc` is always `[]`, `source` is `"googleplay"`. With a `nonce` (the engine sends one when `platform.validator.url` is set) the answer also carries `proof: { kind: "playIntegrity", token }`: the same classic Play Integrity request as `integrity.token`, with the nonce as it came. When Google cannot make the token (no Play services or Play Store, an app Play did not install, no network, no answer in 20 s) the answer goes out without a proof, and the log says so once; it never rejects for that. |
+| `ownership.get({ nonce? })` | The installer of the app (`getInstallSourceInfo` on API 30 and later, `getInstallerPackageName` before): installed by Google Play (`com.android.vending`) answers `owned: true`, anything else (adb, another store, a file manager) `owned: null`; `kind` is `"unknown"` in both (the device cannot tell a bought app from a free or borrowed one; the validator's verdict can). `dlc` is always `[]`, `source` is `"googleplay"`. With a `nonce` (the engine sends one when `platform.validator.url` is set) the answer also carries `proof: { kind: "playIntegrity", token }`: the same classic Play Integrity request as `integrity.token`, with the nonce as it came. When Google cannot make the token (no Play services or Play Store, an app Play did not install, no network, no answer in 20 s) the answer goes out without a proof, and the log says so once; it never rejects for that. |
 
 #### Licensing with Play Integrity
 
@@ -290,7 +302,7 @@ Google Play has no licence call that a game can trust on its own. The licence li
 2. Set `platform.validator.url` and the validator's `integrity.playIntegrity` section ([Play Integrity](PLATFORM_VALIDATOR_STORES.md#play-integrity)); the validator decodes the token with Google and answers `owned: true` only for a recognised app on a device it accepts with `appLicensingVerdict` `LICENSED`.
 3. The game calls `platform.ownership()`; the engine hands the plugin a fresh nonce, the plugin binds the Play Integrity token to it and the validator checks that nonce, so a token copied from another player cannot be replayed.
 
-Without a validator the answer is the device's own hint (`verified: false`): enough to be kind to honest players, never to guard something a server pays out. A build that Play did not install (adb, a sideloaded APK, a copy from another store) is `owned: null` on the device and `UNLICENSED` or `UNEVALUATED` at Google.
+Without a validator the answer is the device's own hint (`verified: false`): enough to be kind to honest players, never to guard something a server pays out. A build that Play did not install (adb, a sideloaded APK, a copy from another store) is `owned: null` on the device, and what happens next depends on Play: it may refuse the token (`APP_NOT_INSTALLED`, the `unavailable` of the `integrity.token` row: the answer goes out with no proof, unverified), or make one whose verdict is `UNLICENSED` or `UNEVALUATED` (the validator answers `owned: false`, verified). A game treats both as "not licensed", never as "licensed".
 
 **Events.** `purchase` for a purchase that did not come from `buy()`: a pending payment that completed, a purchase made on
 another device, a subscription renewal, or a purchase the last run did not finish. The plugin looks for them when the game
@@ -361,6 +373,6 @@ Play, the build installed from the internal testing track:
 6. Kill the app after a `buy` and before `finish`: the next run delivers the purchase as a `purchase` event.
 7. `cloud.save` on one phone, `cloud.load` on another with the same Google account.
 8. `integrity.token` returns a token that your server can decode.
-9. `platform.ownership()`: with a validator set and `integrity.playIntegrity` configured, the build installed from the testing track answers `verified: true`, `owned: true`; the same build installed with adb answers `owned: null` on the device, or the validator's verdict (`owned: false`) when a token was made.
+9. `platform.ownership()`: with a validator set and `integrity.playIntegrity` configured, the build installed from the testing track answers `verified: true`, `owned: true`; the same build installed with adb answers `owned: null` on the device, and then either no proof (`validatorError` absent, `verified: false`: Play refused the token with `APP_NOT_INSTALLED`) or the validator's verdict (`owned: false`, verified) when Play made a token anyway: both are right, depending on Play. The nonce path (a token bound to the engine's nonce, the 20 s limit, the answer without a proof when Google fails) has no automated test: on this build, also check that a phone without Play services or without a network still answers `platform.ownership()` with the device's own answer (and `verified: false`), and that the log carries one "answers without a Play Integrity proof" warning and no other when a good token came.
 
 Record what a real check finds in `ENGINE_FEEDBACK.json`.

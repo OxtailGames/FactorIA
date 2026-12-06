@@ -5,7 +5,9 @@
 // the validator's own tests.
 #include <doctest.h>
 
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -190,6 +192,29 @@ TEST_CASE(
     cases.push_back({"a verdict dated in the future", "stale_answer", [](const HttpRequest& r) {
                          return verdict(r, Json::object({{"time", kNow + 2 * kOwnershipMaxClockSkewMs}}));
                      }});
+    cases.push_back({"a verdict about another kind of proof", "bad_answer",
+                     [](const HttpRequest& r) { return verdict(r, Json::object({{"proofKind", "appTransaction"}})); }});
+    cases.push_back({"a verdict that does not say which proof it judged", "bad_answer",
+                     [](const HttpRequest& r) { return verdict(r, Json::object({{"proofKind", nullptr}})); }});
+    cases.push_back({"a proofKind that is not a text", "bad_answer",
+                     [](const HttpRequest& r) { return verdict(r, Json::object({{"proofKind", 7}})); }});
+    // A time at the ends of the 64-bit range must be stale, not overflow the window.
+    cases.push_back({"a time of INT64_MAX", "stale_answer", [](const HttpRequest& r) {
+                         return verdict(r, Json::object({{"time", std::numeric_limits<std::int64_t>::max()}}));
+                     }});
+    cases.push_back({"a time of INT64_MIN", "stale_answer", [](const HttpRequest& r) {
+                         return verdict(r, Json::object({{"time", std::numeric_limits<std::int64_t>::min()}}));
+                     }});
+    cases.push_back({"a time of UINT64_MAX", "stale_answer", [](const HttpRequest& r) {
+                         return verdict(r, Json::object({{"time", std::numeric_limits<std::uint64_t>::max()}}));
+                     }});
+    cases.push_back({"a retryable refusal the server signed", "rate_limited", [](const HttpRequest& r) {
+                         return verdict(r, Json::object({{"kind", "error"},
+                                                         {"code", "rate_limited"},
+                                                         {"message", "Too many proofs."},
+                                                         {"hint", "Try again in a minute."},
+                                                         {"retryable", true}}));
+                     }});
     cases.push_back(
         {"no time", "bad_answer", [](const HttpRequest& r) { return verdict(r, Json::object({{"time", nullptr}})); }});
     cases.push_back({"no owned", "bad_answer",
@@ -293,4 +318,36 @@ TEST_CASE("ownership client: a validator that never answers is closed as a timeo
     CHECK(answers[0].result["verified"] == false);
     CHECK(answers[0].result["validatorError"]["code"] == "timeout");
     CHECK(g.ps.pending() == 0);
+}
+
+TEST_CASE("ownership client: a time at the edge of the window is accepted, one past it is stale") {
+    for (const auto& [time, accepted] :
+         std::vector<std::pair<std::int64_t, bool>>{{kNow - kOwnershipMaxClockSkewMs, true},
+                                                    {kNow + kOwnershipMaxClockSkewMs, true},
+                                                    {kNow - kOwnershipMaxClockSkewMs - 1, false},
+                                                    {kNow + kOwnershipMaxClockSkewMs + 1, false}}) {
+        INFO("time " << time);
+        Game g;
+        g.script_device();
+        g.http->reply = [time = time](const HttpRequest& r) { return verdict(r, Json::object({{"time", time}})); };
+        const PlatformAnswer a = g.ask();
+        REQUIRE(a.ok);
+        CHECK(a.result["verified"] == accepted);
+        if (!accepted) CHECK(a.result["validatorError"]["code"] == "stale_answer");
+    }
+}
+
+TEST_CASE(
+    "ownership client: a gate whose validator is not set up answers not_configured and keeps the device's answer") {
+    Game g;
+    g.script_device();
+    ValidatorClientConfig empty;  // no url: configured() says why not
+    g.ps.set_ownership_gate(make_validator_ownership_gate(std::make_shared<ValidatorClient>(g.http, empty)));
+    const PlatformAnswer a = g.ask();
+    REQUIRE(a.ok);
+    CHECK(a.result["verified"] == false);
+    CHECK(a.result["owned"] == true);
+    CHECK(a.result["validatorError"]["code"] == "not_configured");
+    CHECK(has(a.result["validatorError"]["message"].get<std::string>(), "the validator is not set up"));
+    CHECK(g.http->requests.empty());
 }

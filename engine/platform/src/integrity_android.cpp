@@ -1,6 +1,7 @@
 // game.integrity() on Android: the system checks the APK's signature when it installs it, so there is no executable to hash;
 // what a server can judge is who installed the app and which certificate(s) signed the APK (the same SHA-256 `apksigner` and
-// Play Integrity's certificateSha256Digest give). Framework classes only, through the activity's JavaVM (android_jni.h).
+// Play Integrity's certificateSha256Digest give). The player compares them with the ones the export recorded in the pack
+// (signing_report, fa/platform/integrity.h): getApkContentsSigners lists the CURRENT signers only. Framework classes only, through the activity's JavaVM (android_jni.h).
 #include <cstdarg>
 #include <vector>
 
@@ -19,7 +20,9 @@ CodeSignatureResult running_code_signature() {
 std::optional<ExecutableIntegrity> platform_executable_answer() {
     ExecutableIntegrity out;
     out.detail = "Android checks the signature of the APK when it installs it; installer.signingCertSha256 lists the "
-                 "certificate(s) it was signed with, for a server to compare";
+                 "certificate(s) it was signed with, for a server to compare; signature says whether they are the ones "
+                 "the export "
+                 "recorded";
     return out;
 }
 

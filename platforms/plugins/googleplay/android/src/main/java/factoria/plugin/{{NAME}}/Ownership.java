@@ -8,6 +8,7 @@ import com.google.android.play.core.integrity.IntegrityTokenResponse;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,17 +39,24 @@ final class Ownership {
             withoutProof(r, f.getMessage());
             return;
         }
-        // Whichever of the token, a failure and the timer comes first answers; Request ignores the others.
-        Backend.timer().schedule(() -> withoutProof(r, "Google gave no token within " + TOKEN_SECONDS + " seconds"), TOKEN_SECONDS, TimeUnit.SECONDS);
+        // Whichever of the token, a failure and the timer comes first answers; Request ignores the others. The timer is cancelled by the
+        // first two, so a good token never leaves a late "no proof" warning behind.
+        ScheduledFuture<?> timeout = Backend.timer().schedule(
+                () -> withoutProof(r, "Google gave no token within " + TOKEN_SECONDS + " seconds"), TOKEN_SECONDS, TimeUnit.SECONDS);
         try {
             Task<IntegrityTokenResponse> task = Integrity.request(nonce);
             task.addOnSuccessListener(response -> {
+                timeout.cancel(false);
                 String token = response.token();
                 if (token == null || token.isEmpty()) withoutProof(r, "Google answered an empty token");
                 else r.resolve(answer(installedByPlay(a), token));
             });
-            task.addOnFailureListener(e -> withoutProof(r, e.toString()));
+            task.addOnFailureListener(e -> {
+                timeout.cancel(false);
+                withoutProof(r, e.toString());
+            });
         } catch (Throwable t) {
+            timeout.cancel(false);
             withoutProof(r, t.toString());
         }
     }
@@ -61,22 +69,27 @@ final class Ownership {
         }
     }
 
-    /** The local answer, with the proof when there is a token. A sideloaded app has owned null: only the validator can say. */
+    /**
+     * The local answer, with the proof when there is a token. An app that Play installed is owned true: the device cannot tell if the
+     * licence was bought, free or borrowed, so the kind is always "unknown" (only the validator, reading the verdict, can say more). A
+     * sideloaded app has owned null.
+     */
     private static JSONObject answer(boolean playInstalled, String token) {
         return Json.obj(
                 "owned", playInstalled ? Boolean.TRUE : null,
-                "kind", playInstalled ? "purchased" : "unknown",
+                "kind", "unknown",
                 "dlc", new JSONArray(),
                 "source", "googleplay",
                 "proof", token == null ? null : Json.obj("kind", "playIntegrity", "token", token));
     }
 
     private static void withoutProof(Request r, String why) {
-        if (loggedNoProof.compareAndSet(false, true)) {
+        // Only the answer that goes out says so (a timer that lost the race to the token stays silent).
+        boolean sent = r.resolve(answer(installedByPlay(Backend.activity), null));
+        if (sent && loggedNoProof.compareAndSet(false, true)) {
             Backend.warn("ownership.get answers without a Play Integrity proof (" + why + "): the game's validator cannot verify the licence, so "
                     + "platform.ownership() reports verified false. Play Integrity needs a device with Google Play services and the Play Store, an "
                     + "app that Play installed and a Google Cloud project linked in Play Console. This is logged once.");
         }
-        r.resolve(answer(installedByPlay(Backend.activity), null));
     }
 }

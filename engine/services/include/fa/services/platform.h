@@ -191,6 +191,11 @@ struct PlatformError {
     std::string code, message, hint;
 };
 
+// What the services make of a backend's ownership.get answer: {owned, kind, dlc, verified: false, source}, with the `proof` it
+// carried (null when none) in `proof`, or the error that names the field when the answer cannot be read (no token in it). The fake
+// backend's call log uses it to tell a rejected answer from a good one.
+Result<Json> normalise_ownership_answer(const Json& in, const std::string& backendName, Json& proof);
+
 // One answered http.fetch for a replay: the engine frame the request was made in and the answer in the shape of
 // FakeBackend::respond ({"result": {status, headers, text}} or {"error": code, "message", "hint"}).
 struct HttpLogEntry {
