@@ -141,7 +141,7 @@ is SHA-1) is an error. The list is recorded in the pack together with the export
 `export.android.signingCerts`, without repeats. Gradle signs the APK after the pack is written, so the export reads that
 certificate from the keystore itself with the `keytool` of the JDK it builds with (`keytool -exportcert`, hashed by FactorIA;
 the password goes to `keytool` through its environment, never on a command line): the release keystore of
-`export.android.signing`, or, for a `--release --allow-debug-key` build, the machine's debug key (`~/.android/debug.keystore`; a
+`export.android.signing`, or, for an `apk` or `aab` `--release --allow-debug-key` build, the machine's debug key (`~/.android/debug.keystore`; a
 machine that has not built an Android app yet has none, and then nothing is recorded and the export says so). A JDK without
 `keytool` or a keystore it cannot read stops an `apk` or `aab` export with the cause and `factoria setup android` as the fix; a
 `gradle` export (built somewhere else) only warns. At start the Android player compares the certificates the system reports for
@@ -154,8 +154,15 @@ the installed app with the recorded ones: if one of them is not recorded, `game.
   with no `export.android.signingCerts` records nothing and warns, and the app reports `signature: "unknown"`; add the "App signing
   key certificate" fingerprint of the Play Console to record it (the upload key's certificate is recorded too: a bundle sideloaded
   from a test build then matches as well).
+- **A Gradle project** (`--format gradle`) is built somewhere else, with a debug key this computer cannot know, so without a
+  release keystore it records nothing of its own (only `export.android.signingCerts`, when listed) and warns.
 - Only the signers the system reports now count (`getApkContentsSigners`); a certificate an APK rotated away from (signature scheme
-  v3) is not looked at. Add the new certificate to `signingCerts` before shipping a rotated build.
+  v3) is not looked at. Signing that is legitimate but not the export's own reads as `"mismatch"` until its certificate is listed
+  in `signingCerts`:
+  - **Key rotation or a Play signing-key upgrade.** A device below Android 9 (API 28) reads the old certificate
+    (`GET_SIGNATURES`), a newer one the current one: list both while both are in use.
+  - **A store that signs again.** Google Play signs an APK you upload with its app signing key as well as a bundle, and Play's internal
+    app sharing and the Amazon Appstore sign with their own keys: add the certificate each of them gives you.
 It is a signal made by the game itself: someone who patches the player out of the APK also removes the check, so keep the decision
 that matters on a server that asks Play Integrity (`platform.integrity.token`).
 

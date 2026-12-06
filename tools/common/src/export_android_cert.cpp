@@ -32,8 +32,9 @@ std::string keytool_words(const ProcessResult& run) {
 
 }  // namespace
 
-Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::string& keystore, const std::string& alias,
-                                         const std::string& password) {
+Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::string& keystore,
+                                         const std::string& alias, const std::string& password) {
+    const bool debugKey = alias == "androiddebugkey";
     const bool windows = host_platform() == "windows";
     const stdfs::path keytool = stdfs::path(jdkDir) / "bin" / (windows ? "keytool.exe" : "keytool");
     std::error_code ec;
@@ -59,8 +60,9 @@ Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::s
     po.timeoutSeconds = 120;  // a safety net: keytool answers in well under a second
     auto run = run_process(po);
     if (!run.ok())
-        return err("export: cannot run keytool (" + generic(keytool) + "): " + run.error().message,
-                   "Check that the JDK is complete (bin/keytool must be executable); `factoria setup android` installs one.");
+        return err(
+            "export: cannot run keytool (" + generic(keytool) + "): " + run.error().message,
+            "Check that the JDK is complete (bin/keytool must be executable); `factoria setup android` installs one.");
     if (run->timedOut)
         return err("export: keytool did not answer within two minutes while reading the certificate of the keystore " +
                        keystore,
@@ -68,9 +70,13 @@ Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::s
     if (run->exitCode != 0)
         return err("export: keytool could not read the certificate '" + alias + "' of the keystore " + keystore + ": " +
                        keytool_words(*run),
-                   "Check the alias (keytool -list -keystore <file> shows it) and the keystore password "
-                   "(FACTORIA_ANDROID_KEYSTORE_PASSWORD). The pack records this certificate so that the player can tell a "
-                   "repacked APK from yours.");
+                   debugKey
+                       ? "The debug keystore of this computer cannot be read (it may be damaged): delete it so that "
+                         "Gradle makes a new one at the next build (" +
+                             keystore + "), or use a release keystore (export.android.signing)."
+                       : "Check the alias (keytool -list -keystore <file> shows it) and the keystore password "
+                         "(FACTORIA_ANDROID_KEYSTORE_PASSWORD). The pack records this certificate so that the player "
+                         "can tell a repacked APK from yours.");
     auto der = crypto::pem_decode(run->stdoutText, "CERTIFICATE");
     if (!der.ok())
         return err("export: keytool printed no certificate for '" + alias + "' of the keystore " + keystore + ": " +
@@ -85,9 +91,12 @@ Result<std::vector<std::string>> android_signing_certs(const Project& p, const A
     std::vector<std::string> certs;
     if (a.format == "aab" && extra.empty()) {
         warnings.push_back(
-            "An Android App Bundle is signed again by Google Play (Play App Signing), so the certificate of this export is "
-            "not the one the players' devices will see, and the pack records no signing certificate: the player cannot tell "
-            "a repacked copy (game.integrity().signature stays \"unknown\"). Add the \"App signing key certificate\" SHA-256 "
+            "An Android App Bundle is signed again by Google Play (Play App Signing), so the certificate of this "
+            "export is "
+            "not the one the players' devices will see, and the pack records no signing certificate: the player cannot "
+            "tell "
+            "a repacked copy (game.integrity().signature stays \"unknown\"). Add the \"App signing key certificate\" "
+            "SHA-256 "
             "of the Play Console (Test and release > Setup > App signing) to export.android.signingCerts.");
         return certs;
     }
@@ -100,12 +109,28 @@ Result<std::vector<std::string>> android_signing_certs(const Project& p, const A
         what = "the release keystore";
         if (password.empty()) {
             // Only a "gradle" export gets here with no password (an apk or aab export stopped in the plan).
-            warnings.push_back(
-                "The pack records no signing certificate: the release keystore's password is not set, so keytool cannot read "
-                "it now (set FACTORIA_ANDROID_KEYSTORE_PASSWORD to have the certificate recorded; the build you run in the "
-                "Gradle project needs it anyway).");
+            warnings.push_back("The pack records no signing certificate: the release keystore's password is not set, "
+                               "so keytool cannot read "
+                               "it now (set FACTORIA_ANDROID_KEYSTORE_PASSWORD to have the certificate recorded; the "
+                               "build you run in the "
+                               "Gradle project needs it anyway).");
             return certs;
         }
+    } else if (a.format == "gradle") {
+        // A Gradle project is built somewhere else (Android Studio on another computer, a CI that makes a fresh debug keystore
+        // each run): its debug key is not the one of this computer, so recording this computer's would make every honest
+        // install look repacked. Only what the game lists itself is recorded.
+        if (extra.empty())
+            warnings.push_back("The pack records no signing certificate: this Gradle project has no release keystore, "
+                               "so its build is signed "
+                               "with the debug key of whichever computer builds it, which this export cannot know. For "
+                               "the player to tell a "
+                               "repacked copy, set a release keystore (export.android.signing) or list the certificate "
+                               "the build is signed "
+                               "with in export.android.signingCerts.");
+        else
+            certs = extra;
+        return certs;
     } else {
         keystore = a.debugKeystore;
         alias = "androiddebugkey";
@@ -114,7 +139,8 @@ Result<std::vector<std::string>> android_signing_certs(const Project& p, const A
         std::error_code ec;
         if (keystore.empty() || !stdfs::is_regular_file(os_path(stdfs::path(keystore)), ec)) {
             warnings.push_back(
-                "The pack records no signing certificate: this build is signed with the debug key, and this computer has no "
+                "The pack records no signing certificate: this build is signed with the debug key, and this computer "
+                "has no "
                 "debug keystore yet (" +
                 (keystore.empty() ? std::string("no home folder is known") : keystore) +
                 "). Gradle makes it at the first build: export again afterwards, or use a release keystore "
@@ -127,8 +153,8 @@ Result<std::vector<std::string>> android_signing_certs(const Project& p, const A
         // An apk or aab export builds here, with this JDK and this keystore: a keystore that cannot be read stops it. A
         // Gradle project is built somewhere else (Android Studio, another computer), so it only loses the record.
         if (a.format != "gradle") return own.error();
-        warnings.push_back("The pack records no signing certificate: the certificate of " + what + " could not be read. " +
-                           own.error().message + " " + own.error().hint);
+        warnings.push_back("The pack records no signing certificate: the certificate of " + what +
+                           " could not be read. " + own.error().message + " " + own.error().hint);
         return certs;
     }
     certs.push_back(own.value());

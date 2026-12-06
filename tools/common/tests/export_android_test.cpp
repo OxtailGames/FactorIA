@@ -577,6 +577,8 @@ TEST_CASE("android export: the AdMob plugin gets its app id, test flag and audie
     }
     SUBCASE("a release export carries the catalog's app id, leaves test mode, and warns when the ids are missing") {
         ExportOptions o = options(game, tmp, "gradle");
+        FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+        o.androidSearch = &tc.search;
         o.release = true;
         auto missing = export_project(o);
         REQUIRE_MESSAGE(missing.ok(), (missing.ok() ? "" : missing.error().to_string()));
@@ -610,6 +612,8 @@ TEST_CASE("android export: a game without the AdMob plugin writes the same prope
     testing::TempDir tmp;
     const std::string game = make_game(tmp);
     ExportOptions o = options(game, tmp, "gradle");
+    FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+    o.androidSearch = &tc.search;
     o.release = true;
     auto r = export_project(o);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1522,6 +1526,8 @@ TEST_CASE(
     const std::string game = make_game(tmp);
     set_protect(game, true, true);
     ExportOptions o = options(game, tmp, "gradle");
+    FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+    o.androidSearch = &tc.search;
     o.release = true;
     auto r = export_project(o);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1570,6 +1576,8 @@ TEST_CASE("android export: the Vulkan player of a protected prebuilt export carr
     const std::string game = make_game(tmp);
     set_protect(game, false, true);
     ExportOptions o = options(game, tmp, "gradle");
+    FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+    o.androidSearch = &tc.search;
     o.release = true;
     for (const char* abi : {"arm64-v8a", "x86_64"})
         testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / abi / "libfactoria_player_vulkan.so",
@@ -1603,6 +1611,8 @@ TEST_CASE(
     SUBCASE("release with encrypt and sign off") {
         set_protect(game, false, false);
         ExportOptions o = options(game, tmp, "gradle");
+        FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+        o.androidSearch = &tc.search;
         o.release = true;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
@@ -1625,6 +1635,8 @@ TEST_CASE("android export: a prebuilt player without the slot stops a protected 
     const std::string game = make_game(tmp);
     set_protect(game, true, true);
     ExportOptions o = options(game, tmp, "gradle");
+    FakeToolchain tc(tmp);  // the machine's own JDK and debug keystore stay out of the test
+    o.androidSearch = &tc.search;
     o.release = true;
     testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / "x86_64" / "libfactoria_player.so",
                        "a player of an older version");
@@ -1896,6 +1908,37 @@ TEST_CASE(
         CHECK(record.find("-alias androiddebugkey") != std::string::npos);
         CHECK(record.find("password=android\n") != std::string::npos);
         CHECK(record.find("debug.keystore") != std::string::npos);
+    }
+    SUBCASE("a debug keystore keytool cannot read has its own hint") {
+        testing::write_all(stdfs::path(tc.androidHome) / "debug.keystore", "debug keystore");
+        ScopedEnv fail("FAKE_KEYTOOL", "fail");
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().hint.find("debug keystore") != std::string::npos);
+        CHECK(r.error().hint.find("delete it") != std::string::npos);
+        CHECK(r.error().hint.find("FACTORIA_ANDROID_KEYSTORE_PASSWORD") == std::string::npos);
+    }
+    SUBCASE("a Gradle project is built on another computer: this computer's debug key is never recorded") {
+        testing::write_all(stdfs::path(tc.androidHome) / "debug.keystore", "debug keystore");
+        o.format = "gradle";
+        SUBCASE("without export.android.signingCerts: nothing, and the warning says how to get the check") {
+            auto r = export_project(o);
+            REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+            CHECK(any_contains(r->warnings, "no release keystore"));
+            CHECK(any_contains(r->warnings, "export.android.signingCerts"));
+            CHECK_FALSE(recorded_certs(*r, game, tmp).has_value());
+            CHECK_FALSE(stdfs::exists(stdfs::path(tc.jdk) / "bin" / "keytool-record.txt"));  // keytool did not even run
+        }
+        SUBCASE("with export.android.signingCerts: only those") {
+            set_android_setting(game, "signingCerts", Json::array({kOtherCert}));
+            auto r = export_project(o);
+            REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+            CHECK_FALSE(any_contains(r->warnings, "no release keystore"));
+            auto certs = recorded_certs(*r, game, tmp);
+            REQUIRE(certs.has_value());
+            CHECK(*certs == std::vector<std::string>{kOtherCert});
+            CHECK_FALSE(stdfs::exists(stdfs::path(tc.jdk) / "bin" / "keytool-record.txt"));
+        }
     }
     SUBCASE("no debug keystore yet: nothing is recorded, with a warning that names where it will be") {
         auto r = export_project(o);
