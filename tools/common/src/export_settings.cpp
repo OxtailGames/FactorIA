@@ -778,8 +778,12 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
             if (!it->is_number_integer() && !it->is_number_unsigned()) {
                 error(base + "/appId", "expected a whole number, got " + describe_json_value(*it), idHint);
                 appIdBad = true;
-            } else if (it->is_number_integer() && it->get<long long>() < 1) {
+            } else if (!it->is_number_unsigned() &&
+                       it->get<long long>() < 1) {  // before get<long long> of a huge value
                 error(base + "/appId", "value " + std::to_string(it->get<long long>()) + " is not an app id", idHint);
+                appIdBad = true;
+            } else if (it->is_number_unsigned() && it->get<unsigned long long>() == 0) {
+                error(base + "/appId", "value 0 is not an app id", idHint);
                 appIdBad = true;
             } else if (it->get<unsigned long long>() > 4294967295ULL) {
                 error(base + "/appId", "value " + std::to_string(it->get<unsigned long long>()) + " is not an app id",
@@ -1391,11 +1395,14 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     return r.result;
 }
 
-bool project_ships_steam_plugin(const std::string& projectDir, const std::vector<PluginSettings>& plugins,
-                                const std::string& platform) {
+bool project_ships_steam_plugin(const std::string& projectDir, const ProjectSettings& project,
+                                const std::string& platform, const std::vector<std::string>* shippedPlugins) {
     if (platform != "windows" && platform != "macos" && platform != "linux") return false;
-    for (const PluginSettings& p : plugins) {
-        if (!p.platforms.empty() && std::find(p.platforms.begin(), p.platforms.end(), platform) == p.platforms.end())
+    for (const PluginSettings& p : project.plugins) {
+        const std::vector<std::string> platforms = project.plugin_platforms(p);
+        if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end()) continue;
+        if (shippedPlugins &&
+            std::find(shippedPlugins->begin(), shippedPlugins->end(), p.name) == shippedPlugins->end())
             continue;
         if (p.name == "steam") return true;
         auto folder = plugin_folder(projectDir, p);

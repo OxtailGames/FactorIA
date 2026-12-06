@@ -170,8 +170,16 @@ bool start_game(WindowedState& st) {
     std::string err;
     st.ok = st.engine.init(st.cfg, &env, &err);
     if (!st.ok) {
-        FA_ERROR("engine", "Cannot start: {}", err);
-        st.exitCode = 1;
+        if (const auto& quit = st.engine.startup_quit()) {
+            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
+            FA_INFO("engine", "The game ends before it starts: {}",
+                    quit->message.empty() ? "a plugin asked for it" : quit->message);
+            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
+            st.exitCode = quit->exitCode;
+        } else {
+            FA_ERROR("engine", "Cannot start: {}", err);
+            st.exitCode = 1;
+        }
         app_request_quit();
         return false;
     }

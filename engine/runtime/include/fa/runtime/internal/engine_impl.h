@@ -320,7 +320,8 @@ struct Engine::Impl {
     std::vector<std::string> startupProblems;
     RichTextStyle
         richStyle;  // the project's "text" section: markup colours, icons, bold faces (empty when absent or broken)
-    bool pluginsHeldBackForTrust = false;  // a plugin of this platform was not opened: the project was not trusted
+    bool pluginsHeldBackForTrust = false;    // a plugin of this platform was not opened: the project was not trusted
+    std::optional<StartupQuit> startupQuit;  // a plugin ended the game before it started (Engine::startup_quit)
     int pluginSteamDeck = -1;  // what a plugin said about the Steam Deck (plugin API 4): -1 nothing, 0 no, 1 yes
 
     // Hot reload

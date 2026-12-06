@@ -68,6 +68,11 @@ struct Project {
     std::vector<std::string>
         pluginsLeftOut;           // allowMissingPlugins: the plugins whose build for this platform is missing
     std::vector<Plugin> plugins;  // the native plugins of the platform being exported
+    // The pack of this export carries the engine's Steam plugin (project_ships_steam_plugin over `plugins`, so a plugin left out
+    // with allowMissingPlugins does not count) and whether the game requires Steam (export.steam.requireSteam resolved for
+    // --release, the app id and the plugin). stage_steam_settings writes both into the pack's factoria.json.
+    bool shipsSteamPlugin = false;
+    bool requireSteam = false;
     std::vector<stdfs::path> pluginFolders;  // every plugin's folder: the ones inside the project stay out of game/
     // Shipped path -> the file copy_game copies instead of <dir>/<path>: what the asset steps converted (export_assets.cpp).
     std::map<std::string, stdfs::path> staged;
@@ -187,6 +192,13 @@ bool storage_secret_leaves_pack(const ExportOptions& options, const Project& p);
 // Stages (p.staged) a copy of factoria.json without storage.encryptionSecret, in .factoria/export-cache/<platform>/. The project's
 // own file is never changed. Call it only when storage_secret_leaves_pack() and after prepare_game_assets.
 Result<void> stage_storage_secret_strip(Project& p, const std::string& platform);
+// (export_protect.cpp) Stages (p.staged) a copy of factoria.json whose export.steam holds what the export resolved:
+// "requireSteam" true or false (p.requireSteam: the default of a --release export that ships the Steam plugin, the
+// project's explicit value, always false in a development export) and "appId" when the project has one, so the player
+// and the Steam plugin never work the default out. Starts from the copy already staged (the storage secret strip), else
+// from the project's file; the project's own file is never changed. Does nothing when the pack has no Steam plugin
+// (p.shipsSteamPlugin false). Call it after stage_storage_secret_strip.
+Result<void> stage_steam_settings(Project& p, const std::string& platform);
 // The secret scan reads the project's factoria.json, whose "encryptionSecret" line is not what ships when the secret leaves the
 // pack: drops that one finding (and no other) from `found`.
 void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p);

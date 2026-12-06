@@ -195,13 +195,14 @@ struct SteamExportSettings {
     // The game's Steam app id (Steamworks > your app > the number in the store page URL), 1 to 4294967295. Unset = none.
     std::optional<std::uint32_t> app_id;
     // Unset (the default) means true for a --release export that ships the engine's Steam plugin (see
-    // project_ships_steam_plugin): the game then restarts through Steam when started outside it, instead of running
-    // without the store. false turns that off; true asks for it (needs app_id).
+    // project_ships_steam_plugin) and has an app_id: the game then restarts through Steam when started outside it,
+    // instead of running without the store. Without an app_id the default is off (the export warns). false turns it
+    // off; true asks for it (needs app_id: the parser refuses it without one).
     std::optional<bool> require_steam;
     // Whether `require_steam` is on for an export: `release` is the --release flag, `ships_steam_plugin` the answer of
     // project_ships_steam_plugin for the exported platform. A development export never requires Steam, whatever this says.
     bool require_steam_for(bool release, bool ships_steam_plugin) const {
-        return release && ships_steam_plugin && require_steam.value_or(true);
+        return release && ships_steam_plugin && require_steam.value_or(app_id.has_value());
     }
     bool operator==(const SteamExportSettings&) const = default;
 };
@@ -220,16 +221,18 @@ struct WebExportSettings {
     bool operator==(const WebExportSettings&) const = default;
 };
 
-struct PluginSettings;  // fa/runtime/project.h
+struct ProjectSettings;  // fa/runtime/project.h
 
 // True when the export of `platform` ("windows" | "macos" | "linux" | ...) ships the engine's Steam plugin: factoria.json
-// declares a plugin (plugins.<name>) that is built for `platform` (its "platforms", else every platform) and either is
-// named "steam" (what `platform.add_backend {"backend": "steam"}` creates) or has the Steam plugin's own source,
-// src/steam_loader.cpp, in its folder (a copy of platforms/plugins/steam under another name or path). Only the three
-// desktop platforms can ship it; any other platform answers false. A plugin folder that cannot be resolved counts as not
-// recognised by its files. `projectDir` is a native path.
-bool project_ships_steam_plugin(const std::string& projectDir, const std::vector<PluginSettings>& plugins,
-                                const std::string& platform);
+// declares a plugin (plugins.<name>) that the engine loads on `platform` (ProjectSettings::plugin_platforms: its own
+// "platforms", else the project's, else every platform but web) and either is named "steam" (what
+// `platform.add_backend {"backend": "steam"}` creates) or has the Steam plugin's own source, src/steam_loader.cpp, in its
+// folder (a copy of platforms/plugins/steam under another name or path). Only the three desktop platforms can ship it;
+// any other platform answers false. A plugin folder that cannot be resolved counts as not recognised by its files.
+// `shippedPlugins`, when given, are the names of the plugins the export really copies (a plugin whose build is missing
+// is left out with allowMissingPlugins): one that is not in it does not count. `projectDir` is a native path.
+bool project_ships_steam_plugin(const std::string& projectDir, const ProjectSettings& project,
+                                const std::string& platform, const std::vector<std::string>* shippedPlugins = nullptr);
 
 // What `icon` and `export` of factoria.json say, with every default filled in. Fields that are "derived" when empty
 // (Android versionCode, iOS and macOS buildNumber) stay empty/0 so that saving does not freeze them; use the helpers below.

@@ -6,6 +6,17 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Steam: start through Steam, `requireSteam`, `platform.ownership()`.** A `--release` export that ships the Steam plugin and
+  has `export.steam.appId` now requires Steam by default (`export.steam.requireSteam`; without an `appId` it warns
+  `requireSteam not applied: no export.steam.appId`): the export writes the effective `requireSteam` and `appId` into the pack's
+  `factoria.json`, and the plugin of an exported game calls `SteamAPI_RestartAppIfNecessary` before initialising Steam (the game
+  quits with exit code 0 and Steam starts it), or quits with "This game must be started from Steam" when Steam does not
+  start. `factoria run`, the editor and tests are never restarted or closed, and `steam_appid.txt` is still never exported
+  (it would switch the restart off). The plugin answers `ownership.get`: `BIsSubscribedApp` for the game and each DLC, with
+  `kind` `free` (free weekend), `familyShared` or `purchased`. Plugin API version 6 adds `read_project_json` (a bounded
+  read of a JSON pointer of the game's `factoria.json`), `is_exported_game` and `request_quit`; plugins built for versions 1 to
+  5 load unchanged.
+
 - **Export settings for stores and the web.** `export.steam` (`appId`, `requireSteam`), `export.web` (`allowedHosts`,
   `fallbackUrl`, `frameAncestors`) and `export.android.signingCerts` (SHA-256 fingerprints, `AA:BB:..` or plain hex) are read,
   checked with a JSON pointer and a hint, saved and described in the project schema; `fa::web_host_allowed`

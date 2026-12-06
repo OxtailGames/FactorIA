@@ -3,7 +3,9 @@
 #include "fa/runtime/plugins.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -11,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include "fa/core/fs.h"
@@ -57,7 +60,8 @@ struct Loaded {
     std::optional<PluginBackendSpec> backend;  // what add_backend registered (ABI version 2)
     FaTextInputHandler textInput = nullptr;    // what add_text_input registered (ABI version 3)
     void* textInputUser = nullptr;
-    int steamDeck = -1;         // what set_device_fact("steamDeck") said (ABI version 4); -1 nothing
+    int steamDeck = -1;              // what set_device_fact("steamDeck") said (ABI version 4); -1 nothing
+    std::optional<PluginQuit> quit;  // what request_quit said (ABI version 6); kept when the entry point then fails
     bool initializing = false;  // add_command / add_function / add_backend are accepted only inside the entry point
     FaPluginApi api{};
 };
@@ -82,6 +86,100 @@ std::map<std::string, FaPluginInitFn>& statics() {
 }
 
 Loaded* of(const FaPluginApi* api) { return api ? static_cast<Loaded*>(api->host) : nullptr; }
+
+// What the plugins of the running game may read (ABI version 6): a copy of the project's factoria.json and whether the game
+// is an exported one. Its own lock, never g_mutex: read_project_json is called inside fa_plugin_init, which runs under
+// g_mutex. Set by install_plugins before it opens anything; a later engine of the process replaces it.
+std::mutex g_gameMutex;
+std::optional<Json> g_gameSettings;  // guarded by g_gameMutex
+bool g_gameExported = false;         // guarded by g_gameMutex
+
+int refuse(const Loaded& p, const char* what, const std::string& why);
+
+constexpr std::size_t kMaxSettingText = 65536;  // the longest value read_project_json hands out
+
+// The value an RFC 6901 pointer names, or null. No exceptions: the pointer is split and walked by hand.
+const Json* resolve_pointer(const Json& root, std::string_view pointer, bool& malformed) {
+    malformed = false;
+    if (pointer.empty()) return &root;
+    if (pointer.front() != '/') {
+        malformed = true;
+        return nullptr;
+    }
+    const Json* at = &root;
+    std::size_t start = 1;
+    for (;;) {
+        const std::size_t end = pointer.find('/', start);
+        std::string token(pointer.substr(start, end == std::string_view::npos ? end : end - start));
+        std::string key;
+        for (std::size_t i = 0; i < token.size(); ++i) {
+            if (token[i] != '~') {
+                key += token[i];
+            } else if (i + 1 < token.size() && token[i + 1] == '0') {
+                key += '~';
+                ++i;
+            } else if (i + 1 < token.size() && token[i + 1] == '1') {
+                key += '/';
+                ++i;
+            } else {
+                malformed = true;
+                return nullptr;
+            }
+        }
+        if (at->is_object()) {
+            auto it = at->find(key);
+            if (it == at->end()) return nullptr;
+            at = &*it;
+        } else if (at->is_array()) {
+            const bool digits = !key.empty() && key.size() <= 9 &&
+                                std::all_of(key.begin(), key.end(), [](char c) { return c >= '0' && c <= '9'; });
+            if (!digits || (key.size() > 1 && key[0] == '0')) return nullptr;
+            const std::size_t index = std::stoul(key);
+            if (index >= at->size()) return nullptr;
+            at = &(*at)[index];
+        } else {
+            return nullptr;
+        }
+        if (end == std::string_view::npos) return at;
+        start = end + 1;
+    }
+}
+
+int read_project_json(const FaPluginApi*, const char* pointer, char* buffer, std::uint32_t capacity) {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(g_gameMutex);
+        if (!g_gameSettings) return -4;
+        bool malformed = false;
+        const Json* found = resolve_pointer(*g_gameSettings, pointer ? pointer : "", malformed);
+        if (malformed) return -3;
+        if (!found) return -1;
+        text = found->dump();
+    }
+    if (text.size() > kMaxSettingText) return -2;
+    const std::size_t length = text.size();
+    if (length >= capacity || !buffer) {
+        if (buffer && capacity > 0) buffer[0] = '\0';
+        return static_cast<int>(length);
+    }
+    std::memcpy(buffer, text.c_str(), length + 1);
+    return static_cast<int>(length);
+}
+
+int is_exported_game(const FaPluginApi*) {
+    std::lock_guard<std::mutex> lock(g_gameMutex);
+    return g_gameExported ? 1 : 0;
+}
+
+void request_quit(const FaPluginApi* api, int exitCode, const char* message) {
+    Loaded* p = of(api);
+    if (!p) return;
+    if (!p->initializing) {
+        refuse(*p, "request_quit", "ask for the quit inside fa_plugin_init only (the engine reads it when it returns)");
+        return;
+    }
+    p->quit = PluginQuit{p->name, exitCode, message ? message : ""};
+}
 
 bool is_snake(const std::string& s) {
     return !s.empty() && s[0] >= 'a' && s[0] <= 'z' && std::all_of(s.begin(), s.end(), [](char c) {
@@ -438,7 +536,10 @@ bool load(Loaded& p, FaPluginInitFn init, std::string& error) {
                         add_text_input,
                         submit_text,
                         set_device_fact,
-                        set_command_capabilities};
+                        set_command_capabilities,
+                        read_project_json,
+                        is_exported_game,
+                        request_quit};
     p.initializing = true;
     const int rc = init(&p.api);
     p.initializing = false;
@@ -570,6 +671,11 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
     PluginInstall result;
     std::vector<ScriptPlugin> forScripts;
     const std::string platform = runtime_platform();
+    {  // what read_project_json and is_exported_game answer from now on (ABI version 6)
+        std::lock_guard<std::mutex> lock(g_gameMutex);
+        g_gameSettings = project.raw;
+        g_gameExported = gate.exportedGame;
+    }
     // Asked once, and only when a plugin of this platform is there to load. Before the lock: the answer can hash the
     // whole project, and g_mutex also guards the plugin text a running engine flushes every frame.
     bool trust = false;
@@ -646,6 +752,14 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
                     p = loaded().emplace(key, std::move(fresh)).first->second.get();
             }
             if (p) error = p->error;
+        }
+        if (p && p->quit) {  // also from a plugin whose entry point then failed
+            if (gate.exportedGame) {
+                if (!result.quit) result.quit = p->quit;
+            } else {
+                FA_INFO("plugin", "{} asked to end the game (exit code {}{}), which only an exported game obeys",
+                        ps.name, p->quit->exitCode, p->quit->message.empty() ? "" : ": " + p->quit->message);
+            }
         }
         if (!error.empty()) {
             const std::string message = "plugin '" + ps.name + "' is not loaded: " + error;

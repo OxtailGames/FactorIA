@@ -160,6 +160,33 @@ void purchases_restore(FaRequest* r, const Json& a) {
 
 void purchases_finish(FaRequest* r, const Json&) { resolve(r, Json::object()); }  // Steam has no transactions to finish
 
+// ------------------------------------------------------------------------------------------------------- ownership --
+// ownership.get: whether the signed-in Steam account holds a licence for the game and how (the Steam client's own answer: no
+// proof, so the engine reports verified = false). Every DLC Steam lists for the game is reported with its app id as the id and
+// whether the account is subscribed to it: BIsSubscribedApp, not BIsDlcInstalled (a DLC can be owned and not installed).
+void ownership_get(FaRequest* r, const Json&) {
+    SteamApi& s = steam();
+    const bool owned = s.SteamAPI_ISteamApps_BIsSubscribedApp(s.apps, backend().appId);
+    // The licence kind: a free weekend and a borrowed (Family Sharing) licence are not a purchase. An old library without the
+    // two functions can only say "purchased".
+    std::string kind = "unknown";
+    if (owned) {
+        kind = "purchased";
+        if (s.SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend &&
+            s.SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend(s.apps))
+            kind = "free";
+        else if (s.SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing &&
+                 s.SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing(s.apps))
+            kind = "familyShared";
+    }
+    Json dlc = Json::array();
+    for (const Dlc& d : dlc_list())
+        dlc.push(Json::object()
+                     .set("id", std::to_string(d.appId))
+                     .set("owned", s.SteamAPI_ISteamApps_BIsSubscribedApp(s.apps, d.appId)));
+    resolve(r, Json::object().set("owned", owned).set("kind", kind).set("dlc", dlc).set("source", "steam"));
+}
+
 // ---------------------------------------------------------------------------------------------------------- overlay --
 void overlay_open(FaRequest* r, const Json& a) {
     SteamApi& s = steam();
@@ -442,6 +469,7 @@ const std::map<std::string, Handler>& store_methods() {
         {"purchases.buy", purchases_buy},
         {"purchases.restore", purchases_restore},
         {"purchases.finish", purchases_finish},
+        {"ownership.get", ownership_get},
         {"integrity.token", integrity_token},
         {"overlay.open", overlay_open},
         {"presence.set", presence_set},

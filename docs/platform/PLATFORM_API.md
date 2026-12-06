@@ -184,7 +184,7 @@ a store whose backend is not built yet answers `unavailable` from `platform.owne
 
 | Store | `owned` and `kind` | `dlc` | Proof for the validator |
 |---|---|---|---|
-| Steam | The player's Steam subscription to the app: `purchased`, or `familyShared` when the licence is borrowed through Family Sharing. | The DLC of the app and whether each is owned. | None: the unverified answer is the Steam client's own. |
+| Steam | `ISteamApps::BIsSubscribedApp` for the game: `owned`; `kind` is `free` (a free weekend), `familyShared` (borrowed through Family Sharing) or `purchased` (also what a Steam library without those two functions can say). Not owned: `owned` false, `kind` `unknown`. | Every DLC Steam lists for the game: `id` is its app id as text (the `ids.steam` of the product), `owned` is `BIsSubscribedApp` of it (a licensed DLC counts even when it is not installed). | None: the unverified answer is the Steam client's own (`source: "steam"`). |
 | Google Play | The licence verdict of the Play Integrity service, judged by the validator, plus the installer of the app (a sideloaded copy is not a Play licence). | None. | `{ kind: "playIntegrity", token }` |
 | App Store | The `AppTransaction` of the app: `purchased`, or `free` for a free app. | None. | `{ kind: "appTransaction", token }` |
 
