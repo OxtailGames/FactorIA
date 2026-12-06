@@ -23,8 +23,9 @@ namespace fa {
 
 // ------------------------------------------------------------------------------------------------------ tables ----
 const std::vector<std::string>& platform_services_all() {
-    static const std::vector<std::string> v = {"achievements", "stats",    "leaderboards", "cloudSave", "purchases",
-                                               "overlay",      "presence", "integrity",    "ads",       "remotePlay"};
+    static const std::vector<std::string> v = {"achievements", "stats",      "leaderboards", "cloudSave",
+                                               "purchases",    "overlay",    "presence",     "integrity",
+                                               "ads",          "remotePlay", "ownership"};
     return v;
 }
 
@@ -74,6 +75,9 @@ const std::vector<PlatformMethodInfo>& platform_methods() {
          "Get a signed token that says this is the genuine app on a genuine device, for the game's own server to "
          "verify (args: challenge, "
          "the server's nonce; result: token)."},
+        {"ownership.get", "ownership",
+         "Ask the store whether the player owns this game and its DLC (no args; result: owned, kind, dlc, verified, "
+         "source). verified is always false from a store backend: only the validator's verdict on a proof sets it."},
         {"ads.available", "ads",
          "Ask whether a rewarded ad is ready to show at a placement (args: placement; result: available)."},
         {"ads.showRewarded", "ads",
@@ -128,6 +132,82 @@ bool valid_cloud_key(const std::string& s) {
     if (s.empty() || s.size() > 64) return false;
     return std::all_of(s.begin(), s.end(),
                        [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.' || c == '-'; });
+}
+
+// ownership.get: the most DLC entries and the longest id, source and proof token a backend may answer (a count and sizes, not a
+// time: a Steam game lists dozens of DLC, a 4 KiB App Store JWS or Play Integrity token is the largest proof).
+inline constexpr std::size_t kOwnershipMaxDlc = 1024, kOwnershipMaxIdBytes = 256, kOwnershipMaxTokenBytes = 65536;
+
+// What a backend answered to ownership.get, as the game gets it: {owned, kind, dlc, verified, source}, and the `proof` the
+// answer carried (null when it had none) apart, so the script never sees a token. Missing parts get their defaults (owned null,
+// kind "unknown", dlc [], source the backend's name); `verified` is always false here: only a validator's verdict on the proof
+// sets it. Returns the problem as a message when the answer cannot be read.
+Result<Json> normalise_ownership(const Json& in, const std::string& backendName, Json& proof) {
+    const std::string who = "the " + in_quotes(backendName) + " backend answered ownership.get ";
+    const std::string hint =
+        "This is a bug in the backend; the answer must be {\"owned\": true | false | null, \"kind\": "
+        "\"purchased\" | \"familyShared\" | \"free\" | \"unknown\", \"dlc\": [{\"id\": \"...\", \"owned\": "
+        "true}], \"source\": \"...\"}; in a test, script it as game.platform.respond(\"ownership.get\", "
+        "{ owned: false, kind: \"free\" }).";
+    proof = Json();
+    if (!in.is_object()) return make_error(who + "with " + describe_json_value(in) + ", not an object", hint);
+    Json out = Json::object();
+    if (auto it = in.find("owned"); it == in.end() || it->is_null())
+        out["owned"] = nullptr;
+    else if (it->is_boolean())
+        out["owned"] = *it;
+    else
+        return make_error(who + "with \"owned\" = " + describe_json_value(*it) + ", not true, false or null", hint);
+    std::string kind = "unknown";
+    if (auto it = in.find("kind"); it != in.end() && it->is_string()) {
+        const std::string& k = it->get_ref<const std::string&>();
+        if (k == "purchased" || k == "familyShared" || k == "free") kind = k;
+    }
+    out["kind"] = kind;
+    Json dlc = Json::array();
+    if (auto it = in.find("dlc"); it != in.end() && !it->is_null()) {
+        if (!it->is_array())
+            return make_error(who + "with \"dlc\" = " + describe_json_value(*it) + ", not an array", hint);
+        if (it->size() > kOwnershipMaxDlc)
+            return make_error(who + "with " + std::to_string(it->size()) + " DLC entries; the most is " +
+                                  std::to_string(kOwnershipMaxDlc),
+                              hint);
+        std::size_t i = 0;
+        for (const Json& e : *it) {
+            const std::string at = "/dlc/" + std::to_string(i++);
+            if (!e.is_object() || !e.contains("id") || !e["id"].is_string() ||
+                e["id"].get_ref<const std::string&>().empty() ||
+                e["id"].get_ref<const std::string&>().size() > kOwnershipMaxIdBytes || !e.contains("owned") ||
+                !e["owned"].is_boolean())
+                return make_error(who + "with " + at + " = " + describe_json_value(e) +
+                                      ", which is not {\"id\": a text of 1 to " + std::to_string(kOwnershipMaxIdBytes) +
+                                      " bytes, \"owned\": true | false}",
+                                  hint);
+            dlc.push_back(Json::object({{"id", e["id"]}, {"owned", e["owned"]}}));
+        }
+    }
+    out["dlc"] = std::move(dlc);
+    out["verified"] = false;
+    std::string source = backendName;
+    if (auto it = in.find("source"); it != in.end() && it->is_string() && !it->get_ref<const std::string&>().empty() &&
+                                     it->get_ref<const std::string&>().size() <= kOwnershipMaxIdBytes)
+        source = it->get<std::string>();
+    out["source"] = source;
+    if (auto it = in.find("proof"); it != in.end() && !it->is_null()) {
+        const bool shaped = it->is_object() && it->contains("kind") && (*it)["kind"].is_string() &&
+                            it->contains("token") && (*it)["token"].is_string() &&
+                            !(*it)["token"].get_ref<const std::string&>().empty();
+        const std::string pk = shaped ? (*it)["kind"].get<std::string>() : std::string();
+        if (!shaped || (pk != "playIntegrity" && pk != "appTransaction"))
+            return make_error(who + "with a \"proof\" that is not {\"kind\": \"playIntegrity\" | \"appTransaction\", "
+                                    "\"token\": a text} (the token is not shown here)",
+                              hint);
+        if ((*it)["token"].get_ref<const std::string&>().size() > kOwnershipMaxTokenBytes)
+            return make_error(
+                who + "with a proof token of more than " + std::to_string(kOwnershipMaxTokenBytes) + " bytes", hint);
+        proof = Json::object({{"kind", pk}, {"token", (*it)["token"]}});
+    }
+    return out;
 }
 
 Json unknown_player() { return Json::object({{"id", ""}, {"name", ""}, {"signedIn", false}}); }
@@ -778,7 +858,7 @@ Json prepare(const std::string& method, const Json& in, const PrepareContext& c)
         return Json::object({{"challenge", challenge}});
     }
 
-    if (method == "remotePlay.sessions") return Json::object();
+    if (method == "remotePlay.sessions" || method == "ownership.get") return Json::object();
 
     throw Bad{"no preparation for " + method, "This is an engine bug; report it."};
 }
@@ -1091,10 +1171,22 @@ struct PlatformSink::State {
                          "{ status: 200, text: \"...\" })."};
             }
         }
+        // The game builds its result from this answer: normalise it, and keep the proof (if any) off the script's copy.
+        Json proof;
+        if (ok && p.method == "ownership.get") {
+            Result<Json> shaped = normalise_ownership(result, backendName, proof);
+            if (shaped.ok()) {
+                result = std::move(*shaped);
+            } else {
+                ok = false;
+                error = {"failed", shaped.error().message, shaped.error().hint};
+            }
+        }
         PlatformAnswer a;
         a.id = id;
         a.method = p.method;
         a.ok = ok;
+        a.proof = std::move(proof);
         if (ok) {
             fix_result(p, result);
             if (p.merge.is_object() && result.is_object())

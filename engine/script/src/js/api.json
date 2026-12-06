@@ -4013,7 +4013,7 @@
     {
      "kind": "alias",
      "name": "PlatformService",
-     "type": "\"achievements\" | \"stats\" | \"leaderboards\" | \"cloudSave\" | \"purchases\" | \"overlay\" | \"presence\" | \"integrity\" | \"ads\" | \"remotePlay\" | \"http\" | \"wallet\"",
+     "type": "\"achievements\" | \"stats\" | \"leaderboards\" | \"cloudSave\" | \"purchases\" | \"overlay\" | \"presence\" | \"integrity\" | \"ads\" | \"remotePlay\" | \"ownership\" | \"http\" | \"wallet\"",
      "doc": "A group of platform functions a backend may or may not offer; platform.has(service) tells. The functions of a missing service reject with code \"unavailable\". \"http\" is http.fetch: it is offered when the system's HTTP client can run (always in tests, which answer from game.platform.respond). \"wallet\" is platform.wallet: it is offered when the game has a validator (factoria.json platform.validator.url), whatever the store."
     },
     {
@@ -4390,6 +4390,48 @@
     },
     {
      "kind": "interface",
+     "name": "PlatformOwnershipDlc",
+     "doc": "One piece of DLC in a PlatformOwnership answer.",
+     "members": [
+      {
+       "sig": "readonly id: string",
+       "doc": "The store's id of the DLC (Steam: the app id of the DLC, as text)."
+      },
+      {
+       "sig": "readonly owned: boolean",
+       "doc": "True when the player owns this DLC."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "PlatformOwnership",
+     "doc": "What the store says about the player's licence for this game (platform.ownership()). Unless `verified` is true the answer comes from the player's own device and can be forged: use it for the player's convenience (unlock DLC, hide a buy button), never as the only protection of something valuable.",
+     "members": [
+      {
+       "sig": "readonly owned: boolean | null",
+       "doc": "True when the player owns the game, false when the store says they do not (a free weekend, a refunded or shared licence that ended), null when the store could not tell."
+      },
+      {
+       "sig": "readonly kind: \"purchased\" | \"familyShared\" | \"free\" | \"unknown\"",
+       "doc": "How the player got the game: purchased (they bought it), familyShared (borrowed through the store's family sharing), free (a free game or a free licence), unknown (the store does not say, or the answer carried a kind this engine does not know)."
+      },
+      {
+       "sig": "readonly dlc: PlatformOwnershipDlc[]",
+       "doc": "The DLC the store lists for this game and whether the player owns each; empty when the store lists none or has no DLC."
+      },
+      {
+       "sig": "readonly verified: boolean",
+       "doc": "True only when the game's validator (factoria.json platform.validator.url) checked a proof from the store and signed this verdict. False for everything the device said by itself, which a modified game or a patched device can fake."
+      },
+      {
+       "sig": "readonly source: string",
+       "doc": "Which backend answered: \"steam\", \"google\", \"apple\" or \"fake\" (development runs and tests)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "PlatformIntegrityAPI",
      "doc": "Integrity checks: the platform signs a statement that this is the genuine app on a genuine device, and the game's own server verifies it.",
      "members": [
@@ -4482,6 +4524,10 @@
       {
        "sig": "readonly presence: PlatformPresenceAPI",
        "doc": ""
+      },
+      {
+       "sig": "ownership(): Promise<PlatformOwnership>",
+       "doc": "Asks the store whether the player owns this game and which DLC they own, for a \"you do not own this\" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store, otherwise the answer comes from the device and can be forged. Offered by the store backends that can answer (check platform.has(\"ownership\")); the fake backend answers owned, \"purchased\", source \"fake\" (game.platform.respond(\"ownership.get\", ...) scripts another). Rejects with code \"unavailable\" when the backend does not offer it."
       },
       {
        "sig": "readonly integrity: PlatformIntegrityAPI",

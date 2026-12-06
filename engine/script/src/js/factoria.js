@@ -3181,7 +3181,7 @@
   // (docs/PLATFORM.md). Every call returns a Promise. A programmer's mistake (an id the catalog in factoria.json does not
   // declare, a wrong argument) throws at once; a store failure rejects with an Error that has .code and .hint. Answers that
   // arrive later settle the promises, and events reach platform.on listeners, at the start of the next engine frame.
-  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "http", "wallet"];
+  const PLATFORM_SERVICES = ["achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay", "presence", "integrity", "ads", "remotePlay", "ownership", "http", "wallet"];
   const PLATFORM_EVENTS = ["purchase", "overlay", "player", "remotePlay"];
   const platformPending = new Map();  // request id -> { resolve, reject, label, map }
   let purchaseBacklog = [];           // purchase events nobody was listening for: a paid transaction is never lost
@@ -3301,7 +3301,7 @@
     // True in a shipped game, false in development runs and tests: switch off what is only for development with it.
     get release() { return N.platformInfo().release === true; },
     // Does the backend offer the service? One of "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
-    // "presence", "integrity", "ads", "remotePlay", "http" (http.fetch: false when the system's HTTP client cannot run on this computer),
+    // "presence", "integrity", "ads", "remotePlay", "ownership", "http" (http.fetch: false when the system's HTTP client cannot run on this computer),
     // "wallet" (platform.wallet: true when the game has a validator, factoria.json platform.validator.url).
     has(service) {
       if (!PLATFORM_SERVICES.includes(service)) {
@@ -3427,6 +3427,11 @@
         return platformCall("wallet.spend", platformLabel("wallet.spend", [currency, amount, key, reason]), Object.assign({ currency, amount, key, reason }, proof));
       },
     },
+    // Does the player own this game, and which of its DLC? Resolves { owned, kind, dlc: [{ id, owned }], verified, source }: owned is
+    // true, false, or null when the store could not tell; kind is "purchased", "familyShared", "free" or "unknown"; verified is true
+    // only when the game's validator judged a proof from the store (docs/platform/PLATFORM_API.md, "Ownership"). Without a store
+    // backend that offers "ownership" (check platform.has("ownership")) it rejects with code "unavailable", like the other services.
+    ownership() { return platformCall("ownership.get", "platform.ownership()", {}); },
     integrity: {
       // challenge: a nonce the game's server made (16 to 500 characters of URL-safe Base64). Resolves { token }: a signed
       // statement that this is the genuine app on a genuine device, for the server to verify and to check the challenge in.

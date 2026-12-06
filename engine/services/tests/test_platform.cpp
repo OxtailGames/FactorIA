@@ -1,6 +1,7 @@
 // Platform services: the catalog, the request dispatcher and the fake backend (fa/services/*.h).
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <thread>
@@ -2001,4 +2002,172 @@ TEST_CASE("platform events: when only purchases are left, the oldest purchase go
     REQUIRE(events.size() == kPlatformMaxQueuedEvents);
     CHECK(events.front().data["transactionId"] == "t7");
     CHECK(events.back().data["transactionId"] == "t" + std::to_string(total - 1));
+}
+
+// ------------------------------------------------------------------------------------------------- ownership ------
+TEST_CASE("ownership: the service and the method exist, the fake answers a clearly fake purchase") {
+    const auto& all = platform_services_all();
+    CHECK(std::find(all.begin(), all.end(), "ownership") != all.end());
+    const PlatformMethodInfo* m = find_platform_method("ownership.get");
+    REQUIRE(m != nullptr);
+    CHECK(m->service == "ownership");
+
+    Game g;
+    CHECK(g.ps.has_service("ownership"));
+    CHECK(g.ok("ownership.get") ==
+          Json::parse(R"({"owned": true, "kind": "purchased", "dlc": [], "verified": false, "source": "fake"})"));
+    // ownership.get takes no arguments: an extra one is not an error, and the backend never sees it.
+    CHECK(g.ask("ownership.get", Json{{"extra", 1}}).ok);
+    CHECK(g.fake().state()["calls"].back()["args"] == Json::object());
+
+    // Scripted: a merge changes fields of the default, a result replaces it (then it is normalised).
+    REQUIRE(g.fake().respond("ownership.get", Json::parse(R"({"owned": false, "kind": "free"})")).ok());
+    Json r = g.ok("ownership.get");
+    CHECK(r["owned"] == false);
+    CHECK(r["kind"] == "free");
+    CHECK(r["source"] == "fake");
+    REQUIRE(g.fake()
+                .respond("ownership.get", Json::parse(R"({"result": {"owned": true, "kind": "familyShared",
+                                        "dlc": [{"id": "480001", "owned": true}, {"id": "480002", "owned": false}]}})"))
+                .ok());
+    r = g.ok("ownership.get");
+    CHECK(r == Json::parse(R"({"owned": true, "kind": "familyShared",
+                               "dlc": [{"id": "480001", "owned": true}, {"id": "480002", "owned": false}],
+                               "verified": false, "source": "fake"})"));
+
+    // set_none removes the service: the engine answers unavailable.
+    g.fake().set_none(true);
+    g.ps.refresh_backend();
+    CHECK_FALSE(g.ps.has_service("ownership"));
+    PlatformError e = g.fails("ownership.get");
+    CHECK(e.code == "unavailable");
+    CHECK(has(e.hint, "platform.has(\"ownership\")"));
+}
+
+TEST_CASE("ownership: a backend's answer is normalised, and a bad one is a failure that names the field") {
+    PlatformServices ps;
+    ps.set_catalog(catalog());
+    auto rec = std::make_unique<Recorder>();
+    Recorder* rp = rec.get();
+    rec->backendName = "steam";
+    Json next;
+    rec->handler = [&next](const Recorder::Call& c, const PlatformSink& sink) { sink.complete(c.id, next); };
+    ps.set_backend(std::move(rec));
+    CHECK(ps.has_service("ownership"));
+
+    auto ask = [&](const char* text) {
+        next = Json::parse(text);
+        auto r = ps.start("ownership.get", Json::object());
+        REQUIRE(r.ok());
+        REQUIRE(r->answer.has_value());
+        return *r->answer;
+    };
+
+    // Missing parts get their defaults: owned null, kind unknown, dlc [], source the backend's name.
+    PlatformAnswer a = ask("{}");
+    REQUIRE(a.ok);
+    CHECK(a.result ==
+          Json::parse(R"({"owned": null, "kind": "unknown", "dlc": [], "verified": false, "source": "steam"})"));
+    // An unknown kind (or one that is not a text) is "unknown"; `verified: true` from a backend is forced to false;
+    // keys nobody asked for are dropped; an own source is kept.
+    a = ask(R"({"owned": true, "kind": "gift", "verified": true, "source": "steam-sdk", "extra": 1, "dlc": null})");
+    REQUIRE(a.ok);
+    CHECK(a.result ==
+          Json::parse(R"({"owned": true, "kind": "unknown", "dlc": [], "verified": false, "source": "steam-sdk"})"));
+    a = ask(R"({"owned": false, "kind": 7})");
+    REQUIRE(a.ok);
+    CHECK(a.result["kind"] == "unknown");
+    CHECK(a.result["owned"] == false);
+    for (const char* kind : {"purchased", "familyShared", "free", "unknown"}) {
+        a = ask((std::string(R"({"owned": true, "kind": ")") + kind + "\"}").c_str());
+        REQUIRE(a.ok);
+        CHECK(a.result["kind"] == kind);
+    }
+    CHECK(rp->calls.back().method == "ownership.get");
+
+    // Bad answers reject "failed" and say which field.
+    struct Bad {
+        const char* answer;
+        const char* part;
+    };
+    const Bad bads[] = {
+        {R"([])", "not an object"},
+        {R"("owned")", "not an object"},
+        {R"({"owned": "yes"})", "\"owned\" = string \"yes\""},
+        {R"({"owned": 1})", "\"owned\""},
+        {R"({"dlc": {"id": "1"}})", "\"dlc\""},
+        {R"({"dlc": [{"id": "1"}]})", "/dlc/0"},
+        {R"({"dlc": [{"id": "1", "owned": true}, {"id": "", "owned": true}]})", "/dlc/1"},
+        {R"({"dlc": [{"id": 5, "owned": true}]})", "/dlc/0"},
+        {R"({"dlc": [{"id": "5", "owned": "no"}]})", "/dlc/0"},
+        {R"({"dlc": ["x"]})", "/dlc/0"},
+        {R"({"proof": "token"})", "\"proof\""},
+        {R"({"proof": {"kind": "other", "token": "t"}})", "\"proof\""},
+        {R"({"proof": {"kind": "playIntegrity"}})", "\"proof\""},
+        {R"({"proof": {"kind": "appTransaction", "token": ""}})", "\"proof\""},
+        {R"({"proof": {"kind": "appTransaction", "token": 4}})", "\"proof\""},
+    };
+    for (const Bad& b : bads) {
+        INFO(b.answer);
+        a = ask(b.answer);
+        CHECK_FALSE(a.ok);
+        CHECK(a.error.code == "failed");
+        CHECK(has(a.error.message, "the \"steam\" backend answered ownership.get"));
+        CHECK(has(a.error.message, b.part));
+        CHECK(has(a.error.hint, "owned"));
+        CHECK(a.proof.is_null());
+    }
+    // A bad proof never prints its token.
+    a = ask(R"({"proof": {"kind": "other", "token": "TOP-SECRET-TOKEN"}})");
+    CHECK_FALSE(has(a.error.message, "TOP-SECRET-TOKEN"));
+
+    // The count of DLC is capped (a count, not a time): the cap is far above a real game's DLC.
+    Json many = Json::object({{"dlc", Json::array()}});
+    for (int i = 0; i < 50; ++i) many["dlc"].push_back(Json{{"id", std::to_string(i)}, {"owned", i % 2 == 0}});
+    next = many;
+    auto r = ps.start("ownership.get", Json::object());
+    REQUIRE(r.ok());
+    REQUIRE(r->answer.has_value());
+    CHECK(r->answer->result["dlc"].size() == 50);
+    for (int i = 50; i < 1100; ++i) many["dlc"].push_back(Json{{"id", std::to_string(i)}, {"owned", true}});
+    next = many;
+    r = ps.start("ownership.get", Json::object());
+    REQUIRE(r.ok());
+    REQUIRE(r->answer.has_value());
+    CHECK_FALSE(r->answer->ok);
+    CHECK(has(r->answer->error.message, "DLC entries; the most is 1024"));
+}
+
+TEST_CASE("ownership: a proof is kept next to the result and never in it") {
+    Game g;
+    REQUIRE(
+        g.fake()
+            .respond("ownership.get", Json::parse(R"({"result": {"owned": true, "kind": "purchased", "verified": true,
+                                        "proof": {"kind": "playIntegrity", "token": "abc.def", "extra": 1}}})"))
+            .ok());
+    PlatformAnswer a = g.ask("ownership.get");
+    REQUIRE(a.ok);
+    CHECK_FALSE(a.result.contains("proof"));
+    CHECK(a.result["verified"] == false);  // forced, whatever the backend said
+    CHECK(a.proof == Json::parse(R"({"kind": "playIntegrity", "token": "abc.def"})"));
+    // The fake's call log (which scripts read) does not carry the token either.
+    const Json log = g.fake().state()["calls"].back();
+    CHECK(log["ok"] == true);
+    CHECK(log["result"]["proof"]["token"] == "(hidden)");
+    CHECK(log["result"]["proof"]["kind"] == "playIntegrity");
+    // An answer without a proof has a null one.
+    CHECK(g.ask("ownership.get").proof.is_null());
+    // A backend that offers no ownership service: the engine answers unavailable, the backend is never called.
+    PlatformServices ps;
+    ps.set_catalog(catalog());
+    auto rec = std::make_unique<Recorder>();
+    Recorder* rp = rec.get();
+    rec->offered = {"achievements", "stats"};
+    ps.set_backend(std::move(rec));
+    auto r = ps.start("ownership.get", Json::object());
+    REQUIRE(r.ok());
+    REQUIRE(r->answer.has_value());
+    CHECK(r->answer->error.code == "unavailable");
+    CHECK(has(r->answer->error.message, "does not offer the \"ownership\" service"));
+    CHECK(rp->calls.empty());
 }

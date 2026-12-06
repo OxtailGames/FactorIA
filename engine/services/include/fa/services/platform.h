@@ -169,8 +169,8 @@ Result<PlatformCatalog> load_platform_catalog(const Json& section);
 
 inline constexpr const char* kPlatformKey = "platform";  // the section of factoria.json
 
-// The ten services a backend may offer: "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
-// "presence", "integrity", "ads", "remotePlay". `player.signIn` belongs to none: every backend answers it. An eleventh, "http"
+// The eleven services a backend may offer: "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
+// "presence", "integrity", "ads", "remotePlay", "ownership". `player.signIn` belongs to none: every backend answers it. An eleventh, "http"
 // (http.fetch), is the engine's own: only the fake backend and the engine's HTTP client offer it (set_http_backend), never a plugin.
 const std::vector<std::string>& platform_services_all();
 // The events a backend sends: "purchase", "overlay", "player", "remotePlay".
@@ -204,6 +204,9 @@ struct PlatformAnswer {
     bool ok = true;
     Json result;          // when ok
     PlatformError error;  // when !ok
+    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction", token} the backend's answer carried, null
+    // when it had none. It is never in `result` (the script's copy): only the validator step may read it.
+    Json proof;
 };
 
 struct PlatformEvent {
