@@ -194,37 +194,93 @@ Apple's live servers: try one sandbox purchase through your validator before shi
 
 #### App Attest and AppTransaction
 
-Two more Apple proofs have verifiers in the validator's source (`tools/common/src/validator_app_attest.h`, `validator_apple.h`); they
-are pure functions (bytes and a clock in, a verdict out, no network) and are not reachable through a route yet. Every failure is a
-typed error: a `code` that names the check that failed, a message and a hint.
+Two Apple proofs are judged by the validator for `POST /v1/ownership` and for the purchase route's `integrityToken` (see [Ownership
+proofs](PLATFORM_VALIDATOR.md#ownership-proofs)). The game gets each from the Apple plugin (`platform.integrity.token(challenge)` makes
+the App Attest one, `platform.ownership.get()` reads the AppTransaction). Neither needs an Apple account or the network on the
+server: the chains are checked against roots pinned in the source.
 
-**App Attest attestation** (once per key, `DCAppAttestService.attestKey`). Given the key id, the challenge the server issued, the app
-id (`<teamId>.<bundleId>`) and the environment (`development` or `production`), the server checks, in Apple's order: the object is
-CBOR with `fmt` `apple-appattest` (`attestation_malformed`, `attestation_format`); the `x5c` chain ends at the **Apple App Attestation
-Root CA** (pinned in the source; it is not Apple Root CA - G3; its SHA-256 is `1cb9823b...c932`) at the server's clock, and the key's
-certificate lives only a few days, so verify right after the device sends it (`attestation_chain`); the certificate's nonce extension
+```json
+{
+  "apple": { "bundleId": "com.example.mygame", "allowSandbox": false },
+  "integrity": {
+    "require": false,
+    "appAttest": { "appId": "ABCDE12345.com.example.mygame", "environment": "production" },
+    "appTransaction": {}
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `integrity.appAttest.appId` | Required: your **Team ID**, a dot and the bundle id (Team ID: developer.apple.com, Membership details). App Attest binds every key to it. Its bundle id must be the `apple` section's `bundleId` when that section is there (`/integrity/appAttest/appId`). |
+| `integrity.appAttest.environment` | `production` (default) or `development`: the App Attest environment of the keys the game's builds make. It is the `com.apple.developer.devicecheck.appattest-environment` entitlement of the build; the Apple plugin's iOS and macOS exports write `development`, and `production` with `--release`. A server judges one environment: use one validator (or one `dataDir`) per environment. |
+| `integrity.appTransaction` | An empty object turns the judge on. It takes the `bundleId` and `allowSandbox` of the `apple` section, which is required. |
+
+**`appAttest`** says "the genuine app, on a genuine Apple device, made this request". It says nothing about the player owning the app, so
+its verdict has `valid: true`, `trusted: true`, `owned: false` and `ownershipKind: "unknown"` (`/v1/ownership` answers
+`owned: false`); on the purchase route it is the device check, next to the store's own proof of the purchase. Its token (the plugin's
+`integrity.token(challenge)`) is the base64url of `{v: 1, kind: "appAttest", keyId, attestation, attestationChallenge, assertion}`.
+The first token of an install carries the key's attestation (and the challenge the attestation was made for); the validator checks
+it, in Apple's order (below), and stores the key. Every token carries an **assertion over the request's nonce** (the UTF-8 bytes of the
+text) with a counter that only rises. A token that carries a key's attestation again is fine; one with no attestation for a key the
+validator has not seen is `403 unknown_key` ("send the first token of the install, with the attestation").
+
+The attestation proves the key is genuine, not that it was made for this request: that is the assertion's signature over the nonce
+and its counter. **A token is used once**: its SHA-256 is remembered (bounded in number, and for `integrity.maxAgeSeconds`; the counter, which only rises, refuses an older token for good) and a second send
+is `403 proof_reused`, so the same bytes cannot answer two requests; a token whose answer failed on the validator's side (a
+`503`) can be sent again. The counter is stored when the assertion verifies, **before** the route finishes: a purchase refused later
+(for example by the store) has used its counter, so the game makes a new token for the retry.
+
+**Where the keys live.** `<dataDir>/appattest.jsonl` (readable by its owner only, flushed, under the same lock file as the other
+journals, so two validators on one `dataDir` agree): one line per new key (key id, public key, counter, time) and one per counter
+that rose. It stops at 500000 keys or 256 MiB (the answer is `503 integrity_store_unavailable`, retryable, and the message says
+to archive the file), and a file bigger than 8 MB is compacted to one line per key when the validator starts and when it is full. A
+torn last line (a crash while writing) is skipped with a warning in the log. Keep the file when you move the server: the
+counters are what refuses a replay.
+
+**The attestation's leaf certificate lives about three days.** A key the validator first sees later than that fails
+`attestation_chain` (the certificate expired at the server's clock). It matters when the game's first call to the validator comes long
+after the first token (an offline install, or a validator that was off): the game then needs a new key and a new attestation. Keep the validator reachable from the first launch.
+
+**Size.** A real token is about 10 to 11 KB (the attestation object is about 5 KB, travels in each token, and is base64 twice); the
+limit is 16 KB for `token` (`bad_request` with `/proof/token` over it) and the same for `integrityToken`. The tests have one of 10 KB.
+
+Checks and refusals of the verdict (`checks: {nonce, attestation, assertion, counter}`, plus `keyId`, `counter`, `firstSeen`,
+`appId`, `environment`): a token that cannot be read is `400 invalid_proof` with the part's JSON pointer in the message (`/v`, `/kind`,
+`/keyId`, `/attestation`, `/attestationChallenge`, `/assertion`); an empty nonce is the verdict problem `nonce_missing`; every
+other failure is a `403` refusal with the check's code below.
+
+**App Attest attestation** (once per key, `DCAppAttestService.attestKey`). Given the key id, the challenge the game used, the app
+id and the environment, the validator checks, in Apple's order: the object is CBOR with `fmt` `apple-appattest`
+(`attestation_malformed`, `attestation_format`; a challenge under 16 bytes is `invalid_challenge`, since a guessable challenge proves
+nothing); the `x5c` chain ends at the **Apple App Attestation Root CA** (pinned in the source; it is not Apple Root CA - G3; its
+SHA-256 is `1cb9823b...c932`) at the server's clock (`attestation_chain`); the certificate's nonce extension
 (`1.2.840.113635.100.8.2`) is `SHA-256(authData || SHA-256(challenge))` (`attestation_nonce`); SHA-256 of the certificate's public
 key is the key id (`attestation_key_id`); the authData's `rpIdHash` is `SHA-256(appId)` (`attestation_app_id`); its counter is 0
 (`attestation_counter`); its AAGUID is the one of the environment (`attestation_environment`); and its credential id is the key id
-(`attestation_credential`). The result is the key's public key and Apple's receipt, to store with the key id and counter 0. The
-challenge must be fresh and used once: the server keeps that, the verifier only compares.
+(`attestation_credential`).
 
 **App Attest assertion** (every protected request, `generateAssertion`). Given the stored public key, the stored counter, the client
-data the device hashed and the app id: the signature (ECDSA P-256, DER) verifies over `SHA-256(authenticatorData ||
+data the device hashed (the nonce) and the app id: the signature (ECDSA P-256, DER) verifies over `SHA-256(authenticatorData ||
 SHA-256(clientData))` (`assertion_signature`), the `rpIdHash` is the app's (`assertion_app_id`) and the counter is strictly greater than
-the stored one (`assertion_replay`). It returns the new counter, which the server stores only after this check.
+the stored one (`assertion_replay`); a jump is fine (the device made assertions the server never saw), going down is not.
 
-**AppTransaction** (`AppTransaction.shared`, `jwsRepresentation`). It is a JWS on the same chain as a transaction (Apple Root CA - G3,
+**`appTransaction`** (`AppTransaction.shared`, `jwsRepresentation`) is a JWS on the same chain as a transaction (Apple Root CA - G3,
 the receipt-signing leaf `1.2.840.113635.100.6.11.1`, the developer-relations intermediate `1.2.840.113635.100.6.2.1`), judged at its
-`receiptCreationDate`. The verifier returns `bundleId`, `appAppleId`, the environment (`receiptType`), `originalApplicationVersion`,
-`originalPurchaseDate` and `preorderDate` when they are present. The install **owns** the app when its bundle id is the `apple`
-section's `bundleId` (`bundle_mismatch`) and its environment is `Production`, or `Sandbox`, `Xcode` or `LocalTesting` with
-`allowSandbox` on, the same rule as for purchases (`environment_not_allowed`). A refused token reuses the purchase codes
-(`invalid_receipt`, `untrusted_certificate_chain`, `not_an_app_store_certificate`, `invalid_signature`, `receipt_from_future`).
+`receiptCreationDate`. It is a **bearer token**: nothing in it is bound to the request (`deviceVerification` is not checked), so a
+valid token answers every request, is not single-use, and proves "this install belongs to a player who got the app", not "this
+device made the request": the device binding is `appAttest`, on the purchase route. Its verdict: `valid` is the bundle id being the
+`apple` section's (`bundle_mismatch`), `trusted` is the environment being allowed (`Production`, or `Sandbox`, `Xcode` or `LocalTesting`
+with `allowSandbox` on, like purchases: `environment_not_allowed`) and `owned` follows `trusted`, with `ownershipKind: "purchased"`
+(Apple does not tell a free app from a paid one: the token says the player got it). The verdict lists `bundleId`, `environment`,
+`appleEnvironment`, `appAppleId`, `originalApplicationVersion`, the dates Apple put in it, `bearer: true` and `checks: {signature,
+bundle, environment}`. A token that does not verify is refused with the purchase codes (`invalid_receipt`,
+`untrusted_certificate_chain`, `not_an_app_store_certificate`, `invalid_signature`, `receipt_from_future`).
 
-The tests (`validator_app_attest_test.cpp`) build their own root, intermediate and device (with a three-day leaf, like Apple's) for
-every failing check, and check the pinned root's bytes, name, validity and SHA-256. What they cannot show is an attestation made by a
-real device or an AppTransaction signed by Apple: try one of each from a TestFlight build before relying on them.
+The tests build their own root, intermediate and device (with a three-day leaf, like Apple's) for every failing check, and check the
+pinned root's bytes, name, validity and SHA-256. What they cannot show is an attestation made by a real device or an AppTransaction
+signed by Apple: try one of each from a TestFlight build (a `development` or sandbox one, with `allowSandbox` for the AppTransaction)
+before relying on them.
 
 ### Steam
 

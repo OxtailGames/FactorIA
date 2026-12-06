@@ -6,22 +6,35 @@
 // helpers the Apple checker's tests use, small copies).
 #include <doctest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "fa/core/cbor.h"
 #include "fa/core/crypto.h"
 #include "fa/core/json.h"
+#include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/pubkey.h"
+#include "fa/runtime/validator_client.h"
 #include "fa/tooling/ecdsa_sign.h"
+#include "fa/tooling/project_keys.h"
+#include "fa/tooling/validator.h"
+#include "fa/tooling/validator_integrity.h"
+#include "test_helpers.h"
 #include "validator_app_attest.h"
+#include "validator_app_attest_store.h"
 #include "validator_apple.h"
 
 using namespace fa;
@@ -225,6 +238,7 @@ struct AttestParts {
     bool nonceExtension = true;         // false: the leaf has no nonce extension
     Bytes nonceExtensionValue;          // non-empty: replaces the extension's DER
     bool receipt = true;
+    std::size_t receiptSize = 0;  // non-zero: a receipt of this many bytes (a real one is about 4 KB)
     bool x5cItemIsText = false;
     Day leafFrom{2025, 5, 30}, leafTo{2025, 6, 10};
 };
@@ -232,9 +246,10 @@ struct AttestParts {
 struct Device {
     EcPrivateKey rootKey, intermediateKey, appKey;
     Bytes root, intermediate;
-    explicit Device(std::uint8_t seed = 0x20)
+    // `appLabel`: another App Attest key under the same authority (a second device).
+    explicit Device(std::uint8_t seed = 0x20, std::optional<std::uint8_t> appLabel = std::nullopt)
         : rootKey(key_of_label(seed)), intermediateKey(key_of_label(std::uint8_t(seed + 1))),
-          appKey(key_of_label(std::uint8_t(seed + 2))) {
+          appKey(key_of_label(appLabel ? *appLabel : std::uint8_t(seed + 2))) {
         root = make_certificate("Test App Attestation Root", rootKey.publicPoint, "Test App Attestation Root", rootKey,
                                 1, {2000, 1, 1}, {2049, 1, 1}, ca_extensions());
         intermediate =
@@ -275,7 +290,9 @@ struct Device {
         std::vector<std::pair<Bytes, Bytes>> stmt = {
             field("x5c", cbor_array({p.x5cItemIsText ? cbor_text("not a certificate") : cbor_bytes(leaf),
                                      cbor_bytes(intermediate)}))};
-        if (p.receipt) stmt.push_back(field("receipt", cbor_bytes(bytes_of("receipt bytes"))));
+        if (p.receipt)
+            stmt.push_back(
+                field("receipt", cbor_bytes(p.receiptSize ? Bytes(p.receiptSize, 0x5a) : bytes_of("receipt bytes"))));
         return cbor_map({field("fmt", cbor_text(p.fmt)), field("attStmt", cbor_map(stmt)),
                          field("authData", cbor_bytes(authData))});
     }
@@ -500,6 +517,19 @@ TEST_CASE("app attest: a request that is wrong is refused before the object is r
         AppAttestRequest request = device.request();
         request.keyId = bad;
         expect_failure(verify_app_attestation(object, request), "invalid_key_id");
+    }
+    // a challenge that short can be guessed: refused before the object is read, and 16 bytes are enough
+    for (std::size_t size : {std::size_t(0), std::size_t(1), std::size_t(15)}) {
+        AppAttestRequest request = device.request();
+        request.challenge = Bytes(size, 0x41);
+        expect_failure(verify_app_attestation(object, request), "invalid_challenge");
+    }
+    {
+        AppAttestRequest request = device.request();
+        request.challenge = Bytes(16, 0x41);
+        auto r = verify_app_attestation(
+            object, request);  // the object was made for another challenge: a later check refuses it
+        expect_failure(r, "attestation_nonce");
     }
     for (const std::string& bad :
          {std::string(), std::string("com.example.game"), std::string("abcde12345.com.example.game"),
@@ -1045,4 +1075,551 @@ TEST_CASE("app transaction: it is this app's when the bundle id matches and the 
     auto both = app_transaction_ownership(info("Sandbox"), "com.example.other", false);
     REQUIRE(both.has_value());
     CHECK(both->code == "bundle_mismatch");
+}
+
+// ---- the judges: appTransaction and appAttest behind POST /v1/ownership and the purchase route --------------------------------------
+
+namespace {
+
+constexpr const char* kJudgeSeedHex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+constexpr const char* kJudgePublicHex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+constexpr const char* kJudgeGame = "com.example.applejudges";
+constexpr const char* kAttestChallenge = "attestation-challenge-0001";
+
+// A token of the Apple plugin (Integrity.swift): base64url of the JSON document, made by `device` for `nonce` with `counter`.
+std::string appattest_token(const Device& device, const std::string& nonce, std::uint32_t counter,
+                            bool withAttestation = true, std::size_t receiptSize = 0) {
+    Json doc = Json::object({{"v", 1},
+                             {"kind", "appAttest"},
+                             {"keyId", device.key_id()},
+                             {"assertion", base64_standard(device.assertion(bytes_of(nonce), counter))}});
+    if (withAttestation) {
+        AttestParts parts;
+        parts.challenge = bytes_of(kAttestChallenge);
+        parts.receiptSize = receiptSize;
+        doc["attestation"] = base64_standard(device.attestation(parts));
+        doc["attestationChallenge"] = kAttestChallenge;
+    }
+    return crypto::base64url_encode(bytes_of(doc.dump()));
+}
+
+struct JudgeFixture {
+    ScopedSeams seams;
+    Device device;
+    StorePki pki;
+    fa::testing::TempDir tmp;
+    std::unique_ptr<ValidatorApp> app;
+    std::string error;
+    std::int64_t clock = kNowMs;
+    int counter = 0;
+
+    static Json attest_section() { return Json::object({{"appId", kAppId}}); }
+    static Json integrity(bool require = false) {
+        return Json::object(
+            {{"require", require}, {"appTransaction", Json::object()}, {"appAttest", attest_section()}});
+    }
+    static Json config(const Json& integrity, bool allowSandbox = false) {
+        Json c = Json::object({{"apple", Json::object({{"bundleId", kBundle}, {"allowSandbox", allowSandbox}})}});
+        if (!integrity.is_null()) c["integrity"] = integrity;
+        return c;
+    }
+
+    explicit JudgeFixture(const Json& cfg = config(integrity())) {
+        apple_seams().pinnedRoot = pki.root;
+        apple_seams().appAttestRoot = device.root;
+        start(cfg);
+    }
+
+    void start(const Json& cfg) {
+        app.reset();
+        error.clear();
+        const std::filesystem::path file = tmp.path / "validator.json";
+        std::ofstream(file, std::ios::binary) << cfg.dump();
+        ValidatorOptions o;
+        o.dataDir = fa::fs::path_to_utf8(tmp.path / "data");
+        o.configPath = fa::fs::path_to_utf8(file);
+        o.gameId = kJudgeGame;
+        o.nowMs = [this] { return clock; };
+        o.env = [](const std::string& name) -> std::string {
+            return name == kPackSigningSeedEnv ? std::string(kJudgeSeedHex) : std::string();
+        };
+        auto r = ValidatorApp::create(o, nullptr);
+        if (!r.ok()) {
+            error = r.error().message + " | " + r.error().hint;
+            return;
+        }
+        app = std::move(*r);
+    }
+
+    std::string nonce() { return "ownership-nonce-" + std::to_string(1000 + counter++); }
+
+    struct Answer {
+        int status = 0;
+        ValidatorResult verified;
+    };
+    Answer post(const std::string& nonceText, const std::string& kind, const std::string& token,
+                const std::string& expectedKind = "ownership") {
+        REQUIRE_MESSAGE(app != nullptr, error);
+        const Json body = Json::object({{"v", 1},
+                                        {"gameId", kJudgeGame},
+                                        {"nonce", nonceText},
+                                        {"proof", Json::object({{"kind", kind}, {"token", token}})}});
+        const ValidatorResponse r = app->handle("POST", "/v1/ownership", body.dump(), "10.0.0.1", 0);
+        auto key = crypto::public_key_from_hex(kJudgePublicHex);
+        REQUIRE(key.ok());
+        Answer a;
+        a.status = r.status;
+        a.verified = validator_verify_answer(r.body, *key, expectedKind, nonceText, kJudgeGame);
+        return a;
+    }
+    // One App Attest ownership request from `d`: a fresh nonce, the assertion at `counterValue`.
+    Answer attest(const Device& d, std::uint32_t counterValue, bool withAttestation = true) {
+        const std::string n = nonce();
+        return post(n, "appAttest", appattest_token(d, n, counterValue, withAttestation));
+    }
+    std::string read_file(const char* name) const {
+        std::ifstream in(tmp.path / "data" / name, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    // The same device with another App Attest key, under the same certificate authority.
+    Device another_device(std::uint8_t label) const { return Device(0x20, label); }
+};
+
+void expect_answer_refused(const JudgeFixture::Answer& a, int status, const std::string& code) {
+    CHECK(a.status == status);
+    CHECK(a.verified.failure == ValidatorFailure::Refused);
+    CHECK(a.verified.code == code);
+    CHECK_FALSE(a.verified.message.empty());
+}
+
+}  // namespace
+
+TEST_CASE("judges: the first App Attest token attests the key, the next ones carry a counter that only rises") {
+    JudgeFixture f;
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    const auto first = f.attest(f.device, 1);
+    REQUIRE_MESSAGE(first.verified.ok, first.verified.message);
+    const Json& payload = first.verified.payload;
+    CHECK(payload["proofKind"] == "appAttest");
+    CHECK(payload["owned"] == false);  // App Attest proves the app and the device, never that the player has the app
+    CHECK(payload["ownershipKind"] == "unknown");
+    const Json& verdict = payload["verdict"];
+    CHECK(verdict["valid"] == true);
+    CHECK(verdict["trusted"] == true);
+    CHECK(verdict["firstSeen"] == true);
+    CHECK(verdict["counter"] == 1);
+    CHECK(verdict["appId"] == kAppId);
+    CHECK(verdict["checks"]["assertion"] == true);
+
+    const auto second = f.attest(f.device, 2);
+    REQUIRE_MESSAGE(second.verified.ok, second.verified.message);
+    CHECK(second.verified.payload["verdict"]["firstSeen"] == false);
+    CHECK(second.verified.payload["verdict"]["counter"] == 2);
+
+    // a counter that does not rise is a replayed or out-of-order assertion
+    expect_answer_refused(f.attest(f.device, 2), 403, "assertion_replay");
+    expect_answer_refused(f.attest(f.device, 1), 403, "assertion_replay");
+    // a jump is fine (the device made assertions the server never saw), and then what is below it is refused
+    REQUIRE(f.attest(f.device, 9).verified.ok);
+    expect_answer_refused(f.attest(f.device, 5), 403, "assertion_replay");
+    REQUIRE(f.attest(f.device, 10, false).verified.ok);  // a key the validator knows needs no attestation
+
+    // the journal line has the verdict and never the token or the attestation
+    const std::string journal = f.read_file("ownership.jsonl");
+    CHECK(journal.find("\"proofKind\":\"appAttest\"") != std::string::npos);
+    CHECK(journal.find(kAttestChallenge) == std::string::npos);
+    CHECK(journal.find("\"attestation\":\"") == std::string::npos);
+    const std::string keys = f.read_file("appattest.jsonl");
+    CHECK(keys.find(f.device.key_id()) != std::string::npos);
+}
+
+TEST_CASE("judges: an assertion is bound to the request's nonce, a key to its app, a token to one use") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    // an assertion made for another nonce does not verify (the nonce of the token is the challenge the game asked with)
+    const std::string n = f.nonce();
+    expect_answer_refused(f.post(n, "appAttest", appattest_token(f.device, "another-nonce-0000000", 1)), 403,
+                          "assertion_signature");
+    // a token is accepted once: the same text again is proof_reused before it is judged (its counter is spent)
+    const std::string token = appattest_token(f.device, n, 1);
+    REQUIRE(f.post(n, "appAttest", token).verified.ok);
+    const auto again = f.post(n, "appAttest", token);
+    expect_answer_refused(again, 403, "proof_reused");
+    CHECK(again.verified.hint.find("new one") != std::string::npos);
+    // a key of another app id does not pass
+    JudgeFixture other(
+        JudgeFixture::config(Json::object({{"appAttest", Json::object({{"appId", "ZZZZZ99999.com.example.game"}})}})));
+    // (its bundle id is the apple section's: this config is valid, and the device attested another app id)
+    REQUIRE_MESSAGE(other.app != nullptr, other.error);
+    expect_answer_refused(other.attest(other.device, 1), 403, "attestation_app_id");
+}
+
+TEST_CASE("judges: an unknown key with no attestation is told how to send one") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    const auto a = f.attest(f.device, 1, false);
+    expect_answer_refused(a, 403, "unknown_key");
+    CHECK(a.verified.hint.find("attestation") != std::string::npos);
+    CHECK(f.read_file("appattest.jsonl").empty());  // nothing was stored for a key that was not attested
+    // an attestation that is not Apple's (another root) is refused with the check that failed, and stores nothing
+    JudgeFixture strange;
+    apple_seams().appAttestRoot = Device(0x70).root;
+    strange.start(JudgeFixture::config(JudgeFixture::integrity()));
+    REQUIRE(strange.app != nullptr);
+    expect_answer_refused(strange.attest(strange.device, 1), 403, "attestation_chain");
+    CHECK(strange.read_file("appattest.jsonl").empty());
+}
+
+TEST_CASE("judges: the keys and counters survive a restart of the validator") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    REQUIRE(f.attest(f.device, 3).verified.ok);
+    f.start(JudgeFixture::config(JudgeFixture::integrity()));
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    expect_answer_refused(f.attest(f.device, 3, false), 403, "assertion_replay");
+    expect_answer_refused(f.attest(f.device, 2, false), 403, "assertion_replay");
+    const auto next = f.attest(f.device, 4, false);  // known from the file: no attestation needed
+    REQUIRE_MESSAGE(next.verified.ok, next.verified.message);
+    CHECK(next.verified.payload["verdict"]["firstSeen"] == false);
+#ifndef _WIN32
+    std::error_code ec;
+    const auto perms = std::filesystem::status(f.tmp.path / "data" / "appattest.jsonl", ec).permissions();
+    CHECK((perms & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) ==
+          std::filesystem::perms::none);
+#endif
+    // a torn last line (a crash in the middle of a write) is skipped with a warning; the key before it still counts
+    {
+        std::ofstream(f.tmp.path / "data" / "appattest.jsonl", std::ios::binary | std::ios::app) << "{\"keyId\":\"cut";
+    }
+    f.start(JudgeFixture::config(JudgeFixture::integrity()));
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    expect_answer_refused(f.attest(f.device, 4, false), 403, "assertion_replay");
+    REQUIRE(f.attest(f.device, 5, false).verified.ok);
+    CHECK(f.read_file("appattest.jsonl").find("\"counter\":5") != std::string::npos);
+}
+
+TEST_CASE("judges: two requests of one key with the same counter at the same time give one pass") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    REQUIRE(f.attest(f.device, 1).verified.ok);
+    for (std::uint32_t round = 0; round < 6; ++round) {
+        const std::uint32_t counterValue = 10 + round;
+        std::string nonces[2], tokens[2];
+        for (int i = 0; i < 2; ++i) {
+            nonces[i] = f.nonce();
+            tokens[i] = appattest_token(f.device, nonces[i], counterValue, false);
+        }
+        std::atomic<int> go{0};
+        int status[2] = {0, 0};
+        std::thread threads[2];
+        for (int i = 0; i < 2; ++i)
+            threads[i] = std::thread([&, i] {
+                ++go;
+                while (go < 2) std::this_thread::yield();
+                const Json body =
+                    Json::object({{"v", 1},
+                                  {"gameId", kJudgeGame},
+                                  {"nonce", nonces[i]},
+                                  {"proof", Json::object({{"kind", "appAttest"}, {"token", tokens[i]}})}});
+                status[i] = f.app->handle("POST", "/v1/ownership", body.dump(), "10.0.0.1", 0).status;
+            });
+        for (auto& t : threads) t.join();
+        INFO("round " << round);
+        CHECK((status[0] == 200) != (status[1] == 200));
+        CHECK((status[0] == 403 || status[1] == 403));
+    }
+}
+
+TEST_CASE("judges: the key file's limits give an error that says what to do, and a full file is compacted") {
+    {
+        AppAttestStoreLimits saved = app_attest_store_limits();
+        app_attest_store_limits().maxKeys = 2;
+        JudgeFixture f;
+        app_attest_store_limits() = saved;
+        REQUIRE(f.app != nullptr);
+        REQUIRE(f.attest(f.device, 1).verified.ok);
+        REQUIRE(f.attest(f.another_device(0x71), 1).verified.ok);
+        const auto third = f.attest(f.another_device(0x72), 1);
+        expect_answer_refused(third, 503, "integrity_store_unavailable");
+        CHECK(third.verified.retryable);
+        CHECK(third.verified.message.find("2 App Attest keys") != std::string::npos);
+        CHECK(third.verified.hint.find("appattest.jsonl") ==
+              std::string::npos);                           // the hint is the judge's: nothing was judged
+        REQUIRE(f.attest(f.device, 2, false).verified.ok);  // the keys it has go on
+    }
+    {
+        AppAttestStoreLimits saved = app_attest_store_limits();
+        app_attest_store_limits().maxBytes = 1500;
+        JudgeFixture f;
+        app_attest_store_limits() = saved;
+        REQUIRE(f.app != nullptr);
+        // 40 counter lines of about 90 bytes do not fit in 1500: the file keeps one line per key instead of refusing
+        for (std::uint32_t c = 1; c <= 40; ++c)
+            REQUIRE_MESSAGE(f.attest(f.device, c, c == 1).verified.ok, "counter " << c);
+        CHECK(f.read_file("appattest.jsonl").size() < 1500);
+        f.start(JudgeFixture::config(JudgeFixture::integrity()));
+        expect_answer_refused(f.attest(f.device, 40, false), 403, "assertion_replay");
+        REQUIRE(f.attest(f.device, 41, false).verified.ok);
+    }
+}
+
+TEST_CASE("judges: a token the size of a real one (about 10 KB) is judged; one over the route's 16 KB limit is a bad "
+          "request") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    const std::string n = f.nonce();
+    const std::string token = appattest_token(f.device, n, 1, true, 4500);
+    CHECK(token.size() > 9000);
+    CHECK(token.size() < 16 * 1024);
+    const auto a = f.post(n, "appAttest", token);
+    REQUIRE_MESSAGE(a.verified.ok, a.verified.message);
+    const std::string huge = appattest_token(f.device, f.nonce(), 2, true, 9000);
+    CHECK(huge.size() > 16 * 1024);
+    const std::string n2 = f.nonce();
+    const auto tooBig = f.post(n2, "appAttest", huge, "error");
+    CHECK(tooBig.status == 400);
+    CHECK(tooBig.verified.code == "bad_request");
+    CHECK(tooBig.verified.message.find("/proof/token") != std::string::npos);
+}
+
+TEST_CASE("judges: a token that is not the plugin's says which part is wrong") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    const auto text_of = [&](Json doc) { return crypto::base64url_encode(bytes_of(doc.dump())); };
+    const auto good = [&] {
+        const auto decoded = crypto::base64url_decode(appattest_token(f.device, "n", 1));
+        return Json::parse(std::string(decoded.value().begin(), decoded.value().end()));
+    };
+    struct Case {
+        std::string token, in;
+    };
+    std::vector<Case> cases;
+    cases.push_back({"not base64url!", "base64url"});
+    cases.push_back({crypto::base64url_encode(bytes_of("not json")), "JSON object"});
+    cases.push_back({crypto::base64url_encode(bytes_of("[1,2]")), "JSON object"});
+    Json v2 = good();
+    v2["v"] = 2;
+    cases.push_back({text_of(v2), "/v"});
+    Json kind = good();
+    kind["kind"] = "playIntegrity";
+    cases.push_back({text_of(kind), "/kind"});
+    Json noKey = good();
+    noKey.erase("keyId");
+    cases.push_back({text_of(noKey), "/keyId"});
+    Json noAssertion = good();
+    noAssertion.erase("assertion");
+    cases.push_back({text_of(noAssertion), "/assertion"});
+    Json badAssertion = good();
+    badAssertion["assertion"] = "not base64!";
+    cases.push_back({text_of(badAssertion), "/assertion"});
+    Json badAttestation = good();
+    badAttestation["attestation"] = 7;
+    cases.push_back({text_of(badAttestation), "/attestation"});
+    Json noChallenge = good();
+    noChallenge.erase("attestationChallenge");
+    cases.push_back({text_of(noChallenge), "/attestationChallenge"});
+    for (const Case& c : cases) {
+        INFO(c.in);
+        const std::string n = f.nonce();
+        const auto a = f.post(n, "appAttest", c.token);
+        expect_answer_refused(a, 400, "invalid_proof");
+        CHECK(a.verified.message.find(c.in) != std::string::npos);
+        CHECK_FALSE(a.verified.hint.empty());
+    }
+    // a challenge shorter than 16 bytes is invalid_challenge, from the attestation check
+    Json shortChallenge = good();
+    shortChallenge["attestationChallenge"] = "short";
+    expect_answer_refused(f.post(f.nonce(), "appAttest", text_of(shortChallenge)), 403, "invalid_challenge");
+    CHECK(f.read_file("appattest.jsonl").empty());
+}
+
+TEST_CASE("judges: appTransaction owns the app for an install of this bundle, and is a bearer token that can be asked "
+          "again") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    const std::string jws = f.pki.jws(app_transaction());
+    const std::string n = f.nonce();
+    const auto a = f.post(n, "appTransaction", jws);
+    REQUIRE_MESSAGE(a.verified.ok, a.verified.message);
+    CHECK(a.verified.payload["owned"] == true);
+    CHECK(a.verified.payload["ownershipKind"] == "purchased");
+    const Json& verdict = a.verified.payload["verdict"];
+    CHECK(verdict["valid"] == true);
+    CHECK(verdict["trusted"] == true);
+    CHECK(verdict["bundleId"] == kBundle);
+    CHECK(verdict["environment"] == "production");
+    CHECK(verdict["bearer"] == true);
+    CHECK(verdict["checks"]["signature"] == true);
+    CHECK(verdict["checks"]["bundle"] == true);
+    // the same text answers every time (Apple signs one per install): it is not single-use, and nothing of the request is in it
+    REQUIRE(f.post(f.nonce(), "appTransaction", jws).verified.ok);
+    CHECK(f.read_file("ownership.jsonl").find(jws) == std::string::npos);
+
+    // another app's install is not a proof for this one
+    Json other = app_transaction();
+    other["bundleId"] = "com.example.other";
+    const auto wrongApp = f.post(f.nonce(), "appTransaction", f.pki.jws(other));
+    expect_answer_refused(wrongApp, 403, "proof_refused");
+    CHECK(wrongApp.verified.message.find("bundle_mismatch") != std::string::npos);
+
+    // a TestFlight, sandbox or Xcode install is a valid proof that is not trusted: not owned, unless the apple section allows it
+    const auto sandbox = f.post(f.nonce(), "appTransaction", f.pki.jws(app_transaction("Sandbox")));
+    REQUIRE_MESSAGE(sandbox.verified.ok, sandbox.verified.message);
+    CHECK(sandbox.verified.payload["owned"] == false);
+    CHECK(sandbox.verified.payload["ownershipKind"] == "unknown");
+    CHECK(sandbox.verified.payload["verdict"]["problem"] == "environment_not_allowed");
+    JudgeFixture lax(JudgeFixture::config(JudgeFixture::integrity(), true));
+    REQUIRE(lax.app != nullptr);
+    const auto allowed = lax.post(lax.nonce(), "appTransaction", lax.pki.jws(app_transaction("Sandbox")));
+    REQUIRE_MESSAGE(allowed.verified.ok, allowed.verified.message);
+    CHECK(allowed.verified.payload["owned"] == true);
+}
+
+TEST_CASE("judges: an AppTransaction that Apple did not sign is refused with the check that failed") {
+    JudgeFixture f;
+    REQUIRE(f.app != nullptr);
+    const StorePki stranger(0x50);  // another chain: its root is not the pinned one
+    const auto chain = f.post(f.nonce(), "appTransaction", stranger.jws(app_transaction()));
+    CHECK(chain.status == 403);
+    CHECK(chain.verified.failure == ValidatorFailure::Refused);
+    CHECK_FALSE(chain.verified.code.empty());
+    CHECK(chain.verified.code != "proof_refused");
+    CHECK_FALSE(chain.verified.hint.empty());
+    const auto garbage = f.post(f.nonce(), "appTransaction", "not.a.jws");
+    CHECK(garbage.status == 403);
+    CHECK(garbage.verified.code != "proof_refused");
+    CHECK(f.read_file("ownership.jsonl").empty());
+}
+
+TEST_CASE(
+    "judges: the purchase route's integrity path judges an Apple token with appAttest, once, and require covers it") {
+    JudgeFixture f(JudgeFixture::config(JudgeFixture::integrity(true)));
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    const ValidatorJudges& judges = f.app->checkers().judges();
+    CHECK(judges.find_for_store("apple") == judges.find("appAttest"));
+    CHECK(judges.find("appTransaction")->describe().find("bearer") != std::string::npos);
+    const std::string challenge = "integrity-challenge-0001";
+    const std::string token = appattest_token(f.device, challenge, 1);
+
+    // no token while `require` is on, and a token with no challenge to be bound to
+    auto none = judge_purchase_integrity(judges, "apple", "", "", f.clock);
+    REQUIRE(none.refusal.has_value());
+    CHECK(none.refusal->code == "integrity_required");
+    auto noChallenge = judge_purchase_integrity(judges, "apple", token, "", f.clock);
+    REQUIRE(noChallenge.refusal.has_value());
+    CHECK(noChallenge.refusal->code == "integrity_refused");
+    CHECK(noChallenge.record["problem"] == "nonce_missing");
+    CHECK(f.read_file("appattest.jsonl").empty());
+
+    auto good = judge_purchase_integrity(judges, "apple", token, challenge, f.clock);
+    REQUIRE_MESSAGE(!good.refusal.has_value(), (good.refusal ? good.refusal->message : std::string()));
+    CHECK(good.record["ok"] == true);
+    CHECK(good.record["judged"] == true);
+    CHECK(good.record["kind"] == "appAttest");
+    CHECK(good.claim.held());
+    // while the first is being answered the same token is already refused, and after it is committed too
+    auto during = judge_purchase_integrity(judges, "apple", token, challenge, f.clock);
+    REQUIRE(during.refusal.has_value());
+    CHECK(during.refusal->code == "proof_reused");
+    good.claim.commit();
+    auto after = judge_purchase_integrity(judges, "apple", token, challenge, f.clock + 1000);
+    REQUIRE(after.refusal.has_value());
+    CHECK(after.refusal->code == "proof_reused");
+    CHECK(after.refusal->httpStatus == 403);
+    // a transaction that was granted before is asked again with the SAME token: not claimed (so no proof_reused), but the
+    // assertion's counter is spent, so the judge says so and, with `require`, the purchase is refused. The engine does not
+    // do this: it asks for a token of its own for every purchase of a restore (a new assertion, a higher counter).
+    auto asked = judge_purchase_integrity(judges, "apple", token, challenge, f.clock + 2000, false);
+    CHECK(asked.record["judged"] == false);
+    CHECK(asked.record["error"] == "assertion_replay");
+    REQUIRE(asked.refusal.has_value());
+    CHECK(asked.refusal->code == "assertion_replay");
+    CHECK(asked.refusal->httpStatus == 403);
+    // a claim that is not committed is released: the token may be tried again
+    ValidatorJudges& mutableJudges = f.app->checkers().judges();
+    {
+        ProofClaim claim = mutableJudges.claim_proof("hash-1", f.clock);
+        CHECK(claim.held());
+        CHECK_FALSE(mutableJudges.claim_proof("hash-1", f.clock).held());
+    }
+    ProofClaim again = mutableJudges.claim_proof("hash-1", f.clock);
+    CHECK(again.held());
+    again.commit();
+    CHECK_FALSE(mutableJudges.claim_proof("hash-1", f.clock + 1000).held());
+    // a proof is remembered for maxAgeSeconds, then forgotten
+    CHECK(mutableJudges.claim_proof("hash-1", f.clock + 301 * 1000).held());
+}
+
+TEST_CASE(
+    "judges: a restore of several purchases, one App Attest token each, is judged and granted with require on or off") {
+    // The engine's purchase gate sends every purchase of a restore as its own request with its own challenge and token (an
+    // assertion with the next counter), one after the other; an Apple restore re-signs each transaction.
+    for (const bool require : {true, false}) {
+        INFO("require: " << require);
+        JudgeFixture f(JudgeFixture::config(JudgeFixture::integrity(require)));
+        REQUIRE_MESSAGE(f.app != nullptr, f.error);
+        const ValidatorJudges& judges = f.app->checkers().judges();
+        for (std::uint32_t i = 1; i <= 3; ++i) {
+            const std::string challenge = "restore-challenge-000000" + std::to_string(i);
+            const std::string token = appattest_token(f.device, challenge, i, i == 1);
+            auto judged = judge_purchase_integrity(judges, "apple", token, challenge, f.clock + i);
+            INFO("purchase " << i);
+            REQUIRE_MESSAGE(!judged.refusal.has_value(), (judged.refusal ? judged.refusal->message : std::string()));
+            CHECK(judged.record["judged"] == true);
+            CHECK(judged.record["ok"] == true);
+            CHECK(judged.record["counter"] == i);
+            REQUIRE(judged.claim.held());
+            judged.claim.commit();
+        }
+    }
+}
+
+TEST_CASE("validator.json: the Apple judges' settings are checked with a JSON pointer, a hint and a suggestion") {
+    const auto error_of = [](const Json& integrity, const Json& apple = Json()) {
+        Json c = Json::object({{"apple", apple.is_null() ? Json::object({{"bundleId", kBundle}}) : apple}});
+        c["integrity"] = integrity;
+        JudgeFixture f(c);
+        REQUIRE_MESSAGE(f.app == nullptr, "the section was accepted");
+        return f.error;
+    };
+    const auto contains = [](const std::string& text, const std::string& part) {
+        return text.find(part) != std::string::npos;
+    };
+    const auto attest = [](Json section) { return Json::object({{"appAttest", std::move(section)}}); };
+    CHECK(contains(error_of(attest(Json::object())), "/integrity/appAttest/appId"));
+    CHECK(contains(error_of(attest(Json::object({{"appId", 7}}))), "/integrity/appAttest/appId"));
+    const std::string badId = error_of(attest(Json::object({{"appId", "com.example.game"}})));
+    CHECK(contains(badId, "/integrity/appAttest/appId"));
+    CHECK(contains(badId, "ABCDE12345"));  // the hint shows the form
+    const std::string typo = error_of(attest(Json::object({{"appid", kAppId}})));
+    CHECK(contains(typo, "/integrity/appAttest/appid"));
+    CHECK(contains(typo, "appId"));
+    const std::string env = error_of(attest(Json::object({{"appId", kAppId}, {"environment", "prodction"}})));
+    CHECK(contains(env, "/integrity/appAttest/environment"));
+    CHECK(contains(env, "production"));
+    // the bundle id is written once: the apple section's and the app id's must be the same app
+    const std::string mismatch = error_of(attest(Json::object({{"appId", "ABCDE12345.com.example.other"}})));
+    CHECK(contains(mismatch, "/integrity/appAttest/appId"));
+    CHECK(contains(mismatch, kBundle));
+    // appTransaction has no settings of its own, and needs the apple section's bundle id
+    CHECK(contains(error_of(Json::object({{"appTransaction", Json::object({{"bundleId", kBundle}})}})),
+                   "/integrity/appTransaction"));
+    const std::string noApple =
+        error_of(Json::object({{"appTransaction", Json::object()}}), Json::object({{"enabled", false}}));
+    CHECK(contains(noApple, "/integrity/appTransaction"));
+    CHECK(contains(noApple, "bundleId"));
+    // require with only an ownership judge would refuse nothing
+    const std::string required = error_of(Json::object({{"require", true}, {"appTransaction", Json::object()}}));
+    CHECK(contains(required, "/integrity/require"));
+    CHECK(contains(required, "appAttest"));
+    // what is valid starts, and describes itself
+    JudgeFixture fine;
+    REQUIRE_MESSAGE(fine.app != nullptr, fine.error);
+    const ValidatorJudges& judges = fine.app->checkers().judges();
+    CHECK(judges.installed() == std::vector<std::string>{"appAttest", "appTransaction"});
+    CHECK(judges.find("appAttest")->describe().find(kAppId) != std::string::npos);
+    JudgeFixture dev(JudgeFixture::config(attest(Json::object({{"appId", kAppId}, {"environment", "development"}}))));
+    REQUIRE(dev.app != nullptr);
+    // a device that attested with the production aaguid is not a development key
+    expect_answer_refused(dev.attest(dev.device, 1), 403, "attestation_environment");
 }

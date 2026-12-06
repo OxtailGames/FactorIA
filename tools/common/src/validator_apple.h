@@ -79,7 +79,10 @@ struct AppTransactionInfo {
 AppleProof<AppTransactionInfo> verify_app_transaction(std::string_view signedAppTransaction, std::int64_t nowMs,
                                                       const crypto::Bytes& root = {});
 
-// The ownership rule of the purchase checker: the bundle id is the project's, and the environment is one the validator accepts
+// A signed AppTransaction is a BEARER token: Apple signs it for the install, with no nonce and nothing of the request in it, so whoever
+// holds the text can present it (`deviceVerification` is not checked). It says "this bundle was installed from the App Store (or
+// TestFlight, or Xcode)", never "this device is the one that installed it": that binding comes from App Attest. The ownership rule of
+// the purchase checker: the bundle id is the project's, and the environment is one the validator accepts
 // (`Production` always; `Sandbox`, `Xcode` and `LocalTesting` only when `allowSandbox`, the rule of the purchase checker). Returns the refusal, or
 // nothing when the install is this app's.
 std::optional<AppleProofError> app_transaction_ownership(const AppTransactionInfo& info, const std::string& bundleId,

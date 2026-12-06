@@ -55,24 +55,28 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
                          did_you_mean(kind, names) + " Proof kinds: " + join(names, ", ") + ".");
     }
     const IntegrityJudge* judge = judges.find(kind);
-    if (!judge) {
-        // A kind this build knows but cannot judge (the Apple kinds until their judges exist) is told apart from one the
-        // operator did not configure: the first is a gap of this build.
-        const std::unique_ptr<IntegrityJudge> probe = judges.create(kind);
-        if (probe && !probe->supported())
-            return ctx.error(req, 501, "proof_not_supported",
-                             "The proof kind \"" + kind + "\" is not supported by this validator build.",
-                             "Update the validator, or send no proof: the game then keeps the device's own answer.");
+    if (!judge)
         return ctx.error(req, 403, "proof_kind_not_configured",
                          "This validator has no \"" + kind +
                              "\" judge in the \"integrity\" section of its validator.json.",
                          "Add \"integrity\": {\"" + kind + "\": {...}} (docs/platform/PLATFORM_VALIDATOR_STORES.md).");
-    }
 
+    // One proof, one use: a token that was accepted before (less than maxAgeSeconds ago) is refused, which also keeps a loop that
+    // replays one token from filling ownership.jsonl. The claim is committed below, once the answer is made, so a request that
+    // failed (the journal could not be written) can be asked again with the same token.
+    const std::int64_t nowMs = ctx.nowMs();
+    ProofClaim claim;
+    if (judge->single_use()) {
+        claim = judges.claim_proof(sha256_hex(token), nowMs);
+        if (!claim.held()) {
+            const CheckRefusal r = proof_reused_refusal();
+            return ctx.error(req, r.httpStatus, r.code, r.message, r.hint, r.retryable);
+        }
+    }
     IntegrityRequest request;
     request.token = token;
     request.expectedNonce = req.nonce;
-    request.nowMs = ctx.nowMs();
+    request.nowMs = nowMs;
     const IntegrityOutcome outcome = judge->judge(request);
     if (!outcome.ok())
         return ctx.error(req, outcome.refusal.httpStatus, outcome.refusal.code, outcome.refusal.message,
@@ -100,6 +104,7 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
             "The \"" + kind + "\" proof is not valid for this app and this request (" + v.problem + ").",
             "The proof must be made for this app's package and for the nonce of this request, and be fresh: "
             "the game's platform.ownership() does it; the verdict is in the validator's ownership.jsonl.");
+    claim.commit();
     Json fields = Json::object();
     fields["time"] = request.nowMs;
     fields["owned"] = v.owned;

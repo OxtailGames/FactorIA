@@ -192,6 +192,12 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
     auto journal = ValidatorJournal::open(options.dataDir, &out);
     if (!journal.ok()) return journal.error();
     app->journal_ = std::move(*journal);
+    {
+        IntegrityStartContext start;
+        start.dataDir = options.dataDir;
+        start.warnings = &out;
+        if (auto r = app->checkers_.judges().start(start); !r.ok()) return r.error();
+    }
 
     if (app->settings_.wallet.enabled) {
         auto wallet = ValidatorWallet::open(options.dataDir, app->settings_.wallet, &out);

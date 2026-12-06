@@ -223,7 +223,9 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
         earlier && earlier->kind == PurchaseKind::Subscription && p.kind == PurchaseKind::Subscription && p.expiresAtMs;
     PurchaseIntegrity integrity;
     if (!renewal) {
-        integrity = judge_purchase_integrity(ctx.checkers->judges(), store, c.integrityToken, challenge, c.nowMs);
+        // A transaction granted before is asked again with its old token: nothing is granted twice, so the token is not claimed.
+        integrity =
+            judge_purchase_integrity(ctx.checkers->judges(), store, c.integrityToken, challenge, c.nowMs, !earlier);
         if (integrity.refusal)
             return ctx.error(req, integrity.refusal->httpStatus, integrity.refusal->code, integrity.refusal->message,
                              integrity.refusal->hint, integrity.refusal->retryable);
@@ -271,6 +273,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
                          "The transaction \"" + p.transactionId + "\" was granted for another product.", "");
     // The journal keeps the summary of the verdict in memory; the answer to the purchase that was just judged carries all of it.
     if (!granted->duplicate) granted->record.integrityVerdict = integrity.record;
+    integrity.claim.commit();  // the purchase is answered: this token is used
     return entitlement_answer(req, ctx, product, granted->record, granted->duplicate);
 }
 

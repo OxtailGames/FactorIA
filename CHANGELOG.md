@@ -45,8 +45,14 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   judge (`integrity.playIntegrity` in `validator.json`) decodes the token with Google and checks the package, the nonce, the age,
   the app, the device and the licence, each in the verdict. A purchase's `integrityToken` goes through the same judge: its
   verdict is journaled and answered, and refuses the purchase only with `integrity.require: true`. The Google service-account
-  sign-in is now shared by the purchase checker and the judge. Apple's `appTransaction` and `appAttest` kinds answer
-  "not supported by this validator build" until their judges are registered.
+  sign-in is now shared by the purchase checker and the judge.
+- **The validator judges Apple's App Attest and AppTransaction.** `integrity.appAttest` (`appId`, `environment`) checks the
+  plugin's token: a key's attestation once (against Apple's App Attestation Root CA) and an assertion over the request's nonce
+  with a counter that only rises, kept with the keys in `<dataDir>/appattest.jsonl`; it says the genuine app on a genuine device
+  made the request (`owned: false`) and is the device check of a purchase's `integrityToken` (`integrity.require` covers it).
+  `integrity.appTransaction` judges the signed AppTransaction (`owned`, `ownershipKind: "purchased"`; a bearer token, so it
+  proves the player got the app, not which device asks). A token is used once: a second send is `403 proof_reused`. An
+  attestation's certificate lives about three days, so a key first seen by the validator later fails `attestation_chain`.
 - **Verified ownership.** With `platform.validator.url` set, `platform.ownership()` sends the store's proof to the
   validator's `POST /v1/ownership` with a fresh nonce, checks the signed answer (key, game, nonce, kind, time within an hour)
   and resolves `verified: true` with the server's `owned`, `kind` and `dlc`; any failure keeps the store's own answer with

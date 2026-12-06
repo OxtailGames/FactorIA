@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -71,10 +72,87 @@ std::vector<std::string> ValidatorJudges::installed() const {
     return out;
 }
 
+Result<void> ValidatorJudges::start(const IntegrityStartContext& context) {
+    for (const auto& [kind, judge] : installed_)
+        if (auto r = judge->start(context); !r.ok()) return r;
+    return {};
+}
+
+// ---- one use per proof ----
+
+ProofClaim::ProofClaim(ProofClaim&& other) noexcept : owner_(other.owner_), hash_(std::move(other.hash_)) {
+    other.owner_ = nullptr;
+}
+
+ProofClaim& ProofClaim::operator=(ProofClaim&& other) noexcept {
+    if (this != &other) {
+        release();
+        owner_ = other.owner_;
+        hash_ = std::move(other.hash_);
+        other.owner_ = nullptr;
+    }
+    return *this;
+}
+
+ProofClaim::~ProofClaim() { release(); }
+
+void ProofClaim::release() {
+    if (owner_) owner_->release_proof(hash_);
+    owner_ = nullptr;
+}
+
+void ProofClaim::commit() {
+    if (owner_) owner_->commit_proof(hash_);
+    owner_ = nullptr;
+}
+
+ProofClaim ValidatorJudges::claim_proof(const std::string& tokenHash, std::int64_t nowMs) const {
+    std::lock_guard<std::mutex> lock(proofMutex_);
+    proofClockMs_ = std::max(proofClockMs_, nowMs);
+    // Forget what is old enough: the front of the queue is the oldest accepted proof (a clock that steps back only keeps one longer).
+    while (!proofOrder_.empty()) {
+        const auto it = proofs_.find(proofOrder_.front().first);
+        if (it != proofs_.end() && it->second.sequence == proofOrder_.front().second && it->second.untilMs > nowMs)
+            break;
+        if (it != proofs_.end() && it->second.sequence == proofOrder_.front().second) proofs_.erase(it);
+        proofOrder_.pop_front();
+    }
+    const auto it = proofs_.find(tokenHash);
+    if (it != proofs_.end()) {
+        if (!it->second.committed || it->second.untilMs > nowMs) return {};
+        proofs_.erase(it);  // accepted long ago: free again
+    }
+    ProofUse use;
+    use.sequence = ++proofSequence_;
+    proofs_[tokenHash] = use;  // in flight: a second request for it is refused while this one is judged
+    return ProofClaim(this, tokenHash);
+}
+
+void ValidatorJudges::commit_proof(const std::string& hash) const {
+    std::lock_guard<std::mutex> lock(proofMutex_);
+    const auto it = proofs_.find(hash);
+    if (it == proofs_.end()) return;
+    it->second.committed = true;
+    it->second.untilMs = proofClockMs_ + settings_.maxAgeMs;
+    it->second.sequence = ++proofSequence_;
+    proofOrder_.emplace_back(hash, it->second.sequence);
+    while (proofOrder_.size() > kMaxRememberedProofs) {  // the oldest is forgotten, never refused
+        const auto old = proofs_.find(proofOrder_.front().first);
+        if (old != proofs_.end() && old->second.sequence == proofOrder_.front().second) proofs_.erase(old);
+        proofOrder_.pop_front();
+    }
+}
+
+void ValidatorJudges::release_proof(const std::string& hash) const {
+    std::lock_guard<std::mutex> lock(proofMutex_);
+    const auto it = proofs_.find(hash);
+    if (it != proofs_.end() && !it->second.committed) proofs_.erase(it);
+}
+
 // ---- the "integrity" section ----
 
 Result<void> read_integrity_section(const Json& section, const std::string& source, ValidatorCheckers& checkers,
-                                    const Json& googleSection) {
+                                    const Json& googleSection, const Json& appleSection) {
     const std::string pointer = "/integrity";
     ValidatorJudges& judges = checkers.judges();
     const std::vector<std::string> kinds = judges.names();
@@ -115,6 +193,7 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
     context.common = settings;
     context.env = checkers.environment();
     context.googleSection = googleSection;
+    context.appleSection = appleSection;
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (it.key() == "require" || it.key() == "maxAgeSeconds") continue;
         std::unique_ptr<IntegrityJudge> judge = judges.create(it.key());
@@ -122,44 +201,34 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
             return make_error(source + " " + r.error().message, r.error().hint);
         judges.install(std::move(judge));
     }
+    if (settings.require) {
+        // "require" refuses the purchases of a store that has a judge: with none it would refuse nothing, and the operator would
+        // believe purchases are checked.
+        bool storeJudge = false;
+        for (const std::string& kind : judges.installed())
+            storeJudge = storeJudge || !judges.find(kind)->store().empty();
+        if (!storeJudge)
+            return make_error(source + " " + pointer +
+                                  "/require: true, but no judge of a store's integrity token is configured.",
+                              "Add \"playIntegrity\" (Google Play purchases) or \"appAttest\" (Apple purchases) to the "
+                              "integrity section, or "
+                              "write \"require\": false. (\"appTransaction\" judges ownership proofs, not purchases.)");
+    }
     return {};
-}
-
-// ---- the kinds this build knows by name and cannot judge yet ----
-
-namespace {
-
-class UnsupportedJudge final : public IntegrityJudge {
-public:
-    explicit UnsupportedJudge(std::string kind) : kind_(std::move(kind)) {}
-    std::string kind() const override { return kind_; }
-    bool supported() const override { return false; }
-    Result<void> configure(const Json&, const std::string& pointer, const IntegrityConfigContext&) override {
-        return make_error(pointer + ": the proof kind \"" + kind_ + "\" is not supported by this validator build.",
-                          "Remove the key; this build cannot judge " + kind_ + " proofs yet.");
-    }
-    std::string describe() const override { return kind_ + ": not supported by this validator build"; }
-    IntegrityOutcome judge(const IntegrityRequest&) const override {
-        return IntegrityOutcome::refused(
-            {"proof_not_supported", "The proof kind \"" + kind_ + "\" is not supported by this validator build.",
-             "Update the validator, or send no proof: the game then keeps the device's own answer.", false, 501});
-    }
-
-private:
-    std::string kind_;
-};
-
-}  // namespace
-
-void register_unsupported_proof_judges(ValidatorJudges& judges) {
-    judges.add_factory("appTransaction", [] { return std::make_unique<UnsupportedJudge>("appTransaction"); });
-    judges.add_factory("appAttest", [] { return std::make_unique<UnsupportedJudge>("appAttest"); });
 }
 
 // ---- a purchase's integrity token ----
 
+CheckRefusal proof_reused_refusal() {
+    return CheckRefusal{"proof_reused", "This token was accepted for an earlier request.",
+                        "A token is made for one request: ask the store's plugin for a new one "
+                        "(platform.integrity.token / platform.ownership()) for each request.",
+                        false, 403};
+}
+
 PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const std::string& store,
-                                           const std::string& token, const std::string& challenge, std::int64_t nowMs) {
+                                           const std::string& token, const std::string& challenge, std::int64_t nowMs,
+                                           bool singleUse) {
     PurchaseIntegrity out;
     const IntegrityJudge* judge = judges.find_for_store(store);
     if (!judge) return out;  // this store has no judge: the token stays what it was, a stored text
@@ -174,6 +243,17 @@ PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const 
                 false, 403};
         return out;
     }
+    // One use per proof: a token judged valid for an earlier purchase is not a proof for this one.
+    ProofClaim claim;
+    if (singleUse && judge->single_use()) {
+        claim = judges.claim_proof(sha256_hex(token), nowMs);
+        if (!claim.held()) {
+            const CheckRefusal reused = proof_reused_refusal();
+            out.record = Json::object({{"kind", judge->kind()}, {"judged", false}, {"error", reused.code}});
+            if (require) out.refusal = reused;
+            return out;
+        }
+    }
     IntegrityRequest request;
     request.token = token;
     request.expectedNonce = challenge;
@@ -186,6 +266,7 @@ PurchaseIntegrity judge_purchase_integrity(const ValidatorJudges& judges, const 
     }
     out.record = outcome.verdict->to_json();
     out.record["judged"] = true;
+    if (outcome.verdict->valid) out.claim = std::move(claim);  // the route commits it when the purchase is answered
     if (require && !outcome.verdict->ok())
         out.refusal =
             CheckRefusal{"integrity_refused",

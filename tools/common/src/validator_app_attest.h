@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -58,7 +59,8 @@ struct AttestedKey {
 //   attestation_counter     the counter is not 0
 //   attestation_environment the aaguid is not the one of `environment`
 //   attestation_credential  the credential id is not the key id
-// plus `invalid_key_id` and `invalid_app_id` for the request itself (checked before the object is read).
+// plus `invalid_key_id`, `invalid_app_id` and `invalid_challenge` (fewer than 16 bytes: a challenge that short can be guessed) for
+// the request itself (checked before the object is read).
 AppleProof<AttestedKey> verify_app_attestation(std::span<const std::uint8_t> attestationObject,
                                                const AppAttestRequest& request);
 
@@ -79,6 +81,10 @@ struct AppAssertionRequest {
 // plus `invalid_key` (the stored key is not a P-256 key) and `invalid_app_id`.
 AppleProof<std::uint32_t> verify_app_assertion(std::span<const std::uint8_t> assertionObject,
                                                const AppAssertionRequest& request);
+
+// The check of AppAttestRequest::appId alone: nothing when it is "<teamId>.<bundleId>", else the `invalid_app_id` error (the validator
+// reads its config with it).
+std::optional<AppleProofError> check_app_attest_app_id(const std::string& appId);
 
 // Apple App Attestation Root CA (DER): https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem. It is a different
 // root from Apple Root CA - G3 (the App Store's).
