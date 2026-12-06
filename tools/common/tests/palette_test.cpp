@@ -80,7 +80,7 @@ TEST_CASE("load_palette: the distinct opaque colours of an image") {
 }
 
 TEST_CASE("quantize_to_palette: nearest colour, alpha kept") {
-    const Palette palette = {{0, 0, 0}, {255, 255, 255}, {200, 30, 30}};
+    const RgbPalette palette = {{0, 0, 0}, {255, 255, 255}, {200, 30, 30}};
     const Image src = strip({{10, 10, 10, 255}, {240, 250, 245, 128}, {190, 60, 20, 0}, {255, 0, 0, 255}});
     const Image out = quantize_to_palette(src, palette);
     REQUIRE(out.width == 4);

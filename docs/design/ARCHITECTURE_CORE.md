@@ -177,3 +177,37 @@ is deliberately untouched: its outputs are baked into fixtures.
 - Tests: `engine/core/tests/test_noise.cpp` and `test_erosion.cpp` (ranges, seeds, continuity, tiling, thread-count
   independence, mass, slopes, caps). Benchmarks: `terrain.noise_fill`, `terrain.hydraulic_erosion`, `terrain.thermal_erosion`
   (`fa_bench`).
+
+## Palettes and dithering (fa_core, M80)
+`fa/core/palette.h` and `fa/core/dither.h` are the one shared, deterministic implementation of palettes and dithering: the image
+tools (quantize, dither, indexed export) and the runtime palette pass are built on them, because `tools/common` sits above
+`runtime` and a runtime pass cannot call it.
+
+- **Palette.** `Palette{name, colors}` is an ordered list of at most 256 RGBA8 colours (`kMaxPaletteColors`). `builtin_palette(name)`
+  / `builtin_palette_names()`: `1bit`, `handheld4`, `grey4`, `grey8`, `pc16`, `rgb332`, `websafe216` (generic names only). Readers
+  return `Result<Palette>` with the file, the line (a byte offset for the binary), what is wrong and the accepted form:
+  `parse_palette_jasc`, `parse_palette_riff`, `parse_palette_gpl`, `parse_palette_hex`, `palette_from_image` (distinct colours in
+  reading order, alpha below 128 skipped, more than 256 is an error) and `load_palette(bytes, pathHint)`, which lets the content
+  decide (RIFF, JASC-PAL, GIMP Palette, PNG/JPEG magic) before the extension. Fuzz target `palette`.
+- **Nearest colour** is OKLab. Two precisions are kept on purpose so that the pinned results of the image tools do not change:
+  `nearest_index` / `PaletteMatcher::nearest(r, g, b)` take bytes and work in double (the pixel-art tools),
+  `PaletteMatcher::nearest(const float*)` takes floats and works in float (the quantize and dither operations). Both choose the first
+  entry among equals and ignore alpha. The OKLab code uses `pow` and `cbrt`, so `palette.cpp` and `dither.cpp` are in `kExempt` of
+  `test_det_scan.cpp`: it is tool and render-table maths, never the simulation step.
+- **DitherMethod** (`none`, `bayer2/4/8/16`, `clusteredDot`, `blueNoise`, `floydSteinberg`, `atkinson`, `sierra`, `sierraLite`,
+  `burkes`, `jarvis`, `stucki`; `parse_dither_method` teaches with "did you mean"). `ordered_matrix(method)` is an `OrderedMatrix`
+  (a square tile of ranks; `threshold(x, y)` = (rank + 0.5) / cells, tiling for any integer position): Bayer by the classic
+  recursion, an 8x8 clustered dot (a 45 degree screen, two dots per tile, ranked by torus distance to the nearest dot centre) and the
+  blue noise. `blue_noise(size, seed)` is void-and-cluster on a torus (Ulichney) with an integer-only Gaussian (Q30 fixed point,
+  sigma 1.5), a splitmix64 start and first-in-reading-order tie breaks, so every platform and compiler gives the same bytes
+  (`test_dither.cpp` pins an FNV-1a hash of the default 64x64 texture). It is built on first use (tens of milliseconds for 64x64; sizes
+  16..128, the work is a deterministic function of the size). Error-diffusion kernels are tap tables (`diffusion_kernel`, weights
+  over a divisor); error diffusion is sequential, so it exists on the CPU only (`quantize_plane`, `quantize`,
+  `quantize_indices`) and never in a shader.
+- **`quantize_plane`** repeats the loops the image tools had (same float maths, same order, not serpentine, transparent pixels
+  skipped and never receiving error); `test_dither.cpp` compares it bit for bit with a copy of those loops. `originX/originY` keep an
+  ordered pattern aligned for a crop.
+- **Indexed PNG.** `encode_png_indexed(width, height, indices, palette)` in `image.cpp` writes colour type 3: PLTE in palette order,
+  tRNS up to the last non-opaque entry, bit depth 1/2/4/8 by palette size, filter 0, the deflate of stb (deterministic).
+- Tests: `test_palette.cpp` (built-ins, every reader and each error, `load_palette`, nearest, indexed PNG chunks and decoding) and
+  `test_dither.cpp` (names, matrices, blue noise determinism/hash/low-frequency energy, kernel sums, quantize against the old loops).

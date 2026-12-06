@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -10,6 +11,8 @@
 #include "fa/core/types.h"
 
 namespace fa {
+
+struct Palette;  // fa/core/palette.h
 
 struct Image {
     int width = 0;
@@ -88,6 +91,12 @@ std::vector<std::uint8_t> encode_png(const Image& img);
 // PNG without an alpha channel (colour type 2, RGB): the alpha of `img` is dropped, so compose it over a background
 // first (fit_image). For images that must not carry transparency, such as the App Store icon of an iOS app.
 std::vector<std::uint8_t> encode_png_rgb(const Image& img);
+// An indexed PNG (colour type 3): `indices` is width * height palette entries (row 0 = top), `palette` is written as PLTE in its own
+// order (the file's index n is palette.colors[n]) and, when any colour has alpha below 255, as tRNS. The bit depth follows the
+// palette size: 1 (up to 2 colours), 2 (4), 4 (16) or 8, rows packed most significant bit first. Deterministic. No bytes for a size
+// below 1, an `indices` of the wrong length, an index outside the palette or a palette of 0 or more than 256 colours.
+std::vector<std::uint8_t> encode_png_indexed(int width, int height, std::span<const std::uint8_t> indices,
+                                             const Palette& palette);
 
 // Baseline JPEG (quality 1..100) of the RGB of `img`; alpha is ignored. Empty for an empty image. Deterministic: the
 // same pixels give the same bytes (the AVI video of a replay uses it, avi.h).

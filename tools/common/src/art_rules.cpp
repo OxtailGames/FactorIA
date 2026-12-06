@@ -120,7 +120,7 @@ double angle_difference(double a, double b) {
     return d > 180 ? 360 - d : d;
 }
 
-void palette_rule(const ArtMeasure& m, const Palette& palette, bool pixelArt, std::vector<ArtRule>& out) {
+void palette_rule(const ArtMeasure& m, const RgbPalette& palette, bool pixelArt, std::vector<ArtRule>& out) {
     if (m.colours.empty() || palette.empty()) return;
     const double tolerance = pixelArt ? T::paletteDistancePixelArt : T::paletteDistance;
     std::uint64_t total = 0, off = 0;
