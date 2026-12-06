@@ -106,16 +106,29 @@ public:
 
 using StoreCheckerFactory = std::function<std::unique_ptr<StoreChecker>()>;
 
+class
+    ValidatorJudges;  // validator_integrity.h: the judges of integrity tokens and ownership proofs, kept next to the checkers
+
 // The checkers that exist (by name), so validator.json can be read against them. A checker is created and configured
 // when its section is in the file.
 class ValidatorCheckers {
 public:
+    ValidatorCheckers();
+    ~ValidatorCheckers();
+    ValidatorCheckers(const ValidatorCheckers&) = delete;
+    ValidatorCheckers& operator=(const ValidatorCheckers&) = delete;
+
     void add_factory(const std::string& store, StoreCheckerFactory factory);
     std::vector<std::string> names() const;  // the stores that can be configured, sorted
     bool known(const std::string& store) const;
     // A new checker of this store (null: unknown), with the environment set by set_environment() already given to it.
     std::unique_ptr<StoreChecker> create(const std::string& store) const;
     void set_environment(StoreEnvLookup env) { env_ = std::move(env); }
+    const StoreEnvLookup& environment() const { return env_; }
+
+    // The integrity judges (validator_integrity.h): registered and configured like the checkers, from the "integrity" section.
+    ValidatorJudges& judges() { return *judges_; }
+    const ValidatorJudges& judges() const { return *judges_; }
 
     // The configured checkers (set by load_validator_config).
     void install(std::unique_ptr<StoreChecker> checker);
@@ -126,6 +139,7 @@ private:
     std::map<std::string, StoreCheckerFactory> factories_;
     StoreEnvLookup env_;
     std::map<std::string, std::unique_ptr<StoreChecker>> installed_;
+    std::unique_ptr<ValidatorJudges> judges_;
 };
 
 // The `fake` checker (validator_fake.cpp), the `apple`, `google` and `steam` checkers (their own files) and the one

@@ -14,7 +14,13 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   limits on size, nesting and item count; it is what the validator will use to read Apple App Attest attestation objects.
   It refuses indefinite lengths, repeated map keys, text that is not UTF-8 and bytes after the item, and has its own fuzz
   target (`cbor`).
-
+- **The validator judges Play Integrity proofs.** `POST /v1/ownership` takes a store's proof (`{proof: {kind, token}}`, with
+  the request's nonce as the challenge) and answers a signed verdict (`owned`, `ownershipKind`, `verdict`); the Google Play
+  judge (`integrity.playIntegrity` in `validator.json`) decodes the token with Google and checks the package, the nonce, the age,
+  the app, the device and the licence, each in the verdict. A purchase's `integrityToken` goes through the same judge: its
+  verdict is journaled and answered, and refuses the purchase only with `integrity.require: true`. The Google service-account
+  sign-in is now shared by the purchase checker and the judge. Apple's `appTransaction` and `appAttest` kinds answer
+  "not supported by this validator build" until their judges are registered.
 - **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
   it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
   pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of

@@ -6,6 +6,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/validator_integrity.h"
 #include "util.h"
 
 namespace fa {
@@ -412,6 +413,7 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
                 return r.error();
             continue;
         }
+        if (it.key() == "integrity") continue;  // read below: it may default to what the "google" section says
         if (it.key() == "wallet") {
             ValidatorServerSettings local;
             ValidatorServerSettings& target = settings ? *settings : local;
@@ -425,15 +427,21 @@ Result<void> parse_validator_config(const std::string& text, const std::string& 
             sections.push_back("products");
             sections.push_back("server");
             sections.push_back("scores");
+            sections.push_back("integrity");
             return make_error(source + " " + pointer + ": \"" + it.key() + "\" is not a section this validator knows.",
                               "The sections of validator.json are store names, \"server\", \"products\", "
-                              "\"wallet\" and \"scores\". " +
+                              "\"wallet\", \"integrity\" and \"scores\". " +
                                   did_you_mean(it.key(), sections));
         }
         std::unique_ptr<StoreChecker> checker = checkers.create(it.key());
         if (auto r = checker->configure(it.value(), pointer); !r.ok())
             return make_error(source + " " + r.error().message, r.error().hint);
         checkers.install(std::move(checker));
+    }
+    if (const auto it = doc.find("integrity"); it != doc.end()) {
+        const auto google = doc.find("google");
+        if (auto r = read_integrity_section(*it, source, checkers, google == doc.end() ? Json() : *google); !r.ok())
+            return r.error();
     }
     if (settings)
         for (const auto& p : settings->catalog.products)

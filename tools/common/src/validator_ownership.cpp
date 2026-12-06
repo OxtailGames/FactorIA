@@ -1,0 +1,120 @@
+// POST /v1/ownership: the validator judges a store's proof that this is the real app on a real device and that the player has it
+// (docs/platform/PLATFORM_VALIDATOR.md, "Ownership proofs"). The judges are in validator_integrity.h.
+#include <string>
+
+#include "fa/core/hash.h"
+#include "fa/core/strings.h"
+#include "fa/tooling/validator_integrity.h"
+#include "fa/tooling/validator_journal.h"
+#include "fa/tooling/validator_routes.h"
+
+namespace fa {
+
+namespace {
+
+constexpr std::size_t kMaxKindBytes = 32;
+constexpr std::size_t kMaxTokenBytes = 16 * 1024;
+
+struct BadProof {
+    std::string pointer, message;
+};
+
+// A string member of `object` (at `pointer`): missing or not a string or empty or longer than `most` is an error.
+std::string required_text(const Json& object, const char* key, const std::string& pointer, std::size_t most) {
+    const std::string at = pointer + "/" + key;
+    const auto it = object.find(key);
+    if (it == object.end() || it->is_null()) throw BadProof{at, "the field is missing"};
+    if (!it->is_string()) throw BadProof{at, "must be a string"};
+    const std::string& s = it->get_ref<const std::string&>();
+    if (s.empty()) throw BadProof{at, "must not be empty"};
+    if (s.size() > most)
+        throw BadProof{at,
+                       "is " + std::to_string(s.size()) + " bytes; at most " + std::to_string(most) + " are accepted"};
+    return s;
+}
+
+ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) {
+    std::string kind, token;
+    try {
+        const auto it = req.body.find("proof");
+        if (it == req.body.end() || it->is_null()) throw BadProof{"/proof", "the field is missing"};
+        if (!it->is_object()) throw BadProof{"/proof", "must be an object {kind, token}"};
+        kind = required_text(*it, "kind", "/proof", kMaxKindBytes);
+        token = required_text(*it, "token", "/proof", kMaxTokenBytes);
+    } catch (const BadProof& b) {
+        return ctx.error(
+            req, 400, "bad_request", "The ownership request's " + b.pointer + " " + b.message + ".",
+            "POST /v1/ownership takes {v, gameId, nonce, proof: {kind, token}} (docs/platform/PLATFORM_VALIDATOR.md, "
+            "\"Ownership proofs\").");
+    }
+    const ValidatorJudges& judges = ctx.checkers->judges();
+    if (!judges.known(kind)) {
+        const std::vector<std::string> names = judges.names();
+        return ctx.error(req, 400, "unknown_proof_kind",
+                         "The proof kind \"" + kind + "\" is not one this validator knows.",
+                         did_you_mean(kind, names) + " Proof kinds: " + join(names, ", ") + ".");
+    }
+    const IntegrityJudge* judge = judges.find(kind);
+    if (!judge) {
+        // A kind this build knows but cannot judge (the Apple kinds until their judges exist) is told apart from one the
+        // operator did not configure: the first is a gap of this build.
+        const std::unique_ptr<IntegrityJudge> probe = judges.create(kind);
+        if (probe && !probe->supported())
+            return ctx.error(req, 501, "proof_not_supported",
+                             "The proof kind \"" + kind + "\" is not supported by this validator build.",
+                             "Update the validator, or send no proof: the game then keeps the device's own answer.");
+        return ctx.error(req, 403, "proof_kind_not_configured",
+                         "This validator has no \"" + kind +
+                             "\" judge in the \"integrity\" section of its validator.json.",
+                         "Add \"integrity\": {\"" + kind + "\": {...}} (docs/platform/PLATFORM_VALIDATOR_STORES.md).");
+    }
+
+    IntegrityRequest request;
+    request.token = token;
+    request.expectedNonce = req.nonce;
+    request.nowMs = ctx.nowMs();
+    const IntegrityOutcome outcome = judge->judge(request);
+    if (!outcome.ok())
+        return ctx.error(req, outcome.refusal.httpStatus, outcome.refusal.code, outcome.refusal.message,
+                         outcome.refusal.hint, outcome.refusal.retryable);
+    const IntegrityVerdict& v = *outcome.verdict;
+
+    // The journal line keeps who asked and what was found, never the proof itself (a token is a credential until it expires).
+    Json line = Json::object();
+    line["at"] = request.nowMs;
+    line["gameId"] = ctx.signer->game_id();
+    line["nonce"] = req.nonce;
+    line["proofKind"] = kind;
+    line["tokenHash"] = sha256_hex(token);
+    line["owned"] = v.owned;
+    line["ownershipKind"] = v.ownershipKind;
+    line["verdict"] = v.to_json();
+    if (auto r = ctx.journal->record_proof(line); !r.ok())
+        return ctx.error(req, 503, "journal_unavailable",
+                         "The validator could not record the verdict: " + r.error().message,
+                         "Nothing was answered; ask again. " + r.error().hint, true);
+
+    if (!v.valid)
+        return ctx.error(
+            req, 403, "proof_refused",
+            "The \"" + kind + "\" proof is not valid for this app and this request (" + v.problem + ").",
+            "The proof must be made for this app's package and for the nonce of this request, and be fresh: "
+            "the game's platform.ownership() does it; the verdict is in the validator's ownership.jsonl.");
+    Json fields = Json::object();
+    fields["time"] = request.nowMs;
+    fields["owned"] = v.owned;
+    fields["ownershipKind"] = v.ownershipKind;
+    fields["proofKind"] = kind;
+    fields["dlc"] = Json::array();
+    fields["verdict"] = v.to_json();
+    return ctx.ok(req, "ownership", std::move(fields));
+}
+
+}  // namespace
+
+void register_ownership_route(ValidatorRoutes& routes) {
+    routes.add({"POST", "/v1/ownership", ownership,
+                "judges a store's proof that the player has the app and answers the signed verdict"});
+}
+
+}  // namespace fa

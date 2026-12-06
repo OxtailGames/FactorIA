@@ -9,6 +9,7 @@
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/validator.h"
 #include "fa/tooling/validator_config.h"
+#include "fa/tooling/validator_integrity.h"
 #include "fa/tooling/validator_scores.h"
 
 namespace fa {
@@ -143,6 +144,9 @@ Result<std::unique_ptr<ValidatorApp>> ValidatorApp::create(const ValidatorOption
                           : "validator.json has no store section: every purchase will be refused.");
     for (const std::string& name : app->checkers_.installed())
         FA_INFO("validator", "store {}: {}", name, app->checkers_.find(name)->describe());
+    for (const std::string& name : app->checkers_.judges().installed())
+        FA_INFO("validator", "integrity judge {}: {}{}", name, app->checkers_.judges().find(name)->describe(),
+                app->checkers_.judges().settings().require ? " (required for purchases of its store)" : "");
     if (app->settings_.catalog.present) {
         FA_INFO("validator", "products: {}", app->settings_.catalog.ids());
     } else {
