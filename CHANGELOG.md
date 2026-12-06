@@ -21,6 +21,16 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   `fallbackUrl`, `frameAncestors`) and `export.android.signingCerts` (SHA-256 fingerprints, `AA:BB:..` or plain hex) are read,
   checked with a JSON pointer and a hint, saved and described in the project schema; `fa::web_host_allowed`
   (`fa/core/web_host.h`) is the host matcher the web player uses.
+- **The web player starts only where the developer allows.** With `export.web.allowedHosts` or `frameAncestors` set, the player
+  reads them from the pack's `factoria.json` before the game starts and refuses (no script runs) on a host that is not listed
+  (the developer's own computer is always fine) or inside a page that `frameAncestors` does not list, a page with no named
+  frame included. It sends the page to `fallbackUrl` (or shows a link to it inside a frame), else shows a message that names
+  only the address and never the lists. The export writes `_headers` (Netlify, Cloudflare Pages) and `vercel.json` with the
+  `frame-ancestors` header next to `index.html` and in the zip (not for `singleFile`, which warns). `export.web` host entries are
+  checked harder: a port with a leading zero or `:80`/`:443`, an IPv6 address that is not in its shortest form, a wildcard on an
+  IP address and a `fallbackUrl` with a quote, angle bracket or control character are errors; `web_host_allowed` refuses a host
+  holding `@`, `/`, `\`, `?`, `#`, a space or a non-ASCII byte. This is a deterrent against re-hosting, not DRM
+  (docs/exporting/EXPORTING_WEB.md).
 - **The Apple plugin has `integrity` and `ownership`.** `platform.integrity.token(challenge)` makes an App Attest token (one
   key per install, attested once, an assertion per call; real devices only, the Simulator answers `unavailable`) and
   `platform.ownership.get()` reads StoreKit 2's `AppTransaction` and the non-consumable DLC the player holds. The iOS and

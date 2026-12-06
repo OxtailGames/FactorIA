@@ -23,6 +23,8 @@
                        no longer reads it and fetched the 8 MB file a second time
     Module.preRun      writes the pack to /game.pak before main() runs
     Module.faFatal     the player calls it with a message when the game cannot start (missing pack, broken project)
+    Module.faBlocked   the player calls it with a message and an address ("" for none) when export.web does not let the game
+                       start on this host or in this frame; the address is shown as a link that opens in a new tab
     Module.faReady     the player calls it when the game starts drawing: the loading screen goes away
 -->
 <html lang="en">
@@ -89,6 +91,29 @@
     errorEl.textContent = text;
     errorEl.hidden = false;
     retryEl.hidden = false;
+    if (window.console) console.error(text);
+  }
+
+  // The game is not meant to run here (export.web): the message, and a link to the developer's page when there is one. The
+  // player only passes an https address (or http for localhost); anything else is not made a link.
+  function showBlocked(text, url) {
+    if (failed) return;
+    failed = true;
+    screenEl.hidden = false;
+    document.getElementById('bar').hidden = true;
+    statusEl.textContent = '';
+    errorEl.textContent = text;
+    if (url && /^https?:\/\//i.test(url)) {
+      var link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = url;
+      link.style.color = '#9fd0ff';
+      errorEl.appendChild(document.createTextNode('\n'));
+      errorEl.appendChild(link);
+    }
+    errorEl.hidden = false;
     if (window.console) console.error(text);
   }
 
@@ -234,6 +259,7 @@
         print: function (t) { if (window.console) console.log(t); },
         printErr: function (t) { if (window.console) console.warn(t); },
         faFatal: showError,
+        faBlocked: showBlocked,
         faReady: function () { if (!failed) screenEl.hidden = true; canvas.focus(); },
         onAbort: function (what) {
           showError('The game stopped because of an unexpected error' + (what ? ' (' + what + ')' : '') +

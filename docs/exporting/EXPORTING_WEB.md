@@ -162,29 +162,80 @@ the raw total is what travels.
 } }
 ```
 
-All three keys are optional; without `export.web` the page runs on any host and any page may frame it.
+All three keys are optional. Without `allowedHosts` and `frameAncestors` the page runs on any host and any page may frame it (no
+check, no header files).
 
 - `allowedHosts`: the hosts the player runs on, each an exact host (`example.com`, `games.example.com:8080`) or
   `*.example.com` (any subdomain at any depth, not `example.com` itself). The player compares them with the address bar's
   host, case-insensitively, ignoring a trailing dot. An entry without a port allows every port; an entry with a port allows
-  only that one, and the browser leaves out a scheme's default port (80, 443), so write those without it. An IPv6 host is
-  written in brackets (`[::1]`). An internationalized name is compared as given, so write it as the browser reports it
-  (`xn--...`). Write the host only: a URL (`https://example.com/play`) is an error that says which host to write. On any other
-  host the player does not start the game: it sends the page to `fallbackUrl`, or shows a message with the allowed hosts. A
-  store that serves the game from its own domain needs its host listed (itch.io frames it from a `*.itch.zone` address).
-  Empty or absent: any host.
-- `fallbackUrl`: the page people land on from a host that is not allowed, an `https` address (plain `http` only for
-  `localhost`, `127.0.0.1` and `[::1]`, to try it on your computer).
+  only that one. The browser leaves out a scheme's default port, so an entry with `:80` or `:443` could never match and is an
+  error, as is a port with a leading zero. An IPv6 host is written in brackets in the shortest lower-case form a browser
+  reports (`[::1]`, not `[0:0:0:0:0:0:0:1]`; `factoria validate` says which form to write). An internationalized name is compared
+  as given, so write it as the browser reports it (`xn--...`). Write the host only: a URL (`https://example.com/play`) is an error
+  that says which host to write. A wildcard on an IP address (`*.1.2.3`) is an error too. **A wildcard on a suffix that many
+  people share (`*.github.io`, `*.netlify.app`, `*.co.uk`, `*.itch.zone`) lets anyone who hosts a page there, and so a copy of your
+  game, pass the check: list the exact host when you have one.** Empty or absent: any host.
+- `fallbackUrl`: the developer's own page, an `https` address (plain `http` only for `localhost`, `127.0.0.1` and `[::1]`, to try it
+  on your computer; no quote, angle bracket, space or control character). Used where the player refuses to start (below).
 - `frameAncestors`: origins that may show the game in an iframe (`https://itch.io`; `https://*.itch.zone` accepts a wildcard
-  host; no path). Written as the `frame-ancestors` of the host headers the export generates (`_headers` for Netlify and
-  Cloudflare Pages, `vercel.json`); empty or absent means only the page's own origin. A host that cannot set headers
-  (GitHub Pages) and `singleFile` pages cannot carry them.
+  host; no path). A page may always be shown by its own origin. Written as the `frame-ancestors` of the host headers the export
+  generates (below); empty or absent means only the page's own origin.
 
-The settings travel in the `factoria.json` inside `game.pak` (nothing of `export` is left out of the pack), and the player
-enforces them from 0.45.0. A release export signs the pack, so editing them needs the project's key; with
-`export.protect.sign` off anyone can edit them. Either way this keeps a copy of the page from running on another host for
-people who do not look inside it: it is not DRM. `factoria validate` checks the three keys and `save_export_settings`
-keeps them.
+**What the player does.** Right after it opens the pack (before any game code and before the save folder is touched) the player
+reads `export.web` from the `factoria.json` inside `game.pak`, asks the browser for the page's host (`location.host`), whether
+another page frames it, and who (`location.ancestorOrigins` in Chromium and Safari, the origin of `document.referrer` in Firefox,
+which only knows the nearest frame), and decides:
+
+| Setting | The game starts when |
+|---|---|
+| neither list | always (the check is off) |
+| `allowedHosts` | the host is listed, or is the developer's own computer (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`: no entry needed to try the export there) |
+| framed (either list set) | every page above it is its own origin or is listed in `frameAncestors`; a page framed with no `frameAncestors` is refused |
+| framed, and the browser names no page above it (a frame with `referrerpolicy="no-referrer"` in Firefox) | never: with a list set the player refuses what it cannot identify, so hiding the referrer is no way around the list |
+
+When it refuses, the game does not start (no script runs). With a `fallbackUrl` the player sends the page there (`location.replace`,
+so Back does not return to the copy) when the page is on its own, and shows the message with a link to it (opening in a new tab)
+when the page is in a frame. Without one it shows a message that names the address it runs on. It never prints the lists:
+what is allowed is not something a copier is helped by. The reason (the host or the framing origin, not the lists) goes to the
+browser's console. A page that is not hosted (a `singleFile` page opened from a file has no host) is on no allowed host: with
+`allowedHosts` set it does not start there.
+
+**Header files.** When `allowedHosts` or `frameAncestors` is set the export also writes, next to `index.html` and inside the zip,
+`_headers` (Netlify and Cloudflare Pages) and `vercel.json` (Vercel), with `Content-Security-Policy: frame-ancestors 'self'` and the
+`frameAncestors` origins (plus `X-Frame-Options: SAMEORIGIN` when there are none, for old browsers). A browser enforces that header
+itself, before the page runs, so those hosts stop framing by other sites even for someone who edited the pack. The export writes
+these two files and never copies other files of the project next to the page, so it has none of yours to overwrite: if the host
+needs more rules (`Cross-Origin-Opener-Policy`, caching), add them to the files the export wrote, or set them in the host's
+dashboard, after each export. A `singleFile` page writes no header files (there is no server file next to a page you open by
+double click) and the export says so in a warning; the player's check still runs.
+
+**Hosts.**
+
+- *Netlify, Cloudflare Pages, Vercel*: upload the folder (or connect the project); the header file is read as it is.
+- *GitHub Pages and any host that cannot set headers*: no header is sent, so only the player's own check protects the page. It
+  refuses to start on another host and inside a page `frameAncestors` does not list, but the page itself still loads and shows the
+  message. Set `allowedHosts` to the host (`you.github.io`).
+- *itch.io*: the zip is shown in an iframe of `https://itch.io` loaded from an address of the `itch.zone` domain (at the time of
+  writing `html-classic.itch.zone`; open the browser's developer tools on your game's page to see the address it really uses, as
+  itch.io can change it). So a game for itch.io needs BOTH `"allowedHosts": ["html-classic.itch.zone"]` (or `"*.itch.zone"`, with the
+  shared-suffix caveat above: every itch.io developer is on that domain) and `"frameAncestors": ["https://itch.io"]`; listing the host
+  alone refuses the game, because it is framed. itch.io ignores `_headers` and `vercel.json`. This was not run against a live itch.io
+  page by the tests: upload the zip to a draft (restricted) project and play it there once.
+
+**Trying it.** `localhost`, `*.localhost`, `127.0.0.1` and `[::1]` need no entry, so `python -m http.server`, `project.serve_web` on
+this computer run with the check on. A phone on your Wi-Fi opens the game from an address like
+`192.168.1.20:8080`, which is not loopback: add it to `allowedHosts` for that test, or export a test build without `export.web`.
+To see a refusal, export with `"allowedHosts": ["example.com"]` and open the game from `localhost`: it starts (loopback); open it
+from the machine's LAN address and it refuses.
+
+**What this stops, and what it does not.** It stops the game from running in a copy of the page on another domain (a re-host, a
+mirror site) and from being shown inside another site's iframe, for people who copy the files and do not look inside. It does not
+stop anyone downloading `game.pak` and the player from your host (they are public files), and the settings travel in the
+`factoria.json` inside the pack: in an export without `--release`, or with `export.protect.sign` off, anyone can edit the pack to
+change or remove `export.web`, and a copy that edits the wasm or the page can skip the check. A `--release` export signs the pack,
+and an edited one is refused without the project's key, but the key is in the wasm the page loads
+(see "Protecting the game" above), so this is a deterrent, not DRM. `factoria validate` checks the three keys and
+`save_export_settings` keeps them.
 
 ### One HTML file: `singleFile`
 
