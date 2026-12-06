@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "fa/core/types.h"
 
@@ -31,6 +32,33 @@ std::string serialize_player_hashes(const std::map<std::string, std::string>& fi
 // Reads it back. An Error says what is wrong (not JSON, an unknown version, a hash that is not 64 hex characters).
 Result<std::map<std::string, std::string>> parse_player_hashes(std::string_view text);
 
+// The pack entry an Android release export with a signed pack writes: the SHA-256 of the certificate(s) the app is meant to be
+// signed with (the export's keystore or the debug key, plus export.android.signingCerts), so that the player can notice an APK
+// somebody repacked and signed with another key. The signature of the pack covers it. JSON: {"version": 1, "algorithm":
+// "sha256", "certs": ["<64 hex characters>", ...]}.
+inline constexpr const char* kSigningCertFile = ".signing-cert";
+
+// Writes the text of kSigningCertFile for `certs` (lower-case hex SHA-256 of each DER certificate).
+std::string serialize_signing_certs(const std::vector<std::string>& certs);
+// Reads it back. An Error says what is wrong (not JSON, an unknown version, a fingerprint that is not 64 hex characters).
+Result<std::vector<std::string>> parse_signing_certs(std::string_view text);
+
+// The verdict of comparing the recorded certificates with the ones the system says the running app is signed with.
+enum class SigningMatch {
+    Match,     // the app has signers and every one of them is in the recorded list
+    Mismatch,  // at least one signer of the app is not in the recorded list: the APK was signed by someone else
+    Unknown,   // no list was recorded, or the system gave no signer: nothing is claimed
+};
+// "match" | "mismatch" | "unknown".
+const char* signing_match_name(SigningMatch match);
+// The pure comparison. `installed` is every CURRENT signer of the running APK (Android's getApkContentsSigners, one SHA-256 per
+// certificate); the key-rotation lineage (past signing certificates) is deliberately not consulted: a rotated key is signed
+// into an APK by the new key, whose certificate the export of that APK records, and trusting the lineage would accept an APK
+// signed by a key the developer retired because it leaked. The signer set must be inside the list, not merely touch it:
+// "any signer matches" would let an APK carrying one recorded certificate plus an attacker's pass. Hex digits compare without
+// regard to case. Unknown when either list is empty.
+SigningMatch judge_signing_certs(const std::vector<std::string>& recorded, const std::vector<std::string>& installed);
+
 // What the mounted pack says about itself, as the player's mount saw it (the reader's flags and the result of the signature
 // check made when it was opened).
 struct PackIntegrity {
@@ -43,8 +71,11 @@ struct PackIntegrity {
     // The player hashes of kPlayerHashFile: read only from a pack whose signature verified, else empty.
     std::map<std::string, std::string> playerHashes;
     std::string playerHashesNote;  // why playerHashes is empty ("" when it is not)
+    // The certificates of kSigningCertFile (Android): read only from a pack whose signature verified, else empty.
+    std::vector<std::string> signingCerts;
+    std::string signingCertsNote;  // why signingCerts is empty ("" when it is not)
 };
-// `pack` null = nothing mounted. Reads kPlayerHashFile (a small file) from a verified pack.
+// `pack` null = nothing mounted. Reads kPlayerHashFile and kSigningCertFile (small files) from a verified pack.
 PackIntegrity pack_integrity(const PackReader* pack);
 
 // What the operating system says about a program's code signature.

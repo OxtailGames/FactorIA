@@ -26,6 +26,14 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   read of a JSON pointer of the game's `factoria.json`), `is_exported_game` and `request_quit`; plugins built for versions 1 to
   5 load unchanged.
 
+- **The Android player notices a repacked APK.** A signed Android export reads the SHA-256 of the certificate the APK will be
+  signed with (the release keystore, or the debug key of a `--allow-debug-key` build) with the `keytool` of its JDK, adds the
+  ones of `export.android.signingCerts`, and records the list in the pack as `.signing-cert`, under the pack's signature. The
+  keystore password reaches `keytool` through its environment only. An App Bundle with no `signingCerts` records nothing and warns
+  (Google Play signs it again); a JDK without `keytool` stops an apk or aab export and says how to install one. At start the player
+  compares the certificates the system reports for the installed app with the recorded ones: `game.integrity()` has
+  `signature` (`"match"`, `"mismatch"`, `"unknown"`), `signatureDetail` and `repacked`, and a mismatch raises
+  `game.on("tampered")` once with kind `"signature"`. `fa::judge_signing_certs` (`fa/core/integrity.h`) is the pure decision.
 - **Export settings for stores and the web.** `export.steam` (`appId`, `requireSteam`), `export.web` (`allowedHosts`,
   `fallbackUrl`, `frameAncestors`) and `export.android.signingCerts` (SHA-256 fingerprints, `AA:BB:..` or plain hex) are read,
   checked with a JSON pointer and a hint, saved and described in the project schema; `fa::web_host_allowed`

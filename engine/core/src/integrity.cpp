@@ -58,10 +58,109 @@ Result<std::map<std::string, std::string>> parse_player_hashes(std::string_view 
     return out;
 }
 
+std::string serialize_signing_certs(const std::vector<std::string>& certs) {
+    Json list = Json::array();
+    for (const std::string& c : certs) list.push_back(lower(c));
+    Json root = Json::object();
+    root["version"] = 1;
+    root["algorithm"] = "sha256";
+    root["certs"] = std::move(list);
+    return dump_json(root);
+}
+
+Result<std::vector<std::string>> parse_signing_certs(std::string_view text) {
+    auto parsed = parse_json(text, kSigningCertFile);
+    if (!parsed.ok()) return parsed.error();
+    const Json& root = parsed.value();
+    if (!root.is_object() || !root.contains("version") || !root["version"].is_number_integer() ||
+        root["version"].get<long long>() != 1)
+        return make_error(std::string(kSigningCertFile) + ": expected an object with \"version\": 1",
+                          "Export the game again with this version of FactorIA.");
+    if (!root.contains("certs") || !root["certs"].is_array())
+        return make_error(std::string(kSigningCertFile) + ": \"certs\" must be an array of SHA-256 fingerprints",
+                          "Export the game again with this version of FactorIA.");
+    std::vector<std::string> out;
+    for (const Json& value : root["certs"]) {
+        if (!value.is_string() || !is_sha256_hex(value.get<std::string>()))
+            return make_error(std::string(kSigningCertFile) +
+                                  ": a certificate is not 64 lower-case hex characters (SHA-256)",
+                              "Export the game again with this version of FactorIA.");
+        out.push_back(value.get<std::string>());
+    }
+    return out;
+}
+
+const char* signing_match_name(SigningMatch match) {
+    switch (match) {
+        case SigningMatch::Match: return "match";
+        case SigningMatch::Mismatch: return "mismatch";
+        case SigningMatch::Unknown: break;
+    }
+    return "unknown";
+}
+
+SigningMatch judge_signing_certs(const std::vector<std::string>& recorded, const std::vector<std::string>& installed) {
+    if (recorded.empty() || installed.empty()) return SigningMatch::Unknown;
+    for (const std::string& signer : installed) {
+        const std::string want = lower(signer);
+        const bool known =
+            std::any_of(recorded.begin(), recorded.end(), [&](const std::string& r) { return lower(r) == want; });
+        if (!known) return SigningMatch::Mismatch;
+    }
+    return SigningMatch::Match;
+}
+
+namespace {
+
+// The player hashes and the signing certificates of a pack whose signature verified.
+void read_player_hashes(const PackReader& pack, PackIntegrity& out) {
+    if (!pack.contains(kPlayerHashFile)) {
+        out.playerHashesNote =
+            std::string("the signed pack has no ") + kPlayerHashFile + " (exported by a FactorIA before 0.43)";
+        return;
+    }
+    auto bytes = pack.read(kPlayerHashFile);
+    if (!bytes.ok()) {
+        out.playerHashesNote = bytes.error().message;
+        return;
+    }
+    auto hashes = parse_player_hashes(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    if (!hashes.ok()) {
+        out.playerHashesNote = hashes.error().message;
+        return;
+    }
+    out.playerHashes = std::move(hashes.value());
+    if (out.playerHashes.empty()) out.playerHashesNote = std::string(kPlayerHashFile) + " lists no file";
+}
+
+void read_signing_certs(const PackReader& pack, PackIntegrity& out) {
+    if (!pack.contains(kSigningCertFile)) {
+        out.signingCertsNote =
+            std::string("the signed pack has no ") + kSigningCertFile +
+            " (the export recorded no signing certificate: not an Android export, or one made before 0.45)";
+        return;
+    }
+    auto bytes = pack.read(kSigningCertFile);
+    if (!bytes.ok()) {
+        out.signingCertsNote = bytes.error().message;
+        return;
+    }
+    auto certs = parse_signing_certs(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    if (!certs.ok()) {
+        out.signingCertsNote = certs.error().message;
+        return;
+    }
+    out.signingCerts = std::move(certs.value());
+    if (out.signingCerts.empty()) out.signingCertsNote = std::string(kSigningCertFile) + " lists no certificate";
+}
+
+}  // namespace
+
 PackIntegrity pack_integrity(const PackReader* pack) {
     PackIntegrity out;
     if (!pack) {
         out.playerHashesNote = "no game pack is mounted";
+        out.signingCertsNote = out.playerHashesNote;
         return out;
     }
     out.present = true;
@@ -73,25 +172,11 @@ PackIntegrity pack_integrity(const PackReader* pack) {
     if (!out.signatureVerified) {
         out.playerHashesNote =
             out.isSigned ? "the pack's signature was not verified by this player" : "the game pack is not signed";
+        out.signingCertsNote = out.playerHashesNote;
         return out;
     }
-    if (!pack->contains(kPlayerHashFile)) {
-        out.playerHashesNote =
-            std::string("the signed pack has no ") + kPlayerHashFile + " (exported by a FactorIA before 0.43)";
-        return out;
-    }
-    auto bytes = pack->read(kPlayerHashFile);
-    if (!bytes.ok()) {
-        out.playerHashesNote = bytes.error().message;
-        return out;
-    }
-    auto hashes = parse_player_hashes(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!hashes.ok()) {
-        out.playerHashesNote = hashes.error().message;
-        return out;
-    }
-    out.playerHashes = std::move(hashes.value());
-    if (out.playerHashes.empty()) out.playerHashesNote = std::string(kPlayerHashFile) + " lists no file";
+    read_player_hashes(*pack, out);
+    read_signing_certs(*pack, out);
     return out;
 }
 

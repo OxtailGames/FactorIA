@@ -34,6 +34,13 @@ std::filesystem::path executable_bytes_path() {
 #endif
 }
 
+// What the system says about the installed app, read once per process: the installer and the signers do not change while it runs,
+// and the start-up check (signing_report) and the report both want them (one PackageManager read).
+const std::optional<InstallerIntegrity>& installer_once() {
+    static const std::optional<InstallerIntegrity> once = installer_integrity();
+    return once;
+}
+
 // The executable part, on its own so that a failure here never takes the pack's part with it.
 void compute_executable(const PackIntegrity& pack, IntegrityReport& report) {
     if (auto answer = platform_executable_answer()) {
@@ -42,7 +49,8 @@ void compute_executable(const PackIntegrity& pack, IntegrityReport& report) {
         report.executable =
             judge_executable(pack, running_executable_path(), running_code_signature(), executable_bytes_path());
     }
-    report.installer = installer_integrity();
+    report.installer = installer_once();
+    report.signing = judge_signing(pack, report.installer);
 }
 
 Computed compute_safely(const std::shared_ptr<const PackReader>& pack) {
@@ -112,6 +120,68 @@ std::shared_future<Computed> start_or_get() {
 
 }  // namespace
 
+SigningReport judge_signing(const PackIntegrity& pack, const std::optional<InstallerIntegrity>& installer) {
+    SigningReport out;
+    if (!installer) {
+        out.detail = "only an Android app can tell which certificate it is signed with";
+        return out;
+    }
+    if (installer->signingCertSha256.empty()) {
+        out.detail =
+            installer->detail.empty() ? "the system named no signing certificate of this app" : installer->detail;
+        return out;
+    }
+    if (pack.signingCerts.empty()) {
+        out.detail = "this copy has no recorded signing certificate: " +
+                     (pack.signingCertsNote.empty() ? std::string("the list is empty") : pack.signingCertsNote);
+        return out;
+    }
+    out.state = judge_signing_certs(pack.signingCerts, installer->signingCertSha256);
+    std::string signers;
+    for (const std::string& c : installer->signingCertSha256) signers += (signers.empty() ? "" : ", ") + c;
+    if (out.state == SigningMatch::Match)
+        out.detail = "the app is signed with a certificate its export recorded (" + signers + ")";
+    else
+        out.detail = "the app is signed with " + signers + ", which its export did not record (it recorded " +
+                     std::to_string(pack.signingCerts.size()) + " certificate(s)): this copy was probably repacked";
+    return out;
+}
+
+namespace {
+
+struct SigningCache {
+    std::mutex mutex;
+    std::shared_ptr<const PackReader> pack;  // what `report` was made for (held, so its address is not reused)
+    bool started = false;
+    SigningReport report;
+};
+
+SigningCache& signing_cache() {
+    static SigningCache* c = new SigningCache();  // never freed: a thread may still read it at exit
+    return *c;
+}
+
+}  // namespace
+
+SigningReport signing_report() {
+    const std::optional<InstallerIntegrity>& installer = installer_once();
+    if (!installer) return judge_signing(PackIntegrity{}, installer);  // not Android: nothing to read
+    auto pack = fs::mounted_pack();
+    SigningCache& c = signing_cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    if (!c.started || c.pack != pack) {
+        c.pack = pack;
+        c.started = true;
+        try {
+            c.report = judge_signing(pack_integrity(pack.get()), installer);
+        } catch (...) {
+            c.report = SigningReport{};
+            c.report.detail = "the check of the signing certificate failed unexpectedly";
+        }
+    }
+    return c.report;
+}
+
 ClockSample sample_clocks() {
     ClockSample s;
     s.steady = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -160,6 +230,9 @@ Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, doubl
         if (!report.installer->detail.empty()) installer["detail"] = report.installer->detail;
         out["installer"] = std::move(installer);
     }
+    out["signature"] = signing_match_name(report.signing.state);
+    out["signatureDetail"] = report.signing.detail;
+    out["repacked"] = report.signing.state == SigningMatch::Mismatch;
     Json at = Json::object();
     at["frame"] = frame;
     at["time"] = time;

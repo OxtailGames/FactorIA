@@ -317,7 +317,7 @@ coins.value += 5;                         // or coins.add(5); both return/hold t
 if (coins.value >= 50 && coins + 1 > 0) shop.open();   // it works in arithmetic, comparisons and template strings
 storage.set("coins", coins);              // JSON and the saves see the plain number: JSON.stringify({ coins }) is {"coins":5}
 
-game.on("tampered", (e) => {              // e.kind "secure" | "speed", e.detail: the name of the value, or a sentence with the clock ratio
+game.on("tampered", (e) => {              // e.kind "secure" | "speed" | "signature", e.detail: the name of the value, a sentence with the clock ratio, or what the APK was signed with
   analytics.event("tampered", { kind: e.kind });
 });
 ```
