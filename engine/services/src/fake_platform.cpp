@@ -370,8 +370,13 @@ void FakeBackend::answer(std::uint64_t id, std::uint64_t seq, const std::string&
             Json shown = body;
             // The call log is readable from scripts (game.platform.calls()): a proof token stays out of it.
             if (ok && method == "ownership.get" && shown.is_object() && shown.contains("proof") &&
-                shown["proof"].is_object() && shown["proof"].contains("token"))
-                shown["proof"]["token"] = "(hidden)";
+                !shown["proof"].is_null()) {
+                Json hidden = Json::object();
+                if (shown["proof"].is_object() && shown["proof"].contains("kind") && shown["proof"]["kind"].is_string())
+                    hidden["kind"] = shown["proof"]["kind"];
+                hidden["token"] = "(hidden)";
+                shown["proof"] = std::move(hidden);
+            }
             (*e)[ok ? "result" : "error"] = std::move(shown);
             if (!scripted.is_null()) (*e)["scripted"] = true;
         }
@@ -438,6 +443,17 @@ void FakeBackend::answer(std::uint64_t id, std::uint64_t seq, const std::string&
         }
     }
     if (o.commit) o.commit(result);
+    // The services reject an ownership answer they cannot read: the log says so too, instead of keeping it as a good one.
+    if (method == "ownership.get") {
+        Json proof;
+        if (Result<Json> shaped = normalise_ownership_answer(result, name(), proof); !shaped.ok()) {
+            record(
+                false,
+                Json::object({{"code", "failed"}, {"message", shaped.error().message}, {"hint", shaped.error().hint}}));
+            sink_.complete(id, std::move(result));
+            return;
+        }
+    }
     record(true, result);
     sink_.complete(id, std::move(result));
 }

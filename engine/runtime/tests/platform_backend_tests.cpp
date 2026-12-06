@@ -336,6 +336,55 @@ TEST_CASE("platform backend choice: a catalog with errors is ignored with a warn
     CHECK(has(r.error().message, "\"a\" is not a product of this game: the game declares none"));
 }
 
+// ------------------------------------------------------------------------------------ the ownership gate's condition --
+// The engine gives platform.ownership() a validator's gate (and so the backend a nonce to bind into its proof) exactly when the game
+// has platform.validator.url and the run is not the validator's own replay child (captureScores): the same condition as the wallet.
+namespace {
+
+// What the backend was asked the last time a script called platform.ownership(): the args the engine passed.
+Json ownership_args_of(Engine& engine, const EngineConfig& cfg, const char* purpose) {
+    std::string err;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), purpose << ": " << err);
+    run(engine, "platform.ownership().then(() => 0, () => 1); 0");
+    engine.step(1);
+    const CommandResult state = engine.commands().call("platform.state", Json::object());
+    REQUIRE_MESSAGE(state.ok, state.error.dump());
+    const Json& calls = state.result["fake"]["calls"];
+    REQUIRE_MESSAGE((calls.is_array() && !calls.empty()), state.result.dump());
+    return calls.back()["args"];
+}
+
+}  // namespace
+
+TEST_CASE("ownership gate in the engine: a nonce for the backend only with a validator and outside the replay child") {
+    const char* withValidator = R"({"validator": {"url": "https://validator.example.com"}})";
+    const auto make = [](const char* platform) {
+        auto game = std::make_unique<StoreGame>("{}", platform);
+        std::ofstream(game->dir / "factoria.json")
+            << R"({"format":"factoria.project/1","name":"Store","plugins":{},"network":{"hosts":["validator.example.com"],)"
+            << R"("purpose":"Checks ownership."},"platform":)" << platform << "}";
+        return game;
+    };
+    {  // a validator: the backend gets a nonce (32 random bytes, 43 unpadded base64url characters)
+        auto game = make(withValidator);
+        Engine engine;
+        const Json args = ownership_args_of(engine, game->cfg(), "validator");
+        CHECK(args.value("nonce", std::string()).size() == 43);
+    }
+    {  // no validator: no nonce
+        auto game = make("{}");
+        Engine engine;
+        CHECK(ownership_args_of(engine, game->cfg(), "no validator") == Json::object());
+    }
+    {  // the validator's own replay child has a validator url too, but no business with ownership
+        auto game = make(withValidator);
+        EngineConfig cfg = game->cfg();
+        cfg.captureScores = true;
+        Engine engine;
+        CHECK(ownership_args_of(engine, cfg, "replay child") == Json::object());
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ the ABI v2 plugin --
 TEST_CASE("platform plugin: a backend answers later from its frame callback and emits events") {
     register_test_plugins();

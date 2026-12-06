@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -145,4 +146,30 @@ TEST_CASE("ownership gate: reset_session forgets a proof still waiting, and a la
     CHECK(g.ps.pending() == 0);
     g.gate->answer(OwnershipGateVerdict{});
     CHECK(g.settle().empty());
+}
+
+namespace {
+class ThrowingOwnershipGate final : public OwnershipGate {
+public:
+    void check(OwnershipGateRequest, std::function<void(OwnershipGateVerdict)>) override {
+        throw std::runtime_error("the gate broke");
+    }
+};
+}  // namespace
+
+TEST_CASE("ownership gate: a gate that throws leaves the device's answer with a 'failed' validatorError") {
+    Game g;
+    g.ps.set_ownership_gate(std::make_shared<ThrowingOwnershipGate>());
+    const std::uint64_t id = g.start_held();
+    const auto answers = g.settle();
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].id == id);
+    REQUIRE(answers[0].ok);
+    CHECK(answers[0].result["verified"] == false);
+    CHECK(answers[0].result["owned"] == true);
+    CHECK(answers[0].result["validatorError"]["code"] == "failed");
+    CHECK(answers[0].result["validatorError"]["message"].get<std::string>().find("the gate broke") !=
+          std::string::npos);
+    CHECK_FALSE(answers[0].result.dump().find("jws.token.here") != std::string::npos);
+    CHECK(g.ps.pending() == 0);
 }

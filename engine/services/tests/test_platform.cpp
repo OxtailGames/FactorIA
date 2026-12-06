@@ -2121,6 +2121,32 @@ TEST_CASE("ownership: a backend's answer is normalised, and a bad one is a failu
     a = ask(R"({"proof": {"kind": "other", "token": "TOP-SECRET-TOKEN"}})");
     CHECK_FALSE(has(a.error.message, "TOP-SECRET-TOKEN"));
 
+    // The caps on sizes: a proof token over 65536 bytes and a DLC id over 256 bytes are failures that name the part (and never
+    // print the token); an empty or over-long source falls back to the backend's name.
+    const std::string longToken(65537, 'x');
+    a = ask((R"({"proof": {"kind": "playIntegrity", "token": ")" + longToken + R"("}})").c_str());
+    CHECK_FALSE(a.ok);
+    CHECK(has(a.error.message, "a proof token of more than 65536 bytes"));
+    CHECK_FALSE(has(a.error.message, "xxxxxxxx"));
+    a = ask((R"({"proof": {"kind": "playIntegrity", "token": ")" + std::string(65536, 'x') + R"("}})").c_str());
+    CHECK(a.ok);  // exactly at the cap
+    CHECK(a.proof["token"].get<std::string>().size() == 65536);
+    a = ask((R"({"dlc": [{"id": ")" + std::string(257, 'd') + R"(", "owned": true}]})").c_str());
+    CHECK_FALSE(a.ok);
+    CHECK(has(a.error.message, "/dlc/0"));
+    CHECK(has(a.error.message, "1 to 256 bytes"));
+    a = ask((R"({"dlc": [{"id": ")" + std::string(256, 'd') + R"(", "owned": true}]})").c_str());
+    CHECK(a.ok);
+    a = ask(R"({"source": ""})");
+    REQUIRE(a.ok);
+    CHECK(a.result["source"] == "steam");
+    a = ask((R"({"source": ")" + std::string(257, 's') + R"("})").c_str());
+    REQUIRE(a.ok);
+    CHECK(a.result["source"] == "steam");
+    a = ask((R"({"source": ")" + std::string(256, 's') + R"("})").c_str());
+    REQUIRE(a.ok);
+    CHECK(a.result["source"] == std::string(256, 's'));
+
     // The count of DLC is capped (a count, not a time): the cap is far above a real game's DLC.
     Json many = Json::object({{"dlc", Json::array()}});
     for (int i = 0; i < 50; ++i) many["dlc"].push_back(Json{{"id", std::to_string(i)}, {"owned", i % 2 == 0}});
@@ -2157,6 +2183,26 @@ TEST_CASE("ownership: a proof is kept next to the result and never in it") {
     CHECK(log["result"]["proof"]["kind"] == "playIntegrity");
     // An answer without a proof has a null one.
     CHECK(g.ask("ownership.get").proof.is_null());
+    // Whatever shape a non-null proof has, the log shows {kind?, token: "(hidden)"} and nothing of it.
+    REQUIRE(g.fake()
+                .respond("ownership.get", Json::parse(R"({"result": {"owned": true, "proof": "SECRET-TOKEN-TEXT"}})"))
+                .ok());
+    PlatformAnswer bad = g.ask("ownership.get");
+    CHECK_FALSE(bad.ok);
+    Json badLog = g.fake().state()["calls"].back();
+    CHECK(badLog["ok"] == false);  // the services rejected it: the log does not keep it as a good answer
+    CHECK_FALSE(has(badLog.dump(), "SECRET-TOKEN-TEXT"));
+    CHECK(has(badLog["error"]["message"].get<std::string>(), "\"proof\""));
+    REQUIRE(
+        g.fake()
+            .respond("ownership.get",
+                     Json::parse(
+                         R"({"result": {"owned": true, "proof": {"kind": "playIntegrity", "token": "T0K", "x": 1}}})"))
+            .ok());
+    CHECK(g.ask("ownership.get").ok);
+    badLog = g.fake().state()["calls"].back();
+    CHECK(badLog["ok"] == true);
+    CHECK(badLog["result"]["proof"] == Json::parse(R"j({"kind": "playIntegrity", "token": "(hidden)"})j"));
     // A backend that offers no ownership service: the engine answers unavailable, the backend is never called.
     PlatformServices ps;
     ps.set_catalog(catalog());
