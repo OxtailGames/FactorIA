@@ -2181,6 +2181,13 @@ TEST_CASE("ownership: a proof is kept next to the result and never in it") {
     CHECK(log["ok"] == true);
     CHECK(log["result"]["proof"]["token"] == "(hidden)");
     CHECK(log["result"]["proof"]["kind"] == "playIntegrity");
+    // Every proof kind a validator judge exists for is kept (the Steam plugin sends a session ticket).
+    REQUIRE(
+        g.fake()
+            .respond("ownership.get",
+                     Json::parse(R"({"result": {"owned": true, "proof": {"kind": "steamTicket", "token": "0a1b"}}})"))
+            .ok());
+    CHECK(g.ask("ownership.get").proof == Json::parse(R"({"kind": "steamTicket", "token": "0a1b"})"));
     // An answer without a proof has a null one.
     CHECK(g.ask("ownership.get").proof.is_null());
     // Whatever shape a non-null proof has, the log shows {kind?, token: "(hidden)"} and nothing of it.

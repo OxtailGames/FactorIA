@@ -55,6 +55,9 @@ struct IntegrityVerdict {
     // The first check that failed among package_mismatch, nonce_missing, nonce_mismatch, stale_token (not valid),
     // app_not_recognized, device_not_trusted (not trusted); "" when the token is valid and trusted.
     std::string problem;
+    // Extra content the player has, [{id, owned}] (steamTicket: the DLC the judge was asked to look up); answered as the `dlc` of
+    // POST /v1/ownership. Empty for the judges that cannot tell.
+    Json dlc = Json::array();
     Json fields = Json::object();
 
     bool ok() const { return valid && trusted; }
@@ -82,6 +85,9 @@ struct IntegrityConfigContext {
     // The "apple" section of validator.json (null: none): the appTransaction judge takes its bundleId and allowSandbox from it, so
     // the bundle id is written once.
     Json appleSection;
+    // The store checkers, already configured (read_integrity_section runs after every store section): a judge that asks a store
+    // through its checker (steamTicket) keeps this pointer; the judges live inside the checkers, so it outlives them.
+    const ValidatorCheckers* checkers = nullptr;
 };
 
 // What start() gets: the server's data folder, once the judge's configuration is read and the folder exists.
@@ -196,6 +202,7 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
 // The judges of this build (validator_builtin.cpp calls these).
 void register_play_integrity_judge(ValidatorJudges& judges);  // validator_play_integrity.cpp
 void register_apple_judges(ValidatorJudges& judges);          // validator_apple_judges.cpp: appTransaction, appAttest
+void register_steam_ticket_judge(ValidatorJudges& judges);    // validator_steam_ownership.cpp
 
 // The refusal of a token that was accepted before (`proof_reused`, 403): one proof, one use.
 CheckRefusal proof_reused_refusal();

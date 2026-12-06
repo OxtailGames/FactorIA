@@ -209,7 +209,7 @@ struct PlatformAnswer {
     bool ok = true;
     Json result;          // when ok
     PlatformError error;  // when !ok
-    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction", token} the backend's answer carried, null
+    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction" | "steamTicket", token} the backend's answer carried, null
     // when it had none. It is never in `result` (the script's copy): only the validator step may read it.
     Json proof;
 };
@@ -428,7 +428,7 @@ public:
 // a script or a log.
 struct OwnershipGateRequest {
     std::string nonce;      // the one the backend bound into the proof; the validator must echo it
-    std::string proofKind;  // "playIntegrity" | "appTransaction"
+    std::string proofKind;  // "playIntegrity" | "appTransaction" | "steamTicket"
     std::string token;      // the proof: a credential until it expires, never logged
     std::string source;     // the backend that made it
 };
