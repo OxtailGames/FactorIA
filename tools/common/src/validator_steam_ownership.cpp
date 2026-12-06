@@ -42,21 +42,25 @@ public:
                            const IntegrityConfigContext& context) override {
         static const std::vector<std::string> keys = {"dlcAppIds"};
         if (!section.is_object())
-            return make_error(pointer + ": the steamTicket section must be an object, got " + clip(section.dump(), 40) + ".",
+            return make_error(pointer + ": the steamTicket section must be an object, got " + clip(section.dump(), 40) +
+                                  ".",
                               "Write \"steamTicket\": {} or \"steamTicket\": {\"dlcAppIds\": [\"1234560\"]}.");
         for (auto it = section.begin(); it != section.end(); ++it)
             if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
                 return make_error(pointer + "/" + it.key() + ": unknown key of the steamTicket judge.",
-                                  did_you_mean(it.key(), keys) + " The only key is dlcAppIds (the app ids of the DLC to look up).");
+                                  did_you_mean(it.key(), keys) +
+                                      " The only key is dlcAppIds (the app ids of the DLC to look up).");
         if (const auto it = section.find("dlcAppIds"); it != section.end()) {
             if (!it->is_array())
-                return make_error(pointer + "/dlcAppIds: must be a list of Steam app ids, got " + clip(it->dump(), 40) + ".",
-                                  "Write [\"1234560\", \"1234561\"]: the app id of each DLC, as text or as a whole number.");
+                return make_error(
+                    pointer + "/dlcAppIds: must be a list of Steam app ids, got " + clip(it->dump(), 40) + ".",
+                    "Write [\"1234560\", \"1234561\"]: the app id of each DLC, as text or as a whole number.");
             if (it->size() > kMaxDlcApps)
-                return make_error(pointer + "/dlcAppIds: " + std::to_string(it->size()) + " app ids; at most " +
-                                      std::to_string(kMaxDlcApps) + " are looked up.",
-                                  "Each DLC costs one request to Steam for every ownership proof: list only the DLC the game "
-                                  "checks.");
+                return make_error(
+                    pointer + "/dlcAppIds: " + std::to_string(it->size()) + " app ids; at most " +
+                        std::to_string(kMaxDlcApps) + " are looked up.",
+                    "Each DLC costs one request to Steam for every ownership proof: list only the DLC the game "
+                    "checks.");
             for (std::size_t i = 0; i < it->size(); ++i) {
                 const Json& e = (*it)[i];
                 std::string id;
@@ -65,21 +69,24 @@ public:
                 else if (e.is_number_integer() && e.get<long long>() > 0)
                     id = std::to_string(e.get<long long>());
                 if (!is_app_id(id))
-                    return make_error(pointer + "/dlcAppIds/" + std::to_string(i) + ": " + clip(e.dump(), 40) +
-                                          " is not a Steam app id.",
-                                      "An app id is the digits of the DLC's store page address (store.steampowered.com/app/"
-                                      "<digits>), for example \"1234560\".");
+                    return make_error(
+                        pointer + "/dlcAppIds/" + std::to_string(i) + ": " + clip(e.dump(), 40) +
+                            " is not a Steam app id.",
+                        "An app id is the digits of the DLC's store page address (store.steampowered.com/app/"
+                        "<digits>), for example \"1234560\".");
                 if (std::find(dlcAppIds_.begin(), dlcAppIds_.end(), id) != dlcAppIds_.end())
-                    return make_error(pointer + "/dlcAppIds/" + std::to_string(i) + ": the app id " + id + " is listed twice.",
+                    return make_error(pointer + "/dlcAppIds/" + std::to_string(i) + ": the app id " + id +
+                                          " is listed twice.",
                                       "Remove one of them.");
                 dlcAppIds_.push_back(std::move(id));
             }
         }
         const SteamService* service = context.checkers ? steam_service(*context.checkers) : nullptr;
         if (!service)
-            return make_error(pointer + ": the steamTicket judge needs an enabled \"steam\" section, and there is none.",
-                              "Add {\"steam\": {\"appId\": \"480\", \"publisherKeyEnv\": \"STEAM_PUBLISHER_KEY\"}} to validator.json "
-                              "(the publisher key is what asks Steam who owns the app), or remove \"steamTicket\".");
+            return make_error(
+                pointer + ": the steamTicket judge needs an enabled \"steam\" section, and there is none.",
+                "Add {\"steam\": {\"appId\": \"480\", \"publisherKeyEnv\": \"STEAM_PUBLISHER_KEY\"}} to validator.json "
+                "(the publisher key is what asks Steam who owns the app), or remove \"steamTicket\".");
         checkers_ = context.checkers;
         return {};
     }
@@ -115,12 +122,13 @@ public:
             // Steam says no without saying why a ticket for another identity is no: the two look the same, so the hint teaches both.
             std::string message = "Steam does not accept this proof's ticket";
             message += who.steamReason.empty() ? "." : ": " + who.steamReason + ".";
-            return IntegrityOutcome::refused(CheckRefusal{
-                "invalid_proof", std::move(message),
-                "The ticket must be fresh and made for THIS request: the steam plugin asks Steam for it with the nonce of "
-                "platform.ownership() as its identity, so a ticket made for another nonce, or by a plugin that did not get one, "
-                "is refused. Ask platform.ownership() again.",
-                false, 403});
+            return IntegrityOutcome::refused(CheckRefusal{"invalid_proof", std::move(message),
+                                                          "The ticket must be fresh and made for THIS request: the "
+                                                          "steam plugin asks Steam for it with the nonce of "
+                                                          "platform.ownership() as its identity, so a ticket made for "
+                                                          "another nonce, or by a plugin that did not get one, "
+                                                          "is refused. Ask platform.ownership() again.",
+                                                          false, 403});
         }
         const SteamOwnershipResult found = service->check_app_ownership(who.steamId, service->app_id());
         if (!found.ok()) return IntegrityOutcome::refused(found.refusal);

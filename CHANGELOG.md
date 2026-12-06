@@ -6,6 +6,15 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Steam ownership is verified by the validator.** With a game validator, the Steam plugin's `platform.ownership()` also
+  sends a `steamTicket` proof: a web API session ticket made for the request's nonce (it waits up to 20 s for the ticket;
+  without one the answer stays unverified and the plugin logs it once; the ticket is never logged). The new `steamTicket`
+  judge of `POST /v1/ownership` (`integrity.steamTicket`, needs the `steam` section) asks Steam who holds the ticket
+  (`AuthenticateUserTicket`, identity = the nonce) and then `CheckAppOwnership`: `owned` is `ownsapp`, `ownershipKind` is
+  `familyShared`, `purchased` or `free`, and `dlcAppIds` (up to 64) fills the answer's `dlc`. A refused ticket is
+  `403 invalid_proof` with Steam's reason, Steam down is a retryable `503 store_unavailable`, and a ticket is accepted once.
+  The engine now accepts `steamTicket` as a proof kind from a backend.
+
 - **Steam: start through Steam, `requireSteam`, `platform.ownership()`.** A `--release` export that ships the Steam plugin and
   has `export.steam.appId` now requires Steam by default (`export.steam.requireSteam`; without an `appId` it warns
   `requireSteam not applied: no export.steam.appId`): the export writes the effective `requireSteam` and `appId` into the pack's
