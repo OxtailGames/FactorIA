@@ -104,7 +104,7 @@ typedef struct FaBackendDesc {
     const char* name; /* the backend's name: "steam", "apple"; the catalog's "ids" are keyed by it (required) */
     const char*
         services; /* JSON array of what it offers: "achievements","stats","leaderboards","cloudSave","purchases",
-                           * "overlay","presence","integrity","ads","remotePlay" (required; leave out
+                           * "overlay","presence","integrity","ads","remotePlay","ownership" (required; leave out
                            * what it does not offer: the engine then answers "unavailable") */
     /* Starts one request: method is "achievements.unlock", "purchases.buy", ... and args_json its arguments, with the
      * store's own id for the entry in "storeId" (docs/PLATFORM.md lists every method). Answer req with resolve() or

@@ -4116,7 +4116,7 @@ declare module "factoria" {
    * A group of platform functions a backend may or may not offer; platform.has(service) tells. The functions of a missing service reject with code "unavailable". "http" is http.fetch: it is offered when the system's HTTP client can run (always in tests, which answer from game.platform.respond). "wallet" is platform.wallet: it is offered when the game has a validator (factoria.json platform.validator.url), whatever the store.
    * @since 0.2.0
    */
-  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "http" | "wallet";
+  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "ownership" | "http" | "wallet";
 
   /**
    * Who is signed in to the store.
@@ -4556,6 +4556,55 @@ declare module "factoria" {
   }
 
   /**
+   * One piece of DLC in a PlatformOwnership answer.
+   * @since unreleased
+   */
+  export interface PlatformOwnershipDlc {
+    /**
+     * The store's id of the DLC (Steam: the app id of the DLC, as text).
+     * @since unreleased
+     */
+    readonly id: string;
+    /**
+     * True when the player owns this DLC.
+     * @since unreleased
+     */
+    readonly owned: boolean;
+  }
+
+  /**
+   * What the store says about the player's licence for this game (platform.ownership()). Unless `verified` is true the answer comes from the player's own device and can be forged: use it for the player's convenience (unlock DLC, hide a buy button), never as the only protection of something valuable.
+   * @since unreleased
+   */
+  export interface PlatformOwnership {
+    /**
+     * True when the player owns the game, false when the store says they do not (a free weekend, a refunded or shared licence that ended), null when the store could not tell.
+     * @since unreleased
+     */
+    readonly owned: boolean | null;
+    /**
+     * How the player got the game: purchased (they bought it), familyShared (borrowed through the store's family sharing), free (a free game or a free licence), unknown (the store does not say, or the answer carried a kind this engine does not know).
+     * @since unreleased
+     */
+    readonly kind: "purchased" | "familyShared" | "free" | "unknown";
+    /**
+     * The DLC the store lists for this game and whether the player owns each; empty when the store lists none or has no DLC.
+     * @since unreleased
+     */
+    readonly dlc: PlatformOwnershipDlc[];
+    /**
+     * True only when the game's validator (factoria.json platform.validator.url) checked a proof from the store and signed this verdict. False for everything the device said by itself, which a modified game or a patched device can fake.
+     * @since unreleased
+     */
+    readonly verified: boolean;
+    /**
+     * Which backend answered: "steam", "google", "apple" or "fake" (development runs and tests).
+     * @since unreleased
+     */
+    readonly source: string;
+  }
+
+  /**
    * Integrity checks: the platform signs a statement that this is the genuine app on a genuine device, and the game's own server verifies it.
    * @since 0.2.0
    */
@@ -4662,6 +4711,11 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly presence: PlatformPresenceAPI;
+    /**
+     * Asks the store whether the player owns this game and which DLC they own, for a "you do not own this" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store, otherwise the answer comes from the device and can be forged. Offered by the store backends that can answer (check platform.has("ownership")); the fake backend answers owned, "purchased", source "fake" (game.platform.respond("ownership.get", ...) scripts another). Rejects with code "unavailable" when the backend does not offer it.
+     * @since unreleased
+     */
+    ownership(): Promise<PlatformOwnership>;
     /**
      * @since 0.2.0
      */

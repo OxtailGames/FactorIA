@@ -9,7 +9,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | Call | Resolves with |
 |---|---|
 | `platform.backend` | The name of the backend that runs: `"fake"`, `"none"`, `"steam"`... (the plugin's name). |
-| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests) and `"wallet"` (`platform.wallet`: true when the game has a `platform.validator.url`). Check it before using a service that a store may not have. |
+| `platform.has(service)` | Whether the backend offers the service: `"achievements"`, `"stats"`, `"leaderboards"`, `"cloudSave"`, `"purchases"`, `"overlay"`, `"presence"`, `"integrity"`, `"ads"`, `"remotePlay"`, `"ownership"`, `"http"` (`http.fetch`, [NETWORKING.md](../NETWORKING.md): the system's HTTP client, or the fake in tests) and `"wallet"` (`platform.wallet`: true when the game has a `platform.validator.url`). Check it before using a service that a store may not have. |
 | `platform.release` | `true` in a shipped game, `false` in development runs (`factoria run`, the editor), tests and the MCP server. Use it to leave out what is only for development (a test-ad stub, a cheat button). |
 | `platform.player` | The last known `{ id, name, signedIn }` (empty and signed out until the store tells). |
 | `platform.signIn()` | `{ id, name, signedIn }`. Always allowed. |
@@ -43,6 +43,7 @@ Part of [Store and platform services: achievements, stats, leaderboards, cloud s
 | `platform.adsBackend` | Which backend answers `platform.ads`: an ads plugin (`"admob"`), the store backend when it offers ads itself (`"fake"`), or `"none"`. |
 | `platform.wallet.balance()` | `{ balances, verified }`: the currency the game's validator keeps for the player (`{ gems: 70 }`), signed by the server. Needs `platform.validator.url`; without it the call rejects with `unavailable`. See [Currency kept on the server](PLATFORM_VALIDATOR.md#currency-kept-on-the-server). |
 | `platform.wallet.spend(currency, amount, key, reason?)` | `{ balance, balances, duplicate, verified }`. Takes `amount` once per idempotency `key`: asking again with the same key (after a `"network"` rejection) takes nothing more. Rejects with `insufficient_funds`, `idempotency_conflict`, `player_not_verified` or `wallet_not_configured` (the validator's own codes). |
+| `platform.ownership()` | `{ owned, kind, dlc, verified, source }`: whether the player owns the game and its DLC, and how sure that is (see "Ownership"). `owned` is `true`, `false` or `null` (the store could not tell); `kind` is `"purchased"`, `"familyShared"`, `"free"` or `"unknown"`; `dlc` is `[{ id, owned }]`. Check `platform.has("ownership")` first; without it the call rejects with `unavailable`. |
 | `platform.integrity.token(challenge)` | `{ token }`: a signed token for **your server** to verify (see below). `challenge` is a string your server made: 16 to 500 characters of URL-safe Base64 (`A-Z a-z 0-9 - _ =`); anything else throws at once. |
 
 ### Ads
@@ -148,6 +149,51 @@ if (platform.has("integrity")) {
 - A challenge that is not a string of 16 to 500 characters from `A-Z a-z 0-9 - _ =` throws before anything is sent,
   naming the bad character and its position. The backend gets `{ challenge }` and must answer `{ token }` with a
   string `token`; any other answer is a `failed` rejection.
+
+### Ownership
+
+`platform.ownership()` asks the store whether this player owns the game, how they got it and which DLC they own:
+
+```js
+if (platform.has("ownership")) {
+  const o = await platform.ownership();
+  if (o.owned === false) showNotOwnedScreen();            // the store says no
+  const bonus = o.dlc.find((d) => d.id === "480001");     // a DLC is { id, owned }
+  if (bonus && bonus.owned) unlockBonus();
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `owned` | `true`, `false`, or `null` when the store could not tell. |
+| `kind` | `"purchased"`, `"familyShared"` (borrowed through the store's family sharing), `"free"` or `"unknown"`. A backend that sends any other text, or none, gets `"unknown"`. |
+| `dlc` | `[{ id, owned }]`, `[]` when the store lists none. |
+| `verified` | `true` only when the game's validator checked a proof from the store and signed the verdict. The store backends never set it themselves; the engine forces it to `false` on what a backend says. |
+| `source` | The backend that answered: `"steam"`, `"google"`, `"apple"`, `"fake"`. |
+
+**An unverified answer comes from the player's own device and can be forged.** A modified game, a patched device or a
+fake store library says `owned: true` just as well. Use it to be kind to honest players (unlock DLC, hide a buy button,
+say "buy the game to keep playing"), never as the only guard of something a server pays out. For that, set
+`platform.validator.url` ([the validator](PLATFORM_VALIDATOR.md)): `verified` becomes `true` only when a backend sends
+a proof with its answer (a Play Integrity token or an App Store `AppTransaction`) and the validator checked it with the
+store and signed the verdict. The proof itself never reaches your scripts. Without `platform.validator.url`, and until
+the store backends send proofs, `verified` is always `false`.
+
+What each store answers (the store backends fill these in; the engine side described here is the shared interface, so
+a store whose backend is not built yet answers `unavailable` from `platform.ownership()`):
+
+| Store | `owned` and `kind` | `dlc` | Proof for the validator |
+|---|---|---|---|
+| Steam | The player's Steam subscription to the app: `purchased`, or `familyShared` when the licence is borrowed through Family Sharing. | The DLC of the app and whether each is owned. | None: the unverified answer is the Steam client's own. |
+| Google Play | The licence verdict of the Play Integrity service, judged by the validator, plus the installer of the app (a sideloaded copy is not a Play licence). | None. | `{ kind: "playIntegrity", token }` |
+| App Store | The `AppTransaction` of the app: `purchased`, or `free` for a free app. | None. | `{ kind: "appTransaction", token }` |
+
+The fake store answers `{ owned: true, kind: "purchased", dlc: [], verified: false, source: "fake" }`;
+`game.platform.respond("ownership.get", { owned: false, kind: "free" })` changes fields of it, and
+`{ result: ... }` replaces the whole answer. A backend answer that is not an object, has a non-boolean `owned`, a
+malformed `dlc` entry or a malformed `proof` rejects with `failed` and a message that names the field. With no store
+backend (`platform.backend === "none"`, or a plugin that does not offer `ownership`) the call rejects with code
+`unavailable`, like every other service.
 
 ### game.integrity(): what the game can tell about its own files
 
