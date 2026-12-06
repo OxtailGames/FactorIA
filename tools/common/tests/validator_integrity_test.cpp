@@ -872,6 +872,7 @@ TEST_CASE("ownership: a journal at its size limit answers journal_unavailable an
     const std::string before = f.read_file("ownership.jsonl");
     CHECK(before.size() > 100);
     const auto second = f.own({}, "error");
+    validator_proof_journal_limit() = guard.saved;
     CHECK(second.status == 503);
     CHECK(second.verified.code == "journal_unavailable");
     CHECK(second.verified.retryable);
