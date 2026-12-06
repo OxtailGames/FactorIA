@@ -267,6 +267,17 @@ struct SelfTest {
         let unverified = Ownership.answer(Ownership.AppRecord(verified: false, revoked: false), jws: "a.b.c", dlc: [])
         check(unverified["owned"] is NSNull && unverified["proof"] != nil, "unverified on the device: unknown, proof still sent")
         check(Ownership.answer(Ownership.AppRecord(verified: true, revoked: false), jws: nil, dlc: [])["proof"] == nil, "no JWS, no proof")
+        // The revocation read from the JWS payload, as an app built with an Xcode older than 27 does.
+        func jws(_ payload: String) -> String {
+            let b64 = Data(payload.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "h.\(b64).s"
+        }
+        check(Ownership.jwsPayloadHas(jws("{\"appRevocationDate\":1700000000000,\"x\":\"?>\"}"), key: "appRevocationDate"),
+              "revocation date in the payload: revoked")
+        check(!Ownership.jwsPayloadHas(jws("{\"bundleId\":\"a.b\"}"), key: "appRevocationDate"), "no revocation date: not revoked")
+        check(!Ownership.jwsPayloadHas(jws("{\"appRevocationDate\":null}"), key: "appRevocationDate"), "null: not revoked")
+        check(!Ownership.jwsPayloadHas("not a jws", key: "appRevocationDate"), "not a JWS: not revoked")
         let text = Json.text(ok)
         check(text.contains("\"owned\":true") && text.contains("appTransaction"), "serialises")
 

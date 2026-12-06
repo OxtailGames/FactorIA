@@ -50,7 +50,7 @@ enum Ownership {
         let record: AppRecord
         switch result {
         case .verified(let transaction):
-            record = AppRecord(verified: true, revoked: transaction.revocationDate != nil)
+            record = AppRecord(verified: true, revoked: appRevoked(transaction, jws: result.jwsRepresentation))
         case .unverified(_, let error):
             Host.shared.log(2, "the AppTransaction of this app did not verify on the device (\(error)): ownership is unknown, the proof goes to the validator")
             record = AppRecord(verified: false, revoked: false)
@@ -65,6 +65,30 @@ enum Ownership {
             if dlc.count >= maxDlc { break }
         }
         return answer(record, jws: result.jwsRepresentation, dlc: dlc)
+    }
+
+    /// Whether the App Store revoked the app (a refund or a family-sharing change). `AppTransaction.revocationDate` is
+    /// only in the SDK of Xcode 27 and later (back-deployed to iOS 16); built with an older Xcode, the same field is read
+    /// from the verified JWS payload (`appRevocationDate`, milliseconds).
+    @available(iOS 16.0, macOS 13.0, *)
+    static func appRevoked(_ transaction: AppTransaction, jws: String) -> Bool {
+        #if compiler(>=6.4)
+        return transaction.revocationDate != nil
+        #else
+        return jwsPayloadHas(jws, key: "appRevocationDate")
+        #endif
+    }
+
+    /// Whether the payload (the middle part) of a compact JWS holds a non-null `key`.
+    static func jwsPayloadHas(_ jws: String, key: String) -> Bool {
+        let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return false }
+        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64.append("=") }
+        guard let data = Data(base64Encoded: b64),
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let value = payload[key] else { return false }
+        return !(value is NSNull)
     }
 
     /// The engine accepts 1024 DLC entries; the answer stops there.
