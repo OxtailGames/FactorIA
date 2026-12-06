@@ -287,6 +287,13 @@ returns (`albedo`, `emission`) is taken as linear light, so a number you type in
 in the snippet when the scene may be linear (`pow(c, vec3(2.2))` is close enough). A texture you sample yourself gives what the GPU
 holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing changes.
 
+## The retro 3D look
+
+A mesh material is drawn with the retro look of its `MeshRenderer` and scene (vertex snapping, affine texture mapping, nearest filtering, colour depth
+and dither, linear fog; [Rendering: the retro 3D look](rendering/RENDERING_RETRO3D.md)) like the engine's own shader: the snap is applied to the
+position `vertex()` leaves, `fa_smp` is the nearest sampler where `filter` is `nearest`, and the colour depth quantises what `lighting()` and the fog
+leave. A full shader writes its own stages and is not affected.
+
 ## Node graphs
 
 A material can be built from nodes instead of GLSL. Add a `"graph"` to the `.material.json` and `material.graph.generate`

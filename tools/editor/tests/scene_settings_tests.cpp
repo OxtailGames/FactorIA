@@ -88,6 +88,17 @@ TEST_CASE("scene settings model: the groups place every serialized field once, t
     CHECK(groups.front().fields[0]->name == "skyColor");
     CHECK(groups.front().fields[2]->name == "skyMaterial");
     CHECK(groups.front().fields[3]->name == "skyMaterialParams");
+    // The fog group holds the linear fog fields, and the retro 3D fields have a group of their own.
+    for (const SettingsGroup& g : groups) {
+        if (g.title == "Fog") {
+            std::vector<std::string> fog;
+            for (const FieldInfo* f : g.fields) fog.push_back(f->name);
+            CHECK(std::count(fog.begin(), fog.end(), "fogMode") == 1);
+            CHECK(std::count(fog.begin(), fog.end(), "fogStart") == 1);
+            CHECK(std::count(fog.begin(), fog.end(), "fogEnd") == 1);
+        }
+        if (g.title == "Retro 3D") CHECK(g.fields.size() == 5);
+    }
 }
 
 TEST_CASE("scene settings model: values and defaults are JSON of the serialized fields") {

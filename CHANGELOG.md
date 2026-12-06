@@ -20,6 +20,12 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
   `image.export {indexed: true}` writes an indexed PNG (the document's palette order, or `palette`, or the picture's own
   colours; `tRNS` for transparency). The style rule `maxColorsPerSprite` reports pictures over a colour limit, and the
   `quantize` adjustment's `maxColors` reduces them.
+- **Retro 3D look (M80.4, runtime).** Per `MeshRenderer` (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDither`; inherit by default) and for the
+  whole game in `SceneSettings` (`retro3dVertexSnap`, `retro3dAffine`, `retro3dFilter`, `retro3dColorDepth`, `retro3dColorDither`): vertex snapping to a
+  grid of screen pixels, affine texture mapping, nearest texture filtering, a low colour depth with an optional 4x4 ordered dither. `SceneSettings.fogMode`
+  `linear` with `fogStart` and `fogEnd` is the draw-distance fog of early 3D consoles. All off by default and free when off: a scene that sets none
+  is drawn as before. `renderer.supports` row `retro3d`; docs/rendering/RENDERING_RETRO3D.md. The mesh template changed, so the twins of the
+  renderer's fixture materials were regenerated.
 
 ## 0.45.0
 

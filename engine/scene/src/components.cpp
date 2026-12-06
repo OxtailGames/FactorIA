@@ -2330,7 +2330,42 @@ void register_builtin_components(TypeRegistry& r) {
                "screen fraction 0..1 for screenSize (the impostor is drawn when the mesh covers LESS than this). "
                "0 (default) = never. Needs impostor; with impostor empty it is ignored and `factoria validate` "
                "warns. 0..100000. The switch cross-fades with the last LOD over lodCrossFade seconds.")
-        .range(0, 100000);
+        .range(0, 100000)
+        .field("vertexSnap", &MeshRenderer::vertexSnap,
+               "Retro 3D (docs/rendering/RENDERING_RETRO3D.md): snaps every vertex to a grid of screen pixels, as "
+               "early 3D "
+               "consoles did, so a slowly moving model wobbles. The value is the grid's height in pixels (the width "
+               "follows the picture's aspect): 240 snaps to the pixels of a 240-line picture, 0 = off, -1 (default) = "
+               "inherit SceneSettings.retro3dVertexSnap. -1 or 0..4096. The snap is done in the vertex stage of the "
+               "standard mesh program and of custom mesh materials (not of full-shader materials) and is free when "
+               "off; the shadow maps are not snapped (renderer.supports retro3d).")
+        .range(-1, 4096)
+        .enum_field("affine", &MeshRenderer::affine, {"inherit", "off", "on"},
+                    "Retro 3D: affine texture mapping, the texture coordinates interpolate linearly across the screen "
+                    "instead of across the surface, so a texture swims and bends on a large polygon seen at an "
+                    "angle (the look of early 3D consoles); more triangles hide it. inherit (default) = "
+                    "SceneSettings.retro3dAffine, off = perspective-correct, on = affine. Free when off; a "
+                    "full-shader material is not affected (renderer.supports retro3d).")
+        .enum_field("filter", &MeshRenderer::filter, {"inherit", "linear", "nearest"},
+                    "Retro 3D: how the textures of the standard mesh surface (base colour, normal, metallic-roughness, "
+                    "occlusion and emissive maps; fa_smp in a custom mesh material) are sampled. linear = smooth (the "
+                    "look of every scene made before this field), nearest = hard pixels. inherit (default) = "
+                    "SceneSettings.retro3dFilter. Both repeat (renderer.supports retro3d).")
+        .field("colorDepth", &MeshRenderer::colorDepth,
+               "Retro 3D: quantises the lit colour of the mesh to this many bits per colour channel (5 = the 15-bit "
+               "colour of early consoles), after lighting and fog. 0 = off, -1 (default) = inherit "
+               "SceneSettings.retro3dColorDepth. -1 or 0..8. In a scene with colorSpace linear the quantising is "
+               "done on the sRGB-encoded colour, so the steps look the same in both. It happens at the end of the "
+               "main mesh pass, before tonemap, exposure and bloom: with PostProcess on the steps of the final "
+               "image are not exactly 2^bits, and a colour above 1 (HDR) is clipped before the bloom. For exact "
+               "steps on the final image use the posterize post effect. A full-shader material is not "
+               "affected (renderer.supports retro3d).")
+        .range(-1, 8)
+        .enum_field("colorDither", &MeshRenderer::colorDither, {"inherit", "off", "on"},
+                    "Retro 3D: a 4x4 ordered (Bayer) dither added before colorDepth quantises, in screen pixels, so "
+                    "the steps of a gradient break into a pattern instead of bands. inherit (default) = "
+                    "SceneSettings.retro3dColorDither. Only matters where colorDepth is above 0. The same pattern "
+                    "every frame.");
 
     r.add<Light>("Light",
                  "A light source for 3D meshes. A directional light shines along the entity's forward direction (-Z "
@@ -4817,7 +4852,41 @@ void register_builtin_components(TypeRegistry& r) {
                      "(and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient "
                      "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
                      "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
-                     "docs/rendering/RENDERING_LIGHTMAPS.md.");
+                     "docs/rendering/RENDERING_LIGHTMAPS.md.")
+        .enum_field("fogMode", &SceneSettings::fogMode, {"exp2", "linear"},
+                    "How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared "
+                    "by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a "
+                    "straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored "
+                    "in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the "
+                    "volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is "
+                    "applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d).")
+        .field("fogStart", &SceneSettings::fogStart,
+               "Linear fog (fogMode linear): the distance from the camera in metres where the fog starts, "
+               "0..100000. Ignored with fogMode exp2.")
+        .range(0, 100000)
+        .field("fogEnd", &SceneSettings::fogEnd,
+               "Linear fog (fogMode linear): the distance in metres where the fog is complete, 0..100000. A value "
+               "not above fogStart switches the linear fog off. Ignored with fogMode exp2.")
+        .range(0, 100000)
+        .field("retro3dVertexSnap", &SceneSettings::retro3dVertexSnap,
+               "Whole-game default of MeshRenderer.vertexSnap (the retro 3D look, "
+               "docs/rendering/RENDERING_RETRO3D.md): the height in "
+               "pixels of the grid the vertices snap to, 0 (default) = off. 0..4096. A MeshRenderer.vertexSnap of 0 "
+               "or more replaces it for that mesh.")
+        .range(0, 4096)
+        .field("retro3dAffine", &SceneSettings::retro3dAffine,
+               "Whole-game default of MeshRenderer.affine: affine (screen-space linear) texture mapping. false "
+               "(default) = perspective-correct.")
+        .enum_field("retro3dFilter", &SceneSettings::retro3dFilter, {"linear", "nearest"},
+                    "Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear "
+                    "(default) = smooth, nearest = hard pixels.")
+        .field("retro3dColorDepth", &SceneSettings::retro3dColorDepth,
+               "Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is "
+               "quantised to, 1..8; 0 (default) = off. 0..8.")
+        .range(0, 8)
+        .field("retro3dColorDither", &SceneSettings::retro3dColorDither,
+               "Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth "
+               "quantises. false (default) = none. Only matters where the colour depth is above 0.");
 }
 
 void ensure_builtin_components() {

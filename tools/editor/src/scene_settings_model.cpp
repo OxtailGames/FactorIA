@@ -21,7 +21,10 @@ const std::vector<GroupSpec>& group_specs() {
          "What a 3D camera paints behind the scene: a two-colour gradient, or a sky material (a *.material.json of "
          "kind \"sky\") with its own params.",
          {"skyColor", "horizonColor", "skyMaterial", "skyMaterialParams"}},
-        {"Fog", "Distance fog: its colour and how fast it thickens (0 = no fog).", {"fogColor", "fogDensity"}},
+        {"Fog",
+         "Distance fog: its colour, and either the density of the exponential fog (0 = no fog) or, in linear mode, the "
+         "distances where it starts and is complete.",
+         {"fogColor", "fogMode", "fogDensity", "fogStart", "fogEnd"}},
         {"Lighting",
          "The light every lit visual gets before any light entity adds to it.",
          {"ambientLight", "lightScale"}},
@@ -30,6 +33,10 @@ const std::vector<GroupSpec>& group_specs() {
         {"Output",
          "How colour is computed and shown: gamma or linear lighting, and the HDR display.",
          {"colorSpace", "hdrOutput", "paperWhiteNits"}},
+        {"Retro 3D",
+         "The look of early 3D consoles for every mesh: vertices snapped to a pixel grid, affine textures, nearest "
+         "filtering and a reduced colour depth (a MeshRenderer can override each).",
+         {"retro3dVertexSnap", "retro3dAffine", "retro3dFilter", "retro3dColorDepth", "retro3dColorDither"}},
     };
     return specs;
 }

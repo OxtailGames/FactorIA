@@ -405,6 +405,16 @@ std::vector<FeatureDef> build_table() {
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
+        {"retro3d", "",
+         "The retro 3D look of the meshes (docs/rendering/RENDERING_RETRO3D.md; M80.4): vertex snapping to a pixel "
+         "grid, "
+         "affine texture mapping, nearest texture filtering, a low colour depth with an ordered dither, and the linear "
+         "draw-distance fog (SceneSettings.fogMode), set per MeshRenderer or for the whole scene "
+         "(SceneSettings.retro3d*). "
+         "Uniforms of the engine's mesh programs and of custom mesh materials, so every backend draws it and a scene "
+         "that sets none pays nothing; a full-shader material is not affected, and a reflection probe's or realtime GI "
+         "capture never is.",
+         nullptr},
         // Temporal antialiasing and upscalers of M76 (docs/UPSCALING.md): planned "M76" until each package draws its row. The
         // temporalAA effect has its own row below (the effects).
         {"motionVectors", "half",

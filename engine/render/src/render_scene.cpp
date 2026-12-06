@@ -10,6 +10,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/scene/retro3d.h"
 #include "color_space.h"
 #include "render_jobs.h"
 
@@ -417,6 +418,14 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                                 params ? sm.material->instancedKey : 0);
                 sm.paramsHash = en->paramsHash;
                 sm.colorsHash = en->colorsHash;
+            }
+            if (const std::uint64_t retroKey = retro3d_override_key(mr)) {
+                // M80.4: the retro values of a draw are uniforms, so two meshes whose MeshRenderer overrides differ never share an instanced
+                // draw. A mesh that overrides nothing (key 0) keeps its batches (and so every frame made before the fields existed).
+                std::uint64_t mixed = (std::uint64_t(sm.paramsHash) + 0x9e3779b97f4a7c15ull) ^ retroKey;
+                mixed *= 0xd6e8feb86659fd93ull;
+                mixed ^= mixed >> 32;
+                sm.paramsHash = std::size_t(mixed ? mixed : 1);
             }
             mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim);
             if (sm.anim) sm.lm = {};  // a skinned mesh is deformed: its baked light would not follow it
