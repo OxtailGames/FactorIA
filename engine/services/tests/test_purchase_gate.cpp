@@ -21,7 +21,8 @@ const char* kCatalog = R"({
   "products": [
     { "id": "gems_100", "type": "consumable", "title": "100 gems", "price": 0.99, "ids": { "fake": "com.studio.gems100" } },
     { "id": "remove_ads", "type": "nonConsumable", "title": "Remove ads", "price": 2.99 },
-    { "id": "extra_levels", "type": "nonConsumable", "title": "Extra levels", "price": 1.99 }
+    { "id": "extra_levels", "type": "nonConsumable", "title": "Extra levels", "price": 1.99 },
+    { "id": "bonus_pack", "type": "nonConsumable", "title": "Bonus pack", "price": 0.99 }
   ]
 })";
 
@@ -348,7 +349,7 @@ namespace {
 // Three purchases that the store still holds unfinished, so a restore has three entries (the middle one is the one the cases
 // below break). Returns the number of gate requests made so far.
 std::size_t buy_three(Game& g) {
-    for (const char* id : {"remove_ads", "extra_levels", "gems_100"}) {
+    for (const char* id : {"remove_ads", "extra_levels", "bonus_pack"}) {
         g.start_held("purchases.buy", Json::object({{"id", id}}));
         g.settle();
         g.gate->answer(ScriptedGate::granted(g.gate->held[g.gate->answered].request));
@@ -402,12 +403,15 @@ TEST_CASE("purchase gate: a restore entry that times out in Sent leaves the next
     REQUIRE(g.gate->held.size() == before + 2);  // the middle entry is with the gate, which never answers
     const PurchaseGateRequest middle = g.gate->held[before + 1].request;
     now += 10.0 + kPlatformGateGraceSeconds + 1.0;  // timeoutMs 10000 in the catalog
-    g.settle();
-    REQUIRE(g.gate->held.size() == before + 3);  // the last entry asked its token and was sent
+    CHECK(g.settle().empty());                      // the restore is not over: the last entry is still to be judged
+    REQUIRE(g.gate->held.size() == before + 3);     // the last entry asked its token and was sent
     const PurchaseGateRequest last = g.gate->held[before + 2].request;
     CHECK_FALSE(last.integrityToken.empty());
     CHECK(last.integrityToken != middle.integrityToken);
     CHECK(last.transactionId != middle.transactionId);
+    // The gate answers the middle request late (nothing changes), then the last one.
+    g.gate->answer(ScriptedGate::granted(middle));
+    CHECK(g.settle().empty());
     g.gate->answer(ScriptedGate::granted(last));
     const auto answers = g.settle();
     REQUIRE(answers.size() == 1);

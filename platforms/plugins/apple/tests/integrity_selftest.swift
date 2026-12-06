@@ -205,18 +205,18 @@ struct SelfTest {
         // ---- a slow attestKey has a deadline of its own, and the call behind it is not stuck
         do {
             let p = FakeProvider(), s = FakeStore()
-            p.attestHangSeconds = 0.8
-            let integrity = Integrity(provider: p, store: s, attestSeconds: 0.2)
+            p.attestHangSeconds = 3.0  // far above the deadline, so a loaded machine cannot make the two meet
+            let integrity = Integrity(provider: p, store: s, attestSeconds: 0.3)
             let started = Date()
             let f = await failure { _ = try await integrity.token(challenge: nonceA) }
             let took = Date().timeIntervalSince(started)
             check(f?.code == .network && f?.message.contains("did not answer") == true, "a slow attestKey is `network`")
-            check(took < 0.6, "the caller is not held until the slow call ends (took \(took))")
+            check(took < 2.0, "the caller is not held until the slow call ends (took \(took))")
             check(s.items[Integrity.keyName] != nil && s.items[Integrity.attestationName] == nil, "the key is kept, nothing is half-stored")
             p.attestHangSeconds = 0
             let d = decode(try! await integrity.token(challenge: nonceB))
             check(d["keyId"] as? String == "key1==" && p.keys == 1, "the next call attests the same key")
-            try? await Task.sleep(nanoseconds: 900_000_000)  // the slow call ends and its answer is dropped
+            try? await Task.sleep(nanoseconds: 3_300_000_000)  // the slow call ends and its answer is dropped
             check(String(data: s.items[Integrity.challengeName] ?? Data(), encoding: .utf8) == nonceB, "the late answer changed nothing")
         }
         // ---- a call the engine gave up on (its task was cancelled) stops before it makes a key

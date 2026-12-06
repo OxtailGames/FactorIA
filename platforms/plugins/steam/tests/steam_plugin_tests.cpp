@@ -1502,7 +1502,14 @@ TEST_CASE("steam services: ownership still answers when the ticket does not come
     CHECK_FALSE(silent["value"].contains("validatorError"));  // no proof was offered, so nothing was refused
     CHECK(gate->seen.empty());
     CHECK(mock.called("CancelAuthTicket 7001"));
-    CHECK(has(logs_since(seq), "did not give a session ticket in time"));
+    // warn_once is per process: an earlier test may have used this warning up, so the sentence comes once at most in this one.
+    const auto count_in = [](const std::string& text, const std::string& what) {
+        int n = 0;
+        for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+        return n;
+    };
+    const std::string ticketWarning = "did not give a session ticket in time";
+    CHECK(count_in(logs_since(seq), ticketWarning) <= 1);
 
     // Steam answers the ticket with an error, and refuses to start one: the same answer; the warning came once already.
     mock.set(Json{{"ticketResult", 3}});
@@ -1519,6 +1526,7 @@ TEST_CASE("steam services: ownership still answers when the ticket does not come
     CHECK(gate->seen.empty());
     const std::string logs = logs_since(seq);
     CHECK_FALSE(has(logs, "EResult 3"));  // one warning in all, the first
+    CHECK(count_in(logs, ticketWarning) <= 1);
     CHECK_FALSE(has(logs, "gave no session ticket"));
     expect_clean(s, mock);
 }

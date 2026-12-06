@@ -48,7 +48,11 @@ final class KeychainStore: SecretStore {
     init(service: String = "factoria.appattest") { self.service = service }
 
     private func query(_ name: String) -> [String: Any] {
+        #if os(macOS)
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
+        #else
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
+        #endif
         #if os(macOS)
         // The data protection keychain (the one iOS has): without it a Mac app uses the file-based login keychain, which asks the
         // player for a password after a lock and has no AfterFirstUnlock class.
@@ -68,9 +72,16 @@ final class KeychainStore: SecretStore {
         return out as? Data
     }
 
-    /// Any other answer than "found" and "not there" (errSecInteractionNotAllowed before the first unlock, errSecNotAvailable...).
+    /// Any other answer than "found" and "not there". Only a keychain that is closed for now (errSecInteractionNotAllowed before the
+    /// first unlock, errSecAuthFailed) is `unavailable` with "unlock the device"; any other status (-34018 errSecMissingEntitlement: the
+    /// app has no keychain access, ...) is a `failed` that names the status, because unlocking changes nothing for it.
     static func unreadable(_ status: OSStatus) -> Failure {
-        Failure(.unavailable, "the keychain cannot be read now (error \(status)), so the App Attest key cannot be looked up",
+        if status != errSecInteractionNotAllowed && status != errSecAuthFailed {
+            return Failure(.failed, "the keychain cannot be read (error \(status)), so the App Attest key cannot be looked up",
+                           hint: "The app needs keychain access (a signed app; on macOS a profile with the keychain-access-groups entitlement when "
+                               + "sandboxed). Nothing was changed: making a new key now would be a second key for this install, and Apple limits that.")
+        }
+        return Failure(.unavailable, "the keychain cannot be read now (error \(status)), so the App Attest key cannot be looked up",
                 hint: "Unlock the device once after a restart and try again; the keychain stays closed until then. Nothing was changed: "
                     + "making a new key now would be a second key for this install, and Apple limits that.")
     }
@@ -224,9 +235,10 @@ actor Integrity {
             keyId = text
         } else {
             keyId = try await provider.generateKey()
-            try Task.checkCancellation()
+            // Stored before the cancellation check: Apple limits the keys of an install, so a key that was made is never thrown away.
             forget()  // an attestation or challenge left from an earlier key does not belong to this one
             guard store.write(Integrity.keyName, Data(keyId.utf8)) else { throw keychainFailure() }
+            try Task.checkCancellation()
         }
 
         let attestation: Data
