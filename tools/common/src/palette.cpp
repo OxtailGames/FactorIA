@@ -29,8 +29,8 @@ Result<std::array<std::uint8_t, 3>> parse_colour(const std::string& text, std::s
 
 }  // namespace
 
-Result<Palette> load_palette(const Json& spec, const ImportLimits& limits) {
-    Palette palette;
+Result<RgbPalette> load_palette(const Json& spec, const ImportLimits& limits) {
+    RgbPalette palette;
     if (spec.is_array()) {
         for (std::size_t i = 0; i < spec.size(); ++i) {
             if (!spec[i].is_string())
@@ -68,7 +68,7 @@ Result<Palette> load_palette(const Json& spec, const ImportLimits& limits) {
     return palette;
 }
 
-Image quantize_to_palette(const Image& src, const Palette& palette) {
+Image quantize_to_palette(const Image& src, const RgbPalette& palette) {
     Image out = src;
     if (palette.empty()) return out;
     std::unordered_map<std::uint32_t, std::size_t> nearest;  // flat areas repeat the same colour thousands of times

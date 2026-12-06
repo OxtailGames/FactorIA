@@ -30,6 +30,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "compress_internal.h"
 
@@ -312,6 +313,80 @@ std::vector<std::uint8_t> encode_png_rgb(const Image& img) {
         v->insert(v->end(), p, p + size);
     };
     stbi_write_png_to_func(write, &out, img.width, img.height, 3, rgb.data(), img.width * 3);
+    return out;
+}
+
+std::vector<std::uint8_t> encode_png_indexed(int width, int height, std::span<const std::uint8_t> indices,
+                                             const Palette& palette) {
+    std::vector<std::uint8_t> out;
+    const std::size_t colors = palette.colors.size();
+    if (width < 1 || height < 1 || colors == 0 || colors > kMaxPaletteColors) return out;
+    const std::uint64_t pixels = std::uint64_t(width) * std::uint64_t(height);
+    if (indices.size() != pixels) return out;
+    for (std::uint8_t index : indices)
+        if (index >= colors) return out;
+    const int depth = colors <= 2 ? 1 : colors <= 4 ? 2 : colors <= 16 ? 4 : 8;
+    const std::uint64_t rowBytes = (std::uint64_t(width) * std::uint64_t(depth) + 7) / 8;
+    const std::uint64_t rawBytes =
+        (rowBytes + 1) * std::uint64_t(height);  // each row is a filter byte and the packed pixels
+    if (rawBytes > std::uint64_t(std::numeric_limits<int>::max()) / 2) return out;
+    std::vector<std::uint8_t> raw(std::size_t(rawBytes), 0);  // filter type 0 (none) on every row
+    const int perByte = 8 / depth;
+    for (int y = 0; y < height; ++y) {
+        std::uint8_t* row = &raw[std::size_t(y) * std::size_t(rowBytes + 1)] + 1;
+        for (int x = 0; x < width; ++x) {
+            const int shift = 8 - depth * (x % perByte + 1);
+            row[x / perByte] = std::uint8_t(row[x / perByte] |
+                                            (indices[std::size_t(y) * std::size_t(width) + std::size_t(x)] << shift));
+        }
+    }
+    int zlen = 0;
+    unsigned char* zlib = stbi_zlib_compress(raw.data(), int(raw.size()), &zlen, stbi_write_png_compression_level);
+    if (!zlib) return out;
+    auto be32 = [&](std::uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8) out.push_back(std::uint8_t(v >> shift));
+    };
+    // length, tag, data, CRC of tag and data
+    auto chunk = [&](const char* tag, const std::uint8_t* data, std::size_t size) {
+        be32(std::uint32_t(size));
+        const std::size_t from = out.size();
+        out.insert(out.end(), tag, tag + 4);
+        out.insert(out.end(), data, data + size);
+        be32(stbiw__crc32(out.data() + from, int(size + 4)));
+    };
+    static const std::uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    out.insert(out.end(), signature, signature + 8);
+    const std::uint8_t header[13] = {std::uint8_t(width >> 24),
+                                     std::uint8_t(width >> 16),
+                                     std::uint8_t(width >> 8),
+                                     std::uint8_t(width),
+                                     std::uint8_t(height >> 24),
+                                     std::uint8_t(height >> 16),
+                                     std::uint8_t(height >> 8),
+                                     std::uint8_t(height),
+                                     std::uint8_t(depth),
+                                     3,
+                                     0,
+                                     0,
+                                     0};
+    chunk("IHDR", header, sizeof(header));
+    std::vector<std::uint8_t> plte;
+    std::size_t transparent = 0;  // entries of tRNS: up to the last colour that is not opaque
+    for (std::size_t i = 0; i < colors; ++i) {
+        plte.push_back(palette.colors[i].r);
+        plte.push_back(palette.colors[i].g);
+        plte.push_back(palette.colors[i].b);
+        if (palette.colors[i].a != 255) transparent = i + 1;
+    }
+    chunk("PLTE", plte.data(), plte.size());
+    if (transparent > 0) {
+        std::vector<std::uint8_t> trns;
+        for (std::size_t i = 0; i < transparent; ++i) trns.push_back(palette.colors[i].a);
+        chunk("tRNS", trns.data(), trns.size());
+    }
+    chunk("IDAT", zlib, std::size_t(zlen));
+    STBIW_FREE(zlib);
+    chunk("IEND", nullptr, 0);
     return out;
 }
 

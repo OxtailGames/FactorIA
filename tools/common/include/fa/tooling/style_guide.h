@@ -44,7 +44,7 @@ struct StyleIgnoreRule {
 struct StyleGuide {
     std::string prompt;                   // appended to every image prompt
     std::vector<std::string> references;  // project-relative images sent with every image request
-    std::optional<Palette> palette;       // the colours of the style (also the palette lock of assets.generate_image)
+    std::optional<RgbPalette> palette;    // the colours of the style (also the palette lock of assets.generate_image)
     std::optional<StyleOutline> outline;
     std::optional<double>
         lightDirection;  // degrees: direction TOWARDS the light, counter-clockwise from +x (right), [0, 360)

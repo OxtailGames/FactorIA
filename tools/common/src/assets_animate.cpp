@@ -49,7 +49,7 @@ std::string layer_path(const std::string& rel, const std::string& layer) {
 }
 
 // The colour a brightness (0 dark .. 1 bright) has on a ramp: the ramp's colours blended between neighbours.
-std::array<double, 3> ramp_colour(const Palette& ramp, double u) {
+std::array<double, 3> ramp_colour(const RgbPalette& ramp, double u) {
     const double x = std::clamp(u, 0.0, 1.0) * double(ramp.size() - 1);
     const std::size_t i = std::min(ramp.size() - 2, std::size_t(x));
     const double f = x - double(i);
@@ -62,7 +62,7 @@ std::array<double, 3> ramp_colour(const Palette& ramp, double u) {
 
 // Recolours a picture by brightness: the darkest pixel takes the first colour of the ramp, the brightest the last. The brightness is
 // absolute (not scaled to the picture), so a pulse that gets brighter over the frames still does on the sheet; alpha is kept.
-Image map_to_ramp(const Image& src, const Palette& ramp) {
+Image map_to_ramp(const Image& src, const RgbPalette& ramp) {
     Image out = src;
     for (std::size_t i = 0; i + 3 < out.rgba.size(); i += 4) {
         if (out.rgba[i + 3] == 0) continue;
@@ -366,7 +366,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     }
     if (style == "none" && a.contains("styleStrength"))
         warn("styleStrength only matters with a `style`; it was ignored.");
-    std::optional<Palette> palette;
+    std::optional<RgbPalette> palette;
     std::vector<std::string> inputs;
     if (a.contains("palette") && !a["palette"].is_null()) {
         ProjectRootGuard root(projectDir);
@@ -380,7 +380,7 @@ Json animate(const std::string& projectDir, const Json& a) {
     }
 
     // ---- the ramp: the effect's colours from dark to bright ----
-    Palette ramp;
+    RgbPalette ramp;
     if (a.contains("ramp") && !a["ramp"].is_null()) {
         const Json& spec = a["ramp"];
         const std::string rampHint =
