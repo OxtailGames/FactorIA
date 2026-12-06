@@ -125,7 +125,8 @@ server sends no `Content-Length`) and `{{favicon}}` (`favicon.png`, or `data:,` 
   On a phone or tablet, a `TextField` with focus makes the browser show its keyboard through a hidden `<input>`; iOS Safari
   may need a second tap on the field. Details: [TEXT.md](../TEXT.md#typing-text). A gamepad alone types with the on-screen
   keyboard of [MENUS.md](../MENUS.md).
-- **The icon** is only the tab's: the export scales the game's `icon` (the top-level one; there is no `export.web` section)
+- **The icon** is only the tab's: the export scales the game's `icon` (the top-level one; the `export.web` section is about hosts, see
+  [Where the game may run](#where-the-game-may-run-exportweb))
   into `favicon.png`, 64x64, and the page links it. A game without an icon gets an empty icon (`data:,`, so a host without a
   favicon logs no 404), and no "No icon" warning; an icon file that cannot be read is a warning. The `platforms` list of
   `factoria.json` is not checked for `web`.
@@ -150,6 +151,40 @@ with its raw size and about its gzip size (the deflate size the zip holds plus t
 not measured), the total, and how long that total takes to download at 1, 5, 20 and 100 Mbit/s (`webFiles`, `webBytes`,
 `webGzipBytes` and `webDownloadSeconds` in `--json`). The times assume the host serves the files compressed; without that
 the raw total is what travels.
+
+### Where the game may run: `export.web`
+
+```json
+"export": { "web": {
+  "allowedHosts": ["games.example.com", "*.itch.zone"],
+  "fallbackUrl": "https://example.com/play",
+  "frameAncestors": ["https://itch.io"]
+} }
+```
+
+All three keys are optional; without `export.web` the page runs on any host and any page may frame it.
+
+- `allowedHosts`: the hosts the player runs on, each an exact host (`example.com`, `games.example.com:8080`) or
+  `*.example.com` (any subdomain at any depth, not `example.com` itself). The player compares them with the address bar's
+  host, case-insensitively, ignoring a trailing dot. An entry without a port allows every port; an entry with a port allows
+  only that one, and the browser leaves out a scheme's default port (80, 443), so write those without it. An IPv6 host is
+  written in brackets (`[::1]`). An internationalized name is compared as given, so write it as the browser reports it
+  (`xn--...`). Write the host only: a URL (`https://example.com/play`) is an error that says which host to write. On any other
+  host the player does not start the game: it sends the page to `fallbackUrl`, or shows a message with the allowed hosts. A
+  store that serves the game from its own domain needs its host listed (itch.io frames it from a `*.itch.zone` address).
+  Empty or absent: any host.
+- `fallbackUrl`: the page people land on from a host that is not allowed, an `https` address (plain `http` only for
+  `localhost`, `127.0.0.1` and `[::1]`, to try it on your computer).
+- `frameAncestors`: origins that may show the game in an iframe (`https://itch.io`; `https://*.itch.zone` accepts a wildcard
+  host; no path). Written as the `frame-ancestors` of the host headers the export generates (`_headers` for Netlify and
+  Cloudflare Pages, `vercel.json`); empty or absent means only the page's own origin. A host that cannot set headers
+  (GitHub Pages) and `singleFile` pages cannot carry them.
+
+The settings travel in the `factoria.json` inside `game.pak` (nothing of `export` is left out of the pack), and the player
+enforces them from 0.45.0. A release export signs the pack, so editing them needs the project's key; with
+`export.protect.sign` off anyone can edit them. Either way this keeps a copy of the page from running on another host for
+people who do not look inside it: it is not DRM. `factoria validate` checks the three keys and `save_export_settings`
+keeps them.
 
 ### One HTML file: `singleFile`
 

@@ -97,7 +97,9 @@ folder. `add_backend` writes **480** (Spacewar, Valve's test app: any Steam acco
 stats and a leaderboard to try). For your own game put its app id there and sign in to an account that owns it. The
 plugin hands the number to Steam; **`factoria export` never copies `steam_appid.txt`**, because a game started from the
 Steam client gets its app id from Steam, and a shipped file would make it run as the wrong game. (A shipped game that is
-started outside Steam cannot start Steam and runs without platform services.)
+started outside Steam asks Steam to start it with the app id of `export.steam.appId` in `factoria.json`; a `--release`
+export that ships this plugin requires that by default, `export.steam.requireSteam` turns it off: see
+[EXPORTING_STORES.md](../exporting/EXPORTING_STORES.md#steam). The player enforces it from 0.45.0.)
 
 **Starting.** When the plugin loads it opens the library, starts Steam (`SteamAPI_InitFlat`, `SteamAPI_Init` on an older
 library), and takes over Steam's callbacks (manual dispatch: it calls Steam once per engine frame itself, never

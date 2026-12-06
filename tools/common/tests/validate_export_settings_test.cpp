@@ -146,3 +146,46 @@ TEST_CASE("validate: save_export_settings output validates") {
     CHECK(r.ok);
     CHECK(r.warnings.empty());
 }
+
+TEST_CASE("validate: export.steam, export.web and export.android.signingCerts") {
+    testing::TempDir tmp;
+    const std::string dir = new_project(tmp);
+    patch_project(dir, R"({"export": {"steam": {"appId": 480}, "web": {"allowedHosts": ["example.com", "*.itch.zone"],
+                           "fallbackUrl": "https://example.com/play", "frameAncestors": ["https://itch.io"]},
+                           "android": {"signingCerts": ["AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89"]}}})");
+    const ValidationReport good = validate_project(dir);
+    CHECK(good.ok);
+    CHECK(good.errors.empty());
+    CHECK(good.warnings.empty());
+
+    patch_project(
+        dir, R"({"export": {"steam": {"requireSteam": true, "appid": 3}, "web": {"allowedHosts": ["https://a.com/x"],
+                           "fallbackUrl": "http://a.com", "frameAncestors": ["itch.io"], "fallbck": 1},
+                           "android": {"signingCerts": ["abcd"]}}})");
+    const ValidationReport r = validate_project(dir);
+    CHECK_FALSE(r.ok);
+    for (const char* ptr : {"/export/web/allowedHosts/0", "/export/web/fallbackUrl", "/export/web/frameAncestors/0",
+                            "/export/android/signingCerts/0"}) {
+        INFO("pointer ", ptr);
+        auto found = at(r.errors, ptr);
+        REQUIRE_FALSE(found.empty());
+        CHECK_FALSE(found[0]->hint.empty());
+    }
+    // appId is still 480 from the first patch (json_merge keeps it), so requireSteam is fine; the typo only warns.
+    CHECK(at(r.errors, "/export/steam/requireSteam").empty());
+    auto typo = at(r.warnings, "/export/steam/appid");
+    REQUIRE(typo.size() == 1);
+    CHECK(typo[0]->hint.find("Did you mean 'appId'?") != std::string::npos);
+    CHECK(at(r.warnings, "/export/web/fallbck").size() == 1);
+}
+
+TEST_CASE("validate: requireSteam true without an appId is an error that says where to find it") {
+    testing::TempDir tmp;
+    const std::string dir = new_project(tmp);
+    patch_project(dir, R"({"export": {"steam": {"requireSteam": true}}})");
+    const ValidationReport r = validate_project(dir);
+    CHECK_FALSE(r.ok);
+    auto found = at(r.errors, "/export/steam/requireSteam");
+    REQUIRE(found.size() == 1);
+    CHECK(found[0]->hint.find("Steamworks") != std::string::npos);
+}

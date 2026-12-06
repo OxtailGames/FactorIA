@@ -6,10 +6,15 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Export settings for stores and the web.** `export.steam` (`appId`, `requireSteam`), `export.web` (`allowedHosts`,
+  `fallbackUrl`, `frameAncestors`) and `export.android.signingCerts` (SHA-256 fingerprints, `AA:BB:..` or plain hex) are read,
+  checked with a JSON pointer and a hint, saved and described in the project schema; `fa::web_host_allowed`
+  (`fa/core/web_host.h`) is the host matcher the web player uses.
 - **A CBOR reader in the engine core.** `fa/core/cbor.h` (`cbor_decode`) reads RFC 8949 data from untrusted bytes with
   limits on size, nesting and item count; it is what the validator will use to read Apple App Attest attestation objects.
   It refuses indefinite lengths, repeated map keys, text that is not UTF-8 and bytes after the item, and has its own fuzz
   target (`cbor`).
+
 - **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
   it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
   pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of
