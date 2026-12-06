@@ -425,6 +425,14 @@ std::vector<FeatureDef> build_table() {
          "the HUD drawn at the output resolution. Needs no float targets, every GPU backend. Pixel-perfect games "
          "keep the plain nearest scaling.",
          nullptr},
+        {"lowRes", "",
+         "Low-resolution rendering (render.lowRes, M80.1): the game is drawn at a fixed console-like size (320x240, "
+         "256x224...) and scaled to the window by whole pixels (integer), by aspect (fit) or to fill (stretch), with "
+         "a nearest, sharp-bilinear or linear filter; the HUD is drawn into the low picture or over it at the design "
+         "size. One fragment pass and plain texture reads, so every backend has it, the sharp-bilinear filter "
+         "included (no separate row). While it is on the render scale and the upscalers are ignored. Off allocates "
+         "nothing.",
+         nullptr},
         {"temporalUpscaler", "",
          "The temporal upscaler (render.upscaler mode \"temporal\", also picked by \"auto\"): while the game is drawn "
          "below the output size the camera is jittered at the render resolution and the frames are accumulated into a "

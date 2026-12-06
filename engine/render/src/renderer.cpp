@@ -770,6 +770,9 @@ void Renderer::set_render_scale(float scale, float baseScale) {
     scale = std::min(scale, kMaxRenderScale);
     if (!(baseScale >= kMinRenderScale)) baseScale = scale;  // 0 (and a NaN): no dynamic part
     baseScale = std::min(baseScale, kMaxRenderScale);
+    impl_->requestedScale = scale;  // kept while render.lowRes is on (it wins: the scale is not read until it is off)
+    impl_->requestedBase = baseScale;
+    if (impl_->lowActive) return;
     const bool dynamicStep =
         baseScale == impl_->renderBaseScale;  // only the dynamic part moved: the history of the upscaler lives on
     impl_->renderBaseScale = baseScale;
@@ -790,6 +793,29 @@ void Renderer::take_gpu_frame_ms(std::vector<double>& out) {
     out.insert(out.end(), impl_->gpuFrameMs.begin(), impl_->gpuFrameMs.end());
     impl_->gpuFrameMs.clear();
 }
+void Renderer::set_low_res(const render::LowResSettings& settings) {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    const bool wasActive = im.lowActive;
+    im.lowRes = settings;
+    im.lowActive = settings.enabled;
+    if (!initialized() || im.targetW <= 0 || im.targetH <= 0) return;
+    // The picture is made again only when its size changes (a change of scaling, filter, pixel aspect or hud is read at draw time).
+    bool remake = wasActive != im.lowActive;
+    if (im.lowActive && !remake) {
+        const render::LowResSize s = im.low_size();
+        remake = std::max(1, s.w) != im.physW || std::max(1, s.h) != im.physH;
+    }
+    if (!remake) return;
+    im.shadowTargetFailed = false;
+    im.create_targets(im.targetW, im.targetH);
+}
+const render::LowResSettings& Renderer::low_res() const {
+    static const render::LowResSettings kOff;
+    return impl_ ? impl_->lowRes : kOff;
+}
+int Renderer::render_width() const { return impl_ ? impl_->physW : 0; }
+int Renderer::render_height() const { return impl_ ? impl_->physH : 0; }
 void Renderer::set_upscale_stage(bool on) {
     if (!initialized() || impl_->upscaleStage == on) return;
     impl_->upscaleStage = on;
@@ -1332,14 +1358,14 @@ std::optional<Renderer::RenderTargetView> Renderer::render_target_view(World& wo
 
 Vec2 Renderer::framebuffer_to_design(Vec2 fb, int fbW, int fbH, ScaleMode mode) const {
     int tw = impl_ ? impl_->targetW : fbW, th = impl_ ? impl_->targetH : fbH;
-    Viewport vp = compute_viewport(mode, fbW, fbH, tw, th);
+    Viewport vp = impl_ ? impl_->present_viewport(mode, fbW, fbH) : compute_viewport(mode, fbW, fbH, tw, th);
     if (vp.w <= 0 || vp.h <= 0) return fb;
     return {(fb.x - vp.x) / vp.w * float(tw), (fb.y - vp.y) / vp.h * float(th)};
 }
 
 Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) const {
     int tw = impl_ ? impl_->targetW : fbW, th = impl_ ? impl_->targetH : fbH;
-    Viewport vp = compute_viewport(mode, fbW, fbH, tw, th);
+    Viewport vp = impl_ ? impl_->present_viewport(mode, fbW, fbH) : compute_viewport(mode, fbW, fbH, tw, th);
     if (vp.w <= 0 || vp.h <= 0 || tw <= 0 || th <= 0) return d;
     return {vp.x + d.x / float(tw) * vp.w, vp.y + d.y / float(th) * vp.h};
 }
@@ -1744,7 +1770,17 @@ void Renderer::set_import_limits(const ImportLimits& limits) {
 }
 
 void Renderer::set_scale_mode(ScaleMode mode) {
-    if (impl_) impl_->scaleMode = mode;
+    if (!impl_) return;
+    const bool expandChanged = (mode == ScaleMode::Expand) != (impl_->scaleMode == ScaleMode::Expand);
+    impl_->scaleMode = mode;
+    // With low-resolution rendering "expand" gives the picture the window's shape (render::low_res_size): its size is made again.
+    if (expandChanged && impl_->lowActive && initialized() && impl_->targetW > 0 && impl_->targetH > 0) {
+        const render::LowResSize s = impl_->low_size();
+        if (std::max(1, s.w) != impl_->physW || std::max(1, s.h) != impl_->physH) {
+            impl_->shadowTargetFailed = false;
+            impl_->create_targets(impl_->targetW, impl_->targetH);
+        }
+    }
 }
 
 // The measuring of a run with no renderer is the same code (fa/render/text_measure.h, font_set.h): shaping and sizes come from the

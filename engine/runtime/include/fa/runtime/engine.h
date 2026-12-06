@@ -399,6 +399,8 @@ public:
     std::string set_render_scale(double scale) override;
     std::string set_upscaler(const Json& value, const std::string& where = "window.upscaler")
         override;  // window.upscaler / render.upscaler: also the renderer's
+    // window.lowRes / the project's render.lowRes (M80.1): also the renderer's; the render scale and the stage follow (apply_render_scale).
+    std::string set_low_res(const Json& value, const std::string& where = "window.lowRes") override;
     // render.latency (M78, docs/LATENCY.md): the low-latency setting {mode, boost}. A change is applied to the renderer at once; an error is
     // returned and nothing changes. Without a renderer (graphics=false, headless) the value is only remembered.
     std::string set_latency(const Json& value, const std::string& where = "render.latency");

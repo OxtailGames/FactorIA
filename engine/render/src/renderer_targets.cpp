@@ -6,12 +6,39 @@
 
 namespace fa {
 
+render::LowResSize Renderer::Impl::low_size() const {
+    return render::low_res_size(lowRes, targetW, targetH, scaleMode == ScaleMode::Expand);
+}
+
+// Where the finished picture lands in a window of fbW x fbH. The low-resolution picture sent straight to the window is placed by its own scaling
+// rule (render.lowRes.scaling, the pixel aspect); every other picture is the design size (the render scale only changes how many texels it has)
+// and is placed by the display's scale mode. The pointer mapping uses this too, so a click lands where the picture shows it.
+Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) const {
+    if (low_direct() && fbW > 0 && fbH > 0 && physW > 0 && physH > 0) {
+        const render::LowResPlacement p =
+            render::low_res_placement(lowRes.scaling, physW, physH, lowRes.pixelAspect, fbW, fbH);
+        if (p.w > 0 && p.h > 0) return {float(p.x), float(p.y), float(p.w), float(p.h), p.scaleY};
+    }
+    return compute_viewport(mode, fbW, fbH, targetW, targetH);
+}
+
 void Renderer::Impl::create_targets(int w, int h, bool settle) {
     destroy_targets();
     targetW = std::max(1, w);
     targetH = std::max(1, h);
-    physW = std::max(1, int(std::lround(double(targetW) * renderScale)));
-    physH = std::max(1, int(std::lround(double(targetH) * renderScale)));
+    if (lowActive) {
+        // An absolute size: the render scale is what it amounts to at the design size (the glyphs and the CameraViews follow it), the player's
+        // scale and the dynamic resolution are not read.
+        const render::LowResSize s = low_size();
+        physW = std::max(1, s.w);
+        physH = std::max(1, s.h);
+        renderScale = renderBaseScale = std::min(float(physW) / float(targetW), float(physH) / float(targetH));
+    } else {
+        renderScale = requestedScale;
+        renderBaseScale = requestedBase;
+        physW = std::max(1, int(std::lround(double(targetW) * renderScale)));
+        physH = std::max(1, int(std::lround(double(targetH) * renderScale)));
+    }
     make_game_targets();
     // A GPU can list a float format as renderable and still refuse these images: GLES3/WebGL2 with multisampling but without
     // EXT_color_buffer_float, a framebuffer the driver calls incomplete (sokol marks the image or the attachment view

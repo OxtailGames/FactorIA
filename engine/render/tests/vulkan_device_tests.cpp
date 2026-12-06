@@ -1262,7 +1262,7 @@ TEST_CASE("vulkan: the engine's blit shader (sokol-shdc SPIR-V) copies a texture
     REQUIRE_MESSAGE(dev->state(linear) == ResourceState::Valid, all_errors(*dev));
     // vs: flip.x 0 (a top-down source), region zw 0 (the whole source); fs: encode.x 0 (the texel as it is).
     const std::array<float, 8> vsParams{};
-    const std::array<float, 8> fsParams{};
+    const std::array<float, 12> fsParams{};  // blit_fs_params: encode, then the sharp-bilinear vec4
     auto blit = [&](View src, Sampler smp, int width, int height) {
         const Target dst = make_target(*dev, Attach::Color, width, height, PixelFormat::Rgba8);
         CommandList& list = dev->begin_commands("blit");
@@ -1865,9 +1865,10 @@ TEST_CASE("vulkan: the command list says what is wrong, skips what depends on it
 
     step = "bindings";
     const std::array<float, 8> blitParams{};
+    const std::array<float, 12> blitFsParams{};
     list.set_pipeline(blit);
     list.set_uniforms(0, Range{blitParams.data(), sizeof blitParams});
-    list.set_uniforms(1, Range{blitParams.data(), sizeof blitParams});
+    list.set_uniforms(1, Range{blitFsParams.data(), sizeof blitFsParams});
     list.draw(0, 3);
     CHECK(contains(last_error(*dev), "reads buffers, views or samplers and set_bindings was not called since"));
     Bindings b;
