@@ -141,6 +141,9 @@ How it combines with the rest:
   (`window.upscaler.effectiveMode` is `stretch`). `display.scaleMode` is replaced by `scaling` for the picture.
 - **Keep the design's aspect equal to the low resolution's** (a 4:3 design for 320x240): the camera's view is the design's, so another
   aspect shows the same view scaled unevenly to the low-resolution picture.
+- **`hud` `native` with another aspect**: under `integer` or `fit` the low picture is letterboxed inside the design image, but the
+  pointer mapping still maps the whole design to the window, so clicks on the world are offset. When the design's aspect is not the
+  low resolution's, use `hud` `low`, `scaling` `stretch`, or a design size with the low resolution's aspect.
 - **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
   with `hud` `native`); one taken at a scale (`scale`, `--render-scale`, the video recorder) is drawn without the low resolution, as
   a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture.
