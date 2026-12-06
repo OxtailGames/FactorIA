@@ -113,7 +113,8 @@ TEST_CASE("web host: a wildcard never covers an IP address") {
     CHECK_FALSE(allowed("a.1.2.3", {"*.1.2.3"}));
     CHECK_FALSE(allowed("9.1.2.3", {"*.1.2.3"}));
     CHECK_FALSE(allowed("9.1.2.3.4", {"*.1.2.3.4"}));
-    CHECK_FALSE(allowed("a.example.1", {"*.example.1"}));  // the last label is numeric: a browser reads it as an address
+    CHECK_FALSE(
+        allowed("a.example.1", {"*.example.1"}));  // the last label is numeric: a browser reads it as an address
     CHECK(allowed("a.example.com", {"*.example.com"}));
     CHECK(allowed("a.example.c0m", {"*.example.c0m"}));
 }

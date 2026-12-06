@@ -530,7 +530,8 @@ int startup_error(const std::string& text) {
         const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
         std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 1, L'\0');
         if (length > 0) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), length);
-        MessageBoxW(nullptr, wide.c_str(), L"Cannot start the game", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+        MessageBoxW(nullptr, wide.c_str(), L"Cannot start the game",
+                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     }
 #endif
     return 1;
