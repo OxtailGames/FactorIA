@@ -1304,6 +1304,43 @@ TEST_CASE("export settings: export.web hosts, fallbackUrl and frameAncestors") {
         CHECK_FALSE(i->hint.empty());
         CHECK(r.settings.web.fallbackUrl.empty());
     }
+    // Hosts the browser can never report: a port with a leading zero, a scheme's default port, an IPv6 address that is not in
+    // its shortest form, a wildcard on an IP address.
+    for (const char* bad : {"\"example.com:08080\"", "\"example.com:80\"", "\"example.com:443\"", "\"[::1]:0443\"",
+                            "\"[0:0:0:0:0:0:0:1]\"", "\"[::0001]\"", "\"[::FFFF:1.2.3.4]\"", "\"[1:2:3]\"",
+                            "\"[::1]x\"", "\"*.1.2.3\"", "\"*.10.0.0.1\"", "\"*.7.7\""}) {
+        INFO(bad);
+        auto r = parse_export_settings(
+            parse((std::string(R"({"export": {"web": {"allowedHosts": [)") + bad + "]}}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/web/allowedHosts/0");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+    }
+    {
+        auto r = parse_export_settings(parse(R"({"export": {"web": {"allowedHosts": ["[0:0:0:0:0:0:0:1]"]}}})"));
+        REQUIRE(find_issue(r.errors, "/export/web/allowedHosts/0") != nullptr);
+        CHECK(find_issue(r.errors, "/export/web/allowedHosts/0")->hint.find("[::1]") != std::string::npos);
+        auto d = parse_export_settings(parse(R"({"export": {"web": {"allowedHosts": ["example.com:443"]}}})"));
+        REQUIRE(find_issue(d.errors, "/export/web/allowedHosts/0") != nullptr);
+        CHECK(find_issue(d.errors, "/export/web/allowedHosts/0")->hint.find("\"example.com\"") != std::string::npos);
+    }
+    // These are fine: another port, a canonical IPv6 address, the default port where it is not compared with location.host.
+    CHECK(parse_export_settings(parse(R"({"export": {"web": {"allowedHosts": ["example.com:8443", "[::1]:3000",
+              "[2001:db8::1]", "*.example.co.uk", "10.0.0.1"], "fallbackUrl": "https://example.com:443/play",
+              "frameAncestors": ["https://itch.io:443"]}}})"))
+              .errors.empty());
+    // The player hands the address to location.replace and shows it as a link: no quote, angle bracket or control character.
+    for (const char* bad :
+         {"\"https://example.com/\\\"x\"", "\"https://example.com/'x\"", "\"https://example.com/<x\"",
+          "\"https://example.com/x>\"", "\"https://example.com/\\u0001\"", "\"https://example.com/\\u007f\""}) {
+        INFO(bad);
+        auto r =
+            parse_export_settings(parse((std::string(R"({"export": {"web": {"fallbackUrl": )") + bad + "}}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/web/fallbackUrl");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+        CHECK(r.settings.web.fallbackUrl.empty());
+    }
     auto noScheme = parse_export_settings(parse(R"({"export": {"web": {"fallbackUrl": "example.com/play"}}})"));
     REQUIRE(find_issue(noScheme.errors, "/export/web/fallbackUrl") != nullptr);
     CHECK(find_issue(noScheme.errors, "/export/web/fallbackUrl")->hint.find("https://example.com/play") !=

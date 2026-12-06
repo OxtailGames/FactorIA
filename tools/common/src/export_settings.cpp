@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "fa/core/strings.h"
+#include "fa/core/web_host.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/ios_privacy.h"
@@ -142,7 +143,9 @@ bool is_dotted_version(const std::string& s) {
 
 // What is wrong with a host entry ("example.com", "games.example.com:8080", "*.example.com", "[::1]"), or "" when it is fine.
 // `hint` gets the way out. `allowWildcard`: "*.example.com" is an entry of allowedHosts and frameAncestors, not of a URL.
-std::string host_entry_problem(const std::string& v, bool allowWildcard, std::string& hint) {
+// `locationHost`: the entry is compared with location.host (allowedHosts), which leaves out a scheme's default port, so a
+// ":80" or ":443" there could never match.
+std::string host_entry_problem(const std::string& v, bool allowWildcard, std::string& hint, bool locationHost = false) {
     const std::string example = "Write the host the way the browser's address bar shows it, e.g. \"example.com\", "
                                 "\"games.example.com:8080\" or \"*.example.com\" (any subdomain).";
     hint = example;
@@ -182,9 +185,18 @@ std::string host_entry_problem(const std::string& v, bool allowWildcard, std::st
         }
         bracketed = true;
         if (host.size() <= 2) return "is not an IPv6 address";
-        for (std::size_t i = 1; i + 1 < host.size(); ++i)
-            if (!std::isxdigit(static_cast<unsigned char>(host[i])) && host[i] != ':' && host[i] != '.')
-                return "is not an IPv6 address";
+        const std::optional<std::string> canonical = canonical_ipv6(host.substr(1, host.size() - 2));
+        if (!canonical) {
+            hint =
+                "Write an IPv6 address in brackets the way the browser shows it, e.g. \"[::1]\" or \"[2001:db8::1]\".";
+            return "is not an IPv6 address";
+        }
+        if (*canonical != host.substr(1, host.size() - 2)) {
+            hint = "A browser reports an IPv6 address in its shortest lower-case form, and the entry is compared with "
+                   "what it reports: write \"[" +
+                   *canonical + "]\".";
+            return "is not the canonical form of that IPv6 address";
+        }
     } else if (const std::size_t colon = v.find(':'); colon != std::string::npos) {
         if (v.find(':', colon + 1) != std::string::npos) {
             hint = "Write an IPv6 address in brackets, e.g. \"[::1]\" or \"[::1]:8080\".";
@@ -203,6 +215,17 @@ std::string host_entry_problem(const std::string& v, bool allowWildcard, std::st
             hint = "A port is a number from 1 to 65535: \"games.example.com:8080\". Leave it out to allow every port.";
             return "has a port '" + port + "' that is not a number from 1 to 65535";
         }
+        if (port[0] == '0') {
+            hint = "Write the port without its leading zeros: \"" + host + ":" + std::to_string(n) + "\".";
+            return "has a port '" + port + "' with a leading zero, which the browser never reports";
+        }
+        if (locationHost && (n == 80 || n == 443)) {
+            hint =
+                "The browser leaves out a scheme's default port (80 for http, 443 for https) from the address, so an "
+                "entry with it never matches: write the host without the port, \"" +
+                host + "\".";
+            return "has the default port " + port;
+        }
     }
     if (bracketed) return "";
     std::string name = host;
@@ -216,6 +239,13 @@ std::string host_entry_problem(const std::string& v, bool allowWildcard, std::st
             hint = "A wildcard names the domain's own name and its suffix, e.g. \"*.example.com\"; to allow every host "
                    "leave allowedHosts out.";
             return "would match a whole top-level domain";
+        }
+        if (name.find_first_not_of("0123456789.") == std::string::npos) {
+            hint =
+                "A wildcard covers the subdomains of a domain name; an IP address has none. Write the address itself, "
+                "e.g. \"" +
+                name + "\".";
+            return "is a wildcard on an IP address";
         }
     }
     if (name.find('*') != std::string::npos) {
@@ -286,8 +316,15 @@ std::string fallback_url_problem(const std::string& v, std::string& hint) {
     const std::string s = to_lower(v.substr(0, scheme));
     std::string authority = v.substr(scheme + 3);
     authority = authority.substr(0, authority.find_first_of("/?#"));
-    for (char c : v)
-        if (static_cast<unsigned char>(c) <= ' ' || c == '\\') return "has a space or a backslash";
+    for (char c : v) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u <= ' ' || u == 0x7f || c == '\\') return "has a space, a control character or a backslash";
+        if (c == '"' || c == '\'' || c == '<' || c == '>') {
+            hint = "Percent-encode the character (\"%22\", \"%27\", \"%3C\", \"%3E\"), or leave it out: the player "
+                   "hands the address to the browser's location.replace and never writes it into the page.";
+            return std::string("has a '") + c + "', which an address of the page must not carry";
+        }
+    }
     if (authority.find('@') != std::string::npos) return "carries a login (user@host), which a link must not";
     std::string h;
     if (const std::string why = host_entry_problem(authority, false, h); !why.empty()) {
@@ -813,7 +850,7 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
             o, base, "allowedHosts", s.allowedHosts,
             "Write an array of hosts, e.g. [\"example.com\", \"*.itch.zone\"]; remove the key to run on any host.",
             [](std::string& v, std::string& hint) {
-                std::string why = host_entry_problem(v, /*allowWildcard=*/true, hint);
+                std::string why = host_entry_problem(v, /*allowWildcard=*/true, hint, /*locationHost=*/true);
                 if (why.empty()) v = to_lower(v);  // hosts are case-insensitive: one spelling, so a repeat is found
                 return why;
             });

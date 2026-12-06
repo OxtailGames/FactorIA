@@ -834,3 +834,127 @@ TEST_CASE(
     CHECK(slot->hasPublicKey);
     CHECK(slot->keyIdHex == r->protect.keyId);
 }
+
+namespace {
+
+// Adds export.web (a JSON object as text) to the project's factoria.json.
+void set_web_settings(const std::string& proj, const std::string& webJson) {
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    auto web = parse_json(webJson, "export.web");
+    REQUIRE(web.ok());
+    (*j)["export"]["web"] = *web;
+    testing::write_all(file, j->dump(2));
+}
+
+bool mentions(const std::vector<std::string>& v, const std::string& text) {
+    return std::any_of(v.begin(), v.end(), [&](const std::string& s) { return s.find(text) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("export web: without export.web hosts there are no header files") {
+    testing::TempDir tmp;
+    auto r = export_project(web_options(tmp, make_project(tmp)));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK_FALSE(stdfs::exists(root / "_headers"));
+    CHECK_FALSE(stdfs::exists(root / "vercel.json"));
+    CHECK_FALSE(has(r->files, "_headers"));
+}
+
+TEST_CASE("export web: frameAncestors become the frame-ancestors header in _headers and vercel.json, folder and zip") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_web_settings(
+        proj,
+        R"({"allowedHosts": ["games.example.com"], "frameAncestors": ["https://itch.io", "https://*.itch.zone"]})");
+    auto r = export_project(web_options(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK(has(r->files, "_headers"));
+    CHECK(has(r->files, "vercel.json"));
+    CHECK_FALSE(mentions(r->warnings, "export.web"));
+
+    const std::string headers = testing::read_all(root / "_headers");
+    CHECK(
+        headers.find("\n/*\n  Content-Security-Policy: frame-ancestors 'self' https://itch.io https://*.itch.zone\n") !=
+        std::string::npos);
+    CHECK(headers.find("X-Frame-Options") == std::string::npos);  // it cannot name an origin: it would block itch.io
+    auto vercel = parse_json(testing::read_all(root / "vercel.json"), "vercel.json");
+    REQUIRE_MESSAGE(vercel.ok(), (vercel.ok() ? "" : vercel.error().message));
+    REQUIRE(vercel->at("headers").size() == 1);
+    CHECK(vercel->at("headers")[0].at("source") == "/(.*)");
+    REQUIRE(vercel->at("headers")[0].at("headers").size() == 1);
+    CHECK(vercel->at("headers")[0].at("headers")[0].at("key") == "Content-Security-Policy");
+    CHECK(vercel->at("headers")[0].at("headers")[0].at("value") ==
+          "frame-ancestors 'self' https://itch.io https://*.itch.zone");
+    CHECK(mentions(r->nextSteps, "GitHub Pages"));
+
+    // The zip carries both, next to index.html.
+    const stdfs::path zipPath = stdfs::path(r->outputDir).parent_path() / "web-test-web.zip";
+    const auto files = read_zip(testing::read_all(zipPath));
+    REQUIRE(files.count("_headers") == 1);
+    REQUIRE(files.count("vercel.json") == 1);
+    CHECK(files.at("_headers") == headers);
+    CHECK(files.at("vercel.json") == testing::read_all(root / "vercel.json"));
+    CHECK(files.count("index.html") == 1);
+
+    // The settings reach the player in the pack's factoria.json.
+    auto pack = PackReader::open((root / "game.pak").string());
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
+    auto bytes = (*pack)->read("factoria.json");
+    REQUIRE(bytes.ok());
+    auto raw = parse_json(std::string(bytes->begin(), bytes->end()), "factoria.json");
+    REQUIRE(raw.ok());
+    CHECK(raw->at("export").at("web").at("allowedHosts")[0] == "games.example.com");
+}
+
+TEST_CASE("export web: allowedHosts alone keeps the page to its own origin, with X-Frame-Options too") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_web_settings(proj, R"({"allowedHosts": ["games.example.com"]})");
+    auto r = export_project(web_options(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string headers = testing::read_all(stdfs::path(r->outputDir) / "_headers");
+    CHECK(headers.find("  Content-Security-Policy: frame-ancestors 'self'\n") != std::string::npos);
+    CHECK(headers.find("  X-Frame-Options: SAMEORIGIN\n") != std::string::npos);
+    auto vercel = parse_json(testing::read_all(stdfs::path(r->outputDir) / "vercel.json"), "vercel.json");
+    REQUIRE(vercel.ok());
+    CHECK(vercel->at("headers")[0].at("headers").size() == 2);
+    CHECK(vercel->at("headers")[0].at("headers")[1].at("value") == "SAMEORIGIN");
+}
+
+TEST_CASE("export web: a fallbackUrl alone writes no header files") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_web_settings(proj, R"({"fallbackUrl": "https://example.com/play"})");
+    auto r = export_project(web_options(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK_FALSE(stdfs::exists(stdfs::path(r->outputDir) / "_headers"));
+    CHECK_FALSE(stdfs::exists(stdfs::path(r->outputDir) / "vercel.json"));
+}
+
+TEST_CASE("export web singleFile: export.web writes no header files and the warning says why") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_web_settings(proj, R"({"allowedHosts": ["games.example.com"], "frameAncestors": ["https://itch.io"]})");
+    auto r = export_project(single_options(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK_FALSE(stdfs::exists(root / "_headers"));
+    CHECK_FALSE(stdfs::exists(root / "vercel.json"));
+    CHECK_FALSE(has(r->files, "_headers"));
+    CHECK(mentions(r->warnings, "single-file page has no server files"));
+    CHECK(mentions(r->warnings, "no host"));
+}
+
+TEST_CASE("export web: a wrong export.web stops the export with its JSON pointer, before anything is written") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    set_web_settings(proj, R"({"allowedHosts": ["https://games.example.com/play"]})");
+    auto r = export_project(web_options(tmp, proj));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().to_string().find("/export/web/allowedHosts/0") != std::string::npos);
+}

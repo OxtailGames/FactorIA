@@ -1620,11 +1620,11 @@
                 "type": "string",
                 "description": "An exact host (\"example.com\", \"games.example.com:8080\") or \"*.example.com\" for any subdomain. Case-insensitive; without a port, any port. No scheme and no path."
               },
-              "description": "The hosts the web player runs on (the address bar's host, as the browser reports it). On any other host the player does not start the game and shows fallbackUrl or a message. Name the host a store serves the game from too: itch.io frames it from a *.itch.zone address. Default: empty, any host."
+              "description": "The hosts the web player runs on (the address bar's host, as the browser reports it). On any other host the player does not start the game and shows fallbackUrl or a message. Name the host a store serves the game from too (itch.io: an itch.zone address) and, for a store that frames it, frameAncestors. The developer's own computer (localhost, 127.0.0.1, [::1]) never needs an entry. A wildcard on a shared suffix (*.github.io) lets anyone host the game. Default: empty, any host."
             },
             "fallbackUrl": {
               "type": "string",
-              "description": "The page the player sends people to when it runs on a host that allowedHosts does not list: an https URL (http only for localhost, 127.0.0.1 and [::1]). Default: empty, the player shows a message that names the allowed hosts."
+              "description": "The page the player sends people to when it runs on a host that allowedHosts does not list: an https URL (http only for localhost, 127.0.0.1 and [::1]). Default: empty, the player shows a message that names only the address it runs on (never the allowed hosts), with no link."
             },
             "frameAncestors": {
               "type": "array",

@@ -212,7 +212,7 @@ struct WebExportSettings {
     // subdomain; fa::web_host_allowed in fa/core/web_host.h has the matching rules). Empty (the default) = any host.
     std::vector<std::string> allowedHosts;
     // The page the player sends people to when it runs on another host: an https URL (http only on localhost, 127.0.0.1 or
-    // [::1]). "" = the player shows a message that names the allowed hosts.
+    // [::1]). "" = the player shows a message that names only the address it runs on (never the allowed hosts).
     std::string fallbackUrl;
     // Origins that may frame the page ("https://itch.io", "https://*.itch.zone"); written as the frame-ancestors of the
     // host headers the export generates. Empty (the default) = only the page's own origin ('self').
