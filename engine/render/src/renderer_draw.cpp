@@ -6,6 +6,7 @@
 #include "mesh_buffer_draw.h"
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/retro3d.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "water2d.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -46,6 +48,7 @@ struct Renderer::Impl::PartDraw {
     TextureAsset *tex = nullptr, *normal = nullptr, *mr = nullptr, *occlusion = nullptr, *emissive = nullptr;
     gpu::View
         lightmap{};  // the lightmap page of the entity (view 26 of the engine's program); id 0 = none, a white texel is bound
+    bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -305,6 +308,9 @@ struct Renderer::Impl::DrawContext {
     gpu::View decalView{};
     mesh_fa_mesh_vs_params_t vuScene{};
     mesh_fa_mesh_fs_params_t fuScene{};
+    // M80.4: the scene's retro 3D defaults (SceneSettings.retro3d*); a mesh's own look is resolve_retro3d over them (mesh_retro).
+    Retro3dLook retroScene{};
+    float retroAspect = 1.0f;  // the camera picture's width / height (the vertex snap's grid is square in pixels)
     // fuScene with the camera's stack fog (PostProcess.fog*): the blended meshes fog themselves with it, while the opaque meshes and the sky
     // are fogged by the full-screen draw (fuScene has no fog then). Equal to fuScene when the camera has no stack fog.
     mesh_fa_mesh_fs_params_t fuBlend{};
@@ -2788,11 +2794,20 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
         ss.skyColor = Color{0.55f * k, 0.58f * k, 0.65f * k, 1.0f};
         ss.horizonColor = Color{0.4f * k, 0.4f * k, 0.42f * k, 1.0f};
         ss.fogDensity = 0.0f;
+        ss.fogEnd = ss.fogStart;  // no linear fog either
     }
     // The camera's own fog (PostProcess.fog*, drawn from the depth inside the main pass) replaces the scene's: the two never add up. It is
     // only planned (fogFx.fog) when its prepass and shader exist, so a frame that cannot draw it keeps the scene's fog. The volumetric fog
     // (vol.on, planned the same way) replaces both.
-    if (ctx.postPlan.fogFx.fog || ctx.postPlan.vol.on) ss.fogDensity = 0.0f;
+    if (ctx.postPlan.fogFx.fog || ctx.postPlan.vol.on) {
+        ss.fogDensity = 0.0f;
+        ss.fogEnd = ss.fogStart;
+    }
+    // The linear draw-distance fog (SceneSettings.fogMode, M80.4) replaces the exponential one of fogDensity; fa_fog.w is its on-marker.
+    const bool linearFog = ss.fogMode == FogMode::Linear && std::isfinite(ss.fogStart) && std::isfinite(ss.fogEnd) &&
+                           ss.fogEnd > ss.fogStart;
+    ctx.retroScene = scene_retro3d(ss);
+    ctx.retroAspect = ctx.camPx.h > 0 ? float(ctx.camPx.w) / float(ctx.camPx.h) : 1.0f;
     // Colours the author picked are sRGB values; a linear scene computes with linear light (sky, fog and ambient, below, and the
     // main pass's sky and clear colour read these).
     ss.ambientLight = to_scene(ss.ambientLight, fr.linear);
@@ -2819,7 +2834,12 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     fuScene.fa_fog[0] = ss.fogColor.r;
     fuScene.fa_fog[1] = ss.fogColor.g;
     fuScene.fa_fog[2] = ss.fogColor.b;
-    fuScene.fa_fog[3] = ss.fogDensity;
+    fuScene.fa_fog[3] = linearFog ? 1.0f : (ss.fogMode == FogMode::Linear ? 0.0f : ss.fogDensity);
+    fuScene.fa_retro[2] =
+        fr.linear ? 1.0f : 0.0f;  // the colour depth is quantised on the sRGB-encoded colour (fa_retro_depth)
+    fuScene.fa_retro[3] = linearFog ? 1.0f : 0.0f;
+    fuScene.fa_retro_b[0] = linearFog ? ss.fogStart : 0.0f;
+    fuScene.fa_retro_b[1] = linearFog ? ss.fogEnd : 0.0f;
     // The lights of the view: the light table and the clusters in the data texture (light_clusters.h); fa_counts.x is how many of the
     // first lights the full-shader API fa_light_count() hands over.
     fuScene.fa_counts[0] = float(std::min<std::size_t>(lights.size(), 32));
@@ -2869,6 +2889,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
         fb.fa_fog[1] = ff.color[1];
         fb.fa_fog[2] = ff.color[2];
         fb.fa_fog[3] = ff.density;
+        fb.fa_retro[3] = 0.0f;  // the stack's exponential fog replaces the linear one
         fb.fa_fog_b[0] = ff.start;
         fb.fa_fog_b[1] = ff.heightDensity;
         fb.fa_fog_b[2] = ff.heightBase;
@@ -3069,9 +3090,26 @@ static void bind_extras(gpu::Bindings& b, const MaterialAsset& m, const SubMesh&
 }
 
 // What one part of an item is drawn with (reads ctx.white).
+// The retro 3D look of one mesh (M80.4): the scene's defaults under the MeshRenderer's own values. A probe or realtime GI capture is never
+// retro (its faces are lighting data, not a picture).
+static Retro3dLook mesh_retro(const Frame& fr, const Retro3dLook& scene, const MeshRenderer& mr) {
+    if (fr.noProbes || fr.giCapture) return {};
+    return resolve_retro3d(mr, scene);
+}
+
+// The vertex stage's share of the retro look (fa_retro of fa_mesh_vs_params): the grid, the picture's aspect and the affine mapping.
+// The shadow passes never call it, so the shadow maps are not snapped.
+static void fill_retro_vs(mesh_fa_mesh_vs_params_t& vu, float aspect, const Retro3dLook& look) {
+    vu.fa_retro[0] = float(look.snap);
+    vu.fa_retro[1] = aspect;
+    vu.fa_retro[2] = look.affine ? 1.0f : 0.0f;
+    vu.fa_retro[3] = 0.0f;
+}
+
 Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshItem& mi, const SubMesh& part) {
     TextureAsset* white = ctx.white;
     PartDraw d;
+    d.nearest = mesh_retro(ctx.fr, ctx.retroScene, *mi.mr).nearest;
     // A material that built but declares a channel this part lacks (vertexAttributes) is drawn as the error material
     // too.
     const char* lacks = mi.material && mi.material->ok ? missing_channel(*mi.material, part) : nullptr;
@@ -3259,6 +3297,11 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         decal_recv(mr));  // 0 = receives no decal, else 1 + MeshRenderer.decalLayer (the view's decals: fa_counts.y)
     fu.fa_gi[3] = mi.lodFade;  // the dithered LOD cross-fade (mesh_common.glsl fa_lod_dither); 0 = none
     fu.fa_gi_px[0] = 0.0f;     // set at the end of the probe block below: it depends on the draw's baked light
+    const Retro3dLook retro = mesh_retro(
+        ctx.fr, ctx.retroScene, *mi.mr);  // M80.4: the colour depth, its dither and the affine mapping of this mesh
+    fu.fa_retro[0] = float(retro.depth);
+    fu.fa_retro[1] = retro.dither ? 1.0f : 0.0f;
+    fu.fa_retro_b[2] = retro.affine ? 1.0f : 0.0f;
     const bool unlit = mr.unlit || d.error || (d.mat && d.mat->lighting == "unlit");
     fill_probe_fs(ctx, mi, !unlit, fu);
     // MeshRenderer.emissiveStrength scales both the component's colour and the model's own emission; a NaN or negative
@@ -3442,7 +3485,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)
         b.views[VIEW_mesh_fa_lightmap] = ctx.giPixel.view;
-    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(SamplerKind::LinearRepeat);
+    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(d.nearest ? SamplerKind::NearestRepeat : SamplerKind::LinearRepeat);
     b.samplers[SMP_mesh_fa_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
     // The light data of the view (the shadow pass has no lights: any image does for a program that declares the slot).
     b.views[VIEW_mesh_fa_light_tex] = shadowPass ? white->view : ctx.lightView;
@@ -4214,6 +4257,9 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         const MeshItem& mi = items[batch.rep];
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(
+            vu, ctx.retroAspect,
+            mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));  // the depth must match the colour pass: the same snap
         MaterialAsset* mat = mi.material && mi.material->ok ? mi.material : nullptr;
         MaterialInputs inputs{};
         if (mat && (mat->programs[kProgPrepass].shader.id || mat->programs[kProgPrepassSkin].shader.id))
@@ -4321,6 +4367,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
         if (own && !(mi.terrain ? ctx.gbufferTerrainOk : ctx.gbufferImpostorOk)) continue;
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
         MaterialAsset* mat = mi.material && mi.material->ok ? mi.material : nullptr;
         MaterialInputs inputs{};
         if (mat && own && mat->programs[kProgGbuffer].shader.id) material_inputs(mi, mat, inputs);
@@ -4413,6 +4460,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
         su.fa_sss[3] = sss[0];
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
         for (int k = 0; k < 4; ++k) vu.fa_lm_so[k] = mi.lm.mesh ? mi.lm.scaleOffset[k] : 0.0f;
         const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;
         for (const SubMesh& part : drawParts) {
@@ -5104,6 +5152,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 const MeshRenderer& mr = *mi.mr;
                 vu.fa_uv_scale[0] = mr.uvScale.x;
                 vu.fa_uv_scale[1] = mr.uvScale.y;
+                fill_retro_vs(vu, ctx.retroAspect,
+                              mesh_retro(ctx.fr, ctx.retroScene,
+                                         *mi.mr));  // M80.4: the vertex snap and the affine mapping of this batch
                 // A lightmapped entity: the rectangle of its page (fa_lm_so.x > 0 switches the lightmap on), its own geometry and no baked lights.
                 for (int k = 0; k < 4; ++k) vu.fa_lm_so[k] = mi.lm.mesh ? mi.lm.scaleOffset[k] : 0.0f;
                 const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;

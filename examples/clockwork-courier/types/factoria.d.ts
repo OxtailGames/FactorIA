@@ -8202,6 +8202,31 @@ declare module "factoria" {
      * @since 0.35.0
      */
     impostorDistance: number;
+    /**
+     * Retro 3D (docs/rendering/RENDERING_RETRO3D.md): snaps every vertex to a grid of screen pixels, as early 3D consoles did, so a slowly moving model wobbles. The value is the grid's height in pixels (the width follows the picture's aspect): 240 snaps to the pixels of a 240-line picture, 0 = off, -1 (default) = inherit SceneSettings.retro3dVertexSnap. -1 or 0..4096. The snap is done in the vertex stage of the standard mesh program and of custom mesh materials (not of full-shader materials) and is free when off; the shadow maps are not snapped (renderer.supports retro3d).
+     * @since unreleased
+     */
+    vertexSnap: number;
+    /**
+     * Retro 3D: affine texture mapping, the texture coordinates interpolate linearly across the screen instead of across the surface, so a texture swims and bends on a large polygon seen at an angle (the look of early 3D consoles); more triangles hide it. inherit (default) = SceneSettings.retro3dAffine, off = perspective-correct, on = affine. Free when off; a full-shader material is not affected (renderer.supports retro3d).
+     * @since unreleased
+     */
+    affine: "inherit" | "off" | "on";
+    /**
+     * Retro 3D: how the textures of the standard mesh surface (base colour, normal, metallic-roughness, occlusion and emissive maps; fa_smp in a custom mesh material) are sampled. linear = smooth (the look of every scene made before this field), nearest = hard pixels. inherit (default) = SceneSettings.retro3dFilter. Both repeat (renderer.supports retro3d).
+     * @since unreleased
+     */
+    filter: "inherit" | "linear" | "nearest";
+    /**
+     * Retro 3D: quantises the lit colour of the mesh to this many bits per colour channel (5 = the 15-bit colour of early consoles), after lighting and fog. 0 = off, -1 (default) = inherit SceneSettings.retro3dColorDepth. -1 or 0..8. In a scene with colorSpace linear the quantising is done on the sRGB-encoded colour, so the steps look the same in both. A full-shader material is not affected (renderer.supports retro3d).
+     * @since unreleased
+     */
+    colorDepth: number;
+    /**
+     * Retro 3D: a 4x4 ordered (Bayer) dither added before colorDepth quantises, in screen pixels, so the steps of a gradient break into a pattern instead of bands. inherit (default) = SceneSettings.retro3dColorDither. Only matters where colorDepth is above 0. The same pattern every frame.
+     * @since unreleased
+     */
+    colorDither: "inherit" | "off" | "on";
   }
   /**
    * A light source for 3D meshes. A directional light shines along the entity's forward direction (-Z rotated by the Transform), point and spot lights shine from the entity's position, an area light from a rectangle, disc or tube around it. A view lights with up to 1024 lights at once (32 of them directional): each fragment reads only the lights of its cluster. The fields after castShadows belong to the lighting of M73; the doc string of each says whether the renderer draws it yet (docs/rendering/RENDERING_LIGHTING.md).
@@ -12927,6 +12952,46 @@ declare module "factoria" {
      * @since 0.33.0
      */
     lightmaps: string;
+    /**
+     * How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d).
+     * @since unreleased
+     */
+    fogMode: "exp2" | "linear";
+    /**
+     * Linear fog (fogMode linear): the distance from the camera in metres where the fog starts, 0..100000. Ignored with fogMode exp2.
+     * @since unreleased
+     */
+    fogStart: number;
+    /**
+     * Linear fog (fogMode linear): the distance in metres where the fog is complete, 0..100000. A value not above fogStart switches the linear fog off. Ignored with fogMode exp2.
+     * @since unreleased
+     */
+    fogEnd: number;
+    /**
+     * Whole-game default of MeshRenderer.vertexSnap (the retro 3D look, docs/rendering/RENDERING_RETRO3D.md): the height in pixels of the grid the vertices snap to, 0 (default) = off. 0..4096. A MeshRenderer.vertexSnap of 0 or more replaces it for that mesh.
+     * @since unreleased
+     */
+    retro3dVertexSnap: number;
+    /**
+     * Whole-game default of MeshRenderer.affine: affine (screen-space linear) texture mapping. false (default) = perspective-correct.
+     * @since unreleased
+     */
+    retro3dAffine: boolean;
+    /**
+     * Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear (default) = smooth, nearest = hard pixels.
+     * @since unreleased
+     */
+    retro3dFilter: "linear" | "nearest";
+    /**
+     * Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8.
+     * @since unreleased
+     */
+    retro3dColorDepth: number;
+    /**
+     * Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0.
+     * @since unreleased
+     */
+    retro3dColorDither: boolean;
   }
   /** Component views by name, as returned by entity.get(name). */
   export interface Components {
@@ -13021,7 +13086,7 @@ declare module "factoria" {
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -13068,12 +13133,17 @@ declare module "factoria" {
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean };
     Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
-    SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string };
+    SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).
    */
   export interface PluginsAPI {
+    /**
+     * Native plugin 'apple' (not loaded when these typings were generated, so its functions are not listed: build it, then run `factoria api --dts` again; `factoria validate` says why it did not load).
+     */
+    readonly apple: {
+    };
     readonly [plugin: string]: Record<string, (...args: any[]) => any> | undefined;
   }
 }

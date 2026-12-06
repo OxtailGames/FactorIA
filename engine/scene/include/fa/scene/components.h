@@ -1117,6 +1117,15 @@ struct Vfx {
 };
 
 // ------------------------------------------------------------------- 3D ---
+// The retro 3D look (M80.4, docs/rendering/RENDERING_RETRO3D.md): the whole-game defaults are SceneSettings.retro3d*, a MeshRenderer overrides
+// them field by field. MeshRenderer.affine and colorDither: inherit = the scene's value, off, on.
+enum class Retro3dToggle : std::int32_t { Inherit, Off, On };
+// MeshRenderer.filter: how the base texture of the standard mesh path is sampled; inherit = SceneSettings.retro3dFilter.
+enum class MeshFilter : std::int32_t { Inherit, Linear, Nearest };
+// SceneSettings.retro3dFilter and SceneSettings.fogMode.
+enum class SceneFilter : std::int32_t { Linear, Nearest };
+enum class FogMode : std::int32_t { Exp2, Linear };
+
 // mesh: "cube" | "sphere" | "plane" | "cylinder" | "capsule" | "cone" | "quad"
 //       or an asset path to a .gltf/.glb file ("assets/models/ship.glb").
 struct MeshRenderer {
@@ -1178,6 +1187,12 @@ struct MeshRenderer {
     float lodCrossFade = 0.0f;            // M75.1: seconds a switch between two LODs fades over; 0 = a hard switch
     std::string impostor;           // M75.1: the baked impostor atlas (*.impostor.json) drawn from impostorDistance on
     float impostorDistance = 0.0f;  // M75.1: where the impostor replaces the last LOD (unit: lodMode); 0 = never
+    // The retro 3D look of M80.4 (SceneSettings.retro3d* are the defaults; the defaults here inherit them, so a scene that sets none looks as before).
+    std::int32_t vertexSnap = -1;                   // M80.4: -1 = inherit, 0 = off, else the grid height in pixels
+    Retro3dToggle affine = Retro3dToggle::Inherit;  // M80.4: screen-space linear texture coordinates
+    MeshFilter filter = MeshFilter::Inherit;        // M80.4: sampler of the base texture
+    std::int32_t colorDepth = -1;                   // M80.4: -1 = inherit, 0 = off, else bits per colour channel 1..8
+    Retro3dToggle colorDither = Retro3dToggle::Inherit;  // M80.4: 4x4 ordered dither of the colour depth
 };
 // M73.5b: a texture projected onto the 3D meshes inside the box of the entity (docs/rendering/RENDERING_DECALS_FOG.md,
 // "Decals"). The box is the entity's world transform applied to the cube [-0.5, 0.5]^3; the decal projects along the
@@ -1761,6 +1776,15 @@ struct SceneSettings {
     VolumetricQuality volumetricQuality = VolumetricQuality::Medium;
     OcclusionMode occlusionMode =
         OcclusionMode::Cpu;  // M75.2: cpu (Occluder entities), gpu (Hi-Z of the last frame) or auto
+    // Draw-distance fog and the retro 3D look of M80.4 (the whole-game defaults of the MeshRenderer fields of the same name).
+    FogMode fogMode = FogMode::Exp2;     // exp2 = fogDensity; linear = from fogStart to fogEnd
+    float fogStart = 0.0f;               // linear fog: metres where it starts
+    float fogEnd = 100.0f;               // linear fog: metres where it is complete
+    std::int32_t retro3dVertexSnap = 0;  // 0 = off, else the grid height in pixels (the width follows the aspect)
+    bool retro3dAffine = false;          // screen-space linear texture coordinates
+    SceneFilter retro3dFilter = SceneFilter::Linear;  // sampler of the base texture of meshes
+    std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
+    bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
 };
 
 // Registers every component above (plus SceneSettings as a reflected type)
