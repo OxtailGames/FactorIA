@@ -18,7 +18,10 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 
+#include "fa/core/dither.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/image_normal.h"
 #include "fa/tooling/project_fs.h"
@@ -70,24 +73,30 @@ const std::vector<OpDef>& adjustment_defs() {
          "\"levels\": 4}.",
          {"levels"}},
         {"quantize",
-         "Maps every pixel to the nearest colour of `palette`: \"style\" (default: the `style.palette` of assets.json) "
-         "or a list of colours "
-         "([\"#1a1c2c\", \"#5d275d\", ...]). Nearest is measured in `space`: oklab (default, perceptual: Euclidean "
-         "distance in OKLab) or "
-         "rgb (in the stored values). `dither` (default none, see the dither operation) and `strength` (0..1, default "
-         "1) spread the error: "
-         "{\"type\": \"quantize\", \"palette\": \"style\", \"dither\": \"bayer4\"}. Alpha is kept.",
-         {"palette", "space", "dither", "strength"}},
+         "Maps every pixel to the nearest colour of `palette`: \"style\" (default: the `style.palette` of "
+         "assets.json), "
+         "the name of a built-in palette (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216) or a list of "
+         "colours "
+         "([\"#1a1c2c\", \"#5d275d\", ...]). Instead of a palette, `maxColors` (2..256) makes the operation pick the "
+         "palette itself: the `maxColors` colours that best stand for the layer (median cut; a layer with fewer "
+         "colours "
+         "keeps them all), then maps to them; use it to bring a sprite under the colour limit of the style guide "
+         "(`maxColorsPerSprite`). Nearest is measured in `space`: oklab (default, perceptual: Euclidean distance in "
+         "OKLab) or rgb (in the stored values). `dither` (default none, see the dither operation) and `strength` "
+         "(0..1, default 1) spread the error: {\"type\": \"quantize\", \"palette\": \"style\", \"dither\": "
+         "\"bayer4\"} or {\"type\": \"quantize\", \"maxColors\": 16}. Alpha is kept.",
+         {"palette", "maxColors", "space", "dither", "strength"}},
         {"dither",
-         "Reduces the colours with a dither `method`: none, bayer2, bayer4 (default), bayer8 (ordered, a threshold "
-         "matrix tiled over the "
-         "layer's own pixels) or floydSteinberg, atkinson (error diffusion, left to right and top to bottom, only into "
-         "visible pixels). "
-         "It maps to `palette` (\"style\" or a list of colours, as in quantize; `space` oklab or rgb) when one is "
-         "given, otherwise to "
-         "`levels` evenly spaced values per channel (2..256, default 2). `strength` (0..1, default 1) scales the "
-         "dither: "
-         "{\"type\": \"dither\", \"method\": \"floydSteinberg\", \"palette\": \"style\"}. Alpha is kept.",
+         "Reduces the colours with a dither `method` (default bayer4). Ordered (a threshold matrix tiled over the "
+         "layer's "
+         "own pixels, the same on every run): bayer2, bayer4, bayer8, bayer16 (finer and finer regular patterns), "
+         "clusteredDot (halftone dots like print), blueNoise (no visible pattern). Error diffusion (left to right and "
+         "top to bottom, only into visible pixels): floydSteinberg, atkinson (crisp, loses some tone at the extremes), "
+         "sierra, sierraLite, burkes, jarvis, stucki (wider kernels are smoother and slower). none maps to the nearest "
+         "colour only. It maps to `palette` (\"style\", a built-in palette name or a list of colours, as in quantize; "
+         "`space` oklab or rgb) when one is given, otherwise to `levels` evenly spaced values per channel (2..256, "
+         "default 2). `strength` (0..1, default 1) scales the dither: {\"type\": \"dither\", \"method\": "
+         "\"floydSteinberg\", \"palette\": \"style\"}. Alpha is kept.",
          {"method", "levels", "palette", "space", "strength"}},
         {"gradientMap",
          "Replaces the colour by the colour of a gradient at the pixel's brightness (Rec. 709 luma of the stored "
@@ -285,10 +294,7 @@ const std::vector<std::string>& channels() {
     static const std::vector<std::string> v = {"rgb", "red", "green", "blue"};
     return v;
 }
-const std::vector<std::string>& dither_methods() {
-    static const std::vector<std::string> v = {"none", "bayer2", "bayer4", "bayer8", "floydSteinberg", "atkinson"};
-    return v;
-}
+const std::vector<std::string>& dither_methods() { return dither_method_names(); }
 
 bool is_array_of_numbers(const Json& j, std::size_t n) {
     if (!j.is_array() || j.size() != n) return false;
@@ -388,9 +394,12 @@ void check_op(bool effect, const Json& op, const std::string& pointer, std::vect
         auto it = op.find("palette");
         if (it == op.end()) return;
         if (it->is_string()) {
-            if (it->get<std::string>() != "style")
-                bad("palette", "`palette` of " + kind + " must be \"style\" or a list of colours, got " +
-                                   describe_json_value(*it) + ".");
+            if (it->get<std::string>() != "style" && !builtin_palette(it->get<std::string>()))
+                bad("palette", "`palette` of " + kind +
+                                   " must be \"style\", a built-in palette name or a list of colours, got " +
+                                   describe_json_value(*it) + ". " +
+                                   did_you_mean(it->get<std::string>(), builtin_palette_names()) +
+                                   " Built-in palettes: " + join(builtin_palette_names(), ", ") + ".");
             return;
         }
         if (!it->is_array() || it->empty() || it->size() > 256) {
@@ -477,6 +486,12 @@ void check_op(bool effect, const Json& op, const std::string& pointer, std::vect
         range("strength", 0, 1);
     }
     if (kind == "quantize") choice("dither", dither_methods());
+    if (kind == "quantize") {
+        integer("maxColors", 2, 256);
+        if (op.contains("maxColors") && op.contains("palette"))
+            bad("maxColors",
+                "`maxColors` of quantize picks the palette itself, so it cannot be combined with `palette`.");
+    }
     if (kind == "dither") {
         choice("method", dither_methods());
         integer("levels", 2, 256);
@@ -669,19 +684,6 @@ void hsv_to_rgb(float h, float s, float v, float& r, float& g, float& b) {
     r = rr + m;
     g = gg + m;
     b = bb + m;
-}
-
-float srgb_to_linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
-
-std::array<float, 3> to_oklab(const float* rgb) {
-    const float r = srgb_to_linear(clamp01(rgb[0])), g = srgb_to_linear(clamp01(rgb[1])),
-                b = srgb_to_linear(clamp01(rgb[2]));
-    const float l = std::cbrt(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
-    const float m = std::cbrt(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
-    const float s = std::cbrt(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
-    return {0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
-            1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
-            0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s};
 }
 
 // ---- rasters ---------------------------------------------------------------------------------------------------------
@@ -879,7 +881,7 @@ struct Quantizer {
         std::size_t best = 0;
         float bestD = 1e30f;
         if (useLab) {
-            const auto p = to_oklab(in);
+            const auto p = oklab_from_srgb(in);
             for (std::size_t i = 0; i < lab.size(); ++i) {
                 const float dl = p[0] - lab[i][0], da = p[1] - lab[i][1], db = p[2] - lab[i][2],
                             dd = dl * dl + da * da + db * db;
@@ -896,26 +898,87 @@ struct Quantizer {
     }
 };
 
-void bayer_matrix(int n, std::vector<int>& m) {
-    m = {0, 2, 3, 1};
-    for (int size = 2; size < n; size *= 2) {
-        std::vector<int> next(std::size_t(size) * size * 4);
-        const int s2 = size * 2;
-        for (int y = 0; y < size; ++y)
-            for (int x = 0; x < size; ++x) {
-                const int v = m[std::size_t(y) * size + x] * 4;
-                next[std::size_t(y) * s2 + x] = v;
-                next[std::size_t(y) * s2 + x + size] = v + 2;
-                next[std::size_t(y + size) * s2 + x] = v + 3;
-                next[std::size_t(y + size) * s2 + x + size] = v + 1;
-            }
-        m = std::move(next);
+// At most `maxColors` colours that stand for the visible pixels of the raster (median cut: the box of colours with the widest
+// channel range is split at its weighted median until there are `maxColors` boxes; a box becomes its weighted mean colour).
+// Integer maths on the 8-bit colours, so every platform picks the same palette. A raster with no more distinct colours than
+// `maxColors` keeps all of them.
+std::vector<std::array<float, 3>> median_cut_palette(const Raster& r, int maxColors) {
+    std::map<std::uint32_t, std::uint32_t> histogram;  // 0xRRGGBB -> pixels
+    const auto byte = [](float v) { return std::uint32_t(std::lround(clamp01(v) * 255.0f)); };
+    for (std::size_t i = 0; i < std::size_t(r.w) * r.h; ++i) {
+        const float* p = &r.px[i * 4];
+        if (p[3] > 0) ++histogram[(byte(p[0]) << 16) | (byte(p[1]) << 8) | byte(p[2])];
     }
+    struct Box {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> colours;  // colour, count
+    };
+    std::vector<Box> boxes(1);
+    boxes[0].colours.assign(histogram.begin(), histogram.end());
+    const auto channel = [](std::uint32_t colour, int c) { return int((colour >> (16 - 8 * c)) & 255u); };
+    const auto widest = [&](const Box& box, int& which) {
+        int best = -1;
+        for (int c = 0; c < 3; ++c) {
+            int lo = 255, hi = 0;
+            for (const auto& e : box.colours)
+                lo = std::min(lo, channel(e.first, c)), hi = std::max(hi, channel(e.first, c));
+            if (hi - lo > best) best = hi - lo, which = c;
+        }
+        return best;
+    };
+    while (int(boxes.size()) < maxColors) {
+        std::size_t pick = boxes.size();
+        int pickChannel = 0, pickRange = 0;
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            if (boxes[i].colours.size() < 2) continue;
+            int which = 0;
+            const int range = widest(boxes[i], which);
+            if (range > pickRange) pickRange = range, pickChannel = which, pick = i;
+        }
+        if (pick == boxes.size()) break;  // every box is one colour
+        auto& list = boxes[pick].colours;
+        std::stable_sort(list.begin(), list.end(), [&](const auto& a, const auto& b) {
+            const int ca = channel(a.first, pickChannel), cb = channel(b.first, pickChannel);
+            return ca != cb ? ca < cb : a.first < b.first;
+        });
+        std::uint64_t total = 0;
+        for (const auto& e : list) total += e.second;
+        std::uint64_t seen = 0;
+        std::size_t cut = 1;
+        for (std::size_t i = 0; i + 1 < list.size(); ++i) {
+            seen += list[i].second;
+            cut = i + 1;
+            if (seen * 2 >= total) break;
+        }
+        Box upper;
+        upper.colours.assign(list.begin() + std::ptrdiff_t(cut), list.end());
+        list.resize(cut);
+        boxes.push_back(std::move(upper));
+    }
+    std::vector<std::array<float, 3>> out;
+    for (const Box& box : boxes) {
+        if (box.colours.empty()) continue;
+        std::uint64_t total = 0, sum[3] = {0, 0, 0};
+        for (const auto& e : box.colours) {
+            total += e.second;
+            for (int c = 0; c < 3; ++c) sum[c] += std::uint64_t(channel(e.first, c)) * e.second;
+        }
+        std::array<float, 3> colour{};
+        for (int c = 0; c < 3; ++c) colour[std::size_t(c)] = float((sum[c] + total / 2) / total) / 255.0f;
+        out.push_back(colour);
+    }
+    return out;
 }
 
-bool make_quantizer(const Json& op, bool allowLevels, const OpEnv& env, Quantizer& q) {
+bool make_quantizer(const Json& op, bool allowLevels, const OpEnv& env, Quantizer& q, const Raster& raster) {
     q.useLab = string_or(op, "space", "oklab") == "oklab";
     auto it = op.find("palette");
+    if (it == op.end() && !allowLevels && op.contains("maxColors")) {
+        q.rgb = median_cut_palette(raster, std::clamp(op.value("maxColors", 256), 2, 256));
+        if (q.rgb.empty()) return false;  // nothing is visible: nothing to map
+        for (const auto& c : q.rgb) q.lab.push_back(oklab_from_srgb(c.data()));
+        q.spread = dither_spread(q.rgb.size());
+        return true;
+    }
     if (it == op.end() && allowLevels) {
         q.levels = op.value("levels", 2);
         q.spread = 1.0f / float(q.levels - 1);
@@ -928,6 +991,15 @@ bool make_quantizer(const Json& op, bool allowLevels, const OpEnv& env, Quantize
             if (!json_to(c, col, &err)) return false;
             q.rgb.push_back({col.r, col.g, col.b});
         }
+    } else if (it != op.end() && it->is_string() && it->get<std::string>() != "style") {
+        const Palette* builtin = builtin_palette(it->get<std::string>());
+        if (!builtin) {
+            env.fail("Unknown palette '" + it->get<std::string>() + "'.",
+                     did_you_mean(it->get<std::string>(), builtin_palette_names()) + " Built-in palettes: " +
+                         join(builtin_palette_names(), ", ") + "; or \"style\", or a list of colours.");
+            return false;
+        }
+        for (const PaletteColor& c : builtin->colors) q.rgb.push_back({c.r / 255.0f, c.g / 255.0f, c.b / 255.0f});
     } else {
         const StyleGuide& style = env.style();
         if (!style.palette || style.palette->empty()) {
@@ -938,45 +1010,41 @@ bool make_quantizer(const Json& op, bool allowLevels, const OpEnv& env, Quantize
         }
         for (const auto& c : *style.palette) q.rgb.push_back({c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f});
     }
-    for (const auto& c : q.rgb) q.lab.push_back(to_oklab(c.data()));
-    q.spread = std::min(1.0f, 1.26f / std::cbrt(float(q.rgb.size())));
+    for (const auto& c : q.rgb) q.lab.push_back(oklab_from_srgb(c.data()));
+    q.spread = dither_spread(q.rgb.size());
     return true;
 }
 
 void apply_quantize(const Json& op, const std::string& method, bool allowLevels, Raster& r, const OpEnv& env) {
     Quantizer q;
-    if (!make_quantizer(op, allowLevels, env, q)) return;
+    if (!make_quantizer(op, allowLevels, env, q, r)) return;
     const float strength = number_or(op, "strength", 1.0f);
     const std::size_t count = std::size_t(r.w) * r.h;
-    if (method == "none") {
+    const auto parsed = parse_dither_method(method);  // check_op judged the name
+    if (!parsed) {
+        env.fail(parsed.error().message, parsed.error().hint);
+        return;
+    }
+    if (*parsed == DitherMethod::None) {
         for (std::size_t i = 0; i < count; ++i) {
             float* p = &r.px[i * 4];
             if (p[3] > 0) q.nearest(p, p);
         }
-    } else if (method.rfind("bayer", 0) == 0) {
-        const int n = method == "bayer2" ? 2 : method == "bayer4" ? 4 : 8;
-        std::vector<int> m;
-        bayer_matrix(n, m);
+    } else if (is_ordered(*parsed)) {
+        const OrderedMatrix& m = ordered_matrix(*parsed);
         for (int y = 0; y < r.h; ++y)
             for (int x = 0; x < r.w; ++x) {
                 float* p = r.at(x, y);
                 if (p[3] <= 0) continue;
-                const int mx = ((x + r.ox) % n + n) % n, my = ((y + r.oy) % n + n) % n;
-                const float t = (float(m[std::size_t(my) * n + mx]) + 0.5f) / float(n * n) - 0.5f;
+                const float t = m.threshold(x + r.ox, y + r.oy) - 0.5f;
                 float in[3];
                 for (int c = 0; c < 3; ++c) in[c] = p[c] + t * q.spread * strength;
                 q.nearest(in, p);
             }
     } else {
-        struct Tap {
-            int dx, dy;
-            float w;
-        };
-        static const std::vector<Tap> fs = {
-            {1, 0, 7 / 16.0f}, {-1, 1, 3 / 16.0f}, {0, 1, 5 / 16.0f}, {1, 1, 1 / 16.0f}};
-        static const std::vector<Tap> atkinson = {{1, 0, 1 / 8.0f}, {2, 0, 1 / 8.0f}, {-1, 1, 1 / 8.0f},
-                                                  {0, 1, 1 / 8.0f}, {1, 1, 1 / 8.0f}, {0, 2, 1 / 8.0f}};
-        const auto& taps = method == "atkinson" ? atkinson : fs;
+        const DiffusionKernel& kernel = diffusion_kernel(*parsed);
+        std::vector<float> weights;
+        for (const DiffusionTap& t : kernel.taps) weights.push_back(float(t.weight) / float(kernel.divisor));
         std::vector<float> buf = r.px;
         for (int y = 0; y < r.h; ++y)
             for (int x = 0; x < r.w; ++x) {
@@ -986,10 +1054,10 @@ void apply_quantize(const Json& op, const std::string& method, bool allowLevels,
                 q.nearest(p, out);
                 for (int c = 0; c < 3; ++c) {
                     const float err = (p[c] - out[c]) * strength;
-                    for (const Tap& t : taps) {
-                        const int nx = x + t.dx, ny = y + t.dy;
+                    for (std::size_t k = 0; k < kernel.taps.size(); ++k) {
+                        const int nx = x + kernel.taps[k].dx, ny = y + kernel.taps[k].dy;
                         if (nx < 0 || ny < 0 || nx >= r.w || ny >= r.h || r.at(nx, ny)[3] <= 0) continue;
-                        buf[(std::size_t(ny) * r.w + nx) * 4 + std::size_t(c)] += err * t.w;
+                        buf[(std::size_t(ny) * r.w + nx) * 4 + std::size_t(c)] += err * weights[k];
                     }
                     p[c] = out[c];
                 }
