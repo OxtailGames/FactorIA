@@ -1311,7 +1311,7 @@ TEST_CASE("export settings: export.web hosts, fallbackUrl and frameAncestors") {
     // its shortest form, a wildcard on an IP address.
     for (const char* bad : {"\"example.com:08080\"", "\"example.com:80\"", "\"example.com:443\"", "\"[::1]:0443\"",
                             "\"[0:0:0:0:0:0:0:1]\"", "\"[::0001]\"", "\"[::FFFF:1.2.3.4]\"", "\"[1:2:3]\"",
-                            "\"[::1]x\"", "\"*.1.2.3\"", "\"*.10.0.0.1\"", "\"*.7.7\""}) {
+                            "\"[::1]x\"", "\"*.1.2.3\"", "\"*.10.0.0.1\"", "\"*.7.7\"", "\"*.example.1\""}) {
         INFO(bad);
         auto r = parse_export_settings(
             parse((std::string(R"({"export": {"web": {"allowedHosts": [)") + bad + "]}}}").c_str()));

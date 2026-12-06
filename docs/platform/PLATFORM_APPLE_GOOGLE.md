@@ -148,8 +148,9 @@ Three limits to know:
   rejects `unavailable` ("the keychain cannot be read now") and changes nothing. It does not make a new key, because a second key
   for the same install counts against Apple's limit. Unlock the device once and call again.
 - **The deadline.** The call that waits on Apple's servers (the key's first attestation) gives up after 25 seconds with `network`,
-  before the engine's 30 seconds for the whole request, so a hung call never keeps the next ones waiting. The key is kept and the
-  next call attests it again. A call the engine has already given up on stops at its next step and stores nothing.
+  before the engine's 30 seconds for the whole request, so a hung call never keeps the next ones waiting. The key is kept and, when the
+  attestation was not stored (this deadline, a network error), the next call attests it again; once an attestation is stored the
+  next calls make assertions instead. A call the engine has already given up on stops at its next step and stores nothing.
 - **The size.** A token is about 10 KB and the validator takes at most 16 KB. A larger one is never sent: the call rejects `failed`
   with the size.
 

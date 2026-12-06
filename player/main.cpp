@@ -263,6 +263,8 @@ bool web_place_allowed(const fa::Json& projectRaw) {
     std::string message;
     if (verdict.refusal == fa::WebHostRefusal::Host)
         message = "This game is not available at " + (in.host.empty() ? std::string("this address") : in.host) + ".";
+    else if (verdict.refusal == fa::WebHostRefusal::FramedUnknown)
+        message = "This browser did not say which page shows the game.";
     else
         message = "This game cannot be shown inside another page.";
     message += usable ? "\nOpen it on its own page:" : "\nLook for the game on its official page.";
@@ -523,9 +525,13 @@ void attach_parent_console() {
 int startup_error(const std::string& text) {
     std::fprintf(stderr, "%s", text.c_str());
 #if defined(_WIN32)
-    if (g_noConsole)
-        MessageBoxA(nullptr, text.c_str(), "Cannot start the game",
-                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    if (g_noConsole) {
+        // The text is UTF-8 (a plugin's sentence, a path): widened as such, never through the ANSI code page.
+        const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+        std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 1, L'\0');
+        if (length > 0) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), length);
+        MessageBoxW(nullptr, wide.c_str(), L"Cannot start the game", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    }
 #endif
     return 1;
 }

@@ -172,7 +172,7 @@ check, no header files).
   error, as is a port with a leading zero. An IPv6 host is written in brackets in the shortest lower-case form a browser
   reports (`[::1]`, not `[0:0:0:0:0:0:0:1]`; `factoria validate` says which form to write). An internationalized name is compared
   as given, so write it as the browser reports it (`xn--...`). Write the host only: a URL (`https://example.com/play`) is an error
-  that says which host to write. A wildcard on an IP address (`*.1.2.3`) is an error too. **A wildcard on a suffix that many
+  that says which host to write. A wildcard on an IP address (`*.1.2.3`) or on a name whose last label is a number (`*.example.1`) is an error too. **A wildcard on a suffix that many
   people share (`*.github.io`, `*.netlify.app`, `*.co.uk`, `*.itch.zone`) lets anyone who hosts a page there, and so a copy of your
   game, pass the check: list the exact host when you have one.** Empty or absent: any host.
 - `fallbackUrl`: the developer's own page, an `https` address (plain `http` only for `localhost`, `127.0.0.1` and `[::1]`, to try it
@@ -219,7 +219,9 @@ double click) and the export says so in a warning; the player's check still runs
   writing `html-classic.itch.zone`; open the browser's developer tools on your game's page to see the address it really uses, as
   itch.io can change it). So a game for itch.io needs BOTH `"allowedHosts": ["html-classic.itch.zone"]` (or `"*.itch.zone"`, with the
   shared-suffix caveat above: every itch.io developer is on that domain) and `"frameAncestors": ["https://itch.io"]`; listing the host
-  alone refuses the game, because it is framed. itch.io ignores `_headers` and `vercel.json`. This was not run against a live itch.io
+  alone refuses the game, because it is framed. A third-party page that embeds the itch.io embed appears in `ancestorOrigins` too
+  (Chromium lists every ancestor) and must be listed in `frameAncestors` as well; Firefox reports only the nearest ancestor
+  (itch.io), so the check there sees only that one. itch.io ignores `_headers` and `vercel.json`. This was not run against a live itch.io
   page by the tests: upload the zip to a draft (restricted) project and play it there once.
 
 **Trying it.** `localhost`, `*.localhost`, `127.0.0.1` and `[::1]` need no entry, so `python -m http.server`, `project.serve_web` on

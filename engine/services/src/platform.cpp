@@ -2508,9 +2508,10 @@ void PlatformServices::frame() {
     {
         // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not
         // wait for ever. Only an entry that went to the gate (Phase::Sent) is timed here. One that still waits for its
-        // integrity.token is bounded by that request's own deadline below (a pending request of a real backend times
-        // out, and the timeout answers the gate job through gate_token_answered_locked, which sends the purchase on
-        // without a token).
+        // integrity.token is bounded by that request's own deadline below, per entry and not per job (a restore asks one
+        // token for each of its entries, one after the other, so each has its own deadline): a pending request of a real
+        // backend times out, and the timeout answers the gate job through gate_token_answered_locked, which sends that
+        // entry on without a token and goes on with the next.
         PlatformSink::State& s = *state_;
         std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.gateJobs.empty()) {

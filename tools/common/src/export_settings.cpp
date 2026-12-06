@@ -240,12 +240,16 @@ std::string host_entry_problem(const std::string& v, bool allowWildcard, std::st
                    "leave allowedHosts out.";
             return "would match a whole top-level domain";
         }
-        if (name.find_first_not_of("0123456789.") == std::string::npos) {
+        // The runtime's rule (web_host.cpp, last_label_numeric): a name whose last label is digits is an address to a
+        // browser, so "*.example.1" validates nowhere else and would never match.
+        const std::string last = name.substr(name.rfind('.') + 1);
+        if (!last.empty() && last.find_first_not_of("0123456789") == std::string::npos) {
             hint =
-                "A wildcard covers the subdomains of a domain name; an IP address has none. Write the address itself, "
-                "e.g. \"" +
+                "A wildcard covers the subdomains of a domain name, and a name whose last label is a number (like "
+                "\"1.2.3.4\" or \"example.1\") is an IP address to a browser, which has none. Write the address "
+                "itself, e.g. \"" +
                 name + "\".";
-            return "is a wildcard on an IP address";
+            return "is a wildcard on an IP address, or on a name that ends in a number";
         }
     }
     if (name.find('*') != std::string::npos) {
