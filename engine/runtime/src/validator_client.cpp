@@ -246,37 +246,43 @@ public:
                                     {"transactionId", request.transactionId},
                                     {"receipt", request.receipt}});
         if (!request.playerId.empty()) fields["playerId"] = request.playerId;
+        ValidatorClient::PostLimits limits;
         if (!request.integrityToken.empty()) {
             fields["integrityToken"] = request.integrityToken;
             fields["integrityChallenge"] = request.integrityChallenge;
+            // The token was made for this challenge: the server wants it to be the request's nonce too, so a token cannot be
+            // kept with a challenge of the client's choosing.
+            limits.nonce = request.integrityChallenge;
         }
-        client_->post("/v1/purchase", std::move(fields), "purchase",
-                      [done = std::move(done), request = std::move(request)](ValidatorResult r) {
-                          PurchaseGateVerdict v;
-                          if (r.ok) {
-                              // The entitlement must be for this very purchase: a valid answer to another one proves nothing.
-                              if (r.payload.value("store", std::string()) != request.store ||
-                                  r.payload.value("transactionId", std::string()) != request.transactionId ||
-                                  r.payload.value("productId", std::string()) != request.productId) {
-                                  v.outcome = Outcome::Pending;
-                                  v.code = "bad_answer";
-                                  v.message = "the validator's entitlement is for another purchase than transaction " +
-                                              request.transactionId + " of " + request.productId;
-                              } else {
-                                  v.outcome = Outcome::Granted;
-                                  v.entitlement = std::move(r.payload);
-                              }
-                          } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
-                              v.outcome = Outcome::Refused;
-                              v.code = r.code;
-                              v.message = r.message;
-                          } else {
-                              v.outcome = Outcome::Pending;
-                              v.code = r.code;
-                              v.message = r.message;
-                          }
-                          done(std::move(v));
-                      });
+        client_->post(
+            "/v1/purchase", std::move(fields), "purchase",
+            [done = std::move(done), request = std::move(request)](ValidatorResult r) {
+                PurchaseGateVerdict v;
+                if (r.ok) {
+                    // The entitlement must be for this very purchase: a valid answer to another one proves nothing.
+                    if (r.payload.value("store", std::string()) != request.store ||
+                        r.payload.value("transactionId", std::string()) != request.transactionId ||
+                        r.payload.value("productId", std::string()) != request.productId) {
+                        v.outcome = Outcome::Pending;
+                        v.code = "bad_answer";
+                        v.message = "the validator's entitlement is for another purchase than transaction " +
+                                    request.transactionId + " of " + request.productId;
+                    } else {
+                        v.outcome = Outcome::Granted;
+                        v.entitlement = std::move(r.payload);
+                    }
+                } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
+                    v.outcome = Outcome::Refused;
+                    v.code = r.code;
+                    v.message = r.message;
+                } else {
+                    v.outcome = Outcome::Pending;
+                    v.code = r.code;
+                    v.message = r.message;
+                }
+                done(std::move(v));
+            },
+            limits);
     }
 
 private:

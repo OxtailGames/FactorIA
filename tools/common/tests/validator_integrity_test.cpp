@@ -15,6 +15,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/crypto.h"
@@ -22,7 +23,10 @@
 #include "fa/core/hash.h"
 #include "fa/core/pubkey.h"
 #include "fa/platform/http.h"
+#include "fa/runtime/ownership_gate.h"
 #include "fa/runtime/validator_client.h"
+#include "fa/services/fake_platform.h"
+#include "fa/services/platform.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/validator.h"
@@ -297,10 +301,11 @@ struct Fixture {
         world.answers(payload_for(n, replace));
         return post("/v1/ownership", ownership_body(n, "playIntegrity", token), expectedKind);
     }
+    // A purchase request. The challenge the token was made for is the request's nonce (the server refuses any other).
     Json purchase_body(const std::string& transactionId, const std::string& token, const std::string& challenge) {
         Json b = Json::object({{"v", 1},
                                {"gameId", kGame},
-                               {"nonce", nonce()},
+                               {"nonce", challenge.empty() ? nonce() : challenge},
                                {"store", "google"},
                                {"productId", "gems_100"},
                                {"transactionId", transactionId}});
@@ -578,6 +583,133 @@ TEST_CASE("ownership: the access token is kept between requests and every Google
     for (const HttpRequest& r : f.world.decodes) CHECK(r.timeoutSec <= 15.0);
 }
 
+namespace {
+
+// The validator's app behind an HttpClient with no socket: what the game's gate posts is handled by the app, and its signed answer
+// goes back as the HTTP answer. `lastNonce` is the nonce of the request being handled (a Play token is made for it).
+class InProcessValidator final : public HttpClient {
+public:
+    explicit InProcessValidator(ValidatorApp& app) : app_(app) {}
+    std::string name() const override { return "in-process validator"; }
+    bool available() const override { return true; }
+    void send(HttpRequest request, HttpDone done) override {
+        const std::size_t host = request.url.find("//");
+        const std::size_t path = host == std::string::npos ? std::string::npos : request.url.find('/', host + 2);
+        const Json body = Json::parse(request.body, nullptr, false);
+        if (body.is_object()) lastNonce = body.value("nonce", std::string());
+        paths.push_back(path == std::string::npos ? std::string() : request.url.substr(path));
+        const ValidatorResponse r = app_.handle(request.method, paths.back(), request.body, "10.0.0.1", 0);
+        HttpResponse out;
+        out.ok = true;
+        out.status = r.status;
+        out.body = r.body;
+        done(std::move(out));
+    }
+    std::string lastNonce;
+    std::vector<std::string> paths;
+
+private:
+    ValidatorApp& app_;
+};
+
+}  // namespace
+
+TEST_CASE("ownership: the game's gate and the validator's route agree end to end, with a Play judge behind it") {
+    Fixture f;
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    auto http = std::make_shared<InProcessValidator>(*f.app);
+    {
+        // Google's decode answer carries the nonce of the request that is being handled: the one the game's gate made.
+        std::lock_guard<std::mutex> lock(f.world.mutex);
+        f.world.decode = [http](const HttpRequest&) {
+            return World::json_answer(200, decoded(payload_for(http->lastNonce)));
+        };
+    }
+    ValidatorClientConfig vc;
+    vc.url = "https://validator.example.com";
+    vc.gameId = kGame;
+    vc.hasPublicKey = true;
+    vc.publicKey = public_key();
+    vc.network.hosts = {"validator.example.com"};
+
+    PlatformServices ps;
+    auto catalog = load_platform_catalog(Json::parse(R"({ "validator": { "url": "https://validator.example.com" } })"));
+    REQUIRE_MESSAGE(catalog.ok(), (catalog.ok() ? std::string() : catalog.error().to_string()));
+    ps.set_catalog(catalog.value());
+    ps.set_backend(std::make_unique<FakeBackend>());
+    ps.set_network(vc.network);
+    ps.set_ownership_gate(
+        make_validator_ownership_gate(std::make_shared<ValidatorClient>(http, vc), [] { return kNow; }));
+    // The store's own answer says owned and carries the Play Integrity token it made for the game's nonce.
+    Json result = Json::object({{"owned", false}, {"kind", "unknown"}, {"dlc", Json::array()}});
+    result["proof"] = Json::object({{"kind", "playIntegrity"}, {"token", kPlayToken}});
+    REQUIRE(ps.fake()->respond("ownership.get", Json::object({{"result", result}})).ok());
+
+    auto started = ps.start("ownership.get", Json::object());
+    REQUIRE_MESSAGE(started.ok(), (started.ok() ? std::string() : started.error().to_string()));
+    PlatformAnswer answer;
+    bool answered = false;
+    if (started->answer) {
+        answer = *started->answer;
+        answered = true;
+    }
+    for (int i = 0; i < 6 && !answered; ++i) {
+        ps.frame();
+        for (auto& a : ps.take_answers())
+            if (a.id == started->id) {
+                answer = a;
+                answered = true;
+            }
+    }
+    REQUIRE_MESSAGE(answered, "ownership.get was never answered");
+    REQUIRE_MESSAGE(answer.ok, answer.error.message);
+    // The server's verdict, not the device's: Google says LICENSED on a trusted device, so purchased, owned and verified.
+    CHECK(answer.result["owned"] == true);
+    CHECK(answer.result["kind"] == "purchased");
+    CHECK(answer.result["verified"] == true);
+    CHECK_FALSE(answer.result.contains("validatorError"));
+    CHECK(http->paths == std::vector<std::string>{"/v1/ownership"});
+    CHECK(f.world.decode_calls() == 1);
+    CHECK(f.read_file("ownership.jsonl").find("\"proofKind\":\"playIntegrity\"") != std::string::npos);
+    CHECK(f.read_file("ownership.jsonl").find(kPlayToken) == std::string::npos);
+}
+
+TEST_CASE("ownership: requests that find the access token missing at the same time ask Google for one") {
+    Fixture f;
+    constexpr int kThreads = 8;
+    std::string nonces[kThreads], tokens[kThreads];
+    std::map<std::string, std::string> nonceOf;  // token -> the nonce Google's answer carries
+    for (int i = 0; i < kThreads; ++i) {
+        nonces[i] = f.nonce();
+        tokens[i] = Fixture::tokenText(i);
+        nonceOf[tokens[i]] = nonces[i];
+    }
+    {
+        std::lock_guard<std::mutex> lock(f.world.mutex);
+        f.world.decode = [nonceOf](const HttpRequest& r) {
+            const Json body = Json::parse(r.body, nullptr, false);
+            const std::string token = body.is_object() ? body.value("integrity_token", std::string()) : std::string();
+            const auto it = nonceOf.find(token);
+            return World::json_answer(200, decoded(payload_for(it == nonceOf.end() ? std::string() : it->second)));
+        };
+    }
+    std::atomic<int> ready{0};
+    int status[kThreads] = {};
+    std::thread threads[kThreads];
+    for (int i = 0; i < kThreads; ++i)
+        threads[i] = std::thread([&, i] {
+            ++ready;
+            while (ready < kThreads) std::this_thread::yield();
+            const Json body = f.ownership_body(nonces[i], "playIntegrity", tokens[i]);
+            status[i] =
+                f.app->handle("POST", "/v1/ownership", body.dump(), "10.0.0." + std::to_string(i + 1), 0).status;
+        });
+    for (auto& t : threads) t.join();
+    for (int i = 0; i < kThreads; ++i) CHECK_MESSAGE(status[i] == 200, "request " << i);
+    CHECK(f.world.tokensIssued == 1);  // one thread asked for the access token, the others waited for its answer
+    CHECK(f.world.decode_calls() == kThreads);
+}
+
 // ---- the request ---------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("ownership: a request without a usable proof is a signed bad_request that names the field") {
@@ -727,6 +859,42 @@ TEST_CASE("ownership: a journal that cannot be written answers a retryable error
     CHECK(a.verified.code == "journal_unavailable");
     CHECK(a.verified.retryable);
 }
+
+TEST_CASE("ownership: a journal at its size limit answers journal_unavailable and says to archive it") {
+    Fixture f;
+    const std::uint64_t saved = validator_proof_journal_limit();
+    validator_proof_journal_limit() = 100;  // one verdict line is more than that
+    const auto first = f.own();
+    REQUIRE_MESSAGE(first.verified.ok, first.verified.message);  // it was empty: the line is written
+    const std::string before = f.read_file("ownership.jsonl");
+    CHECK(before.size() > 100);
+    const auto second = f.own({}, "error");
+    validator_proof_journal_limit() = saved;
+    CHECK(second.status == 503);
+    CHECK(second.verified.code == "journal_unavailable");
+    CHECK(second.verified.retryable);
+    CHECK(second.verified.message.find("its limit") != std::string::npos);
+    CHECK(second.verified.hint.find("Archive ownership.jsonl") != std::string::npos);
+    CHECK(f.read_file("ownership.jsonl") == before);  // nothing was added
+    CHECK(f.own().verified.ok);                       // with the file archived (the limit back) it goes on
+}
+
+#ifndef _WIN32
+TEST_CASE("ownership: an ownership.jsonl that others can read is closed to them when the validator starts") {
+    Fixture f;
+    const stdfs::path file = f.tmp.path / "data" / "ownership.jsonl";
+    std::ofstream(file, std::ios::binary) << "\n";
+    std::error_code ec;
+    stdfs::permissions(file, stdfs::perms::owner_all | stdfs::perms::group_read | stdfs::perms::others_read,
+                       stdfs::perm_options::replace, ec);
+    REQUIRE(!ec);
+    f.start(Fixture::standard(Fixture::integrity_on()));
+    REQUIRE_MESSAGE(f.app != nullptr, f.error);
+    const auto perms = stdfs::status(file, ec).permissions();
+    CHECK((perms & (stdfs::perms::group_all | stdfs::perms::others_all)) == stdfs::perms::none);
+    CHECK((perms & stdfs::perms::owner_read) != stdfs::perms::none);
+}
+#endif
 
 // ---- validator.json ----------------------------------------------------------------------------------------------------------
 
@@ -878,6 +1046,23 @@ TEST_CASE(
     const auto bare = f.post("/v1/purchase", f.purchase_body("purchase-token-4", "", ""), "purchase");
     REQUIRE(bare.verified.ok);
     CHECK(!bare.verified.payload.contains("integrity"));
+
+    // The store that was just found down is not asked again for a few seconds: the purchase does not wait for its time-out, and
+    // its answer says it was not judged. After that it is asked again.
+    f.world.answers(payload_for(challenge));
+    const std::size_t asked = f.world.decode_calls();
+    const auto remembered =
+        f.post("/v1/purchase", f.purchase_body("purchase-token-5", "play-integrity-token-0005", challenge), "purchase");
+    REQUIRE_MESSAGE(remembered.verified.ok, remembered.verified.message);
+    CHECK(remembered.verified.payload["integrity"]["judged"] == false);
+    CHECK(remembered.verified.payload["integrity"]["error"] == "store_unavailable");
+    CHECK(f.world.decode_calls() == asked);
+    f.clock += ValidatorJudges::kUnavailableMemoryMs + 1;
+    const auto later =
+        f.post("/v1/purchase", f.purchase_body("purchase-token-6", "play-integrity-token-0006", challenge), "purchase");
+    REQUIRE_MESSAGE(later.verified.ok, later.verified.message);
+    CHECK(later.verified.payload["integrity"]["judged"] == true);
+    CHECK(f.world.decode_calls() == asked + 1);
 }
 
 TEST_CASE("purchase: integrity.require refuses a missing token, a bad verdict and a store that cannot be asked") {
@@ -912,13 +1097,28 @@ TEST_CASE("purchase: integrity.require refuses a missing token, a bad verdict an
         const auto a = f.post("/v1/purchase", f.purchase_body("purchase-token-1", kPlayToken, challenge), "purchase");
         expect_refused(a, 403, "integrity_refused", false);
     }
-    // Not licensed is a verdict about ownership, not about the integrity of the app: the purchase is the player's.
-    f.world.answers(
-        payload_for(challenge, {{"accountDetails", Json::object({{"appLicensingVerdict", "UNLICENSED"}})}}));
     // A token that has no challenge to be bound to cannot be a proof.
     expect_refused(f.post("/v1/purchase", f.purchase_body("purchase-token-1", kPlayToken, ""), "purchase"), 403,
                    "integrity_refused", false);
+    // A challenge that is not the request's nonce is refused before anything is asked of Google.
+    const std::size_t decodes = f.world.decode_calls();
+    Json other = f.purchase_body("purchase-token-1", kPlayToken, challenge);
+    other["nonce"] = "another-request-nonce-0001";
+    expect_refused(f.post("/v1/purchase", other, "purchase"), 400, "integrity_challenge_mismatch", false);
+    CHECK(f.world.decode_calls() == decodes);
     CHECK(f.app->journal().size() == 0);  // none of those granted anything
+
+    // Not licensed is a verdict about ownership, not about the integrity of the app: the purchase is the player's.
+    f.world.answers(
+        payload_for(challenge, {{"accountDetails", Json::object({{"appLicensingVerdict", "UNLICENSED"}})}}));
+    const auto unlicensed =
+        f.post("/v1/purchase", f.purchase_body("purchase-token-unlicensed", "play-integrity-token-0009", challenge),
+               "purchase");
+    REQUIRE_MESSAGE(unlicensed.verified.ok, unlicensed.verified.message);
+    CHECK(unlicensed.verified.payload["integrity"]["judged"] == true);
+    CHECK(unlicensed.verified.payload["integrity"]["ok"] == true);
+    CHECK(unlicensed.verified.payload["integrity"]["appLicensingVerdict"] == "UNLICENSED");
+    CHECK(f.app->journal().size() == 1);
 
     // Google that cannot decode: a retryable refusal; the game asks again.
     f.world.decodeDown = true;
@@ -931,14 +1131,14 @@ TEST_CASE("purchase: integrity.require refuses a missing token, a bad verdict an
     f.world.answers_status(400);
     expect_refused(f.post("/v1/purchase", f.purchase_body("purchase-token-1", kPlayToken, challenge), "purchase"), 403,
                    "invalid_proof", false);
-    CHECK(f.app->journal().size() == 0);
+    CHECK(f.app->journal().size() == 1);  // the unlicensed one only
 
     // A good token: granted.
     f.world.answers(payload_for(challenge));
     const auto good = f.post("/v1/purchase", f.purchase_body("purchase-token-1", kPlayToken, challenge), "purchase");
     REQUIRE_MESSAGE(good.verified.ok, good.verified.message);
     CHECK(good.verified.payload["integrity"]["ok"] == true);
-    CHECK(f.app->journal().size() == 1);
+    CHECK(f.app->journal().size() == 2);
 }
 
 TEST_CASE("purchase: a restore of several purchases sends one token per purchase and every one is granted and judged") {

@@ -172,20 +172,22 @@ Result<std::unique_ptr<ValidatorJournal>> ValidatorJournal::open(const std::stri
         std::fclose(f);
     }
 #ifndef _WIN32
-    {
-        // The file is created readable by its owner only, but one that already exists keeps the mode it has (it holds
-        // player ids and integrity tokens): close it to the others and say so.
+    // The files are created readable by their owner only, but one that already exists keeps the mode it has (grants.jsonl holds
+    // player ids and integrity tokens, ownership.jsonl the nonces and verdicts of proofs): close it to the others and say so.
+    for (const char* name : {kJournalFile, kProofFile}) {
         std::error_code permissionError;
-        const auto status = stdfs::status(fs::os_path(dir / kJournalFile), permissionError);
+        const std::string file = fs::path_to_utf8(dir / name);
+        if (!stdfs::is_regular_file(fs::os_path(dir / name), permissionError)) continue;
+        const auto status = stdfs::status(fs::os_path(dir / name), permissionError);
         const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
         if (!permissionError && (status.permissions() & others) != stdfs::perms::none) {
-            stdfs::permissions(fs::os_path(dir / kJournalFile), others, stdfs::perm_options::remove, permissionError);
-            const std::string text = permissionError ? "The journal " + j->path_ +
+            stdfs::permissions(fs::os_path(dir / name), others, stdfs::perm_options::remove, permissionError);
+            const std::string text = permissionError ? "The journal " + file +
                                                            " can be read by other users and its permissions could "
                                                            "not be changed (" +
                                                            permissionError.message() +
                                                            "): it holds player ids; run chmod 600 on it."
-                                                     : "The journal " + j->path_ +
+                                                     : "The journal " + file +
                                                            " could be read by other users: its permissions are now "
                                                            "owner-only (it holds player ids and integrity tokens).";
             FA_WARN("validator", "{}", text);
@@ -367,6 +369,11 @@ Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
     return r;
 }
 
+std::uint64_t& validator_proof_journal_limit() {
+    static std::uint64_t limit = ValidatorJournal::kMaxProofBytes;
+    return limit;
+}
+
 Result<void> ValidatorJournal::record_proof(const Json& line) {
     std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
     text.push_back('\n');
@@ -379,7 +386,7 @@ Result<void> ValidatorJournal::record_proof(const Json& line) {
     if (!fileLock.held()) return lock_error(fileLock);
     std::error_code ec;
     const std::uintmax_t size = stdfs::file_size(file, ec);
-    if (!ec && size >= kMaxProofBytes)
+    if (!ec && size >= validator_proof_journal_limit())
         return make_error(
             "The ownership journal '" + fs::path_to_utf8(file) + "' holds " + std::to_string(size) +
                 " bytes, its limit.",

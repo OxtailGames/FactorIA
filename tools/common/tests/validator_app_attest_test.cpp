@@ -6,6 +6,7 @@
 // helpers the Apple checker's tests use, small copies).
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -1343,8 +1344,8 @@ TEST_CASE("judges: the key file's limits give an error that says what to do, and
         expect_answer_refused(third, 503, "integrity_store_unavailable");
         CHECK(third.verified.retryable);
         CHECK(third.verified.message.find("2 App Attest keys") != std::string::npos);
-        CHECK(third.verified.hint.find("appattest.jsonl") ==
-              std::string::npos);                           // the hint is the judge's: nothing was judged
+        // the answer's hint is the judge's own; what the store says to do (archive appattest.jsonl) goes to the validator's log
+        CHECK(third.verified.hint.find("appattest.jsonl") == std::string::npos);
         REQUIRE(f.attest(f.device, 2, false).verified.ok);  // the keys it has go on
     }
     {
@@ -1454,6 +1455,22 @@ TEST_CASE("judges: appTransaction owns the app for an install of this bundle, an
     // the same text answers every time (Apple signs one per install): it is not single-use, and nothing of the request is in it
     REQUIRE(f.post(f.nonce(), "appTransaction", jws).verified.ok);
     CHECK(f.read_file("ownership.jsonl").find(jws) == std::string::npos);
+    // but a token that was just journaled is not journaled again (a loop that replays it would fill ownership.jsonl): the answer is
+    // the same, and after maxAgeSeconds (300 s) it is journaled once more
+    const auto lines = [&] {
+        const std::string text = f.read_file("ownership.jsonl");
+        return std::count(text.begin(), text.end(), '\n');
+    };
+    CHECK(lines() == 1);
+    for (int i = 0; i < 3; ++i) {
+        const auto again = f.post(f.nonce(), "appTransaction", jws);
+        REQUIRE(again.verified.ok);
+        CHECK(again.verified.payload["owned"] == true);
+    }
+    CHECK(lines() == 1);
+    f.clock += 301 * 1000;
+    REQUIRE(f.post(f.nonce(), "appTransaction", jws).verified.ok);
+    CHECK(lines() == 2);
 
     // another app's install is not a proof for this one
     Json other = app_transaction();

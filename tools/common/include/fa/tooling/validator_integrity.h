@@ -106,7 +106,8 @@ public:
     virtual std::string store() const { return {}; }
     // True (the default): a token that was judged valid is accepted ONCE (the same token a second time is `proof_reused`), because
     // it was made for one request. False for a proof that is the same every time it is asked for (an AppTransaction: the App
-    // Store signs it once per install), which only a replay cap on the route can limit.
+    // Store signs it once per install): it is answered every time, but POST /v1/ownership journals a token it saw less than
+    // maxAgeSeconds ago (in this process) only once, so a replayed token does not fill ownership.jsonl.
     virtual bool single_use() const { return true; }
     // Reads the judge's section of validator.json; every error says the pointer, what is wrong and how to fix it.
     virtual Result<void> configure(const Json& section, const std::string& pointer,
@@ -174,6 +175,12 @@ public:
     // accepted less than maxAgeSeconds ago or another request is judging it right now. Thread-safe.
     ProofClaim claim_proof(const std::string& tokenHash, std::int64_t nowMs) const;
 
+    // A store that could not be asked (a retryable `store_unavailable`) is not asked again for this long by the purchases that do
+    // not require a verdict: a purchase would otherwise wait for the store's time-out every time while it is down.
+    static constexpr std::int64_t kUnavailableMemoryMs = 5000;
+    void note_unavailable(const std::string& kind, std::int64_t nowMs) const;
+    bool recently_unavailable(const std::string& kind, std::int64_t nowMs) const;
+
 private:
     friend class ProofClaim;
     struct ProofUse {
@@ -187,6 +194,7 @@ private:
     mutable std::unordered_map<std::string, ProofUse> proofs_;
     mutable std::deque<std::pair<std::string, std::uint64_t>> proofOrder_;  // committed ones, oldest first
     mutable std::uint64_t proofSequence_ = 0;
+    mutable std::map<std::string, std::int64_t> unavailableUntilMs_;  // by judge kind, under proofMutex_
     mutable std::int64_t proofClockMs_ = 0;  // the `nowMs` of the last claim: commit() stamps the expiry with it
     std::map<std::string, IntegrityJudgeFactory> factories_;
     std::map<std::string, std::unique_ptr<IntegrityJudge>> installed_;

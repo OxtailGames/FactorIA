@@ -135,6 +135,14 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     } catch (const Bad& b) {
         return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".", "");
     }
+    // The token is bound to this request: its challenge IS the request's nonce (the engine's purchase gate posts with the challenge
+    // it asked the token for as the nonce). Otherwise a client could pick any challenge, and keep a token and a challenge it made
+    // once to use them on every purchase.
+    if (!c.integrityToken.empty() && !challenge.empty() && challenge != req.nonce)
+        return ctx.error(req, 400, "integrity_challenge_mismatch",
+                         "The purchase request's /integrityChallenge is not the request's /nonce.",
+                         "Send the challenge the integrity token was made for as the request's nonce too (the game's "
+                         "purchase gate does it); a token for another challenge is not a proof for this request.");
     c.integrityChallenge = challenge;
     c.gameId = ctx.signer->game_id();
     c.nowMs = ctx.nowMs();
