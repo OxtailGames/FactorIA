@@ -30,6 +30,9 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
   validator's `POST /v1/ownership` with a fresh nonce, checks the signed answer (key, game, nonce, kind, time within an hour)
   and resolves `verified: true` with the server's `owned`, `kind` and `dlc`; any failure keeps the store's own answer with
   `verified: false` and a `validatorError {code, message}`. The proof token never reaches scripts or logs.
+  The fake backend's call log hides every proof token and marks an ownership answer the services reject as failed; the
+  Apple plugin's App Attest call stops at 25 s (`network`), answers `unavailable` while the keychain is locked instead of
+  making a second key, and refuses a token over the validator's 16 KB; a Google Play ownership answer has `kind: "unknown"`.
 - **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
   it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
   pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of

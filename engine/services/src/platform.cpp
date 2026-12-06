@@ -878,6 +878,10 @@ Json prepare(const std::string& method, const Json& in, const PrepareContext& c)
 
 }  // namespace
 
+Result<Json> normalise_ownership_answer(const Json& in, const std::string& backendName, Json& proof) {
+    return normalise_ownership(in, backendName, proof);
+}
+
 // ------------------------------------------------------------------------------------------------------- state ----
 struct PlatformSink::State {
     std::mutex mutex;              // guards everything below: backends answer from any thread

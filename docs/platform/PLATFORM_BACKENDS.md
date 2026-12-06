@@ -385,6 +385,7 @@ the `id`s in an `achievements.list` or `purchases.products` answer the same way.
 | `ads.showRewarded` | `{ placement, adUnitId, type }` | `{ rewarded, reason? }` |
 | `ads.consent` | `{}` | `{ gdpr, tracking, canShowAds }` |
 | `integrity.token` | `{ challenge }` | `{ token }` (`token` is a string; the engine has checked `challenge` is 16 to 500 characters of URL-safe Base64) |
+| `ownership.get` | `{ nonce? }` (the engine adds a nonce when `platform.validator.url` is set, to bind into the proof) | `{ owned, kind, dlc, source, proof? }`: `owned` is true, false or null; `kind` is `purchased`, `familyShared`, `free` or `unknown` (anything else becomes `unknown`); `dlc` is `[{ id, owned }]` (at most 1024 entries, ids of at most 256 bytes); `source` is a short text (default: the backend's name); `proof` is `{ kind: "playIntegrity" or "appTransaction", token }` (a token of at most 64 KiB) for the validator only: the game never sees it. A backend never sets `verified`: only the validator's verdict does |
 
 The C++ side is `fa/services/platform.h` (`PlatformBackend`, `PlatformServices`, `platform_methods()` with this table)
 and `fa/runtime/platform_backend.h` (the plugin adapter and the choice of backend). The fake backend

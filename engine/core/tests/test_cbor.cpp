@@ -426,10 +426,8 @@ TEST_CASE("cbor: counts declared by nested containers add up against maxItems be
     CborLimits tight;
     tight.maxItems = 4;
     CHECK(cbor_decode(unhex("83000000"), tight));  // 1 + 3
-    CHECK_FALSE(cbor_decode(unhex("830000"
-                                  "00"
-                                  "00"),
-                            tight));
+    // An array of 4 items is 5 with itself: over the limit when declared (not "trailing data").
+    CHECK(has(refusal(decode_hex("8400000000", tight)), "maxItems = 4"));
     CHECK(cbor_decode(unhex("a10101"), tight));    // 1 + 2
     CHECK(cbor_decode(unhex("c1c1c100"), tight));  // 1 + 1 + 1 + 1
     CHECK_FALSE(cbor_decode(unhex("c1c1c1c100"), tight));
