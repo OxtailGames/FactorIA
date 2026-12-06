@@ -2078,6 +2078,7 @@ jobs:
             probe playservices=false
             probe signin=unavailable
             probe integrity=unavailable
+            probe ownership=ok owned=null kind=unknown source=googleplay
             AdMob backend ready
             probe adsbackend=admob store=googleplay
             probe admob test=true audience=general appId=ca-app-pub-3940256099942544~3347511713
