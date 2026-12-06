@@ -92,6 +92,7 @@ reader:ecdsa_verify                     der_x509
 reader:rsa_pkcs1_verify                 der_x509
 reader:jws_parse                        jws
 reader:jws_verify_x5c                   jws
+reader:cbor_decode                      cbor
 reader:storage_files::decode            script_storage
 reader:parse_gamepad_mapping            gamepad_mapping
 reader:parse_gamepad_mappings           gamepad_mapping
