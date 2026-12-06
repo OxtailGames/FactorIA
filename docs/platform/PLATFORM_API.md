@@ -169,7 +169,7 @@ if (platform.has("ownership")) {
 | `kind` | `"purchased"`, `"familyShared"` (borrowed through the store's family sharing), `"free"` or `"unknown"`. A backend that sends any other text, or none, gets `"unknown"`. |
 | `dlc` | `[{ id, owned }]`, `[]` when the store lists none. |
 | `verified` | `true` only when the game's validator checked a proof from the store and signed the verdict. The store backends never set it themselves; the engine forces it to `false` on what a backend says. |
-| `source` | The backend that answered: `"steam"`, `"google"`, `"apple"`, `"fake"`. |
+| `source` | The backend that answered: `"steam"`, `"googleplay"`, `"apple"`, `"fake"`. |
 | `validatorError` | Only present when the store sent a proof and the validator could not judge it: `{ code, message }` (see below). `verified` is `false` then. |
 
 **An unverified answer comes from the player's own device and can be forged.** A modified game, a patched device or a
@@ -203,7 +203,7 @@ a store whose backend is not built yet answers `unavailable` from `platform.owne
 | Store | `owned` and `kind` | `dlc` | Proof for the validator |
 |---|---|---|---|
 | Steam | The player's Steam subscription to the app: `purchased`, or `familyShared` when the licence is borrowed through Family Sharing. | The DLC of the app and whether each is owned. | None: the unverified answer is the Steam client's own. |
-| Google Play | The licence verdict of the Play Integrity service, judged by the validator, plus the installer of the app (a sideloaded copy is not a Play licence). | None. | `{ kind: "playIntegrity", token }` |
+| Google Play | On the device, only the installer of the app: `owned: true`, `kind: "purchased"` when Google Play installed it, else `owned: null`, `kind: "unknown"` (a device cannot know a licence, and a sideloaded copy is not a Play licence). The licence itself is the `appLicensingVerdict` of the Play Integrity token, which the validator reads. | None (Google Play has no DLC; a DLC is an in-app product, see `platform.purchases`). | `{ kind: "playIntegrity", token }`, made with the nonce the engine sends when `platform.validator.url` is set; without a nonce, or when Google cannot make a token (no Play services, an app Play did not install, no network), none, and the answer stays unverified. |
 | App Store | The `AppTransaction` of the app, verified on the device and not revoked: `purchased`. It cannot tell a free app from a paid one or a family-shared copy, so `free` and `familyShared` are not used; a revoked record (a refund) is `owned: false`, one that does not verify is `owned: null`. | The verified non-consumable purchases the player owns, by the App Store's product id (only owned ones are listed). | `{ kind: "appTransaction", token }` |
 
 To test the validator path, script a proof on the fake store

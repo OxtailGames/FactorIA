@@ -209,6 +209,7 @@ the game by `platform.add_backend`) for **Android on a device with Google Play**
 | `purchases` | Play Billing 9.1 | consumables, non-consumables and subscriptions; pending payments; refunds. Always on. |
 | `overlay` | Play Games / Play Store | `"achievements"` and `"leaderboards"` (Play Games screens) and `"store"` (the game's Play Store page). Always on; `"friends"` is `unavailable`. |
 | `integrity` | Play Integrity 1.6 | a token that vouches for the app and the device: the generic service, this is its Android backend. Always on. |
+| `ownership` | Play Integrity 1.6 and the installer of the app | whether the player owns the game: the local hint plus, for the validator, a Play Integrity token ([Licensing](#licensing-with-play-integrity)). Always on. |
 | `achievements`, `leaderboards` | Play Games Services v2 22.1 | the sign-in prompt, Google's banners, all-time, daily and weekly public / around the player / friends boards. **Only with a Play Games project id** (below). |
 | `cloudSave` | Play Games Saved Games | one snapshot per cloud key. **Only with a Play Games project id.** |
 
@@ -233,7 +234,7 @@ an SDK or an NDK the command stops before writing anything, says which is missin
 
 | Argument | Meaning |
 |---|---|
-| `playGamesId` | The Play Games Services project id (digits: Play Console > Play Games Services > Setup and management > Configuration). Kept as it is when not passed; `""` turns Play Games off. A build without it offers `purchases`, `overlay` and `integrity` only. Export again after changing it. |
+| `playGamesId` | The Play Games Services project id (digits: Play Console > Play Games Services > Setup and management > Configuration). Kept as it is when not passed; `""` turns Play Games off. A build without it offers `purchases`, `overlay`, `integrity` and `ownership` only. Export again after changing it. |
 | `googleplayBuild` | `false` only writes and declares the plugin, to build later where the NDK is installed (the plugin's README has the commands). |
 
 The result lists the built `libraries` and `nextSteps`, with the ids of your catalog filled in. What only a person can do:
@@ -279,6 +280,17 @@ Google answers with its own ids: the engine maps the catalog ids to the `ids.goo
 | `purchases.restore()` | Returns what the player owns: non-consumables and active subscriptions of the catalog (consumables are used up). Waits up to 120 s. |
 | `overlay.open(page, id?)` | `"achievements"`: Google's achievements screen. `"leaderboards"`: all boards, or the one of `id`. `"store"`: the game's page in the Play Store app (a browser when there is none). The first two need Play Games on. |
 | `integrity.token(...)` | Asks Google for an integrity token for the challenge your server made (the Play Integrity nonce: URL-safe Base64, 16 to 500 characters, as section 2 says). Needs Google Play services and a Play Store; for an app that Play did not install it answers `unavailable` (`APP_NOT_INSTALLED`). |
+| `ownership.get({ nonce? })` | The installer of the app (`getInstallSourceInfo` on API 30 and later, `getInstallerPackageName` before): installed by Google Play (`com.android.vending`) answers `owned: true`, `kind: "purchased"`, anything else (adb, another store, a file manager) `owned: null`, `kind: "unknown"`. `dlc` is always `[]`, `source` is `"googleplay"`. With a `nonce` (the engine sends one when `platform.validator.url` is set) the answer also carries `proof: { kind: "playIntegrity", token }`: the same classic Play Integrity request as `integrity.token`, with the nonce as it came. When Google cannot make the token (no Play services or Play Store, an app Play did not install, no network, no answer in 20 s) the answer goes out without a proof, and the log says so once; it never rejects for that. |
+
+#### Licensing with Play Integrity
+
+Google Play has no licence call that a game can trust on its own. The licence lives in the Play Integrity verdict: its `accountDetails.appLicensingVerdict` is `LICENSED` when the Google account on the device got the app from Play (bought or free). Only Google can decode the token, so `platform.ownership()` is `verified` only with the game's validator:
+
+1. In Play Console, link a Google Cloud project with the Play Integrity API enabled (Test and release > App integrity), as for `integrity.token`.
+2. Set `platform.validator.url` and the validator's `integrity.playIntegrity` section ([Play Integrity](PLATFORM_VALIDATOR_STORES.md#play-integrity)); the validator decodes the token with Google and answers `owned: true` only for a recognised app on a device it accepts with `appLicensingVerdict` `LICENSED`.
+3. The game calls `platform.ownership()`; the engine hands the plugin a fresh nonce, the plugin binds the Play Integrity token to it and the validator checks that nonce, so a token copied from another player cannot be replayed.
+
+Without a validator the answer is the device's own hint (`verified: false`): enough to be kind to honest players, never to guard something a server pays out. A build that Play did not install (adb, a sideloaded APK, a copy from another store) is `owned: null` on the device and `UNLICENSED` or `UNEVALUATED` at Google.
 
 **Events.** `purchase` for a purchase that did not come from `buy()`: a pending payment that completed, a purchase made on
 another device, a subscription renewal, or a purchase the last run did not finish. The plugin looks for them when the game
@@ -335,7 +347,7 @@ CI builds the C bridge for both ABIs, exports the plugin and checks that the APK
 (with Billing, Play Games and Play Integrity linked into the dex) and the merged manifest; the emulator job (an Android image
 with **no** Google Play) then starts that APK and checks that the plugin registered the backend in a real engine, that
 `googleplay.status` answers and that `signIn()` and `integrity.token` are answered through the C bridge and the Java code
-with a teaching `unavailable` (the table at the top of [MOBILE.md](../MOBILE.md)). The tests of the tooling cover the setup command (the NDK lookup, the project id, the `nextSteps`).
+with a teaching `unavailable`, and `platform.ownership()` with the local answer (`owned: null`, `kind: "unknown"`) (the table at the top of [MOBILE.md](../MOBILE.md)). The tests of the tooling cover the setup command (the NDK lookup, the project id, the `nextSteps`).
 What needs a Play Console app, a signed build and Google accounts is checked by hand before a release, on a phone with Google
 Play, the build installed from the internal testing track:
 
@@ -349,5 +361,6 @@ Play, the build installed from the internal testing track:
 6. Kill the app after a `buy` and before `finish`: the next run delivers the purchase as a `purchase` event.
 7. `cloud.save` on one phone, `cloud.load` on another with the same Google account.
 8. `integrity.token` returns a token that your server can decode.
+9. `platform.ownership()`: with a validator set and `integrity.playIntegrity` configured, the build installed from the testing track answers `verified: true`, `owned: true`; the same build installed with adb answers `owned: null` on the device, or the validator's verdict (`owned: false`) when a token was made.
 
 Record what a real check finds in `ENGINE_FEEDBACK.json`.

@@ -78,8 +78,9 @@ public final class Backend {
         services.put("purchases");
         services.put("overlay");
         services.put("integrity");
+        services.put("ownership");
         if (gamesId.isEmpty()) {
-            info("Play Games is off (no project id in games-ids.xml): this backend offers purchases, the Play Store page and Play Integrity. "
+            info("Play Games is off (no project id in games-ids.xml): this backend offers purchases, the Play Store page, Play Integrity and ownership. "
                     + "To add achievements, leaderboards and cloud saves, run platform.add_backend {\"backend\":\"googleplay\",\"playGamesId\":\"<project id>\"} "
                     + "and export again.");
         } else {
@@ -155,6 +156,7 @@ public final class Backend {
                 case "purchases.restore": purchases.restore(r); break;
                 case "overlay.open": Overlay.open(r); break;
                 case "integrity.token": Integrity.token(r); break;
+                case "ownership.get": Ownership.get(r); break;
                 default:
                     r.reject(new Failure(Failure.UNAVAILABLE, r.doing() + " failed: Google Play has no such thing (" + r.method + ")",
                             "Google Play Games has no stats and no presence. Check platform.has(service) before using a service. Keep numbers in "

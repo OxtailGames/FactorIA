@@ -27,5 +27,11 @@ export default class GooglePlayProbe extends Behaviour {
       () => console.log("probe integrity=ok"),
       (e) => console.log(`probe integrity=${e.code}`),
     );
+    // Ownership without a validator asks for no token: the local answer (this APK was not installed by Google Play, so the licence is
+    // unknown) goes through the same path, and verified stays false.
+    platform.ownership().then(
+      (o) => console.log(`probe ownership=ok owned=${o.owned} kind=${o.kind} source=${o.source}`),
+      (e) => console.log(`probe ownership=${e.code}`),
+    );
   }
 }
