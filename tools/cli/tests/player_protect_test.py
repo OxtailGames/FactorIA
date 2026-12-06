@@ -99,6 +99,21 @@ def make_game(path, name, ident, marker, protect, late=False):
     return True
 
 
+def macho_code_byte(data):
+    """A byte a third of the way into the code this Mac runs: in a universal file, inside the slice of this Mac's
+    architecture (a byte of the other slice is never run nor checked by the system)."""
+    if len(data) >= 8 and data[:4] == b"\xca\xfe\xba\xbe":
+        import platform
+        want = 0x0100000C if platform.machine() == "arm64" else 0x01000007  # CPU_TYPE_ARM64, CPU_TYPE_X86_64
+        count = int.from_bytes(data[4:8], "big")
+        for i in range(count):
+            entry = data[8 + 20 * i:8 + 20 * (i + 1)]
+            if int.from_bytes(entry[0:4], "big") == want:
+                offset, size = int.from_bytes(entry[8:12], "big"), int.from_bytes(entry[12:16], "big")
+                return offset + size // 3
+    return len(data) // 3
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="fa_player_protect_")
     try:
@@ -195,9 +210,15 @@ def main():
                 check(plain_report["executable"]["checkedBy"] == "none" and plain_report["executable"]["ok"] is False,
                       "integrity: no signed pack, no hash to trust: checkedBy none, ok false", str(plain_report["executable"]))
         def write_new_file(path, data):
-            # A new file renamed over the old one, never a write into it: macOS remembers that the code pages of a
-            # signed file it ran were invalid and kills every later run of that same file (SIGKILL), even once the
-            # bytes are right again.
+            # macOS: a new file renamed over the old one, never a write into it: macOS remembers that the code pages of
+            # a signed file it ran were invalid and kills every later run of that same file (SIGKILL), even once the
+            # bytes are right again. Elsewhere a write into the file: Windows refuses to replace an executable that
+            # has just run (the system or a virus scanner still holds it), while writing into it works.
+            if HOST != "macos":
+                with open(path, "wb") as f:
+                    f.write(data)
+                os.chmod(path, 0o755)
+                return
             tmp = path + ".new"
             with open(tmp, "wb") as f:
                 f.write(data)
@@ -216,7 +237,7 @@ def main():
         for path, original_bytes in exe_originals.items():
             if HOST == "macos":
                 changed = bytearray(original_bytes)
-                changed[len(changed) // 3] ^= 0x55
+                changed[macho_code_byte(original_bytes)] ^= 0x55
                 changed = bytes(changed)
             else:
                 changed = original_bytes + b"\x00"
