@@ -6,6 +6,12 @@ Older versions, one file per minor version with its patch releases: [0.43](chang
 
 ## Unreleased
 
+- **Export settings for stores and the web.** `export.steam` (`appId`, `requireSteam`), `export.web` (`allowedHosts`,
+  `fallbackUrl`, `frameAncestors`) and `export.android.signingCerts` (SHA-256 fingerprints, `AA:BB:..` or plain hex) are read,
+  checked with a JSON pointer and a hint, saved and described in the project schema; `fa::web_host_allowed`
+  (`fa/core/web_host.h`) is the host matcher the web player uses. The settings are all that lands here: the player and the
+  export act on them in the packages that follow.
+
 - **Two fuzz finds fixed.** An OBJ face vertex with no position (`f /1/1 ...`) read the position before the first one;
   it is now an error with the file and line that shows how a face is written. A corrupt MPEG-1 stream whose motion vector
   pointed at the last row of a picture made the video decoder read up to a row past its frame memory; every allocation of

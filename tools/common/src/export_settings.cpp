@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "fa/core/strings.h"
+#include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/ios_privacy.h"
 #include "fa/tooling/json_patch.h"
@@ -135,6 +136,192 @@ bool is_hex_color(const std::string& s) {
 bool is_dotted_version(const std::string& s) {
     static const std::regex re("^[0-9]+(\\.[0-9]+){0,2}$");
     return std::regex_match(s, re);
+}
+
+// ---- export.steam / export.web / export.android.signingCerts: the text checks ------------------------------------
+
+// What is wrong with a host entry ("example.com", "games.example.com:8080", "*.example.com", "[::1]"), or "" when it is fine.
+// `hint` gets the way out. `allowWildcard`: "*.example.com" is an entry of allowedHosts and frameAncestors, not of a URL.
+std::string host_entry_problem(const std::string& v, bool allowWildcard, std::string& hint) {
+    const std::string example = "Write the host the way the browser's address bar shows it, e.g. \"example.com\", "
+                                "\"games.example.com:8080\" or \"*.example.com\" (any subdomain).";
+    hint = example;
+    if (v.empty()) return "is empty";
+    if (const std::size_t scheme = v.find("://"); scheme != std::string::npos) {
+        std::string rest = v.substr(scheme + 3);
+        rest = rest.substr(0, rest.find_first_of("/?#"));
+        if (const std::size_t at = rest.rfind('@'); at != std::string::npos) rest = rest.substr(at + 1);
+        hint = rest.empty() ? example : "Write the host only, without the scheme or a path: \"" + rest + "\".";
+        return "is a URL, not a host";
+    }
+    for (char c : v)
+        if (static_cast<unsigned char>(c) <= ' ' || static_cast<unsigned char>(c) >= 0x7f) {
+            hint =
+                "A host has only ASCII letters, digits, '-' and '.'; write an internationalized name in its punycode "
+                "form (xn--...), the way the browser reports it. " +
+                example;
+            return "has a space or a character outside ASCII";
+        }
+    if (v.find_first_of("/?#@\\") != std::string::npos) {
+        const std::string host = v.substr(0, v.find_first_of("/?#"));
+        hint = host.find('@') == std::string::npos && !host.empty()
+                   ? "Write the host only, without a path: \"" + host + "\"."
+                   : example;
+        return "is not a host (it has a path, query or login)";
+    }
+    std::string host = v, port;
+    bool bracketed = false, hasPort = false;
+    if (v[0] == '[') {
+        const std::size_t close = v.find(']');
+        if (close == std::string::npos) return "has a '[' without its ']'";
+        host = v.substr(0, close + 1);
+        if (close + 1 < v.size()) {
+            if (v[close + 1] != ':') return "has text after the ']'";
+            port = v.substr(close + 2);
+            hasPort = true;
+        }
+        bracketed = true;
+        if (host.size() <= 2) return "is not an IPv6 address";
+        for (std::size_t i = 1; i + 1 < host.size(); ++i)
+            if (!std::isxdigit(static_cast<unsigned char>(host[i])) && host[i] != ':' && host[i] != '.')
+                return "is not an IPv6 address";
+    } else if (const std::size_t colon = v.find(':'); colon != std::string::npos) {
+        if (v.find(':', colon + 1) != std::string::npos) {
+            hint = "Write an IPv6 address in brackets, e.g. \"[::1]\" or \"[::1]:8080\".";
+            return "has more than one ':'";
+        }
+        host = v.substr(0, colon);
+        port = v.substr(colon + 1);
+        hasPort = true;
+    }
+    if (hasPort) {
+        long n = 0;
+        bool digits = !port.empty() && port.size() <= 5;
+        for (char c : port) digits = digits && std::isdigit(static_cast<unsigned char>(c));
+        if (digits) n = std::stol(port);
+        if (!digits || n < 1 || n > 65535) {
+            hint = "A port is a number from 1 to 65535: \"games.example.com:8080\". Leave it out to allow every port.";
+            return "has a port '" + port + "' that is not a number from 1 to 65535";
+        }
+    }
+    if (bracketed) return "";
+    std::string name = host;
+    if (name.size() > 2 && name[0] == '*' && name[1] == '.') {
+        if (!allowWildcard) {
+            hint = "Write the host without the '*'.";
+            return "has a '*', which only allowedHosts and frameAncestors accept";
+        }
+        name = name.substr(2);
+        if (name.find('.') == std::string::npos) {
+            hint = "A wildcard names the domain's own name and its suffix, e.g. \"*.example.com\"; to allow every host "
+                   "leave allowedHosts out.";
+            return "would match a whole top-level domain";
+        }
+    }
+    if (name.find('*') != std::string::npos) {
+        hint = "A '*' is accepted only at the start, as \"*.example.com\" (any subdomain). To allow every host leave "
+               "the key out.";
+        return "has a '*' that is not the leading \"*.\"";
+    }
+    if (!name.empty() && name.back() == '.') name.pop_back();
+    if (name.empty() || name.size() > 253) return "is not a host name";
+    for (const std::string& label : split(name, '.', /*skipEmpty=*/false)) {
+        bool ok = !label.empty() && label.size() <= 63 && label.front() != '-' && label.back() != '-';
+        for (char c : label) ok = ok && (std::isalnum(static_cast<unsigned char>(c)) || c == '-');
+        if (!ok) {
+            hint = "A host name is labels of ASCII letters, digits and '-' separated by single dots, e.g. "
+                   "\"games.example.com\". " +
+                   example;
+            return "is not a host name";
+        }
+    }
+    return "";
+}
+
+// "https://host[:port]" (no path), "https://*.host" when `allowWildcard`; "" when fine.
+std::string origin_problem(const std::string& v, std::string& hint) {
+    static const std::string example =
+        "Write an origin: the scheme and host, with no path, e.g. \"https://itch.io\" or "
+        "\"https://*.itch.zone\".";
+    hint = example;
+    const std::size_t scheme = v.find("://");
+    if (scheme == std::string::npos) {
+        std::string h;
+        if (host_entry_problem(v, true, h).empty()) hint = "Add the scheme: \"https://" + v + "\".";
+        return "has no scheme";
+    }
+    const std::string s = to_lower(v.substr(0, scheme));
+    if (s != "https" && s != "http") return "has the scheme '" + v.substr(0, scheme) + "', not https or http";
+    std::string authority = v.substr(scheme + 3);
+    if (const std::size_t cut = authority.find_first_of("/?#"); cut != std::string::npos) {
+        hint = "An origin has no path: \"" + v.substr(0, scheme + 3) + authority.substr(0, cut) + "\".";
+        return "has a path, query or fragment";
+    }
+    std::string h;
+    if (const std::string why = host_entry_problem(authority, true, h); !why.empty()) {
+        hint = example + " (The host " + why + ".)";
+        return "has a host that " + why;
+    }
+    return "";
+}
+
+// "localhost", "127.0.0.1" or "[::1]", with or without a port (`authority` has passed host_entry_problem).
+bool is_loopback_host(const std::string& authority) {
+    std::string h = to_lower(authority);
+    const std::size_t colon = h.rfind(':');
+    if (colon != std::string::npos && (h[0] != '[' || colon > h.find(']'))) h = h.substr(0, colon);
+    return h == "localhost" || h == "127.0.0.1" || h == "[::1]";
+}
+
+// `fallbackUrl`: "https://host/path", or http only for localhost, 127.0.0.1 and [::1]; "" when fine.
+std::string fallback_url_problem(const std::string& v, std::string& hint) {
+    hint = "Write the full address of your page, e.g. \"https://example.com/play\".";
+    const std::size_t scheme = v.find("://");
+    if (scheme == std::string::npos) {
+        std::string h;
+        if (host_entry_problem(v.substr(0, v.find_first_of("/?#")), false, h).empty())
+            hint = "Add the scheme: \"https://" + v + "\".";
+        return "is not an https URL (no scheme)";
+    }
+    const std::string s = to_lower(v.substr(0, scheme));
+    std::string authority = v.substr(scheme + 3);
+    authority = authority.substr(0, authority.find_first_of("/?#"));
+    for (char c : v)
+        if (static_cast<unsigned char>(c) <= ' ' || c == '\\') return "has a space or a backslash";
+    if (authority.find('@') != std::string::npos) return "carries a login (user@host), which a link must not";
+    std::string h;
+    if (const std::string why = host_entry_problem(authority, false, h); !why.empty()) {
+        hint += " (The host " + why + ".)";
+        return "has a host that " + why;
+    }
+    if (s == "https") return "";
+    if (s == "http") {
+        if (is_loopback_host(authority)) return "";
+        hint =
+            "Players' browsers block or warn about plain http: use \"https://" + v.substr(scheme + 3) +
+            "\". (http is accepted only for localhost, 127.0.0.1 and [::1], to try the export on your own computer.)";
+        return "is plain http";
+    }
+    return "has the scheme '" + v.substr(0, scheme) + "', not https";
+}
+
+// "AA:BB:..." or "aabb..." -> 64 lower-case hex digits; "" when it is not a SHA-256 fingerprint. `why` says what is wrong.
+std::string normalise_sha256(const std::string& v, std::string& why) {
+    std::string out;
+    for (char c : v) {
+        if (c == ':') continue;
+        if (!std::isxdigit(static_cast<unsigned char>(c))) {
+            why = "has a character that is not a hex digit ('" + std::string(1, c) + "')";
+            return "";
+        }
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (out.size() != 64) {
+        why = "has " + std::to_string(out.size()) + " hex digits, a SHA-256 fingerprint has 64" +
+              (out.size() == 40 ? " (40 is a SHA-1 fingerprint: use the SHA-256 line)" : "");
+        return "";
+    }
+    return out;
 }
 
 // ===========================================================================
@@ -550,6 +737,107 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
         unknown_keys(o, base, names_of({"foreground", "background", "monochrome"}));
     }
 
+    // An array of strings in obj[key]: each goes through `check` (it may rewrite the value, e.g. normalise it; returns what
+    // is wrong with it, or "", and sets the hint), repeats are dropped. Nothing is stored unless every element is fine.
+    template <class Check>
+    void take_checked_list(const Json& obj, const std::string& base, const char* key, std::vector<std::string>& out,
+                           const std::string& arrayHint, Check check) {
+        auto it = obj.find(key);
+        if (it == obj.end() || it->is_null()) return;
+        const std::string pointer = base + "/" + key;
+        if (!it->is_array()) {
+            error(pointer, "expected an array of strings, got " + describe_json_value(*it), arrayHint);
+            return;
+        }
+        std::vector<std::string> values;
+        bool ok = true;
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            const Json& e = (*it)[i];
+            const std::string ptr = pointer + "/" + std::to_string(i);
+            if (!e.is_string()) {
+                error(ptr, "expected a string, got " + describe_json_value(e), arrayHint);
+                ok = false;
+                continue;
+            }
+            std::string value = e.get<std::string>(), hint;
+            if (const std::string why = check(value, hint); !why.empty()) {
+                error(ptr, "'" + e.get<std::string>() + "' " + why, hint);
+                ok = false;
+                continue;
+            }
+            if (std::find(values.begin(), values.end(), value) == values.end()) values.push_back(value);
+        }
+        if (ok) out = std::move(values);
+    }
+
+    void steam(const Json& o, const std::string& base, SteamExportSettings& s) {
+        const std::string idHint = "Use the number of your game from Steamworks (partner.steamgames.com > your app: it "
+                                   "is in the store page address, store.steampowered.com/app/<number>), e.g. 480.";
+        bool appIdBad = false;
+        if (auto it = o.find("appId"); it != o.end() && !it->is_null()) {
+            if (!it->is_number_integer() && !it->is_number_unsigned()) {
+                error(base + "/appId", "expected a whole number, got " + describe_json_value(*it), idHint);
+                appIdBad = true;
+            } else if (it->is_number_integer() && it->get<long long>() < 1) {
+                error(base + "/appId", "value " + std::to_string(it->get<long long>()) + " is not an app id", idHint);
+                appIdBad = true;
+            } else if (it->get<unsigned long long>() > 4294967295ULL) {
+                error(base + "/appId", "value " + std::to_string(it->get<unsigned long long>()) + " is not an app id",
+                      idHint + " An app id is at most 4294967295.");
+                appIdBad = true;
+            } else {
+                s.app_id = static_cast<std::uint32_t>(it->get<unsigned long long>());
+            }
+        }
+        if (auto it = o.find("requireSteam"); it != o.end() && !it->is_null()) {
+            if (!it->is_boolean()) {
+                error(
+                    base + "/requireSteam", "expected true or false, got " + describe_json_value(*it),
+                    "Write \"requireSteam\": false to let a --release export run outside Steam, or remove the key (the "
+                    "default, on for a release export that ships the Steam plugin).");
+            } else {
+                s.require_steam = it->get<bool>();
+                if (*s.require_steam && !s.app_id && !appIdBad)
+                    error(
+                        base + "/requireSteam",
+                        "requireSteam is true but export.steam.appId is not set: the game cannot ask Steam to start it "
+                        "without its app id",
+                        "Add \"appId\" next to it. " + idHint);
+            }
+        }
+        unknown_keys(o, base, names_of({"appId", "requireSteam"}));
+    }
+
+    void web(const Json& o, const std::string& base, WebExportSettings& s) {
+        take_checked_list(
+            o, base, "allowedHosts", s.allowedHosts,
+            "Write an array of hosts, e.g. [\"example.com\", \"*.itch.zone\"]; remove the key to run on any host.",
+            [](std::string& v, std::string& hint) {
+                std::string why = host_entry_problem(v, /*allowWildcard=*/true, hint);
+                if (why.empty()) v = to_lower(v);  // hosts are case-insensitive: one spelling, so a repeat is found
+                return why;
+            });
+        std::string url;
+        if (take_string(o, base, "fallbackUrl", url, "Write an https address, e.g. \"https://example.com/play\".")) {
+            std::string hint;
+            const std::string why = url.empty() ? std::string() : fallback_url_problem(url, hint);
+            if (why.empty())
+                s.fallbackUrl = url;
+            else
+                error(base + "/fallbackUrl", "'" + url + "' " + why, hint);
+        }
+        take_checked_list(o, base, "frameAncestors", s.frameAncestors,
+                          "Write an array of origins, e.g. [\"https://itch.io\"]; remove the key to let only the "
+                          "page's own origin frame "
+                          "it.",
+                          [](std::string& v, std::string& hint) {
+                              std::string why = origin_problem(v, hint);
+                              if (why.empty()) v = to_lower(v);
+                              return why;
+                          });
+        unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors"}));
+    }
+
     void signing(const Json& o, const std::string& base, AndroidSigningSettings& s) {
         take_path(o, base, "keystore", s.keystore, /*allowAbsolute=*/true);
         take_string(o, base, "alias", s.alias, "Write the key alias as text, e.g. \"upload\".");
@@ -626,10 +914,26 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
         if (const Json* sg =
                 object_member(o, base, "signing", "{\"keystore\": \"keys/upload.keystore\", \"alias\": \"upload\"}"))
             signing(*sg, base + "/signing", s.signing);
+        take_checked_list(
+            o, base, "signingCerts", s.signingCerts,
+            "Write an array of SHA-256 fingerprints, e.g. [\"AA:BB:...\"] (64 hex digits, colons optional).",
+            [](std::string& v, std::string& hint) {
+                std::string why;
+                const std::string hex = normalise_sha256(v, why);
+                if (hex.empty()) {
+                    hint =
+                        "Copy the SHA-256 certificate fingerprint: Play Console > your app > Test and release > Setup "
+                        "> App signing > \"App signing key certificate\", or `keytool -list -v -keystore <file>`. It "
+                        "is 32 bytes, written AA:BB:... or as 64 hex digits.";
+                    return why;
+                }
+                v = hex;
+                return std::string();
+            });
         take_vulkan_player(o, base, s.vulkanPlayer);
         unknown_keys(o, base,
                      names_of({"icon", "format", "adaptiveIcon", "versionCode", "minSdk", "targetSdk", "permissions",
-                               "signing", "vulkanPlayer"}));
+                               "signing", "signingCerts", "vulkanPlayer"}));
     }
 
     void ios(const Json& o, const std::string& base, IosExportSettings& s) {
@@ -847,6 +1151,8 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("secretScan");
     known.push_back("pack");
     known.push_back("protect");
+    known.push_back("steam");
+    known.push_back("web");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1067,6 +1373,11 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                 s.protect.sign = b->get<bool>();
         }
     }
+    if (const Json* o = r.object_member(exp, "/export", "steam", "{\"appId\": 480, \"requireSteam\": true}"))
+        r.steam(*o, "/export/steam", s.steam);
+    if (const Json* o =
+            r.object_member(exp, "/export", "web", "{\"allowedHosts\": [\"example.com\", \"*.itch.zone\"]}"))
+        r.web(*o, "/export/web", s.web);
     if (const Json* o = r.object_member(exp, "/export", "windows", "{\"icon\": \"assets/icon.png\"}"))
         r.windows(*o, "/export/windows", s.windows);
     if (const Json* o = r.object_member(exp, "/export", "macos", "{\"category\": \"public.app-category.games\"}"))
@@ -1078,6 +1389,21 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     if (const Json* o = r.object_member(exp, "/export", "ios", "{\"teamId\": \"ABCDE12345\"}"))
         r.ios(*o, "/export/ios", s.ios);
     return r.result;
+}
+
+bool project_ships_steam_plugin(const std::string& projectDir, const std::vector<PluginSettings>& plugins,
+                                const std::string& platform) {
+    if (platform != "windows" && platform != "macos" && platform != "linux") return false;
+    for (const PluginSettings& p : plugins) {
+        if (!p.platforms.empty() && std::find(p.platforms.begin(), p.platforms.end(), platform) == p.platforms.end())
+            continue;
+        if (p.name == "steam") return true;
+        auto folder = plugin_folder(projectDir, p);
+        if (!folder.ok()) continue;
+        std::error_code ec;
+        if (stdfs::is_regular_file(fs::path_from_utf8(folder.value()) / "src" / "steam_loader.cpp", ec)) return true;
+    }
+    return false;
 }
 
 namespace {
@@ -1224,6 +1550,7 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "minSdk", b.minSdk, n.minSdk, d.minSdk);
         sync_field(o, "targetSdk", b.targetSdk, n.targetSdk, d.targetSdk);
         sync_field(o, "permissions", b.permissions, n.permissions, d.permissions);
+        sync_field(o, "signingCerts", b.signingCerts, n.signingCerts, d.signingCerts);
         if (!(b.signing == n.signing)) {
             Json& s = object_at(o, "signing");
             sync_field(s, "keystore", b.signing.keystore, n.signing.keystore, d.signing.keystore);
@@ -1242,6 +1569,29 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
                    def.ios.usesNonExemptEncryption);
         // export.ios.privacy is edited in factoria.json only: a save leaves it as it is.
         finish("ios");
+    }
+    if (!(before.steam == now.steam)) {
+        Json& o = object_at(exp, "steam");
+        if (before.steam.app_id != now.steam.app_id) {
+            if (now.steam.app_id)
+                o["appId"] = *now.steam.app_id;
+            else
+                o.erase("appId");
+        }
+        if (before.steam.require_steam != now.steam.require_steam) {
+            if (now.steam.require_steam)
+                o["requireSteam"] = *now.steam.require_steam;
+            else
+                o.erase("requireSteam");
+        }
+        finish("steam");
+    }
+    if (!(before.web == now.web)) {
+        Json& o = object_at(exp, "web");
+        sync_field(o, "allowedHosts", before.web.allowedHosts, now.web.allowedHosts, def.web.allowedHosts);
+        sync_field(o, "fallbackUrl", before.web.fallbackUrl, now.web.fallbackUrl, def.web.fallbackUrl);
+        sync_field(o, "frameAncestors", before.web.frameAncestors, now.web.frameAncestors, def.web.frameAncestors);
+        finish("web");
     }
     if (before.scriptBytecode != now.scriptBytecode) {
         sync_field(exp, "scriptBytecode", before.scriptBytecode, now.scriptBytecode, def.scriptBytecode);

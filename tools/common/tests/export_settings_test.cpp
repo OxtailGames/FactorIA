@@ -9,6 +9,7 @@
 #endif
 
 #include "fa/core/process.h"
+#include "fa/runtime/project.h"
 #include "fa/tooling/export_settings.h"
 #include "test_helpers.h"
 
@@ -1222,4 +1223,190 @@ TEST_CASE("export settings: saving the settings keeps export.protect") {
     REQUIRE(again.ok());
     CHECK(again->protect.encrypt);
     CHECK(again->windows.format == "msix");
+}
+
+TEST_CASE("export settings: export.steam defaults, require_steam_for and the errors that teach") {
+    auto none = parse_export_settings(parse(R"({"export": {}})"));
+    CHECK_FALSE(none.settings.steam.app_id.has_value());
+    CHECK_FALSE(none.settings.steam.require_steam.has_value());
+    CHECK(none.settings.steam.require_steam_for(true, true));  // on by default in a release export with the plugin
+    CHECK_FALSE(none.settings.steam.require_steam_for(false, true));
+    CHECK_FALSE(none.settings.steam.require_steam_for(true, false));
+
+    auto on = parse_export_settings(parse(R"({"export": {"steam": {"appId": 4294967295, "requireSteam": false}}})"));
+    CHECK(on.errors.empty());
+    CHECK(on.warnings.empty());
+    REQUIRE(on.settings.steam.app_id.has_value());
+    CHECK(*on.settings.steam.app_id == 4294967295u);
+    CHECK_FALSE(on.settings.steam.require_steam_for(true, true));
+
+    auto noId = parse_export_settings(parse(R"({"export": {"steam": {"requireSteam": true}}})"));
+    const ExportSettingsIssue* e = find_issue(noId.errors, "/export/steam/requireSteam");
+    REQUIRE(e != nullptr);
+    CHECK(e->hint.find("store.steampowered.com/app/") != std::string::npos);
+    CHECK(
+        parse_export_settings(parse(R"({"export": {"steam": {"appId": 480, "requireSteam": true}}})")).errors.empty());
+
+    for (const char* bad : {R"({"appId": 0})", R"({"appId": -3})", R"({"appId": 4294967296})", R"({"appId": "480"})",
+                            R"({"appId": 480.5})"}) {
+        INFO(bad);
+        auto r = parse_export_settings(parse((std::string(R"({"export": {"steam": )") + bad + "}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/steam/appId");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+    }
+    auto flag =
+        parse_export_settings(parse(R"({"export": {"steam": {"appId": 1, "requireSteam": "yes", "appid": 2}}})"));
+    CHECK(find_issue(flag.errors, "/export/steam/requireSteam") != nullptr);
+    const ExportSettingsIssue* w = find_issue(flag.warnings, "/export/steam/appid");
+    REQUIRE(w != nullptr);
+    CHECK(w->hint.find("appId") != std::string::npos);
+}
+
+TEST_CASE("export settings: export.web hosts, fallbackUrl and frameAncestors") {
+    auto good = parse_export_settings(parse(R"({"export": {"web": {
+        "allowedHosts": ["Example.com", "games.example.com:8080", "*.itch.zone", "[::1]", "example.com"],
+        "fallbackUrl": "https://example.com/play?x=1",
+        "frameAncestors": ["https://itch.io", "https://*.itch.zone", "http://localhost:8080"]}}})"));
+    CHECK(good.errors.empty());
+    CHECK(good.warnings.empty());
+    CHECK(good.settings.web.allowedHosts.size() == 4);  // the repeat is dropped
+    CHECK(good.settings.web.fallbackUrl == "https://example.com/play?x=1");
+    CHECK(good.settings.web.frameAncestors.size() == 3);
+    CHECK(parse_export_settings(parse(R"({"export": {"web": {"fallbackUrl": "http://localhost:8080/"}}})"))
+              .errors.empty());
+    CHECK(parse_export_settings(parse(R"({"export": {"web": {"fallbackUrl": "http://[::1]:8080/"}}})")).errors.empty());
+
+    auto url =
+        parse_export_settings(parse(R"({"export": {"web": {"allowedHosts": ["https://games.example.com/play"]}}})"));
+    const ExportSettingsIssue* u = find_issue(url.errors, "/export/web/allowedHosts/0");
+    REQUIRE(u != nullptr);
+    CHECK(u->hint.find("\"games.example.com\"") != std::string::npos);
+    CHECK(url.settings.web.allowedHosts.empty());  // nothing stored when an entry is wrong
+
+    for (const char* bad :
+         {"\"\"", "\"example.com/play\"", "\"*\"", "\"*.com\"", "\"a*.example.com\"", "\"example.com:0\"",
+          "\"example.com:99999\"", "\"exa mple.com\"", "\"-a.com\"", "\"a..com\"", "\"[::1\"", "42"}) {
+        INFO(bad);
+        auto r = parse_export_settings(
+            parse((std::string(R"({"export": {"web": {"allowedHosts": [)") + bad + "]}}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/web/allowedHosts/0");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+    }
+    for (const char* bad : {"\"http://example.com/play\"", "\"example.com/play\"", "\"ftp://example.com\"",
+                            "\"https://user@example.com/\"", "\"https://*.example.com/\"", "\"https:///x\""}) {
+        INFO(bad);
+        auto r =
+            parse_export_settings(parse((std::string(R"({"export": {"web": {"fallbackUrl": )") + bad + "}}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/web/fallbackUrl");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+        CHECK(r.settings.web.fallbackUrl.empty());
+    }
+    auto noScheme = parse_export_settings(parse(R"({"export": {"web": {"fallbackUrl": "example.com/play"}}})"));
+    REQUIRE(find_issue(noScheme.errors, "/export/web/fallbackUrl") != nullptr);
+    CHECK(find_issue(noScheme.errors, "/export/web/fallbackUrl")->hint.find("https://example.com/play") !=
+          std::string::npos);
+
+    for (const char* bad : {"\"itch.io\"", "\"https://itch.io/games\"", "\"https://\"", "\"ws://itch.io\""}) {
+        INFO(bad);
+        auto r = parse_export_settings(
+            parse((std::string(R"({"export": {"web": {"frameAncestors": [)") + bad + "]}}}").c_str()));
+        const ExportSettingsIssue* i = find_issue(r.errors, "/export/web/frameAncestors/0");
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+    }
+    auto typo =
+        parse_export_settings(parse(R"({"export": {"web": {"allowedHost": ["a.com"], "stuff": 1}, "stem": {}}})"));
+    const ExportSettingsIssue* w = find_issue(typo.warnings, "/export/web/allowedHost");
+    REQUIRE(w != nullptr);
+    CHECK(w->hint.find("allowedHosts") != std::string::npos);
+    CHECK(find_issue(typo.warnings, "/export/stem") != nullptr);
+    CHECK(find_issue(parse_export_settings(parse(R"({"export": {"web": 3}})")).errors, "/export/web") != nullptr);
+}
+
+TEST_CASE("export settings: export.android.signingCerts are normalised and checked") {
+    const std::string colon =
+        "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89";
+    const std::string hex = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    auto good = parse_export_settings(
+        parse((R"({"export": {"android": {"signingCerts": [")" + colon + R"(", ")" + hex + R"(", ")" + hex + R"("]}}})")
+                  .c_str()));
+    CHECK(good.errors.empty());
+    REQUIRE(good.settings.android.signingCerts.size() == 1);  // the same certificate twice is kept once
+    CHECK(good.settings.android.signingCerts[0] == hex);
+
+    auto sha1 = parse_export_settings(parse(
+        R"({"export": {"android": {"signingCerts": ["AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01"]}}})"));
+    const ExportSettingsIssue* e = find_issue(sha1.errors, "/export/android/signingCerts/0");
+    REQUIRE(e != nullptr);
+    CHECK(e->message.find("SHA-1") != std::string::npos);
+    CHECK(e->hint.find("App signing") != std::string::npos);
+    CHECK(find_issue(parse_export_settings(parse(R"({"export": {"android": {"signingCerts": ["zz"]}}})")).errors,
+                     "/export/android/signingCerts/0") != nullptr);
+    CHECK(find_issue(parse_export_settings(parse(R"({"export": {"android": {"signingCerts": "abc"}}})")).errors,
+                     "/export/android/signingCerts") != nullptr);
+}
+
+TEST_CASE("export settings: saving keeps export.steam, export.web and signingCerts, and writes only what changed") {
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp), R"({"name": "P", "id": "com.example.p"})");
+    auto s = load_export_settings(tmp.path.string());
+    REQUIRE(s.ok());
+    const std::string hex = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    s->steam.app_id = 480;
+    s->steam.require_steam = false;
+    s->web.allowedHosts = {"example.com", "*.itch.zone"};
+    s->web.fallbackUrl = "https://example.com/play";
+    s->web.frameAncestors = {"https://itch.io"};
+    s->android.signingCerts = {hex};
+    REQUIRE(save_export_settings(tmp.path.string(), *s).ok());
+    auto again = load_export_settings(tmp.path.string());
+    REQUIRE(again.ok());
+    CHECK(again->steam == s->steam);
+    CHECK(again->web == s->web);
+    CHECK(again->android.signingCerts == s->android.signingCerts);
+    CHECK(*again->steam.app_id == 480u);
+    CHECK(again->web.allowedHosts == std::vector<std::string>{"example.com", "*.itch.zone"});
+
+    again->steam = {};
+    again->web = {};
+    again->android.signingCerts.clear();
+    REQUIRE(save_export_settings(tmp.path.string(), *again).ok());
+    auto cleared = load_export_settings(tmp.path.string());
+    REQUIRE(cleared.ok());
+    CHECK(cleared->steam == SteamExportSettings{});
+    CHECK(cleared->web == WebExportSettings{});
+    CHECK(cleared->android.signingCerts.empty());
+    auto text = testing::read_all(project_file(tmp));
+    CHECK(text.find("steam") == std::string::npos);
+    CHECK(text.find("allowedHosts") == std::string::npos);
+}
+
+TEST_CASE("export settings: project_ships_steam_plugin by name, by the plugin's own source, and by platform") {
+    testing::TempDir tmp;
+    PluginSettings named;
+    named.name = "steam";
+    named.path = "plugins/steam";
+    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "windows"));
+    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "linux"));
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "android"));
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "web"));
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {}, "windows"));
+    named.platforms = {"macos"};
+    CHECK(project_ships_steam_plugin(tmp.path.string(), {named}, "macos"));
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {named}, "windows"));
+
+    PluginSettings renamed;
+    renamed.name = "valve";
+    renamed.path = "plugins/valve";
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {renamed}, "windows"));
+    testing::write_all((tmp.path / "plugins" / "valve" / "src" / "steam_loader.cpp").string(),
+                       "// copy of the steam plugin");
+    CHECK(project_ships_steam_plugin(tmp.path.string(), {renamed}, "windows"));
+    PluginSettings other;
+    other.name = "ads";
+    other.path = "plugins/ads";
+    CHECK_FALSE(project_ships_steam_plugin(tmp.path.string(), {other}, "windows"));
 }

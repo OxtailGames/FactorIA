@@ -130,6 +130,12 @@ library, calling Java from C, `hasCode` and the details: [MOBILE.md](../mobile/M
 `permissions` (extra `<uses-permission>` lines), the `icon` (launcher icons and adaptive icon, in the manifest as `icon` and
 `roundIcon`; without one the platform default and a warning) and `signing`. See [Platform settings](EXPORTING_SETUP.md#platform-settings).
 
+**Extra certificates: `export.android.signingCerts`.** A list of SHA-256 fingerprints (`AA:BB:...` or 64 hex digits; stored in
+lower case without colons) of certificates the app may be signed with besides the one the export signs with. Google Play
+re-signs an app with its own app signing key, so add the "App signing key certificate" SHA-256 of Play Console (Test and
+release > Setup > App signing); the upload key's certificate is the export's own. A fingerprint of another length (40 digits
+is SHA-1) is an error. The player compares the installed app's certificate with the recorded ones from 0.45.0.
+
 **Signing**. A debug build is signed with the debug key of the machine (fine for trying the app). `--release` signs with the
 keystore of `export.android.signing` (`keystore`, `alias`; a project-relative path is resolved against the project and the
 file is never copied into the app). The passwords are never written to a project, a file of the export or a command line

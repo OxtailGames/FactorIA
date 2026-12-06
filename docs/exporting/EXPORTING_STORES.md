@@ -183,6 +183,15 @@ Things to know:
 - Steam keeps the executable bit of a file only when the upload runs on macOS or Linux: upload the `macos` and `linux` depots
   from that OS. An export made on Windows has no executable bit to keep. This is a Steamworks rule, not FactorIA's.
 - After the first upload set each depot's launch option in Steamworks (the result's `nextSteps` lists the file for each platform).
+- **`export.steam`** in `factoria.json`: `appId` (your game's number from Steamworks, the one in
+  `store.steampowered.com/app/<number>`) and `requireSteam`. A game started outside Steam can only ask Steam to start it when it
+  knows the app id, and `factoria export` never ships `steam_appid.txt`, so a game that is to be started through Steam needs
+  `appId` here. `requireSteam` is on by default in a `--release` export that ships the engine's Steam plugin (a plugin named
+  `steam`, as `platform.add_backend {"backend": "steam"}` creates it, or one with the plugin's `src/steam_loader.cpp` in its folder,
+  built for the exported platform): the shipped game then restarts through Steam when started outside it, and quits with a
+  message when Steam is not available. `"requireSteam": false` turns it off; `true` with no `appId` is an error. A development
+  export never requires Steam. The player reads both from the `factoria.json` in `game.pak`, which a release export signs
+  (an unsigned export is easy to edit); the player enforces it from 0.45.0.
 - The app id 480 (Valve's test app, Spacewar) is refused in a real upload. A dry run accepts it and warns, so you can see the plan before you have your own id. If `steam_appid.txt` is missing the error says how to write it.
 
 ```
