@@ -398,6 +398,18 @@ The verdict of the Play Integrity judge lists each thing it checked, `checks: {p
 
 Every judged `POST /v1/ownership` is appended to `<dataDir>/ownership.jsonl` (same rights and lock as `grants.jsonl`, flushed before the answer): `at`, `gameId`, the request's `nonce`, `proofKind`, `tokenHash` (the SHA-256 of the token, **never the token**, which is a credential until it expires), `owned`, `ownershipKind` and the whole `verdict`. The file is write-only for the server (nothing reads it back: it is the record an operator searches), and stops taking lines at 256 MiB (`journal_unavailable`: archive it and start a new one). A player's request is not remembered otherwise: the nonce is fresh per request, so a token only answers the request it was made for.
 
+### Ownership: the game's side
+
+`platform.ownership()` ([PLATFORM_API.md](PLATFORM_API.md), "Ownership") uses `POST /v1/ownership` when `platform.validator.url` is set. The game
+makes a nonce (32 bytes from the system's random source, unpadded base64url, 43 characters) and gives it to the store backend, which binds
+it into its proof; if the backend answers with a proof, the game posts `{v, gameId, nonce, proof: {kind, token}}` with that very nonce as the
+request's, so the server judges the proof against it, and answers with the signed verdict (`kind: "ownership"`, `time`, `owned`,
+`ownershipKind`, `dlc`). The game checks it like every answer (this project's key, this game, the nonce, the kind), then that `time` is
+within an hour of the device's clock and that `owned` is true or false, and only then resolves the script with the server's `owned`, `kind`
+and `dlc` and `verified: true`. Anything else leaves the store's own answer with `verified: false` and a `validatorError`
+(`network`, `bad_answer`, `stale_answer`, `timeout`, `busy`, or the server's refusal code, e.g. `proof_refused`). The token is sent once; it
+is in no answer, log or message of the game.
+
 ### Routes
 
 | Route | What it does |

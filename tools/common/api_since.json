@@ -2481,6 +2481,7 @@
     "PlatformOwnership.kind": "unreleased",
     "PlatformOwnership.owned": "unreleased",
     "PlatformOwnership.source": "unreleased",
+    "PlatformOwnership.validatorError": "unreleased",
     "PlatformOwnership.verified": "unreleased",
     "PlatformOwnershipDlc": "unreleased",
     "PlatformOwnershipDlc.id": "unreleased",

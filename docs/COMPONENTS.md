@@ -16343,6 +16343,11 @@ declare module "factoria" {
      * @since unreleased
      */
     readonly source: string;
+    /**
+     * Present only when the store sent a proof and the game's validator could not judge it (no answer, an answer that is not this game's validator's, a refusal, a verdict dated more than an hour from the device's clock): the answer is then the device's own with `verified` false, and this says why (`code`: "network", "bad_answer", "stale_answer", "timeout", "busy", "proof_refused" or another code the validator sent). Absent when the answer was verified, when the store made no proof, and in a game with no validator.
+     * @since unreleased
+     */
+    readonly validatorError?: { code: string, message: string };
   }
 
   /**
@@ -16453,7 +16458,7 @@ declare module "factoria" {
      */
     readonly presence: PlatformPresenceAPI;
     /**
-     * Asks the store whether the player owns this game and which DLC they own, for a "you do not own this" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store, otherwise the answer comes from the device and can be forged. Offered by the store backends that can answer (check platform.has("ownership")); the fake backend answers owned, "purchased", source "fake" (game.platform.respond("ownership.get", ...) scripts another). Rejects with code "unavailable" when the backend does not offer it.
+     * Asks the store whether the player owns this game and which DLC they own, for a "you do not own this" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store (its verdict then also supplies `owned`, `kind` and `dlc`), otherwise the answer comes from the device and can be forged; `validatorError` says why a proof could not be judged. Offered by the store backends that can answer (check platform.has("ownership")); the fake backend answers owned, "purchased", source "fake" (game.platform.respond("ownership.get", ...) scripts another). Rejects with code "unavailable" when the backend does not offer it.
      * @since unreleased
      */
     ownership(): Promise<PlatformOwnership>;

@@ -19,6 +19,7 @@
 #include "fa/platform/boot_clock.h"
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
+#include "fa/runtime/ownership_gate.h"
 #include "fa/runtime/platform_backend.h"
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/wallet_gate.h"
@@ -1462,6 +1463,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // It does not depend on the http.fetch backend: the validator is the engine's own call, also in front of the fake backend.
     I.platform.set_purchase_gate(nullptr);
     I.platform.set_wallet_gate(nullptr);
+    I.platform.set_ownership_gate(nullptr);
     I.validatorTime.reset();
     // platform.wallet.*: the validator's currency kept on the server, whenever the game has a validator (not in the validator's own
     // replay child, which has no business spending).
@@ -1485,6 +1487,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         auto client = std::make_shared<ValidatorClient>(http, std::move(vc));
         if (I.platform.catalog().validatePurchases) I.platform.set_purchase_gate(make_validator_purchase_gate(client));
         if (walletGate) I.platform.set_wallet_gate(make_validator_wallet_gate(client));
+        // platform.ownership(): the validator judges the store's proof (same condition: a game with a validator, not the replay child).
+        if (walletGate) I.platform.set_ownership_gate(make_validator_ownership_gate(client));
         // game.today({ source: "validator" }): the signed time of the same validator, asked for only when a script reads it.
         if (config.liveClock) I.validatorTime = std::make_shared<ValidatorTimeSource>(client);
     }
