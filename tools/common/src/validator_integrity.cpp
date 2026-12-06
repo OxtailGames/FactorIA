@@ -194,6 +194,7 @@ Result<void> read_integrity_section(const Json& section, const std::string& sour
     context.env = checkers.environment();
     context.googleSection = googleSection;
     context.appleSection = appleSection;
+    context.checkers = &checkers;
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (it.key() == "require" || it.key() == "maxAgeSeconds") continue;
         std::unique_ptr<IntegrityJudge> judge = judges.create(it.key());

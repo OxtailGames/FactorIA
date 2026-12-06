@@ -202,10 +202,12 @@ Result<Json> normalise_ownership(const Json& in, const std::string& backendName,
                             it->contains("token") && (*it)["token"].is_string() &&
                             !(*it)["token"].get_ref<const std::string&>().empty();
         const std::string pk = shaped ? (*it)["kind"].get<std::string>() : std::string();
-        if (!shaped || (pk != "playIntegrity" && pk != "appTransaction"))
-            return make_error(who + "with a \"proof\" that is not {\"kind\": \"playIntegrity\" | \"appTransaction\", "
-                                    "\"token\": a text} (the token is not shown here)",
-                              hint);
+        if (!shaped || (pk != "playIntegrity" && pk != "appTransaction" && pk != "steamTicket"))
+            return make_error(
+                who +
+                    "with a \"proof\" that is not {\"kind\": \"playIntegrity\" | \"appTransaction\" | \"steamTicket\", "
+                    "\"token\": a text} (the token is not shown here)",
+                hint);
         if ((*it)["token"].get_ref<const std::string&>().size() > kOwnershipMaxTokenBytes)
             return make_error(
                 who + "with a proof token of more than " + std::to_string(kOwnershipMaxTokenBytes) + " bytes", hint);

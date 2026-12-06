@@ -92,6 +92,7 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
     line["tokenHash"] = sha256_hex(token);
     line["owned"] = v.owned;
     line["ownershipKind"] = v.ownershipKind;
+    if (!v.dlc.empty()) line["dlc"] = v.dlc;
     line["verdict"] = v.to_json();
     if (auto r = ctx.journal->record_proof(line); !r.ok())
         return ctx.error(req, 503, "journal_unavailable",
@@ -110,7 +111,7 @@ ValidatorResponse ownership(const ValidatorRequest& req, ValidatorContext& ctx) 
     fields["owned"] = v.owned;
     fields["ownershipKind"] = v.ownershipKind;
     fields["proofKind"] = kind;
-    fields["dlc"] = Json::array();
+    fields["dlc"] = v.dlc;
     fields["verdict"] = v.to_json();
     return ctx.ok(req, "ownership", std::move(fields));
 }
