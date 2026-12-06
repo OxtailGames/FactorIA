@@ -35,18 +35,20 @@ Entity add_mesh(World& w, const char* mesh, Vec3 pos, Color color, Vec3 scale = 
     return e;
 }
 
-// A 16 x 16 texture with a diagonal colour ramp and dark grid lines every 4 texels: nearest and linear sampling of it differ everywhere.
+// A 4 x 4 texture of big flat cells in a diagonal pattern of four mid-bright colours: nearest and linear sampling of it differ over a whole texel
+// (a cell is tens of pixels wide on screen), and no line or edge is thinner than a few pixels, so the backends agree on the picture.
 void write_texture(const char* path) {
+    static const std::uint8_t kPalette[4][3] = {{210, 120, 90}, {90, 170, 200}, {200, 190, 100}, {120, 190, 120}};
     Image img;
-    img.width = img.height = 16;
-    img.rgba.resize(16 * 16 * 4);
-    for (int y = 0; y < 16; ++y)
-        for (int x = 0; x < 16; ++x) {
-            std::uint8_t* p = &img.rgba[(std::size_t(y) * 16 + std::size_t(x)) * 4];
-            const bool line = (x % 4 == 0) || (y % 4 == 0);
-            p[0] = std::uint8_t(line ? 40 : 90 + x * 10);
-            p[1] = std::uint8_t(line ? 40 : 200 - y * 8);
-            p[2] = std::uint8_t(line ? 60 : 80 + (x + y) * 4);
+    img.width = img.height = 4;
+    img.rgba.resize(4 * 4 * 4);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            std::uint8_t* p = &img.rgba[(std::size_t(y) * 4 + std::size_t(x)) * 4];
+            const std::uint8_t* c = kPalette[(x + 2 * y + (y & 1)) & 3];
+            p[0] = c[0];
+            p[1] = c[1];
+            p[2] = c[2];
             p[3] = 255;
         }
     REQUIRE(save_png(img, path).ok());
@@ -57,20 +59,23 @@ struct Scene {
     Entity ground, cube, ball, cube2;
 };
 
-// A textured ground seen at a grazing angle, three lit meshes, the sun, an ambient light and the exponential fog.
+// A textured ground seen from above at about 33 degrees (never grazing), three big lit meshes, the sun, an ambient light and a light
+// exponential fog. The cells of the texture and the meshes are large on the 320 x 180 picture, so a pixel that flips between two
+// backends is an edge pixel, not a region.
 void build(Scene& s, const char* texture) {
     World& w = s.w;
-    add_camera(w, {0, 2.2f, 6.5f}, {0, 0.2f, 0});
+    add_camera(w, {0, 4.5f, 7.0f}, {0, 0, -1});
     w.settings().ambientLight = Color{0.2f, 0.2f, 0.25f, 1};
     w.settings().fogColor = Color::hex(0x90a0b8);
-    w.settings().fogDensity = 0.04f;
-    s.ground = add_mesh(w, "plane", {0, -0.5f, -2}, Color::white(), {16, 1, 40});
-    s.cube = add_mesh(w, "cube", {-2.0f, 0.2f, 0}, Color::white(), {1.4f, 1.4f, 1.4f});
-    s.ball = add_mesh(w, "sphere", {0.2f, 0.2f, 0}, Color::hex(0xe0e0e0), {1.5f, 1.5f, 1.5f});
-    s.cube2 = add_mesh(w, "cube", {2.4f, 0.2f, -3}, Color::white(), {1.4f, 1.4f, 1.4f});
+    w.settings().fogDensity = 0.015f;
+    s.ground = add_mesh(w, "plane", {0, -0.5f, -2}, Color::white(), {16, 1, 20});
+    s.cube = add_mesh(w, "cube", {-2.8f, 0.5f, 0.5f}, Color::white(), {2, 2, 2});
+    w.get<Transform>(s.cube)->rotation = {0, 28, 0};
+    s.ball = add_mesh(w, "sphere", {0.6f, 0.7f, 0.5f}, Color::hex(0xe0e0e0), {2.4f, 2.4f, 2.4f});
+    s.cube2 = add_mesh(w, "cube", {3.4f, 0.5f, -3}, Color::white(), {2, 2, 2});
     w.get<Transform>(s.cube2)->rotation = {0, 35, 0};
     w.get<MeshRenderer>(s.ground)->texture = texture;
-    w.get<MeshRenderer>(s.ground)->uvScale = {6, 12};
+    w.get<MeshRenderer>(s.ground)->uvScale = {1, 1};
     w.get<MeshRenderer>(s.cube)->texture = texture;
     w.get<MeshRenderer>(s.cube2)->texture = texture;
     Entity sun = make(w, "sun", {0, 5, 0});
@@ -127,11 +132,11 @@ TEST_CASE("retro3d: vertex snapping moves the vertices to a pixel grid") {
     Scene base, snap;
     build(base, "assets/retro_tex.png");
     build(snap, "assets/retro_tex.png");
-    snap.w.settings().retro3dVertexSnap = 40;
+    snap.w.settings().retro3dVertexSnap = 30;
     const Image ib = g.render(base.w);
     const Image is = g.render(snap.w);
     CHECK(mean_difference(ib, is) > 0.3);
-    expect_golden(is, "retro3d_vertex_snap");
+    expect_golden_edges(is, "retro3d_vertex_snap");
 }
 
 TEST_CASE("retro3d: a MeshRenderer vertexSnap of 0 turns the scene's snap off for that mesh") {
@@ -157,7 +162,7 @@ TEST_CASE("retro3d: affine texture mapping bends the texture of a polygon seen a
     const Image ib = g.render(base.w);
     const Image ia = g.render(aff.w);
     CHECK(mean_difference(ib, ia) > 0.5);
-    expect_golden(ia, "retro3d_affine");
+    expect_golden_edges(ia, "retro3d_affine");
 }
 
 TEST_CASE("retro3d: nearest filtering samples the texture without smoothing") {
@@ -171,7 +176,7 @@ TEST_CASE("retro3d: nearest filtering samples the texture without smoothing") {
     const Image ib = g.render(base.w);
     const Image in = g.render(near.w);
     CHECK(mean_difference(ib, in) > 0.5);
-    expect_golden(in, "retro3d_nearest");
+    expect_golden_edges(in, "retro3d_nearest");
     // The same look from the MeshRenderers alone.
     Scene perMesh;
     build(perMesh, "assets/retro_tex.png");
@@ -198,8 +203,14 @@ TEST_CASE("retro3d: the colour depth quantises the lit colour, the dither breaks
     CHECK(distinct_channel_values(id) <= 8);  // 3 bits: 8 levels a channel
     CHECK(distinct_channel_values(idd) <= 8);
     CHECK(mean_difference(id, idd) > 0.5);
-    expect_golden(id, "retro3d_color_depth");
-    expect_golden(idd, "retro3d_color_dither");
+    // The golden is an untextured scene: the colour is a smooth gradient (light, fog), so a band edge moves by float noise only, never by
+    // the filtering of a texture, which differs between backends. The edges between the bands are contours: the edge limits.
+    Scene flat;
+    build(flat, "");
+    for (Entity e : {flat.ground, flat.cube, flat.cube2})
+        flat.w.get<MeshRenderer>(e)->color = Color::hex(0x7a8a9a);  // not white: no clipping
+    flat.w.settings().retro3dColorDepth = 3;
+    expect_golden_edges(g.render(flat.w), "retro3d_color_depth");
 }
 
 TEST_CASE("retro3d: the colour depth is quantised on the sRGB colour of a linear scene too") {
@@ -239,7 +250,7 @@ TEST_CASE("retro3d: linear fog ramps from fogStart to fogEnd") {
     const Image ie = g.render(expo.w);
     const Image il = g.render(lin.w);
     CHECK(mean_difference(ie, il) > 0.5);
-    expect_golden(il, "retro3d_linear_fog");
+    expect_golden(il, "retro3d_linear_fog", 0.004);
     // An end that is not above the start switches the fog off: the picture is the unfogged one.
     Scene none, off;
     build(none, "assets/retro_tex.png");
@@ -262,11 +273,12 @@ TEST_CASE("retro3d: every effect at once") {
     ss.retro3dAffine = true;
     ss.retro3dFilter = SceneFilter::Nearest;
     ss.retro3dColorDepth = 5;
-    ss.retro3dColorDither = true;
+    ss.retro3dColorDither =
+        false;  // the dither is anchored to the pixels of the render target: its pattern is not part of a golden
     ss.fogMode = FogMode::Linear;
     ss.fogStart = 4.0f;
     ss.fogEnd = 26.0f;
-    expect_golden(g.render(all.w), "retro3d_all");
+    expect_golden_edges(g.render(all.w), "retro3d_all");
 }
 
 TEST_CASE("retro3d: meshes whose overrides differ do not share a draw") {

@@ -49,6 +49,9 @@ The goldens `retro3d_*` of `engine/render/tests` show each effect on a textured,
 - **Colour depth.** The last step of the main pass: the lit and fogged colour is clamped to 0..1, encoded to sRGB when the scene is linear
   (`colorSpace` linear), rounded to the levels `2^bits - 1` (with the dither, `floor(c * levels + bayer)` with the 4x4 matrix at the pixel instead
   of the half), and decoded again. A colour above 1 (HDR) is clamped before the quantising, so a mesh with `colorDepth` loses its overbright part.
+  It happens at the end of the main mesh pass, before tonemap, exposure and bloom: with PostProcess on, the steps of the final image are not
+  exactly `2^bits` (the tonemap and exposure move them), and the overbright part is already gone when the bloom looks for it. For exact steps
+  on the final image use the `posterize` post effect.
 - **Linear fog.** The mesh fragment stage measures the distance from the camera to the pixel and mixes `fogColor` by
   `clamp((distance - fogStart) / (fogEnd - fogStart), 0, 1)`. The fog is the scene's own, applied by the mesh shaders: the sky is not fogged by it
   (draw the sky with a horizon colour near `fogColor`).

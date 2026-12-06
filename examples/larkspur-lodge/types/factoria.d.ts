@@ -8218,7 +8218,7 @@ declare module "factoria" {
      */
     filter: "inherit" | "linear" | "nearest";
     /**
-     * Retro 3D: quantises the lit colour of the mesh to this many bits per colour channel (5 = the 15-bit colour of early consoles), after lighting and fog. 0 = off, -1 (default) = inherit SceneSettings.retro3dColorDepth. -1 or 0..8. In a scene with colorSpace linear the quantising is done on the sRGB-encoded colour, so the steps look the same in both. A full-shader material is not affected (renderer.supports retro3d).
+     * Retro 3D: quantises the lit colour of the mesh to this many bits per colour channel (5 = the 15-bit colour of early consoles), after lighting and fog. 0 = off, -1 (default) = inherit SceneSettings.retro3dColorDepth. -1 or 0..8. In a scene with colorSpace linear the quantising is done on the sRGB-encoded colour, so the steps look the same in both. It happens at the end of the main mesh pass, before tonemap, exposure and bloom: with PostProcess on the steps of the final image are not exactly 2^bits, and a colour above 1 (HDR) is clipped before the bloom. For exact steps on the final image use the posterize post effect. A full-shader material is not affected (renderer.supports retro3d).
      * @since unreleased
      */
     colorDepth: number;
