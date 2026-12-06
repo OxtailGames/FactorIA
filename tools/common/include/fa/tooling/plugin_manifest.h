@@ -67,6 +67,14 @@ Result<PluginManifest> merge_plugin_manifests(const std::vector<NamedManifest>& 
 // entries of PluginManifest::infoPlist, or any JSON object of text, true/false, numbers, lists and objects.
 std::string info_plist_entries(const Json& entries);
 
+// The entitlement App Attest needs: "development" or "production", the app's environment for Apple's attestation service.
+inline constexpr const char* kAppAttestEnvironmentEntitlement = "com.apple.developer.devicecheck.appattest-environment";
+
+// A plugin that uses App Attest (the Apple plugin) lists the entitlement above in its manifest, with any value; the export decides
+// the value: "production" in a --release export, "development" otherwise (attestations made by a development app are refused by a
+// server that expects production, which is the point of the two). Entitlements without that key are left alone.
+void set_app_attest_environment(Json& entitlements, bool release);
+
 // The entitlements as an Apple property list (the .entitlements file Xcode and codesign read). Keys keep their order.
 std::string entitlements_plist(const Json& entitlements);
 

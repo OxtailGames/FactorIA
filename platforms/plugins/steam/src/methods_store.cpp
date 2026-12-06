@@ -160,6 +160,52 @@ void purchases_restore(FaRequest* r, const Json& a) {
 
 void purchases_finish(FaRequest* r, const Json&) { resolve(r, Json::object()); }  // Steam has no transactions to finish
 
+// ------------------------------------------------------------------------------------------------------- ownership --
+// Asks Steam for a web API session ticket made for `identity` and registers `r` to be answered when it arrives
+// (web_api_ticket_ready). With `local`, `r` is an ownership.get that answers `*local` plus the ticket as its proof. Returns 0 when
+// Steam gave no ticket: nothing is registered then.
+u32 begin_web_api_ticket(FaRequest* r, const std::string& identity, const Json* local);
+
+// ownership.get {nonce?}: whether the signed-in Steam account holds a licence for the game and how (the Steam client's own
+// answer). Every DLC Steam lists for the game is reported with its app id as the id and whether the account is subscribed to it:
+// BIsSubscribedApp, not BIsDlcInstalled (a DLC can be owned and not installed).
+// With a nonce (the engine sends one when the game has a validator) the answer also carries a proof the validator checks with
+// Steam's Web API: a session ticket made for the nonce as its identity, `proof: {kind: "steamTicket", token: <hex>}`
+// (GetAuthTicketForWebApi, the code of integrity.token). The answer waits for the ticket, at most FA_STEAM_OWNERSHIP_WAIT_MS
+// (default 20 s, below the engine's 30 s watchdog); a ticket that does not come, a library without GetAuthTicketForWebApi and a
+// Steam that refuses it leave the answer without a proof (logged once): the game still gets the licence, unverified.
+void ownership_get(FaRequest* r, const Json& a) {
+    SteamApi& s = steam();
+    const bool owned = s.SteamAPI_ISteamApps_BIsSubscribedApp(s.apps, backend().appId);
+    // The licence kind: a free weekend and a borrowed (Family Sharing) licence are not a purchase. An old library without the
+    // two functions can only say "purchased".
+    std::string kind = "unknown";
+    if (owned) {
+        kind = "purchased";
+        if (s.SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend &&
+            s.SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend(s.apps))
+            kind = "free";
+        else if (s.SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing &&
+                 s.SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing(s.apps))
+            kind = "familyShared";
+    }
+    Json dlc = Json::array();
+    for (const Dlc& d : dlc_list())
+        dlc.push(Json::object()
+                     .set("id", std::to_string(d.appId))
+                     .set("owned", s.SteamAPI_ISteamApps_BIsSubscribedApp(s.apps, d.appId)));
+    Json answer = Json::object().set("owned", owned).set("kind", kind).set("dlc", dlc).set("source", "steam");
+    const std::string nonce = a.string_or("nonce");
+    if (!nonce.empty() && s.SteamAPI_ISteamUser_GetAuthTicketForWebApi) {
+        if (begin_web_api_ticket(r, nonce, &answer) != 0) return;  // web_api_ticket_ready answers it
+        warn_once(
+            "ownershipproof",
+            "Steam gave no session ticket, so the ownership answer has no proof for the validator (the player may "
+            "be offline); it is the Steam client's own answer, not verified");
+    }
+    resolve(r, answer);
+}
+
 // ---------------------------------------------------------------------------------------------------------- overlay --
 void overlay_open(FaRequest* r, const Json& a) {
     SteamApi& s = steam();
@@ -270,6 +316,21 @@ void cancel_ticket(u32 ticket) {
     if (ticket != 0 && s.SteamAPI_ISteamUser_CancelAuthTicket) s.SteamAPI_ISteamUser_CancelAuthTicket(s.user, ticket);
 }
 
+u32 begin_web_api_ticket(FaRequest* r, const std::string& identity, const Json* local) {
+    SteamApi& s = steam();
+    const u32 ticket = s.SteamAPI_ISteamUser_GetAuthTicketForWebApi(s.user, identity.c_str());
+    if (ticket == 0) return 0;  // k_HAuthTicketInvalid
+    Backend::PendingTicket pending;
+    pending.request = r;
+    pending.since = std::chrono::steady_clock::now();
+    if (local) {
+        pending.ownership = true;
+        pending.local = *local;
+    }
+    backend().tickets[ticket] = pending;  // GetTicketForWebApiResponse_t resolves it
+    return ticket;
+}
+
 // integrity.token {challenge}: a Steam session ticket for the game's server (GetAuthTicketForWebApi, with the challenge as
 // the identity the server names when it verifies the ticket). The token is the ticket as hex.
 void integrity_token(FaRequest* r, const Json& a) {
@@ -280,20 +341,14 @@ void integrity_token(FaRequest* r, const Json& a) {
                "GetAuthTicketForWebApi needs the Steamworks redistributable of SDK 1.57 or newer.");
         return;
     }
-    const u32 ticket = s.SteamAPI_ISteamUser_GetAuthTicketForWebApi(s.user, challenge.c_str());
-    if (ticket == 0) {  // k_HAuthTicketInvalid
+    if (begin_web_api_ticket(r, challenge, nullptr) == 0) {
         if (!s.SteamAPI_ISteamUser_BLoggedOn(s.user))
             reject(r, "notSignedIn", "Steam gave no session ticket: the player is not signed in to Steam",
                    "Check platform.player.signedIn, and offer a retry when Steam is online.");
         else
             reject(r, "failed", "Steam refused to start a session ticket",
                    "Steam is not ready (the player may be offline). Try again in a moment.");
-        return;
     }
-    Backend::PendingTicket pending;
-    pending.request = r;
-    pending.since = std::chrono::steady_clock::now();
-    backend().tickets[ticket] = pending;  // GetTicketForWebApiResponse_t resolves it
 }
 
 }  // namespace
@@ -302,11 +357,21 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
     Backend& b = backend();
     auto it = b.tickets.find(t.authTicket);
     if (it == b.tickets.end()) return;  // a ticket nobody here asked for
-    FaRequest* request = it->second.request;
+    const Backend::PendingTicket pending = it->second;
+    FaRequest* request = pending.request;
     b.tickets.erase(it);
     const int length = std::clamp<int>(t.ticketLength, 0, kMaxWebApiTicket);
     if (t.result != kResultOk || length == 0) {
         cancel_ticket(t.authTicket);
+        if (pending.ownership) {  // the licence is still the answer, without a proof
+            warn_once(
+                "ownershipproof",
+                "Steam could not give a session ticket (EResult " + std::to_string(t.result) +
+                    "), so the ownership answer has no proof for the validator; it is the Steam client's own answer, "
+                    "not verified");
+            resolve(request, pending.local);
+            return;
+        }
         reject(request, t.result == kResultNoConnection || t.result == kResultTimeout ? "network" : "failed",
                "Steam could not give a session ticket (EResult " + std::to_string(t.result) + ")",
                "Check that Steam is online and offer the player a retry.");
@@ -323,7 +388,14 @@ void web_api_ticket_ready(const GetTicketForWebApiResponse& t) {
         b.liveTickets.erase(oldest);
     }
     b.liveTickets[t.authTicket] = std::chrono::steady_clock::now();
-    resolve(request, Json::object().set("token", hex_of(t.ticket, static_cast<std::size_t>(length))));
+    const std::string token = hex_of(t.ticket, static_cast<std::size_t>(length));
+    if (pending.ownership) {
+        Json answer = pending.local;
+        answer.set("proof", Json::object().set("kind", "steamTicket").set("token", token));
+        resolve(request, answer);
+        return;
+    }
+    resolve(request, Json::object().set("token", token));
 }
 
 void expire_tickets() {
@@ -331,15 +403,25 @@ void expire_tickets() {
     if (b.tickets.empty() && b.liveTickets.empty()) return;
     const auto now = std::chrono::steady_clock::now();
     const auto wait = ticket_limit("FA_STEAM_TICKET_WAIT_MS", 30000);
+    // An ownership.get waits less: its answer is the engine's, whose own watchdog is 30 s, and it can do without the proof.
+    const auto ownershipWait = ticket_limit("FA_STEAM_OWNERSHIP_WAIT_MS", 20000);
     for (auto it = b.tickets.begin(); it != b.tickets.end();) {
-        if (now - it->second.since < wait) {
+        if (now - it->second.since < (it->second.ownership ? ownershipWait : wait)) {
             ++it;
             continue;
         }
         FaRequest* request = it->second.request;
         const u32 ticket = it->first;
+        const Backend::PendingTicket pending = it->second;
         it = b.tickets.erase(it);
         cancel_ticket(ticket);
+        if (pending.ownership) {
+            warn_once("ownershipproof",
+                      "Steam did not give a session ticket in time, so the ownership answer has no proof for the "
+                      "validator; it is the Steam client's own answer, not verified");
+            resolve(request, pending.local);
+            continue;
+        }
         reject(request, "network", "Steam did not answer the session ticket request in time",
                "Check that Steam is online and offer the player a retry.");
     }
@@ -442,6 +524,7 @@ const std::map<std::string, Handler>& store_methods() {
         {"purchases.buy", purchases_buy},
         {"purchases.restore", purchases_restore},
         {"purchases.finish", purchases_finish},
+        {"ownership.get", ownership_get},
         {"integrity.token", integrity_token},
         {"overlay.open", overlay_open},
         {"presence.set", presence_set},

@@ -11,6 +11,7 @@
 // Everything here reads and writes files only (no child process runs), so it works the same on every host.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -94,6 +95,11 @@ struct AndroidExportSettings {
     int targetSdk = 36;                    // >= 26 (Google Play asks for the latest API level)
     std::vector<std::string> permissions;  // extra <uses-permission> names, "android.permission.VIBRATE"
     AndroidSigningSettings signing;
+    // export.android.signingCerts: SHA-256 fingerprints (64 lower-case hex digits, no colons, in the order written, without
+    // repeats) of the certificates besides the export's own that the app may be signed with, chiefly the app signing key
+    // Google Play re-signs with (Play Console > Test and release > Setup > App signing). Normalised on read: "AA:BB:..."
+    // becomes "aabb...".
+    std::vector<std::string> signingCerts;
     // Ship the Vulkan variant (libfactoria_player_vulkan.so, the launcher activity) with the GL player as its fallback;
     // false = only the GL player (docs/EXPORTING.md, "Android").
     bool vulkanPlayer = true;
@@ -184,6 +190,50 @@ struct ProtectExportSettings {
     bool operator==(const ProtectExportSettings&) const = default;
 };
 
+// export.steam of factoria.json: how the game finds out it runs under Steam (docs/exporting/EXPORTING_STORES.md, "Steam").
+struct SteamExportSettings {
+    // The game's Steam app id (Steamworks > your app > the number in the store page URL), 1 to 4294967295. Unset = none.
+    std::optional<std::uint32_t> app_id;
+    // Unset (the default) means true for a --release export that ships the engine's Steam plugin (see
+    // project_ships_steam_plugin) and has an app_id: the game then restarts through Steam when started outside it,
+    // instead of running without the store. Without an app_id the default is off (the export warns). false turns it
+    // off; true asks for it (needs app_id: the parser refuses it without one).
+    std::optional<bool> require_steam;
+    // Whether `require_steam` is on for an export: `release` is the --release flag, `ships_steam_plugin` the answer of
+    // project_ships_steam_plugin for the exported platform. A development export never requires Steam, whatever this says.
+    bool require_steam_for(bool release, bool ships_steam_plugin) const {
+        return release && ships_steam_plugin && require_steam.value_or(app_id.has_value());
+    }
+    bool operator==(const SteamExportSettings&) const = default;
+};
+
+// export.web of factoria.json: where a web export may run (docs/exporting/EXPORTING_WEB.md, "Where the game may run").
+struct WebExportSettings {
+    // Hosts the player runs on, each an exact host ("example.com", "games.example.com:8080") or "*.example.com" (any
+    // subdomain; fa::web_host_allowed in fa/core/web_host.h has the matching rules). Empty (the default) = any host.
+    std::vector<std::string> allowedHosts;
+    // The page the player sends people to when it runs on another host: an https URL (http only on localhost, 127.0.0.1 or
+    // [::1]). "" = the player shows a message that names only the address it runs on (never the allowed hosts).
+    std::string fallbackUrl;
+    // Origins that may frame the page ("https://itch.io", "https://*.itch.zone"); written as the frame-ancestors of the
+    // host headers the export generates. Empty (the default) = only the page's own origin ('self').
+    std::vector<std::string> frameAncestors;
+    bool operator==(const WebExportSettings&) const = default;
+};
+
+struct ProjectSettings;  // fa/runtime/project.h
+
+// True when the export of `platform` ("windows" | "macos" | "linux" | ...) ships the engine's Steam plugin: factoria.json
+// declares a plugin (plugins.<name>) that the engine loads on `platform` (ProjectSettings::plugin_platforms: its own
+// "platforms", else the project's, else every platform but web) and either is named "steam" (what
+// `platform.add_backend {"backend": "steam"}` creates) or has the Steam plugin's own source, src/steam_loader.cpp, in its
+// folder (a copy of platforms/plugins/steam under another name or path). Only the three desktop platforms can ship it;
+// any other platform answers false. A plugin folder that cannot be resolved counts as not recognised by its files.
+// `shippedPlugins`, when given, are the names of the plugins the export really copies (a plugin whose build is missing
+// is left out with allowMissingPlugins): one that is not in it does not count. `projectDir` is a native path.
+bool project_ships_steam_plugin(const std::string& projectDir, const ProjectSettings& project,
+                                const std::string& platform, const std::vector<std::string>* shippedPlugins = nullptr);
+
 // What `icon` and `export` of factoria.json say, with every default filled in. Fields that are "derived" when empty
 // (Android versionCode, iOS and macOS buildNumber) stay empty/0 so that saving does not freeze them; use the helpers below.
 struct ProjectExportSettings {
@@ -202,6 +252,8 @@ struct ProjectExportSettings {
         secretScanAllow;            // export.secretScan.allow: findings of the secret scan accepted as not secret
     PackExportSettings pack;        // export.pack: the codecs and the file order of game.pak
     ProtectExportSettings protect;  // export.protect: encrypt and sign game.pak of a release export
+    SteamExportSettings steam;      // export.steam: the app id and whether a release export requires Steam
+    WebExportSettings web;          // export.web: the hosts a web export may run on
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;

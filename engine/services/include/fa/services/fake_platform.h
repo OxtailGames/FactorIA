@@ -23,7 +23,7 @@ public:
     FakeBackend();
 
     std::string name() const override { return none_ ? "none" : "fake"; }
-    // The eight store services and "http" (http.fetch: answered from what respond() scripted, never from the network).
+    // The store services (platform_services_all(): ownership.get answers owned, kind "purchased", source "fake") and "http" (http.fetch: answered from what respond() scripted, never from the network).
     std::vector<std::string> services() const override {
         if (none_) return {};
         std::vector<std::string> all = platform_services_all();

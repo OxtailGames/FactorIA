@@ -12,6 +12,7 @@
 #include "export_internal.h"
 #include "export_zip.h"
 #include "fa/core/build_info.h"
+#include "fa/core/json.h"
 #include "fa/core/pack.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/bundle.h"
@@ -233,6 +234,50 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                "or try it on a phone with project.serve_web");
 }
 
+// ---- export.web: the host headers --------------------------------------------------------------------------------
+
+bool web_hosts_restricted(const WebExportSettings& w) { return !w.allowedHosts.empty() || !w.frameAncestors.empty(); }
+
+// The Content-Security-Policy value that says who may show the page in a frame: its own origin and the listed ones. An
+// origin has passed the settings' check (no quote, space or ';'); a hand-built settings struct is guarded here too.
+std::string frame_ancestors_policy(const WebExportSettings& w) {
+    std::string policy = "frame-ancestors 'self'";
+    for (const std::string& origin : w.frameAncestors) {
+        const bool plain = !origin.empty() && origin.find_first_of(" \t\r\n;,'\"") == std::string::npos;
+        if (plain) policy += " " + origin;
+    }
+    return policy;
+}
+
+// The files a static host reads to send the frame-ancestors header: Netlify and Cloudflare Pages read `_headers`, Vercel
+// `vercel.json`. The export never copies the project's own files next to the page (everything it ships is in game.pak, and
+// the files it writes are these and the player's), so there is no file of the developer's to merge with.
+Result<void> write_host_headers(const WebExportSettings& w, const stdfs::path& outRoot, ExportReport& report) {
+    const std::string policy = frame_ancestors_policy(w);
+    const bool sameOriginOnly = policy == "frame-ancestors 'self'";
+    std::string headers =
+        "# Written by `factoria export` from export.web of factoria.json: who may show this game in a frame.\n"
+        "# Netlify and Cloudflare Pages read this file; vercel.json holds the same for Vercel.\n"
+        "/*\n"
+        "  Content-Security-Policy: " +
+        policy + "\n";
+    if (sameOriginOnly) headers += "  X-Frame-Options: SAMEORIGIN\n";  // older browsers; it cannot name another origin
+    if (auto r = write_text(outRoot / "_headers", headers); !r.ok()) return r;
+
+    Json entries = Json::array();
+    entries.push_back({{"key", "Content-Security-Policy"}, {"value", policy}});
+    if (sameOriginOnly) entries.push_back({{"key", "X-Frame-Options"}, {"value", "SAMEORIGIN"}});
+    Json vercel = Json::object();
+    vercel["headers"] = Json::array({Json{{"source", "/(.*)"}, {"headers", entries}}});
+    if (auto r = write_text(outRoot / "vercel.json", dump_json(vercel)); !r.ok()) return r;
+    report.nextSteps.push_back("export.web: _headers (Netlify, Cloudflare Pages) and vercel.json (Vercel) send `" +
+                               policy +
+                               "`. A host that cannot set headers (GitHub Pages) leaves the page open to framing and "
+                               "relies on the player's own "
+                               "check, which refuses to start on a host or in a frame that export.web does not allow");
+    return {};
+}
+
 Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot) {
     std::error_code ec;
     if (!o.playerBinary.empty()) {
@@ -447,6 +492,15 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
             }
         }
     }
+    const bool headersWanted = web_hosts_restricted(p.settings.web);
+    if (single && headersWanted)
+        report.warnings.push_back(
+            "export.web is set, but a single-file page has no server files: no _headers and no vercel.json are "
+            "written, so "
+            "no host sends the frame-ancestors header for it. The player still checks where it runs when it starts, "
+            "and a page opened from a file has no host: with allowedHosts set it does not start there, only from an "
+            "allowed "
+            "host. Export the normal web folder to get the header files");
     if (single) {
         return write_single_file(options, p, player, outRoot, *shell, favicon,
                                  report);  // the guard deletes the inlined copy
@@ -465,6 +519,8 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
             "The page template has placeholders this factoria does not fill in ({{" + join(unknown, "}}, {{") +
             "}}), so index.html shows them as they are. Update factoria, or the template platforms/web/shell.html");
     if (auto r = write_text(outRoot / "index.html", page); !r.ok()) return r;
+    if (headersWanted)
+        if (auto r = write_host_headers(p.settings.web, outRoot, report); !r.ok()) return r;
     report.mode = player.from;
     report.nextSteps.push_back(
         "Try it: a browser does not run it from a file (it fetches the .wasm and game.pak), so serve the folder: "

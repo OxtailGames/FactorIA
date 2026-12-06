@@ -10,6 +10,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_config.h"
+#include "fa/tooling/validator_integrity.h"
 #include "fa/tooling/validator_journal.h"
 #include "fa/tooling/validator_wallet.h"
 
@@ -86,6 +87,7 @@ Json entitlement_fields(const GrantRecord& g, bool duplicate) {
     f["duplicate"] = duplicate;
     f["grantedAt"] = g.grantedAtMs;
     if (!g.playerId.empty()) f["playerId"] = g.playerId;
+    if (!g.integrityVerdict.is_null()) f["integrity"] = g.integrityVerdict;
     return f;
 }
 
@@ -133,6 +135,14 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     } catch (const Bad& b) {
         return ctx.error(req, 400, "bad_request", "The purchase request's " + b.pointer + " " + b.message + ".", "");
     }
+    // The token is bound to this request: its challenge IS the request's nonce (the engine's purchase gate posts with the challenge
+    // it asked the token for as the nonce). Otherwise a client could pick any challenge, and keep a token and a challenge it made
+    // once to use them on every purchase.
+    if (!c.integrityToken.empty() && !challenge.empty() && challenge != req.nonce)
+        return ctx.error(req, 400, "integrity_challenge_mismatch",
+                         "The purchase request's /integrityChallenge is not the request's /nonce.",
+                         "Send the challenge the integrity token was made for as the request's nonce too (the game's "
+                         "purchase gate does it); a token for another challenge is not a proof for this request.");
     c.integrityChallenge = challenge;
     c.gameId = ctx.signer->game_id();
     c.nowMs = ctx.nowMs();
@@ -214,8 +224,22 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
                              ".",
                          "The type of the product in validator.json's products must be the one set in the store.");
 
-    if (earlier && earlier->kind == PurchaseKind::Subscription && p.kind == PurchaseKind::Subscription &&
-        p.expiresAtMs) {
+    // The integrity token of the purchase, judged with the judge of the store (validator_integrity.h). A verdict is only recorded
+    // and answered, unless the validator's "integrity.require" is true: then a missing token or a bad verdict refuses the
+    // purchase. A renewal keeps the verdict of the grant it renews.
+    const bool renewal =
+        earlier && earlier->kind == PurchaseKind::Subscription && p.kind == PurchaseKind::Subscription && p.expiresAtMs;
+    PurchaseIntegrity integrity;
+    if (!renewal) {
+        // A transaction granted before is asked again with its old token: nothing is granted twice, so the token is not claimed.
+        integrity =
+            judge_purchase_integrity(ctx.checkers->judges(), store, c.integrityToken, challenge, c.nowMs, !earlier);
+        if (integrity.refusal)
+            return ctx.error(req, integrity.refusal->httpStatus, integrity.refusal->code, integrity.refusal->message,
+                             integrity.refusal->hint, integrity.refusal->retryable);
+    }
+
+    if (renewal) {
         // A renewal of a subscription granted before: the same grant with the new end of the period.
         auto renewed = ctx.journal->extend(store, earlier->transactionId, *p.expiresAtMs, receiptHash, ctx.nowMs());
         if (!renewed.ok())
@@ -239,6 +263,7 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     // (a file on the server's disk, read by operators and backups) never keeps it.
     g.integrityToken = store == "steam" ? std::string() : c.integrityToken;
     g.integrityChallenge = challenge;
+    g.integrityVerdict = integrity.record;
     g.receiptHash = receiptHash;
     g.grantedAtMs = ctx.nowMs();
     // A purchase that must credit a wallet and has no player to credit is refused before anything is written: the player
@@ -254,6 +279,9 @@ ValidatorResponse purchase(const ValidatorRequest& req, ValidatorContext& ctx) {
     if (granted->productMismatch)
         return ctx.error(req, 409, "transaction_mismatch",
                          "The transaction \"" + p.transactionId + "\" was granted for another product.", "");
+    // The journal keeps the summary of the verdict in memory; the answer to the purchase that was just judged carries all of it.
+    if (!granted->duplicate) granted->record.integrityVerdict = integrity.record;
+    integrity.claim.commit();  // the purchase is answered: this token is used
     return entitlement_answer(req, ctx, product, granted->record, granted->duplicate);
 }
 

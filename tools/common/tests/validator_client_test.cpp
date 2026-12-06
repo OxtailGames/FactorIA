@@ -275,6 +275,71 @@ TEST_CASE("validator client: a missing url, key or allowed host sends nothing an
     CHECK(local.configured());
 }
 
+TEST_CASE("validator client: a caller's nonce is checked before anything is sent (bad_nonce)") {
+    auto http = std::make_shared<ScriptedHttp>();
+    http->reply = [](const HttpRequest& req) { return signed_reply(req, kSeedHex, "time"); };
+    ValidatorClient client(http, config());
+    const auto post_with = [&](const std::string& nonce) {
+        ValidatorResult out;
+        bool called = false;
+        ValidatorClient::PostLimits limits;
+        limits.nonce = nonce;
+        client.post(
+            "/v1/time", Json::object(), "time",
+            [&](ValidatorResult r) {
+                out = std::move(r);
+                called = true;
+            },
+            limits);
+        REQUIRE(called);
+        return out;
+    };
+    for (const std::string& bad :
+         {std::string(15, 'a'), std::string(129, 'a'), std::string(16, 'a') + "+", std::string(16, 'a') + " ",
+          std::string(16, 'a') + "/", std::string(16, 'a') + "=", std::string("0123456789abcdef\n")}) {
+        INFO(bad);
+        const auto r = post_with(bad);
+        CHECK_FALSE(r.ok);
+        CHECK(r.failure == ValidatorFailure::NotConfigured);
+        CHECK(r.code == "bad_nonce");
+        CHECK_FALSE(r.hint.empty());
+    }
+    CHECK(http->requests.empty());
+    // The bounds themselves, and the characters of base64url, are accepted and reach the server unchanged.
+    for (const std::string& good : {std::string(16, 'a'), std::string(128, 'Z'), std::string("AZaz09-_AZaz09-_")}) {
+        INFO(good);
+        const auto r = post_with(good);
+        CHECK_MESSAGE(r.ok, r.message);
+    }
+    REQUIRE(http->requests.size() == 3);
+    CHECK(Json::parse(http->requests[2].body)["nonce"] == "AZaz09-_AZaz09-_");
+}
+
+TEST_CASE("validator client: the key id and the error of an answer that is not verified yet are printable and short") {
+    // The key id is the server's word before its signature is checked: it never reaches a message whole.
+    Json env = Json::parse(answer(kSeedHex, good_payload()));
+    env["keyId"] = std::string("EVIL\x01\x1b[31m ") + std::string(400, 'k');
+    const auto r = check(env.dump());
+    CHECK_FALSE(r.ok);
+    CHECK(r.failure == ValidatorFailure::BadAnswer);
+    CHECK(r.message.find("signed by key EVIL??[31m kkkkk...") != std::string::npos);
+    CHECK(r.message.find(std::string(40, 'k')) == std::string::npos);
+    for (const char c : r.message) CHECK((c >= 0x20 && c < 0x7f));
+    // The same for what a failing HTTP client says.
+    auto http = std::make_shared<ScriptedHttp>();
+    http->reply = [](const HttpRequest&) {
+        HttpResponse out;
+        out.error = std::string("boom\x1b[2J") + std::string(1000, 'e');
+        return out;
+    };
+    ValidatorClient client(http, config());
+    const auto n = post_sync(client, "/v1/time", Json::object(), "time");
+    CHECK(n.failure == ValidatorFailure::Network);
+    CHECK(n.message.find("boom?[2J") != std::string::npos);
+    CHECK(n.message.size() < 500);
+    for (const char c : n.message) CHECK((c >= 0x20 && c < 0x7f));
+}
+
 TEST_CASE("validator client: no answer or an unsigned 5xx is a network failure; a signed error is a refusal") {
     auto http = std::make_shared<ScriptedHttp>();
     ValidatorClient client(http, config());
@@ -335,7 +400,7 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     req.receipt = "fake-receipt-1";
     req.playerId = "player-7";
     req.integrityToken = "token";
-    req.integrityChallenge = "challenge";
+    req.integrityChallenge = "challenge-0123456789";
     const auto ask = [&] {
         PurchaseGateVerdict out;
         bool called = false;
@@ -363,7 +428,8 @@ TEST_CASE("validator client: the purchase gate grants only an entitlement for th
     CHECK(sent["receipt"] == "fake-receipt-1");
     CHECK(sent["playerId"] == "player-7");
     CHECK(sent["integrityToken"] == "token");
-    CHECK(sent["integrityChallenge"] == "challenge");
+    CHECK(sent["integrityChallenge"] == "challenge-0123456789");
+    CHECK(sent["nonce"] == sent["integrityChallenge"]);  // the server refuses a challenge that is not the request nonce
 
     // A valid answer for another store is no proof for this one.
     http->reply = [](const HttpRequest& r) {

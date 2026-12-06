@@ -90,32 +90,35 @@ void register_platform_commands(CommandRegistry& commands, PlatformServices& pla
                      return Json::object();
                  });
 
-    commands.add({"platform.respond",
-                  "Script the next answer(s) the fake platform backend gives to a method: an error, an exact result, "
-                  "or a change to the default.",
-                  "`method` is a platform method such as \"purchases.buy\" (docs/PLATFORM.md lists them all). `answer` "
-                  "is one of "
-                  "{\"error\": \"network\", \"message\"?, \"hint\"?} to reject (codes: unavailable, notSignedIn, "
-                  "notAllowed, unknownId, "
-                  "network, failed), {\"result\": value} to resolve with exactly that value, or any other object, "
-                  "which is merged into the "
-                  "default result: {\"status\": \"cancelled\"} cancels a purchase (and buys nothing). Answers are used "
-                  "first in, first out, "
-                  "one per request; `times` queues the same answer several times. Fails when the game runs a real "
-                  "store backend. Example: "
-                  "platform.respond {\"method\":\"purchases.buy\",\"answer\":{\"status\":\"cancelled\"}}",
-                  schema(R"({"type":"object","required":["method","answer"],"properties":{
+    commands.add(
+        {"platform.respond",
+         "Script the next answer(s) the fake platform backend gives to a method: an error, an exact result, "
+         "or a change to the default.",
+         "`method` is a platform method such as \"purchases.buy\" (docs/PLATFORM.md lists them all). `answer` "
+         "is one of "
+         "{\"error\": \"network\", \"message\"?, \"hint\"?} to reject (codes: unavailable, notSignedIn, "
+         "notAllowed, unknownId, "
+         "network, failed), {\"result\": value} to resolve with exactly that value, or any other object, "
+         "which is merged into the "
+         "default result: {\"status\": \"cancelled\"} cancels a purchase (and buys nothing), {\"owned\": false, "
+         "\"kind\": \"free\"} changes what ownership.get says (the default is owned, \"purchased\", source "
+         "\"fake\"). Answers are used "
+         "first in, first out, "
+         "one per request; `times` queues the same answer several times. Fails when the game runs a real "
+         "store backend. Example: "
+         "platform.respond {\"method\":\"purchases.buy\",\"answer\":{\"status\":\"cancelled\"}}",
+         schema(R"({"type":"object","required":["method","answer"],"properties":{
              "method":{"type":"string","description":"The platform method, e.g. \"purchases.buy\", \"achievements.unlock\", \"cloud.save\"."},
              "answer":{"type":"object","description":"{error, message?, hint?} | {result} | an object merged into the default result."},
              "times":{"type":"integer","default":1,"minimum":1,"description":"How many requests get this answer."}}})"),
-                  false, "platform"},
-                 [&platform](const Json& a) {
-                     FakeBackend& fake = need_fake(platform, "platform.respond");
-                     const std::string method = a.at("method").get<std::string>();
-                     auto r = fake.respond(method, a.at("answer"), a.value("times", 1));
-                     if (!r.ok()) rethrow(r.error());
-                     return Json::object({{"method", method}, {"queued", fake.state()["scripted"].value(method, 0)}});
-                 });
+         false, "platform"},
+        [&platform](const Json& a) {
+            FakeBackend& fake = need_fake(platform, "platform.respond");
+            const std::string method = a.at("method").get<std::string>();
+            auto r = fake.respond(method, a.at("answer"), a.value("times", 1));
+            if (!r.ok()) rethrow(r.error());
+            return Json::object({{"method", method}, {"queued", fake.state()["scripted"].value(method, 0)}});
+        });
 
     commands.add(
         {"platform.emit",

@@ -469,3 +469,125 @@ TEST_CASE(
     for (const auto& entry : stdfs::recursive_directory_iterator(r->outputDir))
         CHECK(entry.path().filename().string().find(".compare") == std::string::npos);
 }
+
+namespace {
+
+// A project with a Steam plugin built for linux (the files are stand-ins) and `steam` as its export.steam.
+void add_steam_plugin(const Setup& s, const Json& steam, bool built = true) {
+    const stdfs::path plugin = stdfs::path(s.proj) / "plugins" / "steam";
+    testing::write_all(plugin / "src" / "plugin.cpp", "// source");
+    if (built) testing::write_all(plugin / "linux" / "libsteam.so", "so");
+    const stdfs::path file = stdfs::path(s.proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["plugins"] = Json::parse(R"({"steam": {"path": "plugins/steam", "platforms": ["linux"]}})");
+    if (!steam.is_null()) (*j)["export"]["steam"] = steam;
+    testing::write_all(file, j->dump(2));
+}
+
+// The export.steam of the factoria.json the export staged for the pack (null when it staged none).
+Json staged_steam(const Setup& s) {
+    const stdfs::path file = stdfs::path(s.proj) / ".factoria" / "export-cache" / "linux" / "factoria.json";
+    if (!stdfs::exists(file)) return Json();
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    return j->contains("export") && (*j)["export"].contains("steam") ? (*j)["export"]["steam"] : Json();
+}
+
+bool has_warning(const ExportReport& r, const std::string& text) {
+    for (const std::string& w : r.warnings)
+        if (w.find(text) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("export steam: a release export with the plugin and an app id writes requireSteam true and the app id into "
+          "the pack") {
+    Setup s(false, false);
+    add_steam_plugin(s, Json::parse(R"({"appId": 480})"));
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const Json steam = staged_steam(s);
+    REQUIRE(steam.is_object());
+    CHECK(steam["requireSteam"] == true);
+    CHECK(steam["appId"] == 480);
+    CHECK_FALSE(has_warning(*r, "requireSteam not applied"));
+    // The pack carries that file; no steam_appid.txt (it would turn the restart off).
+    auto pack = PackReader::open(s.pack(), PackOpenOptions{});
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().message));
+    auto shipped = (*pack)->read("factoria.json");
+    REQUIRE(shipped.ok());
+    auto parsed = parse_json(std::string(shipped->begin(), shipped->end()), "factoria.json");
+    REQUIRE(parsed.ok());
+    CHECK((*parsed)["export"]["steam"]["requireSteam"] == true);
+    CHECK_FALSE((*pack)->contains("steam_appid.txt"));
+    pack->reset();
+    CHECK_FALSE(stdfs::exists(stdfs::path(s.tmp.sub("out/pack-test-linux")) / "steam_appid.txt"));
+}
+
+TEST_CASE("export steam: a development export and an explicit false write requireSteam false, the app id stays") {
+    Setup s(false, false);
+    add_steam_plugin(s, Json::parse(R"({"appId": 480})"));
+    auto dev = export_project(s.options("linux", false));
+    REQUIRE_MESSAGE(dev.ok(), (dev.ok() ? "" : dev.error().to_string()));
+    Json steam = staged_steam(s);
+    REQUIRE(steam.is_object());
+    CHECK(steam["requireSteam"] == false);
+    CHECK(steam["appId"] == 480);
+
+    Setup off(false, false);
+    add_steam_plugin(off, Json::parse(R"({"appId": 480, "requireSteam": false})"));
+    auto r = export_project(off.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    steam = staged_steam(off);
+    REQUIRE(steam.is_object());
+    CHECK(steam["requireSteam"] == false);
+    CHECK(steam["appId"] == 480);
+}
+
+TEST_CASE("export steam: the default without an app id warns and writes requireSteam false; an explicit true is an "
+          "error") {
+    Setup s(false, false);
+    add_steam_plugin(s, Json());
+    auto r = export_project(s.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(has_warning(*r, "requireSteam not applied: no export.steam.appId"));
+    const Json steam = staged_steam(s);
+    REQUIRE(steam.is_object());
+    CHECK(steam["requireSteam"] == false);
+    CHECK_FALSE(steam.contains("appId"));
+
+    Setup bad(false, false);
+    add_steam_plugin(bad, Json::parse(R"({"requireSteam": true})"));
+    auto e = export_project(bad.options("linux", true));
+    REQUIRE_FALSE(e.ok());
+    CHECK(e.error().message.find("/export/steam/requireSteam") != std::string::npos);
+    CHECK(e.error().hint.find("store.steampowered.com/app/") != std::string::npos);
+}
+
+TEST_CASE("export steam: a pack without the plugin never requires Steam, and writes nothing about it") {
+    Setup none(false, false);
+    // An app id with no Steam plugin in the project: nothing to enforce.
+    {
+        const stdfs::path file = stdfs::path(none.proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["export"]["steam"] = Json::parse(R"({"appId": 480})");
+        testing::write_all(file, j->dump(2));
+    }
+    auto r = export_project(none.options("linux", true));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(staged_steam(none).is_null());
+    CHECK_FALSE(has_warning(*r, "requireSteam not applied"));
+
+    // The plugin is declared but its build is missing and allowMissingPlugins leaves it out: it ships nothing.
+    Setup left(false, false);
+    add_steam_plugin(left, Json::parse(R"({"appId": 480})"), false);
+    ExportOptions o = left.options("linux", true);
+    o.allowMissingPlugins = true;
+    auto l = export_project(o);
+    REQUIRE_MESSAGE(l.ok(), (l.ok() ? "" : l.error().to_string()));
+    CHECK(staged_steam(left).is_null());
+    CHECK_FALSE(has_warning(*l, "requireSteam not applied"));
+}

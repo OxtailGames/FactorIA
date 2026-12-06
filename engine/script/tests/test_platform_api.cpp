@@ -415,6 +415,60 @@ TEST_CASE("platform api: a host without platform services reports the none backe
     h.scripts.dispatch_platform();  // harmless
 }
 
+TEST_CASE("platform api: platform.ownership() answers through the fake, and never shows a proof token") {
+    TestHost h("platform_ownership", settings());
+    h.file("tests/ownership.test.js", R"(
+import { test, expect, game } from "factoria:test";
+import { platform } from "factoria";
+
+test("the fake says it owns the game, and says it is a fake", async () => {
+  expect(platform.has("ownership")).toBe(true);
+  expect(await platform.ownership()).toEqual({ owned: true, kind: "purchased", dlc: [], verified: false, source: "fake" });
+  expect(game.platform.calls().slice(-1)[0].method).toBe("ownership.get");
+});
+
+test("a scripted answer is normalised: DLC, an unknown kind, verified forced to false", async () => {
+  game.platform.respond("ownership.get", { owned: false, kind: "free" });
+  expect(await platform.ownership()).toEqual({ owned: false, kind: "free", dlc: [], verified: false, source: "fake" });
+  game.platform.respond("ownership.get", { result: { owned: null, kind: "gift", verified: true, dlc: [{ id: "480001", owned: true }] } });
+  const o = await platform.ownership();
+  expect(o).toEqual({ owned: null, kind: "unknown", dlc: [{ id: "480001", owned: true }], verified: false, source: "fake" });
+  game.platform.respond("ownership.get", { result: { owned: "yes" } });
+  let bad;
+  await platform.ownership().catch((e) => { bad = e; });
+  expect(bad.code).toBe("failed");
+  expect(bad.message).toContain('"owned"');
+  game.platform.respond("ownership.get", { error: "network" });
+  let offline;
+  await platform.ownership().catch((e) => { offline = e; });
+  expect(offline.code).toBe("network");
+});
+
+test("a proof from the backend stays out of the result and out of the call log", async () => {
+  game.platform.respond("ownership.get", { proof: { kind: "appTransaction", token: "SECRET.JWS.TOKEN" } });
+  const o = await platform.ownership();
+  expect(Object.keys(o).sort()).toEqual(["dlc", "kind", "owned", "source", "verified"]);
+  expect(JSON.stringify(o)).not.toContain("SECRET");
+  expect(JSON.stringify(game.platform.calls())).not.toContain("SECRET");
+  expect(JSON.stringify(game.platform.state())).not.toContain("SECRET");
+});
+
+test("backend none removes the service: has() is false and the call rejects unavailable", async () => {
+  game.platform.set({ backend: "none" });
+  expect(platform.has("ownership")).toBe(false);
+  let caught;
+  await platform.ownership().catch((e) => { caught = e; });
+  expect(caught.code).toBe("unavailable");
+  expect(caught.message).toContain("ownership");
+});
+)");
+    REQUIRE(h.start());
+    TestReport rep = h.scripts.run_tests({"tests/ownership.test.js"});
+    MESSAGE(rep.summary());
+    CHECK(rep.ok());
+    CHECK(rep.passed == 4);
+}
+
 TEST_CASE("platform api: rewarded ads pay only when watched to the end, and the consent is readable") {
     TestHost h("platform_ads", settings());
     h.file("tests/ads.test.js", R"(

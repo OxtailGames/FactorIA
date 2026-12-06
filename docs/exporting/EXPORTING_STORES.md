@@ -183,6 +183,30 @@ Things to know:
 - Steam keeps the executable bit of a file only when the upload runs on macOS or Linux: upload the `macos` and `linux` depots
   from that OS. An export made on Windows has no executable bit to keep. This is a Steamworks rule, not FactorIA's.
 - After the first upload set each depot's launch option in Steamworks (the result's `nextSteps` lists the file for each platform).
+- **`export.steam`** in `factoria.json`: `appId` (your game's number from Steamworks, the one in
+  `store.steampowered.com/app/<number>`, a whole number from 1 to 4294967295) and `requireSteam`. A game started outside
+  Steam can only ask Steam to start it when it knows the app id, and `factoria export` never ships `steam_appid.txt`, so a
+  game that is to be started through Steam needs `appId` here. **`requireSteam` defaults to on** in a `--release` export that
+  ships the engine's Steam plugin (a plugin named `steam`, as `platform.add_backend {"backend": "steam"}` creates it, or one
+  with the plugin's `src/steam_loader.cpp` in its folder, built for the exported platform) **and has an `appId`**: the shipped
+  game then asks Steam to start it (`SteamAPI_RestartAppIfNecessary`, before Steam is initialised) when it is started outside
+  Steam and quits with exit code 0, and it quits with a message ("This game must be started from Steam...") when Steam does
+  not start. Without an `appId` the default is off and the export warns: `requireSteam not applied: no export.steam.appId`.
+  `"requireSteam": false` turns it off (the game then runs without Steam's services, as before); `true` with no `appId` is
+  an error that names `/export/steam/appId`; `true` in a `--release` export that ships no Steam plugin is a warning and is not
+  applied. A development (not `--release`) export never requires Steam, whatever the file says.
+  The export writes the **effective** `export.steam.requireSteam` and `appId` into the `factoria.json` of the pack (the
+  plugin reads them there, through the plugin API's `read_project_json`), which a release export signs (an unsigned export is
+  easy to edit); the player enforces it from 0.45.0. Only an exported game obeys it: `factoria run`, the editor and the tests
+  never restart through Steam or quit because Steam is missing.
+  **Never write a `steam_appid.txt` into an export**: with that file next to the executable Steam starts the game as that app
+  without asking, and `SteamAPI_RestartAppIfNecessary` then answers "no restart", so the check is silently off. Valve's own DRM
+  wrapper (Steamworks partner site, the app's "SteamPipe > DRM" tool) is a later step you take in Steamworks on the uploaded
+  build; it is not part of the export, and `requireSteam` does not replace it: it keeps a copy that did not come from Steam
+  from running on the player's computer, it does not stop a determined person from editing the game's files. On macOS and
+  Linux the "must be started from Steam" sentence goes to the log and standard error; Windows shows it in a message box
+  when the game has no console. The window may flash for a moment before the game quits (plugins load when the first
+  frame starts).
 - The app id 480 (Valve's test app, Spacewar) is refused in a real upload. A dry run accepts it and warns, so you can see the plan before you have your own id. If `steam_appid.txt` is missing the error says how to write it.
 
 ```

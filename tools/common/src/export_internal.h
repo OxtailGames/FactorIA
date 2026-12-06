@@ -68,6 +68,11 @@ struct Project {
     std::vector<std::string>
         pluginsLeftOut;           // allowMissingPlugins: the plugins whose build for this platform is missing
     std::vector<Plugin> plugins;  // the native plugins of the platform being exported
+    // The pack of this export carries the engine's Steam plugin (project_ships_steam_plugin over `plugins`, so a plugin left out
+    // with allowMissingPlugins does not count) and whether the game requires Steam (export.steam.requireSteam resolved for
+    // --release, the app id and the plugin). stage_steam_settings writes both into the pack's factoria.json.
+    bool shipsSteamPlugin = false;
+    bool requireSteam = false;
     std::vector<stdfs::path> pluginFolders;  // every plugin's folder: the ones inside the project stay out of game/
     // Shipped path -> the file copy_game copies instead of <dir>/<path>: what the asset steps converted (export_assets.cpp).
     std::map<std::string, stdfs::path> staged;
@@ -173,6 +178,9 @@ struct ExportProtection {
     // File name of each player file of the export -> its SHA-256, filled by record_player_hashes; pack_game writes it into a signed
     // pack as kPlayerHashFile (fa/core/integrity.h).
     std::map<std::string, std::string> playerHashes;
+    // The SHA-256 of the certificate(s) an Android app is meant to be signed with (android_signing_certs); pack_game writes them
+    // into a signed pack as kSigningCertFile (fa/core/integrity.h). Empty = nothing recorded.
+    std::vector<std::string> signingCerts;
     // `storage.encryptionSecret` of the project, when it has one: it goes into the player slot (every platform) and leaves the
     // factoria.json of the pack (export_project stages a copy without it). Filled by prepare_protection.
     std::optional<std::string> storageSecret;
@@ -187,6 +195,13 @@ bool storage_secret_leaves_pack(const ExportOptions& options, const Project& p);
 // Stages (p.staged) a copy of factoria.json without storage.encryptionSecret, in .factoria/export-cache/<platform>/. The project's
 // own file is never changed. Call it only when storage_secret_leaves_pack() and after prepare_game_assets.
 Result<void> stage_storage_secret_strip(Project& p, const std::string& platform);
+// (export_protect.cpp) Stages (p.staged) a copy of factoria.json whose export.steam holds what the export resolved:
+// "requireSteam" true or false (p.requireSteam: the default of a --release export that ships the Steam plugin, the
+// project's explicit value, always false in a development export) and "appId" when the project has one, so the player
+// and the Steam plugin never work the default out. Starts from the copy already staged (the storage secret strip), else
+// from the project's file; the project's own file is never changed. Does nothing when the pack has no Steam plugin
+// (p.shipsSteamPlugin false). Call it after stage_storage_secret_strip.
+Result<void> stage_steam_settings(Project& p, const std::string& platform);
 // The secret scan reads the project's factoria.json, whose "encryptionSecret" line is not what ships when the secret leaves the
 // pack: drops that one finding (and no other) from `found`.
 void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p);
@@ -374,6 +389,9 @@ struct AndroidPlan {
     // the debug key (only when ExportOptions::allowDebugKey, with a warning).
     std::string keystore, alias;
     AndroidSigningSecrets secrets;
+    // The debug keystore Gradle signs with when there is no release keystore (debug.keystore of the Android user folder, alias
+    // androiddebugkey, password android); "" when this computer names no home folder. Read by android_signing_certs.
+    std::string debugKeystore;
     // The icons, decoded once by the plan (empty/none = no icon set).
     bool hasIcon = false;
     Image icon;
@@ -386,13 +404,28 @@ struct AndroidPlan {
 Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const stdfs::path& outRoot,
                                  std::vector<std::string>& warnings, bool decodeIcons);
 
+// The SHA-256 (lower-case hex) of the certificate `alias` of `keystore` (native path), read with the `keytool` of the JDK at
+// `jdkDir`: `keytool -exportcert -rfc`, the certificate hashed here. The password goes to keytool in an environment variable
+// (-storepass:env), never on its command line. Errors teach (no keytool: `factoria setup android`; a wrong password or alias:
+// what keytool said).
+Result<std::string> keystore_cert_sha256(const std::string& jdkDir, const std::string& keystore,
+                                         const std::string& alias, const std::string& password);
+
+// The certificates a signed Android pack records (kSigningCertFile): the one the export's APK is signed with (the release
+// keystore, else the debug key; keytool, see keystore_cert_sha256) followed by export.android.signingCerts, without repeats.
+// Returns an empty list and a warning (never an error) when there is nothing honest to record: an App Bundle with no
+// signingCerts (Google Play re-signs it), a debug keystore that does not exist yet, a Gradle-project export whose JDK or
+// passwords are missing. A keytool that cannot read an existing release keystore is an error.
+Result<std::vector<std::string>> android_signing_certs(const Project& p, const AndroidPlan& a,
+                                                       std::vector<std::string>& warnings);
+
 // Writes the Gradle project into outRoot (templates, icons, game, prebuilt players). Sets report.format.
 // `protection` (prepare_protection; inactive = none): the game goes into one game.pak in app/src/main/assets instead of loose
 // files, and the keys go into the player libraries: every ABI's prebuilt library now, the libraries of a source build through a
 // Gradle task that runs project.protect_player (gradle.properties factoria.protect.*).
 Result<void> export_android(const Project& p, const MobileSetup& setup, const AndroidPlan& a,
                             const stdfs::path& outRoot, const std::vector<std::string>& files,
-                            const ExportProtection& protection, ExportReport& report);
+                            ExportProtection& protection, ExportReport& report);  // fills protection.signingCerts
 
 // After FACTORIA_NOTICES.txt is in the project: runs Gradle unless the format is "gradle", copies the APK/AAB next to the
 // project and writes the next steps (before the ones already in the report). `keepOutput` is set when a failed export must

@@ -121,9 +121,14 @@ struct World {
     struct Dlc {
         u32 appId;
         std::string name;
-        bool owned;
+        bool owned;     // installed (BIsDlcInstalled)
+        bool licensed;  // the account holds the licence (BIsSubscribedApp), installed or not
     };
     std::vector<Dlc> dlc;
+    // ownership (ISteamApps): the licence of the game itself, and how the account got it
+    bool subscribed = true, familySharing = false, freeWeekend = false;
+    // SteamAPI_RestartAppIfNecessary: what it answers (true = Steam starts the game itself)
+    bool restartAnswer = false;
     // the keyboards (ISteamUtils): where Steam runs, which of them it offers, and the text the modal one returns
     bool onDeck = false, bigPicture = false, floatingOffered = true, modalOffered = true;
     std::string enteredText;
@@ -187,7 +192,7 @@ void reset_world() {
     feet.sort = kSortDescending;
     feet.entries = {{76561198000000002ull, 5000}, {76561198000000003ull, 3000}, {76561198000000004ull, 1000}};
     g.boards[feet.handle] = feet;
-    g.dlc = {{480001, "Spacewar Soundtrack", false}, {480002, "Spacewar Skin Pack", true}};
+    g.dlc = {{480001, "Spacewar Soundtrack", false, false}, {480002, "Spacewar Skin Pack", true, true}};
 }
 
 struct Init {
@@ -299,6 +304,8 @@ Json state() {
     for (const auto& p : g.presence) presence[p.first] = p.second;
     Json dlc = Json::object();
     for (const auto& d : g.dlc) dlc[std::to_string(d.appId)] = d.owned;
+    Json licensed = Json::object();
+    for (const auto& d : g.dlc) licensed[std::to_string(d.appId)] = d.licensed;
     s["initialized"] = g.initialized;
     s["manual"] = g.manual;
     s["inits"] = g.inits;
@@ -317,6 +324,7 @@ Json state() {
     s["guests"] = guests;
     s["presence"] = presence;
     s["dlc"] = dlc;
+    s["dlcLicensed"] = licensed;
     s["pending"] = g.ready.size() + g.completed.size();
     s["calls"] = g.calls;
     s["violations"] = g.violations;
@@ -331,6 +339,10 @@ Json state() {
 //                                 onDeck, bigPicture (IsSteamRunningOnSteamDeck / InBigPictureMode), floatingOffered, modalOffered (false: that keyboard's function returns false),
 //                                 hold (keep call results back until "release"), failNext (n call results end in an I/O failure),
 //                                 refuseNext (n calls return the invalid handle 0), unlockedAchievements [names], intStats {name: n}
+//   set subscribed, familySharing, freeWeekend  what BIsSubscribedApp (the game itself), BIsSubscribedFromFamilySharing and
+//                                 BIsSubscribedFromFreeWeekend answer; dlcLicensed {appId: bool} the licence of a DLC
+//                                 (BIsSubscribedApp), apart from its installed state (BIsDlcInstalled)
+//   set restartAnswer             what SteamAPI_RestartAppIfNecessary answers (the call is logged "RestartAppIfNecessary <id>")
 //   release                       deliver the call results that were held back
 //   fire overlay {active}         GameOverlayActivated_t
 //   fire gamepadText {submitted, text}  the modal keyboard closed: GamepadTextInputDismissed_t, GetEnteredGamepadTextInput has text
@@ -389,6 +401,14 @@ Json control(const Json& cmd) {
                                     std::stoull(e.value("steamId", std::string("76561198000000002"))),
                                     e.value("device", std::string("Test phone")), e.value("formFactor", 1),
                                     e.value("width", 1280), e.value("height", 720)});
+        if (cmd.contains("subscribed")) g.subscribed = cmd["subscribed"].get<bool>();
+        if (cmd.contains("familySharing")) g.familySharing = cmd["familySharing"].get<bool>();
+        if (cmd.contains("freeWeekend")) g.freeWeekend = cmd["freeWeekend"].get<bool>();
+        if (cmd.contains("restartAnswer")) g.restartAnswer = cmd["restartAnswer"].get<bool>();
+        if (cmd.contains("dlcLicensed"))
+            for (auto it = cmd["dlcLicensed"].begin(); it != cmd["dlcLicensed"].end(); ++it)
+                for (auto& d : g.dlc)
+                    if (std::to_string(d.appId) == it.key()) d.licensed = it->get<bool>();
         if (cmd.contains("initMode")) g_initMode = cmd["initMode"].get<std::string>();
         if (cmd.contains("exitLog")) g_exitLog = cmd["exitLog"].get<std::string>();
         if (cmd.contains("failNext")) g.failNext = cmd["failNext"].get<int>();
@@ -435,7 +455,7 @@ Json control(const Json& cmd) {
         } else if (what == "dlc") {
             const u32 app = cmd.value("appId", 480001u);
             for (auto& d : g.dlc)
-                if (d.appId == app) d.owned = true;
+                if (d.appId == app) d.owned = d.licensed = true;
             DlcInstalled d{app};
             push_callback(kDlcInstalled, bytes_of(d));
         } else if (what == "microTxn") {
@@ -639,6 +659,9 @@ MOCK_API u64 SteamAPI_ISteamUser_GetSteamID(void* self) {
     return g.steamId;
 }
 
+// The legacy variant has no web API tickets either (SDK 1.57 added them: a library without them offers no "integrity" service, and
+// an ownership.get with a nonce answers without a proof).
+#if !defined(MOCK_LEGACY)
 MOCK_API u32 SteamAPI_ISteamUser_GetAuthTicketForWebApi(void* self, const char* identity) {
     expect(self, &g_user, "ISteamUser::GetAuthTicketForWebApi");
     const std::string id = identity ? identity : "";
@@ -660,6 +683,7 @@ MOCK_API void SteamAPI_ISteamUser_CancelAuthTicket(void* self, u32 ticket) {
     record("CancelAuthTicket " + std::to_string(ticket));
     log_line("CancelAuthTicket " + std::to_string(ticket));
 }
+#endif
 
 // ISteamFriends.
 MOCK_API const char* SteamAPI_ISteamFriends_GetPersonaName(void* self) {
@@ -752,6 +776,30 @@ MOCK_API bool SteamAPI_ISteamApps_BIsDlcInstalled(void* self, u32 app) {
         if (d.appId == app) return d.owned;
     return false;
 }
+MOCK_API bool SteamAPI_ISteamApps_BIsSubscribedApp(void* self, u32 app) {
+    expect(self, &g_apps, "ISteamApps::BIsSubscribedApp");
+    for (const auto& d : g.dlc)
+        if (d.appId == app) return d.licensed;
+    return app == 480 && g.subscribed;
+}
+// The legacy variant leaves these three out, as a library without them would: the plugin's paths for a missing optional
+// function run there.
+#if !defined(MOCK_LEGACY)
+MOCK_API bool SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing(void* self) {
+    expect(self, &g_apps, "ISteamApps::BIsSubscribedFromFamilySharing");
+    return g.familySharing;
+}
+MOCK_API bool SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend(void* self) {
+    expect(self, &g_apps, "ISteamApps::BIsSubscribedFromFreeWeekend");
+    return g.freeWeekend;
+}
+MOCK_API bool SteamAPI_RestartAppIfNecessary(u32 app) {
+    // "Call it before SteamAPI_Init": a call once Steam is initialised is a mistake of the plugin.
+    if (g.initialized) violation("SteamAPI_RestartAppIfNecessary was called after SteamAPI_Init");
+    record("RestartAppIfNecessary " + std::to_string(app));
+    return g.restartAnswer;
+}
+#endif
 MOCK_API int SteamAPI_ISteamApps_GetDLCCount(void* self) {
     expect(self, &g_apps, "ISteamApps::GetDLCCount");
     return static_cast<int>(g.dlc.size());
@@ -1045,9 +1093,16 @@ MOCK_CHECK_SIGNATURE(SteamAPI_InitFlat, int, (char*))
 #else
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUserStats_RequestCurrentStats, bool, (void*))
 #endif
+#if !defined(MOCK_LEGACY)
+MOCK_CHECK_SIGNATURE(SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing, bool, (void*))
+MOCK_CHECK_SIGNATURE(SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend, bool, (void*))
+MOCK_CHECK_SIGNATURE(SteamAPI_RestartAppIfNecessary, bool, (u32))
+#endif
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck, bool, (void*))
+#if !defined(MOCK_LEGACY)
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_GetAuthTicketForWebApi, u32, (void*, const char*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))
+#endif
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_IsSteamInBigPictureMode, bool, (void*))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_ShowFloatingGamepadTextInput, bool, (void*, int, int, int, int, int))
 MOCK_CHECK_SIGNATURE(SteamAPI_ISteamUtils_DismissFloatingGamepadTextInput, bool, (void*))

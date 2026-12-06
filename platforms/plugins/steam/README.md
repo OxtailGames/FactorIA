@@ -53,8 +53,25 @@ Valve's test app is **480** (Spacewar); any Steam account can run it. Put a file
 folder, start the Steam client, and `factoria run`. Spacewar has the achievement `ACH_WIN_ONE_GAME`, the stats `NumWins` (int)
 and `FeetTraveled` (float), and the leaderboard `Feet Traveled`.
 
-`steam_appid.txt` is for development only: **`factoria export` never copies it**. A game started from the Steam client gets its app
-id from Steam. A game exported without Steam running, or without the redistributable, runs with no platform services.
+`steam_appid.txt` is for development only: **`factoria export` never copies it**, and you must never put one next to an exported
+game: with the file Steam starts the game as that app without asking, which switches the restart below off. A game started from
+the Steam client gets its app id from Steam. A game exported without Steam running, or without the redistributable, runs with
+no platform services, unless it requires Steam (next section).
+
+## Requiring Steam (`export.steam`)
+
+In `factoria.json` set `"export": {"steam": {"appId": <your app id>}}`. A `--release` export that ships this plugin then
+requires Steam by default (`export.steam.requireSteam`; `false` turns it off, and without an `appId` it is off, with a
+warning at export time): the export writes the effective `requireSteam` and `appId` into the `factoria.json` of the pack, and
+the plugin (plugin API 6, an exported game only) reads them when it loads. A game started outside Steam first calls
+`SteamAPI_RestartAppIfNecessary(appId)`. When it answers true (as a rule Steam is running and the account has the app: Steam
+then starts the game itself) this copy quits at once with exit code 0 and no message, so a player with Steam running but no
+licence usually sees the game restart through Steam, not an error (what Steam then does is Steam's own: check Valve's
+documentation of that call). When it answers false and Steam still does not start (not running, the library missing) the game
+quits (exit code 1) with "This game must be started from Steam", and the log has the reason. The window may show for a moment, because plugins load after it opens. On
+macOS and Linux the sentence goes to the log and standard error; Windows shows a message box when the game has no console.
+`factoria run`, the editor and the tests never restart or quit. This keeps a copy that did not come from Steam from running; it
+is not copy protection: for that use Valve's DRM wrapper on the uploaded build in the Steamworks partner site.
 
 ## What it answers
 
@@ -66,6 +83,7 @@ id from Steam. A game exported without Steam running, or without the redistribut
 | `leaderboards.submit / entries` | `FindOrCreateLeaderboard` (created on first use with the catalog's order), keep-best uploads, `top`, `around` and `friends` ranges. |
 | `cloud.save / load / list / remove / stat` | Steam Cloud files named `<key>.json`. Needs Cloud turned on for the app in the Steamworks partner site. `stat` answers `{exists, size, modified}` with `GetFileSize` and `GetFileTimestamp` (Unix seconds); a missing key is `{exists: false}`. |
 | `purchases.*` | **DLC**: `buy` opens the DLC in the Steam overlay's cart and answers `pending`; when the player owns it, a `purchase` event follows. Consumables and subscriptions are `unavailable` (Steam's microtransactions need your own server). |
+| `platform.ownership()` | Whether the account owns the game and how: `BIsSubscribedApp` for `owned`; `kind` is `free` (`BIsSubscribedFromFreeWeekend`), `familyShared` (`BIsSubscribedFromFamilySharing`) or `purchased`. `dlc` lists every DLC Steam knows for the game with its app id as `id` and `BIsSubscribedApp` as `owned` (owned, not necessarily installed). `source` is `steam`. When the game has a validator the engine sends a nonce, and the answer also carries a `steamTicket` proof, a web API session ticket (`GetAuthTicketForWebApi`) made for that nonce, which the validator checks with Steam (`integrity.steamTicket`) so `verified` can become true. The answer waits up to 20 s for the ticket (`FA_STEAM_OWNERSHIP_WAIT_MS`); if it does not come, or the Steam library cannot make one, the answer has no proof, is the Steam client's own and `verified` stays false (logged once). The ticket is never logged. A verified answer's `dlc` is the validator's list, which is empty when the validator has no `integrity.steamTicket.dlcAppIds`. Ownership tickets share the plugin's 64 live tickets with `integrity.token`: past that the oldest ends. |
 | `overlay.open` | The overlay's achievements and friends, the store page of the game or a DLC, or the game's leaderboards page. |
 | `presence.set(text, data)` | Rich presence: `text` is the key `status`; `data` keys are sent as they are (`connect`, `steam_display`...). |
 | `remotePlay.sessions()` | The Remote Play Together guests connected now (`ISteamRemotePlay`: session id, the guest's persona name and SteamID, device name, form factor, resolution). Offered only when the Steam library has `ISteamRemotePlay`. |

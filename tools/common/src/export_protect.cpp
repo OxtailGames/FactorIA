@@ -139,6 +139,35 @@ Result<void> stage_storage_secret_strip(Project& p, const std::string& platform)
     return {};
 }
 
+Result<void> stage_steam_settings(Project& p, const std::string& platform) {
+    if (!p.shipsSteamPlugin) return {};
+    const auto already = p.staged.find("factoria.json");
+    const stdfs::path source = already != p.staged.end() ? already->second : p.dir / "factoria.json";
+    auto loaded = load_json_file(fs::path_to_utf8(source));
+    if (!loaded.ok())
+        return err("export: cannot read factoria.json to write export.steam into the pack's copy: " +
+                       loaded.error().message,
+                   loaded.error().hint);
+    Json manifest = std::move(loaded.value());
+    if (!manifest.is_object()) return {};
+    Json& exportObject = manifest["export"];
+    if (!exportObject.is_object()) exportObject = Json::object();
+    Json& steam = exportObject["steam"];
+    if (!steam.is_object()) steam = Json::object();
+    steam["requireSteam"] = p.requireSteam;
+    if (p.settings.steam.app_id) steam["appId"] = *p.settings.steam.app_id;
+    const stdfs::path cache = p.dir / ".factoria" / "export-cache" / platform;
+    std::error_code ec;
+    stdfs::create_directories(os_path(cache), ec);
+    const stdfs::path staged = cache / "factoria.json";
+    std::string why;
+    if (!write_file(staged, dump_json(manifest), &why))
+        return err("export: cannot write the factoria.json with export.steam (" + generic(staged) + "): " + why,
+                   "Fix the folder (is .factoria/export-cache writable?) and export again.");
+    p.staged["factoria.json"] = staged;
+    return {};
+}
+
 void apply_protection(const ExportProtection& protection, PackWriter& writer) {
     if (protection.encrypt) writer.set_encryption(protection.keys.packKey);
     if (protection.sign) {

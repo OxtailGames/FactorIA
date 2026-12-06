@@ -121,33 +121,40 @@ bool read_integer(const Json& payload, const char* key, std::int64_t& out) {
     return true;
 }
 
+// What a signed JWS is: a purchase's signedTransaction (the default) or an AppTransaction.
+struct AppleDocument {
+    const char* signedDateKey = "signedDate";  // the payload field that holds the time Apple signed it
+    const char* name = "StoreKit 2 signedTransaction";
+    const char* readWith = "`jwsRepresentation` of the transaction";
+    const char* payloadHas = "a JSON object with bundleId, productId and transactionId";
+};
+
 // Verifies one signed JWS of Apple's (the receipt, or the server API's answer): ES256, the chain to the pinned root at the time of
-// signing, Apple's two certificate markers, the signature. `what` names the document in the messages.
+// signing, Apple's two certificate markers, the signature. `what` names the document in the messages; `document` says what it is.
 Verified verify_apple_jws(const crypto::Bytes& root, std::string_view compact, std::int64_t nowMs,
-                          const std::string& what) {
+                          const std::string& what, const AppleDocument& document = {}) {
     auto jws = crypto::jws_parse(compact);
     if (!jws)
         return failed(refusal(
-            "invalid_receipt", "The " + what + " is not a signed transaction: " + jws.error().message,
-            "The receipt of an Apple purchase is the StoreKit 2 signedTransaction (a JWS of three dot-separated "
-            "parts); the game sends what `jwsRepresentation` holds."));
+            "invalid_receipt", "The " + what + " is not a valid " + document.name + ": " + jws.error().message,
+            std::string("Send the ") + document.name +
+                " (a JWS of three dot-separated parts): the game reads it from the " + document.readWith + "."));
     if (jws->alg != "ES256")
         return failed(refusal(
             "invalid_receipt", "The " + what + " is signed with " + jws->alg + ", not ES256.",
-            "Apple signs StoreKit 2 transactions with ES256 only; a token with another algorithm is not Apple's."));
+            "Apple signs StoreKit 2 documents with ES256 only; a token with another algorithm is not Apple's."));
     if (jws->x5c.empty())
-        return failed(
-            refusal("invalid_receipt", "The " + what + " carries no certificate chain (x5c).",
-                    "A StoreKit 2 signedTransaction has Apple's certificates in its header; this token is not one."));
+        return failed(refusal("invalid_receipt", "The " + what + " carries no certificate chain (x5c).",
+                              std::string("A ") + document.name +
+                                  " has Apple's certificates in its header; this token is not one."));
     Json payload = parse_json_lenient(std::string(jws->payload.begin(), jws->payload.end()));
     if (payload.is_discarded() || !payload.is_object())
-        return failed(
-            refusal("invalid_receipt", "The " + what + "'s payload is not a JSON object.",
-                    "A StoreKit 2 transaction's payload is a JSON object with bundleId, productId and transactionId."));
+        return failed(refusal("invalid_receipt", "The " + what + "'s payload is not a JSON object.",
+                              std::string("The payload of a ") + document.name + " is " + document.payloadHas + "."));
     // The date the chain is judged at: when Apple signed it, never later than now. (Unproven until the signature verifies, and a
     // chain that was never valid is not valid at any date.)
     std::int64_t at = nowMs / 1000;
-    if (std::int64_t signedDate = 0; read_integer(payload, "signedDate", signedDate) && signedDate > 0)
+    if (std::int64_t signedDate = 0; read_integer(payload, document.signedDateKey, signedDate) && signedDate > 0)
         at = std::min(at, signedDate / 1000);
     // the markers are critical extensions Apple's certificates carry: the receipt-signing one on the leaf, the
     // developer-relations one on the intermediate (read below)
@@ -653,7 +660,103 @@ private:
     std::shared_ptr<const EcPrivateKey> serverApi_;  // null: offline checks only
 };
 
+// The AppTransaction's own fields (JWSAppTransactionDecodedPayload). A field that is present with the wrong type is an error: the
+// payload is signed, so a wrong type is a document the validator does not understand, never a guess.
+const AppleDocument kAppTransactionDocument = {
+    "receiptCreationDate", "signed AppTransaction",
+    "`jwsRepresentation` of the verified result that `AppTransaction.shared` returns",
+    "a JSON object with bundleId and receiptType"};
+
+AppleProofError proof_error(std::string code, std::string message, std::string hint) {
+    return AppleProofError{std::move(code), std::move(message), std::move(hint)};
+}
+
+AppleProofError proof_error_of(const CheckRefusal& r) { return proof_error(r.code, r.message, r.hint); }
+
 }  // namespace
+
+AppleProof<AppTransactionInfo> verify_app_transaction(std::string_view signedAppTransaction, std::int64_t nowMs,
+                                                      const crypto::Bytes& root) {
+    const crypto::Bytes& pinned =
+        !root.empty() ? root : (!apple_seams().pinnedRoot.empty() ? apple_seams().pinnedRoot : apple_root_ca_g3_der());
+    Verified verified = verify_apple_jws(pinned, signedAppTransaction, nowMs, "token", kAppTransactionDocument);
+    if (!verified.ok) return proof_error_of(verified.refusal);
+    const Json& payload = verified.payload;
+
+    AppTransactionInfo info;
+    // A text field: left empty when the payload has none, an error when it is not text.
+    auto text = [&](const char* key, std::string& out) -> std::optional<AppleProofError> {
+        const auto it = payload.find(key);
+        if (it == payload.end() || it->is_null()) return std::nullopt;
+        if (!it->is_string())
+            return proof_error("invalid_receipt", std::string("The AppTransaction's ") + key + " is not text.",
+                               "Send the AppTransaction JWS the App Store gave the game, unchanged.");
+        out = it->get<std::string>();
+        return std::nullopt;
+    };
+    // A whole-number field: left empty when the payload has none, an error when it is not a whole number.
+    auto whole = [&](const char* key, std::optional<std::int64_t>& out) -> std::optional<AppleProofError> {
+        const auto it = payload.find(key);
+        if (it == payload.end() || it->is_null()) return std::nullopt;
+        if (!fits_int64(*it))
+            return proof_error("invalid_receipt",
+                               std::string("The AppTransaction's ") + key + " is not a whole number that fits 64 bits.",
+                               "Apple's dates are whole milliseconds since 1970 (UTC) and its ids are whole numbers.");
+        out = it->get<std::int64_t>();
+        return std::nullopt;
+    };
+    if (auto e = text("bundleId", info.bundleId)) return *e;
+    if (info.bundleId.empty())
+        return proof_error("invalid_receipt", "The AppTransaction has no \"bundleId\".",
+                           "A signed AppTransaction always names the app it is for; this token is not one.");
+    // The environment is `receiptType` in the JWS (the Swift API calls it `environment`); an older payload may say `environment`.
+    if (auto e = text("receiptType", info.appleEnvironment)) return *e;
+    if (info.appleEnvironment.empty())
+        if (auto e = text("environment", info.appleEnvironment)) return *e;
+    if (info.appleEnvironment.empty())
+        return proof_error(
+            "invalid_receipt", "The AppTransaction names no environment (\"receiptType\").",
+            "A signed AppTransaction says Production, Sandbox, Xcode or LocalTesting; this token is not one.");
+    info.environment = environment_name(info.appleEnvironment);
+    if (info.environment.empty())
+        return proof_error("environment_not_allowed",
+                           "The AppTransaction names the environment \"" + info.appleEnvironment +
+                               "\", which this validator does not know.",
+                           "StoreKit 2 environments are Production, Sandbox, Xcode and LocalTesting.");
+    if (auto e = text("originalApplicationVersion", info.originalApplicationVersion)) return *e;
+    if (auto e = whole("appAppleId", info.appAppleId)) return *e;
+    if (auto e = whole("originalPurchaseDate", info.originalPurchaseDateMs)) return *e;
+    if (auto e = whole("preorderDate", info.preorderDateMs)) return *e;
+    std::optional<std::int64_t> created;
+    if (auto e = whole("receiptCreationDate", created)) return *e;
+    if (created) info.receiptCreationDateMs = *created;
+    if (info.receiptCreationDateMs > nowMs + kSignedDateSkewMs)
+        return proof_error("receipt_from_future",
+                           "The AppTransaction was signed in the future (receiptCreationDate " +
+                               std::to_string(info.receiptCreationDateMs) + ", the server's clock says " +
+                               std::to_string(nowMs) + ").",
+                           "The validator's clock is behind (check NTP on the server) or the token is forged.");
+    return info;
+}
+
+std::optional<AppleProofError> app_transaction_ownership(const AppTransactionInfo& info, const std::string& bundleId,
+                                                         bool allowSandbox) {
+    if (info.bundleId != bundleId)
+        return proof_error("bundle_mismatch",
+                           "The AppTransaction is for the app \"" + info.bundleId + "\", this validator serves \"" +
+                               bundleId + "\".",
+                           "An install of another app does not own this one. Check the \"bundleId\" of the apple "
+                           "section against the app's "
+                           "bundle id.");
+    if (info.environment != "production" && !allowSandbox)
+        return proof_error(
+            "environment_not_allowed",
+            "The AppTransaction is from the " + info.appleEnvironment +
+                " environment, and this validator accepts production installs only.",
+            "A TestFlight, sandbox or Xcode install costs nothing. To accept it on a validator used for testing, set "
+            "\"allowSandbox\": true in the apple section (never on the one that serves the released app).");
+    return std::nullopt;
+}
 
 AppleSeams& apple_seams() {
     static AppleSeams seams;

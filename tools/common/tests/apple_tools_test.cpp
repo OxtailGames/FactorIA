@@ -217,6 +217,27 @@ TEST_CASE("plugin manifest: read from a folder, and merged over several plugins"
     CHECK_FALSE(clash.error().hint.empty());
 }
 
+TEST_CASE("the App Attest entitlement takes its environment from the export, and only where a plugin asks for it") {
+    Json e = Json::parse(R"({"com.apple.developer.game-center": true,
+                             "com.apple.developer.devicecheck.appattest-environment": "development"})");
+    set_app_attest_environment(e, true);
+    CHECK(e["com.apple.developer.devicecheck.appattest-environment"] == "production");
+    CHECK(e["com.apple.developer.game-center"] == true);
+    set_app_attest_environment(e, false);
+    CHECK(e["com.apple.developer.devicecheck.appattest-environment"] == "development");
+    // A manifest that wrote "production" itself still follows the export: the export decides.
+    e["com.apple.developer.devicecheck.appattest-environment"] = "production";
+    set_app_attest_environment(e, false);
+    CHECK(e["com.apple.developer.devicecheck.appattest-environment"] == "development");
+    // No plugin asks for App Attest: nothing is added.
+    Json none = Json::parse(R"({"com.apple.developer.game-center": true})");
+    set_app_attest_environment(none, true);
+    CHECK(none.size() == 1);
+    Json empty = Json::object();
+    set_app_attest_environment(empty, true);
+    CHECK(empty.empty());
+}
+
 TEST_CASE("entitlements_plist writes a property list codesign and Xcode read") {
     const std::string plist = entitlements_plist(Json::parse(R"({
       "com.apple.developer.game-center": true,
@@ -314,20 +335,22 @@ TEST_CASE("the apple plugin template carries its sources, manifests and build, a
     const stdfs::path plugin = stdfs::path(dir) / "plugins/apple";
     for (const char* f :
          {"CMakeLists.txt", "README.md", "src/Plugin.swift", "src/Purchases.swift", "src/GameCenter.swift",
-          "src/CloudSave.swift", "src/Common.swift", "src/Errors.swift", "src/entry.c", "include/module.modulemap",
-          "include/fa_plugin.h", "ios/plugin.json", "macos/plugin.json"})
+          "src/CloudSave.swift", "src/Common.swift", "src/Errors.swift", "src/Integrity.swift", "src/Ownership.swift",
+          "src/entry.c", "include/module.modulemap", "include/fa_plugin.h", "ios/plugin.json", "macos/plugin.json"})
         CHECK_MESSAGE(stdfs::exists(plugin / f), f);
 
     // The manifests the exports read are valid, and say what the Swift sources need.
     auto ios = read_plugin_manifest(plugin / "ios");
     REQUIRE_MESSAGE(ios.ok(), (ios.ok() ? "" : ios.error().to_string()));
     CHECK(ios->swift);
-    CHECK(ios->frameworks == std::vector<std::string>{"StoreKit", "GameKit"});
+    CHECK(ios->frameworks == std::vector<std::string>{"StoreKit", "GameKit", "DeviceCheck"});
     CHECK(ios->entitlements.contains("com.apple.developer.game-center"));
+    CHECK(ios->entitlements.contains(kAppAttestEnvironmentEntitlement));
     CHECK(ios->entitlements.contains("com.apple.developer.ubiquity-kvstore-identifier"));
     auto mac = read_plugin_manifest(plugin / "macos");
     REQUIRE_MESSAGE(mac.ok(), (mac.ok() ? "" : mac.error().to_string()));
-    CHECK(mac->entitlements.size() == 2);
+    CHECK(mac->entitlements.size() == 3);
+    CHECK(mac->entitlements.contains(kAppAttestEnvironmentEntitlement));
 
     // {{NAME}} is replaced everywhere, in the build and in the readme.
     const std::string cmake = testing::read_all(plugin / "CMakeLists.txt");

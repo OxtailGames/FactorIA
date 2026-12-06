@@ -41,6 +41,8 @@
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
 #include "fa/core/player_slot.h"
+#include "fa/core/strings.h"
+#include "fa/core/web_host.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
@@ -166,6 +168,8 @@ fa::GpuLaunchDecision vulkan_player_decision(const fa::EngineConfig& cfg, const 
 // engine is owned by the shared state inside the AppDesc, which to_sapp_desc copies to a static.
 #include <emscripten.h>
 
+#include <cstdlib>
+
 namespace {
 
 constexpr const char* kWebPack = "/game.pak";
@@ -186,6 +190,86 @@ EM_JS(void, fa_web_ready, (), {
 int web_error(const std::string& text) {
     fa_web_fatal(text.c_str());
     return 1;
+}
+
+// ---- Where the page runs (export.web: allowedHosts, frameAncestors, fallbackUrl) -----------------------------------------
+// What the browser tells the page about its place. Each string comes back in a malloc'd UTF-8 buffer.
+// clang-format off
+EM_JS(char*, fa_web_location_host, (), {
+    return stringToNewUTF8(String(window.location.host));
+});
+EM_JS(char*, fa_web_location_origin, (), {
+    return stringToNewUTF8(String(window.location.origin));
+});
+// 1 when another page holds this one in a frame (window.top is not this window). A browser that cannot say counts as framed.
+EM_JS(int, fa_web_is_framed, (), {
+    try { return window.self !== window.top ? 1 : 0; } catch (e) { return 1; }
+});
+// The origins of the pages that frame this one, the nearest first, one per line: location.ancestorOrigins where the browser
+// has it (Chromium, Safari), else the origin of document.referrer (Firefox: the nearest frame only). Empty when it says nothing.
+EM_JS(char*, fa_web_ancestor_origins, (), {
+    const out = [];
+    try {
+        const list = window.location.ancestorOrigins;
+        if (list && list.length) {
+            for (let i = 0; i < list.length; ++i) out.push(String(list[i]));
+        } else if (document.referrer) {
+            out.push(new URL(document.referrer).origin);
+        }
+    } catch (e) {}
+    return stringToNewUTF8(out.join('\n'));
+});
+// The page of the developer, in place of the game: the address bar goes there, and Back does not return to the copy.
+EM_JS(void, fa_web_redirect, (const char* url), {
+    window.location.replace(UTF8ToString(url));
+});
+// A refusal on the loading page (Module.faBlocked, set by the page): the message and, when there is one, a link to the
+// developer's page that opens in a new tab. An older page without it shows the address under the message.
+EM_JS(void, fa_web_blocked, (const char* text, const char* url), {
+    const message = UTF8ToString(text);
+    const link = UTF8ToString(url);
+    console.error(message);
+    if (Module.faBlocked) Module.faBlocked(message, link);
+    else if (Module.faFatal) Module.faFatal(link ? message + '\n' + link : message);
+});
+// clang-format on
+
+std::string take_js_string(char* text) {
+    std::string out = text ? text : "";
+    std::free(text);
+    return out;
+}
+
+// export.web of the game's factoria.json: true when the game may start here. Otherwise the page already shows why, or is on
+// its way to the developer's page, and the game must not start. What is shown never says what is allowed.
+bool web_place_allowed(const fa::Json& projectRaw) {
+    const fa::WebAccessRules rules = fa::web_access_rules(projectRaw);
+    if (!rules.active()) return true;
+    fa::WebHostInputs in;
+    in.host = take_js_string(fa_web_location_host());
+    in.origin = take_js_string(fa_web_location_origin());
+    in.framed = fa_web_is_framed() != 0;
+    if (in.framed)
+        for (const std::string& origin : fa::split(take_js_string(fa_web_ancestor_origins()), '\n'))
+            in.ancestors.push_back(origin);
+    const fa::WebHostVerdict verdict = fa::web_host_verdict(in, rules.allowedHosts, rules.frameAncestors);
+    if (verdict.allow()) return true;
+    fa::log(fa::LogLevel::Error, "player", "the game does not start here: " + verdict.reason);
+    const bool usable = fa::web_fallback_url_usable(rules.fallbackUrl);
+    if (usable && !in.framed) {
+        fa_web_redirect(rules.fallbackUrl.c_str());  // the page is going away: nothing else is shown
+        return false;
+    }
+    std::string message;
+    if (verdict.refusal == fa::WebHostRefusal::Host)
+        message = "This game is not available at " + (in.host.empty() ? std::string("this address") : in.host) + ".";
+    else if (verdict.refusal == fa::WebHostRefusal::FramedUnknown)
+        message = "This browser did not say which page shows the game.";
+    else
+        message = "This game cannot be shown inside another page.";
+    message += usable ? "\nOpen it on its own page:" : "\nLook for the game on its official page.";
+    fa_web_blocked(message.c_str(), usable ? rules.fallbackUrl.c_str() : "");
+    return false;
 }
 
 // The state of the start, which continues after the save folder is loaded from the browser's storage (asynchronous).
@@ -249,6 +333,10 @@ int main() {
         if (!said.empty()) fa::log(fa::LogLevel::Error, "player", proj.error().to_string());
         return web_error(said.empty() ? "error: " + proj.error().to_string() : said);
     }
+
+    // export.web: the host the page runs on and the pages that frame it (docs/exporting/EXPORTING_WEB.md). Before the save folder
+    // is touched and before any game code runs; a refusal ends main() like the errors above.
+    if (!web_place_allowed(proj->raw)) return 0;
 
     // The save folder is the only persistent part of the file system: /save/<game id> lives in the browser's IndexedDB
     // (one database per game, so games on one site do not share saves). log.txt and crash reports are not written: the log
@@ -437,9 +525,14 @@ void attach_parent_console() {
 int startup_error(const std::string& text) {
     std::fprintf(stderr, "%s", text.c_str());
 #if defined(_WIN32)
-    if (g_noConsole)
-        MessageBoxA(nullptr, text.c_str(), "Cannot start the game",
+    if (g_noConsole) {
+        // The text is UTF-8 (a plugin's sentence, a path): widened as such, never through the ANSI code page.
+        const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+        std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 1, L'\0');
+        if (length > 0) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), length);
+        MessageBoxW(nullptr, wide.c_str(), L"Cannot start the game",
                     MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    }
 #endif
     return 1;
 }
@@ -763,6 +856,7 @@ int main(int argc, char** argv) {
     // project is trusted and run with `factoria run`; the player cannot read the trust record and has no flag that skips it.
     if (fromExport) cfg.projectTrusted = [] { return true; };
     cfg.maxFrames = frames;
+    cfg.startupMessage = [](const std::string& message) { startup_error(message + "\n"); };  // a plugin ended the game
     cfg.pluginDir = fa::fs::path_to_utf8(pluginDir);  // UTF-8, as the plugin loader reads it
     cfg.platformFallback = "none";  // a shipped game never gets the fake store: no free purchases (docs/PLATFORM.md)
     if (auto proj = fa::load_project(cfg.projectDir); proj.ok()) {

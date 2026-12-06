@@ -1,6 +1,6 @@
 // The Google Play store checker of the purchase validator (validator_google.cpp, docs/platform/PLATFORM_VALIDATOR_STORES.md, "Google
-// Play"). Its settings are the "google" section of validator.json; this header holds only what a test needs: the hooks that
-// move the checker to a fake server of the tests.
+// Play") and the Play Integrity judge (validator_play_integrity.cpp). Their settings are the "google" and "integrity" sections of
+// validator.json; this header holds only what a test needs: the hooks that move both to a fake server of the tests.
 #pragma once
 
 #include <functional>
@@ -18,6 +18,8 @@ struct GoogleCheckerHooks {
     std::string tokenUrl = "https://oauth2.googleapis.com/token";
     // The Google Play Developer API, without a trailing slash.
     std::string apiBaseUrl = "https://androidpublisher.googleapis.com";
+    // The Play Integrity API (the judge of integrity tokens, validator_integrity.h), without a trailing slash.
+    std::string integrityApiBaseUrl = "https://playintegrity.googleapis.com";
     // Sends one request and waits for the answer (called from the server's worker threads, several at a time). Empty: the
     // system's HTTP client of this platform.
     std::function<HttpResponse(const HttpRequest&)> transport;

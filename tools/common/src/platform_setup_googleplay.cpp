@@ -256,6 +256,11 @@ Backend googleplay_backend() {
             "Play Integrity (platform.integrity): link a Google Cloud project in Play Console > Test and release > App "
             "integrity, and decode "
             "the tokens on your server with Google's decodeIntegrityToken (never trust a token on the device).");
+        ctx.nextSteps.push_back(
+            "Ownership (platform.ownership(), method ownership.get): on the device the answer is only a hint (the app "
+            "was installed by Google Play); for a verified answer set platform.validator.url and the validator's "
+            "integrity.playIntegrity section, which judges the Play Integrity token bound to the game's nonce "
+            "(docs/PLATFORM.md, \"Ownership\" and \"Ownership proofs\" in the validator page).");
         ctx.nextSteps.push_back("Then `factoria export --platform android`: Gradle adds Billing, Play Games and Play "
                                 "Integrity from Google's Maven repository. In "
                                 "a running game the command googleplay.status (fa.call) lists what the device lacks. "

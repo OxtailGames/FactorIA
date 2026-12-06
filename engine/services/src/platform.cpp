@@ -13,7 +13,9 @@
 #include <thread>
 #include <utility>
 
+#include "fa/core/crypto.h"
 #include "fa/core/log.h"
+#include "fa/core/pubkey.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/services/fake_platform.h"
@@ -23,8 +25,9 @@ namespace fa {
 
 // ------------------------------------------------------------------------------------------------------ tables ----
 const std::vector<std::string>& platform_services_all() {
-    static const std::vector<std::string> v = {"achievements", "stats",    "leaderboards", "cloudSave", "purchases",
-                                               "overlay",      "presence", "integrity",    "ads",       "remotePlay"};
+    static const std::vector<std::string> v = {"achievements", "stats",      "leaderboards", "cloudSave",
+                                               "purchases",    "overlay",    "presence",     "integrity",
+                                               "ads",          "remotePlay", "ownership"};
     return v;
 }
 
@@ -74,6 +77,11 @@ const std::vector<PlatformMethodInfo>& platform_methods() {
          "Get a signed token that says this is the genuine app on a genuine device, for the game's own server to "
          "verify (args: challenge, "
          "the server's nonce; result: token)."},
+        {"ownership.get", "ownership",
+         "Ask the store whether the player owns this game and its DLC (the game passes no args; with a validator the "
+         "engine passes {nonce} for the backend to bind into its proof; result: owned, kind, dlc, verified, source, "
+         "and a proof for the validator when the store can make one). verified is always false from a store backend: "
+         "only the validator's verdict on a proof sets it, and validatorError says why it could not."},
         {"ads.available", "ads",
          "Ask whether a rewarded ad is ready to show at a placement (args: placement; result: available)."},
         {"ads.showRewarded", "ads",
@@ -128,6 +136,93 @@ bool valid_cloud_key(const std::string& s) {
     if (s.empty() || s.size() > 64) return false;
     return std::all_of(s.begin(), s.end(),
                        [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.' || c == '-'; });
+}
+
+// ownership.get: the most DLC entries and the longest id, source and proof token a backend may answer (a count and sizes, not a
+// time: a Steam game lists dozens of DLC, a 4 KiB App Store JWS or Play Integrity token is the largest proof).
+inline constexpr std::size_t kOwnershipMaxDlc = 1024, kOwnershipMaxIdBytes = 256, kOwnershipMaxTokenBytes = 65536;
+
+// What a backend answered to ownership.get, as the game gets it: {owned, kind, dlc, verified, source}, and the `proof` the
+// answer carried (null when it had none) apart, so the script never sees a token. Missing parts get their defaults (owned null,
+// kind "unknown", dlc [], source the backend's name); `verified` is always false here: only a validator's verdict on the proof
+// sets it. Returns the problem as a message when the answer cannot be read.
+Result<Json> normalise_ownership(const Json& in, const std::string& backendName, Json& proof) {
+    const std::string who = "the " + in_quotes(backendName) + " backend answered ownership.get ";
+    const std::string hint =
+        "This is a bug in the backend; the answer must be {\"owned\": true | false | null, \"kind\": "
+        "\"purchased\" | \"familyShared\" | \"free\" | \"unknown\", \"dlc\": [{\"id\": \"...\", \"owned\": "
+        "true}], \"source\": \"...\"}; in a test, script it as game.platform.respond(\"ownership.get\", "
+        "{ owned: false, kind: \"free\" }).";
+    proof = Json();
+    if (!in.is_object()) return make_error(who + "with " + describe_json_value(in) + ", not an object", hint);
+    Json out = Json::object();
+    if (auto it = in.find("owned"); it == in.end() || it->is_null())
+        out["owned"] = nullptr;
+    else if (it->is_boolean())
+        out["owned"] = *it;
+    else
+        return make_error(who + "with \"owned\" = " + describe_json_value(*it) + ", not true, false or null", hint);
+    std::string kind = "unknown";
+    if (auto it = in.find("kind"); it != in.end() && it->is_string()) {
+        const std::string& k = it->get_ref<const std::string&>();
+        if (k == "purchased" || k == "familyShared" || k == "free") kind = k;
+    }
+    out["kind"] = kind;
+    Json dlc = Json::array();
+    if (auto it = in.find("dlc"); it != in.end() && !it->is_null()) {
+        if (!it->is_array())
+            return make_error(who + "with \"dlc\" = " + describe_json_value(*it) + ", not an array", hint);
+        if (it->size() > kOwnershipMaxDlc)
+            return make_error(who + "with " + std::to_string(it->size()) + " DLC entries; the most is " +
+                                  std::to_string(kOwnershipMaxDlc),
+                              hint);
+        std::size_t i = 0;
+        for (const Json& e : *it) {
+            const std::string at = "/dlc/" + std::to_string(i++);
+            if (!e.is_object() || !e.contains("id") || !e["id"].is_string() ||
+                e["id"].get_ref<const std::string&>().empty() ||
+                e["id"].get_ref<const std::string&>().size() > kOwnershipMaxIdBytes || !e.contains("owned") ||
+                !e["owned"].is_boolean())
+                return make_error(who + "with " + at + " = " + describe_json_value(e) +
+                                      ", which is not {\"id\": a text of 1 to " + std::to_string(kOwnershipMaxIdBytes) +
+                                      " bytes, \"owned\": true | false}",
+                                  hint);
+            dlc.push_back(Json::object({{"id", e["id"]}, {"owned", e["owned"]}}));
+        }
+    }
+    out["dlc"] = std::move(dlc);
+    out["verified"] = false;
+    std::string source = backendName;
+    if (auto it = in.find("source"); it != in.end() && it->is_string() && !it->get_ref<const std::string&>().empty() &&
+                                     it->get_ref<const std::string&>().size() <= kOwnershipMaxIdBytes)
+        source = it->get<std::string>();
+    out["source"] = source;
+    if (auto it = in.find("proof"); it != in.end() && !it->is_null()) {
+        const bool shaped = it->is_object() && it->contains("kind") && (*it)["kind"].is_string() &&
+                            it->contains("token") && (*it)["token"].is_string() &&
+                            !(*it)["token"].get_ref<const std::string&>().empty();
+        const std::string pk = shaped ? (*it)["kind"].get<std::string>() : std::string();
+        if (!shaped || (pk != "playIntegrity" && pk != "appTransaction" && pk != "steamTicket"))
+            return make_error(
+                who +
+                    "with a \"proof\" that is not {\"kind\": \"playIntegrity\" | \"appTransaction\" | \"steamTicket\", "
+                    "\"token\": a text} (the token is not shown here)",
+                hint);
+        if ((*it)["token"].get_ref<const std::string&>().size() > kOwnershipMaxTokenBytes)
+            return make_error(
+                who + "with a proof token of more than " + std::to_string(kOwnershipMaxTokenBytes) + " bytes", hint);
+        proof = Json::object({{"kind", pk}, {"token", (*it)["token"]}});
+    }
+    return out;
+}
+
+// `text` cut to at most `most` bytes, never inside a UTF-8 character.
+std::string cap_text(std::string text, std::size_t most) {
+    if (text.size() <= most) return text;
+    std::size_t n = most;
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    text.resize(n);
+    return text;
 }
 
 Json unknown_player() { return Json::object({{"id", ""}, {"name", ""}, {"signedIn", false}}); }
@@ -778,12 +873,16 @@ Json prepare(const std::string& method, const Json& in, const PrepareContext& c)
         return Json::object({{"challenge", challenge}});
     }
 
-    if (method == "remotePlay.sessions") return Json::object();
+    if (method == "remotePlay.sessions" || method == "ownership.get") return Json::object();
 
     throw Bad{"no preparation for " + method, "This is an engine bug; report it."};
 }
 
 }  // namespace
+
+Result<Json> normalise_ownership_answer(const Json& in, const std::string& backendName, Json& proof) {
+    return normalise_ownership(in, backendName, proof);
+}
 
 // ------------------------------------------------------------------------------------------------------- state ----
 struct PlatformSink::State {
@@ -824,6 +923,7 @@ struct PlatformSink::State {
         std::uint64_t gateKey =
             0;       // an integrity.token the purchase gate asked for (its answer goes to that job, not to the game)
         Json merge;  // fields added to a successful answer (a proved score the validator accepted: proof, verified)
+        std::size_t gateEntry = 0;  // with gateKey: the entry of the job the token is for
     };
     std::map<std::uint64_t, Pending> pending;
     // The http log (log_http): requests in the order they were made, each with its answer once it has one.
@@ -1062,7 +1162,7 @@ struct PlatformSink::State {
         Pending p = std::move(it->second);
         pending.erase(it);
         if (p.gateKey != 0) {  // the integrity token a gated purchase asked for: it rides with the purchase
-            gate_token_answered_locked(p.gateKey, ok, result);
+            gate_token_answered_locked(p.gateKey, p.gateEntry, ok, result);
             return;
         }
         // A game sends this answer to its server: one without a token is a failure here, not something to forward.
@@ -1091,10 +1191,46 @@ struct PlatformSink::State {
                          "{ status: 200, text: \"...\" })."};
             }
         }
+        // The game builds its result from this answer: normalise it, and keep the proof (if any) off the script's copy.
+        Json proof;
+        if (ok && p.method == "ownership.get") {
+            Result<Json> shaped = normalise_ownership(result, backendName, proof);
+            if (shaped.ok()) {
+                result = std::move(*shaped);
+                if (ownershipGate && !proof.is_null() && p.args.is_object() && p.args.contains("nonce") &&
+                    p.args["nonce"].is_string()) {
+                    OwnershipJob job;
+                    job.nonce = p.args["nonce"].get<std::string>();
+                    job.proof = std::move(proof);
+                    job.device = std::move(result);
+                    if (ownershipJobs.size() >=
+                        kPlatformMaxOwnershipJobs) {  // the device's answer, and why it is not verified
+                        PlatformAnswer busy;
+                        busy.id = id;
+                        busy.method = p.method;
+                        busy.result = std::move(job.device);
+                        busy.result["validatorError"] =
+                            Json::object({{"code", "busy"},
+                                          {"message", "too many ownership proofs are waiting for the validator (" +
+                                                          std::to_string(kPlatformMaxOwnershipJobs) +
+                                                          "), so this answer is not verified"}});
+                        push_answer_locked(std::move(busy));
+                        return;
+                    }
+                    ownershipJobs[id] = std::move(job);
+                    ownershipInbox.push_back(id);
+                    return;
+                }
+            } else {
+                ok = false;
+                error = {"failed", shaped.error().message, shaped.error().hint};
+            }
+        }
         PlatformAnswer a;
         a.id = id;
         a.method = p.method;
         a.ok = ok;
+        a.proof = std::move(proof);
         if (ok) {
             fix_result(p, result);
             if (p.merge.is_object() && result.is_object())
@@ -1183,17 +1319,26 @@ struct PlatformSink::State {
     struct GateEntry {
         Json data;          // the purchase as the game gets it (productId is the catalog's)
         bool check = true;  // false: delivered as it is (a restore entry that is not a purchase)
-        enum class Phase { Waiting, Sent, Done } phase = Phase::Waiting;
-        double sentAt = 0.0;  // the clock when it went to the gate
+        enum class Phase {
+            Waiting,
+            Token,
+            Sent,
+            Done
+        } phase = Phase::Waiting;  // Token: its integrity.token is being made
+        double sentAt = 0.0;       // the clock when it went to the gate
         PurchaseGateVerdict verdict;
+        // The integrity token that rides along with THIS entry, "" when there is none. Every entry has its own: a token is
+        // used once (a Play Integrity token, an App Attest assertion with its counter), so a restore of several purchases
+        // asks one per purchase and sends them one after the other, which keeps an App Attest counter in order.
+        std::string token, challenge;
+        bool tokenDone = false;  // the token was made (or none can be): the entry may go to the gate
     };
     struct GateJob {
         enum class Kind { Buy, Event, Restore } kind = Kind::Buy;
         std::uint64_t answerId = 0;  // Buy and Restore: the request the game waits on
         std::string method;
         std::vector<GateEntry> entries;
-        std::string token, challenge;  // the integrity token that rides along, "" when there is none
-        std::size_t open = 0;          // entries without a verdict
+        std::size_t open = 0;  // entries without a verdict
     };
     std::shared_ptr<PurchaseGate> gate;
     std::map<std::uint64_t, GateJob> gateJobs;
@@ -1201,14 +1346,18 @@ struct PlatformSink::State {
     std::deque<std::uint64_t> gateReady;  // jobs ready to go to the gate
     std::uint64_t nextGateKey = 1;
     std::uint64_t markGateKey = 0;  // set while the gate's own integrity.token is being started
+    std::size_t markGateEntry = 0;  // ... and the entry it is for
 
     void clear_gate() {
         gateJobs.clear();
         gateInbox.clear();
         gateReady.clear();
         markGateKey = 0;
+        markGateEntry = 0;
         walletJobs.clear();
         walletInbox.clear();
+        ownershipJobs.clear();
+        ownershipInbox.clear();
         scoreJobs.clear();
         scoreInbox.clear();
         scoreForward.clear();
@@ -1255,6 +1404,63 @@ struct PlatformSink::State {
                        "the validator's wallet refused " + it->second.method + ": " + verdict.message, verdict.hint};
         }
         walletJobs.erase(it);
+        push_answer_locked(std::move(a));
+    }
+
+    // ---- the ownership gate (OwnershipGate in platform.h) ----
+    struct OwnershipJob {
+        Json
+            device;  // what the backend answered, normalised (verified false): the game's answer when the validator cannot judge
+        Json proof;  // {kind, token}: never in an answer, a log or a message
+        std::string nonce;
+        bool sent = false;
+        double sentAt = 0.0;
+    };
+    std::shared_ptr<OwnershipGate> ownershipGate;
+    std::map<std::uint64_t, OwnershipJob> ownershipJobs;  // by request id: the game waits on each
+    std::deque<std::uint64_t> ownershipInbox;             // jobs to hand to the gate
+
+    // The gate answered. The lock is held. A verdict the validator signed replaces the device's answer (verified true); anything
+    // else leaves the device's answer, verified false, with a validatorError that says why.
+    void ownership_verdict_locked(std::uint64_t id, OwnershipGateVerdict verdict) {
+        const auto it = ownershipJobs.find(id);
+        if (it == ownershipJobs.end() || !it->second.sent) return;
+        OwnershipJob job = std::move(it->second);
+        ownershipJobs.erase(it);
+        PlatformAnswer a;
+        a.id = id;
+        a.method = "ownership.get";
+        a.result = job.device;
+        if (verdict.ok) {
+            const Json& r = verdict.result;
+            std::string problem;
+            if (!r.is_object() || !r.contains("owned") || !r["owned"].is_boolean()) {
+                problem = "the validator's verdict has no true or false \"owned\": got " + describe_json_value(r);
+            } else {
+                Json in = Json::object({{"owned", r["owned"]},
+                                        {"kind", r.contains("ownershipKind") ? r["ownershipKind"] : Json()},
+                                        {"dlc", r.contains("dlc") ? r["dlc"] : Json::array()}});
+                Json none;
+                Result<Json> shaped = normalise_ownership(in, "validator", none);
+                if (shaped.ok()) {
+                    a.result = std::move(*shaped);
+                    a.result["verified"] = true;
+                    a.result["source"] = job.device.value("source", backendName);
+                    push_answer_locked(std::move(a));
+                    return;
+                }
+                problem = shaped.error().message;
+            }
+            verdict.ok = false;
+            verdict.code = "bad_answer";
+            verdict.message = problem;
+            verdict.hint.clear();
+        }
+        const std::string message =
+            verdict.message.empty() ? std::string("the validator gave no reason") : verdict.message;
+        a.result["validatorError"] = Json::object(
+            {{"code", cap_text(verdict.code.empty() ? std::string("failed") : verdict.code, 64)},
+             {"message", cap_text(message + (verdict.hint.empty() ? std::string() : " " + verdict.hint), 600)}});
         push_answer_locked(std::move(a));
     }
 
@@ -1388,17 +1594,21 @@ struct PlatformSink::State {
         return true;
     }
 
-    void gate_token_answered_locked(std::uint64_t key, bool ok, const Json& result) {
+    void gate_token_answered_locked(std::uint64_t key, std::size_t index, bool ok, const Json& result) {
         const auto it = gateJobs.find(key);
-        if (it == gateJobs.end()) return;
+        if (it == gateJobs.end() || index >= it->second.entries.size()) return;
+        GateEntry& e = it->second.entries[index];
+        if (e.phase != GateEntry::Phase::Token) return;
         if (ok && result.is_object() && result.contains("token") && result["token"].is_string())
-            it->second.token = result["token"].get<std::string>();
+            e.token = result["token"].get<std::string>();
         else
-            it->second.challenge.clear();  // no token: nothing rides along
+            e.challenge.clear();  // no token: nothing rides along
+        e.phase = GateEntry::Phase::Waiting;
+        e.tokenDone = true;
         gateReady.push_back(key);
     }
 
-    PurchaseGateRequest gate_request_locked(const GateJob& job, const GateEntry& e) const {
+    PurchaseGateRequest gate_request_locked(const GateEntry& e) const {
         PurchaseGateRequest r;
         r.store = backendName;
         r.productId = e.data.value("productId", std::string());
@@ -1411,8 +1621,8 @@ struct PlatformSink::State {
         r.receipt = e.data.value("receipt", std::string());
         if (player.is_object() && player.value("signedIn", false) && player.contains("id") && player["id"].is_string())
             r.playerId = player["id"].get<std::string>();
-        r.integrityToken = job.token;
-        r.integrityChallenge = job.challenge;
+        r.integrityToken = e.token;
+        r.integrityChallenge = e.challenge;
         return r;
     }
 
@@ -1424,7 +1634,10 @@ struct PlatformSink::State {
         e.verdict = std::move(verdict);
         e.phase = GateEntry::Phase::Done;
         if (it->second.open > 0) --it->second.open;
-        if (it->second.open > 0) return;
+        if (it->second.open > 0) {
+            gateInbox.push_back(key);  // the next entry of a restore asks for its own token
+            return;
+        }
         GateJob job = std::move(it->second);
         gateJobs.erase(it);
         finish_gate_job_locked(job);
@@ -1744,6 +1957,22 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
             return out;
         }
         out.id = s.nextId++;
+        // With a validator the backend gets a nonce to bind into its proof (ownership.get: the validator echoes it, so an old
+        // answer cannot be replayed). Not world.rng: a nonce nobody can guess.
+        if (method == "ownership.get" && s.ownershipGate) {
+            std::uint8_t bytes[32];
+            if (!crypto::random_bytes(bytes).ok()) {
+                PlatformAnswer a;
+                a.id = out.id;
+                a.method = method;
+                a.ok = false;
+                a.error = {"failed", "the system has no random bytes to make the ownership nonce with",
+                           "Try again; this is a problem of the operating system."};
+                out.answer = std::move(a);
+                return out;
+            }
+            prepared["nonce"] = crypto::base64url_encode(bytes);
+        }
         offered =
             info->service.empty() || (viaHttp ? contains(s.httpServices, "http") : contains(s.services, info->service));
         if (offered && method == "ads.setUnderAge") s.underAge = prepared.value("underAge", false);
@@ -1820,7 +2049,8 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
                                  : viaHttp ? 2
                                            : 0,
                                  s.markGateKey,
-                                 Json()};
+                                 Json(),
+                                 s.markGateEntry};
             if (s.logHttp && method == "http.fetch") s.httpLog.emplace_back(out.id, std::nullopt);
             s.startingId = out.id;
             s.startingThread = std::this_thread::get_id();
@@ -1882,34 +2112,74 @@ void PlatformServices::pump_gate() {
         inbox.assign(s.gateInbox.begin(), s.gateInbox.end());
         s.gateInbox.clear();
     }
-    // Step 1: a backend that offers integrity.token is asked for one, so it rides along with the purchase. A failure
-    // only means no token (the validator stores it, it does not need it).
+    // Step 1: a backend that offers integrity.token is asked for one token per purchase, so each rides along with its own
+    // purchase (a token is used once). A restore's entries go one after the other (the next asks when the one before has its
+    // verdict), so an App Attest counter rises in the order the validator sees it. A failure only means no token (the
+    // validator stores it, it does not need it).
+    using GatePhase = PlatformSink::State::GateEntry::Phase;
     for (const std::uint64_t key : inbox) {
         bool offered = false;
+        bool busy = false;
+        std::size_t next = 0;
+        bool haveNext = false;
         {
             std::lock_guard<std::mutex> lock(s.mutex);
-            offered = s.gateJobs.count(key) != 0 && contains(s.services, "integrity");
+            const auto it = s.gateJobs.find(key);
+            if (it == s.gateJobs.end()) continue;
+            offered = contains(s.services, "integrity") && gate;
+            bool released = false;
+            for (std::size_t i = 0; i < it->second.entries.size(); ++i) {
+                PlatformSink::State::GateEntry& e = it->second.entries[i];
+                if (!e.check) continue;
+                if (!offered) {  // no token to make: every entry goes at once
+                    if (e.phase == GatePhase::Waiting && !e.tokenDone) {
+                        e.tokenDone = true;
+                        released = true;
+                    }
+                    continue;
+                }
+                if (e.phase == GatePhase::Token || e.phase == GatePhase::Sent ||
+                    (e.phase == GatePhase::Waiting && e.tokenDone))
+                    busy = true;
+                else if (e.phase == GatePhase::Waiting && !haveNext) {
+                    haveNext = true;
+                    next = i;
+                }
+            }
+            if (released) s.gateReady.push_back(key);
         }
-        const std::string challenge = offered && gate ? gate->make_challenge() : std::string();
+        if (!offered || busy || !haveNext) continue;
+        const std::string challenge = gate->make_challenge();
         if (challenge.empty()) {
             std::lock_guard<std::mutex> lock(s.mutex);
-            if (s.gateJobs.count(key) != 0) s.gateReady.push_back(key);
+            const auto it = s.gateJobs.find(key);
+            if (it == s.gateJobs.end() || next >= it->second.entries.size()) continue;
+            for (PlatformSink::State::GateEntry& e : it->second.entries)  // the gate wants no token: all go at once
+                if (e.check && e.phase == GatePhase::Waiting) e.tokenDone = true;
+            s.gateReady.push_back(key);
             continue;
         }
         {
             std::lock_guard<std::mutex> lock(s.mutex);
             const auto it = s.gateJobs.find(key);
-            if (it == s.gateJobs.end()) continue;
-            it->second.challenge = challenge;
+            if (it == s.gateJobs.end() || next >= it->second.entries.size()) continue;
+            PlatformSink::State::GateEntry& e = it->second.entries[next];
+            e.challenge = challenge;
+            e.phase = GatePhase::Token;
             s.markGateKey = key;
+            s.markGateEntry = next;
         }
         const Result<StartInfo> r = start("integrity.token", Json::object({{"challenge", challenge}}));
         std::lock_guard<std::mutex> lock(s.mutex);
         s.markGateKey = 0;
+        s.markGateEntry = 0;
         if (!r.ok() || r.value().answer) {  // nothing was sent: go on without a token
             const auto it = s.gateJobs.find(key);
-            if (it == s.gateJobs.end()) continue;
-            it->second.challenge.clear();
+            if (it == s.gateJobs.end() || next >= it->second.entries.size()) continue;
+            PlatformSink::State::GateEntry& e = it->second.entries[next];
+            e.challenge.clear();
+            e.phase = GatePhase::Waiting;
+            e.tokenDone = true;
             s.gateReady.push_back(key);
         }
     }
@@ -1931,10 +2201,10 @@ void PlatformServices::pump_gate() {
             if (it == s.gateJobs.end()) continue;
             for (std::size_t i = 0; i < it->second.entries.size(); ++i) {
                 PlatformSink::State::GateEntry& e = it->second.entries[i];
-                if (!e.check || e.phase != PlatformSink::State::GateEntry::Phase::Waiting) continue;
+                if (!e.check || e.phase != PlatformSink::State::GateEntry::Phase::Waiting || !e.tokenDone) continue;
                 e.phase = PlatformSink::State::GateEntry::Phase::Sent;
                 e.sentAt = s.now();
-                sends.push_back({it->first, i, s.gate_request_locked(it->second, e)});
+                sends.push_back({it->first, i, s.gate_request_locked(e)});
             }
         }
     }
@@ -2116,6 +2386,56 @@ void PlatformServices::pump_wallet() {
     }
 }
 
+void PlatformServices::pump_ownership() {
+    PlatformSink::State& s = *state_;
+    struct Send {
+        std::uint64_t id;
+        OwnershipGateRequest request;
+    };
+    std::vector<Send> sends;
+    std::shared_ptr<OwnershipGate> gate;
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.ownershipInbox.empty()) return;
+        gate = s.ownershipGate;
+        generation = s.generation;
+        for (; !s.ownershipInbox.empty(); s.ownershipInbox.pop_front()) {
+            const auto it = s.ownershipJobs.find(s.ownershipInbox.front());
+            if (it == s.ownershipJobs.end() || it->second.sent) continue;
+            it->second.sent = true;
+            it->second.sentAt = s.now();
+            sends.push_back({it->first,
+                             {it->second.nonce, it->second.proof.value("kind", std::string()),
+                              it->second.proof.value("token", std::string()), s.backendName}});
+        }
+    }
+    for (Send& send : sends) {
+        auto done = [weak = std::weak_ptr<PlatformSink::State>(state_), generation,
+                     id = send.id](OwnershipGateVerdict verdict) {
+            const auto st = weak.lock();
+            if (!st) return;
+            std::lock_guard<std::mutex> lock(st->mutex);
+            if (st->generation == generation) st->ownership_verdict_locked(id, std::move(verdict));
+        };
+        if (!gate) {
+            OwnershipGateVerdict v;
+            v.code = "not_configured";
+            v.message = "no validator is set up in this run";
+            done(std::move(v));
+            continue;
+        }
+        try {
+            gate->check(std::move(send.request), done);
+        } catch (const std::exception& e) {  // a gate must not throw; the answer stays the device's own
+            OwnershipGateVerdict v;
+            v.code = "failed";
+            v.message = std::string("the ownership gate failed: ") + e.what();
+            done(std::move(v));
+        }
+    }
+}
+
 void PlatformServices::frame() {
     backend_->frame();
     if (adsBackend_) adsBackend_->frame();
@@ -2123,6 +2443,26 @@ void PlatformServices::frame() {
     pump_gate();
     pump_scores();
     pump_wallet();
+    pump_ownership();
+    {
+        // An ownership proof the gate never answered (its HTTP client lost the callback): the device's answer, "timeout".
+        PlatformSink::State& s = *state_;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.ownershipJobs.empty()) {
+            const double now = s.now();
+            const double limit = s.catalog.validatorTimeoutMs / 1000.0 + kPlatformOwnershipGraceSeconds;
+            std::vector<std::uint64_t> overdue;
+            for (const auto& [id, job] : s.ownershipJobs)
+                if (job.sent && now - job.sentAt >= limit) overdue.push_back(id);
+            for (const std::uint64_t id : overdue) {
+                OwnershipGateVerdict v;
+                v.code = "timeout";
+                v.message = "the validator did not answer in " + std::to_string(static_cast<int>(limit)) + " s";
+                v.hint = "The answer is the device's own and is not verified.";
+                s.ownership_verdict_locked(id, std::move(v));
+            }
+        }
+    }
     {
         // A wallet call the gate never answered (its HTTP client lost the callback): closed as "network".
         PlatformSink::State& s = *state_;
@@ -2168,9 +2508,10 @@ void PlatformServices::frame() {
     {
         // A purchase the gate never answered (its HTTP client lost the callback): closed as pending, so buy() does not
         // wait for ever. Only an entry that went to the gate (Phase::Sent) is timed here. One that still waits for its
-        // integrity.token is bounded by that request's own deadline below (a pending request of a real backend times
-        // out, and the timeout answers the gate job through gate_token_answered_locked, which sends the purchase on
-        // without a token).
+        // integrity.token is bounded by that request's own deadline below, per entry and not per job (a restore asks one
+        // token for each of its entries, one after the other, so each has its own deadline): a pending request of a real
+        // backend times out, and the timeout answers the gate job through gate_token_answered_locked, which sends that
+        // entry on without a token and goes on with the next.
         PlatformSink::State& s = *state_;
         std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.gateJobs.empty()) {
@@ -2286,7 +2627,8 @@ Json PlatformServices::player() const {
 
 std::size_t PlatformServices::pending() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size() + state_->walletJobs.size();
+    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size() + state_->walletJobs.size() +
+           state_->ownershipJobs.size();
 }
 
 std::size_t PlatformServices::gated() const {
@@ -2307,6 +2649,11 @@ void PlatformServices::set_score_gate(std::shared_ptr<ScoreGate> gate) {
 void PlatformServices::set_wallet_gate(std::shared_ptr<WalletGate> gate) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     state_->walletGate = std::move(gate);
+}
+
+void PlatformServices::set_ownership_gate(std::shared_ptr<OwnershipGate> gate) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->ownershipGate = std::move(gate);
 }
 
 void PlatformServices::set_purchase_gate(std::shared_ptr<PurchaseGate> gate) {

@@ -39,6 +39,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/platform/input.h"
 #include "fa/runtime/plugins.h"
+#include "fa/services/platform.h"
 #include "fa/scene/components.h"
 #include "fa/ui/ui.h"
 
@@ -212,14 +213,16 @@ struct SteamGame {
     stdfs::path dir;
     std::unique_ptr<Mock> mock;
 
-    SteamGame(Library library, const std::string& appId) {
+    // exportSteam: the text of export.steam in factoria.json, as an export writes it ("" = the project has none).
+    SteamGame(Library library, const std::string& appId, const std::string& exportSteam = std::string()) {
         dir = stdfs::canonical(fs::make_temp_dir("fa_steam_plugin_test")
                                    .value());  // canonical: the plugin and this program must name one file
         const stdfs::path native = dir / "native" / "steam" / kPlatformDir;
         stdfs::create_directories(native);
         stdfs::create_directories(dir / "scenes");
         std::ofstream(dir / "factoria.json")
-            << R"({"format":"factoria.project/1","name":"SteamTest","plugins":{"steam":{"path":"native/steam"}},"platform":)"
+            << R"({"format":"factoria.project/1","name":"SteamTest","plugins":{"steam":{"path":"native/steam"}},)"
+            << (exportSteam.empty() ? std::string() : R"("export":{"steam":)" + exportSteam + "},") << R"("platform":)"
             << kCatalog << "}";
         std::ofstream(dir / "scenes/main.scene.json") << R"({"format":"factoria.scene/1","entities":[
             {"id":"name_field","components":{"TextField":{"size":[200,30],"text":"Ann","maxLength":8}}}]})";
@@ -241,7 +244,9 @@ struct SteamGame {
         std::error_code ec;
         stdfs::remove_all(dir, ec);  // best effort: Windows keeps the loaded DLLs
     }
-    EngineConfig config(const std::string& backend = "steam", const std::string& fallback = "fake") const {
+    // exported: the player running the game of its own export (what makes the plugin obey export.steam).
+    EngineConfig config(const std::string& backend = "steam", const std::string& fallback = "fake",
+                        bool exported = false) const {
         EngineConfig c;
         c.projectDir = dir.generic_string();
         c.headless = true;
@@ -249,6 +254,7 @@ struct SteamGame {
         c.hotReload = false;
         c.platformBackend = backend;
         c.platformFallback = fallback;
+        c.exportedPlayer = exported;
         c.projectTrusted = [] {
             return true;
         };  // the fixture's own plugin: this test is about what it does once loaded
@@ -295,9 +301,10 @@ struct Session {
     Engine engine;
     std::uint64_t seq = log_last_seq();
 
-    Session(const SteamGame& game, const std::string& backend = "steam", const std::string& fallback = "fake") {
+    Session(const SteamGame& game, const std::string& backend = "steam", const std::string& fallback = "fake",
+            bool exported = false) {
         std::string err;
-        REQUIRE_MESSAGE(engine.init(game.config(backend, fallback), nullptr, &err), err);
+        REQUIRE_MESSAGE(engine.init(game.config(backend, fallback, exported), nullptr, &err), err);
     }
     ~Session() { engine.shutdown(); }
     std::string logs() const { return logs_since(seq); }
@@ -1374,6 +1381,291 @@ TEST_CASE("steam without app id: Steam refuses to start, and the message names s
     CHECK(run(s.engine, "platform.backend") == "fake");
 }
 
+// ============================================================================================ steam ownership =====
+TEST_CASE("steam services: ownership answers the licence, how the player got it and the DLC") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    CHECK(run(s.engine, "platform.has('ownership')") == true);
+
+    // The default: owned and bought; the DLC of the app, by app id, owned or not. Steam's own answer is never verified.
+    Json o = settle(s.engine, "platform.ownership()");
+    REQUIRE(o["ok"] == true);
+    CHECK(canon(o["value"]) ==
+          canon(Json::parse(R"({"owned":true,"kind":"purchased","dlc":[{"id":"480001","owned":false},)"
+                            R"({"id":"480002","owned":true}],"verified":false,"source":"steam"})")));
+
+    // Family Sharing and a free weekend are not purchases (the free weekend is named first when both are on).
+    mock.set(Json{{"familySharing", true}});
+    CHECK(settle(s.engine, "platform.ownership()")["value"]["kind"] == "familyShared");
+    mock.set(Json{{"freeWeekend", true}});
+    Json weekend = settle(s.engine, "platform.ownership()");
+    CHECK(weekend["value"]["kind"] == "free");
+    CHECK(weekend["value"]["owned"] == true);
+
+    // A DLC counts when the account holds its licence (BIsSubscribedApp), installed or not.
+    mock.set(Json{{"dlcLicensed", Json{{"480001", true}}}});
+    Json dlc = settle(s.engine, "platform.ownership()")["value"]["dlc"];
+    REQUIRE(dlc.size() == 2);
+    CHECK(dlc[0]["id"] == "480001");
+    CHECK(dlc[0]["owned"] == true);
+    CHECK(mock.state()["dlc"]["480001"] == false);  // not installed: BIsDlcInstalled would have said no
+
+    // No licence: not owned, and the kind says nothing.
+    mock.set(Json{{"subscribed", false}, {"familySharing", false}, {"freeWeekend", false}});
+    Json none = settle(s.engine, "platform.ownership()");
+    CHECK(none["value"]["owned"] == false);
+    CHECK(none["value"]["kind"] == "unknown");
+    CHECK(none["value"]["source"] == "steam");
+    expect_clean(s, mock);
+}
+
+// A validator's gate that records what the engine hands it and answers a verdict of its own (a real one is the engine's
+// validator client; the plugin only has to hand the engine the proof).
+struct RecordingGate : fa::OwnershipGate {
+    std::vector<fa::OwnershipGateRequest> seen;
+    fa::OwnershipGateVerdict verdict;
+    RecordingGate() {
+        verdict.ok = true;
+        verdict.result =
+            Json::parse(R"({"owned":true,"ownershipKind":"familyShared","dlc":[{"id":"480002","owned":true}]})");
+    }
+    void check(fa::OwnershipGateRequest request, std::function<void(fa::OwnershipGateVerdict)> done) override {
+        seen.push_back(std::move(request));
+        done(verdict);
+    }
+};
+
+TEST_CASE("steam services: ownership with a nonce carries a session ticket as its proof") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+
+    // The engine hands the backend a nonce; the ticket is made for it as its identity and travels as the proof, and the
+    // validator's verdict replaces the Steam client's own answer.
+    Json o = settle(s.engine, "platform.ownership()");
+    REQUIRE_MESSAGE(o["ok"] == true, o.dump());
+    REQUIRE(gate->seen.size() == 1);
+    const std::string nonce = gate->seen[0].nonce;
+    CHECK(nonce.size() == 43);
+    CHECK(gate->seen[0].proofKind == "steamTicket");
+    CHECK(gate->seen[0].source == "steam");
+    CHECK(gate->seen[0].token == hex_of_text("ticket:" + nonce));
+    CHECK(mock.called("GetAuthTicketForWebApi " + nonce));
+    CHECK(canon(o["value"]) ==
+          canon(Json::parse(R"({"owned":true,"kind":"familyShared","dlc":[{"id":"480002","owned":true}],)"
+                            R"("verified":true,"source":"steam"})")));
+    CHECK_FALSE(mock.called("CancelAuthTicket 7001"));  // the validator checks the ticket after this: it stays live
+
+    // A validator that refuses leaves the Steam client's answer, unverified, with the reason.
+    gate->verdict = fa::OwnershipGateVerdict();
+    gate->verdict.code = "proof_refused";
+    gate->verdict.message = "no";
+    Json refused = settle(s.engine, "platform.ownership()");
+    REQUIRE(refused["ok"] == true);
+    CHECK(refused["value"]["verified"] == false);
+    CHECK(refused["value"]["kind"] == "purchased");
+    CHECK(refused["value"]["validatorError"]["code"] == "proof_refused");
+    REQUIRE(gate->seen.size() == 2);
+    CHECK(gate->seen[1].nonce != nonce);  // one nonce per request
+
+    // The ticket never reaches a log or the script.
+    CHECK_FALSE(has(s.logs(), gate->seen[0].token.c_str()));
+    CHECK_FALSE(has(refused.dump() + o.dump(), gate->seen[0].token.c_str()));
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: ownership still answers when the ticket does not come, with no proof and one warning") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+
+    // Steam never sends the callback: after the wait (shortened here) the Steam client's answer comes, unverified, the ticket
+    // is cancelled, and the gate is never asked.
+    mock.set(Json{{"holdTicket", true}});
+    set_environment("FA_STEAM_OWNERSHIP_WAIT_MS", "1");
+    const std::uint64_t seq = log_last_seq();
+    Json silent = settle(s.engine, "platform.ownership()", 5000);
+    clear_environment("FA_STEAM_OWNERSHIP_WAIT_MS");
+    mock.set(Json{{"holdTicket", false}});
+    REQUIRE(silent["ok"] == true);
+    CHECK(silent["value"]["owned"] == true);
+    CHECK(silent["value"]["verified"] == false);
+    CHECK(silent["value"]["source"] == "steam");
+    CHECK_FALSE(silent["value"].contains("validatorError"));  // no proof was offered, so nothing was refused
+    CHECK(gate->seen.empty());
+    CHECK(mock.called("CancelAuthTicket 7001"));
+    // warn_once is per process: an earlier test may have used this warning up, so the sentence comes once at most in this one.
+    const auto count_in = [](const std::string& text, const std::string& what) {
+        int n = 0;
+        for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+        return n;
+    };
+    const std::string ticketWarning = "did not give a session ticket in time";
+    CHECK(count_in(logs_since(seq), ticketWarning) <= 1);
+
+    // Steam answers the ticket with an error, and refuses to start one: the same answer; the warning came once already.
+    mock.set(Json{{"ticketResult", 3}});
+    Json offline = settle(s.engine, "platform.ownership()");
+    mock.set(Json{{"ticketResult", 1}, {"refuseTicket", true}});
+    Json refused = settle(s.engine, "platform.ownership()");
+    mock.set(Json{{"refuseTicket", false}});
+    for (const Json* answer : {&offline, &refused}) {
+        REQUIRE((*answer)["ok"] == true);
+        CHECK((*answer)["value"]["owned"] == true);
+        CHECK((*answer)["value"]["verified"] == false);
+    }
+    CHECK(mock.called("CancelAuthTicket 7002"));
+    CHECK(gate->seen.empty());
+    const std::string logs = logs_since(seq);
+    CHECK_FALSE(has(logs, "EResult 3"));  // one warning in all, the first
+    CHECK(count_in(logs, ticketWarning) <= 1);
+    CHECK_FALSE(has(logs, "gave no session ticket"));
+    expect_clean(s, mock);
+}
+
+// ============================================================================================ steam restart =========
+// export.steam.requireSteam with an appId, in a game that Steam did not start: the plugin asks Steam to start it
+// (SteamAPI_RestartAppIfNecessary, before SteamAPI_Init) and the game quits at once with exit code 0.
+TEST_CASE("steam restart: a game Steam did not start asks Steam to start it and quits") {
+    SteamGame game(Library::Current, "", R"({"appId":480,"requireSteam":true})");
+    game.mock->set(Json{{"restartAnswer", true}});
+    Engine engine;
+    std::string err;
+    const std::uint64_t seq = log_last_seq();
+    CHECK_FALSE(engine.init(game.config("steam", "none", true), nullptr, &err));
+    REQUIRE(engine.startup_quit().has_value());
+    CHECK(engine.startup_quit()->plugin == "steam");
+    CHECK(engine.startup_quit()->exitCode == 0);
+    CHECK(engine.startup_quit()->message.empty());
+    CHECK(game.mock->called("RestartAppIfNecessary 480"));
+    const Json state = game.mock->state();
+    CHECK(state["inits"] == 0);  // Steam was never initialised: Steam starts the game again itself
+    CHECK_MESSAGE(state["violations"].empty(), state["violations"].dump());
+    const std::string logs = logs_since(seq);
+    CHECK(has(logs, "asking Steam to start app 480 and quitting"));
+    CHECK(errors_since(seq).empty());
+    engine.shutdown();
+}
+
+// ====================================================================================== steam needs steam =========
+// requireSteam, and Steam does not start (not running, or the game was not started from it): no fallback, the game quits
+// with a message the player can act on and the log carries Steam's own reason.
+TEST_CASE("steam needs steam: a required Steam that does not start ends the game with a message") {
+    SteamGame game(Library::Current, "480", R"({"appId":480,"requireSteam":true})");
+    game.mock->set(Json{{"initMode", "norunning"}});
+    Engine engine;
+    std::string err;
+    const std::uint64_t seq = log_last_seq();
+    CHECK_FALSE(engine.init(game.config("steam", "none", true), nullptr, &err));
+    REQUIRE(engine.startup_quit().has_value());
+    CHECK(engine.startup_quit()->exitCode == 1);
+    CHECK(has(engine.startup_quit()->message, "This game must be started from Steam"));
+    CHECK(has(err, "started from Steam"));
+    const std::string logs = logs_since(seq);
+    CHECK(has(logs, "Steam did not start"));
+    CHECK(has(logs, "This export requires Steam (export.steam.requireSteam), so the game quits"));
+    CHECK_FALSE(has(logs, "runs without Steam's services"));
+    // The restart was asked for first, and answered false (Steam did not take over the start), before any SteamAPI_Init.
+    CHECK(game.mock->called("RestartAppIfNecessary 480"));
+    CHECK(game.mock->state()["inits"] == 0);
+    CHECK(game.mock->state()["violations"].empty());
+    engine.shutdown();
+}
+
+TEST_CASE("steam lost library: a required Steam whose library is missing ends the game with a message") {
+    SteamGame game(Library::None, "480", R"({"appId":480,"requireSteam":true})");
+    Engine engine;
+    std::string err;
+    const std::uint64_t seq = log_last_seq();
+    CHECK_FALSE(engine.init(game.config("steam", "none", true), nullptr, &err));
+    REQUIRE(engine.startup_quit().has_value());
+    CHECK(engine.startup_quit()->exitCode == 1);
+    CHECK(has(engine.startup_quit()->message, "the Steam library it came with is missing"));
+    CHECK(has(logs_since(seq), (std::string("The Steamworks library ") + kLibraryFile + " was not found").c_str()));
+    engine.shutdown();
+}
+
+// ====================================================================================== steam started from steam =====
+// requireSteam, and the game was started by Steam: RestartAppIfNecessary answers false, Steam starts as always.
+TEST_CASE("steam started from steam: a required Steam that is running starts normally, after the restart check") {
+    SteamGame game(Library::Current, "480", R"({"appId":480,"requireSteam":true})");
+    Session s(game, "steam", "none", true);
+    CHECK_FALSE(s.engine.startup_quit().has_value());
+    CHECK(run(s.engine, "platform.backend") == "steam");
+    const std::vector<std::string> calls = game.mock->calls();
+    REQUIRE_FALSE(calls.empty());
+    CHECK(calls.front() == "RestartAppIfNecessary 480");
+    CHECK(game.mock->state()["inits"] == 1);
+    CHECK(game.mock->state()["violations"].empty());
+    CHECK(run(s.engine, "platform.has('ownership')") == true);
+}
+
+// ====================================================================================== steam optional =============
+// An export that does not require Steam (requireSteam false, or no export.steam at all) behaves as before: no restart, and
+// a Steam that does not start leaves the game running without its services.
+TEST_CASE("steam optional: without requireSteam a Steam that does not start changes nothing") {
+    SteamGame game(Library::Current, "480", R"({"appId":480,"requireSteam":false})");
+    game.mock->set(Json{{"initMode", "norunning"}});
+    {
+        Engine engine;
+        std::string err;
+        const std::uint64_t seq = log_last_seq();
+        CHECK_MESSAGE(engine.init(game.config("steam", "none", true), nullptr, &err), err);
+        CHECK_FALSE(engine.startup_quit().has_value());
+        CHECK(run(engine, "platform.backend") == "none");
+        CHECK(has(logs_since(seq), "The game runs without Steam's services"));
+        CHECK(errors_since(seq).empty());
+        engine.shutdown();
+    }
+    CHECK_FALSE(
+        game.mock->called("RestartAppIfNecessary 480"));  // not required: Steam is never asked to restart the game
+}
+
+// A game that is not an exported one never obeys export.steam: a developer's `factoria run` is not restarted through Steam
+// or closed because Steam is not running (the settings are there, the plugin is told it is not a shipped game).
+TEST_CASE("steam development: export.steam is ignored when the game is not an exported one") {
+    SteamGame game(Library::Current, "480", R"({"appId":480,"requireSteam":true})");
+    game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+    Session s(game, "steam", "fake", false);
+    CHECK_FALSE(s.engine.startup_quit().has_value());
+    CHECK(run(s.engine, "platform.backend") == "fake");
+    CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+}
+
+// ====================================================================================== steam without restart ======
+// A library without SteamAPI_RestartAppIfNecessary and the two licence-kind functions (the legacy mock leaves them out): a
+// required Steam starts without the restart, and ownership can only say "purchased".
+TEST_CASE("steam without restart: missing optional functions are skipped") {
+    SteamGame game(Library::Legacy, "480", R"({"appId":480,"requireSteam":true})");
+    Session s(game, "steam", "none", true);
+    CHECK_FALSE(s.engine.startup_quit().has_value());
+    CHECK(run(s.engine, "platform.backend") == "steam");
+    CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    Json o = settle(s.engine, "platform.ownership()");
+    REQUIRE(o["ok"] == true);
+    CHECK(o["value"]["owned"] == true);
+    CHECK(o["value"]["kind"] == "purchased");
+    // A library without GetAuthTicketForWebApi (before SDK 1.57): no "integrity" service, and a nonce gets no proof, only
+    // the Steam client's answer.
+    CHECK(run(s.engine, "platform.has('integrity')") == false);
+    auto gate = std::make_shared<RecordingGate>();
+    s.engine.platform_services()->set_ownership_gate(gate);
+    Json noProof = settle(s.engine, "platform.ownership()");
+    REQUIRE(noProof["ok"] == true);
+    CHECK(noProof["value"]["owned"] == true);
+    CHECK(noProof["value"]["verified"] == false);
+    CHECK(gate->seen.empty());
+    CHECK(game.mock->state()["violations"].empty());
+}
+
 // ================================================================================================== steam exit =====
 // The process ends while Steam runs: the plugin cancels every live session ticket once, stores the stats set since the
 // last frame and shuts Steam down (atexit). A child process, since the exit is what is tested; the mock appends a line
@@ -1409,4 +1701,110 @@ TEST_CASE("steam exit: the plugin stores pending stats and shuts Steam down when
     std::error_code ec;
     stdfs::remove_all(log.parent_path(), ec);
 #endif
+}
+
+// ============================================================================= start policy on older engines =========
+// The plugin's entry point called with a FaPluginApi of our own, as an engine of another ABI version would: the engine
+// itself always offers version 6. Only an exported game on an engine with the version 6 accessors enforces requireSteam.
+namespace {
+
+struct FakeHost {
+    FaPluginApi api{};
+    std::string settings;  // what read_project_json answers for "/export/steam" ("" = no such value)
+    bool exported = true;
+    int quits = -1;  // the exit code request_quit was given (-1: it was not called)
+    std::string quitMessage;
+    std::vector<std::string> logs;
+};
+
+FakeHost* g_fakeHost = nullptr;
+
+int fake_ok_command(const FaPluginApi*, const FaCommandDesc*) { return 0; }
+int fake_ok_function(const FaPluginApi*, const FaFunctionDesc*) { return 0; }
+int fake_ok_backend(const FaPluginApi*, const FaBackendDesc*) { return 0; }
+void fake_log(const FaPluginApi*, int, const char* message) { g_fakeHost->logs.push_back(message ? message : ""); }
+int fake_exported(const FaPluginApi*) { return g_fakeHost->exported ? 1 : 0; }
+int fake_read(const FaPluginApi*, const char* pointer, char* buffer, std::uint32_t capacity) {
+    if (std::string(pointer) != "/export/steam" || g_fakeHost->settings.empty()) return -1;
+    const std::string& text = g_fakeHost->settings;
+    if (capacity <= text.size() || !buffer) return static_cast<int>(text.size());
+    std::copy(text.begin(), text.end(), buffer);
+    buffer[text.size()] = '\0';
+    return static_cast<int>(text.size());
+}
+void fake_quit(const FaPluginApi*, int code, const char* message) {
+    g_fakeHost->quits = code;
+    g_fakeHost->quitMessage = message ? message : "";
+}
+
+// Loads the plugin of `game` (the one file next to its mock library) and runs its entry point against `host`.
+int run_plugin_entry(const SteamGame& game, FakeHost& host, std::uint32_t version, bool withSettingsAccessors) {
+    g_fakeHost = &host;
+    host.api.version = version;
+    host.api.plugin = "steam";
+    host.api.platform = "test";
+    host.api.add_command = fake_ok_command;
+    host.api.add_function = fake_ok_function;
+    host.api.add_backend = fake_ok_backend;
+    host.api.log = fake_log;
+    host.api.request_quit = fake_quit;
+    host.api.read_project_json = withSettingsAccessors ? fake_read : nullptr;
+    host.api.is_exported_game = withSettingsAccessors ? fake_exported : nullptr;
+    const stdfs::path file = game.dir / "native" / "steam" / kPlatformDir / kPluginFile;
+    using Entry = int (*)(const FaPluginApi*);
+#if defined(_WIN32)
+    stdfs::path full = stdfs::absolute(file);
+    full.make_preferred();
+    HMODULE h =
+        LoadLibraryExW(full.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    Entry entry = h ? reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(h, "fa_plugin_init"))) : nullptr;
+#else
+    void* h = dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL);
+    Entry entry = h ? reinterpret_cast<Entry>(dlsym(h, "fa_plugin_init")) : nullptr;
+#endif
+    REQUIRE_MESSAGE(entry != nullptr, "cannot load the Steam plugin " << file.generic_string());
+    return entry(&host.api);
+}
+
+}  // namespace
+
+TEST_CASE("steam start policy: an engine without the version 6 accessors never enforces requireSteam") {
+    const std::string enforced = R"({"appId":480,"requireSteam":true})";
+    {  // plugin API 5: no read_project_json, no is_exported_game, no request_quit: the plugin behaves as it always did
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 5, true) == 1);  // Steam did not start: the game goes on without it
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6 with the accessors null (a host that skipped them): the same
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 6, false) == 1);
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6 with the accessors and an exported game: it quits (Steam took over the start: exit code 0)
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 6, true) == 1);
+        CHECK(host.quits == 0);
+        CHECK(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6, not an exported game: not enforced
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        host.exported = false;
+        CHECK(run_plugin_entry(game, host, 6, true) == 1);
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
 }

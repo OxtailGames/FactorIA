@@ -411,6 +411,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (auto r = writer.add_bytes(kPlayerHashFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
             return err("export: cannot add " + std::string(kPlayerHashFile) + " to the pack: " + r.error().message);
     }
+    // The signing certificates of an Android app, also under the pack's signature (export_android.cpp, android_signing_certs).
+    if (protection && protection->sign && !protection->signingCerts.empty()) {
+        const std::string text = serialize_signing_certs(protection->signingCerts);
+        if (auto r = writer.add_bytes(kSigningCertFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
+            return err("export: cannot add " + std::string(kSigningCertFile) + " to the pack: " + r.error().message);
+    }
     const bool protectedPack = protection && protection->active();
     PackWriter plainWriter;
     if (protectedPack) {
@@ -439,6 +445,10 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
     }
     if (protection && protection->sign && !protection->playerHashes.empty()) {
         report.packed.push_back(kPlayerHashFile);
+        std::sort(report.packed.begin(), report.packed.end());
+    }
+    if (protection && protection->sign && !protection->signingCerts.empty()) {
+        report.packed.push_back(kSigningCertFile);
         std::sort(report.packed.begin(), report.packed.end());
     }
     report.packBytes = st.packBytes;
@@ -560,7 +570,7 @@ Result<void> pack_project(const Project& p, const std::vector<std::string>& file
 // The entitlements of a signed macOS app, from the plugins' manifests: Xcode's build settings ($(TeamIdentifierPrefix),
 // $(CFBundleIdentifier)) filled in as codesign needs them, plus the two identifiers a provisioning profile ties them to. The
 // Team ID is export.ios.teamId when set (one team signs a developer's apps), else the placeholder TEAMID to replace.
-static Json macos_entitlements(const Json& asked, const Project& p) {
+static Json macos_entitlements(const Json& asked, const Project& p, bool release) {
     if (asked.empty()) return Json::object();
     std::string team;
     for (char c : p.settings.ios.teamId)
@@ -576,6 +586,7 @@ static Json macos_entitlements(const Json& asked, const Project& p) {
         else
             out[it.key()] = it.value();
     }
+    set_app_attest_environment(out, release);  // App Attest (the Apple plugin): production only in --release
     return out;
 }
 
@@ -706,7 +717,7 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     if (!manifests.empty()) {
         auto merged = merge_plugin_manifests(manifests);
         if (!merged.ok()) return err("export: " + merged.error().message, merged.error().hint);
-        entitlements = macos_entitlements(merged->entitlements, p);
+        entitlements = macos_entitlements(merged->entitlements, p, options.release);
         if (!entitlements.empty()) {
             entitlementsFile = slug + ".entitlements";
             if (auto r = write_text(outRoot / entitlementsFile, entitlements_plist(entitlements)); !r.ok()) return r;

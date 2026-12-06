@@ -314,6 +314,22 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
         a.keystore = resolve_keystore(p, s.signing.keystore);
         a.alias = s.signing.alias;
     }
+    // The debug key Gradle signs with when there is no release keystore: <Android user folder>/debug.keystore (Android Gradle
+    // Plugin: ANDROID_USER_HOME, else ANDROID_SDK_HOME/.android, else <home>/.android).
+    {
+        auto home = [&] {
+            return (host_platform() == "windows" && !env("USERPROFILE").empty()) ? env("USERPROFILE") : env("HOME");
+        };
+        if (const std::string dir = env("ANDROID_USER_HOME"); !dir.empty())
+            a.debugKeystore = generic(stdfs::path(dir) / "debug.keystore");
+        else if (const std::string sdkHome = env("ANDROID_SDK_HOME"); !sdkHome.empty())
+            a.debugKeystore = generic(stdfs::path(sdkHome) / ".android" / "debug.keystore");
+        else if (const std::string h = home(); !h.empty())
+            a.debugKeystore = generic(stdfs::path(h) / ".android" / "debug.keystore");
+    }
+    if (o.release && !builds &&
+        !a.keystore.empty())  // a Gradle-project export: only to record the certificate if it can be read
+        a.secrets = resolve_android_signing_secrets(config, env);
     if (o.release && builds) {
         if (!s.signing.keystore.empty()) {
             if (s.signing.alias.empty())
@@ -418,7 +434,7 @@ std::string gl_activity_xml(const std::string& orient) {
 
 Result<void> export_android(const Project& p, const MobileSetup& setup, const AndroidPlan& a,
                             const stdfs::path& outRoot, const std::vector<std::string>& files,
-                            const ExportProtection& protection, ExportReport& report) {
+                            ExportProtection& protection, ExportReport& report) {
     const AndroidExportSettings& s = p.settings.android;
     const std::string orient = p.orientation == "portrait" ? "sensorPortrait"
                                : p.orientation == "any"    ? "fullSensor"
@@ -607,6 +623,17 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         // One game.pak, stored uncompressed in the APK (noCompress "pak" in app/build.gradle): the player maps it from the
         // APK's file. No loose game files and no assets_index.txt: the pack lists itself.
         const stdfs::path mapFile = outRoot.parent_path() / (slug_of(p) + "-android.scriptmap.json");
+        // The certificate Gradle will sign the APK with goes into the pack, under its signature (a pack that is not signed
+        // would be as easy to edit as the player: nothing is recorded then).
+        if (protection.sign) {
+            auto certs = android_signing_certs(p, a, report.warnings);
+            if (!certs.ok()) return certs.error();
+            protection.signingCerts = std::move(certs.value());
+        } else if (!s.signingCerts.empty()) {
+            report.warnings.push_back("export.android.signingCerts is set but the pack is not signed "
+                                      "(export.protect.sign is false), so no signing "
+                                      "certificate is recorded in it and the player cannot tell a repacked copy.");
+        }
         if (auto r = pack_project(p, files, assets / kPackFileName, mapFile, report, &protection); !r.ok()) return r;
         if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
         protection_next_steps(report, "android", true, report.nextSteps);

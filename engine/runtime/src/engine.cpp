@@ -19,6 +19,7 @@
 #include "fa/platform/boot_clock.h"
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
+#include "fa/runtime/ownership_gate.h"
 #include "fa/runtime/platform_backend.h"
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/wallet_gate.h"
@@ -1068,10 +1069,11 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // Only what THIS call started is undone: a second init of a running engine fails and leaves the pool running.
     bool startedHere = false;
     std::optional<jobs::OwnerScope> jobScope;
-    auto fail = [&](const std::string& msg) {
-        FA_ERROR("engine", "{}", msg);
+    auto fail = [&](const std::string& msg, bool log = true) {
+        if (log) FA_ERROR("engine", "{}", msg);
         if (error) *error = msg;
-        if (startedHere) {  // init failed after the pool started: its jobs end, then its reference goes back
+        plugin_game_ended();  // plugins may be installed already: read_project_json must stop answering for this game
+        if (startedHere) {    // init failed after the pool started: its jobs end, then its reference goes back
             if (I.loader) I.loader->stop(nullptr);
             if (auto w = I.jobOwner.wait(); !w) FA_ERROR("engine", "{}", w.error().to_string());
             I.streamer.reset();
@@ -1387,8 +1389,25 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.runtimeCommandNames.clear();        // what an exported player has: before plugins and the tools' extensions
     for (const CommandInfo* info : I.commands.list()) I.runtimeCommandNames.push_back(info->name);
     // Native plugins: their commands, and their functions for the scripts (plugins.<name>), before scripts.init.
-    PluginInstall installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
-                                              PluginGate{config.projectTrusted, config.pluginLibraryUnchanged});
+    // exportedGame: the player running the game of its own export (it sets projectTrusted only then): what a plugin may
+    // restrict (api->is_exported_game, api->request_quit). Asked only for a player: the editor's trust check reads files.
+    const bool exportedGame = config.exportedPlayer && config.projectTrusted && config.projectTrusted();
+    PluginInstall installed =
+        install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
+                        PluginGate{config.projectTrusted, config.pluginLibraryUnchanged, exportedGame});
+    if (installed.quit) {
+        // A plugin ended the game (a store that wants its own launcher): nothing of it starts, and it is not an error.
+        FA_INFO("engine", "{} ended the game before it started (exit code {}){}", installed.quit->plugin,
+                installed.quit->exitCode, installed.quit->message.empty() ? "" : ": " + installed.quit->message);
+        I.startupQuit = StartupQuit{installed.quit->plugin, installed.quit->exitCode, installed.quit->message};
+        const std::string message = installed.quit->message;
+        I.initialized =
+            true;  // so that shutdown() undoes what this init started: the renderer, audio, physics and the pool
+        shutdown();
+        jobScope.reset();
+        startedHere = false;  // shutdown() stopped the pool
+        return fail(message.empty() ? "a plugin ended the game before it started" : message, false);
+    }
     for (std::string& problem : installed.problems) I.startupProblems.push_back(std::move(problem));
     I.pluginSteamDeck = installed.steamDeck;
     I.pluginsHeldBackForTrust = installed.heldBackForTrust;
@@ -1462,6 +1481,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // It does not depend on the http.fetch backend: the validator is the engine's own call, also in front of the fake backend.
     I.platform.set_purchase_gate(nullptr);
     I.platform.set_wallet_gate(nullptr);
+    I.platform.set_ownership_gate(nullptr);
     I.validatorTime.reset();
     // platform.wallet.*: the validator's currency kept on the server, whenever the game has a validator (not in the validator's own
     // replay child, which has no business spending).
@@ -1485,6 +1505,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         auto client = std::make_shared<ValidatorClient>(http, std::move(vc));
         if (I.platform.catalog().validatePurchases) I.platform.set_purchase_gate(make_validator_purchase_gate(client));
         if (walletGate) I.platform.set_wallet_gate(make_validator_wallet_gate(client));
+        // platform.ownership(): the validator judges the store's proof (same condition: a game with a validator, not the replay child).
+        if (walletGate) I.platform.set_ownership_gate(make_validator_ownership_gate(client));
         // game.today({ source: "validator" }): the signed time of the same validator, asked for only when a script reads it.
         if (config.liveClock) I.validatorTime = std::make_shared<ValidatorTimeSource>(client);
     }
@@ -1620,6 +1642,7 @@ void Engine::shutdown() {
     end_load_trace();  // also after a failed init
     if (!I.initialized) return;
     I.initialized = false;
+    plugin_game_ended();
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
@@ -1823,6 +1846,7 @@ void Engine::set_paused(bool p) {
 std::uint64_t Engine::frame_index() const { return impl_->frame; }
 std::uint64_t Engine::fixed_step_index() const { return impl_->fixedStep; }
 bool Engine::quit_requested() const { return impl_->quit; }
+const std::optional<StartupQuit>& Engine::startup_quit() const { return impl_->startupQuit; }
 const ProjectSettings& Engine::project() const { return impl_->project; }
 const EngineConfig& Engine::config() const { return impl_->cfg; }
 HeadlessGpu* Engine::headless_gpu() { return impl_->gpu.get(); }

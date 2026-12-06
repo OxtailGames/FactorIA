@@ -59,6 +59,7 @@ struct WindowedState {
     // Host-side only: headless runs, tests and a window that plays an input replay never feed it.
     SpeedWatch speedWatch;
     std::uint64_t speedWindows = 0;  // windows of speedWatch already told to the scripts
+    bool signatureChecked = false;   // the signing-certificate check (signing_report) ran, once, at the first frame
 };
 
 void apply_input_requests(WindowedState& st) {
@@ -170,8 +171,17 @@ bool start_game(WindowedState& st) {
     std::string err;
     st.ok = st.engine.init(st.cfg, &env, &err);
     if (!st.ok) {
-        FA_ERROR("engine", "Cannot start: {}", err);
-        st.exitCode = 1;
+        if (const auto& quit = st.engine.startup_quit()) {
+            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
+            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
+            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
+                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
+            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
+            st.exitCode = quit->exitCode;
+        } else {
+            FA_ERROR("engine", "Cannot start: {}", err);
+            st.exitCode = 1;
+        }
         app_request_quit();
         return false;
     }
@@ -306,6 +316,15 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
         // recording (docs/platform/PLATFORM_API.md, "Tampering signals"). No test covers this branch (it needs a
         // window); the SpeedWatch rules are tested in engine/core/tests/test_speed_watch.cpp.
         if (st->replay.empty() && !st->cfg.editorMode) {
+            // The one integrity check made at start: an Android app signed with a certificate its export did not record
+            // (a repacked APK) raises "tampered" {kind: "signature"} once, before the first game frame. Off Android the
+            // report is "unknown" and reads nothing. Like the speed check, not part of a recording.
+            if (!st->signatureChecked) {
+                st->signatureChecked = true;
+                const SigningReport signing = signing_report();
+                if (signing.state == SigningMatch::Mismatch)
+                    st->engine.scripts().report_tamper("signature", signing.detail);
+            }
             st->speedWatch.feed(sample_clocks());
             const SpeedVerdict& v = st->speedWatch.verdict();
             if (v.windows != st->speedWindows) {
@@ -673,6 +692,16 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     std::size_t errorsBefore = error_count();
     std::string err;
     if (!engine.init(effective, nullptr, &err)) {
+        if (const auto& quit = engine.startup_quit()) {
+            // A plugin ended the game before it started (a store's own launcher): its exit code is the run's (0 when the
+            // plugin restarted the game elsewhere, which is not a failure).
+            report["error"] = "a plugin ended the game before it started: " +
+                              (quit->message.empty() ? "'" + quit->plugin + "' asked for it (exit code " +
+                                                           std::to_string(quit->exitCode) + ")"
+                                                     : quit->message);
+            FA_INFO("engine", "{}", report["error"].get<std::string>());
+            return finish(quit->exitCode);
+        }
         report["error"] = err;
         return finish(2);
     }

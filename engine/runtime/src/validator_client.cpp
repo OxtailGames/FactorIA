@@ -1,6 +1,7 @@
 #include "fa/runtime/validator_client.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <vector>
 
@@ -25,6 +26,20 @@ bool hex_decode_exact(std::string_view text, std::uint8_t* out, std::size_t byte
         out[i] = static_cast<std::uint8_t>(hi * 16 + lo);
     }
     return true;
+}
+
+// Text that came from outside before the answer's signature is checked (a key id, the HTTP client's error): printable ASCII only,
+// at most `most` characters, "..." when cut, so a hostile server cannot fill the game's messages with its own words.
+std::string printable_capped(std::string_view text, std::size_t most) {
+    std::string out;
+    for (const char c : text) {
+        if (out.size() >= most) {
+            out += "...";
+            break;
+        }
+        out += (c >= 0x20 && c < 0x7f) ? c : '?';
+    }
+    return out;
 }
 
 ValidatorResult fail(ValidatorFailure kind, std::string code, std::string message, std::string hint = {}) {
@@ -75,7 +90,7 @@ ValidatorResult validator_verify_answer(std::string_view answerText, const crypt
     if (!payloadText || !keyIdText || !sigText) return bad("the answer lacks payload, keyId or sig");
     const crypto::KeyId ownKeyId = crypto::key_id_of(publicKey);
     if (crypto::hex_encode(ownKeyId) != to_lower(*keyIdText))
-        return bad("the answer is signed by key " + *keyIdText + ", not by this project's key " +
+        return bad("the answer is signed by key " + printable_capped(*keyIdText, 16) + ", not by this project's key " +
                    crypto::hex_encode(ownKeyId));
     crypto::Ed25519Signature sig{};
     if (!hex_decode_exact(*sigText, sig.data(), sig.size())) return bad("the signature is not 128 hex characters");
@@ -156,7 +171,17 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
                   "(docs/platform/PLATFORM_VALIDATOR.md)."));
         return;
     }
-    const std::string nonce = make_nonce();
+    const std::string nonce = limits.nonce.empty() ? make_nonce() : limits.nonce;
+    if (!limits.nonce.empty() && (limits.nonce.size() < 16 || limits.nonce.size() > 128 ||
+                                  !std::all_of(limits.nonce.begin(), limits.nonce.end(), [](unsigned char c) {
+                                      return std::isalnum(c) != 0 || c == '-' || c == '_';
+                                  }))) {
+        done(fail(
+            ValidatorFailure::NotConfigured, "bad_nonce",
+            "The request's nonce is not 16 to 128 characters of A-Z a-z 0-9 - _, so the validator would refuse it.",
+            "This is an engine bug; report it."));
+        return;
+    }
     if (nonce.empty()) {
         done(fail(ValidatorFailure::NotConfigured, "no_random", "The system has no random bytes to make a nonce with.",
                   "Try again; this is a problem of the operating system."));
@@ -188,8 +213,9 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
     http_->send(std::move(request), [key, nonce, gameId, expectedKind, done = std::move(done)](HttpResponse response) {
         if (!response.ok) {
             done(fail(ValidatorFailure::Network, "network",
-                      "The validator did not answer: " +
-                          (response.error.empty() ? std::string("no connection") : response.error),
+                      "The validator did not answer: " + (response.error.empty()
+                                                              ? std::string("no connection")
+                                                              : printable_capped(response.error, 300)),
                       response.hint.empty()
                           ? "Check the connection and platform.validator.url; the purchase stays unfinished "
                             "at the store and is checked again later."
@@ -235,37 +261,43 @@ public:
                                     {"transactionId", request.transactionId},
                                     {"receipt", request.receipt}});
         if (!request.playerId.empty()) fields["playerId"] = request.playerId;
+        ValidatorClient::PostLimits limits;
         if (!request.integrityToken.empty()) {
             fields["integrityToken"] = request.integrityToken;
             fields["integrityChallenge"] = request.integrityChallenge;
+            // The token was made for this challenge: the server wants it to be the request's nonce too, so a token cannot be
+            // kept with a challenge of the client's choosing.
+            limits.nonce = request.integrityChallenge;
         }
-        client_->post("/v1/purchase", std::move(fields), "purchase",
-                      [done = std::move(done), request = std::move(request)](ValidatorResult r) {
-                          PurchaseGateVerdict v;
-                          if (r.ok) {
-                              // The entitlement must be for this very purchase: a valid answer to another one proves nothing.
-                              if (r.payload.value("store", std::string()) != request.store ||
-                                  r.payload.value("transactionId", std::string()) != request.transactionId ||
-                                  r.payload.value("productId", std::string()) != request.productId) {
-                                  v.outcome = Outcome::Pending;
-                                  v.code = "bad_answer";
-                                  v.message = "the validator's entitlement is for another purchase than transaction " +
-                                              request.transactionId + " of " + request.productId;
-                              } else {
-                                  v.outcome = Outcome::Granted;
-                                  v.entitlement = std::move(r.payload);
-                              }
-                          } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
-                              v.outcome = Outcome::Refused;
-                              v.code = r.code;
-                              v.message = r.message;
-                          } else {
-                              v.outcome = Outcome::Pending;
-                              v.code = r.code;
-                              v.message = r.message;
-                          }
-                          done(std::move(v));
-                      });
+        client_->post(
+            "/v1/purchase", std::move(fields), "purchase",
+            [done = std::move(done), request = std::move(request)](ValidatorResult r) {
+                PurchaseGateVerdict v;
+                if (r.ok) {
+                    // The entitlement must be for this very purchase: a valid answer to another one proves nothing.
+                    if (r.payload.value("store", std::string()) != request.store ||
+                        r.payload.value("transactionId", std::string()) != request.transactionId ||
+                        r.payload.value("productId", std::string()) != request.productId) {
+                        v.outcome = Outcome::Pending;
+                        v.code = "bad_answer";
+                        v.message = "the validator's entitlement is for another purchase than transaction " +
+                                    request.transactionId + " of " + request.productId;
+                    } else {
+                        v.outcome = Outcome::Granted;
+                        v.entitlement = std::move(r.payload);
+                    }
+                } else if (r.failure == ValidatorFailure::Refused && !r.retryable) {
+                    v.outcome = Outcome::Refused;
+                    v.code = r.code;
+                    v.message = r.message;
+                } else {
+                    v.outcome = Outcome::Pending;
+                    v.code = r.code;
+                    v.message = r.message;
+                }
+                done(std::move(v));
+            },
+            limits);
     }
 
 private:

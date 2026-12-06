@@ -169,8 +169,8 @@ Result<PlatformCatalog> load_platform_catalog(const Json& section);
 
 inline constexpr const char* kPlatformKey = "platform";  // the section of factoria.json
 
-// The ten services a backend may offer: "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
-// "presence", "integrity", "ads", "remotePlay". `player.signIn` belongs to none: every backend answers it. An eleventh, "http"
+// The eleven services a backend may offer: "achievements", "stats", "leaderboards", "cloudSave", "purchases", "overlay",
+// "presence", "integrity", "ads", "remotePlay", "ownership". `player.signIn` belongs to none: every backend answers it. An eleventh, "http"
 // (http.fetch), is the engine's own: only the fake backend and the engine's HTTP client offer it (set_http_backend), never a plugin.
 const std::vector<std::string>& platform_services_all();
 // The events a backend sends: "purchase", "overlay", "player", "remotePlay".
@@ -191,6 +191,11 @@ struct PlatformError {
     std::string code, message, hint;
 };
 
+// What the services make of a backend's ownership.get answer: {owned, kind, dlc, verified: false, source}, with the `proof` it
+// carried (null when none) in `proof`, or the error that names the field when the answer cannot be read (no token in it). The fake
+// backend's call log uses it to tell a rejected answer from a good one.
+Result<Json> normalise_ownership_answer(const Json& in, const std::string& backendName, Json& proof);
+
 // One answered http.fetch for a replay: the engine frame the request was made in and the answer in the shape of
 // FakeBackend::respond ({"result": {status, headers, text}} or {"error": code, "message", "hint"}).
 struct HttpLogEntry {
@@ -204,6 +209,9 @@ struct PlatformAnswer {
     bool ok = true;
     Json result;          // when ok
     PlatformError error;  // when !ok
+    // ownership.get only: the `proof` {kind: "playIntegrity" | "appTransaction" | "steamTicket", token} the backend's answer carried, null
+    // when it had none. It is never in `result` (the script's copy): only the validator step may read it.
+    Json proof;
 };
 
 struct PlatformEvent {
@@ -236,6 +244,11 @@ inline constexpr double kPlatformScoreGateSeconds = 150.0;
 inline constexpr std::size_t kPlatformMaxWalletJobs = 16;
 // A wallet call is closed as "network" when no verdict came within the validator's timeoutMs plus this many seconds.
 inline constexpr double kPlatformWalletGraceSeconds = 15.0;
+// Ownership proofs that may wait for the validator at once (a count): past it the answer is the device's own, with a
+// validatorError "busy".
+inline constexpr std::size_t kPlatformMaxOwnershipJobs = 8;
+// An ownership proof is closed as "timeout" when no verdict came within the validator's timeoutMs plus this many seconds.
+inline constexpr double kPlatformOwnershipGraceSeconds = 15.0;
 inline constexpr double kPlatformHttpGraceSeconds =
     5.0;  // http.fetch: its own `timeout` argument (default 15 s) plus this
 // The most events kept for the game between two take_events() calls: past it the OLDEST are dropped (counted, one warning), the
@@ -406,6 +419,35 @@ public:
     virtual void call(WalletGateRequest request, std::function<void(WalletGateVerdict)> done) = 0;
 };
 
+// ------------------------------------------------------------------------------------------------- ownership gate --
+// platform.ownership() (docs/platform/PLATFORM_API.md, "Ownership"). With a gate set (the game has a validator) the services
+// ask the backend for ownership.get with a fresh `nonce` (32 CSPRNG bytes as unpadded base64url) that a backend able to make a
+// proof binds into it. An answer that carries a proof is held and handed to the gate (the runtime's client of POST /v1/ownership),
+// and the game gets the validator's signed verdict with verified true; any failure leaves the device's own answer with verified
+// false and a validatorError. An answer without a proof is the game's answer as it is (verified false). The token never reaches
+// a script or a log.
+struct OwnershipGateRequest {
+    std::string nonce;      // the one the backend bound into the proof; the validator must echo it
+    std::string proofKind;  // "playIntegrity" | "appTransaction" | "steamTicket"
+    std::string token;      // the proof: a credential until it expires, never logged
+    std::string source;     // the backend that made it
+};
+
+struct OwnershipGateVerdict {
+    bool ok = false;
+    // ok: the signed payload's {owned, ownershipKind, dlc} (the services normalise it like a backend's answer).
+    Json result;
+    std::string code, message,
+        hint;  // not ok: why the verdict could not be had ("network", "bad_answer", "stale_answer", ...)
+};
+
+class OwnershipGate {
+public:
+    virtual ~OwnershipGate() = default;
+    // `done` is called exactly once, on any thread, also inside check(); never block the caller.
+    virtual void check(OwnershipGateRequest request, std::function<void(OwnershipGateVerdict)> done) = 0;
+};
+
 class PlatformServices {
 public:
     PlatformServices();
@@ -518,6 +560,9 @@ public:
     // The gate that answers platform.wallet.* (see WalletGate). Without one they reject "unavailable";
     // platform.has("wallet") is true while one is set.
     void set_wallet_gate(std::shared_ptr<WalletGate> gate);
+    // The gate that judges the proof of an ownership.get answer (see OwnershipGate). Without one (no validator) the
+    // backend gets no nonce and the answer is the device's own, verified false.
+    void set_ownership_gate(std::shared_ptr<OwnershipGate> gate);
     // Proof submits that wait for the gate or for the store after an accept (they count in pending() too).
     std::size_t scoring() const;
     // Forgets the answer of ads.setUnderAge (platform.reset does, so tests that share a session can ask again).
@@ -529,7 +574,8 @@ private:
     void pump_gate();  // frame(): hands held purchases to the gate (game thread)
     void
     pump_scores();  // frame(): hands held proof submits to the score gate, and sends the accepted ones to the store
-    void pump_wallet();  // frame(): hands wallet calls to the wallet gate
+    void pump_wallet();     // frame(): hands wallet calls to the wallet gate
+    void pump_ownership();  // frame(): hands ownership proofs to the ownership gate
     std::shared_ptr<PlatformSink::State> state_;
     std::unique_ptr<PlatformBackend> backend_;
     std::string why_;

@@ -5,7 +5,7 @@ if(POLICY CMP0141)
 endif()
 
 project(FactorIA
-    VERSION 0.44.1
+    VERSION 0.45.0
     DESCRIPTION "AI-native 2D/3D game engine"
     LANGUAGES C CXX)
 
@@ -174,6 +174,11 @@ add_subdirectory(player)            # factoria_player: minimal shipping runtime 
 # The Steam backend plugin (platforms/plugins/steam/) is built and run against a mock of the Steamworks library.
 if(FA_BUILD_TESTS AND FA_DESKTOP)
     add_subdirectory(platforms/plugins/steam/tests)
+endif()
+
+# The Apple backend plugin (platforms/plugins/apple/): the pure parts of its Swift sources, compiled with swiftc on a Mac.
+if(FA_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    add_subdirectory(platforms/plugins/apple/tests)
 endif()
 
 # ---- developer tools (desktop only) -----------------------------------------

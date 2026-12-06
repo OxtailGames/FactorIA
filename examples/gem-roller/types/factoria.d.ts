@@ -2638,6 +2638,21 @@ declare module "factoria" {
      */
     readonly installer?: { readonly packageName: string; readonly installerPackage: string | null; readonly signingCertSha256: readonly string[]; readonly detail?: string };
     /**
+     * Android only ("unknown" everywhere else): whether the APK is signed with a certificate its export recorded. The export reads the SHA-256 of the certificate it will sign the APK with (the release keystore, or the debug key of a build made with allowDebugKey) and writes it, with the ones in export.android.signingCerts, into the signed pack; the player compares them once at start with the certificates the system reports for the installed app. "match": every certificate the APK is signed with is one the export recorded. "mismatch": at least one is not, which is what a repacked APK looks like (someone unpacked it, changed it and signed it with their own key); game.on("tampered") is raised once with kind "signature". "unknown": nothing could be compared: not Android, the pack is not signed (only a signed pack can hold a certificate someone cannot edit), the export recorded none (an Android App Bundle that lists no export.android.signingCerts: Google Play signs it again with its own key, so the export cannot know it; an export before 0.45; a debug build with no debug keystore yet) or the system named no signer. Only the current signers count: a certificate that was rotated away (APK signature scheme v3 key rotation) is not looked at, so add the new certificate to export.android.signingCerts before you ship a rotated build. Made by the game itself, so a modified client can print "match": a signal, not a proof (for a server that must be sure, ask Play Integrity).
+     * @since 0.45.0
+     */
+    readonly signature: "match" | "mismatch" | "unknown";
+    /**
+     * One sentence that says what signature compared, or why it could not. Log it; do not branch on its text (use signature).
+     * @since 0.45.0
+     */
+    readonly signatureDetail: string;
+    /**
+     * True only when signature is "mismatch": the APK carries a signing certificate its export did not record. False for "match" and for "unknown" (a copy that could not be checked is not called repacked).
+     * @since 0.45.0
+     */
+    readonly repacked: boolean;
+    /**
      * What the game noticed about itself while it ran, made by the same program, so a modified client can hide it: only a signal. secure: how many game.secure() values failed their check so far (each value counts once; the first failure of each also raises game.on("tampered") with kind "secure"). speed: the comparison of the engine's clocks, run only by a player with a window (never in headless runs, tests or replays): suspected is true when two independent monotonic clocks disagreed by more than 25 percent over two windows of 10 seconds in a row (a speed-up tool hooks the clock a game reads and misses another one), ratio is how fast the game's clock ran compared with the other one in the last window (1 = they agree, rounded to 3 decimals; below 1 means it ran slow), at is { frame, time } (engine's) when suspected last became true, or null. Sleeping, pausing, a debugger break, a long frame hitch and the user or NTP setting the clock are not counted. Decide yourself what to do (a warning, no leaderboard score, a flag for your server); a debugger or a modified game defeats both checks.
      * @since 0.44.0
      */
@@ -2701,7 +2716,7 @@ declare module "factoria" {
      */
     sceneProps(): Json;
     /**
-     * What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: "system" | "hash" | "none", ok, detail, signer }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates) and checkedAt ({ frame, time }). Synchronous: nothing is read until the first call; that call starts the check of the executable in a background thread and waits for it (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe, more on a slow disk), and every later call returns at once, so call it once at a loading screen and keep the result. A game that never calls it pays nothing. The report describes this machine and this copy, so it is not recorded in a replay (--input) and a replay does not reproduce it. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false, and executable.checkedBy "system" where the OS checks the running program (macOS, iOS, a signed Windows .exe) and "none" where only the pack's hash could (Linux, an unsigned Windows .exe). WHAT IT DOES NOT PROVE: ok says the files are unchanged since they were signed or exported, not that they are yours (a re-signed or re-exported copy is ok too: compare pack.keyId with your export's key id and executable.signer with your signer). The report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show("This copy of the game was changed");
+     * What this copy of the game can tell about its own files, so an online game can refuse a changed client: pack ({ present, encrypted, signed, signatureVerified, keyId, release }: the exported game.pak and whether its signature verified), executable ({ checkedBy: "system" | "hash" | "none", ok, detail, signer }: the code signature the OS verified, or the executable's SHA-256 compared with the one the export recorded in the signed pack), installer (Android only: the installing package and the SHA-256 of the APK's signing certificates), signature ("match" | "mismatch" | "unknown"), signatureDetail, repacked (true only on a mismatch: Android only, the APK is signed with a certificate its export did not record) and checkedAt ({ frame, time }). Synchronous: nothing is read until the first call, except that an Android player compares the signing certificates once at start (one PackageManager read, a few ms) so that a repacked APK raises game.on("tampered") without the game asking; that call starts the check of the executable in a background thread and waits for it (a few ms where the OS checks the signature; ~0.1 s to hash a player of tens of MB on Linux or an unsigned Windows .exe, more on a slow disk), and every later call returns at once, so call it once at a loading screen and keep the result. A game that never calls it pays nothing. The report describes this machine and this copy, so it is not recorded in a replay (--input) and a replay does not reproduce it. A fresh frozen object each call. Needs a release export with export.protect signing (the default for --release) for `hash` and for a verified signature; a game run from a folder reports pack.present false, and executable.checkedBy "system" where the OS checks the running program (macOS, iOS, a signed Windows .exe) and "none" where only the pack's hash could (Linux, an unsigned Windows .exe). WHAT IT DOES NOT PROVE: ok says the files are unchanged since they were signed or exported, not that they are yours (a re-signed or re-exported copy is ok too: compare pack.keyId with your export's key id and executable.signer with your signer). The report is made by the program it describes, so a client that was modified, or run under a debugger, can print anything. Use it to refuse a damaged or repackaged copy politely, and send it to your server as one signal; for a server that must be sure, also ask the store (platform.integrity.token with the Play Integrity service) and keep the decisions that matter on the server. Example: const r = game.integrity(); if (r.pack.present && !r.pack.signatureVerified) menu.show("This copy of the game was changed");
      * @since 0.43.0
      */
     integrity(): GameIntegrity;
@@ -2750,10 +2765,10 @@ declare module "factoria" {
      */
     on(event: "originShifted", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void;
     /**
-     * Listens for the game noticing a tampering signal: kind "secure" (a game.secure() value failed its check; detail is its name, "" when it has none) or "speed" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio). Raised once per value or per change of the speed verdict: a damaged secure value is announced at the next dispatch of events (the next frame step at the latest, never in the middle of a script call), a speed verdict at once, when the clock comparison finishes its window (the detail then says which clock the wall clock sided with, when it sided with one). The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on("tampered", (e) => analytics.event("tampered", { kind: e.kind }));
+     * Listens for the game noticing a tampering signal: kind "secure" (a game.secure() value failed its check; detail is its name, "" when it has none) "speed" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio) or "signature" (Android: the APK is signed with a certificate its export did not record, so it was probably repacked; detail says which, game.integrity().repacked is true; raised once at the first frame of the player, never in a run from a folder, a test or a replay). Raised once per value, per change of the speed verdict or per start for the signature: a damaged secure value is announced at the next dispatch of events (the next frame step at the latest, never in the middle of a script call), a speed verdict at once, when the clock comparison finishes its window (the detail then says which clock the wall clock sided with, when it sided with one). The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on("tampered", (e) => analytics.event("tampered", { kind: e.kind }));
      * @since 0.3.0
      */
-    on(event: "tampered", fn: (e: { readonly kind: "secure" | "speed"; readonly detail: string }) => void): () => void;
+    on(event: "tampered", fn: (e: { readonly kind: "secure" | "speed" | "signature"; readonly detail: string }) => void): () => void;
     readonly screenSize: Vec2;
     /**
      * The third-party software inside the FactorIA runtime that every game ships (the parts whose full license texts `factoria export` writes to FACTORIA_NOTICES.txt next to the game), FactorIA first. Show it on a credits or licenses screen: e.g. game.notices().map((n) => `${n.name} (${n.license})`).
@@ -4116,7 +4131,7 @@ declare module "factoria" {
    * A group of platform functions a backend may or may not offer; platform.has(service) tells. The functions of a missing service reject with code "unavailable". "http" is http.fetch: it is offered when the system's HTTP client can run (always in tests, which answer from game.platform.respond). "wallet" is platform.wallet: it is offered when the game has a validator (factoria.json platform.validator.url), whatever the store.
    * @since 0.2.0
    */
-  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "http" | "wallet";
+  export type PlatformService = "achievements" | "stats" | "leaderboards" | "cloudSave" | "purchases" | "overlay" | "presence" | "integrity" | "ads" | "remotePlay" | "ownership" | "http" | "wallet";
 
   /**
    * Who is signed in to the store.
@@ -4556,6 +4571,60 @@ declare module "factoria" {
   }
 
   /**
+   * One piece of DLC in a PlatformOwnership answer.
+   * @since 0.45.0
+   */
+  export interface PlatformOwnershipDlc {
+    /**
+     * The store's id of the DLC (Steam: the app id of the DLC, as text).
+     * @since 0.45.0
+     */
+    readonly id: string;
+    /**
+     * True when the player owns this DLC.
+     * @since 0.45.0
+     */
+    readonly owned: boolean;
+  }
+
+  /**
+   * What the store says about the player's licence for this game (platform.ownership()). Unless `verified` is true the answer comes from the player's own device and can be forged: use it for the player's convenience (unlock DLC, hide a buy button), never as the only protection of something valuable.
+   * @since 0.45.0
+   */
+  export interface PlatformOwnership {
+    /**
+     * True when the player owns the game, false when the store says they do not (a free weekend, a refunded or shared licence that ended), null when the store could not tell.
+     * @since 0.45.0
+     */
+    readonly owned: boolean | null;
+    /**
+     * How the player got the game: purchased (they bought it), familyShared (borrowed through the store's family sharing), free (a free game or a free licence), unknown (the store does not say, or the answer carried a kind this engine does not know).
+     * @since 0.45.0
+     */
+    readonly kind: "purchased" | "familyShared" | "free" | "unknown";
+    /**
+     * The DLC the store lists for this game and whether the player owns each; empty when the store lists none or has no DLC.
+     * @since 0.45.0
+     */
+    readonly dlc: PlatformOwnershipDlc[];
+    /**
+     * True only when the game's validator (factoria.json platform.validator.url) checked a proof from the store and signed this verdict. False for everything the device said by itself, which a modified game or a patched device can fake.
+     * @since 0.45.0
+     */
+    readonly verified: boolean;
+    /**
+     * Which backend answered: "steam", "appstore" (Apple), "googleplay" (Google Play) or "fake" (development runs and tests).
+     * @since 0.45.0
+     */
+    readonly source: string;
+    /**
+     * Present only when the store sent a proof and the game's validator could not judge it (no answer, an answer that is not this game's validator's, a refusal, a verdict dated more than an hour from the device's clock): the answer is then the device's own with `verified` false, and this says why (`code`: "network", "bad_answer", "stale_answer", "timeout", "busy", "proof_refused" or another code the validator sent). Absent when the answer was verified, when the store made no proof, and in a game with no validator.
+     * @since 0.45.0
+     */
+    readonly validatorError?: { code: string, message: string };
+  }
+
+  /**
    * Integrity checks: the platform signs a statement that this is the genuine app on a genuine device, and the game's own server verifies it.
    * @since 0.2.0
    */
@@ -4662,6 +4731,11 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly presence: PlatformPresenceAPI;
+    /**
+     * Asks the store whether the player owns this game and which DLC they own, for a "you do not own this" screen or to unlock DLC. Resolves { owned, kind, dlc, verified, source }; `verified` is true only when the game's validator judged a proof from the store (its verdict then also supplies `owned`, `kind` and `dlc`), otherwise the answer comes from the device and can be forged; `validatorError` says why a proof could not be judged. Offered by the store backends that can answer (check platform.has("ownership")); the fake backend answers owned, "purchased", source "fake" (game.platform.respond("ownership.get", ...) scripts another). Rejects with code "unavailable" when the backend does not offer it.
+     * @since 0.45.0
+     */
+    ownership(): Promise<PlatformOwnership>;
     /**
      * @since 0.2.0
      */

@@ -167,6 +167,7 @@ or, for the App Store:
 |---|---|
 | `server` | Not a store: the HTTP side. `trustedProxies` (list of IPv4 addresses or `a.b.c.d/n` ranges, up to 64; default `["127.0.0.0/8"]`) are the peers whose forwarded address is believed; `globalRateLimit` (whole number, default 6000) is the ceiling of `POST` requests per window for all addresses together. |
 | `products` | Not a store: the catalog (below). |
+| `integrity` | Not a store: the judges of the stores' proofs ([Ownership proofs](#ownership-proofs)). `require` (boolean, default false) refuses a purchase of a store that has a judge when its `integrityToken` is missing or judged bad; `maxAgeSeconds` (whole number from 10 to 3600, default 300) is how old a token may be when it is judged; `playIntegrity` (object) turns on the Google Play Integrity judge: `packageName` and `serviceAccountEnv` (both default to the `google` section's), `deviceVerdicts` (list of up to 8 Google device verdicts, any one is enough; default `["MEETS_DEVICE_INTEGRITY"]`, `[]` does not look at the device) and `requireRecognizedApp` (boolean, default true: only the binary Play distributes, `PLAY_RECOGNIZED`). Without the section nothing is judged; `require: true` with no judge of a store (`playIntegrity`, `appAttest`) is an error at start. `appAttest` (`appId`, `environment`) and `appTransaction` (`{}`) turn on the Apple judges, see [App Attest and AppTransaction](PLATFORM_VALIDATOR_STORES.md#app-attest-and-apptransaction); `steamTicket` (`dlcAppIds`) the Steam one, see [Steam ownership](PLATFORM_VALIDATOR_STORES.md#steam-ownership-the-steamticket-judge). An unknown key is an error with the closest key. See [Play Integrity](PLATFORM_VALIDATOR_STORES.md#play-integrity). |
 | `fake` | `enabled` (boolean, default false). `true` accepts the receipts of the fake backend (`fake-receipt-<n>`), for trying the whole path with no store account. **Never on a server that serves real players**: anyone could grant themselves anything; on a host other computers can reach the server starts but says so loudly in its log and in the status `warnings`. With `false` or without the section the fake store is refused with a signed `store_disabled` or `store_not_configured`. |
 | `google` | Google Play: `enabled` (boolean, default true), `packageName`, `licenseKey` and `developerApi` (`{"serviceAccountEnv": "<variable>"}`). Needs `packageName` and at least one of the other two; see [Google Play](PLATFORM_VALIDATOR_STORES.md#google-play). |
 | `steam` | Steam microtransactions (`ISteamMicroTxn`). `appId` (whole number or text, required), `publisherKeyEnv` (the NAME of the environment variable that holds the publisher Web API key, required), `enabled` (boolean, default true), `sandbox` (boolean, default false: use `ISteamMicroTxnSandbox`, orders charge nobody), `currency` (ISO 4217, default `"USD"`), `language` (default `"en"`). See [Steam](PLATFORM_VALIDATOR_STORES.md#steam). |
@@ -229,9 +230,9 @@ wider rights gets them removed at start, and the status says so): append-only, *
 transaction**, plus a lock file next to it. A line holds the
 store's name, the store's `transactionId`, the catalog `productId` and the store's `storeProductId`, the kind (`type`), `quantity`,
 `expiresAt`, the `environment`, `grantedAt` (UTC ms) and, only when the game sent them, `playerId` (what `platform.player` says, the
-store's own id of the signed-in player), `integrityToken` and `integrityChallenge` (kept as received, not judged; the server loads the file whole at start and keeps in memory only a
+store's own id of the signed-in player), `integrityToken` and `integrityChallenge` (kept as received; the server loads the file whole at start and keeps in memory only a
 hash of each token, so a long journal costs a few hundred bytes per grant). A journal replaced by another file while
-the server runs (a restore, an archive) is read again from its start. It holds no receipt, no name, no address and nothing else about the player. A game that sells to players of a country with data rules lists it
+the server runs (a restore, an archive) is read again from its start. When the `integrity` section has a judge for the store, the line also holds `integrityVerdict`, what the judge found about the token (below; the file keeps the whole verdict, the server's memory its summary: `kind`, `judged`, `ok`, `problem`). It holds no receipt, no name, no address and nothing else about the player. A game that sells to players of a country with data rules lists it
 in its privacy policy: the transaction and the optional player id are what the server keeps.
 
 - **Written before the answer.** The line is appended under the repository's file lock (two validators on one folder cannot grant a
@@ -363,7 +364,7 @@ Every limit is a count, not a measure of how fast the machine is.
 | Served at the same time | 8 connections, 32 more waiting; further ones are closed. One address (the peer's, not a trusted proxy's, which every player comes through) may hold 4 of them at once, so a client that opens many slow connections cannot take all 8 alone. The body of a `GET` is not read; the connection waits a moment for the client to finish sending before it closes. |
 | A request that does not arrive | closed after 5 s without a byte or 10 s for the whole head and body (`POST /v1/score`, whose body is up to 4 MB, gets 60 s for it, and is dropped after 2 s if it arrives slower than 8 KB/s on average). |
 | Rate | 120 `POST` requests per client address in 60 s (behind a trusted proxy the forwarded address, else the peer's) and 6000 for all addresses together (`server.globalRateLimit`); past either, `429` with `Retry-After` and a signed `rate_limited` error with `retryable: true`. Requests count before their body is validated. The table remembers 4096 addresses at once; new ones wait for the window to end. |
-| Fields | `receipt` 60 KB, `integrityToken` 16 KB, ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
+| Fields | `receipt` 60 KB, `integrityToken` 16 KB (`proof.token` of `/v1/ownership` too), ids 256 bytes, `transactionId` 512 bytes (`400 bad_request` with the field's pointer). |
 
 ### Signed time: `game.today({ source: "validator" })`
 `POST /v1/time` is what the script API reads for a date the player cannot move (SCRIPTING_RENDER_SERVICES.md, "Where the date comes
@@ -375,12 +376,47 @@ cannot be reached or is not this game's, it says `"unavailable"` with the same d
 A game that must be strict does nothing on `pending` and `unavailable`. The request is only made by a game with a window
 (`factoria.json` `platform.validator.url` set); tests, headless runs and replays answer their fixed date with status `ok`.
 
+### Ownership proofs
+
+A proof that this is the real app, on a device the store trusts, and that the player has it (a bought or licensed copy). The game gets it from the store (on Android the Play Integrity token, on Apple platforms the App Attest token or the AppTransaction, on Steam a session ticket) and sends it with a request; the validator asks the store's server what the token says and answers a **verdict**, signed like every answer. One registry of **judges** (one per proof kind: `playIntegrity`, `appAttest`, `appTransaction`, `steamTicket`) serves two routes:
+
+- `POST /v1/ownership`: `{v, gameId, nonce, proof: {kind, token}}` (`kind` up to 32 bytes, `token` up to 16 KB) -> the signed `kind: "ownership"` with `time` (UTC ms), `owned` (the store says the player has the app, on a trusted device, with a valid token), `ownershipKind` (`"purchased"`, `"familyShared"` or `"free"` when owned, else `"unknown"`; the judge says which), `proofKind`, `dlc` (`[]`, except for `steamTicket` with `dlcAppIds`) and the `verdict`. The request's `nonce` is the **challenge the token must have been made for**: the game builds its token with that nonce, so a token captured on another request (a replay) says another nonce and is refused. A token that is not a proof for this app and this request (wrong package, wrong nonce, older than `integrity.maxAgeSeconds`) is a `403 proof_refused`; a token of a device or app the store does not trust is an answer with `owned: false` and the verdict that says why (the game decides what to do with it). The envelope's `kind` is `"ownership"`; the contract's "kind of ownership" is `ownershipKind`.
+- `POST /v1/purchase`: the `integrityToken` of a purchase of a store that has a judge (Google: `playIntegrity`, Apple: `appAttest`) is judged with the same judge after the store's own check passed. `integrityChallenge`, the nonce the token was made for, must be the request's own `nonce` (`400 integrity_challenge_mismatch`). The answer's `integrity` is the verdict, kept in the grant's journal line; by default a bad verdict refuses nothing, `integrity.require: true` refuses it. Codes and details: [Integrity token of a purchase](PLATFORM_VALIDATOR_STORES.md#integrity-token-of-a-purchase).
+
+The verdict of the Play Integrity judge lists each thing it checked, `checks: {package, nonce, fresh, app, device, licensed}`, next to what Google said (`requestPackageName`, `timestampMillis`, `appRecognitionVerdict`, `deviceRecognitionVerdict`, `appLicensingVerdict`). `problem` is the first that failed, in this order: `package_mismatch`, `nonce_missing`, `nonce_mismatch`, `stale_token` (these four make the proof not valid), then `app_not_recognized` and `device_not_trusted` (valid, not trusted). `owned` is `appLicensingVerdict` `LICENSED` on a valid, trusted token; `UNLICENSED` and `UNEVALUATED` are not owned.
+
+| Refusal `code` of `POST /v1/ownership` | When | Retryable |
+|---|---|---|
+| `bad_request` | `proof` missing, not an object, or its `kind` or `token` missing, empty or too long (the pointer is in the message). | no |
+| `unknown_proof_kind` | No judge of this build has that name (`400`; the message lists the kinds). | no |
+| `proof_reused` | The same token was sent before (`403`): make a new one. A token whose answer failed because the store could not be asked or the journal was not written can be sent again, except an `appAttest` one (its counter is used: make a new token). | no |
+| `proof_kind_not_configured` | The kind exists but `integrity` has no section for it (`403`). | no |
+| `invalid_proof` | The store could not read the token at all (Google answered 400: not a token, or one Google cannot decode). | no |
+| `proof_refused` | The token is not a proof for this app and this request (the verdict's `problem` is in the message). | no |
+| `store_unavailable` | The store's server cannot be asked or the validator's service account is refused (`503`; what happened is in the validator's log only). | yes |
+| `journal_unavailable` | The verdict could not be written to `ownership.jsonl` (`503`). | yes |
+
+Every judged `POST /v1/ownership` is appended to `<dataDir>/ownership.jsonl` (same rights and lock as `grants.jsonl`, flushed before the answer): `at`, `gameId`, the request's `nonce`, `proofKind`, `tokenHash` (the SHA-256 of the token, **never the token**, which is a credential until it expires), `owned`, `ownershipKind` and the whole `verdict`. The file is write-only for the server (nothing reads it back: it is the record an operator searches), and stops taking lines at 256 MiB (`journal_unavailable`: archive it and start a new one). `appAttest` also keeps its keys and counters in `<dataDir>/appattest.jsonl` (read back, unlike the journal).
+
+### Ownership: the game's side
+
+`platform.ownership()` ([PLATFORM_API.md](PLATFORM_API.md), "Ownership") uses `POST /v1/ownership` when `platform.validator.url` is set. The game
+makes a nonce (32 bytes from the system's random source, unpadded base64url, 43 characters) and gives it to the store backend, which binds
+it into its proof; if the backend answers with a proof, the game posts `{v, gameId, nonce, proof: {kind, token}}` with that very nonce as the
+request's, so the server judges the proof against it, and answers with the signed verdict (`kind: "ownership"`, `time`, `owned`,
+`ownershipKind`, `dlc`). The game checks it like every answer (this project's key, this game, the nonce, the kind), then that `time` is
+within an hour of the device's clock and that `owned` is true or false, and only then resolves the script with the server's `owned`, `kind`
+and `dlc` and `verified: true`. Anything else leaves the store's own answer with `verified: false` and a `validatorError`
+(`network`, `bad_answer`, `stale_answer`, `timeout`, `busy`, or the server's refusal code, e.g. `proof_refused`). The token is sent once; it
+is in no answer, log or message of the game.
+
 ### Routes
 
 | Route | What it does |
 |---|---|
 | `GET /v1/health` | Who answers, unsigned. |
 | `POST /v1/purchase` | `{v, gameId, nonce, store, productId, transactionId, receipt, storeProductId?, productType?, playerId?, integrityToken?, integrityChallenge?}` -> the signed entitlement (`kind: "purchase"`). `storeProductId` and `productType` are ignored: the catalog decides. |
+| `POST /v1/ownership` | `{v, gameId, nonce, proof: {kind, token}}` -> the signed verdict (`kind: "ownership"`: `time`, `owned`, `ownershipKind`, `proofKind`, `dlc`, `verdict`). See [Ownership proofs](#ownership-proofs). |
 | `POST /v1/steam/init` | `{v, gameId, nonce, productId, ticket, identity?, language?}` -> the signed order (`kind: "steamInit"`: `orderId`, `productId`, `itemId`, `amount`, `currency`, `steamId`, `sandbox`). Starts a Steam microtransaction; see [Steam](PLATFORM_VALIDATOR_STORES.md#steam). |
 | `POST /v1/time` | `{v, gameId, nonce}` -> `{kind: "time", utcMs}`, signed: a clock the player's device cannot set. |
 | `POST /v1/score` | A leaderboard score with a proof (a replay of the run, or limits) -> the signed verdict (`kind: "score"`). See [Scores](#scores-a-leaderboard-entry-with-a-proof). |

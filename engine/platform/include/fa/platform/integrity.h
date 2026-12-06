@@ -4,7 +4,9 @@
 // executable (macOS: SecStaticCodeCheckValidity, Windows: WinVerifyTrust) and, on Android, who installed the app and
 // which certificates signed it.
 //
-// Cost. Nothing is read until the first integrity_report() (a game that never asks pays nothing: no hash at launch).
+// Cost. Nothing is read until the first integrity_report() (a game that never asks pays nothing: no hash at launch). The ONE
+// exception is the signing-certificate check of an Android app (signing_report() below): the player makes it once at start, so a
+// repacked APK raises the "tampered" event without the game having to ask; it is one PackageManager read, a few ms, cached.
 // That first request starts the check of the executable in a worker thread and waits for it: the system's signature
 // check takes a few ms; where the system cannot check it (Linux, an unsigned Windows .exe) and the signed pack records
 // a hash, the whole executable (tens of MB) is read and hashed with SHA-256, ~0.1 s on a desktop disk, ~1 s on a slow
@@ -36,11 +38,28 @@ struct InstallerIntegrity {
     std::string detail;     // "" when everything was read, else what could not be
 };
 
+// Does the app carry the signature its export recorded? Android only; "unknown" everywhere else.
+struct SigningReport {
+    SigningMatch state = SigningMatch::Unknown;
+    std::string detail;  // one sentence: what was compared, or why nothing was
+};
+
 struct IntegrityReport {
     PackIntegrity pack;
     ExecutableIntegrity executable;
     std::optional<InstallerIntegrity> installer;  // Android only
+    SigningReport signing;
 };
+
+// The decision, with its inputs given (so the tests need no device): the certificates `pack` recorded (only a pack whose
+// signature verified has any) against the signers of the running app (`installer`, nothing off Android). Unknown, with the reason,
+// when either side has none; else fa::judge_signing_certs.
+SigningReport judge_signing(const PackIntegrity& pack, const std::optional<InstallerIntegrity>& installer);
+
+// The check of the pack mounted now, once per mounted pack (cached; the PackageManager is read once for the whole process, also
+// by integrity_report()). Cheap and safe to call on any thread; on a platform that is not Android it answers "unknown" without
+// reading anything.
+SigningReport signing_report();
 
 // The report for the pack mounted now (fs::mounted_pack()); computed once per mounted pack, see "Cost" above.
 IntegrityReport integrity_report();
@@ -60,7 +79,7 @@ IntegrityReport integrity_report();
 // `platform` is < 0 where the system gives no boot clock: SpeedWatch then compares nothing.
 ClockSample sample_clocks();
 
-// The script's object: { pack, executable, installer?, checkedAt: {frame, time} }. `frame` and `time` are the engine's, not the
+// The script's object: { pack, executable, installer?, signature, signatureDetail, repacked, checkedAt: {frame, time} }. `frame` and `time` are the engine's, not the
 // wall clock.
 Json integrity_to_json(const IntegrityReport& report, std::uint64_t frame, double time);
 

@@ -35,4 +35,9 @@ SteamTicketResult steam_resolve_ticket(const ValidatorCheckers& checkers, const 
     return service->resolve_ticket(ticket, identity);
 }
 
+const SteamService* steam_service(const ValidatorCheckers& checkers) {
+    const StoreChecker* checker = checkers.find("steam");
+    return checker && checker->enabled() ? dynamic_cast<const SteamService*>(checker) : nullptr;
+}
+
 }  // namespace fa

@@ -1,8 +1,9 @@
 {
-  "frameworks": ["StoreKit", "GameKit"],
+  "frameworks": ["StoreKit", "GameKit", "DeviceCheck"],
   "swift": true,
   "entitlements": {
     "com.apple.developer.game-center": true,
-    "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"
+    "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)",
+    "com.apple.developer.devicecheck.appattest-environment": "development"
   }
 }

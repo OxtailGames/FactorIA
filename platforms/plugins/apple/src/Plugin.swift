@@ -1,14 +1,15 @@
-// The Apple platform backend: registers the backend "apple" (Game Center, StoreKit 2, iCloud key-value store) and routes
+// The Apple platform backend: registers the backend "apple" (Game Center, StoreKit 2, App Attest, iCloud key-value store) and routes
 // the game's `platform` requests to the services (docs/PLATFORM.md, "Apple").
 import CFaPlugin
 import Foundation
+import DeviceCheck
 import StoreKit
 #if canImport(GameKit)
 import GameKit
 #endif
 
 /// What the backend offers. Game Center has no stats and no presence, so the engine answers those itself with `unavailable`.
-private let appleServices = "[\"achievements\",\"leaderboards\",\"purchases\",\"cloudSave\",\"overlay\"]"
+private let appleServices = "[\"achievements\",\"leaderboards\",\"purchases\",\"cloudSave\",\"overlay\",\"integrity\",\"ownership\"]"
 
 final class ApplePlugin: @unchecked Sendable {
     static let shared = ApplePlugin()
@@ -29,19 +30,22 @@ final class ApplePlugin: @unchecked Sendable {
     }
 
     func handle(_ request: Request) {
-        if let seconds = patience(for: request.method) {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
-                if request.isInteracting { return }
-                request.reject(Failure(.network, "\(request.method) got no answer from Apple within \(Int(seconds)) seconds",
-                                       hint: "Check the internet connection and try again. An app that is not signed with a development "
-                                           + "team gets no answers from the App Store, Game Center or iCloud: the command apple.status (fa.call from a script) lists what is missing."))
-            }
-        }
-        Task {
+        let task = Task {
             do {
                 if let result = try await self.run(request) { request.resolve(result) }
             } catch {
                 request.reject(foundationFailure(error, doing: request.method))
+            }
+        }
+        if let seconds = patience(for: request.method) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+                if request.isInteracting { return }
+                // An App Attest call that nobody waits for any more stops at its next step, so it does not keep the calls queued behind it
+                // waiting (a purchase is never cancelled: the engine turns its late answer into a `purchase` event).
+                if request.method == "integrity.token" { task.cancel() }
+                request.reject(Failure(.network, "\(request.method) got no answer from Apple within \(Int(seconds)) seconds",
+                                       hint: "Check the internet connection and try again. An app that is not signed with a development "
+                                           + "team gets no answers from the App Store, Game Center or iCloud: the command apple.status (fa.call from a script) lists what is missing."))
             }
         }
     }
@@ -85,11 +89,16 @@ final class ApplePlugin: @unchecked Sendable {
             return try await purchases.finish(transactionId: a.string("transactionId") ?? "")
         case "purchases.restore":
             return try await purchases.restore(a.entries("products"))
+        case "integrity.token":
+            // The engine's argument is "challenge"; "nonce" is what the ownership contract calls the same thing.
+            return ["token": try await Integrity.shared.token(challenge: a.string("challenge") ?? a.string("nonce") ?? "")] as JSONObject
+        case "ownership.get":
+            return try await Ownership.get()
         case "overlay.open":
             return try await gameCenter.openOverlay(page: a.string("page") ?? "", id: a.string("id"), storeId: a.string("storeId"))
         default:
             throw Failure(.unavailable, "the Apple backend does not offer \(request.method)",
-                          hint: "Apple has no stats and no presence; achievements, leaderboards, purchases, cloud saves and the overlay are answered. "
+                          hint: "Apple has no stats and no presence; achievements, leaderboards, purchases, cloud saves, the overlay, integrity (App Attest) and ownership are answered. "
                               + "Check the spelling against docs/PLATFORM.md.")
         }
     }
@@ -117,8 +126,15 @@ final class ApplePlugin: @unchecked Sendable {
         if kv == false {
             problems.append("Cloud saves: the app is not signed with \(kvStoreEntitlement); iCloud's key-value store drops every write.")
         }
+        let attest = DCAppAttestService.shared.isSupported
+        if !attest {
+            problems.append("Integrity: App Attest is not supported here (the Simulator, an older device or a Mac without macOS 14 and a signed app): integrity.token answers unavailable.")
+        }
+        if hasEntitlement(appAttestEntitlement) == false {
+            problems.append("Integrity: the app is not signed with \(appAttestEntitlement); App Attest answers an error. `factoria export` writes it.")
+        }
         var out: JSONObject = [
-            "backend": "apple", "platform": Host.shared.platform, "gameCenter": player, "canMakePayments": payments,
+            "backend": "apple", "appAttestSupported": attest, "platform": Host.shared.platform, "gameCenter": player, "canMakePayments": payments,
             "iCloudSignedIn": icloud, "problems": problems,
         ]
         if let kv = kv { out["keyValueEntitlement"] = kv }
@@ -159,7 +175,7 @@ public func fa_apple_init(_ api: UnsafePointer<FaPluginApi>) -> Int32 {
     if registered != 0 { return registered }  // the engine logged why
 
     if let addCommand = api.pointee.add_command {
-        let summary = "Show what works on this device for Apple's services (Game Center, purchases, iCloud) and what to fix."
+        let summary = "Show what works on this device for Apple's services (Game Center, purchases, App Attest, iCloud) and what to fix."
         let details = "Reports whether a Game Center player is signed in, whether purchases are allowed, whether iCloud is signed in and "
             + "whether the app carries the entitlements, with a `problems` list of teaching lines. Example: {}."
         _ = "\(Host.shared.plugin).status".withCString { name in
@@ -173,6 +189,6 @@ public func fa_apple_init(_ api: UnsafePointer<FaPluginApi>) -> Int32 {
         }
     }
     ApplePlugin.shared.purchases.startListening()
-    Host.shared.log(1, "Apple backend ready: Game Center, StoreKit 2 and iCloud key-value saves on \(Host.shared.platform)")
+    Host.shared.log(1, "Apple backend ready: Game Center, StoreKit 2, App Attest and iCloud key-value saves on \(Host.shared.platform)")
     return 0
 }

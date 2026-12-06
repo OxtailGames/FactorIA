@@ -28,6 +28,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/validator_checker.h"
 #include "fa/tooling/validator_config.h"
+#include "fa/tooling/validator_integrity.h"
 #include "fa/tooling/validator_routes.h"
 #include "fa/tooling/validator_steam.h"
 #include "test_helpers.h"
@@ -143,6 +144,11 @@ public:
         std::string steamId = kPlayer, identity;
         bool publisherBanned = false;
     };
+    // What CheckAppOwnership says about one account and one app (keyed "<steamid>:<appid>"; no entry: the account does not own it).
+    struct License {
+        bool permanent = true, siteLicense = false, timedTrial = false;
+        std::string owner;  // the lender's SteamID64 under Family Sharing; "" = the account itself
+    };
 
     FakeSteam() {
         auto l = net::listen_tcp(false);
@@ -198,6 +204,8 @@ public:
     std::mutex mutex;
     std::map<std::string, Order> orders;
     std::map<std::string, Ticket> tickets;
+    std::map<std::string, License> licenses;
+    int ownershipStatus = 200;  // CheckAppOwnership alone answers this HTTP status with a body that is not the API's
     std::vector<Seen> seen;
     bool sandbox = false;        // which interface exists: ISteamMicroTxn or ISteamMicroTxnSandbox
     bool finalizeFails = false;  // FinalizeTxn answers a Steam error and leaves the order as it is
@@ -288,6 +296,22 @@ private:
                                           {"ownersteamid", t->second.steamId},
                                           {"vacbanned", false},
                                           {"publisherbanned", t->second.publisherBanned}}))};
+        }
+        if (path == "/ISteamUser/CheckAppOwnership/v2/" && req.method == "GET") {
+            if (ownershipStatus != 200) return {ownershipStatus, "<html>Service Unavailable</html>"};
+            const std::string id = req.params.count("steamid") ? req.params.at("steamid") : std::string();
+            const std::string app = req.params.count("appid") ? req.params.at("appid") : std::string();
+            const auto l = licenses.find(id + ":" + app);
+            Json body = Json::object({{"ownsapp", l != licenses.end()}, {"result", "OK"}});
+            if (l != licenses.end()) {
+                body["permanent"] = l->second.permanent;
+                body["sitelicense"] = l->second.siteLicense;
+                body["timedtrial"] = l->second.timedTrial;
+                body["ownersteamid"] = l->second.owner.empty() ? id : l->second.owner;
+                body["timestamp"] = "2024-05-06T07:08:09Z";
+            }
+            // Steam's own shape: the object is under "appownership", not "response".
+            return {200, Json::object({{"appownership", body}}).dump()};
         }
         if (path.rfind(micro, 0) != 0) return {404, "{}"};
         const std::string method = path.substr(micro.size());
@@ -383,9 +407,10 @@ Json section(const std::map<std::string, Json>& replace = {}, const std::vector<
 }
 
 // validator.json text with a steam section and a catalog.
-std::string config_text(const Json& steam = section(), const std::string& products = kProducts) {
+std::string config_text(const Json& steam = section(), const std::string& products = kProducts,
+                        const std::string& integrity = "") {
     return Json::object({{"steam", steam}}).dump().substr(0, 0) + "{\"steam\":" + steam.dump() +
-           ",\"products\":" + products + "}";
+           ",\"products\":" + products + (integrity.empty() ? "" : ",\"integrity\":" + integrity) + "}";
 }
 
 struct Rig {
@@ -395,6 +420,7 @@ struct Rig {
     explicit Rig(const std::string& text = config_text(), const StoreEnvLookup& env = key_env()) {
         register_steam_checker(checkers);
         register_apple_checker(checkers);  // so a catalog may name "apple" too
+        register_steam_ticket_judge(checkers.judges());
         checkers.set_environment(env);
         auto r = parse_validator_config(text, "validator.json", checkers, &settings);
         if (!r.ok()) error = r.error().message + " | " + r.error().hint;
@@ -890,9 +916,10 @@ struct GameAndValidator {
     SteamBackend* backend = nullptr;
 
     explicit GameAndValidator(const std::string& steamSection = section().dump(),
-                              const std::string& products = kProducts) {
+                              const std::string& products = kProducts, const std::string& integrity = "") {
         const std::string config = (tmp.path / "validator.json").string();
-        std::ofstream(stdfs::path(config), std::ios::binary) << config_text(Json::parse(steamSection), products);
+        std::ofstream(stdfs::path(config), std::ios::binary)
+            << config_text(Json::parse(steamSection), products, integrity);
         ValidatorOptions o;
         o.dataDir = (tmp.path / "data").string();
         o.configPath = config;
@@ -938,6 +965,17 @@ struct GameAndValidator {
     ValidatorResult post(const std::string& route, const Json& fields, const std::string& kind) {
         std::promise<ValidatorResult> done;
         client->post(route, fields, kind, [&done](ValidatorResult r) { done.set_value(std::move(r)); });
+        return done.get_future().get();
+    }
+    // platform.ownership() as the Steam plugin sends it: the ticket and the nonce it was made for, answered with the verified payload.
+    ValidatorResult ownership(const std::string& nonce, const std::string& token,
+                              const std::string& kind = "steamTicket") {
+        std::promise<ValidatorResult> done;
+        ValidatorClient::PostLimits limits;
+        limits.nonce = nonce;
+        client->post(
+            "/v1/ownership", Json::object({{"proof", Json::object({{"kind", kind}, {"token", token}})}}), "ownership",
+            [&done](ValidatorResult r) { done.set_value(std::move(r)); }, limits);
         return done.get_future().get();
     }
     // platform.wallet.* as the script starts it: one call, settled at the frames, answered by the validator over HTTP.
@@ -1165,4 +1203,288 @@ TEST_CASE("steam end to end: a purchase credits the wallet once, and the game re
     // A body's playerId does not move the balance of the ticket's player.
     PlatformAnswer again = g.wallet_call("wallet.balance", proof);
     CHECK(again.result["balances"]["gems"] == 70);
+}
+
+// ---- the steamTicket judge of POST /v1/ownership ------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kOwnershipIntegrity = R"({"steamTicket":{}})";
+constexpr const char* kNonce1 = "steam-ownership-nonce-0001";
+constexpr const char* kNonce2 = "steam-ownership-nonce-0002";
+
+std::string why(const ValidatorResult& r) { return r.code + ": " + r.message; }
+
+std::string licence_key(const std::string& player, const std::string& app = kApp) { return player + ":" + app; }
+
+// A validator with the "steam" section and the steamTicket judge, and a ticket of `player` made for `nonce`.
+struct OwnershipRig {
+    GameAndValidator g;
+    OwnershipRig() : g(section().dump(), kProducts, kOwnershipIntegrity) {}
+    void ticket(const std::string& hex, const std::string& nonce, const std::string& player = kPlayer) {
+        g.world.steam.tickets[hex] = {player, nonce};
+    }
+    int steam_calls(const char* method) { return g.world.steam.count(method); }
+};
+
+}  // namespace
+
+TEST_CASE("steamTicket judge: the configuration says what is wrong and how to fix it") {
+    struct Case {
+        std::string steam, integrity, pointer, hint;
+    };
+    const std::vector<Case> cases = {
+        {section().dump(), R"({"steamTicket":{"dlcId":["1"]}})", "/integrity/steamTicket/dlcId", "dlcAppIds"},
+        {section().dump(), R"({"steamTicket":7})", "/integrity/steamTicket", "steamTicket\": {}"},
+        {section().dump(), R"({"steamTicket":{"dlcAppIds":"1234"}})", "/integrity/steamTicket/dlcAppIds", "list"},
+        {section().dump(), R"({"steamTicket":{"dlcAppIds":["12","x1"]}})", "/integrity/steamTicket/dlcAppIds/1",
+         "app id"},
+        {section().dump(), R"({"steamTicket":{"dlcAppIds":["12",12]}})", "/integrity/steamTicket/dlcAppIds/1", "twice"},
+        {section({{"enabled", false}}).dump(), R"({"steamTicket":{}})", "/integrity/steamTicket", "\"steam\" section"},
+    };
+    for (const Case& c : cases) {
+        INFO(c.integrity << " with " << c.steam);
+        const Rig rig(config_text(Json::parse(c.steam), kProducts, c.integrity));
+        CHECK(rig.error.find(c.pointer) != std::string::npos);
+        CHECK(rig.error.find(c.hint) != std::string::npos);
+    }
+    std::vector<std::string> many;
+    for (int i = 0; i < 65; ++i) many.push_back(std::to_string(1000 + i));
+    const Rig tooMany(
+        config_text(section(), kProducts, Json::object({{"steamTicket", Json::object({{"dlcAppIds", many}})}}).dump()));
+    CHECK(tooMany.error.find("/integrity/steamTicket/dlcAppIds") != std::string::npos);
+    CHECK(tooMany.error.find("at most 64") != std::string::npos);
+    many.pop_back();
+    CHECK(Rig(config_text(section(), kProducts,
+                          Json::object({{"steamTicket", Json::object({{"dlcAppIds", many}})}}).dump()))
+              .error.empty());
+    CHECK(Rig(config_text(section(), kProducts, R"({"steamTicket":{"dlcAppIds":["12",34]}})")).error.empty());
+    CHECK(Rig(config_text(section(), kProducts, kOwnershipIntegrity)).error.empty());
+    // No "steam" section at all: the judge has nothing to ask.
+    const Rig bare(R"({"products":{},"integrity":{"steamTicket":{}}})");
+    CHECK(bare.error.find("/integrity/steamTicket") != std::string::npos);
+    CHECK(bare.error.find("steam") != std::string::npos);
+}
+
+TEST_CASE(
+    "steamTicket judge: a bought app is owned and purchased, the player is the ticket's, and the proof is single use") {
+    OwnershipRig r;
+    r.ticket("a0a0", kNonce1);
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {};
+    const ValidatorResult a = r.g.ownership(kNonce1, "a0a0");
+    REQUIRE_MESSAGE(a.ok, why(a));
+    CHECK(a.payload["proofKind"] == "steamTicket");
+    CHECK(a.payload["owned"] == true);
+    CHECK(a.payload["ownershipKind"] == "purchased");
+    CHECK(a.payload["dlc"] == Json::array());
+    const Json& verdict = a.payload["verdict"];
+    CHECK(verdict["kind"] == "steamTicket");
+    CHECK(verdict["valid"] == true);
+    CHECK(verdict["trusted"] == true);
+    CHECK(verdict["steamId"] == kPlayer);
+    CHECK(verdict["appId"] == kApp);
+    CHECK(verdict["permanent"] == true);
+    CHECK_FALSE(verdict.contains("ownerSteamId"));
+    CHECK(verdict["checks"]["ticket"] == true);
+    CHECK(verdict["checks"]["identity"] == true);
+    CHECK(verdict["checks"]["ownsApp"] == true);
+    // Steam was asked with the publisher key, for this app and the identity the ticket was made for.
+    for (const auto& s : r.g.world.steam.requests()) {
+        CHECK(s.key == kKey);
+        if (s.path == "/ISteamUserAuth/AuthenticateUserTicket/v1/") {
+            CHECK(s.params.at("identity") == kNonce1);
+            CHECK(s.params.at("appid") == kApp);
+        }
+        if (s.path == "/ISteamUser/CheckAppOwnership/v2/") {
+            CHECK(s.params.at("steamid") == kPlayer);
+            CHECK(s.params.at("appid") == kApp);
+        }
+    }
+    // The journal keeps the verdict, never the ticket.
+    const std::string journal = testing::read_text(r.g.tmp.path / "data" / "ownership.jsonl");
+    CHECK(journal.find("\"proofKind\":\"steamTicket\"") != std::string::npos);
+    CHECK(journal.find("a0a0") == std::string::npos);
+    // The same ticket again (a replayed proof): refused before Steam is asked.
+    const int asked = r.steam_calls("AuthenticateUserTicket");
+    const ValidatorResult again = r.g.ownership(kNonce1, "a0a0");
+    CHECK_FALSE(again.ok);
+    CHECK(again.code == "proof_reused");
+    CHECK(r.steam_calls("AuthenticateUserTicket") == asked);
+}
+
+TEST_CASE("steamTicket judge: family sharing, a free licence and an app that is not owned each answer their own kind") {
+    OwnershipRig r;
+    r.ticket("b1b1", kNonce1);
+    r.ticket("b2b2", kNonce2);
+    r.ticket("b3b3", "steam-ownership-nonce-0003");
+    r.ticket("b4b4", "steam-ownership-nonce-0004");
+
+    // Borrowed from a relative: the licence's owner is another account (even though the licence is permanent).
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {true, false, false, kOther};
+    ValidatorResult shared = r.g.ownership(kNonce1, "b1b1");
+    REQUIRE_MESSAGE(shared.ok, why(shared));
+    CHECK(shared.payload["owned"] == true);
+    CHECK(shared.payload["ownershipKind"] == "familyShared");
+    CHECK(shared.payload["verdict"]["ownerSteamId"] == kOther);
+
+    // A licence that does not last (a free weekend, a timed trial): free.
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {false, false, true, ""};
+    ValidatorResult trial = r.g.ownership(kNonce2, "b2b2");
+    REQUIRE_MESSAGE(trial.ok, why(trial));
+    CHECK(trial.payload["owned"] == true);
+    CHECK(trial.payload["ownershipKind"] == "free");
+    CHECK(trial.payload["verdict"]["timedTrial"] == true);
+
+    // No licence: a verified answer that says the player does not have the app (never an error).
+    r.g.world.steam.licenses.clear();
+    ValidatorResult none = r.g.ownership("steam-ownership-nonce-0003", "b3b3");
+    REQUIRE_MESSAGE(none.ok, why(none));
+    CHECK(none.payload["owned"] == false);
+    CHECK(none.payload["ownershipKind"] == "unknown");
+    CHECK(none.payload["verdict"]["valid"] == true);
+    CHECK(none.payload["verdict"]["checks"]["ownsApp"] == false);
+
+    // Another player's ticket is judged for that player: the licence of kPlayer does not count for kOther.
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {};
+    r.ticket("b4b4", "steam-ownership-nonce-0004", kOther);
+    ValidatorResult other = r.g.ownership("steam-ownership-nonce-0004", "b4b4");
+    REQUIRE_MESSAGE(other.ok, why(other));
+    CHECK(other.payload["owned"] == false);
+    CHECK(other.payload["verdict"]["steamId"] == kOther);
+}
+
+TEST_CASE("steamTicket judge: a ticket Steam refuses, or one made for another request, is refused with Steam's reason "
+          "and a hint") {
+    OwnershipRig r;
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {};
+    r.ticket("c1c1", kNonce1);
+
+    const ValidatorResult unknown = r.g.ownership(kNonce1, "c2c2");  // a ticket Steam never issued
+    CHECK_FALSE(unknown.ok);
+    CHECK(unknown.code == "invalid_proof");
+    CHECK_FALSE(unknown.retryable);
+    CHECK(unknown.message.find("Invalid ticket") != std::string::npos);  // Steam's own words
+    CHECK(unknown.hint.find("nonce") != std::string::npos);
+    CHECK(r.steam_calls("CheckAppOwnership") == 0);
+
+    // The identity of the ticket is another request's nonce: Steam refuses it for this one, and the hint says why that can be.
+    const ValidatorResult mismatch = r.g.ownership(kNonce2, "c1c1");
+    CHECK_FALSE(mismatch.ok);
+    CHECK(mismatch.code == "invalid_proof");
+    CHECK(mismatch.hint.find("THIS request") != std::string::npos);
+    CHECK(mismatch.hint.find("platform.ownership()") != std::string::npos);
+    CHECK(r.steam_calls("CheckAppOwnership") == 0);
+
+    // A token that is not a ticket at all never reaches Steam.
+    const int asked = r.steam_calls("AuthenticateUserTicket");
+    const ValidatorResult text = r.g.ownership("steam-ownership-nonce-0003", "not hex!");
+    CHECK(text.code == "invalid_proof");
+    CHECK(r.steam_calls("AuthenticateUserTicket") == asked);
+
+    // A banned account is refused as it is on the purchase route.
+    r.g.world.steam.tickets["dead"] = {kPlayer, "steam-ownership-nonce-0004", true};
+    CHECK(r.g.ownership("steam-ownership-nonce-0004", "dead").code == "player_banned");
+
+    // A refused ticket was never accepted: the right ticket for the nonce is still good afterwards.
+    const ValidatorResult good = r.g.ownership(kNonce1, "c1c1");
+    CHECK_MESSAGE(good.ok, why(good));
+}
+
+TEST_CASE("steamTicket judge: Steam being down is a retryable 503, and the same proof can be sent again afterwards") {
+    OwnershipRig r;
+    r.ticket("d1d1", kNonce1);
+    r.g.world.steam.licenses[licence_key(kPlayer)] = {};
+
+    r.g.world.steam.httpStatus = 503;  // every call, ticket included
+    const ValidatorResult ticketDown = r.g.ownership(kNonce1, "d1d1");
+    CHECK_FALSE(ticketDown.ok);
+    CHECK(ticketDown.code == "store_unavailable");
+    CHECK(ticketDown.retryable);
+    r.g.world.steam.httpStatus = 200;
+
+    r.g.world.steam.ownershipStatus = 500;  // the ticket resolves, the ownership call fails
+    const ValidatorResult ownershipDown = r.g.ownership(kNonce1, "d1d1");
+    CHECK_FALSE(ownershipDown.ok);
+    CHECK(ownershipDown.code == "store_unavailable");
+    CHECK(ownershipDown.retryable);
+    CHECK(ownershipDown.message.find(kKey) == std::string::npos);
+    r.g.world.steam.ownershipStatus = 200;
+
+    r.g.world.down = true;  // no answer at all
+    CHECK(r.g.ownership(kNonce1, "d1d1").retryable);
+    r.g.world.down = false;
+
+    // Nothing was accepted, so nothing is spent: the same ticket and nonce are judged now.
+    const ValidatorResult back = r.g.ownership(kNonce1, "d1d1");
+    REQUIRE_MESSAGE(back.ok, why(back));
+    CHECK(back.payload["owned"] == true);
+}
+
+TEST_CASE("steamTicket judge: the DLC the configuration lists are asked one by one, and one that cannot be asked fails "
+          "the whole answer") {
+    const std::string integrity = R"({"steamTicket":{"dlcAppIds":["1001","1002",1003]}})";
+    GameAndValidator g(section().dump(), kProducts, integrity);
+    g.world.steam.tickets["e1e1"] = {kPlayer, kNonce1};
+    g.world.steam.tickets["e2e2"] = {kPlayer, kNonce2};
+    g.world.steam.licenses[licence_key(kPlayer)] = {};
+    g.world.steam.licenses[licence_key(kPlayer, "1002")] = {};
+    g.world.steam.licenses[licence_key(kPlayer, "1003")] = {true, false, false, kOther};
+
+    const ValidatorResult a = g.ownership(kNonce1, "e1e1");
+    REQUIRE_MESSAGE(a.ok, why(a));
+    CHECK(a.payload["owned"] == true);
+    REQUIRE(a.payload["dlc"].is_array());
+    CHECK(a.payload["dlc"] ==
+          Json::parse(R"([{"id":"1001","owned":false},{"id":"1002","owned":true},{"id":"1003","owned":true}])"));
+    CHECK(g.world.steam.count("CheckAppOwnership") == 4);  // the app and its three DLC
+    CHECK(testing::read_text(g.tmp.path / "data" / "ownership.jsonl").find("\"id\":\"1002\"") != std::string::npos);
+
+    // The device's own list is replaced by this one, so a DLC lookup that fails must not read as "not owned".
+    g.world.steam.ownershipStatus = 500;
+    const ValidatorResult down = g.ownership(kNonce2, "e2e2");
+    CHECK_FALSE(down.ok);
+    CHECK(down.code == "store_unavailable");
+    CHECK(down.retryable);
+}
+
+TEST_CASE(
+    "steamTicket judge: the DLC lookups of one proof share a budget, and a slow Steam fails the proof, retryable") {
+    const std::string integrity = R"({"steamTicket":{"dlcAppIds":["1001","1002","1003"]}})";
+    GameAndValidator g(section().dump(), kProducts, integrity);
+    g.world.steam.tickets["c1c1"] = {kPlayer, kNonce1};
+    g.world.steam.licenses[licence_key(kPlayer)] = {};
+    // A clock that moves 5 s at every look: the first DLC is asked (5 s since the start), the second is past the 8 s budget.
+    auto ticks = std::make_shared<std::atomic<long long>>(0);
+    SteamHooks hooks = steam_hooks();
+    hooks.clockMs = [ticks] { return ticks->fetch_add(5000); };
+    hooks.ownershipBudgetMs = 8000;
+    set_steam_hooks(std::move(hooks));
+    // The judge reads the hooks of the moment, so the proof below runs with this clock.
+    const ValidatorResult slow = g.ownership(kNonce1, "c1c1");
+    CHECK_FALSE(slow.ok);
+    CHECK(slow.code == "store_unavailable");
+    CHECK(slow.retryable);
+    CHECK(slow.message.find("too slowly") != std::string::npos);
+    CHECK(slow.hint.find("dlcAppIds") != std::string::npos);
+    CHECK(g.world.steam.count("CheckAppOwnership") == 2);  // the app and the first DLC, then it stopped
+
+    // Nothing was accepted: with the normal clock the same ticket is judged.
+    SteamHooks normal = steam_hooks();
+    normal.clockMs = nullptr;
+    normal.ownershipBudgetMs = 0;
+    set_steam_hooks(std::move(normal));
+    const ValidatorResult back = g.ownership(kNonce1, "c1c1");
+    REQUIRE_MESSAGE(back.ok, why(back));
+    CHECK(back.payload["dlc"].size() == 3);
+}
+
+TEST_CASE(
+    "steamTicket judge: with no judge in the integrity section the proof kind is refused and says how to add it") {
+    GameAndValidator g;  // a "steam" section and no "integrity"
+    g.world.steam.tickets["f1f1"] = {kPlayer, kNonce1};
+    const ValidatorResult r = g.ownership(kNonce1, "f1f1");
+    CHECK_FALSE(r.ok);
+    CHECK(r.code == "proof_kind_not_configured");
+    CHECK(r.hint.find("steamTicket") != std::string::npos);
+    CHECK(g.world.steam.count("AuthenticateUserTicket") == 0);
 }

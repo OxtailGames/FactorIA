@@ -40,9 +40,25 @@ struct SteamApi {
 // teaching message in `error`: where to get the library, which versions work.
 bool load_library(SteamApi& api, std::string& error);
 
-// Initialises Steam (SteamAPI_InitFlat, or SteamAPI_Init on old libraries), switches to manual callback dispatch and
-// looks the interfaces up. False with a teaching message in `error`.
-bool start_steam(SteamApi& api, std::string& error);
+// What the game asked of the start (export.steam, read in plugin.cpp): `enforced` is an exported game whose
+// export.steam.requireSteam is true, `appId` its export.steam.appId (0: none). Both false/0 is the development run and the
+// game that may run without Steam.
+struct StartPolicy {
+    u32 appId = 0;
+    bool enforced = false;
+};
+
+enum class StartOutcome {
+    Started,     // Steam is initialised and the interfaces are in `api`
+    Failed,      // `error` says why
+    Restarting,  // Steam was asked to start the game itself (SteamAPI_RestartAppIfNecessary answered true): quit at once
+};
+
+// Starts Steam: with an enforced policy that has an app id, SteamAPI_RestartAppIfNecessary first (before anything else of
+// Steam is touched, as Valve documents), then SteamAPI_InitFlat (or SteamAPI_Init on old libraries), manual callback
+// dispatch and the interfaces. Failed carries a teaching message in `error`; when the policy is enforced the message does
+// not say the game runs without Steam.
+StartOutcome start_steam(SteamApi& api, const StartPolicy& policy, std::string& error);
 
 // The warning for interfaces newer than the SDKs the plugin was checked against ("" when there are none).
 std::string newer_interfaces_warning(const SteamApi& api);

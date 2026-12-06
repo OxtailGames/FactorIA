@@ -16,6 +16,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/log.h"
 #include "fa/tooling/feedback_share.h"
+#include "fa/tooling/validator_integrity.h"
 
 namespace fa {
 
@@ -24,6 +25,7 @@ namespace stdfs = std::filesystem;
 namespace {
 
 constexpr const char* kJournalFile = "grants.jsonl";
+constexpr const char* kProofFile = "ownership.jsonl";
 constexpr const char* kJournalLock = "journal.lock";
 constexpr std::uint32_t kKeepAliveBlocks = 64;  // 64 blocks of 16 KiB = 1 MiB read between two refreshes
 
@@ -52,8 +54,9 @@ bool flush_to_disk(std::FILE* f) {
 }
 
 // What the journal keeps in memory of a grant: everything, but the integrity token (up to 16 KB) is reduced to its
-// hash. The file keeps the token as received.
+// hash and the verdict to its summary. The file keeps both as received.
 void compact(GrantRecord& r) {
+    if (!r.integrityVerdict.is_null()) r.integrityVerdict = integrity_summary(r.integrityVerdict);
     if (!r.integrityToken.empty()) r.integrityTokenHash = sha256_hex(r.integrityToken);
     r.integrityToken.clear();
     r.integrityToken.shrink_to_fit();
@@ -83,6 +86,7 @@ Json GrantRecord::to_json() const {
     if (!playerId.empty()) j["playerId"] = playerId;
     if (!integrityToken.empty()) j["integrityToken"] = integrityToken;
     if (!integrityChallenge.empty()) j["integrityChallenge"] = integrityChallenge;
+    if (!integrityVerdict.is_null()) j["integrityVerdict"] = integrityVerdict;
     if (!receiptHash.empty()) j["receiptHash"] = receiptHash;
     j["grantedAt"] = grantedAtMs;
     return j;
@@ -109,6 +113,7 @@ std::optional<GrantRecord> GrantRecord::from_json(const Json& j) {
     const auto kind = purchase_kind_from_name(type);
     if (!kind) return std::nullopt;
     r.kind = *kind;
+    if (const auto v = j.find("integrityVerdict"); v != j.end() && v->is_object()) r.integrityVerdict = *v;
     const auto q = j.find("quantity");
     if (q != j.end()) {
         if (!q->is_number_integer() || q->get<long long>() < 1 || q->get<long long>() > 1000000) return std::nullopt;
@@ -167,20 +172,22 @@ Result<std::unique_ptr<ValidatorJournal>> ValidatorJournal::open(const std::stri
         std::fclose(f);
     }
 #ifndef _WIN32
-    {
-        // The file is created readable by its owner only, but one that already exists keeps the mode it has (it holds
-        // player ids and integrity tokens): close it to the others and say so.
+    // The files are created readable by their owner only, but one that already exists keeps the mode it has (grants.jsonl holds
+    // player ids and integrity tokens, ownership.jsonl the nonces and verdicts of proofs): close it to the others and say so.
+    for (const char* name : {kJournalFile, kProofFile}) {
         std::error_code permissionError;
-        const auto status = stdfs::status(fs::os_path(dir / kJournalFile), permissionError);
+        const std::string file = fs::path_to_utf8(dir / name);
+        if (!stdfs::is_regular_file(fs::os_path(dir / name), permissionError)) continue;
+        const auto status = stdfs::status(fs::os_path(dir / name), permissionError);
         const auto others = stdfs::perms::group_all | stdfs::perms::others_all;
         if (!permissionError && (status.permissions() & others) != stdfs::perms::none) {
-            stdfs::permissions(fs::os_path(dir / kJournalFile), others, stdfs::perm_options::remove, permissionError);
-            const std::string text = permissionError ? "The journal " + j->path_ +
+            stdfs::permissions(fs::os_path(dir / name), others, stdfs::perm_options::remove, permissionError);
+            const std::string text = permissionError ? "The journal " + file +
                                                            " can be read by other users and its permissions could "
                                                            "not be changed (" +
                                                            permissionError.message() +
                                                            "): it holds player ids; run chmod 600 on it."
-                                                     : "The journal " + j->path_ +
+                                                     : "The journal " + file +
                                                            " could be read by other users: its permissions are now "
                                                            "owner-only (it holds player ids and integrity tokens).";
             FA_WARN("validator", "{}", text);
@@ -360,6 +367,40 @@ Result<GrantResult> ValidatorJournal::grant(const GrantRecord& candidate) {
     GrantResult r;
     r.record = std::move(kept);
     return r;
+}
+
+std::uint64_t& validator_proof_journal_limit() {
+    static std::uint64_t limit = ValidatorJournal::kMaxProofBytes;
+    return limit;
+}
+
+Result<void> ValidatorJournal::record_proof(const Json& line) {
+    std::string text = line.dump(-1, ' ', false, Json::error_handler_t::replace);
+    text.push_back('\n');
+    if (text.size() > kMaxLineBytes)
+        return make_error("The ownership record is " + std::to_string(text.size()) +
+                              " bytes, over the journal's line limit.",
+                          "The proof kind or the nonce the game sent is too large.");
+    const stdfs::path file = fs::path_from_utf8(dir_) / kProofFile;
+    ShareLock fileLock(share_env(), fs::path_from_utf8(dir_), -1, kJournalLock);
+    if (!fileLock.held()) return lock_error(fileLock);
+    std::error_code ec;
+    const std::uintmax_t size = stdfs::file_size(file, ec);
+    if (!ec && size >= validator_proof_journal_limit())
+        return make_error(
+            "The ownership journal '" + fs::path_to_utf8(file) + "' holds " + std::to_string(size) +
+                " bytes, its limit.",
+            "Archive ownership.jsonl in the data folder and start a new one (docs/platform/PLATFORM_VALIDATOR.md).");
+    std::FILE* f = open_append(file);
+    if (!f)
+        return make_error("Cannot open the ownership journal '" + fs::path_to_utf8(file) + "' for writing.",
+                          "Check the data folder's permissions.");
+    const bool written = std::fwrite(text.data(), 1, text.size(), f) == text.size() && flush_to_disk(f);
+    std::fclose(f);
+    if (!written)
+        return make_error("Cannot write the ownership journal '" + fs::path_to_utf8(file) + "' (disk full?).",
+                          "Free space in the data folder.");
+    return {};
 }
 
 Result<GrantResult> ValidatorJournal::extend(const std::string& store, const std::string& transactionId,

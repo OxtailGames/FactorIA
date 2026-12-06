@@ -52,7 +52,8 @@
  *   - The api pointer stays valid until the process ends: keep it for reply/fail/log.
  *   - The engine only grows this struct at its end and raises FA_PLUGIN_API_VERSION when it does; a plugin built
  *     against a newer header checks api->version before it uses a newer member (add_backend, resolve, reject and emit
- *     need version 2, add_text_input and submit_text version 3, set_device_fact version 4, set_command_capabilities version 5; a version 1 plugin keeps working unchanged).
+ *     need version 2, add_text_input and submit_text version 3, set_device_fact version 4, set_command_capabilities version 5, read_project_json, is_exported_game and request_quit
+ *     version 6; a version 1 plugin keeps working unchanged: the engine only adds members at the end of the struct).
  *   - Backends: answer each FaRequest exactly once; a second answer, or one for a game that has since ended, is
  *     ignored. resolve, reject and emit may be called from any thread. frame runs on the game thread.
  */
@@ -61,7 +62,7 @@
 
 #include <stdint.h>
 
-#define FA_PLUGIN_API_VERSION 5
+#define FA_PLUGIN_API_VERSION 6
 
 #if defined(_WIN32)
 #define FA_PLUGIN_EXPORT __declspec(dllexport)
@@ -104,7 +105,7 @@ typedef struct FaBackendDesc {
     const char* name; /* the backend's name: "steam", "apple"; the catalog's "ids" are keyed by it (required) */
     const char*
         services; /* JSON array of what it offers: "achievements","stats","leaderboards","cloudSave","purchases",
-                           * "overlay","presence","integrity","ads","remotePlay" (required; leave out
+                           * "overlay","presence","integrity","ads","remotePlay","ownership" (required; leave out
                            * what it does not offer: the engine then answers "unavailable") */
     /* Starts one request: method is "achievements.unlock", "purchases.buy", ... and args_json its arguments, with the
      * store's own id for the entry in "storeId" (docs/PLATFORM.md lists every method). Answer req with resolve() or
@@ -198,6 +199,32 @@ struct FaPluginApi {
      * writeProject} otherwise; a command that does file, network or process work of its own must declare it. Returns 0 when
      * done; otherwise the engine logged why (an unknown command or name). */
     int (*set_command_capabilities)(const FaPluginApi* api, const char* command, const char* capabilities_json);
+
+    /* Version 6: the game's own settings and how it starts. Check api->version >= 6 before using these. */
+
+    /* Read one value of the running game's factoria.json (an exported game reads the copy in its pack, where the export
+     * wrote its resolved settings, e.g. export.steam.requireSteam) as JSON text. json_pointer is an RFC 6901 pointer:
+     * "/export/steam" for an object, "/export/steam/appId" for a number, "" for the whole file; a key with "/" or "~" in it
+     * is written "~1" or "~0". The text is written to buffer (capacity bytes, ends with a NUL) and its length without the
+     * NUL is returned, so the caller can check it: when the length is >= capacity nothing was written except a NUL at
+     * buffer[0] (when capacity > 0), and the caller asks again with a buffer of length + 1 bytes (buffer may be NULL when
+     * capacity is 0, to ask the length). Negative answers, with the buffer left alone: -1 no such value, -2 the value's text
+     * is longer than 65536 bytes (read a smaller part of it), -3 the pointer is not a JSON pointer (it must be "" or start
+     * with "/"), -4 no game is loaded in this process. Read only: the plugin cannot change the file. Any thread. */
+    int (*read_project_json)(const FaPluginApi* api, const char* json_pointer, char* buffer, uint32_t capacity);
+    /* 1 when the game runs as an exported game: the player the export made, started on the game that came with it (the
+     * pack or game folder next to its executable). 0 in `factoria run`, the editor, tests and in a player pointed at some
+     * other folder. A plugin that must only restrict a shipped game (e.g. a store that requires its own launcher) checks it,
+     * so the development runs of the same project are never turned away. */
+    int (*is_exported_game)(const FaPluginApi* api);
+    /* Ask the engine to end the game at once, before its first frame (only inside the entry point; the engine reads it when
+     * the entry point returns, a later call changes nothing). exit_code becomes the process's exit code (0 = the game is
+     * not an error: a launcher restarted it elsewhere). message (may be NULL) is a sentence for the player, UTF-8, that the
+     * player shows in a message box where the platform has one, and writes to its log and standard error: say what happened
+     * and what to do ("Start the game from Steam."). A plugin that calls it should return nonzero from its entry point
+     * too. Only a shipped game obeys (is_exported_game is 1): in any other run the engine only logs the request, so a
+     * developer's run is never closed by it. */
+    void (*request_quit)(const FaPluginApi* api, int exit_code, const char* message);
 };
 
 typedef int (*FaPluginInitFn)(const FaPluginApi* api);

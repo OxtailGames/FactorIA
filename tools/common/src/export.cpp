@@ -379,6 +379,30 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
         }
         p.plugins.push_back({plugin.name, fs::path_from_utf8(build.value())});
     }
+    // export.steam (docs/exporting/EXPORTING_STORES.md, "Steam"): whether the game requires Steam, resolved here for what
+    // the pack ships. A development export never requires it; an explicit true without an app id was refused by the parser.
+    {
+        std::vector<std::string> shipped;
+        for (const Project::Plugin& plugin : p.plugins) shipped.push_back(plugin.name);
+        p.shipsSteamPlugin = project_ships_steam_plugin(generic(p.dir), *project, platform, &shipped);
+        const SteamExportSettings& steam = p.settings.steam;
+        p.requireSteam = steam.require_steam_for(o.release, p.shipsSteamPlugin);
+        if (o.release && p.shipsSteamPlugin && !steam.require_steam.has_value() && !steam.app_id)
+            warnings.push_back(
+                "requireSteam not applied: no export.steam.appId. A release export that ships the Steam plugin makes "
+                "the "
+                "game restart through Steam when it is started outside it, but that needs the game's app id: add "
+                "\"export\": {\"steam\": {\"appId\": <your app id>}} to factoria.json (the number in the store page "
+                "address, store.steampowered.com/app/<number>), or \"requireSteam\": false to silence this warning");
+        else if (steam.require_steam.value_or(false) && !p.requireSteam && o.release)
+            warnings.push_back("export.steam.requireSteam is true, but the " + platform +
+                               " export ships no Steam plugin (no plugin named \"steam\" or made from "
+                               "platforms/plugins/steam is built "
+                               "for " +
+                               platform +
+                               "): the game is not made to require Steam. Add the plugin (`factoria call "
+                               "platform.add_backend '{\"backend\": \"steam\"}'`), or remove requireSteam");
+    }
     if (platform != "web" && p.settings.icon_for(platform).empty())  // a web export has no icon to set
         warnings.push_back("No icon is set for " + platform +
                            ", so the app gets the platform's default icon. Set \"icon\" in "
@@ -1445,6 +1469,12 @@ Result<ExportReport> export_project(const ExportOptions& options) {
         }
     }
 
+    // export.steam as the export resolved it goes into the pack's factoria.json (after the strip above: it adds to that copy).
+    if (auto steam = stage_steam_settings(p, platform); !steam.ok()) {
+        remove_output(outRoot, keepGradle, ec);
+        return steam.error();
+    }
+
     report_packed_sizes(p, files, report);
     report_tool_only_calls(p, projectFiles, report);
     Result<void> r;
@@ -1586,7 +1616,10 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "factoria_player.wasm (the Emscripten player, found with `player`, else next to the factoria binary "
         "in web/, else installed by `setup.install` component players with platforms [\"web\"], else a web "
         "build of the engine source) and game.pak (the whole game, scripts as bytecode, always, whatever "
-        "`release` says), and <out>/<slug>-web.zip next to the folder holds the same with index.html at its "
+        "`release` says; with export.web allowedHosts or frameAncestors set the folder and the zip also hold "
+        "_headers and vercel.json, the frame-ancestors header for Netlify, Cloudflare Pages and Vercel, but not with "
+        "singleFile), and "
+        "<out>/<slug>-web.zip next to the folder holds the same with index.html at its "
         "root: upload it to itch.io as an HTML5 game (`artifact`, format \"zip\"; `mode` says where the "
         "player came from: explicit, package, installed or build). windows with `format` \"msix\" (or "
         "export.windows.format) also writes <out>/<slug>-windows.msix next to the folder, the package of the "

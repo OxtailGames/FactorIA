@@ -2354,6 +2354,49 @@ constexpr const char* kSchemaText =
             }
           }
         },
+)JSON"
+    R"JSON(        "steam": {
+          "type": "object",
+          "description": "Steam settings of the export (docs/exporting/EXPORTING_STORES.md, \"Steam\"). Read by the player from the game's own factoria.json, which a release export signs: an unsigned export (export.protect.sign false) can be edited by anyone.",
+          "properties": {
+            "appId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295,
+              "description": "The game's Steam app id (Steamworks partner site > your app; it is the number in store.steampowered.com/app/<number>). The Steam plugin hands it to Steam to restart the game through the Steam client when it was started outside it, which needs no steam_appid.txt. Default: none (a development run uses steam_appid.txt or the SteamAppId variable)."
+            },
+            "requireSteam": {
+              "type": "boolean",
+              "description": "true: the game does not run without Steam; started outside it, it restarts through the Steam client, or quits with a message when Steam is not installed or not running. Unset (the default) means true for a --release export that ships the engine's Steam plugin (a plugin named \"steam\", or one with the Steam plugin's src/steam_loader.cpp), false otherwise; a development export never requires it. Needs appId: true without one is an error. false lets a release build run outside Steam without platform services."
+            }
+          }
+        },
+        "web": {
+          "type": "object",
+          "description": "Web export settings (factoria export --platform web; docs/exporting/EXPORTING_WEB.md, \"Where the game may run\"). Read by the player from the game's own factoria.json, which a release export signs: an unsigned export can be edited by anyone, and a copy of the page on another host is only stopped for people who do not edit it, so this is a deterrent against casual re-hosting, not DRM.",
+          "properties": {
+            "allowedHosts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "An exact host (\"example.com\", \"games.example.com:8080\") or \"*.example.com\" for any subdomain. Case-insensitive; without a port, any port. No scheme and no path."
+              },
+              "description": "The hosts the web player runs on (the address bar's host, as the browser reports it). On any other host the player does not start the game and shows fallbackUrl or a message. Name the host a store serves the game from too (itch.io: an itch.zone address) and, for a store that frames it, frameAncestors. The developer's own computer (localhost, 127.0.0.1, [::1]) never needs an entry. A wildcard on a shared suffix (*.github.io) lets anyone host the game. Default: empty, any host."
+            },
+            "fallbackUrl": {
+              "type": "string",
+              "description": "The page the player sends people to when it runs on a host that allowedHosts does not list: an https URL (http only for localhost, 127.0.0.1 and [::1]). Default: empty, the player shows a message that names only the address it runs on (never the allowed hosts), with no link."
+            },
+            "frameAncestors": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "An origin: \"https://itch.io\", or with a wildcard \"https://*.itch.zone\". No path."
+              },
+              "description": "Origins that may show the game in an iframe; written as the frame-ancestors of the host headers the export generates (Netlify and Cloudflare Pages _headers, vercel.json). Default: empty, only the page's own origin."
+            }
+          }
+        },
         "windows": {
           "type": "object",
           "description": "Windows export settings (factoria export --platform windows).",
@@ -2572,6 +2615,15 @@ constexpr const char* kSchemaText =
                   "description": "Alias of the signing key inside the keystore (the -alias given to keytool), e.g. \"upload\"."
                 }
               }
+            },
+            "signingCerts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$",
+                "description": "A SHA-256 certificate fingerprint: 64 hex digits, colons optional (\"AA:BB:...\")."
+              },
+              "description": "SHA-256 fingerprints of certificates the game may be signed with besides the one the export itself signs with: chiefly the app signing key Google Play re-signs with (Play Console > your app > Test and release > Setup > App signing > \"App signing key certificate\"). The player compares the installed app's certificate with the ones the export recorded and these. Normalised to lower-case hex without colons. Default: none."
             }
           }
         },

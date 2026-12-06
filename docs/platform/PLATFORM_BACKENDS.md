@@ -97,7 +97,9 @@ folder. `add_backend` writes **480** (Spacewar, Valve's test app: any Steam acco
 stats and a leaderboard to try). For your own game put its app id there and sign in to an account that owns it. The
 plugin hands the number to Steam; **`factoria export` never copies `steam_appid.txt`**, because a game started from the
 Steam client gets its app id from Steam, and a shipped file would make it run as the wrong game. (A shipped game that is
-started outside Steam cannot start Steam and runs without platform services.)
+started outside Steam asks Steam to start it with the app id of `export.steam.appId` in `factoria.json`; a `--release`
+export that ships this plugin requires that by default, `export.steam.requireSteam` turns it off: see
+[EXPORTING_STORES.md](../exporting/EXPORTING_STORES.md#steam). The player enforces it from 0.45.0.)
 
 **Starting.** When the plugin loads it opens the library, starts Steam (`SteamAPI_InitFlat`, `SteamAPI_Init` on an older
 library), and takes over Steam's callbacks (manual dispatch: it calls Steam once per engine frame itself, never
@@ -105,6 +107,14 @@ library), and takes over Steam's callbacks (manual dispatch: it calls Steam once
 after Steam's own DLL is gone; Steam notices the process ending, and stats are stored every frame anyway). When Steam
 cannot start (it is not running, there is no app id, the library is missing or from another SDK) the plugin **logs why, with
 what to do** (a warning, not an error: `project.new_plugin` and `platform.add_backend` declare the plugin `optional`), and the game falls back: the fake backend in a development run, **none** in an exported game.
+**Unless the export requires Steam** (`export.steam.requireSteam`, an exported game only, plugin API 6): then the plugin
+first calls `SteamAPI_RestartAppIfNecessary(appId)` (before `SteamAPI_Init`, as Valve asks), and when Steam answers that it
+will start the game itself, the game quits at once with exit code 0; when Steam does not start (or its library is missing)
+the plugin logs the reason as an error and the game quits with exit code 1 and a message for the player ("This game must be
+started from Steam..."), with no fallback. The plugin reads `/export/steam` of the pack's `factoria.json` through the plugin
+API's `read_project_json` (EXTENDING.md, "G.4 The API"); in `factoria run`, the editor and tests it does nothing of
+this, so a development run is never restarted or closed. Nothing is started before the quit, but a windowed game's window
+may show for a moment. Never ship a `steam_appid.txt`: it disables the restart.
 `factoria call platform.state` shows the backend and `why`; `factoria call steam.status` shows what the plugin found (app id and
 where it came from, player, library and interface versions, overlay, Cloud).
 
@@ -383,6 +393,7 @@ the `id`s in an `achievements.list` or `purchases.products` answer the same way.
 | `ads.showRewarded` | `{ placement, adUnitId, type }` | `{ rewarded, reason? }` |
 | `ads.consent` | `{}` | `{ gdpr, tracking, canShowAds }` |
 | `integrity.token` | `{ challenge }` | `{ token }` (`token` is a string; the engine has checked `challenge` is 16 to 500 characters of URL-safe Base64) |
+| `ownership.get` | `{ nonce? }`: with a game validator (`platform.validator.url`) the engine sends a fresh `nonce` for the backend to bind into its proof (Steam: the identity of a web API session ticket); without one, `{}` | `{ owned, kind, dlc, source, proof? }`: `owned` is `true`, `false` or `null`; `kind` is `"purchased"`, `"familyShared"`, `"free"` or `"unknown"` (anything else becomes `"unknown"`); `dlc` is `[{ id, owned }]` (at most 1024 entries, ids of at most 256 bytes); `source` is a short text (default: the backend's name, `"steam"`). `proof` is optional: `{ kind: "playIntegrity" \| "appTransaction" \| "steamTicket", token }` (a non-empty string, up to 64 KiB), which the engine keeps apart from what scripts see and passes to the game's validator; the engine always sets `verified` itself (to `false` from a backend: only the validator's verdict sets it), so a backend never sends it. Steam answers with a `steamTicket` proof when it got a nonce and its library can make a web API ticket, and with none otherwise. |
 
 The C++ side is `fa/services/platform.h` (`PlatformBackend`, `PlatformServices`, `platform_methods()` with this table)
 and `fa/runtime/platform_backend.h` (the plugin adapter and the choice of backend). The fake backend

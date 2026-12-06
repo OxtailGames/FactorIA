@@ -13,6 +13,8 @@ The backend `"apple"` is a Swift plugin (`platforms/plugins/apple`, written into
 | `achievements`, `leaderboards` | Game Center | the sign-in sheet, the banners, global / around the player / friends boards. |
 | `overlay` | Game Center | `"achievements"`, `"leaderboards"` and `"friends"` through the Game Center access point. `"store"` is `unavailable`: `purchases.buy` shows the purchase sheet. |
 | `cloudSave` | iCloud key-value store | 1 MB and 1024 keys for the whole game. |
+| `integrity` | App Attest (DeviceCheck) | a token that vouches for the app and the device, for your server (the validator) to check. Real devices only: the Simulator answers `unavailable`. See "App Attest and ownership" below. |
+| `ownership` | StoreKit 2 `AppTransaction` | whether this Apple Account has this app (and which non-consumable DLC), with the signed record as the proof the validator checks. iOS 16 / macOS 13 and later. |
 
 Game Center has no stats and no presence: `platform.has("stats")` and `platform.has("presence")` are false and the engine
 answers those calls `unavailable`. Keep the numbers you need in `cloud.save` or on a leaderboard.
@@ -62,6 +64,8 @@ of the App ID, from the Apple Developer portal) signs the app with them ([EXPORT
 | `purchases.buy(id)` | Shows the purchase sheet. `purchased` (with `transactionId` and the JWS `receipt`), `cancelled`, or `pending` (Ask to Buy). `notAllowed` when Screen Time forbids purchases. The call waits as long as the player takes with the sheet, but gives up after 30 s when the App Store never shows it. |
 | `purchases.finish(transactionId)` | `Transaction.finish()`. The id must come from a `buy()` result, a `purchase` event or a `restore()` entry of this run. |
 | `purchases.restore()` | Syncs with the App Store (it may ask for the Apple Account password) and returns the verified entitlements: non-consumables and active subscriptions. |
+| `integrity.token(challenge)` | The App Attest token for the challenge your server made (see "App Attest and ownership"). `unavailable` where App Attest is not supported, `network` when Apple's attestation service cannot be reached (try again). |
+| `ownership.get()` | `{ owned, kind, dlc, source: "appstore", proof }` from the app's `AppTransaction` and the player's non-consumables (see "App Attest and ownership"). |
 | `overlay.open(page, id?)` | Opens the Game Center dashboard on the page (an `id` goes straight to that achievement or leaderboard on iOS 18 / macOS 15). Needs a signed-in player. |
 
 **Events.** `purchase` for a transaction that did not come from `buy()`: an Ask to Buy approval, a purchase made on another
@@ -103,6 +107,68 @@ file. Launching the app any other way (`build_ios.sh --run`, `simctl launch`, th
 products then come from the App Store (sandbox for development-signed builds, TestFlight for TestFlight builds). Game Center
 has no such file: a sign-in needs a real or sandbox Apple Account (on the simulator: Settings > Game Center).
 
+### App Attest and ownership
+
+**`integrity.token`** is App Attest. The first call makes a key in the device's Secure Enclave (`generateKey`), asks Apple to attest it
+(`attestKey`, which needs the internet: one call per install, bound to the first challenge) and keeps the key id, the attestation and
+that challenge in the keychain (`AfterFirstUnlockThisDeviceOnly`: they do not travel to another device). Every call then signs the
+challenge with the key (`generateAssertion`; the signed hash is SHA-256 of the challenge text's UTF-8 bytes) and answers
+`{ token }`, the base64url of this JSON:
+
+```json
+{ "v": 1, "kind": "appAttest", "keyId": "<base64>", "attestation": "<base64>", "attestationChallenge": "<the challenge of the first call>", "assertion": "<base64>" }
+```
+
+The attestation (about 5 KB) rides along every time, with the challenge it was made for, so a server that never saw the first call
+can still attest the key. The plugin judges nothing: your server does (the [validator](PLATFORM_VALIDATOR.md) checks the
+attestation chain to Apple's App Attestation root, the app id, the environment and the assertion's signature and counter).
+If Apple forgets the key (the app was reinstalled and the keychain item stayed, a restore) the plugin makes a new key and a new
+attestation once, by itself.
+
+What it needs:
+
+- The App ID has the **App Attest** capability (Certificates, Identifiers & Profiles) and the signed app carries the entitlement
+  `com.apple.developer.devicecheck.appattest-environment`. The plugin's `ios/plugin.json` and `macos/plugin.json` list it, and the
+  export decides its value: `production` in a `--release` export, `development` otherwise. An attestation says which of the two it
+  came from, and a server that expects production refuses a development one. A plugin written before this entitlement existed
+  (`plugins/apple/ios/plugin.json` without it) needs the line added by hand, or `platform.add_backend {"backend": "apple"}` run
+  again to write the newer template.
+- A real iPhone or iPad. The **Simulator does not support App Attest**: `integrity.token` rejects `unavailable`, and so do older
+  devices, some managed devices and a Mac below macOS 14 or without a signed app. On a Mac, App Attest also needs the
+  provisioning profile of the App ID (the entitlement is restricted, like Game Center's).
+- The internet at the first call of an install (Apple's attestation service). `network` is the answer when it cannot be
+  reached: try again; the key is kept.
+- A server that checks the token (the validator's ownership check reads this format). A token nobody verifies proves
+  nothing: it is made on the device and the game's own code could print any text.
+
+Three limits to know:
+
+- **The keychain.** The key id and the attestation are kept in the keychain (on macOS, the data protection keychain, the one iOS has,
+  so a Mac app never asks the player for a password). After a restart the keychain stays closed until the first unlock: a call then
+  rejects `unavailable` ("the keychain cannot be read now") and changes nothing. Any other keychain error (for example a missing
+  keychain entitlement, -34018) rejects `failed` with the error number and a hint about keychain access, and changes nothing either. It does not make a new key, because a second key
+  for the same install counts against Apple's limit. Unlock the device once and call again.
+- **The deadline.** The call that waits on Apple's servers (the key's first attestation) gives up after 25 seconds with `network`,
+  before the engine's 30 seconds for the whole request, so a hung call never keeps the next ones waiting. The key is kept and, when the
+  attestation was not stored (this deadline, a network error), the next call attests it again; once an attestation is stored the
+  next calls make assertions instead. A call the engine has already given up on stops at its next step; a key it has just made is still stored
+  first, so it is not lost (Apple limits new keys).
+- **The size.** A token is about 10 KB and the validator takes at most 16 KB. A larger one is never sent: the call rejects `failed`
+  with the size.
+
+`apple.status` lists `appAttestSupported` and, on macOS, a missing entitlement under `problems`.
+
+**`ownership.get`** reads StoreKit 2's `AppTransaction.shared`: the App Store's signed record that this Apple Account got this
+app. A record that verifies and is not revoked answers `owned: true`, `kind: "purchased"`, `source: "appstore"`. `AppTransaction`
+exists for every app the App Store delivered, free or paid, and has no family-sharing flag (that exists on the transactions of
+in-app purchases only), so the plugin never answers `free` or `familyShared`: the signed record in `proof`
+(`{ kind: "appTransaction", token: <the JWS> }`) is what your server reads. A record the App Store revoked (a refund) answers
+`owned: false`; one that does not verify on the device (a modified device) answers `owned: null` and still carries the proof, so the
+server decides. `dlc` lists the verified, not revoked **non-consumable** purchases the player holds, by the App Store's product id
+(`[{ id, owned: true }]`; products the player does not own are not listed). Subscriptions and consumables are not DLC. The record
+has no nonce: the game's challenge comes back in the server's answer. Where the App Store cannot be reached the call rejects
+(`network` or `unavailable`); below iOS 16 / macOS 13 it rejects `unavailable`.
+
 ### When something does not work: `apple.status`
 
 The plugin registers the command **`apple.status`** (from a script: `fa.call("apple.status", {})`): whether a Game Center
@@ -120,6 +186,8 @@ reject `unavailable` with a hint that points here.
 | No answer from Apple in 30 s (restore: 120 s) | `network`. |
 | iCloud signed out, or the entitlement missing | `unavailable` (cloud saves), naming the entitlement. |
 | Apple's servers cannot be reached | `network`. |
+| App Attest not supported (Simulator, old device) | `unavailable` from `integrity.token`, naming the Simulator. |
+| App Attest key rejected by Apple | A new key is made once; if that fails too, `failed`. |
 
 ### Manual checks
 
@@ -137,6 +205,12 @@ launches an app with the plugin linked. Before a release, on a device with a san
    event.
 6. Kill the app after a `buy` and before `finish`: the next run delivers the purchase as a `purchase` event.
 7. `cloud.save` on one device, `cloud.load` on another with the same iCloud account.
+8. `integrity.token` on a real device returns a token (the first call needs the internet), a second call returns one with the same
+   `keyId`, and your validator accepts both; on the Simulator it rejects `unavailable`. Delete the app, install it again and call
+   it once more: it makes a new key. These need a device, a signed build with the App Attest entitlement and the validator, so only a
+   person runs them (App Attest has no fake and no Simulator support).
+9. `ownership.get` in a TestFlight or App Store build returns `owned: true` with a `proof`; in an Xcode run the record is Xcode's
+   test one and the validator refuses it.
 
 Record what a real check finds in `ENGINE_FEEDBACK.json`.
 
@@ -150,6 +224,7 @@ the game by `platform.add_backend`) for **Android on a device with Google Play**
 | `purchases` | Play Billing 9.1 | consumables, non-consumables and subscriptions; pending payments; refunds. Always on. |
 | `overlay` | Play Games / Play Store | `"achievements"` and `"leaderboards"` (Play Games screens) and `"store"` (the game's Play Store page). Always on; `"friends"` is `unavailable`. |
 | `integrity` | Play Integrity 1.6 | a token that vouches for the app and the device: the generic service, this is its Android backend. Always on. |
+| `ownership` | Play Integrity 1.6 and the installer of the app | whether the player owns the game: the local hint plus, for the validator, a Play Integrity token ([Licensing](#licensing-with-play-integrity)). Always on. |
 | `achievements`, `leaderboards` | Play Games Services v2 22.1 | the sign-in prompt, Google's banners, all-time, daily and weekly public / around the player / friends boards. **Only with a Play Games project id** (below). |
 | `cloudSave` | Play Games Saved Games | one snapshot per cloud key. **Only with a Play Games project id.** |
 
@@ -174,7 +249,7 @@ an SDK or an NDK the command stops before writing anything, says which is missin
 
 | Argument | Meaning |
 |---|---|
-| `playGamesId` | The Play Games Services project id (digits: Play Console > Play Games Services > Setup and management > Configuration). Kept as it is when not passed; `""` turns Play Games off. A build without it offers `purchases`, `overlay` and `integrity` only. Export again after changing it. |
+| `playGamesId` | The Play Games Services project id (digits: Play Console > Play Games Services > Setup and management > Configuration). Kept as it is when not passed; `""` turns Play Games off. A build without it offers `purchases`, `overlay`, `integrity` and `ownership` only. Export again after changing it. |
 | `googleplayBuild` | `false` only writes and declares the plugin, to build later where the NDK is installed (the plugin's README has the commands). |
 
 The result lists the built `libraries` and `nextSteps`, with the ids of your catalog filled in. What only a person can do:
@@ -220,6 +295,17 @@ Google answers with its own ids: the engine maps the catalog ids to the `ids.goo
 | `purchases.restore()` | Returns what the player owns: non-consumables and active subscriptions of the catalog (consumables are used up). Waits up to 120 s. |
 | `overlay.open(page, id?)` | `"achievements"`: Google's achievements screen. `"leaderboards"`: all boards, or the one of `id`. `"store"`: the game's page in the Play Store app (a browser when there is none). The first two need Play Games on. |
 | `integrity.token(...)` | Asks Google for an integrity token for the challenge your server made (the Play Integrity nonce: URL-safe Base64, 16 to 500 characters, as section 2 says). Needs Google Play services and a Play Store; for an app that Play did not install it answers `unavailable` (`APP_NOT_INSTALLED`). |
+| `ownership.get({ nonce? })` | The installer of the app (`getInstallSourceInfo` on API 30 and later, `getInstallerPackageName` before): installed by Google Play (`com.android.vending`) answers `owned: true`, anything else (adb, another store, a file manager) `owned: null`; `kind` is `"unknown"` in both (the device cannot tell a bought app from a free or borrowed one; the validator's verdict can). `dlc` is always `[]`, `source` is `"googleplay"`. With a `nonce` (the engine sends one when `platform.validator.url` is set) the answer also carries `proof: { kind: "playIntegrity", token }`: the same classic Play Integrity request as `integrity.token`, with the nonce as it came. When Google cannot make the token (no Play services or Play Store, an app Play did not install, no network, no answer in 20 s) the answer goes out without a proof, and the log says so once; it never rejects for that. |
+
+#### Licensing with Play Integrity
+
+Google Play has no licence call that a game can trust on its own. The licence lives in the Play Integrity verdict: its `accountDetails.appLicensingVerdict` is `LICENSED` when the Google account on the device got the app from Play (bought or free). Only Google can decode the token, so `platform.ownership()` is `verified` only with the game's validator:
+
+1. In Play Console, link a Google Cloud project with the Play Integrity API enabled (Test and release > App integrity), as for `integrity.token`.
+2. Set `platform.validator.url` and the validator's `integrity.playIntegrity` section ([Play Integrity](PLATFORM_VALIDATOR_STORES.md#play-integrity)); the validator decodes the token with Google and answers `owned: true` only for a recognised app on a device it accepts with `appLicensingVerdict` `LICENSED`.
+3. The game calls `platform.ownership()`; the engine hands the plugin a fresh nonce, the plugin binds the Play Integrity token to it and the validator checks that nonce, so a token copied from another player cannot be replayed.
+
+Without a validator the answer is the device's own hint (`verified: false`): enough to be kind to honest players, never to guard something a server pays out. A build that Play did not install (adb, a sideloaded APK, a copy from another store) is `owned: null` on the device, and what happens next depends on Play: it may refuse the token (`APP_NOT_INSTALLED`, the `unavailable` of the `integrity.token` row: the answer goes out with no proof, unverified), or make one whose verdict is `UNLICENSED` or `UNEVALUATED` (the validator answers `owned: false`, verified). A game treats both as "not licensed", never as "licensed".
 
 **Events.** `purchase` for a purchase that did not come from `buy()`: a pending payment that completed, a purchase made on
 another device, a subscription renewal, or a purchase the last run did not finish. The plugin looks for them when the game
@@ -276,7 +362,7 @@ CI builds the C bridge for both ABIs, exports the plugin and checks that the APK
 (with Billing, Play Games and Play Integrity linked into the dex) and the merged manifest; the emulator job (an Android image
 with **no** Google Play) then starts that APK and checks that the plugin registered the backend in a real engine, that
 `googleplay.status` answers and that `signIn()` and `integrity.token` are answered through the C bridge and the Java code
-with a teaching `unavailable` (the table at the top of [MOBILE.md](../MOBILE.md)). The tests of the tooling cover the setup command (the NDK lookup, the project id, the `nextSteps`).
+with a teaching `unavailable`, and `platform.ownership()` with the local answer (`owned: null`, `kind: "unknown"`) (the table at the top of [MOBILE.md](../MOBILE.md)). The tests of the tooling cover the setup command (the NDK lookup, the project id, the `nextSteps`).
 What needs a Play Console app, a signed build and Google accounts is checked by hand before a release, on a phone with Google
 Play, the build installed from the internal testing track:
 
@@ -290,5 +376,6 @@ Play, the build installed from the internal testing track:
 6. Kill the app after a `buy` and before `finish`: the next run delivers the purchase as a `purchase` event.
 7. `cloud.save` on one phone, `cloud.load` on another with the same Google account.
 8. `integrity.token` returns a token that your server can decode.
+9. `platform.ownership()`: with a validator set and `integrity.playIntegrity` configured, the build installed from the testing track answers `verified: true`, `owned: true`; the same build installed with adb answers `owned: null` on the device, and then either no proof (`validatorError` absent, `verified: false`: Play refused the token with `APP_NOT_INSTALLED`) or the validator's verdict (`owned: false`, verified) when Play made a token anyway: both are right, depending on Play. The nonce path (a token bound to the engine's nonce, the 20 s limit, the answer without a proof when Google fails) has no automated test: on this build, also check that a phone without Play services or without a network still answers `platform.ownership()` with the device's own answer (and `verified: false`), and that the log carries one "answers without a Play Integrity proof" warning and no other when a good token came.
 
 Record what a real check finds in `ENGINE_FEEDBACK.json`.

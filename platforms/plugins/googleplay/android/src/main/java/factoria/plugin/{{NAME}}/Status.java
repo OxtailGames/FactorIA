@@ -30,7 +30,8 @@ final class Status {
         }
     }
 
-    private static String installer(PackageManager pm, String pkg) {
+    /** The package that installed this app (null when unknown, e.g. adb); {@code com.android.vending} is Google Play. */
+    static String installer(PackageManager pm, String pkg) {
         try {
             return Build.VERSION.SDK_INT >= 30 ? pm.getInstallSourceInfo(pkg).getInstallingPackageName() : pm.getInstallerPackageName(pkg);
         } catch (PackageManager.NameNotFoundException e) {

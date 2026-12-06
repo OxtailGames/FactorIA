@@ -77,7 +77,14 @@ set(steam_scenarios
     "not_running|steam not running*"
     "no_app_id|steam without app id*"
     "no_remote_play|steam without remote play*"
-    "exit|steam exit*")
+    "exit|steam exit*"
+    "restart|steam restart*"
+    "needs_steam|steam needs steam*"
+    "lost_library|steam lost library*"
+    "started_from_steam|steam started from steam*"
+    "optional|steam optional*"
+    "development|steam development*"
+    "without_restart|steam without restart*")
 foreach(scenario ${steam_scenarios})
     string(REPLACE "|" ";" parts "${scenario}")
     list(GET parts 0 scenario_name)
