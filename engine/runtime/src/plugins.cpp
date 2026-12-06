@@ -688,6 +688,9 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     for (const PluginSettings& ps : project.plugins) {
+        // An exported game that a plugin ended: the plugins after it are not initialised (a second store plugin would
+        // start its SDK in a process that is about to quit).
+        if (result.quit) break;
         const std::vector<std::string> platforms = project.plugin_platforms(ps);
         if (std::find(platforms.begin(), platforms.end(), platform) == platforms.end())
             continue;  // plugins.<name> undefined
@@ -785,6 +788,12 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
     }
     scripts.set_plugins(std::move(forScripts));
     return result;
+}
+
+void plugin_game_ended() {
+    std::lock_guard<std::mutex> lock(g_gameMutex);
+    g_gameSettings.reset();
+    g_gameExported = false;
 }
 
 std::vector<std::string> plugin_take_submitted_text() {

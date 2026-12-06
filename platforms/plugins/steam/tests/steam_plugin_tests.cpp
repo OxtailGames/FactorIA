@@ -1581,3 +1581,109 @@ TEST_CASE("steam exit: the plugin stores pending stats and shuts Steam down when
     stdfs::remove_all(log.parent_path(), ec);
 #endif
 }
+
+// ============================================================================= start policy on older engines =========
+// The plugin's entry point called with a FaPluginApi of our own, as an engine of another ABI version would: the engine
+// itself always offers version 6. Only an exported game on an engine with the version 6 accessors enforces requireSteam.
+namespace {
+
+struct FakeHost {
+    FaPluginApi api{};
+    std::string settings;  // what read_project_json answers for "/export/steam" ("" = no such value)
+    bool exported = true;
+    int quits = -1;  // the exit code request_quit was given (-1: it was not called)
+    std::string quitMessage;
+    std::vector<std::string> logs;
+};
+
+FakeHost* g_fakeHost = nullptr;
+
+int fake_ok_command(const FaPluginApi*, const FaCommandDesc*) { return 0; }
+int fake_ok_function(const FaPluginApi*, const FaFunctionDesc*) { return 0; }
+int fake_ok_backend(const FaPluginApi*, const FaBackendDesc*) { return 0; }
+void fake_log(const FaPluginApi*, int, const char* message) { g_fakeHost->logs.push_back(message ? message : ""); }
+int fake_exported(const FaPluginApi*) { return g_fakeHost->exported ? 1 : 0; }
+int fake_read(const FaPluginApi*, const char* pointer, char* buffer, std::uint32_t capacity) {
+    if (std::string(pointer) != "/export/steam" || g_fakeHost->settings.empty()) return -1;
+    const std::string& text = g_fakeHost->settings;
+    if (capacity <= text.size() || !buffer) return static_cast<int>(text.size());
+    std::copy(text.begin(), text.end(), buffer);
+    buffer[text.size()] = '\0';
+    return static_cast<int>(text.size());
+}
+void fake_quit(const FaPluginApi*, int code, const char* message) {
+    g_fakeHost->quits = code;
+    g_fakeHost->quitMessage = message ? message : "";
+}
+
+// Loads the plugin of `game` (the one file next to its mock library) and runs its entry point against `host`.
+int run_plugin_entry(const SteamGame& game, FakeHost& host, std::uint32_t version, bool withSettingsAccessors) {
+    g_fakeHost = &host;
+    host.api.version = version;
+    host.api.plugin = "steam";
+    host.api.platform = "test";
+    host.api.add_command = fake_ok_command;
+    host.api.add_function = fake_ok_function;
+    host.api.add_backend = fake_ok_backend;
+    host.api.log = fake_log;
+    host.api.request_quit = fake_quit;
+    host.api.read_project_json = withSettingsAccessors ? fake_read : nullptr;
+    host.api.is_exported_game = withSettingsAccessors ? fake_exported : nullptr;
+    const stdfs::path file = game.dir / "native" / "steam" / kPlatformDir / kPluginFile;
+    using Entry = int (*)(const FaPluginApi*);
+#if defined(_WIN32)
+    stdfs::path full = stdfs::absolute(file);
+    full.make_preferred();
+    HMODULE h =
+        LoadLibraryExW(full.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    Entry entry = h ? reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(h, "fa_plugin_init"))) : nullptr;
+#else
+    void* h = dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL);
+    Entry entry = h ? reinterpret_cast<Entry>(dlsym(h, "fa_plugin_init")) : nullptr;
+#endif
+    REQUIRE_MESSAGE(entry != nullptr, "cannot load the Steam plugin " << file.generic_string());
+    return entry(&host.api);
+}
+
+}  // namespace
+
+TEST_CASE("steam start policy: an engine without the version 6 accessors never enforces requireSteam") {
+    const std::string enforced = R"({"appId":480,"requireSteam":true})";
+    {  // plugin API 5: no read_project_json, no is_exported_game, no request_quit: the plugin behaves as it always did
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 5, true) == 1);  // Steam did not start: the game goes on without it
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6 with the accessors null (a host that skipped them): the same
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 6, false) == 1);
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6 with the accessors and an exported game: it quits (Steam took over the start: exit code 0)
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        CHECK(run_plugin_entry(game, host, 6, true) == 1);
+        CHECK(host.quits == 0);
+        CHECK(game.mock->called("RestartAppIfNecessary 480"));
+    }
+    {  // version 6, not an exported game: not enforced
+        SteamGame game(Library::Current, "");
+        game.mock->set(Json{{"initMode", "norunning"}, {"restartAnswer", true}});
+        FakeHost host;
+        host.settings = enforced;
+        host.exported = false;
+        CHECK(run_plugin_entry(game, host, 6, true) == 1);
+        CHECK(host.quits == -1);
+        CHECK_FALSE(game.mock->called("RestartAppIfNecessary 480"));
+    }
+}

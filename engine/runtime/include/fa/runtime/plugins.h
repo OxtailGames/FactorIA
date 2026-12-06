@@ -106,6 +106,10 @@ PluginInstall install_plugins(const ProjectSettings& project, const std::string&
                               const std::string& libraryDir, CommandRegistry& commands, ScriptSystem& scripts,
                               const PluginGate& gate = {});
 
+// Engine::shutdown calls it: what api->read_project_json and api->is_exported_game answer is forgotten (-4 and 0, "no
+// game is loaded in this process") until the next engine installs its plugins.
+void plugin_game_ended();
+
 // The texts plugins handed back with api->submit_text since the last call, oldest first. The engine takes them once per
 // frame and gives them to the TextField that took the platform keyboard (UiSystem::submit_text).
 std::vector<std::string> plugin_take_submitted_text();

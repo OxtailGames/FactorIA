@@ -64,9 +64,11 @@ In `factoria.json` set `"export": {"steam": {"appId": <your app id>}}`. A `--rel
 requires Steam by default (`export.steam.requireSteam`; `false` turns it off, and without an `appId` it is off, with a
 warning at export time): the export writes the effective `requireSteam` and `appId` into the `factoria.json` of the pack, and
 the plugin (plugin API 6, an exported game only) reads them when it loads. A game started outside Steam first calls
-`SteamAPI_RestartAppIfNecessary(appId)`: Steam then starts the game itself and this copy quits at once (exit code 0). When Steam
-does not start (not running, no licence for the app, the library missing) the game quits (exit code 1) with "This game must be
-started from Steam", and the log has the reason. The window may show for a moment, because plugins load after it opens. On
+`SteamAPI_RestartAppIfNecessary(appId)`. When it answers true (as a rule Steam is running and the account has the app: Steam
+then starts the game itself) this copy quits at once with exit code 0 and no message, so a player with Steam running but no
+licence usually sees the game restart through Steam, not an error (what Steam then does is Steam's own: check Valve's
+documentation of that call). When it answers false and Steam still does not start (not running, the library missing) the game
+quits (exit code 1) with "This game must be started from Steam", and the log has the reason. The window may show for a moment, because plugins load after it opens. On
 macOS and Linux the sentence goes to the log and standard error; Windows shows a message box when the game has no console.
 `factoria run`, the editor and the tests never restart or quit. This keeps a copy that did not come from Steam from running; it
 is not copy protection: for that use Valve's DRM wrapper on the uploaded build in the Steamworks partner site.

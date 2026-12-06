@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <cstdint>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -402,6 +403,9 @@ TEST_CASE(
         REQUIRE(length > 0);
         CHECK(std::string(whole).find("\"name\":\"Plugins\"") != std::string::npos);
         engine.shutdown();
+        // The game ended: no game is loaded in this process, as the header says.
+        CHECK(g_seen.api->read_project_json(g_seen.api, "", whole, sizeof whole) == -4);
+        CHECK(g_seen.api->is_exported_game(g_seen.api) == 0);
     }
 }
 
@@ -655,4 +659,102 @@ TEST_CASE("plugins: factoria.json errors name the field and say how to fix it") 
     bad = load(R"(["steam"])");
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("#/plugins: expected an object") != std::string::npos);
+}
+
+namespace {
+
+int g_firstQuitInits = 0;
+int g_afterQuitInits = 0;
+
+// What a plugin built against ABI version 5 sees: the members of FaPluginApi up to set_command_capabilities, in the same
+// order. A host of a newer version only adds members at the end, so this prefix must keep working.
+struct FaPluginApiV5 {
+    uint32_t version;
+    const char* plugin;
+    const char* platform;
+    void* host;
+    int (*add_command)(const FaPluginApi*, const FaCommandDesc*);
+    int (*add_function)(const FaPluginApi*, const FaFunctionDesc*);
+    void (*reply)(FaCall*, const char*);
+    void (*fail)(FaCall*, const char*, const char*);
+    void (*log)(const FaPluginApi*, int, const char*);
+    void* (*native_handle)(const char*);
+    int (*add_backend)(const FaPluginApi*, const FaBackendDesc*);
+    void (*resolve)(FaRequest*, const char*);
+    void (*reject)(FaRequest*, const char*, const char*, const char*);
+    void (*emit)(const FaPluginApi*, const char*, const char*);
+    int (*add_text_input)(const FaPluginApi*, FaTextInputHandler, void*);
+    void (*submit_text)(const FaPluginApi*, const char*);
+    void (*set_device_fact)(const FaPluginApi*, const char*, int);
+    int (*set_command_capabilities)(const FaPluginApi*, const char*, const char*);
+};
+
+const FaPluginApiV5* g_v5 = nullptr;
+
+void v5_hello(FaCall* call, const char*, void*) { g_v5->reply(call, "\"old\""); }
+
+int v5_init(const FaPluginApi* host) {
+    const auto* api = reinterpret_cast<const FaPluginApiV5*>(host);
+    g_v5 = api;
+    CHECK(offsetof(FaPluginApiV5, set_command_capabilities) == offsetof(FaPluginApi, set_command_capabilities));
+    CHECK(offsetof(FaPluginApiV5, set_device_fact) == offsetof(FaPluginApi, set_device_fact));
+    FaCommandDesc hello = {"oldie.hello", "Say hello.", "Returns a string.", nullptr, 1, v5_hello, nullptr};
+    if (api->add_command(host, &hello) != 0) return 1;
+    if (api->set_command_capabilities(host, "oldie.hello", R"(["read"])") != 0) return 1;
+    api->log(host, 1, "a version 5 plugin loaded");
+    return 0;
+}
+
+}  // namespace
+
+TEST_CASE("plugins: a plugin built against ABI version 5 keeps working on this host") {
+    fa_register_static_plugin("oldie", v5_init);
+    Game game(R"({"oldie": {"path": "native/oldie"}})");
+    Engine engine;
+    std::string err;
+    REQUIRE_MESSAGE(engine.init(game.cfg(), nullptr, &err), err);
+    CHECK(g_v5 != nullptr);
+    CommandResult r = engine.commands().call("oldie.hello", Json::object());
+    REQUIRE(r.ok);
+    CHECK(r.result == "old");
+    engine.shutdown();
+}
+
+TEST_CASE("plugins: after a plugin ended an exported game the plugins after it are not initialised") {
+    fa_register_static_plugin("aaquit", [](const FaPluginApi* api) {
+        ++g_firstQuitInits;
+        api->request_quit(api, 3, "Stop here.");
+        return 1;
+    });
+    fa_register_static_plugin("zzafter", [](const FaPluginApi*) {
+        ++g_afterQuitInits;
+        return 0;
+    });
+    Game game(R"({"aaquit": {"path": "native/aaquit"}, "zzafter": {"path": "native/zzafter"}})");
+    EngineConfig cfg = game.cfg();
+    cfg.exportedPlayer = true;
+    Engine engine;
+    std::string err;
+    CHECK_FALSE(engine.init(cfg, nullptr, &err));
+    REQUIRE(engine.startup_quit().has_value());
+    CHECK(engine.startup_quit()->exitCode == 3);
+    CHECK(g_firstQuitInits == 1);
+    CHECK(g_afterQuitInits == 0);
+    engine.shutdown();
+}
+
+TEST_CASE("plugins: a headless run of a game a plugin ended exits with the plugin's code") {
+    fa_register_static_plugin("quitzero", [](const FaPluginApi* api) {
+        api->request_quit(api, 0, nullptr);  // a launcher restarted the game elsewhere: not a failure
+        return 1;
+    });
+    Game game(R"({"quitzero": {"path": "native/quitzero"}})");
+    EngineConfig cfg = game.cfg();
+    cfg.exportedPlayer = true;
+    HeadlessRunOptions options;
+    options.frames = 1;
+    Json report;
+    CHECK(run_headless(cfg, options, &report) == 0);
+    CHECK(report["error"].get<std::string>().find("a plugin ended the game before it started") != std::string::npos);
+    CHECK(report["exitCode"] == 0);
 }

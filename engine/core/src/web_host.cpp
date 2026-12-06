@@ -20,12 +20,14 @@ bool is_hex(char c) { return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' 
 
 int hex_value(char c) { return is_digit(c) ? c - '0' : (c | 0x20) - 'a' + 10; }
 
-// '@', '/', '\\', '?', '#', a space, a control byte or a byte over 0x7e: what a host never holds, and what turns "a@b" or
-// "evil.com/@a.example.com" into something other than the host it ends with.
+// Anything but a letter, a digit and . - _ (a host name), '*' (an entry's wildcard), ':' (the port, or the groups of an IPv6
+// address) and '[' ']' (its brackets): what a host never holds. A whitelist, so "a@b", "evil.com/@a.example.com" and
+// "evil.com%2f.example.com" (a percent-encoded slash) are never taken for the host they end with.
 bool has_non_host_byte(std::string_view s) {
     for (char c : s) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        if (u <= ' ' || u >= 0x7f || c == '@' || c == '/' || c == '\\' || c == '?' || c == '#') return true;
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '.' || c == '-' ||
+                        c == '_' || c == '*' || c == ':' || c == '[' || c == ']';
+        if (!ok) return true;
     }
     return false;
 }

@@ -172,8 +172,9 @@ bool start_game(WindowedState& st) {
     if (!st.ok) {
         if (const auto& quit = st.engine.startup_quit()) {
             // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
-            FA_INFO("engine", "The game ends before it starts: {}",
-                    quit->message.empty() ? "a plugin asked for it" : quit->message);
+            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
+            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
+                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
             if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
             st.exitCode = quit->exitCode;
         } else {
@@ -681,6 +682,16 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     std::size_t errorsBefore = error_count();
     std::string err;
     if (!engine.init(effective, nullptr, &err)) {
+        if (const auto& quit = engine.startup_quit()) {
+            // A plugin ended the game before it started (a store's own launcher): its exit code is the run's (0 when the
+            // plugin restarted the game elsewhere, which is not a failure).
+            report["error"] = "a plugin ended the game before it started: " +
+                              (quit->message.empty() ? "'" + quit->plugin + "' asked for it (exit code " +
+                                                           std::to_string(quit->exitCode) + ")"
+                                                     : quit->message);
+            FA_INFO("engine", "{}", report["error"].get<std::string>());
+            return finish(quit->exitCode);
+        }
         report["error"] = err;
         return finish(2);
     }

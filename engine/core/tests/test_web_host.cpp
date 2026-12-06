@@ -63,6 +63,8 @@ TEST_CASE("web host: a host that is not a host is allowed by nothing") {
     CHECK_FALSE(allowed("b\xc3\xbc"
                         "cher.example.com",
                         list));
+    CHECK_FALSE(allowed("evil.com%2f.example.com", list));  // a percent-encoded slash is no slash, and no host byte
+    CHECK_FALSE(allowed("evil.com%40.example.com", list));
     CHECK_FALSE(allowed("a.example.com:80:80", list));
     CHECK_FALSE(allowed("a.example.com:", list));
     CHECK(allowed("a.example.com", list));
@@ -99,6 +101,8 @@ TEST_CASE("web host: IPv6 is compared in its canonical form") {
     CHECK_FALSE(canonical_ipv6("fe80::1%eth0").has_value());
     CHECK_FALSE(canonical_ipv6("1.2.3.4").has_value());
     CHECK_FALSE(canonical_ipv6("::1.2.3").has_value());
+    CHECK(canonical_ipv6("::1.2.3.4") == "::102:304");
+    CHECK(canonical_ipv6("1:2:3:4:5:6:1.2.3.4") == "1:2:3:4:5:6:102:304");
     CHECK(allowed("[::1]", {"[0:0:0:0:0:0:0:1]"}));
     CHECK(allowed("[0:0:0:0:0:0:0:1]:3000", {"[::1]"}));
     CHECK_FALSE(allowed("[::1", {"[::1]"}));
@@ -109,6 +113,7 @@ TEST_CASE("web host: a wildcard never covers an IP address") {
     CHECK_FALSE(allowed("a.1.2.3", {"*.1.2.3"}));
     CHECK_FALSE(allowed("9.1.2.3", {"*.1.2.3"}));
     CHECK_FALSE(allowed("9.1.2.3.4", {"*.1.2.3.4"}));
+    CHECK_FALSE(allowed("a.example.1", {"*.example.1"}));  // the last label is numeric: a browser reads it as an address
     CHECK(allowed("a.example.com", {"*.example.com"}));
     CHECK(allowed("a.example.c0m", {"*.example.c0m"}));
 }
@@ -222,6 +227,14 @@ TEST_CASE("web access rules: read from the project's factoria.json as written, w
     CHECK(r.allowedHosts == std::vector<std::string>{"a.example", "*.b.example"});
     CHECK(r.frameAncestors == std::vector<std::string>{"https://itch.io"});
     CHECK(r.fallbackUrl == "https://example.com/play");
+    // Mixed types: only the strings of each list are read, in order; a list of the wrong type is skipped as a whole.
+    WebAccessRules mixed =
+        web_access_rules(parse_json(R"({"export": {"web": {"allowedHosts": [null, "a.example", {}, true, "b.example"],
+            "frameAncestors": [1, "https://itch.io", ["x"]], "fallbackUrl": ["https://example.com"]}}})")
+                             .value());
+    CHECK(mixed.allowedHosts == std::vector<std::string>{"a.example", "b.example"});
+    CHECK(mixed.frameAncestors == std::vector<std::string>{"https://itch.io"});
+    CHECK(mixed.fallbackUrl.empty());
 
     CHECK_FALSE(web_access_rules(Json::object()).active());
     CHECK_FALSE(web_access_rules(Json::array()).active());

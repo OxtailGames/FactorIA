@@ -343,6 +343,77 @@ TEST_CASE(
     CHECK(answers[0].result.size() == 2);
 }
 
+namespace {
+
+// Three purchases that the store still holds unfinished, so a restore has three entries (the middle one is the one the cases
+// below break). Returns the number of gate requests made so far.
+std::size_t buy_three(Game& g) {
+    for (const char* id : {"remove_ads", "extra_levels", "gems_100"}) {
+        g.start_held("purchases.buy", Json::object({{"id", id}}));
+        g.settle();
+        g.gate->answer(ScriptedGate::granted(g.gate->held[g.gate->answered].request));
+        REQUIRE(g.settle().size() == 1);
+    }
+    return g.gate->held.size();
+}
+
+}  // namespace
+
+TEST_CASE("purchase gate: a restore whose middle entry has no token sends it without and goes on with the next") {
+    Game g;
+    g.gate->challenge = "AAAAAAAAAAAAAAAAAAAAAA";
+    const std::size_t before = buy_three(g);
+    const std::uint64_t id = g.start_held("purchases.restore", Json::object());
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 1);
+    // The first entry had its token; the second entry's token request fails.
+    REQUIRE(g.fake().respond("integrity.token", Json::object({{"error", "failed"}})).ok());
+    const PurchaseGateRequest first = g.gate->answer(ScriptedGate::granted(g.gate->held[before].request));
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 2);
+    const PurchaseGateRequest second = g.gate->held[before + 1].request;
+    CHECK_FALSE(first.integrityToken.empty());
+    CHECK(second.integrityToken.empty());  // sent without a token: nothing rides along
+    CHECK(second.integrityChallenge.empty());
+    g.gate->answer(ScriptedGate::granted(second));
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 3);  // the sequence went on
+    const PurchaseGateRequest third = g.gate->held[before + 2].request;
+    CHECK_FALSE(third.integrityToken.empty());
+    CHECK(third.transactionId != second.transactionId);
+    g.gate->answer(ScriptedGate::granted(third));
+    const auto answers = g.settle();
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].id == id);
+    CHECK(answers[0].ok);
+}
+
+TEST_CASE("purchase gate: a restore entry that times out in Sent leaves the next one to ask for its own token") {
+    Game g;
+    double now = 1000.0;
+    g.ps.set_clock([&now] { return now; });
+    g.gate->challenge = "AAAAAAAAAAAAAAAAAAAAAA";
+    const std::size_t before = buy_three(g);
+    const std::uint64_t id = g.start_held("purchases.restore", Json::object());
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 1);
+    g.gate->answer(ScriptedGate::granted(g.gate->held[before].request));
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 2);  // the middle entry is with the gate, which never answers
+    const PurchaseGateRequest middle = g.gate->held[before + 1].request;
+    now += 10.0 + kPlatformGateGraceSeconds + 1.0;  // timeoutMs 10000 in the catalog
+    g.settle();
+    REQUIRE(g.gate->held.size() == before + 3);  // the last entry asked its token and was sent
+    const PurchaseGateRequest last = g.gate->held[before + 2].request;
+    CHECK_FALSE(last.integrityToken.empty());
+    CHECK(last.integrityToken != middle.integrityToken);
+    CHECK(last.transactionId != middle.transactionId);
+    g.gate->answer(ScriptedGate::granted(last));
+    const auto answers = g.settle();
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0].id == id);
+}
+
 TEST_CASE("purchase gate: a gate that is replaced or a session that is reset drops the purchases waiting for it") {
     Game g;
     g.start_held("purchases.buy", kBuy);
