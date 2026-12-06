@@ -1072,6 +1072,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     auto fail = [&](const std::string& msg, bool log = true) {
         if (log) FA_ERROR("engine", "{}", msg);
         if (error) *error = msg;
+        plugin_game_ended();  // plugins may be installed already: read_project_json must stop answering for this game
         if (startedHere) {  // init failed after the pool started: its jobs end, then its reference goes back
             if (I.loader) I.loader->stop(nullptr);
             if (auto w = I.jobOwner.wait(); !w) FA_ERROR("engine", "{}", w.error().to_string());

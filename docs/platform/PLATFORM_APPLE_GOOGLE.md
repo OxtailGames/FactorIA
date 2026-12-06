@@ -145,12 +145,14 @@ Three limits to know:
 
 - **The keychain.** The key id and the attestation are kept in the keychain (on macOS, the data protection keychain, the one iOS has,
   so a Mac app never asks the player for a password). After a restart the keychain stays closed until the first unlock: a call then
-  rejects `unavailable` ("the keychain cannot be read now") and changes nothing. It does not make a new key, because a second key
+  rejects `unavailable` ("the keychain cannot be read now") and changes nothing. Any other keychain error (for example a missing
+  keychain entitlement, -34018) rejects `failed` with the error number and a hint about keychain access, and changes nothing either. It does not make a new key, because a second key
   for the same install counts against Apple's limit. Unlock the device once and call again.
 - **The deadline.** The call that waits on Apple's servers (the key's first attestation) gives up after 25 seconds with `network`,
   before the engine's 30 seconds for the whole request, so a hung call never keeps the next ones waiting. The key is kept and, when the
   attestation was not stored (this deadline, a network error), the next call attests it again; once an attestation is stored the
-  next calls make assertions instead. A call the engine has already given up on stops at its next step and stores nothing.
+  next calls make assertions instead. A call the engine has already given up on stops at its next step; a key it has just made is still stored
+  first, so it is not lost (Apple limits new keys).
 - **The size.** A token is about 10 KB and the validator takes at most 16 KB. A larger one is never sent: the call rejects `failed`
   with the size.
 

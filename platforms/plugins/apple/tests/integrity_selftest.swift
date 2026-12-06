@@ -180,6 +180,10 @@ struct SelfTest {
             p.attestError = dcError(AppAttestError.invalidInput)
             let i = await failure { _ = try await Integrity(provider: p, store: FakeStore()).token(challenge: nonceA) }
             check(i?.code == .failed, "invalidInput is `failed`")
+            let missing = KeychainStore.unreadable(-34018)
+            check(missing.code == .failed && missing.hint?.contains("keychain access") == true,
+                  "a keychain error other than a locked device is `failed` with the entitlement hint")
+            check(KeychainStore.unreadable(errSecInteractionNotAllowed).code == .unavailable, "a locked keychain is `unavailable`")
             let refusing = FakeStore()
             refusing.refuse = true
             p.attestError = nil
