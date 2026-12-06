@@ -51,6 +51,8 @@ struct StyleGuide {
     std::string lightDirectionName;       // the name it was written as ("upper-left"), empty when written as degrees
     std::optional<double> texelsPerUnit;  // texture pixels per world unit
     std::optional<bool> pixelArt;
+    std::optional<int>
+        maxColorsPerSprite;  // the most distinct visible colours one picture may use (2..256; a retro colour limit)
     std::optional<StyleRange> value;       // brightness (HSV value) of the asset's darkest and lightest pixels
     std::optional<StyleRange> saturation;  // mean HSV saturation of the asset's visible pixels
     std::optional<StyleAudio> audio;

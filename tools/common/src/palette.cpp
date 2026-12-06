@@ -6,6 +6,7 @@
 #include <set>
 #include <unordered_map>
 
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -27,7 +28,37 @@ Result<std::array<std::uint8_t, 3>> parse_colour(const std::string& text, std::s
     return std::array<std::uint8_t, 3>{byte(c.r), byte(c.g), byte(c.b)};
 }
 
+bool is_palette_file_name(const std::string& path) {
+    const std::string lower = to_lower(path);
+    return ends_with(lower, ".pal") || ends_with(lower, ".gpl") || ends_with(lower, ".hex") || ends_with(lower, ".txt");
+}
+
 }  // namespace
+
+RgbPalette to_rgb_palette(const Palette& palette) {
+    RgbPalette out;
+    out.reserve(palette.colors.size());
+    for (const PaletteColor& c : palette.colors) out.push_back({c.r, c.g, c.b});
+    return out;
+}
+
+Result<Palette> read_palette(std::string_view nameOrPath) {
+    if (const Palette* builtin = builtin_palette(nameOrPath)) return *builtin;
+    const std::string path(nameOrPath);
+    auto bytes = fs::read_bytes(path);
+    if (!bytes) {
+        if (path.find('.') == std::string::npos && path.find('/') == std::string::npos)
+            return make_error(std::format("'{}' is not a built-in palette and no file has that name", path),
+                              did_you_mean(path, builtin_palette_names()) +
+                                  " Built-in palettes: " + join(builtin_palette_names(), ", ") +
+                                  ". Or give the project-relative path of a .pal, .gpl, .hex or image file.");
+        return make_error(std::format("The palette file '{}' cannot be read: {}", path, bytes.error().message),
+                          bytes.error().hint.empty()
+                              ? "Give the project-relative path of a .pal, .gpl, .hex or image file."
+                              : bytes.error().hint);
+    }
+    return load_palette(std::span<const std::uint8_t>(bytes->data(), bytes->size()), path);
+}
 
 Result<RgbPalette> load_palette(const Json& spec, const ImportLimits& limits) {
     RgbPalette palette;
@@ -39,6 +70,11 @@ Result<RgbPalette> load_palette(const Json& spec, const ImportLimits& limits) {
             if (!c) return c.error();
             palette.push_back(*c);
         }
+    } else if (spec.is_string() &&
+               (builtin_palette(spec.get<std::string>()) != nullptr || is_palette_file_name(spec.get<std::string>()))) {
+        auto named = read_palette(spec.get<std::string>());
+        if (!named) return named.error();
+        palette = to_rgb_palette(*named);
     } else if (spec.is_string()) {
         const std::string path = spec.get<std::string>();
         auto img = load_image(path, limits);
@@ -59,7 +95,8 @@ Result<RgbPalette> load_palette(const Json& spec, const ImportLimits& limits) {
                               "as \"#rrggbb\" strings.");
         }
     } else {
-        return make_error("style.palette must be a list of \"#rrggbb\" colours or the path of an image",
+        return make_error("style.palette must be a list of \"#rrggbb\" colours, a built-in palette name or the path of "
+                          "a palette file or image",
                           "See schemas/assets.schema.json.");
     }
     if (palette.size() < 2)

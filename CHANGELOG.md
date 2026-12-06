@@ -6,6 +6,14 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
 
 ## Unreleased
 
+- **More dither methods, palette files and indexed PNGs in the image tools.** Every place that takes a dither accepts
+  `bayer16`, `clusteredDot`, `blueNoise`, `sierra`, `sierraLite`, `burkes`, `jarvis` and `stucki` next to the old ones (an
+  unknown name suggests the closest). A palette can be a built-in name (`pc16`, `handheld4`, `grey4`, ...), and
+  `image.palette.list` / `image.palette.import` read `.pal` (JASC and RIFF), `.gpl`, `.hex` and pictures.
+  `image.export {indexed: true}` writes an indexed PNG (the document's palette order, or `palette`, or the picture's own
+  colours; `tRNS` for transparency). The style rule `maxColorsPerSprite` reports pictures over a colour limit, and the
+  `quantize` adjustment's `maxColors` reduces them.
+
 ## 0.45.0
 
 Ownership a game can trust, on every store and on the web (M149): `platform.ownership()` answers whether the player owns the game and each DLC, and how (`purchased`, `familyShared`, `free`), from Steam, Google Play and the App Store, and the game's validator checks the store's proof (`POST /v1/ownership`: Play Integrity, App Attest, AppTransaction and Steam session tickets, each proof accepted once) before `verified` is true. Purchases carry an integrity token the validator checks too (`integrity.require`). A `--release` Steam build starts through Steam (`export.steam.requireSteam`), an Android player notices an APK signed with another key, and a web export runs only on the hosts and inside the pages the developer lists (`export.web.allowedHosts`, `frameAncestors`). Plugin API version 6 lets a plugin read the game's settings and end the game at start.
