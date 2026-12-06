@@ -170,14 +170,32 @@ if (platform.has("ownership")) {
 | `dlc` | `[{ id, owned }]`, `[]` when the store lists none. |
 | `verified` | `true` only when the game's validator checked a proof from the store and signed the verdict. The store backends never set it themselves; the engine forces it to `false` on what a backend says. |
 | `source` | The backend that answered: `"steam"`, `"google"`, `"apple"`, `"fake"`. |
+| `validatorError` | Only present when the store sent a proof and the validator could not judge it: `{ code, message }` (see below). `verified` is `false` then. |
 
 **An unverified answer comes from the player's own device and can be forged.** A modified game, a patched device or a
 fake store library says `owned: true` just as well. Use it to be kind to honest players (unlock DLC, hide a buy button,
 say "buy the game to keep playing"), never as the only guard of something a server pays out. For that, set
-`platform.validator.url` ([the validator](PLATFORM_VALIDATOR.md)): `verified` becomes `true` only when a backend sends
-a proof with its answer (a Play Integrity token or an App Store `AppTransaction`) and the validator checked it with the
-store and signed the verdict. The proof itself never reaches your scripts. Without `platform.validator.url`, and until
-the store backends send proofs, `verified` is always `false`.
+`platform.validator.url` ([the validator](PLATFORM_VALIDATOR.md#ownership-the-games-side)): the engine gives the backend a fresh
+nonce, the backend binds it into a proof when its store can make one (a Play Integrity token or an App Store `AppTransaction`), the
+game posts the proof to the validator's `POST /v1/ownership` and `verified` becomes `true` only when the validator checked the proof
+with the store and its signed answer passed the game's checks (the project's key, this game, this call's nonce, a date within an
+hour of the device's clock). Then `owned`, `kind` and `dlc` are the validator's, not the device's. The proof itself never reaches
+your scripts or the logs. With no `platform.validator.url`, or from a backend that makes no proof (Steam), `verified` is `false`.
+
+When a proof was sent and the validator could not judge it, you still get the device's answer, `verified: false`, plus
+`validatorError: { code, message }`: never a silent "verified". Codes: `network` (no answer: down, or a page of a proxy),
+`bad_answer` (the answer is not this game's validator's: another key, game, nonce or kind, a verdict with no `owned`),
+`stale_answer` (its date is more than an hour from the device's clock: check the date and time), `timeout` (no answer in the
+validator's `timeoutMs` plus 15 s), `busy` (eight proofs were already waiting), `not_configured` (no key or url to ask with), or
+the validator's own refusal code (`proof_refused`: the proof is not for this app or this call; `rate_limited`). A verified
+`owned: false` is an answer, not an error: the store says the player does not own the game. Show a "not owned" screen on it;
+treat `validatorError` as "could not check", and decide whether the game is strict.
+
+```js
+const o = await platform.ownership();
+if (o.verified && o.owned === false) showNotOwnedScreen();   // checked: the store says no
+else if (o.validatorError) console.log("not verified:", o.validatorError.code);
+```
 
 What each store answers (the store backends fill these in; the engine side described here is the shared interface, so
 a store whose backend is not built yet answers `unavailable` from `platform.ownership()`):
@@ -187,6 +205,11 @@ a store whose backend is not built yet answers `unavailable` from `platform.owne
 | Steam | The player's Steam subscription to the app: `purchased`, or `familyShared` when the licence is borrowed through Family Sharing. | The DLC of the app and whether each is owned. | None: the unverified answer is the Steam client's own. |
 | Google Play | The licence verdict of the Play Integrity service, judged by the validator, plus the installer of the app (a sideloaded copy is not a Play licence). | None. | `{ kind: "playIntegrity", token }` |
 | App Store | The `AppTransaction` of the app: `purchased`, or `free` for a free app. | None. | `{ kind: "appTransaction", token }` |
+
+To test the validator path, script a proof on the fake store
+(`game.platform.respond("ownership.get", { proof: { kind: "playIntegrity", token: "fake" } })`) with a validator that answers
+(`platform.serve_validator`, or a scripted HTTP client in an engine test); the fake call log shows the proof's token as
+`"(hidden)"`, and the `nonce` the engine gave the backend is in the `args` of that call.
 
 The fake store answers `{ owned: true, kind: "purchased", dlc: [], verified: false, source: "fake" }`;
 `game.platform.respond("ownership.get", { owned: false, kind: "free" })` changes fields of it, and

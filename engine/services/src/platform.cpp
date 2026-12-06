@@ -13,7 +13,9 @@
 #include <thread>
 #include <utility>
 
+#include "fa/core/crypto.h"
 #include "fa/core/log.h"
+#include "fa/core/pubkey.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/services/fake_platform.h"
@@ -76,8 +78,10 @@ const std::vector<PlatformMethodInfo>& platform_methods() {
          "verify (args: challenge, "
          "the server's nonce; result: token)."},
         {"ownership.get", "ownership",
-         "Ask the store whether the player owns this game and its DLC (no args; result: owned, kind, dlc, verified, "
-         "source). verified is always false from a store backend: only the validator's verdict on a proof sets it."},
+         "Ask the store whether the player owns this game and its DLC (the game passes no args; with a validator the "
+         "engine passes {nonce} for the backend to bind into its proof; result: owned, kind, dlc, verified, source, "
+         "and a proof for the validator when the store can make one). verified is always false from a store backend: "
+         "only the validator's verdict on a proof sets it, and validatorError says why it could not."},
         {"ads.available", "ads",
          "Ask whether a rewarded ad is ready to show at a placement (args: placement; result: available)."},
         {"ads.showRewarded", "ads",
@@ -208,6 +212,15 @@ Result<Json> normalise_ownership(const Json& in, const std::string& backendName,
         proof = Json::object({{"kind", pk}, {"token", (*it)["token"]}});
     }
     return out;
+}
+
+// `text` cut to at most `most` bytes, never inside a UTF-8 character.
+std::string cap_text(std::string text, std::size_t most) {
+    if (text.size() <= most) return text;
+    std::size_t n = most;
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    text.resize(n);
+    return text;
 }
 
 Json unknown_player() { return Json::object({{"id", ""}, {"name", ""}, {"signedIn", false}}); }
@@ -1177,6 +1190,30 @@ struct PlatformSink::State {
             Result<Json> shaped = normalise_ownership(result, backendName, proof);
             if (shaped.ok()) {
                 result = std::move(*shaped);
+                if (ownershipGate && !proof.is_null() && p.args.is_object() && p.args.contains("nonce") &&
+                    p.args["nonce"].is_string()) {
+                    OwnershipJob job;
+                    job.nonce = p.args["nonce"].get<std::string>();
+                    job.proof = std::move(proof);
+                    job.device = std::move(result);
+                    if (ownershipJobs.size() >=
+                        kPlatformMaxOwnershipJobs) {  // the device's answer, and why it is not verified
+                        PlatformAnswer busy;
+                        busy.id = id;
+                        busy.method = p.method;
+                        busy.result = std::move(job.device);
+                        busy.result["validatorError"] =
+                            Json::object({{"code", "busy"},
+                                          {"message", "too many ownership proofs are waiting for the validator (" +
+                                                          std::to_string(kPlatformMaxOwnershipJobs) +
+                                                          "), so this answer is not verified"}});
+                        push_answer_locked(std::move(busy));
+                        return;
+                    }
+                    ownershipJobs[id] = std::move(job);
+                    ownershipInbox.push_back(id);
+                    return;
+                }
             } else {
                 ok = false;
                 error = {"failed", shaped.error().message, shaped.error().hint};
@@ -1301,6 +1338,8 @@ struct PlatformSink::State {
         markGateKey = 0;
         walletJobs.clear();
         walletInbox.clear();
+        ownershipJobs.clear();
+        ownershipInbox.clear();
         scoreJobs.clear();
         scoreInbox.clear();
         scoreForward.clear();
@@ -1347,6 +1386,63 @@ struct PlatformSink::State {
                        "the validator's wallet refused " + it->second.method + ": " + verdict.message, verdict.hint};
         }
         walletJobs.erase(it);
+        push_answer_locked(std::move(a));
+    }
+
+    // ---- the ownership gate (OwnershipGate in platform.h) ----
+    struct OwnershipJob {
+        Json
+            device;  // what the backend answered, normalised (verified false): the game's answer when the validator cannot judge
+        Json proof;  // {kind, token}: never in an answer, a log or a message
+        std::string nonce;
+        bool sent = false;
+        double sentAt = 0.0;
+    };
+    std::shared_ptr<OwnershipGate> ownershipGate;
+    std::map<std::uint64_t, OwnershipJob> ownershipJobs;  // by request id: the game waits on each
+    std::deque<std::uint64_t> ownershipInbox;             // jobs to hand to the gate
+
+    // The gate answered. The lock is held. A verdict the validator signed replaces the device's answer (verified true); anything
+    // else leaves the device's answer, verified false, with a validatorError that says why.
+    void ownership_verdict_locked(std::uint64_t id, OwnershipGateVerdict verdict) {
+        const auto it = ownershipJobs.find(id);
+        if (it == ownershipJobs.end() || !it->second.sent) return;
+        OwnershipJob job = std::move(it->second);
+        ownershipJobs.erase(it);
+        PlatformAnswer a;
+        a.id = id;
+        a.method = "ownership.get";
+        a.result = job.device;
+        if (verdict.ok) {
+            const Json& r = verdict.result;
+            std::string problem;
+            if (!r.is_object() || !r.contains("owned") || !r["owned"].is_boolean()) {
+                problem = "the validator's verdict has no true or false \"owned\": got " + describe_json_value(r);
+            } else {
+                Json in = Json::object({{"owned", r["owned"]},
+                                        {"kind", r.contains("ownershipKind") ? r["ownershipKind"] : Json()},
+                                        {"dlc", r.contains("dlc") ? r["dlc"] : Json::array()}});
+                Json none;
+                Result<Json> shaped = normalise_ownership(in, "validator", none);
+                if (shaped.ok()) {
+                    a.result = std::move(*shaped);
+                    a.result["verified"] = true;
+                    a.result["source"] = job.device.value("source", backendName);
+                    push_answer_locked(std::move(a));
+                    return;
+                }
+                problem = shaped.error().message;
+            }
+            verdict.ok = false;
+            verdict.code = "bad_answer";
+            verdict.message = problem;
+            verdict.hint.clear();
+        }
+        const std::string message =
+            verdict.message.empty() ? std::string("the validator gave no reason") : verdict.message;
+        a.result["validatorError"] = Json::object(
+            {{"code", cap_text(verdict.code.empty() ? std::string("failed") : verdict.code, 64)},
+             {"message", cap_text(message + (verdict.hint.empty() ? std::string() : " " + verdict.hint), 600)}});
         push_answer_locked(std::move(a));
     }
 
@@ -1836,6 +1932,22 @@ Result<PlatformServices::StartInfo> PlatformServices::start(const std::string& m
             return out;
         }
         out.id = s.nextId++;
+        // With a validator the backend gets a nonce to bind into its proof (ownership.get: the validator echoes it, so an old
+        // answer cannot be replayed). Not world.rng: a nonce nobody can guess.
+        if (method == "ownership.get" && s.ownershipGate) {
+            std::uint8_t bytes[32];
+            if (!crypto::random_bytes(bytes).ok()) {
+                PlatformAnswer a;
+                a.id = out.id;
+                a.method = method;
+                a.ok = false;
+                a.error = {"failed", "the system has no random bytes to make the ownership nonce with",
+                           "Try again; this is a problem of the operating system."};
+                out.answer = std::move(a);
+                return out;
+            }
+            prepared["nonce"] = crypto::base64url_encode(bytes);
+        }
         offered =
             info->service.empty() || (viaHttp ? contains(s.httpServices, "http") : contains(s.services, info->service));
         if (offered && method == "ads.setUnderAge") s.underAge = prepared.value("underAge", false);
@@ -2208,6 +2320,56 @@ void PlatformServices::pump_wallet() {
     }
 }
 
+void PlatformServices::pump_ownership() {
+    PlatformSink::State& s = *state_;
+    struct Send {
+        std::uint64_t id;
+        OwnershipGateRequest request;
+    };
+    std::vector<Send> sends;
+    std::shared_ptr<OwnershipGate> gate;
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.ownershipInbox.empty()) return;
+        gate = s.ownershipGate;
+        generation = s.generation;
+        for (; !s.ownershipInbox.empty(); s.ownershipInbox.pop_front()) {
+            const auto it = s.ownershipJobs.find(s.ownershipInbox.front());
+            if (it == s.ownershipJobs.end() || it->second.sent) continue;
+            it->second.sent = true;
+            it->second.sentAt = s.now();
+            sends.push_back({it->first,
+                             {it->second.nonce, it->second.proof.value("kind", std::string()),
+                              it->second.proof.value("token", std::string()), s.backendName}});
+        }
+    }
+    for (Send& send : sends) {
+        auto done = [weak = std::weak_ptr<PlatformSink::State>(state_), generation,
+                     id = send.id](OwnershipGateVerdict verdict) {
+            const auto st = weak.lock();
+            if (!st) return;
+            std::lock_guard<std::mutex> lock(st->mutex);
+            if (st->generation == generation) st->ownership_verdict_locked(id, std::move(verdict));
+        };
+        if (!gate) {
+            OwnershipGateVerdict v;
+            v.code = "not_configured";
+            v.message = "no validator is set up in this run";
+            done(std::move(v));
+            continue;
+        }
+        try {
+            gate->check(std::move(send.request), done);
+        } catch (const std::exception& e) {  // a gate must not throw; the answer stays the device's own
+            OwnershipGateVerdict v;
+            v.code = "failed";
+            v.message = std::string("the ownership gate failed: ") + e.what();
+            done(std::move(v));
+        }
+    }
+}
+
 void PlatformServices::frame() {
     backend_->frame();
     if (adsBackend_) adsBackend_->frame();
@@ -2215,6 +2377,26 @@ void PlatformServices::frame() {
     pump_gate();
     pump_scores();
     pump_wallet();
+    pump_ownership();
+    {
+        // An ownership proof the gate never answered (its HTTP client lost the callback): the device's answer, "timeout".
+        PlatformSink::State& s = *state_;
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.ownershipJobs.empty()) {
+            const double now = s.now();
+            const double limit = s.catalog.validatorTimeoutMs / 1000.0 + kPlatformOwnershipGraceSeconds;
+            std::vector<std::uint64_t> overdue;
+            for (const auto& [id, job] : s.ownershipJobs)
+                if (job.sent && now - job.sentAt >= limit) overdue.push_back(id);
+            for (const std::uint64_t id : overdue) {
+                OwnershipGateVerdict v;
+                v.code = "timeout";
+                v.message = "the validator did not answer in " + std::to_string(static_cast<int>(limit)) + " s";
+                v.hint = "The answer is the device's own and is not verified.";
+                s.ownership_verdict_locked(id, std::move(v));
+            }
+        }
+    }
     {
         // A wallet call the gate never answered (its HTTP client lost the callback): closed as "network".
         PlatformSink::State& s = *state_;
@@ -2378,7 +2560,8 @@ Json PlatformServices::player() const {
 
 std::size_t PlatformServices::pending() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size() + state_->walletJobs.size();
+    return state_->pending.size() + state_->gateJobs.size() + state_->scoreJobs.size() + state_->walletJobs.size() +
+           state_->ownershipJobs.size();
 }
 
 std::size_t PlatformServices::gated() const {
@@ -2399,6 +2582,11 @@ void PlatformServices::set_score_gate(std::shared_ptr<ScoreGate> gate) {
 void PlatformServices::set_wallet_gate(std::shared_ptr<WalletGate> gate) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     state_->walletGate = std::move(gate);
+}
+
+void PlatformServices::set_ownership_gate(std::shared_ptr<OwnershipGate> gate) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->ownershipGate = std::move(gate);
 }
 
 void PlatformServices::set_purchase_gate(std::shared_ptr<PurchaseGate> gate) {

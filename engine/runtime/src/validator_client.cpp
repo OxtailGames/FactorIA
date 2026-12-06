@@ -1,6 +1,7 @@
 #include "fa/runtime/validator_client.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <vector>
 
@@ -156,7 +157,17 @@ void ValidatorClient::post(const std::string& route, Json fields, const std::str
                   "(docs/platform/PLATFORM_VALIDATOR.md)."));
         return;
     }
-    const std::string nonce = make_nonce();
+    const std::string nonce = limits.nonce.empty() ? make_nonce() : limits.nonce;
+    if (!limits.nonce.empty() && (limits.nonce.size() < 16 || limits.nonce.size() > 128 ||
+                                  !std::all_of(limits.nonce.begin(), limits.nonce.end(), [](unsigned char c) {
+                                      return std::isalnum(c) != 0 || c == '-' || c == '_';
+                                  }))) {
+        done(fail(
+            ValidatorFailure::NotConfigured, "bad_nonce",
+            "The request's nonce is not 16 to 128 characters of A-Z a-z 0-9 - _, so the validator would refuse it.",
+            "This is an engine bug; report it."));
+        return;
+    }
     if (nonce.empty()) {
         done(fail(ValidatorFailure::NotConfigured, "no_random", "The system has no random bytes to make a nonce with.",
                   "Try again; this is a problem of the operating system."));

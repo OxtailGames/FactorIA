@@ -96,6 +96,9 @@ public:
         std::size_t maxBodyBytes =
             kValidatorMaxBodyBytes;  // the client sends no more (the server's own cap for that route)
         int timeoutMs = 0;           // 0: config().timeoutMs
+        // The request's nonce when the caller made it (a proof that binds the nonce, POST /v1/ownership): 16 to 128 characters of
+        // A-Z a-z 0-9 - _, the server's rule. "" = a fresh make_nonce().
+        std::string nonce;
     };
     void post(const std::string& route, Json fields, const std::string& expectedKind, Done done,
               const PostLimits& limits);

@@ -375,6 +375,18 @@ cannot be reached or is not this game's, it says `"unavailable"` with the same d
 A game that must be strict does nothing on `pending` and `unavailable`. The request is only made by a game with a window
 (`factoria.json` `platform.validator.url` set); tests, headless runs and replays answer their fixed date with status `ok`.
 
+### Ownership: the game's side
+
+`platform.ownership()` ([PLATFORM_API.md](PLATFORM_API.md), "Ownership") uses `POST /v1/ownership` when `platform.validator.url` is set. The game
+makes a nonce (32 bytes from the system's random source, unpadded base64url, 43 characters) and gives it to the store backend, which binds
+it into its proof; if the backend answers with a proof, the game posts `{v, gameId, nonce, proof: {kind, token}}` with that very nonce as the
+request's, so the server judges the proof against it, and answers with the signed verdict (`kind: "ownership"`, `time`, `owned`,
+`ownershipKind`, `dlc`). The game checks it like every answer (this project's key, this game, the nonce, the kind), then that `time` is
+within an hour of the device's clock and that `owned` is true or false, and only then resolves the script with the server's `owned`, `kind`
+and `dlc` and `verified: true`. Anything else leaves the store's own answer with `verified: false` and a `validatorError`
+(`network`, `bad_answer`, `stale_answer`, `timeout`, `busy`, or the server's refusal code, e.g. `proof_refused`). The token is sent once; it
+is in no answer, log or message of the game.
+
 ### Routes
 
 | Route | What it does |
