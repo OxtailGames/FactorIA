@@ -194,6 +194,16 @@ def main():
             else:
                 check(plain_report["executable"]["checkedBy"] == "none" and plain_report["executable"]["ok"] is False,
                       "integrity: no signed pack, no hash to trust: checkedBy none, ok false", str(plain_report["executable"]))
+        def write_new_file(path, data):
+            # A new file renamed over the old one, never a write into it: macOS remembers that the code pages of a
+            # signed file it ran were invalid and kills every later run of that same file (SIGKILL), even once the
+            # bytes are right again.
+            tmp = path + ".new"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.chmod(tmp, 0o755)
+            os.replace(tmp, path)
+
         # One byte added to the executable (the player still runs), then put back.
         # (macOS: the system's check covers the signed code and not bytes after it, so there one byte inside the code is flipped.)
         # Linux: a Vulkan player that cannot start Vulkan (a CI VM) runs <name>-gl next to it, and that one hashes itself,
@@ -210,8 +220,7 @@ def main():
                 changed = bytes(changed)
             else:
                 changed = original_bytes + b"\x00"
-            with open(path, "wb") as f:
-                f.write(changed)
+            write_new_file(path, changed)
         try:
             code, tout, _ = play(exe, "tampered-exe")
             tampered = integrity_of(tout)
@@ -224,9 +233,7 @@ def main():
                 check(HOST == "macos" and code != "timeout", "a changed executable reports ok false or, on macOS, does not start (exit %s)" % code, tout)
         finally:
             for path, original_bytes in exe_originals.items():
-                with open(path, "wb") as f:
-                    f.write(original_bytes)
-                os.chmod(path, 0o755)
+                write_new_file(path, original_bytes)
         code, out2, state2 = play(exe, "restored-exe")
         check(code == 0 and (integrity_of(out2) or {}).get("executable", {}).get("ok") is True,
               "integrity: the executable is ok again once the byte is gone (exit %s)" % code, out2)
