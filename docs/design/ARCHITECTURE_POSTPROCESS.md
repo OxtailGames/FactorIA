@@ -43,7 +43,7 @@ display output.
 - **Effect order, one list.** `kPostEffectOrder` (and `enum PostEffect`, same order) is the order the passes run, HDR effects first,
   display effects after the tonemap: `ssao`, `ssr`, `fog`, `sunShafts`, `exposure`, `temporalAA`, `depthOfField`, `motionBlur`, `radialBlur`,
   `lensDistortion`, `chromaticAberration`, `bloom`, `tonemap`, `colorGrading`, `vignette`, `sharpen`, `outline`, `pixelate`,
-  `posterize`, `filmGrain`, `colorFilter`. A pass never reorders it; `post_effect_is_hdr` tells the effects that run before the
+  `posterize`, `filmGrain`, `palette`, `colorFilter`. A pass never reorders it; `post_effect_is_hdr` tells the effects that run before the
   tonemap (up to `bloom`).
 - **The CPU resolve, in `engine/render` (`src/postprocess_resolve.h`).** `resolve_post_stack(world, camera)` returns the one
   `PostStack` of a frame: `fx` (a PostProcess whose values are already blended), `mask` (bit i = effect `PostEffect(i)` runs),
@@ -154,7 +154,7 @@ display output.
   render target is in `fa_post_vs_params.fa_flip` and `fa_post_params.fa_a.x`, so a snippet always sees y running down. The feature
   `postMaterials` of `render.supports` is the Engine capability; the editor's panel edits the list (`tools/editor/src/postfx_custom.h`).
   *The cut final pass.* The stages of `post.glsl` are `PostStage` (`postprocess.h`: scene = lens/aberration/radial blur/haze + exposure
-  + tonemap + sRGB encode, grade, vignette, sharpen, outline, posterize, grain, tail = flash/fade overlay + dither + colour filter) and
+  + tonemap + sRGB encode, grade, vignette, sharpen, outline, posterize, grain, tail = flash/fade overlay + palette + dither + colour filter) and
   `PostSlice` says which of them one draw runs (`run_post_pass(..., slice)` masks the effect bits, so the shader is the same). The slot
   `AfterTonemap + i` sits after stage `i`. `build_graph` (`declare` in `renderer_draw.cpp`) walks the stages: where an entry sits at a
   slot and a stage before it is active, it draws the pending stages into one of two persistent images `ldrMid[2]`

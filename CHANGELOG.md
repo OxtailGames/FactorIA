@@ -6,6 +6,15 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
 
 ## Unreleased
 
+- **Palette and dither as a post effect (M80.2, runtime).** `PostProcess.paletteEnabled` limits the finished picture to a palette: a built-in
+  name (`1bit`, `handheld4`, `grey4`, `grey8`, `pc16`, `rgb332`, `websafe216`) or a project `.pal`, `.gpl`, `.hex` or `.png` file in `palette`, with the
+  nearest colour chosen in OKLab. `paletteDither` (`none`, `bayer2` .. `bayer16`, `clusteredDot`, `blueNoise`), `paletteDitherStrength` and
+  `paletteDitherScale` spread the colours that are not in the palette over neighbouring pixels. It runs in the final pass after the grain and before
+  the colour filter, and the one-step banding noise is off while it is on. Error-diffusion names (`floydSteinberg`...) are refused with a message that
+  points to `image.dither`. A volume switches the palette name at half influence and fades the dither. The looks `1bit` and `handheld4` apply it in one
+  command. Off it costs nothing; on, a 1 MB table is made when first used and released after about 120 drawn frames. `render.supports` row `palette`,
+  custom post position `before:palette`; docs/rendering/RENDERING_POSTPROCESS.md, "The palette".
+
 ## 0.45.0
 
 Ownership a game can trust, on every store and on the web (M149): `platform.ownership()` answers whether the player owns the game and each DLC, and how (`purchased`, `familyShared`, `free`), from Steam, Google Play and the App Store, and the game's validator checks the store's proof (`POST /v1/ownership`: Play Integrity, App Attest, AppTransaction and Steam session tickets, each proof accepted once) before `verified` is true. Purchases carry an integrity token the validator checks too (`integrity.require`). A `--release` Steam build starts through Steam (`export.steam.requireSteam`), an Android player notices an APK signed with another key, and a web export runs only on the hosts and inside the pages the developer lists (`export.web.allowedHosts`, `frameAncestors`). Plugin API version 6 lets a plugin read the game's settings and end the game at start.

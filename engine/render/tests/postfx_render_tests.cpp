@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,7 +19,10 @@
 #include "render_internal.h"
 #include "renderer_test_access.h"
 
+#include "fa/core/dither.h"
+#include "fa/core/palette.h"
 #include "fa/render/cube_lut.h"
+#include "post_palette.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -79,6 +84,7 @@ PostFx fx_of(const PostProcess& p, std::uint64_t frame = 0) {
     on(p.outlineEnabled, PostEffect::Outline);
     on(p.pixelateEnabled, PostEffect::Pixelate);
     on(p.posterizeEnabled, PostEffect::Posterize);
+    on(p.paletteEnabled, PostEffect::Palette);
     return render::make_post_fx(s, frame);
 }
 
@@ -981,4 +987,190 @@ TEST_CASE("outline (depth): a 3D scene with a black line, golden") {
     CHECK(std::count(order.begin(), order.end(), std::string("camera:0/prepass")) == 1);
     CHECK(img.rgba != plain.rgba);
     expect_golden(img, "post_fx_outline_depth");
+}
+
+// ---- palette (M80) ----
+
+namespace {
+
+struct PaletteResult {
+    int total = 0;
+    int notInPalette = 0;  // pixels that are not (within one 8-bit step) a colour of the palette
+    int differ = 0;        // pixels that are not the CPU's palette step of the reference picture
+};
+// The GPU's picture `got` against the palette step on the CPU (post_palette.h) of the picture without the effect, `ref`.
+PaletteResult check_palette(const Image& got, const Image& ref, const PostProcess& p, const Palette& palette) {
+    const PostFx fx = fx_of(p);
+    const render::PaletteLut lut = render::build_palette_lut(palette);
+    const float amp = render::palette_dither_amplitude(fx.paletteStrength, palette.size());
+    const DitherMethod method = DitherMethod(fx.paletteDither);
+    PaletteResult r;
+    for (int y = 0; y < got.height; ++y)
+        for (int x = 0; x < got.width; ++x) {
+            ++r.total;
+            const Vec3 c = texel(got, x, y);
+            bool inPalette = false;
+            for (const PaletteColor& pc : palette.colors)
+                if (std::fabs(c.x - float(pc.r) / 255.0f) < 1.5f * kStep &&
+                    std::fabs(c.y - float(pc.g) / 255.0f) < 1.5f * kStep &&
+                    std::fabs(c.z - float(pc.b) / 255.0f) < 1.5f * kStep)
+                    inPalette = true;
+            if (!inPalette) ++r.notInPalette;
+            // The GPU's source picture can differ from the 8-bit reference by a step, which moves a colour that is near a cell edge of
+            // the table: the pixel is right when it is the palette step of the reference or of a neighbour of it by one step per channel.
+            const Vec3 src = texel(ref, x, y);
+            bool matches = false;
+            for (int dr = -1; dr <= 1 && !matches; ++dr)
+                for (int dg = -1; dg <= 1 && !matches; ++dg)
+                    for (int db = -1; db <= 1 && !matches; ++db) {
+                        const Vec3 want = render::palette_color(
+                            lut, method, amp, fx.paletteCell,
+                            {src.x + float(dr) * kStep, src.y + float(dg) * kStep, src.z + float(db) * kStep}, x, y);
+                        matches = std::fabs(c.x - want.x) <= 1.5f * kStep && std::fabs(c.y - want.y) <= 1.5f * kStep &&
+                                  std::fabs(c.z - want.z) <= 1.5f * kStep;
+                    }
+            if (!matches) ++r.differ;
+        }
+    return r;
+}
+
+// A palette file of five colours and a mid grey, far from each other in OKLab, so a colour of the chart is never near a tie between two
+// of them (the table is built on the CPU: the nearest-colour choice may differ in a near tie between libms).
+const char* kTestGpl = "GIMP Palette\nName: test\nColumns: 3\n#\n200  30  30 red\n 30 160  40 green\n 30  50 200 blue\n"
+                       "240 230 180 cream\n 25  22  30 dark\n 85  90 110 grey\n";
+
+}  // namespace
+
+TEST_CASE("palette: 1bit with a blue-noise dither gives only black and white, as the CPU computes, golden") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image ref = reference(g);
+    PostProcess p;
+    p.paletteEnabled = true;
+    p.palette = "1bit";
+    p.paletteDither = PaletteDither::BlueNoise;
+    const Image got = shoot(g, false, [&](PostProcess& q) { q = p; });
+    CHECK(order_of(g) == std::vector<std::string>{"camera:0/game", "camera:0/post"});
+    const PaletteResult r = check_palette(got, ref, p, *builtin_palette("1bit"));
+    CHECK(r.notInPalette == 0);  // the 8-bit noise of the dither is off while the palette is
+    CHECK(r.differ < r.total / 100);
+    CHECK(got.rgba != ref.rgba);
+    expect_golden_edges(got, "palette_1bit_blue_noise");
+}
+
+TEST_CASE("palette: handheld4 with a 4x4 Bayer dither, in a gamma and a linear scene, golden") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (const bool linear : {false, true}) {
+        INFO((linear ? "linear" : "gamma") << " scene");
+        const Image ref = reference(g, linear);
+        PostProcess p;
+        p.paletteEnabled = true;
+        const Image got = shoot(g, linear, [&](PostProcess& q) { q = p; });  // the defaults: handheld4, bayer4
+        const PaletteResult r = check_palette(got, ref, p, *builtin_palette("handheld4"));
+        CHECK(r.notInPalette == 0);
+        CHECK(r.differ < r.total / (linear ? 20 : 100));
+        CHECK(got.rgba != ref.rgba);
+        if (!linear) expect_golden_edges(got, "palette_handheld4_bayer4");
+    }
+}
+
+TEST_CASE("palette: a .gpl file of the project, every dither method and a cell of 3 pixels match the CPU") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::ofstream(g.projectDir / "assets" / "test.gpl", std::ios::binary) << kTestGpl;
+    const Result<Palette> palette = load_palette(
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(kTestGpl), std::strlen(kTestGpl)),
+        "test.gpl");
+    REQUIRE(palette.ok());
+    const Image ref = reference(g);
+    struct Case {
+        PaletteDither dither;
+        float strength;
+        int scale;
+        const char* golden;
+    };
+    for (const Case c :
+         {Case{PaletteDither::None, 1.0f, 1, "palette_gpl"}, Case{PaletteDither::Bayer2, 1.0f, 1, nullptr},
+          Case{PaletteDither::Bayer8, 0.5f, 3, nullptr}, Case{PaletteDither::Bayer16, 1.0f, 1, nullptr},
+          Case{PaletteDither::ClusteredDot, 1.0f, 2, nullptr}, Case{PaletteDither::BlueNoise, 0.7f, 1, nullptr}}) {
+        INFO("dither " << int(c.dither) << " strength " << c.strength << " scale " << c.scale);
+        PostProcess p;
+        p.paletteEnabled = true;
+        p.palette = "assets/test.gpl";
+        p.paletteDither = c.dither;
+        p.paletteDitherStrength = c.strength;
+        p.paletteDitherScale = c.scale;
+        const Image got = shoot(g, false, [&](PostProcess& q) { q = p; });
+        const PaletteResult r = check_palette(got, ref, p, palette.value());
+        CHECK(r.notInPalette == 0);
+        CHECK(r.differ < r.total / 100);
+        CHECK(got.rgba != ref.rgba);
+        if (c.golden) expect_golden(got, c.golden);
+    }
+}
+
+TEST_CASE("palette: off is byte-identical and makes no pass, and a palette that cannot be loaded is skipped") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image ref = reference(g);
+    const std::uint64_t bytes = g.renderer.texture_bytes();
+    // The numbers set but the effect not enabled: the frame is the frame without a stack, and no table is made.
+    const Image off = shoot(g, false, [](PostProcess& p) {
+        p.paletteEnabled = false;
+        p.palette = "1bit";
+        p.paletteDither = PaletteDither::BlueNoise;
+    });
+    CHECK(order_of(g) == std::vector<std::string>{"camera:0/game"});
+    CHECK(off.rgba == ref.rgba);
+    CHECK(g.renderer.texture_bytes() == bytes);
+    // A palette that is missing, malformed or not a built-in name draws no palette, and the rest of the stack is still drawn.
+    std::ofstream(g.projectDir / "assets" / "broken.gpl", std::ios::binary) << "GIMP Palette\n1 2 oops\n";
+    for (const char* name : {"assets/not_there.gpl", "assets/broken.gpl", "handheld5"}) {
+        INFO(name);
+        const Image only = shoot(g, false, [&](PostProcess& p) {
+            p.paletteEnabled = true;
+            p.palette = name;
+        });
+        CHECK(only.rgba == ref.rgba);
+        const Image withGrade = shoot(g, false, [&](PostProcess& p) {
+            p.paletteEnabled = true;
+            p.palette = name;
+            p.colorGradingEnabled = true;
+            p.colorGradingSaturation = 0.0f;
+        });
+        const Image gradeOnly = shoot(g, false, [](PostProcess& p) {
+            p.colorGradingEnabled = true;
+            p.colorGradingSaturation = 0.0f;
+        });
+        CHECK(withGrade.rgba == gradeOnly.rgba);
+    }
+}
+
+TEST_CASE(
+    "palette: the table and the matrix exist only while a frame uses them, and a frame after the first reuses them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    constexpr std::uint64_t kTable =
+        512u * 512u * 4u;  // the 64 x 64 x 64 table of a palette of up to 64 colours, as a strip
+    // The textures other tests of the run left are not this test's: the idle count releases them too, so what this test
+    // checks is the difference to the bytes held once every table has gone (a table is a megabyte).
+    for (int i = 0; i < 150; ++i) reference(g);
+    const std::uint64_t base = g.renderer.texture_bytes();
+    PostProcess p;
+    p.paletteEnabled = true;
+    p.palette = "grey4";
+    p.paletteDither = PaletteDither::Bayer4;
+    shoot(g, false, [&](PostProcess& q) { q = p; });
+    const std::uint64_t during = g.renderer.texture_bytes();
+    CHECK(during >= base + kTable);
+    shoot(g, false, [&](PostProcess& q) { q = p; });
+    CHECK(g.renderer.texture_bytes() == during);  // made once
+    // Frames without the effect keep the table for a while (a look that blinks does not rebuild it), and release it after.
+    for (int i = 0; i < 20; ++i) reference(g);
+    CHECK(g.renderer.texture_bytes() >= base + kTable);
+    for (int i = 0; i < 150; ++i) reference(g);
+    CHECK(g.renderer.texture_bytes() <= base);
+    shoot(g, false, [&](PostProcess& q) { q = p; });  // and the next use makes it again
+    CHECK(g.renderer.texture_bytes() >= base + kTable);
 }

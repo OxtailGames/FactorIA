@@ -238,7 +238,8 @@ void register_postprocess_commands(Engine&, Engine::Impl& I) {
         {"postprocess.presets", "List the named post-processing looks that postprocess.apply_preset can apply.",
          "A preset is a named set of PostProcess fields (a look). The list is data "
          "(engine/runtime/data/postprocess_presets.json): "
-         "neutral (everything off), cinematic, retro, noir, dreamy, vivid and horror, each using only fields that "
+         "neutral (everything off), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only "
+         "fields that "
          "exist. Result: "
          "{presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order "
          "they run. "
@@ -284,7 +285,7 @@ void register_postprocess_commands(Engine&, Engine::Impl& I) {
          "did-you-mean).",
          parse_schema(R"({"type":"object","required":["id","preset"],"properties":{
                "id":{"type":"string","description":"Entity id (or name): a camera, or a volume. The PostProcess is added when it has none."},
-               "preset":{"type":"string","description":"Preset name, as listed by postprocess.presets (neutral, cinematic, retro, noir, dreamy, vivid, horror)."},
+               "preset":{"type":"string","description":"Preset name, as listed by postprocess.presets (neutral, cinematic, retro, noir, dreamy, vivid, horror, 1bit, handheld4)."},
                "keep":{"type":"boolean","default":false,"description":"true = write only the preset's fields and keep every other effect as it is; false = reset every effect to its default first."}}})"),
          false, "scene"},
         [&I](const Json& a) {

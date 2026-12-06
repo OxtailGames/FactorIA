@@ -68,6 +68,12 @@ constexpr EffectRow kEffectRows[kPostEffectCount] = {
     {"pixelate", "", "Pixelation (final pass): the picture drawn in big square pixels, block size in design pixels."},
     {"posterize", "", "Posterization (final pass): the display colours reduced to a few levels per channel."},
     {"filmGrain", "", "Film grain: noise over the picture, from the frame number (the same on every run)."},
+    {"palette", "",
+     "Palette (final pass): the picture's colours replaced by the nearest of a small palette (a built-in one such as "
+     "handheld4 or "
+     "1bit, or a .pal, .gpl, .hex or .png file), with an ordered dither (bayer, clustered dot or blue noise). A table "
+     "lookup "
+     "in the fused pass: the 2D strip image works on every GPU, GLES3 and WebGL2 included."},
     {"colorFilter", "", "The accessibility colour filter, the last pass of the frame."},
 };
 constexpr bool effect_rows_in_order() {
@@ -86,9 +92,9 @@ constexpr bool effect_drawn(PostEffect e) {
            e == PostEffect::ColorFilter || e == PostEffect::LensDistortion || e == PostEffect::ChromaticAberration ||
            e == PostEffect::ColorGrading || e == PostEffect::Vignette || e == PostEffect::Sharpen ||
            e == PostEffect::RadialBlur || e == PostEffect::Outline || e == PostEffect::Pixelate ||
-           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::DepthOfField ||
-           e == PostEffect::MotionBlur || e == PostEffect::Ssr || e == PostEffect::Fog || e == PostEffect::SunShafts ||
-           e == PostEffect::TemporalAA;
+           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::Palette ||
+           e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Ssr ||
+           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA;
 }
 
 // The milestone an effect that is not drawn yet is planned for.

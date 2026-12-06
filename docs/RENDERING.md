@@ -474,6 +474,12 @@ Where a row says `false`, the mode that needs it draws as the next best one (`au
 tells which. A sprite, tile or glyph that moves writes its own velocity in a 2D game, and a particle or an additive sprite is marked in the reactive mask
 (`ParticleEmitter.reactive`, `Sprite.reactive`) so it does not trail. The passes are in [The passes of a frame](rendering/RENDERING_PASSES.md).
 
+## Retro looks at a glance (M80)
+
+| Feature | Switched on with | `render.supports` row | Backends | Cost |
+|---|---|---|---|---|
+| Palette and dither | `PostProcess.paletteEnabled` (`palette`, `paletteDither`, or the looks `1bit` and `handheld4`) | `palette` | every GPU backend, GLES3 and WebGL2 too (a 2D table); CI checks OpenGL and D3D11 | none in the `post` pass beyond one table lookup; a 1 MB table made when first used and released after about 120 drawn frames without it ([the palette](rendering/RENDERING_POSTPROCESS.md#the-palette)) |
+
 ## Depth and normals
 
 The effects that need to know how far away something is or which way it faces (ambient occlusion, reflections, fog, sun shafts,

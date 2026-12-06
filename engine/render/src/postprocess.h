@@ -41,6 +41,15 @@ struct LutInfo {
     int size = 0, cols = 0, rows = 0;
 };
 
+// The palette's table and dither matrix the final pass binds (Assets::palette, Assets::dither_matrix): the views and the layout.
+struct PaletteInfo {
+    gpu::View lut{};         // the nearest-colour table as a strip of slices (post_palette.h)
+    gpu::View dither{};      // the ordered matrix (invalid when the stack has no dither)
+    int size = 0, cols = 0;  // the table's cells per channel and slices across
+    int colors = 0;          // the palette's entries (the dither's amplitude depends on it)
+    int ditherSize = 0;      // the matrix's cells per side (a power of two), 0 = no dither
+};
+
 // A camera's rectangle of the picture in physical pixels, top-left origin. w <= 0 (the default) means the whole picture: the pass then
 // runs exactly as it did before cameras had a rectangle.
 struct PostRect {
@@ -153,6 +162,9 @@ struct PostPlan {
     std::string
         lut;  // fx.lut: the project path of the .cube file (the renderer looks it up and clears fx.lut when it cannot)
     LutInfo lutInfo;  // what the renderer found for `lut`
+    std::string
+        palette;  // fx.palette: the palette's name or project path (the renderer loads it and clears fx.palette when it cannot)
+    PaletteInfo paletteInfo;  // what the renderer found for `palette`
     // What the effects the renderer draws read from the prepass (post_effect_needs_depth / _normals of postprocess_resolve.h). The frame
     // draws the prepass when one is true (renderer_draw.cpp, plan_job); `prepass` is then valid for the passes after it.
     bool needsDepth = false, needsNormals = false;

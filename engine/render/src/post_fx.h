@@ -14,7 +14,9 @@
 //   pixelate        no step of its own: it moves the position every step above reads to the centre of its block, so what a block shows
 //                   is the full-resolution picture (lens, grade, sharpen, outline) sampled at one point
 //   posterize       the encoded colour cut to a number of levels per channel
-//   last            film grain (on the block-free pixel), the flash / fade overlay, the dither (not with posterize), the colour filter
+//   last            film grain (on the block-free pixel), the flash / fade overlay, the palette (M80: the ordered dither, then the nearest
+//                   colour of the palette, from the table post_palette.h builds), the dither (not with posterize or a palette), the colour
+//                   filter
 //
 // M71-C3b adds the radial blur and the transient screen effects of the camera (shockwave and heat haze move the position the whole pass
 // reads, after the lens; the radial blur averages taps toward its centre; the flash and fade are one colour laid over the end): see
@@ -57,6 +59,7 @@ enum PostFxBit : int {
     kFxHaze = 8192,
     kFxRadialBlur = 16384,  // the persistent PostProcess.radialBlur or the pulse of camera.radialBlur
     kFxOverlay = 32768,     // a flash or a fade
+    kFxPalette = 65536,     // the palette (M80, PostProcess.palette*): the last colour step before the colour filter
 };
 
 // One expanding ring (a shockwave): the picture near it is pushed outward. Distances are fractions of the picture's HEIGHT.
@@ -127,13 +130,24 @@ struct PostFx {
     bool overlay = false;
     Vec3 overlayColor{0, 0, 0};  // display space
     float overlayAlpha = 0.0f;
+    // Palette (M80): `palette` is on when the stack has the effect; the renderer clears it when the palette cannot be loaded. The dither is
+    // DitherMethod as an int (0 none, 1 bayer2, 2 bayer4, 3 bayer8, 4 bayer16, 5 clusteredDot, 6 blueNoise: the order of PaletteDither), its
+    // cell is paletteCell physical pixels (PostProcess.paletteDitherScale in design pixels x the render scale, rounded). The palette's own
+    // size is the renderer's (the amplitude of the offset needs the colour count: post_palette.h).
+    bool palette = false;
+    int paletteDither = 0;
+    float paletteStrength = 1.0f;  // 0..1
+    int paletteCell = 1;
+
+    // True when the palette step offsets the colour by an ordered matrix (a dither method and a strength).
+    bool palette_dithered() const { return palette && paletteDither > 0 && paletteStrength > 0.0f; }
 
     bool warps() const { return lens || aberration; }
     bool outline_depth() const { return outline && !outlineSprite; }
     bool outline_sprite() const { return outline && outlineSprite; }
     bool any() const {
         return lens || aberration || grade || lut || vignette || sharpen || grain || outline || pixelate || posterize ||
-               ringCount > 0 || hazeCount > 0 || radialBlur || overlay;
+               ringCount > 0 || hazeCount > 0 || radialBlur || overlay || palette;
     }
     // The mask post.glsl reads.
     int mask() const {
@@ -141,7 +155,7 @@ struct PostFx {
                (vignette ? kFxVignette : 0) | (sharpen ? kFxSharpen : 0) | (grain ? kFxGrain : 0) |
                (outline ? (outlineSprite ? kFxOutlineSprite : kFxOutline) : 0) | (pixelate ? kFxPixelate : 0) |
                (posterize ? kFxPosterize : 0) | (ringCount > 0 ? kFxShockwave : 0) | (hazeCount > 0 ? kFxHaze : 0) |
-               (radialBlur ? kFxRadialBlur : 0) | (overlay ? kFxOverlay : 0);
+               (radialBlur ? kFxRadialBlur : 0) | (overlay ? kFxOverlay : 0) | (palette ? kFxPalette : 0);
     }
 };
 
@@ -154,7 +168,7 @@ inline constexpr float kGrainStrength = 0.25f;  // intensity 1: the grain swings
 inline constexpr float kRadialBlurStrength =
     0.25f;  // intensity 1: the farthest tap reads a quarter of the way to the centre
 
-// The effects of `stack` (PostEffect::LensDistortion .. FilmGrain that this file draws), sanitised: NaN and out-of-range numbers are
+// The effects of `stack` (PostEffect::LensDistortion .. Palette that this file draws), sanitised: NaN and out-of-range numbers are
 // clamped to what the component documents. `frame`: the world's frame counter, the seed of an animated grain (never a clock). The LUT
 // is only flagged when the stack names a table and the contribution is above 0; the renderer decides whether it could be loaded.
 // `designScale`: physical pixels per design pixel (the renderer's render scale), the unit of the outline width and the pixelate block.

@@ -9,8 +9,11 @@
 #include <set>
 #include <string>
 
+#include "fa/core/dither.h"
+#include "fa/core/palette.h"
 #include "fa/render/cube_lut.h"
 #include "post_fx.h"
+#include "post_palette.h"
 
 using namespace fa;
 using namespace fa::render;
@@ -718,4 +721,156 @@ TEST_CASE("screen fx maths: a world point is projected by the camera, one behind
     PostFx nan;
     add_screen_fx(nan, {e}, persp);
     CHECK(nan.ringCount == 0);
+}
+
+// ---- palette (M80) ----
+
+TEST_CASE(
+    "palette: the effect is on with the stack's bit, its numbers are clamped and the cell follows the render scale") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(make_post_fx(PostStack{}, 0).palette);
+    PostStack s = stack_with(PostEffect::Palette);
+    s.fx = postprocess_neutral();
+    s.fx.paletteDither = PaletteDither::Bayer8;
+    s.fx.paletteDitherStrength = 0.5f;
+    s.fx.paletteDitherScale = 3;
+    PostFx f = make_post_fx(s, 0);
+    CHECK(f.palette);
+    CHECK(f.any());
+    CHECK((f.mask() & kFxPalette) != 0);
+    CHECK(f.paletteDither == int(DitherMethod::Bayer8));
+    CHECK(f.paletteStrength == doctest::Approx(0.5f));
+    CHECK(f.paletteCell == 3);
+    CHECK(f.palette_dithered());
+    CHECK(make_post_fx(s, 0, 2.0f).paletteCell == 6);  // a cell is in design pixels
+    s.fx.paletteDitherScale = 500;
+    CHECK(make_post_fx(s, 0).paletteCell == 16);
+    s.fx.paletteDitherScale = -4;
+    CHECK(make_post_fx(s, 0).paletteCell == 1);
+    s.fx.paletteDitherStrength = 7.0f;
+    CHECK(make_post_fx(s, 0).paletteStrength == doctest::Approx(1.0f));
+    s.fx.paletteDitherStrength = nan;
+    CHECK(make_post_fx(s, 0).paletteStrength == doctest::Approx(1.0f));
+    s.fx.paletteDitherStrength = 0.0f;  // no dither: a plain nearest colour, still a palette
+    f = make_post_fx(s, 0);
+    CHECK(f.palette);
+    CHECK_FALSE(f.palette_dithered());
+    s.fx.paletteDitherStrength = 1.0f;
+    s.fx.paletteDither = PaletteDither::None;
+    CHECK_FALSE(make_post_fx(s, 0).palette_dithered());
+    s.fx.paletteDither = PaletteDither(99);  // a bad enum value is clamped to a method that exists
+    CHECK(make_post_fx(s, 0).paletteDither == int(DitherMethod::BlueNoise));
+}
+
+TEST_CASE("palette: the table holds the nearest colour of every cell, black and white are exact, and its size follows "
+          "the palette") {
+    const Palette* one = builtin_palette("1bit");
+    REQUIRE(one);
+    const PaletteLut lut = build_palette_lut(*one);
+    CHECK(lut.size == 64);
+    CHECK(lut.cols == kPaletteLutCols);
+    CHECK(lut.width() == 512);
+    CHECK(lut.height() == 512);
+    CHECK(lut.bytes() == 512u * 512u * 4u);
+    CHECK(lut.colors == 2);
+    CHECK(near_v(palette_lut_lookup(lut, {0, 0, 0}), {0, 0, 0}, 0.0f));
+    CHECK(near_v(palette_lut_lookup(lut, {1, 1, 1}), {1, 1, 1}, 0.0f));
+    CHECK(near_v(palette_lut_lookup(lut, {0.2f, 0.25f, 0.3f}), {0, 0, 0}, 0.0f));
+    CHECK(near_v(palette_lut_lookup(lut, {0.8f, 0.7f, 0.9f}), {1, 1, 1}, 0.0f));
+
+    const Palette* hh = builtin_palette("handheld4");
+    REQUIRE(hh);
+    const PaletteLut g = build_palette_lut(*hh);
+    for (const PaletteColor& c : hh->colors) {
+        const Vec3 v{float(c.r) / 255.0f, float(c.g) / 255.0f, float(c.b) / 255.0f};
+        CHECK(near_v(palette_lut_lookup(g, v), v, 1.0f / 255.0f));  // the palette's own colour maps to itself
+    }
+    // Every cell of the table is a colour of the palette (and only those).
+    std::set<std::uint32_t> seen;
+    for (std::size_t i = 0; i < g.rgba.size(); i += 4)
+        seen.insert(std::uint32_t(g.rgba[i]) << 16 | std::uint32_t(g.rgba[i + 1]) << 8 | g.rgba[i + 2]);
+    CHECK(seen.size() == 4);
+    for (const PaletteColor& c : hh->colors)
+        CHECK(seen.count(std::uint32_t(c.r) << 16 | std::uint32_t(c.g) << 8 | c.b) == 1);
+
+    // A palette of more than 64 colours gets the 32 table (128 KB), and an empty one no table.
+    Palette big{"big", {}};
+    for (int i = 0; i < 100; ++i)
+        big.colors.push_back({std::uint8_t(i * 2), std::uint8_t(255 - i * 2), std::uint8_t(i), 255});
+    const PaletteLut b = build_palette_lut(big);
+    CHECK(b.size == 32);
+    CHECK(b.bytes() == 256u * 128u * 4u);
+    CHECK(build_palette_lut(Palette{}).size == 0);
+    CHECK(palette_lut_size(64) == 64);
+    CHECK(palette_lut_size(65) == 32);
+}
+
+TEST_CASE("palette: the matrix images are permutations of ranks, and the offsets are centred, bounded and tile") {
+    CHECK(dither_image(DitherMethod::None).size == 0);
+    CHECK(dither_image(DitherMethod::FloydSteinberg).size == 0);  // error diffusion has no matrix
+    const std::pair<DitherMethod, int> methods[] = {{DitherMethod::Bayer2, 2},       {DitherMethod::Bayer4, 4},
+                                                    {DitherMethod::Bayer8, 8},       {DitherMethod::Bayer16, 16},
+                                                    {DitherMethod::ClusteredDot, 8}, {DitherMethod::BlueNoise, 64}};
+    for (const auto& [m, n] : methods) {
+        INFO("method " << int(m));
+        const DitherImage img = dither_image(m);
+        REQUIRE(img.size == n);
+        std::set<int> ranks;
+        for (int i = 0; i < n * n; ++i)
+            ranks.insert(img.rgba[std::size_t(i) * 4] * 256 + img.rgba[std::size_t(i) * 4 + 1]);
+        CHECK(int(ranks.size()) == n * n);  // every rank once
+        CHECK(*ranks.begin() == 0);
+        CHECK(*ranks.rbegin() == n * n - 1);
+        double sum = 0.0;
+        float lo = 1, hi = -1;
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const float o = palette_dither_offset(m, x, y, 1, 0.5f);
+                sum += o;
+                lo = std::min(lo, o);
+                hi = std::max(hi, o);
+                CHECK(palette_dither_offset(m, x + n, y + 3 * n, 1, 0.5f) == o);  // the matrix tiles
+            }
+        CHECK(std::fabs(sum / double(n * n)) < 1e-4);  // centred: the dither adds no brightness
+        CHECK(lo >= -0.25f);
+        CHECK(hi <= 0.25f);
+        CHECK(hi - lo > 0.4f * 0.5f);
+        // A cell of 3 pixels: the offset is constant over a cell and the next cell is the next matrix entry.
+        CHECK(palette_dither_offset(m, 0, 0, 3, 0.5f) == palette_dither_offset(m, 2, 2, 3, 0.5f));
+        CHECK(palette_dither_offset(m, 3, 0, 3, 0.5f) == palette_dither_offset(m, 1, 0, 1, 0.5f));
+    }
+    CHECK(palette_dither_offset(DitherMethod::None, 3, 4, 1, 0.5f) == 0.0f);
+    CHECK(palette_dither_offset(DitherMethod::FloydSteinberg, 3, 4, 1, 0.5f) == 0.0f);
+    // The amplitude is the strength times the spread of the palette: 0 strength, 0 amplitude.
+    CHECK(palette_dither_amplitude(0.0f, 4) == 0.0f);
+    CHECK(palette_dither_amplitude(1.0f, 2) > palette_dither_amplitude(1.0f, 16));  // fewer colours, wider steps
+    CHECK(palette_dither_amplitude(0.5f, 4) == doctest::Approx(0.5f * palette_dither_amplitude(1.0f, 4)));
+}
+
+TEST_CASE(
+    "palette: a flat grey in a 1-bit palette dithers to white for a share of cells that grows with its brightness") {
+    const PaletteLut lut = build_palette_lut(*builtin_palette("1bit"));
+    const float amp = palette_dither_amplitude(1.0f, 2);
+    float last = -1.0f;
+    for (const float grey : {0.1f, 0.25f, 0.5f, 0.75f, 0.9f}) {
+        INFO("grey " << grey);
+        int white = 0;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x) {
+                const Vec3 c = palette_color(lut, DitherMethod::Bayer8, amp, 1, {grey, grey, grey}, x, y);
+                CHECK((c.x == 0.0f || c.x == 1.0f));
+                if (c.x == 1.0f) ++white;
+            }
+        const float share = float(white) / 64.0f;
+        CHECK(share > last);  // brighter, more white
+        last = share;
+        // The nearest colour is picked in OKLab, where the middle between black and white is a lighter grey (sRGB 0.39) than 0.5, so the
+        // share of white runs about a tenth above the grey: the same as the image tools' ordered dither gives.
+        CHECK(std::fabs(share - grey) < 0.16f);
+    }
+    // No dither (or none for 0 strength): the plain nearest colour, the same at every pixel.
+    for (int x = 0; x < 4; ++x) {
+        CHECK(palette_color(lut, DitherMethod::None, amp, 1, {0.6f, 0.6f, 0.6f}, x, 1).x == 1.0f);
+        CHECK(palette_color(lut, DitherMethod::Bayer4, 0.0f, 1, {0.3f, 0.3f, 0.3f}, x, 1).x == 0.0f);
+    }
 }

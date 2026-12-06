@@ -172,6 +172,28 @@
         "ssaoIntensity": 1.8,
         "ssaoRadius": 0.6
       }
+    },
+    {
+      "name": "1bit",
+      "doc": "A one-bit display: only black and white, the greys made by a blue-noise dither. Pair it with a low render resolution or `paletteDitherScale` 2 for chunky dots.",
+      "fields": {
+        "paletteEnabled": true,
+        "palette": "1bit",
+        "paletteDither": "blueNoise",
+        "paletteDitherStrength": 1,
+        "paletteDitherScale": 1
+      }
+    },
+    {
+      "name": "handheld4",
+      "doc": "A four-shade green handheld screen: the picture drawn in four greens with a 4x4 Bayer dither.",
+      "fields": {
+        "paletteEnabled": true,
+        "palette": "handheld4",
+        "paletteDither": "bayer4",
+        "paletteDitherStrength": 1,
+        "paletteDitherScale": 1
+      }
     }
   ]
 }
