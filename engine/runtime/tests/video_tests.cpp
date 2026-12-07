@@ -244,6 +244,13 @@ export default class Flip extends Behaviour {
     CHECK(text.find("window.lowRes") != std::string::npos);
     CHECK(text.find("started at 320x180") !=
           std::string::npos);  // the size of the first frame is the one the video keeps
+    // The run reached its last frame, and the frames recorded before the change are kept in a finished file.
+    CHECK(report["frames"] == 5);
+    CHECK(stdfs::exists(p.dir / "flip.avi"));
+    CHECK_FALSE(stdfs::exists(p.dir / "flip.avi.frames.tmp"));
+    REQUIRE(report.contains("videoFrames"));
+    CHECK(report["videoFrames"].get<int>() >= 1);
+    CHECK(report["videoFrames"].get<int>() < 5);
 }
 
 TEST_CASE("run_headless: --record-video keeps memory flat (every frame goes to the spool file, none stays in memory)") {
