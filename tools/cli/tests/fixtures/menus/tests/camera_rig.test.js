@@ -33,6 +33,14 @@ const world = (x, y) => {
   return camera.screenToWorld({ x, y });
 };
 const near = (a, b) => expect(a).toBeCloseTo(b, 3);
+// Half the view in world units at zoom 1 (the camera at the origin): its width depends on the project's display, its height is orthoSize.
+// Read from the game, so the test passes for any display size.
+const halfView = (cam) => {
+  camera.setZoom(1, cam);
+  cam.position = [0, 0, 0];
+  const corner = world(0, 0);
+  return { hw: Math.abs(corner.x), hh: Math.abs(corner.y) };
+};
 
 test("camera.zoomAt keeps the world point under the cursor at every zoom from 0.4 to 2.5", () => {
   open({ frozen: true });
@@ -54,6 +62,7 @@ test("camera.zoomAt keeps the world point under the cursor at every zoom from 0.
 
 test("camera.panBy moves the world with the pointer and clampTo keeps the view inside a rectangle", () => {
   const cam = open({ frozen: true });
+  const { hw, hh } = halfView(cam);
   camera.setZoom(2);
   cam.position = [0, 0, 0];
   const grabbed = world(500, 300);
@@ -63,8 +72,8 @@ test("camera.panBy moves the world with the pointer and clampTo keeps the view i
   near(moved.y, grabbed.y);
   cam.position = [5000, 5000, 0];
   camera.clampTo({ x: -1000, y: -600, w: 2000, h: 1200 });
-  near(cam.position.x, 1000 - 640 / 2);
-  near(cam.position.y, 600 - 360 / 2);
+  near(cam.position.x, 1000 - hw / 2);
+  near(cam.position.y, 600 - hh / 2);
   camera.setZoom(0.2); // the 2000 x 1200 map is smaller than the view: centred
   camera.clampTo({ x: -1000, y: -600, w: 2000, h: 1200 }, { margin: 0 });
   near(cam.position.x, 0);
@@ -144,10 +153,11 @@ test("a drag pans the view, but not one that starts over the UI", () => {
 test("the view never leaves the map: keys, edge scrolling and zooming out are all clamped", () => {
   const cam = open({ margin: 50, edgeSize: 8 });
   const rig = cam.behaviour;
+  const half = halfView(cam);
   const inside = () => {
     const z = rig.view.zoom;
-    const hw = 640 / z;
-    const hh = 360 / z;
+    const hw = half.hw / z;
+    const hh = half.hh / z;
     const p = cam.position;
     const okX = hw * 2 > 2100 ? Math.abs(p.x) < 1e-3 : p.x - hw >= -1050 - 1e-3 && p.x + hw <= 1050 + 1e-3;
     const okY = hh * 2 > 1300 ? Math.abs(p.y) < 1e-3 : p.y - hh >= -650 - 1e-3 && p.y + hh <= 650 + 1e-3;
@@ -159,13 +169,13 @@ test("the view never leaves the map: keys, edge scrolling and zooming out are al
   game.release("camera_right");
   game.release("camera_up");
   expect(inside()).toBe(true);
-  near(cam.position.x, 1050 - 640);
-  near(cam.position.y, 650 - 360);
+  near(cam.position.x, 1050 - half.hw);
+  near(cam.position.y, 650 - half.hh);
   game.mouseMove({ x: 1, y: 719 }); // the bottom-left corner scrolls left and down, and stops at the map
   game.step(400);
   expect(inside()).toBe(true);
-  near(cam.position.x, -1050 + 640);
-  near(cam.position.y, -650 + 360);
+  near(cam.position.x, -1050 + half.hw);
+  near(cam.position.y, -650 + half.hh);
   game.mouseMove({ x: 640, y: 360 });
   game.wheel(-60); // zoomed out to 0.4 the whole map fits the screen: pinned to its centre
   game.step(2);

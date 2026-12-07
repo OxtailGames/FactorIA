@@ -884,9 +884,9 @@ test("graphics page: the screen modes offered are the ones this renderer can dra
     game.click("gfx_rs_mode"); // next supported one: lcd and composite are not offered
     expect(window.screen.mode).toBe("vhs");
     expect(world.find("gfx_rs_scan").active).toBe(false);
-    game.click("gfx_rs_mode"); // text: this engine has no such mode, so the row says what the engine refuses with and nothing is recorded
-    expect(["text", "vhs"]).toContain(window.screen.mode);
-    expect(["text", "vhs"]).toContain(saved().screen.mode);
+    game.click("gfx_rs_mode"); // text: the engine has the mode, so it applies and is saved like the others
+    expect(window.screen.mode).toBe("text");
+    expect(saved().screen.mode).toBe("text");
   } finally {
     restore();
   }

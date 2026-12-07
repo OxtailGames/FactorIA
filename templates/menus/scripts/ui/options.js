@@ -244,6 +244,7 @@ export default class Options extends Behaviour {
   }
 
   refreshGraphics() {
+    settings.resetRenderSupports(); // one render.supports call for the whole refresh
     const s = this.s;
     this.syncing = true;
     try {

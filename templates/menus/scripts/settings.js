@@ -244,14 +244,32 @@ export function overrideRenderSupports(fn) {
   supportsOverride = fn;
 }
 
-/** Whether this renderer can do `feature` (render.supports: "hdrOutput", "bloom", ...); false when there is no renderer to ask (tests without graphics). */
+/** The rows of render.supports, asked once and kept until resetRenderSupports(): { feature -> supported }; null when nothing was asked yet. */
+let supportsTable = null;
+// A call before the renderer exists (a startup apply) caches an empty table; refreshGraphics and applyRenderSettings reset it before they read, so it never outlives that call.
+
+/** Forgets the answers of render.supports: called at the start of a refresh, so one refresh asks the renderer once and the next sees what changed. */
+export function resetRenderSupports() {
+  supportsTable = null;
+}
+
+/**
+ * Whether this renderer can do `feature` (render.supports: "hdrOutput", "bloom", "screen.crt", ...); false when there is no renderer to ask
+ * (tests without graphics) or the renderer has no such row. The command is called without a feature (the whole list, one call per refresh):
+ * asking for a name it does not know is an error the command counts, and this page tries names an older engine lacks (screen.text).
+ */
 export function renderSupports(feature) {
   if (supportsOverride) return supportsOverride(feature) === true;
-  try {
-    return fa.call("render.supports", { feature }).supported === true;
-  } catch {
-    return false;
+  if (supportsTable === null) {
+    const table = new Map();
+    try {
+      for (const f of fa.call("render.supports", {}).features ?? []) table.set(f.name, f.supported === true);
+    } catch {
+      // no renderer: every feature is unsupported; kept as an empty table so the refresh does not ask again
+    }
+    supportsTable = table;
   }
+  return supportsTable.get(feature) === true;
 }
 
 /** What the scene's PostProcess components had before this module changed them: scene generation, then per entity id { authored, forced }. */
@@ -548,6 +566,7 @@ export function detectPreset(s = load()) {
  * Settings outlive scene loads and so does the engine's state: apply() calls this once per run, and a row of the page calls it after each change.
  */
 export function applyRenderSettings(s = load()) {
+  resetRenderSupports();
   const g = s.graphics;
   const tryApply = (what, fn) => {
     try {

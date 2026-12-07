@@ -43,6 +43,11 @@ Change one line in `factoria.json`, `render.screen`:
 "screen": { "mode": "crt" }
 ```
 
+`"screen": { "mode": "none" }` is the line this project starts with. The editor's Graphics window (View > Graphics) and
+`project.graphics` write only the keys that differ from the default, so after a Save with the screen on `none` that line is
+gone: add it back by choosing the mode in the Graphics window's Display screen group (`render.screen`), or with
+`factoria call project.graphics '{"screen":{"mode":"crt"}}'`, or by typing the line again.
+
 The other screens are `lcd`, `composite` and `vhs`; `crt` also takes `scanlines`, `curvature` and more (`factoria docs read
 rendering-screens`). Its scanlines and pixel grid follow the pixels of the 320x240 picture. A game can offer the player the
 choice: the menu kit (`project.add_menu_kit`) has a retro page in its graphics options.

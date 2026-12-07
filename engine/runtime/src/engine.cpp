@@ -122,6 +122,7 @@ void Engine::Impl::apply_render_scale() {
     // Low-resolution rendering (M80.1) is an absolute size: it wins over the render scale and the upscalers while it is on, and the renderer
     // ignores both. A scale held as a size (--render-scale, the video recorder, a screenshot at a scale) is a picture of that many pixels, so the
     // low resolution is off for it. With the HUD "native" the stage draws the HUD over the placed picture at the design size.
+    // The editor's game view draws this look too (what the author sees is what the player sees); only the dynamic factor is left out there.
     render::LowResSettings lowRes = self->low_res();
     const bool lowOn = lowRes.enabled && (playerScale || heldScale == 1.0);
     lowRes.enabled = lowOn;
@@ -2685,7 +2686,9 @@ render::UpscalerCaps Engine::upscaler_caps() const {
     // The vendor SDK upscalers (DLSS, XeSS, FSR) stay false here: they need a renderer to probe the GPU and load the SDK library, so a
     // headless run reports spatial or temporal for them (M78).
     caps.pixelArt = impl_->project.scaleMode == ScaleMode::PixelPerfect;
-    caps.lowRes = low_res().enabled;  // low-resolution rendering draws no upscaler: stretch
+    // Low-resolution rendering draws no upscaler: stretch. A scale held as a size (--render-scale, the recorder) turns it off in apply_render_scale, but
+    // a size can only be held with a renderer (hold_render_scale refuses without one), so here the scale that will be used is always the player's.
+    caps.lowRes = low_res().enabled;
     return caps;
 }
 

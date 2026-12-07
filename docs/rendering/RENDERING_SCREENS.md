@@ -109,8 +109,8 @@ corners when you use a strong `curvature`.
 | `crt` with `persistence` above 0 | 2 | the output size, and two of the size of the picture | the above, and the history pass reads two |
 | `lcd` | 1 | the output size | one |
 | `lcd` with `ghosting` above 0 | 2 | the output size, and two of the size of the picture | one, and the history pass reads two |
-| `composite` | 1 | the output size | seven for the colour, a few for the luma |
-| `vhs` | 1 | the output size | the composite's, and more inside a tracking band |
+| `composite` | 1 | the output size | about 10 (7 for the colour, 3 for the luma and the dot crawl); about 17 in PAL, which averages two lines of colour |
+| `vhs` | 1 | the output size | about 17 (the colour twice for the shift, the luma and its neighbours); a few more are not read inside a tracking band, it only blends them |
 | `text` | 2 (`screen-cells`, then `screen`) | the output size, one texel per cell (RGBA8) and the glyph atlas (at most 2048 texels a side, RGBA8) | the cell pass reads the cell's pixels (64 reads a cell at most, about one a pixel for 8x8 cells); the glyph pass fetches 2 texels a pixel (10 with `edges`) |
 
 The atlas and the cells image of the text screen are made when `text` is the mode and freed when it changes. The atlas does not depend on the size of the picture: a window resize, a `render.lowRes` change or a dynamic-resolution step keeps it (only the
