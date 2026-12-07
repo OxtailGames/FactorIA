@@ -440,3 +440,146 @@ TEST_CASE("screen: golden images of each mode") {
         CHECK(expect_golden_edges(own.draw(w), "screen_crt_lowres").ok());
     }
 }
+
+TEST_CASE("low resolution: turning it off and setting the scale in one update makes the images once") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    shapes_scene(w);
+    own.r.set_low_res(low_res(64, 36, render::LowResHud::Low));
+    own.draw(w);
+    CHECK(own.r.render_width() == 64);
+    // Without the pair each call remakes the images: off (at the scale asked before), then the new scale.
+    int builds = RendererTestAccess::target_builds(own.r);
+    own.r.set_low_res(render::LowResSettings{});
+    own.r.set_render_scale(0.5f, 0.5f);
+    CHECK(RendererTestAccess::target_builds(own.r) == builds + 2);
+    CHECK(own.r.render_width() == 160);
+    // Back on, then both together: one rebuild, and the size is the new scale's.
+    own.r.set_low_res(low_res(64, 36, render::LowResHud::Low));
+    own.draw(w);
+    builds = RendererTestAccess::target_builds(own.r);
+    own.r.begin_resolution_update();
+    own.r.set_low_res(render::LowResSettings{});
+    own.r.set_render_scale(0.75f, 0.75f);
+    CHECK(RendererTestAccess::target_builds(own.r) == builds);  // nothing is made inside the pair
+    own.r.end_resolution_update();
+    CHECK(RendererTestAccess::target_builds(own.r) == builds + 1);
+    CHECK(own.r.render_width() == 240);
+    CHECK(own.r.render_height() == 135);
+    own.draw(w);
+    // A pair that changes nothing makes nothing, and the pairs nest.
+    builds = RendererTestAccess::target_builds(own.r);
+    own.r.begin_resolution_update();
+    own.r.begin_resolution_update();
+    own.r.set_low_res(render::LowResSettings{});
+    own.r.set_render_scale(0.75f, 0.75f);
+    own.r.end_resolution_update();
+    own.r.end_resolution_update();
+    CHECK(RendererTestAccess::target_builds(own.r) == builds);
+    // Two changes of the size in one pair are one rebuild at the last one.
+    own.r.begin_resolution_update();
+    own.r.set_render_scale(0.5f, 0.5f);
+    own.r.set_render_scale(1.0f, 1.0f);
+    own.r.end_resolution_update();
+    CHECK(RendererTestAccess::target_builds(own.r) == builds + 1);
+    CHECK(own.r.render_width() == 320);
+}
+
+TEST_CASE("screen: a step of the dynamic resolution keeps the screen's image and a resize makes it again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    shapes_scene(w);
+    render::ScreenSettings s = plain_crt(0.5f);
+    s.crt.persistence = 0.5f;  // the history images exist
+    own.r.set_screen(s);
+    own.r.set_render_scale(1.0f, 1.0f);
+    const Image first = own.draw(w);
+    const std::uint64_t image = RendererTestAccess::screen_image_id(own.r);
+    REQUIRE(image != 0);
+    // Only the dynamic part moved (the base scale is the same): the screen's image follows the design size, so it stays; the picture it reads
+    // is drawn at another size, so the history is made again.
+    own.r.set_render_scale(0.5f, 1.0f);
+    CHECK(own.r.render_width() == 160);
+    CHECK(RendererTestAccess::screen_image_id(own.r) == image);
+    const Image step = own.draw(w);
+    CHECK(RendererTestAccess::screen_image_id(own.r) == image);
+    CHECK_FALSE(RendererTestAccess::output_passes(own.r).empty());
+    CHECK(step.width == first.width);
+    CHECK(step.height == first.height);
+    // A change of the player's scale (another base) and a resize are not dynamic steps: the image is made again.
+    own.r.set_render_scale(0.75f, 0.75f);
+    CHECK(RendererTestAccess::screen_image_id(own.r) == 0);
+    own.draw(w);
+    REQUIRE(RendererTestAccess::screen_image_id(own.r) != 0);
+    own.r.set_target_size(400, 225);
+    CHECK(RendererTestAccess::screen_image_id(own.r) == 0);
+    own.draw(w);
+    CHECK(RendererTestAccess::screen_image_id(own.r) != 0);
+}
+
+TEST_CASE("screen: images that fail between update and the render leave the picture with its colour filter") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    // The colour filter of a scene with and without a final pass of the stack (a vignette is one: the picture then goes through the filter image
+    // and the filter has to go to another), at the render size and through the upscale stage (the output size).
+    struct Case {
+        const char* name;
+        bool finalPass, lowNative;
+    };
+    for (const Case c :
+         {Case{"filter only", false, false}, Case{"final pass", true, false}, Case{"upscale stage", false, true}}) {
+        INFO(c.name);
+        World w;
+        shapes_scene(w);
+        PostProcess& p = w.add<PostProcess>(w.find("cam"));
+        p.colorFilterEnabled = true;
+        p.colorFilterMode = ColorFilter::Greyscale;
+        if (c.finalPass) {
+            p.vignetteEnabled = true;
+            p.vignetteIntensity = 0.1f;
+        }
+        own.r.set_low_res(c.lowNative ? low_res(64, 36, render::LowResHud::Native) : render::LowResSettings{});
+        own.r.set_upscale_stage(c.lowNative);
+        // The reference: the same frame with no screen at all.
+        own.r.set_screen(render::ScreenSettings{});
+        const Image plain = own.draw(w);
+        auto coloured = [](const Image& img) {
+            int n = 0;
+            for (int y = 0; y < img.height; ++y)
+                for (int x = 0; x < img.width; ++x) {
+                    const Color px = img.pixel(x, y);
+                    if (std::fabs(px.r - px.g) > 0.02f || std::fabs(px.g - px.b) > 0.02f) ++n;
+                }
+            return n;
+        };
+        REQUIRE(coloured(plain) == 0);
+        // The screen's images are made by update() and fail when the frame is drawn.
+        RendererTestAccess::screen_fail_prepare(own.r, true);
+        own.r.set_screen(plain_crt(0.5f));
+        const Image failed = own.draw(w);
+        const std::vector<std::string> passes = RendererTestAccess::output_passes(own.r);
+        CHECK(std::count(passes.begin(), passes.end(), std::string("screen")) == 0);  // no screen pass
+        CHECK(coloured(failed) == 0);  // the colour filter still ran, once
+        int bright = 0;
+        for (int y = 0; y < failed.height; ++y)
+            for (int x = 0; x < failed.width; ++x) bright += lum(failed, x, y) > 0.3f ? 1 : 0;
+        CHECK(bright > 500);  // and the picture is there
+        // Said once and off until the next set_screen: the frame after is the plain one.
+        CHECK(coloured(own.draw(w)) == 0);
+        RendererTestAccess::screen_fail_prepare(own.r, false);
+        own.r.set_screen(plain_crt(0.5f));
+        own.draw(w);
+        const std::vector<std::string> again = RendererTestAccess::output_passes(own.r);
+        CHECK(std::count(again.begin(), again.end(), std::string("screen")) == 1);
+    }
+    own.r.set_upscale_stage(false);
+    own.r.set_low_res(render::LowResSettings{});
+}

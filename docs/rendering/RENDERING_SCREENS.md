@@ -114,12 +114,17 @@ corners when you use a strong `curvature`.
 | `text` | 2 (`screen-cells`, then `screen`) | the output size, one texel per cell (RGBA8) and the glyph atlas (at most 2048 texels a side, RGBA8) | the cell pass reads the cell's pixels (64 reads a cell at most, about one a pixel for 8x8 cells); the glyph pass fetches 2 texels a pixel (10 with `edges`) |
 
 The atlas and the cells image of the text screen are made when `text` is the mode and freed when it changes. The atlas does not depend on the size of the picture: a window resize, a `render.lowRes` change or a dynamic-resolution step keeps it (only the
-cells image, which follows the size, is made again), and it is made again only when the font, the cell size, the charset or `edges` change; a 1920x1080 picture of 8x8 cells is 240x135 texels, 130 KB, and a 2048x2048 atlas is 16 MB at most.
+cells image, which follows the size, is made again after a resize or a `render.lowRes` change; a dynamic-resolution step keeps the cells image and the screen's image too, since both
+follow the design size, and frees only the history images, which hold the picture at the render size), and it is made again only when the font, the cell size, the charset or `edges` change; a 1920x1080 picture of 8x8 cells is 240x135 texels, 130 KB, and a 2048x2048 atlas is 16 MB at most.
 The history images exist only while a mode that uses them is on and its persistence is above 0; set `mode` to `none` (or the value to 0) and they are
 freed. The output-size image is made for a frame that has a screen and freed when the mode is `none`.
 
-A screen is **off** while the game is drawn at a scale held as a size (`--render-scale`, a video at a scale, a `game.screenshot` with `scale`): that
-picture is a number of pixels of the design, and the screen comes back after it.
+A screen is **off** only while the game is drawn at a scale other than 1 that is held as a size (`--render-scale`, a video at a scale, a `game.screenshot` with `scale`): that
+picture is a number of pixels of the design, and the screen comes back after it. The player's `window.renderScale`, the scale an upscaler's quality asks for and the steps of the dynamic
+resolution do not turn it off: the screen is drawn over the picture at the design size (the image it draws into does not depend on the render scale, so a dynamic step keeps it).
+
+When the screen's images cannot be made for a frame (a window resized to a size the GPU refuses, after the frame was planned), that frame is shown without the screen but still goes through the colour
+filter, as a frame with the screen off does; the next frames are drawn without the screen until the next `window.screen` change.
 
 ## Support
 

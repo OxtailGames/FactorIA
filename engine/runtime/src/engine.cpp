@@ -119,6 +119,9 @@ bool Engine::Impl::inject_named(const std::string& name, bool down, std::string*
 void Engine::Impl::apply_render_scale() {
     if (!renderer) return;
     renderer->set_scale_mode(project.scaleMode);
+    // The low resolution and the render scale are one change of the picture's size: the targets are made once, at the end (turning the low
+    // resolution off and setting the scale would make them twice).
+    renderer->begin_resolution_update();
     // Low-resolution rendering (M80.1) is an absolute size: it wins over the render scale and the upscalers while it is on, and the renderer
     // ignores both. A scale held as a size (--render-scale, the video recorder, a screenshot at a scale) is a picture of that many pixels, so the
     // low resolution is off for it. With the HUD "native" the stage draws the HUD over the placed picture at the design size.
@@ -147,6 +150,7 @@ void Engine::Impl::apply_render_scale() {
         stage = plan.stage;
     }
     renderer->set_render_scale(scale, base);
+    renderer->end_resolution_update();
     renderer->set_upscale_stage(stage);
     renderStale = true;
 }

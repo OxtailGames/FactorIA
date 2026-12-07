@@ -454,9 +454,10 @@ std::vector<FeatureDef> build_table() {
         {"screen.crt", "",
          "The CRT screen (render.screen mode \"crt\"): scanlines, phosphor mask (aperture, slot, shadow), curvature, "
          "bloom, "
-         "vignette and, with persistence above 0, afterglow. One output-size pass (about 11 texture reads per pixel "
+         "vignette and, with persistence above 0, afterglow. One output-size pass (9 texture reads per pixel "
          "with "
-         "bloom) and, with persistence, one more at the size of the picture plus two kept images. Off allocates "
+         "bloom, 1 without) and, with persistence, one more at the size of the picture plus two kept images. Off "
+         "allocates "
          "nothing.",
          nullptr},
         {"screen.lcd", "",
@@ -468,12 +469,15 @@ std::vector<FeatureDef> build_table() {
         {"screen.composite", "",
          "The composite video screen (render.screen mode \"composite\"): NTSC or PAL colour bleed, dot crawl and "
          "fringing, "
-         "from a luma/chroma signal rebuilt per line. One output-size pass (about 10 texture reads per pixel).",
+         "from a luma/chroma signal rebuilt per line. One output-size pass (10 texture reads per pixel for NTSC: 3 for "
+         "the "
+         "luma and 7 for the colour; 17 for PAL, which averages the colour of two lines).",
          nullptr},
         {"screen.vhs", "",
          "The VHS tape screen (render.screen mode \"vhs\"): tracking bands, tape noise, chroma shift and line wobble. "
          "One "
-         "output-size pass (about 7 texture reads per pixel).",
+         "output-size pass (17 texture reads per pixel: 7 for the colour, 7 for the shifted colour and 3 for the "
+         "luma).",
          nullptr},
         {"screen.text", "",
          "The text screen (render.screen mode \"text\"): the picture drawn as a grid of glyphs of a font, picked by "

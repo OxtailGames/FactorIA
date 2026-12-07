@@ -49,16 +49,22 @@ void Renderer::Impl::free_text_resources() {
     textAtlas = render::TextAtlas{};
 }
 
-// The images that follow the size of the picture (a create_targets frees them: the next frame with the screen on makes them again).
-void Renderer::Impl::free_screen_targets() {
+// The history images (CRT persistence, LCD ghosting): they hold the picture the screen reads, at the render size.
+void Renderer::Impl::free_screen_history() {
     if (gpu.has_device()) {
-        destroy_target(gpu.device(), screenTarget);
         destroy_target(gpu.device(), screenHist[0]);
         destroy_target(gpu.device(), screenHist[1]);
     }
+    screenHistValid = false;
+}
+
+// The images that follow the size of the picture (a create_targets frees them: the next frame with the screen on makes them again; a step of
+// the dynamic resolution frees only the history).
+void Renderer::Impl::free_screen_targets() {
+    if (gpu.has_device()) destroy_target(gpu.device(), screenTarget);
+    free_screen_history();
     free_text_cells();
     screenActive = false;
-    screenHistValid = false;
 }
 
 // Everything the screen made, the glyph atlas included.
@@ -162,7 +168,8 @@ bool Renderer::Impl::screen_prepare(const Target& src, bool placed) {
     const render::ScreenLayout& L = screenLayout;
     // The images are those screen_reserve made (render() calls it first); a size that changed since asks again here.
     textAtlasFailed = false;
-    bool ok = !screenFailImages && ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
+    bool ok = !screenFailImages && !screenFailPrepare &&
+              ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
               (screen.mode != render::ScreenMode::Text || text_reserve(L));
     if (!ok) {
         if (!textAtlasFailed)

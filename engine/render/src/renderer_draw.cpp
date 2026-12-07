@@ -6620,7 +6620,48 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (!screenLive || screen.mode == render::ScreenMode::None || plan.view || !shownTarget || !shownRes.valid())
             return;
         const bool placed = lowActive && shownTarget == &outTarget;
-        if (!screen_prepare(*shownTarget, placed)) return;
+        if (!screen_prepare(*shownTarget, placed)) {
+            // The images could not be made now (a resize since update() reserved them): the picture is shown without the screen, but the cameras
+            // handed the colour filter over to the screen pass, so it is drawn here as the frame without a screen would have drawn it.
+            if (!filterPlan || filterPlan->screenFilter == 0) return;
+            PostPlan fp = *filterPlan;
+            fp.colorFilter = fp.screenFilter;
+            fp.screenFilter = 0;
+            const Target* src = shownTarget;
+            Target* dst = nullptr;
+            bool toOutput = false, toHud = false;
+            if (src == &outTarget) {
+                // At the output size: the image the output filter of the upscale stage would have written.
+                if (ensure_output_target(outFilterTarget, "output-filtered", gpu.display_format(), false)) {
+                    dst = &outFilterTarget;
+                    toOutput = true;
+                }
+            } else if (src == &filterTarget) {
+                // The final pass already wrote the filter image: the filter goes to the image the HUD pass uses, whichever of the two the frame shows.
+                if (ensure_hud_target()) {
+                    dst = &hudTarget;
+                    toHud = true;
+                }
+            } else if (ensure_filter_target()) {
+                dst = &filterTarget;
+            }
+            if (!dst) return;  // the error of the image is logged: the filter is lost this frame
+            const ResourceId filtered = graph.import_target("screen-fallback-filtered", dst->color.id,
+                                                            import_desc(dst->w, dst->h, dst->format, "color-filter"));
+            add("color-filter", {shownRes}, {filtered}, [this, fp, src, dst, toOutput, toHud](const PassContext&) {
+                post_pass(fp, false, fp.colorFilter, false, src->texView, assets->white()->view, gpu::View{}, *dst,
+                          "color-filter", toHud);
+                if (toOutput) {
+                    outFilterActive = true;
+                } else if (toHud) {
+                    hudActive = true;
+                    filterActive = false;
+                } else {
+                    filterActive = true;
+                }
+            });
+            return;
+        }
         const Target* from = shownTarget;
         ResourceId fromRes = shownRes;
         if (screen.mode == render::ScreenMode::Text) {

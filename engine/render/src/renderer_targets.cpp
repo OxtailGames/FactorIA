@@ -35,6 +35,7 @@ Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) cons
 }
 
 void Renderer::Impl::create_targets(int w, int h, bool settle) {
+    ++targetBuilds;
     destroy_targets();
     targetW = std::max(1, w);
     targetH = std::max(1, h);
@@ -215,7 +216,13 @@ void Renderer::Impl::destroy_targets() {
     finalEncoded = false;
     destroy_target(gpu.device(), filterTarget);
     destroy_target(gpu.device(), hudTarget);
-    free_screen_targets();  // the display screen's images are made again at the next frame that has the screen on
+    // The display screen's images are made again at the next frame that has the screen on. A dynamic step moves only the size the picture is
+    // drawn at (the step never happens while the low resolution is on): the screen's image and the text cells follow the design size and stay,
+    // the history images hold the picture at the render size and go.
+    if (scaleStepOnly)
+        free_screen_history();
+    else
+        free_screen_targets();
     // The output-size images do not depend on the render size: a dynamic step keeps them (render_world frees them after
     // kOutputIdleFrames frames without the stage); the MetalFX images are made for the input size, so they go.
     if (scaleStepOnly) {
