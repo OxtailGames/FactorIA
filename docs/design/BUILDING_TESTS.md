@@ -139,6 +139,10 @@ every race of the run and fails the test with its exit code.
 - **The test environment is set by CMake**, not by the test presets: `add_test()` (cmake/FactoriaHelpers.cmake) gives every
   test of a sanitizer tree `ASAN_OPTIONS`, `UBSAN_OPTIONS`, `LSAN_OPTIONS` (Linux only: LeakSanitizer does not exist on
   macOS, where the runtime refuses `detect_leaks`) or `TSAN_OPTIONS`, with the suppression files of `tools/ci/sanitizers/`.
+  On Linux `ASAN_OPTIONS` also has `compress_stack_depot=2`: ASan keeps the stack of every allocation and free for its
+  reports and never frees them, and llvmpipe compiles every shader inside the test process through deep stacks that
+  differ per shader, so `fa_test_runtime` held 8.9 GB, nearly all of it stacks. Compressed, the same run peaks at 2.1 GB and
+  the reports keep every frame.
   So any `ctest` of such a tree has them, with a preset or without. A program you run by hand needs them exported.
 - **Timeouts are scaled:** instrumented code is 2-3x slower (ASan + UBSan) or 5-15x slower (TSan), so `add_test()` also
   multiplies the `TIMEOUT` of every test by `FA_SANITIZE_TIMEOUT_FACTOR` (3 for ASan + UBSan, 5 for TSan; a CMake cache
@@ -157,7 +161,7 @@ every race of the run and fails the test with its exit code.
   when the change touches anything but docs. Each runs `sudo sysctl vm.mmap_rnd_bits=28` before the tests: the runner's kernel
   randomizes mappings with more bits than the sanitizers' shadow memory layout supports, and the programs would not start.
   `linux-asan` also adds 8 GB of swap before its tests and runs them under `scripts/ci-memory-watch.sh`: instrumented tests
-  on llvmpipe (every texture in the process's own memory, freed blocks held in ASan's quarantine) can fill the runner's
+  on llvmpipe (every texture in the process's own memory, freed blocks held in ASan's quarantine, the stacks above) can fill the runner's
   16 GB, and GitHub then loses the runner with its whole log. With the swap a peak is a slower minute; the watcher prints
   the five largest processes every 20 s while less than 3 GB is available (the first time as a `::warning::`), and the
   lowest available memory at the end, so a run that came close names what grew.

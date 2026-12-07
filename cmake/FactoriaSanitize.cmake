@@ -86,8 +86,13 @@ function(fa_sanitizer_test_environment out_var)
         # detect_leaks: LeakSanitizer exists on Linux only (the macOS runtime refuses the option). halt_on_error: the first
         # report ends the test with a failure (exit code 1) and the report on stderr, which ctest prints.
         set(asan "strict_string_checks=1:check_initialization_order=1:detect_stack_use_after_return=1:halt_on_error=1:suppressions=${dir}/asan.supp")
+        # compress_stack_depot=2: ASan keeps the stack of every allocation and free in a depot it never frees, and on Linux
+        # the GPU of the tests is llvmpipe, whose shader compilers (GLSL, NIR, LLVM) run in the test process and allocate
+        # through deep stacks that differ with every new shader: fa_test_runtime reached 8.9 GB, nearly all of it that depot.
+        # Compressed (LZW, by a sanitizer thread, as each block fills) the same run peaks at 2.1 GB with every frame of every
+        # stack kept (docs/design/BUILDING_TESTS.md, "Sanitizers"). macOS compiles Metal shaders in another process.
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            string(APPEND asan ":detect_leaks=1")
+            string(APPEND asan ":detect_leaks=1:compress_stack_depot=2")
             list(APPEND env "LSAN_OPTIONS=suppressions=${dir}/lsan.supp:print_suppressions=0")
         endif()
         list(APPEND env "ASAN_OPTIONS=${asan}")
