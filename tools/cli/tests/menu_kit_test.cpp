@@ -624,3 +624,33 @@ TEST_CASE("the kit's low-latency boost modes are the editor's") {
         CHECK(inJs == fa::latency_mode_has_boost(mode));
     }
 }
+
+// The display screen modes the retro page can offer are the engine's (fa::render::kScreenModeNames) in the engine's order, then the modes the engine
+// is about to gain ("text"): settings.js SCREEN_MODES lists them by name, each shown only where render.supports has its row.
+TEST_CASE("the kit's display screen modes are the engine's") {
+    const std::string text = read_text(stdfs::path(FA_REPO_ROOT) / "templates" / "menus" / "scripts" / "settings.js");
+    const size_t at = text.find("export const SCREEN_MODES = [");
+    REQUIRE_MESSAGE(at != std::string::npos, "SCREEN_MODES is in settings.js");
+    const size_t begin = text.find('[', at), end = text.find(']', begin);
+    std::vector<std::string> js;
+    std::string word;
+    bool in = false;
+    for (size_t i = begin + 1; i < end; ++i) {
+        if (text[i] == '"') {
+            if (in) js.push_back(word);
+            word.clear();
+            in = !in;
+        } else if (in) {
+            word += text[i];
+        }
+    }
+    std::vector<std::string> engine;
+    for (const std::string_view name : fa::render::kScreenModeNames) engine.emplace_back(name);
+    REQUIRE(js.size() >= engine.size());
+    CHECK(std::vector<std::string>(js.begin(), js.begin() + std::ptrdiff_t(engine.size())) == engine);
+    for (size_t i = engine.size(); i < js.size(); ++i) {
+        CAPTURE(js[i]);
+        CHECK(js[i] ==
+              "text");  // the one mode a later package of the engine adds: the page offers it when its row says yes
+    }
+}

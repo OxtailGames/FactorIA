@@ -332,7 +332,7 @@ void register_cli_commands(CommandRegistry& registry, const std::string& project
           "type":"object","required":["dir"],
           "properties":{
             "dir":{"type":"string","description":"Target folder (created; must be empty or new)."},
-            "template":{"type":"string","description":"2d-empty, 2d-platformer or 3d-empty (see project.templates). Default 2d-empty; not together with `example`."},
+            "template":{"type":"string","description":"2d-empty, 2d-platformer, 3d-empty, retro-2d or retro-3d (see project.templates). Default 2d-empty; not together with `example`."},
             "example":{"type":"string","description":"Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`."},
             "name":{"type":"string","description":"Display name (default: folder name; an example keeps its own unless given)."},
             "id":{"type":"string","description":"Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given)."}

@@ -45,7 +45,7 @@ instead; an MCP client or an agent cannot write there, and keeps the linked fold
 ## Projects
 
 ### `factoria new <dir> [--template T] [--name NAME] [--id ID] [--force] [--json]`
-Creates a project (default template `2d-empty`; also `2d-platformer`, `3d-empty`). Writes `factoria.json`, a scene,
+Creates a project (default template `2d-empty`; also `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`). Writes `factoria.json`, a scene,
 a script, a test, a project tool, `AGENTS.md` (the guide for AIs) and `CLAUDE.md` (the one line `@AGENTS.md`, which
 Claude Code imports; projects made earlier keep their own copy of the guide), `ENGINE_FEEDBACK.json`, `.mcp.json`
 and the real script typings `types/factoria.d.ts` (generated from the engine's script API, not a placeholder).

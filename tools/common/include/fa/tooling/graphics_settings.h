@@ -1,12 +1,12 @@
 // The graphics settings of the project file (the Graphics window of the editor, View > Graphics, and the command project.graphics): the project's `render.graphicsPreset`,
-// `render.upscaler` (mode, quality, sharpness), `render.dynamicResolution` (enabled, targetMs, minScale, maxScale) (M76, docs/UPSCALING.md) and `render.latency` (mode, boost; M78, docs/LATENCY.md) and `render.frameGeneration` (mode, minBaseFps; M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md) in factoria.json, read, checked and saved. No
+// `render.upscaler` (mode, quality, sharpness), `render.dynamicResolution` (enabled, targetMs, minScale, maxScale) (M76, docs/UPSCALING.md) and `render.latency` (mode, boost; M78, docs/LATENCY.md) and `render.frameGeneration` (mode, minBaseFps; M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md), `render.lowRes` and `render.screen` (M80) in factoria.json, read, checked and saved. No
 // ImGui here, so the tests of the editor (tools/common/tests/graphics_settings_test.cpp) run it without a window;
 // tools/editor/src/graphics_settings_panel.cpp only draws it.
 //
 // The checks are the engine's own: the upscaler goes through fa::render::parse_upscaler_settings and the preset through
 // fa::render::parse_graphics_preset and the dynamic resolution through fa::render::parse_dynamic_resolution_settings, the code the project loader, the command render.upscaler and graphics.preset read
 // the same values with, so what this window accepts is what the AI can write in the file and the reverse. Saving patches
-// only those seven keys of the file's text (fa::patch_json_text): every other key, the order and the formatting stay.
+// only those keys of the file's text (fa::patch_json_text): every other key, the order and the formatting stay.
 #pragma once
 
 #include <string>
@@ -17,7 +17,9 @@
 #include "fa/core/types.h"
 #include "fa/render/dynamic_resolution.h"
 #include "fa/render/framegen.h"
+#include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/screen.h"
 
 namespace fa {
 
@@ -39,13 +41,18 @@ struct GraphicsSettings {
     // render.rayTracing and render.pathTracer (M79, docs/RAY_TRACING.md): the effects a run starts with and the reference path tracer.
     render::RayTracingSettings rayTracing;
     render::PathTracerSettings pathTracer;
+    // render.lowRes (M80.1, docs/UPSCALING.md, "Low-resolution rendering") and render.screen (M80.3, docs/rendering/RENDERING_SCREENS.md): the console-like internal
+    // resolution and the display (CRT, LCD, composite, VHS...) a run starts with. The same structs the engine parses them into, so a mode or key the engine
+    // adds is edited and saved here too.
+    render::LowResSettings lowRes;
+    render::ScreenSettings screen;
     bool operator==(const GraphicsSettings&) const = default;
 };
 
 // One wrong field: the JSON pointer into factoria.json, what is wrong and how to fix it.
 struct GraphicsSettingsProblem {
     std::string
-        pointer;  // "/render/graphicsPreset", "/render/upscaler/mode", ".../quality", ".../sharpness" or "/render/dynamicResolution/<key>", "/render/latency/<key>" or "/render/frameGeneration/<key>", "/render/rayTracing/<key>" or "/render/pathTracer/<key>"
+        pointer;  // "/render/graphicsPreset", "/render/upscaler/mode", ".../quality", ".../sharpness" or "/render/dynamicResolution/<key>", "/render/latency/<key>" or "/render/frameGeneration/<key>", "/render/rayTracing/<key>" or "/render/pathTracer/<key>", "/render/lowRes/<key>" or "/render/screen/<key>" (the key of the object: mode, crt, lcd...)
     std::string message;  // the engine's own sentence (with a "did you mean" for a misspelt name)
 };
 
@@ -117,13 +124,13 @@ Result<GraphicsSettings> read_graphics_settings(const std::string& projectDir, b
 std::vector<GraphicsSettingsProblem> check_graphics_settings(const GraphicsSettings& s);
 
 // Writes `s` into <projectDir>/factoria.json: `render.graphicsPreset` (removed when custom) and the blocks `render.upscaler`,
-// `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing` and `render.pathTracer`. One rule for every
+// `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen`. One rule for every
 // block: only the keys that differ from their defaults are written (`"rayTracing": {"enabled": true}`), and a block with none left is
 // removed; an empty `render` object is removed too. Refuses, and writes
 // nothing, when check_graphics_settings finds a problem (the error is its first message) or the file is not valid JSON.
 Result<void> write_graphics_settings(const std::string& projectDir, const GraphicsSettings& s);
 
-// project.graphics: reads, and with `preset`, `upscaler`, `dynamicResolution`, `latency`, `frameGeneration`, `rayTracing` or `pathTracer` writes, the keys above in <projectDir>/factoria.json
+// project.graphics: reads, and with `preset`, `upscaler`, `dynamicResolution`, `latency`, `frameGeneration`, `rayTracing`, `pathTracer`, `lowRes` or `screen` writes, the keys above in <projectDir>/factoria.json
 // (what the editor's Graphics window does), for the CLI, MCP and AIs. The live commands graphics.preset, render.upscaler,
 // render.dynamic_resolution, render.latency and render.frame_generation change the running game only.
 void register_graphics_settings_commands(CommandRegistry& registry, const std::string& projectDir);

@@ -773,6 +773,8 @@ public:
     std::string graphicsLatencyLine_, graphicsFrameGenLine_, graphicsFrameGenHint_, graphicsFrameGenState_;
     std::string graphicsRayTracingLine_, graphicsRayTracingCannotShow_,
         graphicsRayTracingPresetNote_;  // what the ray tracing group says (the autotest reads them)
+    std::string
+        graphicsScreenNote_;  // what the display screen group says of the chosen mode on this renderer (empty: nothing)
 
     // Lightmap panel (lightmap_panel.cpp; View > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
     // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a

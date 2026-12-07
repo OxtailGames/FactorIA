@@ -20,7 +20,7 @@ import time
 
 FACTORIA = os.path.abspath(sys.argv[1])
 STRICT_TESTS = "--strict-tests" in sys.argv or os.environ.get("FA_CLI_STRICT_TESTS") == "1"
-TEMPLATES = ["2d-empty", "2d-platformer", "3d-empty"]
+TEMPLATES = ["2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"]
 
 failures = []
 notes = []
