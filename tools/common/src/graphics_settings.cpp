@@ -349,13 +349,13 @@ std::vector<GraphicsSettingsProblem> check_graphics_settings(const GraphicsSetti
             }
         }
         for (const auto& [key, one] : keys) {
-            const std::string where = std::string(kFile) + "#/render/" + name;
+            const std::string objectWhere = std::string(kFile) + "#/render/" + name;
             const std::string pointer = std::string("/render/") + name + "/" + key;
             if (std::string(name) == "lowRes") {
-                auto r = render::parse_low_res_settings(one, where, {});
+                auto r = render::parse_low_res_settings(one, objectWhere, {});
                 if (!r.ok()) out.push_back({pointer, r.error().message + " " + r.error().hint});
             } else {
-                auto r = render::parse_screen_settings(one, where, {});
+                auto r = render::parse_screen_settings(one, objectWhere, {});
                 if (!r.ok()) out.push_back({pointer, r.error().message + " " + r.error().hint});
             }
         }

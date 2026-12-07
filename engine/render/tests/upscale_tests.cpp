@@ -877,11 +877,16 @@ TEST_CASE(
     const auto nearest = edge_levels(render::LowResFilter::Nearest);
     const auto sharp = edge_levels(render::LowResFilter::SharpBilinear);
     const auto linear = edge_levels(render::LowResFilter::Linear);
+    INFO("soft / white pixels: nearest ", nearest.first, " / ", nearest.second, ", sharp bilinear ", sharp.first, " / ",
+         sharp.second, ", linear ", linear.first, " / ", linear.second);
     CHECK(nearest.second > 100);  // the square is there
     CHECK(nearest.first == 0);    // hard edges
-    CHECK(sharp.first >= 1);      // a smooth edge, about one output pixel wide on each of the two sides...
-    CHECK(sharp.first <= 6);
-    CHECK(linear.first >= 8);  // ...where bilinear blends across a whole picture pixel (6.4 output pixels) on each
+    // A smooth edge, about one output pixel wide on each of the two sides (at most 6 on Metal; Mesa's llvmpipe, a software rasterizer, gives
+    // 8), narrower than bilinear, which blends across a whole picture pixel (6.4 output pixels) on each side.
+    CHECK(sharp.first >= 1);
+    CHECK(sharp.first <= 8);
+    CHECK(linear.first >= 8);
+    CHECK(sharp.first < linear.first);
     CHECK(sharp.second > linear.second);  // the interior stays hard with sharp bilinear
 }
 
