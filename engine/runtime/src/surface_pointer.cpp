@@ -42,7 +42,9 @@ UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I) {
     return [&I](Vec2 pos, const UiSurfacePin* pin) -> std::optional<UiSurface> {
         Renderer* r = I.renderer.get();
         if (!r || !r->initialized() || r->cameras().empty()) return std::nullopt;
-        if (!r->design_to_view(pos)) return std::nullopt;  // over a bar of the low-resolution picture: no world there
+        if (!pin && !r->design_to_view(pos))
+            return std::
+                nullopt;  // over a bar of the low-resolution picture: no world there (a drag already started goes on)
         World& world = I.world;
         struct Candidate {
             Entity e;

@@ -319,7 +319,9 @@ TEST_CASE("low resolution: with hud native and bars, the camera queries follow t
   { "id": "mid", "components": { "Transform": { "position": [0, 0] }, "Shape2D": { "size": [40, 40], "color": "#d04020" },
                                  "Interactable": { "kind": "toggle" } } },
   { "id": "far", "components": { "Transform": { "position": [-200, 0] }, "Shape2D": { "size": [60, 60], "color": "#20c040" },
-                                 "Interactable": { "kind": "toggle" } } } ] })";
+                                 "Interactable": { "kind": "toggle" } } },
+  { "id": "sl", "components": { "Transform": { "position": [0, -60] }, "Shape2D": { "size": [100, 10], "color": "#2040d0" },
+                                "Interactable": { "kind": "slider" } } } ] })";
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
@@ -352,7 +354,29 @@ TEST_CASE("low resolution: with hud native and bars, the camera queries follow t
     // nothing in the world.
     click({60, 90});
     CHECK_FALSE(far.on);
-    click({40, 90});
-    CHECK_FALSE(far.on);
+
+    // ui.state with the pointer resting over a bar (it starts at 0, 0) reports the real rect: the view is 2x wide, so "mid" (40 view pixels)
+    // is 20 design pixels wide and 40 * 120/180 high, centred on the picture.
+    const Json state = e.commands().call("ui.state", Json::object()).result;
+    bool found = false;
+    for (const Json& w : state["widgets"]) {
+        if (w["id"] != "mid") continue;
+        found = true;
+        CHECK(w["rect"][2].get<double>() == doctest::Approx(20.0).epsilon(0.01));
+        CHECK(w["rect"][0].get<double>() == doctest::Approx(150.0).epsilon(0.01));
+    }
+    CHECK(found);
+
+    // A slider pressed inside the picture and dragged onto the right bar keeps following the pointer (it saturates at its end).
+    Interactable& sl = *e.world().get<Interactable>(e.world().find("sl"));
+    auto input = [&](Vec2 at, bool down) {
+        e.commands().call("game.input", Json{{"mouse", Json{{"position", Json::array({at.x, at.y})}, {"left", down}}}});
+        e.step(1);
+    };
+    input({160, 130}, true);
+    CHECK(sl.value == doctest::Approx(0.5).epsilon(0.05));
+    input({260, 130}, true);  // over the right bar, the press goes on
+    CHECK(sl.value == doctest::Approx(1.0));
+    input({260, 130}, false);
     e.shutdown();
 }

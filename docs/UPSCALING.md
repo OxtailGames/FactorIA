@@ -145,7 +145,7 @@ How it combines with the rest:
   around it). The pointer stays in design pixels (the HUD and the UI are drawn at that size), and the camera queries follow the
   picture: `camera.screenToWorld`, `camera.screenRay`, `camera.worldToScreen` and the world `Interactable` hit test map through the
   picture's rectangle, so a click lands on the world point it shows. A pointer over a bar hits nothing in the world (a world
-  `Interactable` does not take it, `render.pick` lists only screen-space visuals there, `camera.at` gives null); `screenToWorld` and
+  `Interactable` is not hovered or newly pressed there, but a press that began on the picture keeps its drag, so a slider goes on following the pointer onto the bar, `render.pick` lists only screen-space visuals there, `camera.at` gives null); `screenToWorld` and
   `screenRay` still answer there, extending the view in a straight line. With `hud` `low`, `stretch`, or a design of the low
   resolution's aspect there are no bars and nothing changes.
 - **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
