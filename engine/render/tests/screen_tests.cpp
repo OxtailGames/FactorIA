@@ -48,9 +48,7 @@ struct Own {
 };
 
 // A flat bright picture: the camera's clear colour, nothing else (a screen's pattern is the only thing in it).
-void flat_scene(World& w, float level) {
-    w.add<Camera>(make(w, "cam")).clearColor = Color{level, level, level, 1.0f};
-}
+void flat_scene(World& w, float level) { w.add<Camera>(make(w, "cam")).clearColor = Color{level, level, level, 1.0f}; }
 
 // A small 2D scene with colour: a clear colour, a red and a yellow box.
 void shapes_scene(World& w) {
@@ -111,8 +109,8 @@ TEST_CASE("screen: the settings default to none, serialise every key and read pa
     REQUIRE(back);
     CHECK(back.value() == def);
 
-    auto crt = render::parse_screen_settings(Json::parse(R"({"mode":"crt","crt":{"scanlines":0.8,"mask":"slot"}})"), "p",
-                                             def);
+    auto crt =
+        render::parse_screen_settings(Json::parse(R"({"mode":"crt","crt":{"scanlines":0.8,"mask":"slot"}})"), "p", def);
     REQUIRE(crt);
     CHECK(crt.value().mode == render::ScreenMode::Crt);
     CHECK(crt.value().crt.scanlines == doctest::Approx(0.8f));
@@ -126,7 +124,8 @@ TEST_CASE("screen: the settings default to none, serialise every key and read pa
         Json::parse(R"({"mode":"lcd","lcd":{"gridStrength":0.5,"ghosting":0.4,"tint":[0.6,0.8,0.5]}})"), "p", def);
     REQUIRE(lcd);
     CHECK(lcd.value().lcd.tint[1] == doctest::Approx(0.8f));
-    auto comp = render::parse_screen_settings(Json::parse(R"({"mode":"composite","composite":{"standard":"pal"}})"), "p", def);
+    auto comp =
+        render::parse_screen_settings(Json::parse(R"({"mode":"composite","composite":{"standard":"pal"}})"), "p", def);
     REQUIRE(comp);
     CHECK(comp.value().composite.standard == render::CompositeStandard::Pal);
     auto vhs = render::parse_screen_settings(Json::parse(R"({"mode":"vhs","vhs":{"tracking":1}})"), "p", def);
@@ -141,7 +140,8 @@ TEST_CASE("screen: the settings default to none, serialise every key and read pa
 
 TEST_CASE("screen: errors name the place, the valid values and a suggestion") {
     const render::ScreenSettings def;
-    auto bad_mode = render::parse_screen_settings(Json::parse(R"({"mode":"cart"})"), "factoria.json#/render/screen", def);
+    auto bad_mode =
+        render::parse_screen_settings(Json::parse(R"({"mode":"cart"})"), "factoria.json#/render/screen", def);
     REQUIRE_FALSE(bad_mode);
     CHECK(bad_mode.error().message.find("factoria.json#/render/screen/mode") != std::string::npos);
     CHECK(bad_mode.error().message.find("crt") != std::string::npos);
@@ -195,7 +195,7 @@ TEST_CASE("screen: the layout follows the source pixels with low resolution and 
 }
 
 TEST_CASE("screen: render.supports has a row for every mode") {
-    for (const char* n : {"screen.crt", "screen.lcd", "screen.composite", "screen.vhs"}) {
+    for (const char* n : {"screen.crt", "screen.lcd", "screen.composite", "screen.vhs", "screen.text"}) {
         INFO(n);
         CHECK(render::find_feature(n) >= 0);
     }
@@ -238,7 +238,7 @@ TEST_CASE("screen: scanlines follow the rows of the low-resolution picture") {
     // 64x36 shown by 5: a row of the source is five output rows, the middle one (y = 5 r + 2) is the beam.
     for (const render::LowResHud hud : {render::LowResHud::Native, render::LowResHud::Low}) {
         const char* what = hud == render::LowResHud::Native ? "hud native (the picture is placed by the upscale stage)"
-                                                              : "hud low (the screen places it)";
+                                                            : "hud low (the screen places it)";
         INFO(what);
         own.r.set_low_res(low_res(64, 36, hud));
         own.r.set_upscale_stage(hud == render::LowResHud::Native);
@@ -355,11 +355,11 @@ TEST_CASE("screen: persistence keeps the last frame and two runs of the same fra
     crt.crt.persistence = 0.5f;
     const Image a = two_frames(crt);
     const Image b = two_frames(crt);
-    CHECK(a.rgba == b.rgba);                // the same frames, the same picture
-    CHECK(lum(a, 160, 90) > 0.3f);          // the light of the first frame is still there
+    CHECK(a.rgba == b.rgba);        // the same frames, the same picture
+    CHECK(lum(a, 160, 90) > 0.3f);  // the light of the first frame is still there
     crt.crt.persistence = 0.0f;
     const Image none = two_frames(crt);
-    CHECK(lum(none, 160, 90) < 0.02f);      // without persistence the second frame is black
+    CHECK(lum(none, 160, 90) < 0.02f);  // without persistence the second frame is black
     // An LCD ghosts too.
     render::ScreenSettings lcd;
     lcd.mode = render::ScreenMode::Lcd;

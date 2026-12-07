@@ -28,43 +28,153 @@ bool Renderer::Impl::ensure_screen_target(Target& t, const char* label, int w, i
     return true;
 }
 
+void Renderer::Impl::free_text_resources() {
+    if (gpu.has_device()) {
+        destroy_target(gpu.device(), textCells);
+        if (textAtlasView.id) gpu.device().destroy_view(textAtlasView);
+        if (textAtlasImage.id) gpu.device().destroy_image(textAtlasImage);
+    }
+    textAtlasView = {};
+    textAtlasImage = {};
+    textPalView = {};
+    textPalSize = textPalCols = 0;
+    textAtlas = render::TextAtlas{};
+    textGrid = render::TextGrid{};
+}
+
 void Renderer::Impl::free_screen_targets() {
     if (gpu.has_device()) {
         destroy_target(gpu.device(), screenTarget);
         destroy_target(gpu.device(), screenHist[0]);
         destroy_target(gpu.device(), screenHist[1]);
     }
+    free_text_resources();
     screenActive = false;
     screenHistValid = false;
+}
+
+// The text screen's images for the layout `L`: the glyph atlas (made again only when the font, the charset, the edges or the cell size changed),
+// the picture of one texel per cell, and the palette's table. The palette is asked every frame: the cache releases a table nobody asked for.
+bool Renderer::Impl::text_reserve(const render::ScreenLayout& L) {
+    const render::TextScreenSettings& t = screen.text;
+    const render::TextCell cell = render::text_cell_of(t);
+    textGrid = render::text_grid(L.outW, L.outH, cell.w, cell.h);
+    if (!textAtlas.same_as(t, cell) || !textAtlasView.id) {
+        if (gpu.has_device()) {
+            if (textAtlasView.id) gpu.device().destroy_view(textAtlasView);
+            if (textAtlasImage.id) gpu.device().destroy_image(textAtlasImage);
+        }
+        textAtlasView = {};
+        textAtlasImage = {};
+        Result<render::TextAtlas> made = render::build_text_atlas(t);
+        if (!made) {
+            FA_ERROR("render", "render.screen.text: {}", made.error().to_string());
+            return false;
+        }
+        textAtlas = std::move(made.value());
+        gpu::ImageDesc d;
+        d.width = textAtlas.width;
+        d.height = textAtlas.height;
+        d.pixelFormat = gpu::PixelFormat::Rgba8;
+        d.data.mipLevels[0] = gpu::Range{textAtlas.rgba.data(), textAtlas.rgba.size()};
+        d.label = "screen-text-atlas";
+        textAtlasImage = gpu.device().make_image(d);
+        if (gpu.device().state(textAtlasImage) == gpu::ResourceState::Valid) {
+            gpu::ViewDesc vd;
+            vd.texture.image = textAtlasImage;
+            vd.label = "screen-text-atlas";
+            textAtlasView = gpu.device().make_view(vd);
+        }
+        if (!textAtlasView.id) {
+            if (textAtlasImage.id) gpu.device().destroy_image(textAtlasImage);
+            textAtlasImage = {};
+            textAtlas = render::TextAtlas{};
+            return false;
+        }
+        // The pixels are on the GPU; what the atlas keeps is what it was made from.
+        textAtlas.rgba.clear();
+        textAtlas.rgba.shrink_to_fit();
+    }
+    if (!ensure_screen_target(textCells, "screen-cells", textGrid.cols, textGrid.rows, gpu::PixelFormat::Rgba8))
+        return false;
+    textPalView = {};
+    if (t.colors == render::TextColors::Palette) {
+        const PaletteAsset* pal = assets->palette(
+            t.palette);  // logged once by the cache when it cannot be loaded: the glyphs take the cell's colour
+        if (pal && pal->view.id != 0) {
+            textPalView = pal->view;
+            textPalSize = pal->size;
+            textPalCols = pal->cols;
+        } else if (!textPalWarned) {
+            textPalWarned = true;
+            FA_ERROR("render",
+                     "render.screen.text.palette \"{}\" cannot be loaded (the line above says why); the glyphs take "
+                     "the colour of their cell. Hint: "
+                     "name a built-in palette (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216) or a .pal, "
+                     ".gpl, .hex or .png file of the project",
+                     t.palette);
+        }
+    }
+    return true;
+}
+
+// The images of the screen pass that do not depend on the picture, made before the cameras are built: they hand the colour filter to the screen
+// pass, so a screen that cannot be made has to be known by then (the filter stays with the cameras and the picture is drawn without the screen).
+bool Renderer::Impl::screen_reserve() {
+    const render::LowResSettings* low = lowActive ? &lowRes : nullptr;
+    const render::ScreenLayout L = render::screen_layout(screen.mode, low, false, physW, physH, targetW, targetH);
+    const bool ok = !screenFailImages &&
+                    ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
+                    (screen.mode != render::ScreenMode::Text || text_reserve(L));
+    if (ok) return true;
+    FA_ERROR("render",
+             "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown without "
+             "the screen. Hint: "
+             "lower the window size, or set render.screen.mode to \"none\"",
+             L.outW, L.outH, render::screen_mode_name(screen.mode));
+    screenBroken = true;  // said once: the screen stays off until the next set_screen
+    free_screen_targets();
+    return false;
 }
 
 bool Renderer::Impl::screen_prepare(const Target& src, bool placed) {
     const render::LowResSettings* low = lowActive ? &lowRes : nullptr;
     screenLayout = render::screen_layout(screen.mode, low, placed, physW, physH, targetW, targetH);
     const render::ScreenLayout& L = screenLayout;
-    bool ok = ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format());
-    const bool wantHist = ok && render::screen_persistence(screen) > 0.0f;
-    if (wantHist) {
-        // The history has the size and the format of the picture it keeps: another size starts the history over.
-        if (screenHist[0].w != src.w || screenHist[0].h != src.h || screenHist[0].format.color != src.format.color)
-            screenHistValid = false;
-        ok = ensure_screen_target(screenHist[0], "screen-history-0", src.w, src.h, src.format.color) &&
-             ensure_screen_target(screenHist[1], "screen-history-1", src.w, src.h, src.format.color);
-    } else {
-        if (gpu.has_device()) {
-            destroy_target(gpu.device(), screenHist[0]);
-            destroy_target(gpu.device(), screenHist[1]);
-        }
-        screenHistValid = false;
-    }
+    // The images are those screen_reserve made (render() calls it first); a size that changed since asks again here.
+    bool ok = !screenFailImages && ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
+              (screen.mode != render::ScreenMode::Text || text_reserve(L));
     if (!ok) {
         FA_ERROR("render",
-                 "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown without the screen. Hint: "
+                 "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown "
+                 "without the screen. Hint: "
                  "lower the window size, or set render.screen.mode to \"none\"",
                  L.outW, L.outH, render::screen_mode_name(screen.mode));
         screenBroken = true;  // said once: the screen stays off until the next set_screen
         free_screen_targets();
         return false;
+    }
+    if (render::screen_persistence(screen) > 0.0f && !screenHistFailed) {
+        // The history has the size and the format of the picture it keeps: another size starts the history over.
+        if (screenHist[0].w != src.w || screenHist[0].h != src.h || screenHist[0].format.color != src.format.color)
+            screenHistValid = false;
+        if (!(ensure_screen_target(screenHist[0], "screen-history-0", src.w, src.h, src.format.color) &&
+              ensure_screen_target(screenHist[1], "screen-history-1", src.w, src.h, src.format.color))) {
+            // Without its history the screen still draws: no persistence or ghosting (said once).
+            FA_ERROR("render",
+                     "render.screen: cannot create the {}x{} images the \"{}\" screen keeps the last picture in; it is "
+                     "shown without "
+                     "persistence. Hint: lower the window size",
+                     src.w, src.h, render::screen_mode_name(screen.mode));
+            screenHistFailed = true;
+        }
+    }
+    if (render::screen_persistence(screen) <= 0.0f || screenHistFailed) {
+        if (gpu.has_device()) {
+            destroy_target(gpu.device(), screenHist[0]);
+            destroy_target(gpu.device(), screenHist[1]);
+        }
+        screenHistValid = false;
     }
     return true;
 }
@@ -75,6 +185,14 @@ void set_vec4(float (&v)[4], float x, float y = 0, float z = 0, float w = 0) {
     v[1] = y;
     v[2] = z;
     v[3] = w;
+}
+// Every view the program declares gets one (a view left empty is an error on some backends): the pictures a pass does not read are `src`.
+void fill_views(gpu::Bindings& b, const gpu::View& src) {
+    b.views[VIEW_screen_tex] = src;
+    b.views[VIEW_screen_hist] = src;
+    b.views[VIEW_screen_cells] = src;
+    b.views[VIEW_screen_atlas] = src;
+    b.views[VIEW_screen_pal] = src;
 }
 }  // namespace
 
@@ -91,7 +209,7 @@ void Renderer::Impl::screen_history_pass(const Target& src, int now, const PassC
     list.set_pipeline(gpu.screen_pipeline(p.format));
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
-    b.views[VIEW_screen_tex] = src.texView;
+    fill_views(b, src.texView);
     b.views[VIEW_screen_hist] = screenHistValid ? old.texView : src.texView;
     b.samplers[SMP_screen_smp] = gpu.sampler(SamplerKind::Linear);
     list.set_bindings(b);
@@ -109,6 +227,34 @@ void Renderer::Impl::screen_history_pass(const Target& src, int now, const PassC
     screenHistValid = true;
 }
 
+// The text screen's first pass: the picture reduced to one texel per cell (the mean display colour under the cell), `textGrid.cols` x `rows` texels.
+void Renderer::Impl::screen_cells_pass(const Target& src, const PassContext& c) {
+    const render::ScreenLayout& L = screenLayout;
+    PassDesc p = pass_into(textCells, "screen-cells");
+    p.colorLoad = gpu::LoadAction::DontCare;  // every texel is drawn
+    p.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& list = pass_list(c, gpu);
+    list.begin_pass(p);
+    list.set_pipeline(gpu.screen_pipeline(p.format));
+    gpu::Bindings b;
+    b.vertexBuffers[0] = gpu.fullscreen_triangle();
+    fill_views(b, src.texView);
+    b.samplers[SMP_screen_smp] = gpu.sampler(SamplerKind::Linear);
+    list.set_bindings(b);
+    screen_screen_vs_params_t vu{};
+    vu.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;
+    list.set_uniforms(UB_screen_screen_vs_params, gpu::Range{&vu, sizeof(vu)});
+    screen_screen_params_t u{};
+    set_vec4(u.a, 8.0f, gpu.linear() && !finalEncoded ? 1.0f : 0.0f, 0.0f, vu.flip[0]);
+    set_vec4(u.g, float(textGrid.cols), float(textGrid.rows), float(L.outW), float(L.outH));
+    set_vec4(u.r, L.rect[0], L.rect[1], L.rect[2], L.rect[3]);
+    set_vec4(u.m1, float(textGrid.cellW), float(textGrid.cellH), float(textGrid.cols), float(textGrid.rows));
+    list.set_uniforms(UB_screen_screen_params, gpu::Range{&u, sizeof(u)});
+    list.draw(0, 3, 1);
+    list.end_pass();
+    ++stats.drawCalls;
+}
+
 // The screen itself: reads `src` (the finished picture, or its history blend) and writes screenTarget, display values, the colour filter included.
 void Renderer::Impl::screen_pass(const Target& src, int filter, const PassContext& c) {
     const render::ScreenLayout& L = screenLayout;
@@ -121,8 +267,12 @@ void Renderer::Impl::screen_pass(const Target& src, int filter, const PassContex
     list.set_pipeline(gpu.screen_pipeline(p.format));
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
-    b.views[VIEW_screen_tex] = src.texView;
-    b.views[VIEW_screen_hist] = src.texView;  // only the history pass reads it
+    fill_views(b, src.texView);  // the history pass reads hist; the text screen reads cells, atlas and pal
+    if (screen.mode == render::ScreenMode::Text) {
+        b.views[VIEW_screen_cells] = textCells.texView;
+        b.views[VIEW_screen_atlas] = textAtlasView;
+        if (textPalView.id) b.views[VIEW_screen_pal] = textPalView;
+    }
     b.samplers[SMP_screen_smp] = gpu.sampler(SamplerKind::Linear);
     list.set_bindings(b);
     screen_screen_vs_params_t vu{};
@@ -146,11 +296,25 @@ void Renderer::Impl::screen_pass(const Target& src, int filter, const PassContex
             set_vec4(u.m2, screen.lcd.tint[0], screen.lcd.tint[1], screen.lcd.tint[2]);
             break;
         case render::ScreenMode::Composite:
-            set_vec4(u.m0, screen.composite.artefacts, screen.composite.standard == render::CompositeStandard::Pal ? 1.0f : 0.0f);
+            set_vec4(u.m0, screen.composite.artefacts,
+                     screen.composite.standard == render::CompositeStandard::Pal ? 1.0f : 0.0f);
             break;
         case render::ScreenMode::Vhs:
             set_vec4(u.m0, screen.vhs.tracking, screen.vhs.noise, screen.vhs.chromaShift, screen.vhs.wobble);
             break;
+        case render::ScreenMode::Text: {
+            const render::TextScreenSettings& t = screen.text;
+            set_vec4(u.g, float(textGrid.cols), float(textGrid.rows), float(L.outW), float(L.outH));
+            set_vec4(u.m0, float(textAtlas.glyphs), t.edges ? 1.0f : 0.0f, render::kTextEdgeThreshold);
+            set_vec4(u.m1, float(textGrid.cellW), float(textGrid.cellH), float(textGrid.cols), float(textGrid.rows));
+            set_vec4(u.m2, t.foreground[0], t.foreground[1], t.foreground[2],
+                     t.background == render::TextBackground::Cell ? render::kTextCellBackground : 0.0f);
+            const float colors = t.colors == render::TextColors::Mono                        ? 1.0f
+                                 : t.colors == render::TextColors::Palette && textPalView.id ? 2.0f
+                                                                                             : 0.0f;
+            set_vec4(u.m3, float(textPalSize), float(textPalCols), colors, float(textAtlas.perRow));
+            break;
+        }
         case render::ScreenMode::None: break;
     }
     list.set_uniforms(UB_screen_screen_params, gpu::Range{&u, sizeof(u)});

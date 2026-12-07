@@ -46,6 +46,7 @@
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
+#include "screen_text.h"
 #include "hdr_encode.h"
 #include "postprocess.h"
 #include "render_features.h"
@@ -256,6 +257,28 @@ struct Renderer::Impl {
     int screenHistNow = 0;          // the screenHist image the next frame writes
     std::uint32_t screenFrame = 0;  // world.frame() modulo 65536: the frame counter of the noise and the dot crawl
     bool ensure_screen_target(Target& t, const char* label, int w, int h, gpu::PixelFormat format);
+    // The text screen (render.screen.mode "text", screen_text.h): the glyph atlas (textAtlas keeps what it was made from, not its pixels; the
+    // image is textAtlasImage / textAtlasView), the picture of one texel per cell the downsample pass makes (textCells), and the table of the
+    // palette the glyph colours come from (textPalView: the asset cache's view, asked again every frame so that it is kept). All made by
+    // screen_reserve while the mode is on, freed by free_screen_targets when it changes.
+    render::TextAtlas textAtlas;
+    render::TextGrid textGrid;  // the cells of the text screen over the image the screen pass draws
+    gpu::Image textAtlasImage{};
+    gpu::View textAtlasView{};
+    Target textCells;
+    gpu::View textPalView{};
+    int textPalSize = 0, textPalCols = 0;
+    bool textPalWarned =
+        false;  // the palette of the text screen could not be loaded: said once until the next set_screen
+    bool screenHistFailed =
+        false;  // the history images could not be made: said once, the screen shows no persistence until the next set_screen
+    bool screenFailImages = false;  // tests: the next screen_reserve fails, as a GPU that cannot make the images
+    // Makes the images the screen pass draws into that do not depend on the picture (render() calls it before the cameras are built, which hand the
+    // colour filter over to the screen). False (one logged error, the screen stays off until the next set_screen): the frame is drawn without it.
+    bool screen_reserve();
+    bool text_reserve(const render::ScreenLayout& L);
+    void free_text_resources();
+    void screen_cells_pass(const Target& src, const PassContext& c);  // text: the picture reduced to one texel per cell
     // Makes the images of the screen pass for a picture `src` (placed: the low-resolution picture is already inside it, at the design size) and
     // fills screenLayout. False (one logged error): the picture is shown without the screen.
     bool screen_prepare(const Target& src, bool placed);

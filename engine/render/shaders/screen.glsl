@@ -6,11 +6,14 @@
 //   mode 2  lcd        pixel grid, backlight tint
 //   mode 3  composite  chroma bleed, luma/chroma crosstalk (dot crawl), colour fringing (NTSC or PAL)
 //   mode 4  vhs        tracking bands, tape noise, chroma shift, line wobble
+//   mode 5  text       the cells of a grid of glyphs of a font, picked by the brightness (and the edges) of the picture under each cell (mode 8 makes it)
+//   mode 8  cells      not a screen: the picture reduced to one texel per cell of the text screen (the mean display colour of the cell)
 //   mode 9  history    not a screen: the picture of the last frame blended into this one (CRT persistence, LCD ghosting), 1:1 with the source
 //
 // The pattern follows a grid (`g.xy` cells across the image, the first whole cell at `s.xy`): the texels of a low-resolution picture, else a few output pixels. The phosphor
 // mask and the LCD gaps are measured in output pixels. Every random number comes from an integer hash of the cell and the frame counter, so a
-// frame is the same on every machine. The source holds linear light (a linear scene that no final pass converted) or display values (a.y).
+// frame is the same on every machine. Precision: sokol-shdc qualifies every float of the GLSL ES 3.00 source it makes highp (the scan test of
+// screen_tests.cpp reads it); the pixel and cell coordinates here reach thousands, which fp16 cannot tell apart. The source holds linear light (a linear scene that no final pass converted) or display values (a.y).
 @module screen
 
 @vs vs
@@ -30,6 +33,9 @@ void main() {
 @fs fs
 layout(binding=0) uniform texture2D tex;     // the finished picture (mode 9: the picture of this frame)
 layout(binding=1) uniform texture2D hist;    // mode 9: the picture of the last frame; the other modes do not read it
+layout(binding=2) uniform texture2D cells;   // mode 5: one texel per cell, the mean colour of the picture under it (mode 8's output)
+layout(binding=3) uniform texture2D atlas;   // mode 5: the glyphs of the text screen, coverage in r, `perRow` glyphs across
+layout(binding=4) uniform texture2D pal;     // mode 5 with palette colours: the nearest-colour table of the palette (post.glsl apply_palette)
 layout(binding=0) uniform sampler smp;       // bilinear, clamp to edge
 layout(binding=1) uniform screen_params {
     vec4 a;     // x mode, y 1 when the source holds linear light, z colour filter (0 none .. 5 tritanopia), w 1 when targets are stored bottom-up (OpenGL)
@@ -37,10 +43,12 @@ layout(binding=1) uniform screen_params {
     vec4 r;     // the picture's rectangle in the output (top-down, 0..1): x y w h; w = 0: no picture, only bars
     vec4 s;     // x y where the grid starts, in cells (0 unless the low-resolution picture sits inside a bigger image), z frame counter (modulo 65536),
                 // w 1: reads snap to the centre of a grid row / cell
-    vec4 m0;    // crt: scanlines, maskStrength, curvature, bloom. lcd: gridStrength. composite: artefacts, pal. vhs: tracking, noise, chromaShift, wobble.
+    vec4 m0;    // text: x the glyphs of the charset, y 1 when edges are drawn, z the edge threshold. crt: scanlines, maskStrength, curvature, bloom. lcd: gridStrength. composite: artefacts, pal. vhs: tracking, noise, chromaShift, wobble.
                 // history: persistence, kind (0 max with the decayed last picture, 1 mix), 1 when the last picture exists
-    vec4 m1;    // crt: vignette, mask (0 none, 1 aperture, 2 slot, 3 shadow). lcd: the cell size in output pixels
-    vec4 m2;    // lcd: tint
+    vec4 m1;    // crt: vignette, mask (0 none, 1 aperture, 2 slot, 3 shadow). lcd: the cell size in output pixels.
+                      // text and cells: x y the cell size in output pixels, z w the cells across and down
+    vec4 m2;    // lcd: tint. text: the colour of the glyphs of "mono" colours, w the brightness of a cell's own colour behind a glyph (0 = black)
+    vec4 m3;    // text: x y the palette's cells per channel and slices across, z colours (0 cell, 1 mono, 2 palette), w glyphs across the atlas
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -212,6 +220,83 @@ vec3 vhs(vec2 t) {
     return clamp(from_lc(vec3(yl, ch), false), 0.0, 1.0);
 }
 
+// ---- text screen: mode 8 reduces the picture to one texel per cell, mode 5 draws a glyph of the atlas for each cell (screen.cpp has the same maths) ----
+// The mean display colour of the cell `cell` (8 x 8 taps spread over it, the ones past the image left out; the bars around a picture that is not
+// placed yet count as black).
+vec3 cell_mean(vec2 cell) {
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int j = 0; j < 8; ++j) {
+        for (int i = 0; i < 8; ++i) {
+            vec2 px = (cell + (vec2(float(i), float(j)) + 0.5) * 0.125) * m1.xy;
+            vec2 ti = px / g.zw;
+            if (ti.x < 1.0 && ti.y < 1.0) {
+                vec2 sp = r.w > 0.0 ? (ti - r.xy) / r.zw : ti;
+                if (sp.x >= 0.0 && sp.y >= 0.0 && sp.x < 1.0 && sp.y < 1.0) sum += enc_at(sp);
+                wsum += 1.0;
+            }
+        }
+    }
+    return wsum > 0.0 ? sum / wsum : vec3(0.0);
+}
+
+// The colour of a cell of the cells image (cells past its edge repeat the edge's).
+vec3 cell_rgb(ivec2 c) {
+    ivec2 n = ivec2(m1.zw + 0.5);
+    c = clamp(c, ivec2(0), n - ivec2(1));
+    if (a.w > 0.5) c.y = n.y - 1 - c.y;
+    return texelFetch(sampler2D(cells, smp), c, 0).rgb;
+}
+float cell_luma(ivec2 c) {
+    return dot(cell_rgb(c), vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 text_screen(vec2 td) {
+    vec2 pix = floor(td * g.zw);
+    vec2 cp = m1.xy;
+    vec2 cell = floor(pix / cp);
+    ivec2 c0 = ivec2(cell);
+    ivec2 loc = ivec2(clamp(pix - cell * cp, vec2(0.0), cp - 1.0));
+    int count = int(m0.x + 0.5);
+    vec3 cc = cell_rgb(c0);
+    float l4 = dot(cc, vec3(0.2126, 0.7152, 0.0722));
+    int slot = count > 1 ? min(int(clamp(l4, 0.0, 1.0) * float(count)), count - 1) : 0;
+    if (m0.y > 0.5) {
+        float l0 = cell_luma(c0 + ivec2(-1, -1));
+        float l1 = cell_luma(c0 + ivec2(0, -1));
+        float l2 = cell_luma(c0 + ivec2(1, -1));
+        float l3 = cell_luma(c0 + ivec2(-1, 0));
+        float l5 = cell_luma(c0 + ivec2(1, 0));
+        float l6 = cell_luma(c0 + ivec2(-1, 1));
+        float l7 = cell_luma(c0 + ivec2(0, 1));
+        float l8 = cell_luma(c0 + ivec2(1, 1));
+        float gx = ((l2 + 2.0 * l5 + l8) - (l0 + 2.0 * l3 + l6)) * 0.25;
+        float gy = ((l6 + 2.0 * l7 + l8) - (l0 + 2.0 * l1 + l2)) * 0.25;
+        if (sqrt(gx * gx + gy * gy) >= m0.z) {
+            float ax = abs(gx);
+            float ay = abs(gy);
+            int e = 3;
+            if (ay < 0.41421356 * ax) e = 0;
+            else if (ax < 0.41421356 * ay) e = 2;
+            else if (gx * gy > 0.0) e = 1;
+            slot = count + e;
+        }
+    }
+    int perRow = int(m3.w + 0.5);
+    ivec2 at = ivec2(slot % perRow, slot / perRow) * ivec2(m1.xy) + loc;
+    float cover = texelFetch(sampler2D(atlas, smp), at, 0).r;
+    vec3 fg = cc;
+    if (m3.z > 1.5) {
+        int size = int(m3.x + 0.5);
+        int cols = int(m3.y + 0.5);
+        ivec3 gi = ivec3(floor(clamp(cc, 0.0, 1.0) * float(size - 1) + 0.5));
+        fg = texelFetch(sampler2D(pal, smp), ivec2(gi.b % cols, gi.b / cols) * size + gi.rg, 0).rgb;
+    } else if (m3.z > 0.5) {
+        fg = m2.rgb;
+    }
+    return mix(cc * m2.w, fg, cover);
+}
+
 // The accessibility colour filter (colorfilter.glsl: the same modes, the same numbers) on display values.
 vec3 color_filter(vec3 c, int mode) {
     c = clamp(c, 0.0, 1.0);
@@ -251,6 +336,18 @@ void main() {
         return;
     }
     vec2 td = vec2(uv.x, a.w > 0.5 ? 1.0 - uv.y : uv.y);
+    if (mode == 8) {
+        // One texel of the cells image: the cell it stands for, counted from the top (uv is the texture coordinate of the image itself).
+        frag_color = vec4(cell_mean(floor(td * m1.zw)), 1.0);
+        return;
+    }
+    if (mode == 5) {
+        vec3 tc = text_screen(td);
+        int tf = int(a.z + 0.5);
+        if (tf != 0) tc = color_filter(tc, tf);
+        frag_color = vec4(tc, 1.0);
+        return;
+    }
     vec2 loc = r.w > 0.0 ? (td - r.xy) / r.zw : vec2(2.0);
     vec2 q = loc * 2.0 - 1.0;
     vec2 qs = q;

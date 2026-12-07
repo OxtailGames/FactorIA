@@ -475,6 +475,15 @@ std::vector<FeatureDef> build_table() {
          "One "
          "output-size pass (about 7 texture reads per pixel).",
          nullptr},
+        {"screen.text", "",
+         "The text screen (render.screen mode \"text\"): the picture drawn as a grid of glyphs of a font, picked by "
+         "the "
+         "brightness (and, with edges, the edges) of the picture under each cell, in the colour of the cell, one "
+         "colour or the nearest of a palette. Two passes: the picture reduced to one texel per cell (64 texture reads "
+         "per "
+         "cell: about one per output pixel for 8 x 8 cells) and the glyphs (2 texel fetches per pixel, 10 with "
+         "edges). A glyph atlas of at most 2048 texels across and the cells image are made while the mode is on.",
+         nullptr},
         {"temporalUpscaler", "",
          "The temporal upscaler (render.upscaler mode \"temporal\", also picked by \"auto\"): while the game is drawn "
          "below the output size the camera is jittered at the render resolution and the frames are accumulated into a "
