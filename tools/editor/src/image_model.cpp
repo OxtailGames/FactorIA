@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/scene/autotile.h"
 #include "fa/tooling/image_tileset.h"
@@ -139,8 +140,20 @@ Field special(Field::Kind kind, const char* key) {
 
 const std::map<std::string, std::vector<Field>>& adjustment_fields() {
     static const std::vector<std::string> channels = {"rgb", "red", "green", "blue"};
-    static const std::vector<std::string> dithers = {"none",   "bayer2",         "bayer4",
-                                                     "bayer8", "floydSteinberg", "atkinson"};
+    static const std::vector<std::string> dithers = {
+        "none",           "bayer2",   "bayer4", "bayer8",     "bayer16", "clusteredDot", "blueNoise",
+        "floydSteinberg", "atkinson", "sierra", "sierraLite", "burkes",  "jarvis",       "stucki"};
+    // "style", then the built-in palettes of fa/core/palette.h (what the quantize and dither operations accept by name)
+    static const std::vector<std::string> palettes = [] {
+        std::vector<std::string> out = {"style"};
+        for (const std::string& n : builtin_palette_names()) out.push_back(n);
+        return out;
+    }();
+    static const std::vector<std::string> dither_palettes = [] {
+        std::vector<std::string> out = {""};
+        out.insert(out.end(), palettes.begin(), palettes.end());
+        return out;
+    }();
     static const std::map<std::string, std::vector<Field>> m = {
         {"invert", {}},
         {"brightness", {num("amount", -1, 1, 0.2)}},
@@ -151,11 +164,12 @@ const std::map<std::string, std::vector<Field>>& adjustment_fields() {
         {"hsv", {num("hue", -180, 180, 0), num("saturation", -1, 1, 0), num("value", -1, 1, 0), flag("colorize")}},
         {"posterize", {integer("levels", 2, 256, 4)}},
         {"quantize",
-         {choice("palette", {"style"}, "style"), choice("space", {"oklab", "rgb"}, "oklab"),
-          choice("dither", dithers, "none"), num("strength", 0, 1, 1)}},
+         {choice("palette", palettes, "style"), integer("maxColors", 2, 256, 16, true),
+          choice("space", {"oklab", "rgb"}, "oklab"), choice("dither", dithers, "none"), num("strength", 0, 1, 1)}},
         {"dither",
-         {choice("method", dithers, "bayer4"), integer("levels", 2, 256, 2), choice("palette", {"", "style"}, "", true),
-          choice("space", {"oklab", "rgb"}, "oklab", true), num("strength", 0, 1, 1)}},
+         {choice("method", dithers, "bayer4"), integer("levels", 2, 256, 2),
+          choice("palette", dither_palettes, "", true), choice("space", {"oklab", "rgb"}, "oklab", true),
+          num("strength", 0, 1, 1)}},
         {"gradientMap", {special(Field::Kind::Stops, "stops")}},
         {"colorBalance", {vec3("shadows", -1, 1), vec3("midtones", -1, 1), vec3("highlights", -1, 1)}},
         {"threshold", {num("level", 0, 1, 0.5), colour("above", "#ffffff"), colour("below", "#000000")}},
@@ -1448,6 +1462,18 @@ void ImageModel::preview_operation(const std::string& path, bool effect, int ind
     if (live_.kind != Live::Kind::None || !layer(path)) return;
     previewLayer_ = path;
     previewSet_ = fields;
+    // quantize: `maxColors` picks the palette itself, so the two cannot be set together (the operation refuses it): choosing one
+    // takes the other away.
+    if (const Json* l = layer_json(path); l && l->contains(op_key(effect)) && (*l)[op_key(effect)].is_array() &&
+                                          index >= 0 && std::size_t(index) < (*l)[op_key(effect)].size()) {
+        const Json& op = (*l)[op_key(effect)][std::size_t(index)];
+        if (op.is_object() && op.value("type", std::string()) == "quantize" && fields.is_object()) {
+            if (fields.contains("maxColors") && !fields["maxColors"].is_null())
+                previewSet_["palette"] = nullptr;
+            else if (fields.contains("palette") && !fields["palette"].is_null())
+                previewSet_["maxColors"] = nullptr;
+        }
+    }
     previewOp_ = true;
     previewIsEffect_ = effect;
     previewOpIndex_ = index;

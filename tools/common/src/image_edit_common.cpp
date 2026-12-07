@@ -732,7 +732,19 @@ std::string layer_png_path(const std::string& projectDir, const std::string& doc
 
 void write_layer_png(const std::string& projectDir, const std::string& pngRel, const std::string& docRel,
                      const Image& img, const char* command, bool ai) {
-    write_png_file(projectDir, pngRel, img);
+    write_layer_png_bytes(projectDir, pngRel, docRel, encode_png(img), command, ai);
+}
+
+void write_layer_png_bytes(const std::string& projectDir, const std::string& pngRel, const std::string& docRel,
+                           const std::vector<std::uint8_t>& png, const char* command, bool ai) {
+    {
+        auto path = resolve_project_path(projectDir, pngRel);
+        if (!path.ok()) fail("invalid_argument", path.error().message, path.error().hint);
+        std::string err;
+        if (!tooling_detail::write_file(*path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
+                                        &err))
+            fail("failed", "Cannot write '" + pngRel + "': " + err, "Check that the folder is writable.");
+    }
     assets_detail::ProjectRootGuard root(projectDir);
     Json prov = Json::object({{"origin", "generated"},
                               {"ai", ai},

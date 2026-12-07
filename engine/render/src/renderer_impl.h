@@ -46,6 +46,7 @@
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
+#include "screen_text.h"
 #include "hdr_encode.h"
 #include "postprocess.h"
 #include "render_features.h"
@@ -94,6 +95,10 @@ namespace fa {
 using namespace render;
 
 // ---------------------------------------------------------------------------
+struct Viewport {
+    float x, y, w, h, scale;
+};
+
 // Renderer::Impl
 // ---------------------------------------------------------------------------
 struct Renderer::Impl {
@@ -117,6 +122,39 @@ struct Renderer::Impl {
         false;  // the render scale has moved under renderBaseScale at least once (kept: the SDKs' contexts keep their flags)
     std::vector<double> gpuFrameMs;  // the GPU frame times it has not taken yet
     int physW = 0, physH = 0;        // size of the GPU images
+    // Low-resolution rendering (M80.1, fa/render/lowres.h, Renderer::set_low_res). lowActive (= lowRes.enabled): physW x physH is the absolute low
+    // resolution (create_targets) and renderScale / renderBaseScale are what it amounts to at the design size, whatever set_render_scale asked
+    // (requestedScale / requestedBase keep that for when lowRes goes off). Off: none of it is read and nothing is made.
+    render::LowResSettings lowRes;
+    bool lowActive = false;
+    float requestedScale = 1.0f, requestedBase = 1.0f;
+    // Renderer::begin_resolution_update: the changes of the picture's size are recorded (resPending, resStepOnly: every one was a dynamic step)
+    // and the targets are made again once by the matching end. targetBuilds counts create_targets (tests: one change, one rebuild).
+    int resBatch = 0;
+    bool resPending = false, resStepOnly = true;
+    int targetBuilds = 0;
+    void remake_targets(bool stepOnly);  // create_targets at the design size now, or at the end of the batch
+    // The picture is bigger or smaller than the design size and the HUD is drawn over it at the design size (hud "native"): the upscale stage runs.
+    bool low_staged() const {
+        return lowActive && lowRes.hud == render::LowResHud::Native && (physW != targetW || physH != targetH);
+    }
+    // The low-resolution picture itself goes to present(), which places it in the window (else the design-size image does, as always). With a
+    // display screen (render.screen) the screen pass places it, in its own design-size image, and that image is what present() shows.
+    bool low_direct() const { return lowActive && !(upscaleStage && low_staged()) && !screenLive; }
+    render::LowResSize low_size() const;  // the size create_targets gives the picture
+    Viewport image_viewport(ScaleMode mode, int fbW,
+                            int fbH) const;  // where present() draws the finished image in a window of fbW x fbH
+    // Where the finished picture itself lands there (the pointer mapping uses it): image_viewport, but the low-resolution picture a screen placed
+    // inside its image counts as the picture, not the bars around it.
+    Viewport present_viewport(ScaleMode mode, int fbW, int fbH) const;
+    // The camera queries take the pointer in design pixels, and the camera's view is the design size. With hud "native" and the upscale stage on,
+    // the low-resolution picture is placed INSIDE the design-size image (bars around it): the view is only that rectangle. low_view_placement
+    // gives it (false: the view is the whole design image, identity); pointer_to_view / view_to_pointer map linearly (a point over a bar
+    // extrapolates, as a pointer outside the window does) and over_low_picture says whether a design pixel is on the picture.
+    bool low_view_placement(render::LowResPlacement& place) const;
+    Vec2 pointer_to_view(Vec2 design) const;
+    Vec2 view_to_pointer(Vec2 view) const;
+    bool over_low_picture(Vec2 design) const;
     Gpu gpu;
     GpuTimer gpuTimer;
     // Renderer::warm_step: the groups of pipelines to make before the first game frame, built on the first call.
@@ -220,6 +258,56 @@ struct Renderer::Impl {
     render::UpscaleImpl upscaleImpl = render::UpscaleImpl::Stretch;
     Target outTarget, outFilterTarget;
     bool outActive = false, outFilterActive = false;
+    // Display screens (M80.3, fa/render/screen.h, renderer_screen.cpp, docs/rendering/RENDERING_SCREENS.md). `screen`: Renderer::set_screen.
+    // screenLive: this frame draws the screen (the mode is not "none" and its program exists); it stays false while the mode is none, and nothing
+    // below is made. screenTarget: the picture of the screen pass (display values, the design size times the layout's scale); screenHist: the
+    // pictures of the last two frames, made only while the mode keeps one (CRT persistence, LCD ghosting). screenActive: the last frame's
+    // picture is in screenTarget (it comes first in final_target()). screenBroken: an image could not be made: said once, the screen stays off
+    // until the next set_screen.
+    render::ScreenSettings screen;
+    render::ScreenLayout screenLayout;
+    Target screenTarget, screenHist[2];
+    bool screenLive = false, screenActive = false, screenBroken = false, screenHistValid = false;
+    int screenHistNow = 0;          // the screenHist image the next frame writes
+    std::uint32_t screenFrame = 0;  // world.frame() modulo 65536: the frame counter of the noise and the dot crawl
+    bool ensure_screen_target(Target& t, const char* label, int w, int h, gpu::PixelFormat format);
+    // The text screen (render.screen.mode "text", screen_text.h): the glyph atlas (textAtlas keeps what it was made from, not its pixels; the
+    // image is textAtlasImage / textAtlasView), the picture of one texel per cell the downsample pass makes (textCells), and the table of the
+    // palette the glyph colours come from (textPalView: the asset cache's view, asked again every frame so that it is kept). All made by
+    // screen_reserve while the mode is on. The cells follow the size of the picture (free_screen_targets); the atlas is freed when the mode or what it is made from changes, when the screen cannot be made, and at shutdown.
+    render::TextAtlas textAtlas;
+    render::TextGrid textGrid;  // the cells of the text screen over the image the screen pass draws
+    gpu::Image textAtlasImage{};
+    gpu::View textAtlasView{};
+    Target textCells;
+    gpu::View textPalView{};
+    int textPalSize = 0, textPalCols = 0;
+    bool textPalWarned =
+        false;  // the palette of the text screen could not be loaded: said once until the next set_screen
+    bool screenHistFailed =
+        false;  // the history images could not be made: said once, the screen shows no persistence until the next set_screen
+    bool screenFailImages = false;  // tests: the next screen_reserve fails, as a GPU that cannot make the images
+    bool screenFailPrepare =
+        false;  // tests: screen_reserve works and screen_prepare fails (a resize between update and the render)
+    // Makes the images the screen pass draws into that do not depend on the picture (render() calls it before the cameras are built, which hand the
+    // colour filter over to the screen). False (one logged error, the screen stays off until the next set_screen): the frame is drawn without it.
+    bool screen_reserve();
+    bool text_reserve(const render::ScreenLayout& L);
+    void free_text_cells();      // the cells image and the palette view: they follow the size of the picture
+    void free_text_resources();  // those and the glyph atlas
+    void free_screen_all();      // free_screen_targets and the atlas
+    int textAtlasBuilds = 0;     // how many times the atlas was drawn (tests: a resize keeps it)
+    bool textAtlasFailed =
+        false;  // the last screen_reserve / screen_prepare failed on the glyph atlas (its own error was logged)
+    void screen_cells_pass(const Target& src, const PassContext& c);  // text: the picture reduced to one texel per cell
+    // Makes the images of the screen pass for a picture `src` (placed: the low-resolution picture is already inside it, at the design size) and
+    // fills screenLayout. False (one logged error): the picture is shown without the screen.
+    bool screen_prepare(const Target& src, bool placed);
+    void screen_history_pass(const Target& src, int now,
+                             const PassContext& c);  // blends `src` with the last picture into screenHist[now]
+    void screen_pass(const Target& src, int filter, const PassContext& c);
+    void free_screen_targets();
+    void free_screen_history();  // the history images only: they follow the size of the picture the screen reads
     // Consecutive frames the stage was inactive while its images existed (render_world): they are freed at kOutputIdleFrames, so a dynamic
     // resolution or a render scale that crosses 1 every few frames does not make and free them again and again.
     static constexpr int kOutputIdleFrames = 60;
@@ -989,7 +1077,7 @@ struct Renderer::Impl {
     // The picture of the render resolution (what the upscale stage reads), else the image of the output size the stage made.
     const Target& scene_target() const { return filterActive ? filterTarget : hudActive ? hudTarget : gameTarget; }
     const Target& final_target() const {
-        return outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
+        return screenActive ? screenTarget : outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
     }
     int final_w() const { return final_target().w > 0 ? final_target().w : physW; }  // the size of the finished picture
     int final_h() const { return final_target().h > 0 ? final_target().h : physH; }
@@ -1257,9 +1345,21 @@ struct Renderer::Impl {
     }
 };
 
-struct Viewport {
-    float x, y, w, h, scale;
-};
+// The sampler a low-resolution picture is read with (render.lowRes.filter): sharp bilinear reads through a Linear sampler and moves the uv in the
+// shader (blit.glsl), so the interior of a texel stays hard.
+inline SamplerKind low_res_sampler(render::LowResFilter f) {
+    return f == render::LowResFilter::Nearest ? SamplerKind::Nearest : SamplerKind::Linear;
+}
+
+// The blit's `sharp` uniform for a low-resolution picture of srcW x srcH drawn as `place` (left zero for the other filters: the plain read).
+template <class Fs>
+void low_res_sharp(Fs& fu, render::LowResFilter filter, int srcW, int srcH, const render::LowResPlacement& place) {
+    if (filter != render::LowResFilter::SharpBilinear) return;
+    fu.sharp[0] = float(srcW);
+    fu.sharp[1] = float(srcH);
+    fu.sharp[2] = render::low_res_prescale(place.scaleX);
+    fu.sharp[3] = render::low_res_prescale(place.scaleY);
+}
 
 inline Viewport compute_viewport(ScaleMode mode, int fbW, int fbH, int tw, int th) {
     if (fbW <= 0 || fbH <= 0 || tw <= 0 || th <= 0) return {0, 0, float(fbW), float(fbH), 1.0f};

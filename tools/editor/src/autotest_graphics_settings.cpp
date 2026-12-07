@@ -7,7 +7,10 @@
 // mode shows while none is set, off removes the key. The Ray tracing and Path tracer groups the same way: on a table that traces, the master switch, the
 // shadows combo, the effects and the gi combo (all three modes can be picked) are driven with real clicks, the graphics preset's
 // caps are named, Save writes render.rayTracing and render.pathTracer and the default removes them; on a table whose device cannot trace the
-// controls stay editable, with the reason that names graphics.backend and a note that the window cannot show the effect. The test project's factoria.json is put back at the end. Every wait counts frames.
+// controls stay editable, with the reason that names graphics.backend and a note that the window cannot show the effect. The Low resolution and
+// Display screen groups: enabling the low resolution unlocks its controls, the scaling, filter and screen-mode combos are driven with real clicks, a mode
+// shows its own controls only, Save writes render.lowRes and render.screen with the keys that differ, a screen the renderer cannot draw gets a note and
+// the defaults remove both keys. The test project's factoria.json is put back at the end. Every wait counts frames.
 #include <memory>
 
 #include "autotest_common.h"
@@ -485,6 +488,97 @@ void Editor::at_section_Q4(AtScript& at) {
     });
     step(2, [this] {
         graphicsSupport_ = Json::parse(R"({"features":[{"name":"raytracing","supported":true,"status":"supported"}]})");
+    });
+
+    // The Low resolution and Display screen groups (render.lowRes, render.screen).
+    step(4, [this] {
+        at_check(at_visible("gfx:lrEnabled") && at_visible("gfx:scMode"),
+                 "the window has a Low resolution group and a Display screen group");
+        at_check(graphicsWork_.lowRes == render::LowResSettings{} && graphicsWork_.screen == render::ScreenSettings{},
+                 "a project with no lowRes or screen keys shows the defaults (off)");
+        at_check(at_enabled("gfx:lrEnabled") && !at_enabled("gfx:lrWidth") && !at_enabled("gfx:lrHeight") &&
+                     !at_enabled("gfx:lrScaling") && !at_enabled("gfx:lrFilter") && !at_enabled("gfx:lrPixelAspect") &&
+                     !at_enabled("gfx:lrHud"),
+                 "...the low resolution's numbers and choices are greyed out while it is off");
+        at_check(!at_visible("gfx:scCrtScanlines") && !at_visible("gfx:scLcdGrid"),
+                 "...and a screen mode none has no settings of its own");
+        pendingFocus_ = "Graphics";
+    });
+    click("gfx:lrEnabled");
+    step(4, [this] {
+        at_check(graphicsWork_.lowRes.enabled && at_enabled("gfx:lrWidth") && at_enabled("gfx:lrScaling") &&
+                     at_enabled("gfx:lrFilter"),
+                 "ticking Enabled turns the low resolution on and unlocks its controls");
+        pendingFocus_ = "Graphics";
+    });
+    click("gfx:lrScaling");
+    step(4, [this] {
+        at_check(at_visible("gfx:lrScaling:integer") && at_visible("gfx:lrScaling:fit") &&
+                     at_visible("gfx:lrScaling:stretch"),
+                 "the scaling combo lists the engine's three scalings");
+    });
+    click("gfx:lrScaling:fit");
+    click("gfx:lrFilter");
+    click("gfx:lrFilter:sharpBilinear");
+    click("gfx:scMode");
+    step(4, [this] {
+        at_check(graphicsWork_.lowRes.scaling == render::LowResScaling::Fit &&
+                     graphicsWork_.lowRes.filter == render::LowResFilter::SharpBilinear,
+                 "picking fit and sharpBilinear sets the working copy");
+        at_check(at_visible("gfx:scMode:none") && at_visible("gfx:scMode:crt") && at_visible("gfx:scMode:lcd") &&
+                     at_visible("gfx:scMode:composite") && at_visible("gfx:scMode:vhs"),
+                 "the screen mode combo lists the engine's modes");
+    });
+    click("gfx:scMode:crt");
+    step(4, [this] {
+        at_check(graphicsWork_.screen.mode == render::ScreenMode::Crt && at_visible("gfx:scCrtScanlines") &&
+                     at_visible("gfx:scCrtMask") && at_visible("gfx:scCrtCurvature") && !at_visible("gfx:scLcdGrid") &&
+                     !at_visible("gfx:scVhsNoise"),
+                 "picking crt shows the CRT's controls and no other mode's");
+        graphicsWork_.lowRes.width = 256;  // what the width field does
+        graphicsWork_.lowRes.height = 224;
+        graphicsWork_.screen.crt.scanlines = 0.3f;
+        pendingFocus_ = "Graphics";
+    });
+    click("gfx:save");
+    step(5, [this, project_file] {
+        auto back = read_graphics_settings(project_dir());
+        at_check(back.ok() && back->lowRes == graphicsWork_.lowRes && back->screen == graphicsWork_.screen,
+                 "Save writes render.lowRes and render.screen and the reader finds them again");
+        const Json file = Json::parse(read_file(project_file("factoria.json")));
+        const auto render = file.find("render");
+        at_check(render != file.end() && render->is_object() &&
+                     render->value("lowRes", Json()) ==
+                         Json::parse(
+                             R"({"enabled":true,"width":256,"height":224,"scaling":"fit","filter":"sharpBilinear"})"),
+                 "...lowRes with only the keys that differ from the defaults");
+        at_check(render != file.end() && render->is_object() &&
+                     render->value("screen", Json()) == Json::parse(R"({"mode":"crt","crt":{"scanlines":0.3}})"),
+                 "...and screen with only the CRT key that differs");
+        pendingFocus_ = "Graphics";
+    });
+    step(4, [this] {
+        graphicsSupport_ = Json::parse(
+            R"({"features":[{"name":"raytracing","supported":true,"status":"supported"},{"name":"screen.crt","supported":false,"status":"opengl cannot draw it."}]})");
+        pendingFocus_ = "Graphics";
+    });
+    step(4, [this] {
+        at_check(graphicsScreenNote_.find("cannot draw the crt screen") != std::string::npos &&
+                     graphicsScreenNote_.find("opengl cannot draw it.") != std::string::npos,
+                 "a screen mode the renderer cannot draw gets the renderer's reason as a note");
+        at_check(at_enabled("gfx:scMode") && at_enabled("gfx:scCrtScanlines"),
+                 "...and the controls stay editable (the project is written for the players' machines)");
+        graphicsWork_.lowRes = render::LowResSettings{};
+        graphicsWork_.screen = render::ScreenSettings{};
+        graphicsSupport_ = Json::parse(R"({"features":[{"name":"raytracing","supported":true,"status":"supported"}]})");
+        pendingFocus_ = "Graphics";
+    });
+    click("gfx:save");
+    step(5, [this, project_file] {
+        const std::string text = read_file(project_file("factoria.json"));
+        at_check(text.find("lowRes") == std::string::npos && text.find("\"screen\"") == std::string::npos,
+                 "Save with the defaults removes render.lowRes and render.screen");
+        pendingFocus_ = "Graphics";
     });
 
     // A range the controller cannot use (min above max) is named and Save stays off.

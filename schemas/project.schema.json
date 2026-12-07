@@ -425,6 +425,317 @@
             }
           }
         },
+        "lowRes": {
+          "type": "object",
+          "description": "Low-resolution rendering (M80.1, docs/UPSCALING.md, \"Low-resolution rendering\"): the game is drawn at a fixed console-like size (320x240, 256x224, 160x144...) whatever the window or the design size is, and scaled to the window by whole pixels or by aspect, with a nearest, sharp-bilinear or linear filter. Design coordinates, layouts, cameras and the pointer mapping do not change. While enabled, window.renderScale, the dynamic resolution and render.upscaler are ignored (the upscalers draw as stretch). Off by default (nothing is allocated). Scripts change it with window.lowRes.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true draws the game at width x height; false (default) draws it as usual."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 320,
+              "description": "The picture's width in pixels, 8 to 4096. Default 320. With display.scaleMode \"expand\" the height is kept and the width follows the window's aspect."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 4096,
+              "default": 240,
+              "description": "The picture's height in pixels, 8 to 4096. Default 240."
+            },
+            "scaling": {
+              "type": "string",
+              "enum": [
+                "integer",
+                "fit",
+                "stretch"
+              ],
+              "default": "integer",
+              "description": "How the picture fits the window: integer (the largest whole multiple, the rest black bars; a window smaller than the picture falls back to fit), fit (as large as fits with the right aspect, black bars) or stretch (fills the window, any aspect). Default integer."
+            },
+            "filter": {
+              "type": "string",
+              "enum": [
+                "nearest",
+                "sharpBilinear",
+                "linear"
+              ],
+              "default": "nearest",
+              "description": "How a pixel of the picture is read when it is scaled up: nearest (hard edges), sharpBilinear (hard pixels with a smooth one-pixel edge at any scale: whole-number prescale, bilinear only across the remainder) or linear (soft). Default nearest."
+            },
+            "pixelAspect": {
+              "type": "number",
+              "default": 0,
+              "description": "The shape of one pixel on the screen, width over height: 0 (default) is a square pixel; 1.1428 (8/7) shows 256x224 as almost 4:3. 0 or 0.25 to 4."
+            },
+            "hud": {
+              "type": "string",
+              "enum": [
+                "low",
+                "native"
+              ],
+              "default": "low",
+              "description": "Where the HUD and the UI (screen-space items) are drawn: low (into the low-resolution picture, as pixelated as the world) or native (at the design size over the scaled-up picture, so text stays sharp; one more image of the design size). Default low."
+            }
+          }
+        },
+        "screen": {
+          "type": "object",
+          "description": "Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the picture is shown the way a CRT, an LCD, a composite signal or a VHS tape would show it (or as a grid of text glyphs), in one output-size pass at the end of the frame (after the HUD, before the colour filter). With render.lowRes on the pattern follows the pixels of the low-resolution picture. Only the object of the chosen mode is read. The pointer is not bent by the CRT's curvature.",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "none",
+                "crt",
+                "lcd",
+                "composite",
+                "vhs",
+                "text"
+              ],
+              "default": "none",
+              "description": "Which display: none (default: no pass, no image), crt, lcd, composite, vhs or text (the picture as a grid of glyphs). render.supports lists screen.crt, screen.lcd, screen.composite, screen.vhs and screen.text."
+            },
+            "crt": {
+              "type": "object",
+              "description": "The CRT: scanlines, phosphor mask, curvature, bloom, afterglow and vignette.",
+              "additionalProperties": false,
+              "properties": {
+                "scanlines": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.5,
+                  "description": "0 to 1: how dark the gap between two scanlines is. 0 draws none."
+                },
+                "mask": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "aperture",
+                    "slot",
+                    "shadow"
+                  ],
+                  "default": "aperture",
+                  "description": "The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into slots), shadow (RGB dots in a staggered triad) or none."
+                },
+                "maskStrength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.3,
+                  "description": "0 to 1: how much the phosphor mask tints the pixels."
+                },
+                "curvature": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.1,
+                  "description": "0 to 1: how much the tube bulges. The corners go black outside the tube. The pointer is NOT bent: screen positions still map as if the picture were flat."
+                },
+                "bloom": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.15,
+                  "description": "0 to 1: the glow of bright pixels."
+                },
+                "persistence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0,
+                  "description": "0 to 1: how much of the last frame's light is still there (phosphor afterglow). Above 0 the renderer keeps two more images of the picture's size while the mode is on."
+                },
+                "vignette": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.2,
+                  "description": "0 to 1: darkening of the corners."
+                }
+              }
+            },
+            "lcd": {
+              "type": "object",
+              "description": "The LCD: the grid between the pixels, slow-pixel ghosting and a backlight tint.",
+              "additionalProperties": false,
+              "properties": {
+                "gridStrength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.35,
+                  "description": "0 to 1: how dark the gaps between the pixels are."
+                },
+                "ghosting": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0,
+                  "description": "0 to 1: how much of the last frame's picture is still there (slow pixel response). Above 0 the renderer keeps two more images of the picture's size while the mode is on."
+                },
+                "tint": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "default": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "description": "The colour of the backlight, [r, g, b] each 0 to 1 (a green-grey for a handheld)."
+                }
+              }
+            },
+            "composite": {
+              "type": "object",
+              "description": "A composite video signal: chroma bleed, dot crawl and colour fringing.",
+              "additionalProperties": false,
+              "properties": {
+                "standard": {
+                  "type": "string",
+                  "enum": [
+                    "ntsc",
+                    "pal"
+                  ],
+                  "default": "ntsc",
+                  "description": "ntsc (the colour carrier's phase moves every frame: dot crawl) or pal (it flips on every line, which cancels most of the crawl)."
+                },
+                "artefacts": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.5,
+                  "description": "0 to 1: chroma bleed, dot crawl and colour fringing."
+                }
+              }
+            },
+            "vhs": {
+              "type": "object",
+              "description": "A VHS tape: tracking bands, noise, colour shift and line jitter.",
+              "additionalProperties": false,
+              "properties": {
+                "tracking": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.3,
+                  "description": "0 to 1: the tracking bands that roll up the picture."
+                },
+                "noise": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.3,
+                  "description": "0 to 1: tape noise."
+                },
+                "chromaShift": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.4,
+                  "description": "0 to 1: how far the colour is shifted off the picture."
+                },
+                "wobble": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0.3,
+                  "description": "0 to 1: the horizontal jitter of the lines."
+                }
+              }
+            },
+            "text": {
+              "type": "object",
+              "description": "The text screen: the picture drawn as a grid of glyphs of a font, one glyph per cell, picked by the brightness of the picture under the cell (and, with edges, by the direction of an edge). While the mode is on the renderer keeps a glyph atlas and a picture of one texel per cell.",
+              "additionalProperties": false,
+              "properties": {
+                "font": {
+                  "type": "string",
+                  "default": "builtin:pixel",
+                  "description": "The font of the glyphs: \"builtin:pixel\" (the pixel font, default), \"\" (the built-in DejaVu Sans) or the project path of a .ttf / .otf file."
+                },
+                "cellWidth": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64,
+                  "default": 0,
+                  "description": "The width of a cell in output pixels, 4 to 64; 0 takes the font's own cell (8)."
+                },
+                "cellHeight": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64,
+                  "default": 0,
+                  "description": "The height of a cell in output pixels, 4 to 64; 0 takes the font's own cell (8 for the pixel font, 16 for the others)."
+                },
+                "charset": {
+                  "type": "string",
+                  "default": " .:-=+*#%@",
+                  "description": "The glyphs from dark to light, 1 to 128 characters (UTF-8): the brightness of a cell is split into that many equal steps."
+                },
+                "edges": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Where the picture has a strong edge (a step of a quarter of the brightness range or more between neighbouring cells), draw | / - or \\ along it instead of the brightness glyph."
+                },
+                "colors": {
+                  "type": "string",
+                  "enum": [
+                    "cell",
+                    "mono",
+                    "palette"
+                  ],
+                  "default": "cell",
+                  "description": "The colour of the glyphs: cell (the mean colour of the picture under the cell), mono (foreground) or palette (the nearest colour of `palette` to the cell's colour)."
+                },
+                "foreground": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "default": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "description": "The colour of every glyph with colors \"mono\", [r, g, b] each 0 to 1."
+                },
+                "palette": {
+                  "type": "string",
+                  "default": "",
+                  "description": "With colors \"palette\": a built-in palette name or the project path of a .pal, .gpl, .hex or .png file; empty takes the default palette."
+                },
+                "background": {
+                  "type": "string",
+                  "enum": [
+                    "black",
+                    "cell"
+                  ],
+                  "default": "black",
+                  "description": "What is behind a glyph: black, or the cell's own colour dimmed to 30 percent."
+                }
+              }
+            }
+          }
+        },
         "backend": {
           "type": "string",
           "enum": [

@@ -569,3 +569,542 @@ TEST_CASE("upscale stage: a frame without the stage keeps the output images, the
     own.frames(w, 1);
     CHECK_FALSE(RendererTestAccess::output_targets(own.r).out);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// M80.1: low-resolution rendering (fa/render/lowres.h, the absolute internal resolution of the upscale stage). The pure part first.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("low resolution: the placement maths of integer, fit and stretch, with square and 8/7 pixels") {
+    using render::LowResScaling;
+    // Integer: the largest whole multiple of the height that fits, centred; the rest is the letterbox.
+    auto p = render::low_res_placement(LowResScaling::Integer, 320, 240, 0.0f, 1920, 1080);
+    CHECK(p.w == 1280);  // 4 x 320 (1080 / 240 = 4.5 -> 4)
+    CHECK(p.h == 960);
+    CHECK(p.x == 320);
+    CHECK(p.y == 60);
+    CHECK(p.scaleX == doctest::Approx(4.0f));
+    CHECK(p.scaleY == doctest::Approx(4.0f));
+    // Fit: as large as fits, any ratio.
+    p = render::low_res_placement(LowResScaling::Fit, 320, 240, 0.0f, 1920, 1080);
+    CHECK(p.h == 1080);
+    CHECK(p.w == 1440);
+    CHECK(p.x == 240);
+    CHECK(p.y == 0);
+    // Stretch: the whole output.
+    p = render::low_res_placement(LowResScaling::Stretch, 320, 240, 0.0f, 1920, 1080);
+    CHECK(p.x == 0);
+    CHECK(p.y == 0);
+    CHECK(p.w == 1920);
+    CHECK(p.h == 1080);
+    CHECK(p.scaleX == doctest::Approx(6.0f));
+    CHECK(p.scaleY == doctest::Approx(4.5f));
+    // Integer in a window smaller than the picture falls back to fit (never a 0 multiple).
+    p = render::low_res_placement(LowResScaling::Integer, 320, 240, 0.0f, 160, 120);
+    CHECK(p.w == 160);
+    CHECK(p.h == 120);
+    // A pixel aspect of 8/7: 256x224 is 256 * 8/7 = 292.6 pixel heights wide on the screen (1.306:1, close to 4:3).
+    p = render::low_res_placement(LowResScaling::Fit, 256, 224, 8.0f / 7.0f, 1024, 768);
+    CHECK(p.h == 768);   // the height limits: 768 / 224 = 3.43 < 1024 / 292.6 = 3.5
+    CHECK(p.w == 1003);  // 292.6 * 3.43
+    CHECK(p.scaleX == doctest::Approx(1003.0f / 256.0f));
+    CHECK(p.scaleY == doctest::Approx(768.0f / 224.0f));
+    p = render::low_res_placement(LowResScaling::Integer, 256, 224, 8.0f / 7.0f, 1024, 768);
+    CHECK(p.h == 672);  // 3 x 224 (768 / 224 = 3.43; the width gives 3.5)
+    CHECK(p.w == 878);  // 256 * 8/7 * 3 = 877.7
+    CHECK(p.x == (1024 - p.w) / 2);
+    CHECK(p.y == 48);
+    // Nothing to place: the empty rectangle.
+    CHECK(render::low_res_placement(LowResScaling::Fit, 0, 240, 0.0f, 100, 100).w == 0);
+    CHECK(render::low_res_placement(LowResScaling::Fit, 320, 240, 0.0f, 0, 100).w == 0);
+    // The sharp-bilinear prescale of a scale.
+    CHECK(render::low_res_prescale(0.5f) == doctest::Approx(1.0f));
+    CHECK(render::low_res_prescale(1.0f) == doctest::Approx(1.0f));
+    CHECK(render::low_res_prescale(3.4f) == doctest::Approx(3.0f));
+    CHECK(render::low_res_prescale(4.0f) == doctest::Approx(4.0f));
+}
+
+TEST_CASE("low resolution: the picture size follows the settings, and in expand mode the window's aspect") {
+    render::LowResSettings s;
+    s.width = 320;
+    s.height = 240;
+    CHECK(render::low_res_size(s, 1280, 720, false).w == 320);
+    CHECK(render::low_res_size(s, 1280, 720, false).h == 240);
+    // Expand keeps the height and gives the width the target's aspect (16:9 -> 427 for 240), through the pixel aspect.
+    CHECK(render::low_res_size(s, 1280, 720, true).w == 427);
+    CHECK(render::low_res_size(s, 1280, 720, true).h == 240);
+    s.pixelAspect = 8.0f / 7.0f;
+    CHECK(render::low_res_size(s, 1280, 720, true).w == 373);  // 240 * 16/9 / (8/7)
+}
+
+TEST_CASE(
+    "low resolution: settings round-trip through JSON and a wrong value is named with its place and a did-you-mean") {
+    render::LowResSettings s;
+    s.enabled = true;
+    s.width = 256;
+    s.height = 224;
+    s.scaling = render::LowResScaling::Fit;
+    s.filter = render::LowResFilter::SharpBilinear;
+    s.pixelAspect = 1.5f;
+    s.hud = render::LowResHud::Native;
+    auto back = render::parse_low_res_settings(render::low_res_to_json(s), "p", render::LowResSettings{});
+    REQUIRE(back.ok());
+    CHECK(back.value() == s);
+    // A partial object changes only its keys.
+    auto part = render::parse_low_res_settings(Json::parse(R"({"width": 160})"), "p", s);
+    REQUIRE(part.ok());
+    CHECK(part.value().width == 160);
+    CHECK(part.value().height == 224);
+    CHECK(part.value().filter == render::LowResFilter::SharpBilinear);
+    // The defaults: off, 320x240, integer, nearest, square pixels, hud low.
+    const render::LowResSettings d;
+    CHECK_FALSE(d.enabled);
+    CHECK(d.width == 320);
+    CHECK(d.height == 240);
+    CHECK(d.scaling == render::LowResScaling::Integer);
+    CHECK(d.filter == render::LowResFilter::Nearest);
+    CHECK(d.pixelAspect == 0.0f);
+    CHECK(d.hud == render::LowResHud::Low);
+    auto bad = render::parse_low_res_settings(Json::parse(R"({"filter": "sharpBilinar"})"),
+                                              "factoria.json#/render/lowRes", render::LowResSettings{});
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("factoria.json#/render/lowRes/filter") != std::string::npos);
+    CHECK(bad.error().hint.find("sharpBilinear") != std::string::npos);
+    bad = render::parse_low_res_settings(Json::parse(R"({"scaling": "intger"})"), "p", render::LowResSettings{});
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().hint.find("integer") != std::string::npos);
+    bad = render::parse_low_res_settings(Json::parse(R"({"hud": "nativ"})"), "p", render::LowResSettings{});
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().hint.find("native") != std::string::npos);
+    bad = render::parse_low_res_settings(Json::parse(R"({"widht": 100})"), "p", render::LowResSettings{});
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().hint.find("width") != std::string::npos);
+    CHECK_FALSE(render::parse_low_res_settings(Json::parse(R"({"width": 4})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(render::parse_low_res_settings(Json::parse(R"({"width": 99999})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(
+        render::parse_low_res_settings(Json::parse(R"({"height": 100.5})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(
+        render::parse_low_res_settings(Json::parse(R"({"pixelAspect": 0.1})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(
+        render::parse_low_res_settings(Json::parse(R"({"pixelAspect": "wide"})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(render::parse_low_res_settings(Json::parse(R"({"enabled": 1})"), "p", render::LowResSettings{}).ok());
+    CHECK_FALSE(render::parse_low_res_settings(Json::parse("3"), "p", render::LowResSettings{}).ok());
+    CHECK(render::parse_low_res_settings(Json::parse(R"({"pixelAspect": 0})"), "p", render::LowResSettings{}).ok());
+    // The upscaler's capabilities: a low-resolution picture is always stretched.
+    render::UpscalerSettings us;
+    us.mode = render::UpscalerMode::Spatial;
+    render::UpscalerCaps caps;
+    caps.spatial = true;
+    CHECK(render::effective_upscaler_mode(us, caps) == render::UpscalerMode::Spatial);
+    caps.lowRes = true;
+    CHECK(render::effective_upscaler_mode(us, caps) == render::UpscalerMode::Stretch);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The renderer: the picture's size, the two places of the HUD, the letterbox and the pointer mapping.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("low resolution: off allocates nothing and draws as before; on draws at the absolute size and ignores the "
+          "render scale") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Scene s;
+    const Image before = own.draw(s.w);
+    CHECK(own.r.render_width() == 320);
+    CHECK(own.r.render_height() == 180);
+    own.r.set_low_res(render::LowResSettings{});  // enabled false: the same
+    CHECK_FALSE(own.r.low_res().enabled);
+    CHECK(max_diff(own.draw(s.w), before) == 0);
+
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 160;
+    low.height = 90;
+    own.r.set_low_res(low);
+    CHECK(own.r.render_width() == 160);
+    CHECK(own.r.render_height() == 90);
+    CHECK(own.r.render_scale() == doctest::Approx(0.5f));
+    CHECK(own.r.target_width() == 320);  // the design size does not change
+    CHECK(own.r.target_height() == 180);
+    // The player's render scale is ignored while it is on, and comes back when it goes off.
+    own.r.set_render_scale(0.75f);
+    CHECK(own.r.render_width() == 160);
+    CHECK(own.r.render_scale() == doctest::Approx(0.5f));
+    low.width = 200;
+    low.height = 100;
+    own.r.set_low_res(low);
+    CHECK(own.r.render_width() == 200);
+    CHECK(own.r.render_height() == 100);
+    own.r.set_low_res(render::LowResSettings{});
+    CHECK(own.r.render_width() == 240);  // 0.75 of 320
+    CHECK(own.r.render_height() == 135);
+    CHECK(own.r.render_scale() == doctest::Approx(0.75f));
+    own.r.set_render_scale(1.0f);
+    CHECK(max_diff(own.draw(s.w), before) == 0);
+    // Expand: the height is kept, the width follows the design's aspect (here the design is 16:9: 160x90 stays 160x90 for a 90-high picture).
+    low.width = 100;
+    low.height = 90;
+    own.r.set_low_res(low);
+    own.r.set_scale_mode(ScaleMode::Expand);
+    CHECK(own.r.render_width() == 160);
+    CHECK(own.r.render_height() == 90);
+    own.r.set_scale_mode(ScaleMode::Fit);
+    CHECK(own.r.render_width() == 100);
+}
+
+TEST_CASE("low resolution: with the HUD in the low picture the text is as pixelated as the world, with the HUD native "
+          "it is sharp") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Scene s;
+    const Image full = own.draw(s.w);
+    const Ink hudFull = ink(full, 0, 0, 140, 65);
+    REQUIRE(hudFull.any());
+
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 160;
+    low.height = 90;
+    own.r.set_low_res(low);  // hud "low" (the default): the picture goes to present() as it is
+    const Image lowPic = own.draw(s.w);
+    CHECK(lowPic.width == 160);
+    CHECK(lowPic.height == 90);
+    CHECK_FALSE(own.has_pass("upscale"));
+    CHECK_FALSE(own.has_pass("hud-over-upscale"));
+    const Ink hudLow = ink(lowPic, 0, 0, 70, 33);
+    REQUIRE(hudLow.any());
+    CHECK(std::abs(hudLow.w() * 2 - hudFull.w()) <= 3);  // half the size: drawn into the low picture
+
+    low.hud = render::LowResHud::Native;
+    own.r.set_low_res(low);
+    own.r.set_upscale_stage(true);  // what the engine does for hud "native"
+    const Image native = own.draw(s.w);
+    CHECK(native.width == 320);
+    CHECK(native.height == 180);
+    CHECK(own.has_pass("upscale"));
+    CHECK(own.has_pass("hud-over-upscale"));
+    const Ink hudNative = ink(native, 0, 0, 140, 65);
+    REQUIRE(hudNative.any());
+    CHECK(std::abs(hudNative.w() - hudFull.w()) <= 2);  // the design size: as sharp as without it
+    CHECK(std::abs(hudNative.h() - hudFull.h()) <= 2);
+    // The world is the low picture scaled by 2 with nearest: every 2x2 block of the world's region is one colour (the HUD is left out).
+    int blocks = 0, differing = 0;
+    for (int y = 100; y < 178; y += 2)
+        for (int x = 150; x < 318; x += 2) {
+            ++blocks;
+            const Color a = native.pixel(x, y), b = native.pixel(x + 1, y + 1);
+            if (std::abs(a.r - b.r) > 1.0f / 255.0f) ++differing;
+        }
+    CHECK(blocks > 1000);
+    CHECK(differing == 0);
+}
+
+TEST_CASE("low resolution: the picture is placed by the scaling rule and the rest is black") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    Scene s;
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 100;
+    low.height = 100;
+    low.hud = render::LowResHud::Native;
+    own.r.set_low_res(low);
+    own.r.set_upscale_stage(true);
+    // Integer: the largest whole multiple of 100x100 inside 320x180 is 1: a 100x100 square at (110, 40), black around it.
+    Image img = own.draw(s.w);
+    CHECK(img.width == 320);
+    CHECK(img.height == 180);
+    CHECK_FALSE(ink(img, 215, 0, 320, 180, 0.01f).any());
+    CHECK_FALSE(ink(img, 0, 142, 320, 180, 0.01f).any());
+    CHECK(ink(img, 110, 40, 210, 140).any());  // the world text lands inside the square
+    // Fit: as large as fits, 180x180 centred; the text is bigger than at integer scale.
+    const Ink small = ink(img, 110, 40, 210, 140);
+    low.scaling = render::LowResScaling::Fit;
+    own.r.set_low_res(low);
+    img = own.draw(s.w);
+    const Ink fit = ink(img, 140, 40, 320, 180);
+    REQUIRE(fit.any());
+    CHECK(fit.w() > small.w());
+    // Stretch: fills the 320x180 image, so the picture reaches the right edge.
+    low.scaling = render::LowResScaling::Stretch;
+    own.r.set_low_res(low);
+    img = own.draw(s.w);
+    CHECK(ink(img, 150, 90, 320, 180).any());  // the world text, in the lower right of the design view, is drawn there
+}
+
+TEST_CASE(
+    "low resolution: the filters read the picture as asked (nearest hard, sharp bilinear hard inside, linear soft)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    // A 50 x 28 low picture of a white square on black, scaled by 6.4 (not a whole number) into the 320x180 stage image: the edge of the
+    // square is where the filters differ.
+    World w;
+    w.add<Camera>(make(w, "cam")).clearColor = Color::black();
+    Entity e = make(w, "box", {0, 0, 0});
+    auto& sh = w.add<Shape2D>(e);
+    sh.size = {100, 100};
+    sh.color = Color::white();
+    auto edge_levels = [&](render::LowResFilter f) {
+        render::LowResSettings low;
+        low.enabled = true;
+        low.width = 50;
+        low.height = 28;
+        low.scaling = render::LowResScaling::Stretch;
+        low.filter = f;
+        low.hud = render::LowResHud::Native;
+        own.r.set_low_res(low);
+        own.r.set_upscale_stage(true);
+        const Image img = own.draw(w);
+        // The row through the middle: the number of pixels that are neither black nor white (the width of the soft edges).
+        int soft = 0, white = 0;
+        const int y = img.height / 2;
+        for (int x = 0; x < img.width; ++x) {
+            const float v = img.pixel(x, y).r;
+            if (v > 0.98f)
+                ++white;
+            else if (v > 0.02f)
+                ++soft;
+        }
+        return std::pair<int, int>{soft, white};
+    };
+    const auto nearest = edge_levels(render::LowResFilter::Nearest);
+    const auto sharp = edge_levels(render::LowResFilter::SharpBilinear);
+    const auto linear = edge_levels(render::LowResFilter::Linear);
+    INFO("soft / white pixels: nearest ", nearest.first, " / ", nearest.second, ", sharp bilinear ", sharp.first, " / ",
+         sharp.second, ", linear ", linear.first, " / ", linear.second);
+    CHECK(nearest.second > 100);  // the square is there
+    CHECK(nearest.first == 0);    // hard edges
+    // A smooth edge, about one output pixel wide on each of the two sides (at most 6 on Metal; Mesa's llvmpipe, a software rasterizer, gives
+    // 8), narrower than bilinear, which blends across a whole picture pixel (6.4 output pixels) on each side.
+    CHECK(sharp.first >= 1);
+    CHECK(sharp.first <= 8);
+    CHECK(linear.first >= 8);
+    CHECK(sharp.first < linear.first);
+    CHECK(sharp.second > linear.second);  // the interior stays hard with sharp bilinear
+}
+
+TEST_CASE("low resolution: the pointer mapping follows the low-resolution picture's placement in the window") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    // Off: the display's scale mode (Fit: 320x180 in 800x600 is 800x450 at y = 75).
+    Vec2 d = own.r.framebuffer_to_design({400, 300}, 800, 600, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(160.0f));
+    CHECK(d.y == doctest::Approx(90.0f));
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 160;
+    low.height = 90;  // the design's aspect: the picture is the whole design view
+    own.r.set_low_res(low);
+    // Integer: 5 x 160x90 = 800x450 in 800x600, at y = 75: the same placement here, so the same answers.
+    d = own.r.framebuffer_to_design({400, 300}, 800, 600, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(160.0f));
+    CHECK(d.y == doctest::Approx(90.0f));
+    d = own.r.framebuffer_to_design({0, 75}, 800, 600, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(0.0f));
+    CHECK(d.y == doctest::Approx(0.0f));
+    d = own.r.framebuffer_to_design({800, 525}, 800, 600, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(320.0f));
+    CHECK(d.y == doctest::Approx(180.0f));
+    // A window of 1000x700: integer scaling is 6 x 160x90 = 960x540 at (20, 80), where the display's Fit would give 1000x562.5.
+    d = own.r.framebuffer_to_design({20, 80}, 1000, 700,
+                                    ScaleMode::Stretch);  // the display's mode is not read for the low picture
+    CHECK(d.x == doctest::Approx(0.0f));
+    CHECK(d.y == doctest::Approx(0.0f));
+    d = own.r.framebuffer_to_design({980, 620}, 1000, 700, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(320.0f));
+    CHECK(d.y == doctest::Approx(180.0f));
+    const Vec2 fb = own.r.design_to_framebuffer({160, 90}, 1000, 700, ScaleMode::Fit);
+    CHECK(fb.x == doctest::Approx(500.0f));
+    CHECK(fb.y == doctest::Approx(350.0f));
+    // Stretch scaling: the whole window is the design view.
+    low.scaling = render::LowResScaling::Stretch;
+    own.r.set_low_res(low);
+    d = own.r.framebuffer_to_design({500, 350}, 1000, 700, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(160.0f));
+    CHECK(d.y == doctest::Approx(90.0f));
+    d = own.r.framebuffer_to_design({1000, 700}, 1000, 700, ScaleMode::Fit);
+    CHECK(d.x == doctest::Approx(320.0f));
+    CHECK(d.y == doctest::Approx(180.0f));
+    // Off again: back to the display's scale mode.
+    own.r.set_low_res(render::LowResSettings{});
+    d = own.r.framebuffer_to_design({500, 350}, 1000, 700, ScaleMode::Stretch);
+    CHECK(d.x == doctest::Approx(160.0f));
+    CHECK(d.y == doctest::Approx(90.0f));
+}
+
+TEST_CASE("low resolution: the camera queries map the pointer through the picture placed inside the design image (hud "
+          "native)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    const Entity cam = make(w, "cam");
+    w.add<Camera>(cam);
+    own.frames(w, 1);
+    const Vec3 probe{-60, 20, 0};
+    const Vec2 viewOfProbe = own.r.world_to_screen(probe);  // lowRes off: the view is the design image
+    CHECK(own.r.design_to_view({10, 20}).value() == Vec2{10, 20});
+    CHECK(own.r.view_to_design({10, 20}) == Vec2{10, 20});
+
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 160;
+    low.height =
+        120;  // 4:3 in a 16:9 design: integer scaling is 1 x 160x120 at (80, 30), bars left and right and above and below
+    low.scaling = render::LowResScaling::Integer;
+    low.hud = render::LowResHud::Native;
+    own.r.set_low_res(low);
+    own.r.set_upscale_stage(true);
+    own.frames(w, 1);
+
+    // The corners and the centre of the picture are the corners and the centre of the view.
+    auto view = own.r.design_to_view({80, 30});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(0.0f));
+    CHECK(view->y == doctest::Approx(0.0f));
+    view = own.r.design_to_view(
+        {239.5f, 149.5f});  // the last pixel of the picture (its far edge, 240 x 150, belongs to the bar)
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(319.0f));
+    CHECK(view->y == doctest::Approx(179.25f));
+    const Vec2 farCorner = own.r.view_to_design({320, 180});
+    CHECK(farCorner.x == doctest::Approx(240.0f));
+    CHECK(farCorner.y == doctest::Approx(150.0f));
+    view = own.r.design_to_view({160, 90});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(160.0f));
+    CHECK(view->y == doctest::Approx(90.0f));
+    view = own.r.design_to_view({120, 60});  // a quarter of the way: 40 of 160 and 30 of 120
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(80.0f));
+    CHECK(view->y == doctest::Approx(45.0f));
+    // A bar has no view.
+    CHECK_FALSE(own.r.design_to_view({10, 90}).has_value());
+    CHECK_FALSE(own.r.design_to_view({160, 10}).has_value());
+    CHECK_FALSE(own.r.design_to_view({250, 90}).has_value());
+    CHECK_FALSE(own.r.design_to_view({160, 150}).has_value());  // the far edge is not inside
+    // The way back.
+    const Vec2 back = own.r.view_to_design({80, 45});
+    CHECK(back.x == doctest::Approx(120.0f));
+    CHECK(back.y == doctest::Approx(60.0f));
+
+    // A world point lands where the picture shows it: the view position of before, placed in the picture.
+    const Vec2 shown = own.r.world_to_screen(probe);
+    CHECK(shown.x == doctest::Approx(80.0f + viewOfProbe.x * 0.5f));
+    CHECK(shown.y == doctest::Approx(30.0f + viewOfProbe.y * (120.0f / 180.0f)));
+    // And the pointer there gives the world point back (z = 0 of the 2D view).
+    const Vec3 world = own.r.screen_to_world(shown);
+    CHECK(world.x == doctest::Approx(probe.x).epsilon(1e-3));
+    CHECK(world.y == doctest::Approx(probe.y).epsilon(1e-3));
+    const Vec2 again = own.r.world_to_screen(world);
+    CHECK(again.x == doctest::Approx(shown.x).epsilon(1e-3));
+    CHECK(again.y == doctest::Approx(shown.y).epsilon(1e-3));
+    // The picture's centre is the world's origin; a bar extrapolates (the pointer left of the picture is left of the view).
+    const Vec3 centre = own.r.screen_to_world({160, 90});
+    CHECK(centre.x == doctest::Approx(0.0f).epsilon(1e-3));
+    CHECK(centre.y == doctest::Approx(0.0f).epsilon(1e-3));
+    CHECK(own.r.screen_to_world({20, 90}).x < own.r.screen_to_world({80, 90}).x);
+
+    // The camera: on the picture, and none over a bar.
+    CHECK(own.r.camera_at({160, 90}) == cam);
+    CHECK(own.r.camera_at({10, 90}) == kNullEntity);
+    CHECK(own.r.camera_at({160, 10}) == kNullEntity);
+
+    // Fit: 240x180 at (40, 0): no bar above or below.
+    low.scaling = render::LowResScaling::Fit;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    view = own.r.design_to_view({40, 0});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(0.0f));
+    CHECK(view->y == doctest::Approx(0.0f));
+    CHECK_FALSE(own.r.design_to_view({20, 90}).has_value());
+    CHECK(own.r.camera_at({20, 90}) == kNullEntity);
+
+    // hud "low": the picture is what the window shows, so the pointer is the view.
+    low.hud = render::LowResHud::Low;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    CHECK(own.r.design_to_view({20, 90}).value() == Vec2{20, 90});
+    CHECK(own.r.camera_at({20, 90}) == cam);
+    // Stretch: the picture fills the design image, nothing to map.
+    low.hud = render::LowResHud::Native;
+    low.scaling = render::LowResScaling::Stretch;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    CHECK(own.r.design_to_view({20, 90}).value() == Vec2{20, 90});
+    CHECK(own.r.view_to_design({20, 90}) == Vec2{20, 90});
+    CHECK(own.r.camera_at({20, 90}) == cam);
+    CHECK(own.r.world_to_screen(probe).x == doctest::Approx(viewOfProbe.x));
+    // Off: the same.
+    own.r.set_low_res(render::LowResSettings{});
+    own.frames(w, 1);
+    CHECK(own.r.world_to_screen(probe).y == doctest::Approx(viewOfProbe.y));
+    CHECK(own.r.camera_at({20, 90}) == cam);
+}
+
+// Golden images of what the player sees (hud "native": the capture is the design-size picture with the low-resolution picture placed in it,
+// the bars black), one per scaling, filter and pixel aspect.
+TEST_CASE("low resolution: golden images of the placed picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    w.add<Camera>(make(w, "cam")).clearColor = Color{0.05f, 0.1f, 0.2f, 1.0f};
+    {
+        Entity a = make(w, "red", {-60, 20, 0});
+        auto& s = w.add<Shape2D>(a);
+        s.size = {90, 50};
+        s.color = Color{0.85f, 0.25f, 0.1f, 1.0f};
+        Entity b = make(w, "yellow", {55, -25, 0});
+        auto& t = w.add<Shape2D>(b);
+        t.size = {44, 44};
+        t.color = Color{0.95f, 0.85f, 0.2f, 1.0f};
+    }
+    put_text(w, "hud", {10, 10, 0}, RenderSpace::Screen);
+    put_text(w, "world", {-40, -50, 0}, RenderSpace::World);
+    struct Case {
+        const char* name;
+        int width, height;
+        render::LowResScaling scaling;
+        render::LowResFilter filter;
+        float pixelAspect;
+        render::LowResHud hud;
+    };
+    using S = render::LowResScaling;
+    using F = render::LowResFilter;
+    using H = render::LowResHud;
+    for (const Case& c : {
+             Case{"lowres_integer_nearest", 64, 48, S::Integer, F::Nearest, 0.0f, H::Native},
+             Case{"lowres_stretch_sharp_bilinear", 50, 28, S::Stretch, F::SharpBilinear, 0.0f, H::Native},
+             Case{"lowres_fit_pixel_aspect_linear", 128, 112, S::Fit, F::Linear, 8.0f / 7.0f, H::Native},
+             Case{"lowres_hud_low", 80, 45, S::Integer, F::Nearest, 0.0f, H::Low},
+         }) {
+        INFO(c.name);
+        render::LowResSettings low;
+        low.enabled = true;
+        low.width = c.width;
+        low.height = c.height;
+        low.scaling = c.scaling;
+        low.filter = c.filter;
+        low.pixelAspect = c.pixelAspect;
+        low.hud = c.hud;
+        own.r.set_low_res(low);
+        own.r.set_upscale_stage(c.hud == H::Native);
+        const Image img = own.draw(w);
+        CHECK(img.width == (c.hud == H::Native ? 320 : c.width));
+        CHECK(img.height == (c.hud == H::Native ? 180 : c.height));
+        CHECK(expect_golden_edges(img, c.name).ok());
+    }
+}

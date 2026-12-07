@@ -227,7 +227,8 @@ TEST_CASE("postprocess.presets lists the looks, and every field of every preset 
     REQUIRE(r.result["presets"].is_array());
     std::vector<std::string> names;
     for (const Json& j : r.result["presets"]) names.push_back(j["name"].get<std::string>());
-    CHECK(names == std::vector<std::string>{"neutral", "cinematic", "retro", "noir", "dreamy", "vivid", "horror"});
+    CHECK(names == std::vector<std::string>{"neutral", "cinematic", "retro", "noir", "dreamy", "vivid", "horror",
+                                            "1bit", "handheld4"});
     CHECK(r.result["presets"][0]["effects"].empty());
     CHECK(r.result["presets"][1]["effects"].dump().find("bloom") != std::string::npos);
 
@@ -317,6 +318,58 @@ TEST_CASE("postprocess.apply_preset replaces or keeps, says what is not drawn, a
     e.shutdown();
 }
 
+TEST_CASE("postprocess: the palette fields are set and read by the commands, error diffusion is a teaching error, the "
+          "presets apply") {
+    TempProject p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    auto r = c.call(
+        "postprocess.set",
+        Json::parse(R"({"id":"plain","fields":{"paletteEnabled":true,"palette":"1bit","paletteDither":"clusteredDot",
+                                    "paletteDitherStrength":0.5,"paletteDitherScale":3}})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["effects"] == Json::parse(R"(["palette"])"));
+    const PostProcess* pp = e.world().get<PostProcess>(e.world().find("plain"));
+    REQUIRE(pp);
+    CHECK(pp->palette == "1bit");
+    CHECK(pp->paletteDither == PaletteDither::ClusteredDot);
+    CHECK(pp->paletteDitherStrength == doctest::Approx(0.5f));
+    CHECK(pp->paletteDitherScale == 3);
+    r = c.call("postprocess.get", Json::parse(R"({"id":"plain","fields":["paletteDither","palette"]})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["value"]["paletteDither"] == "clusteredDot");
+    CHECK(r.result["value"]["palette"] == "1bit");
+
+    // Error diffusion cannot run on the GPU: the error says where to use it, and nothing is changed.
+    r = c.call("postprocess.set", Json::parse(R"({"id":"plain","fields":{"paletteDither":"floydSteinberg"}})"));
+    REQUIRE_FALSE(r.ok);
+    const std::string text = r.error.dump();
+    CHECK(text.find("error diffusion is sequential: use it in the image tools (image.dither") != std::string::npos);
+    CHECK(text.find("blueNoise") != std::string::npos);
+    CHECK(e.world().get<PostProcess>(e.world().find("plain"))->paletteDither == PaletteDither::ClusteredDot);
+    r = c.call(
+        "postprocess.set",
+        Json::parse(
+            R"({"id":"plain","fields":{"paletteDitherScale":99}})"));  // out of range: clamped or refused, never stored as is
+    if (r.ok) CHECK(e.world().get<PostProcess>(e.world().find("plain"))->paletteDitherScale <= 16);
+
+    for (const char* preset : {"1bit", "handheld4"}) {
+        INFO(preset);
+        r = c.call("postprocess.apply_preset",
+                   Json::parse(std::string(R"({"id":"cam","preset":")") + preset + R"("})"));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["effects"] == Json::parse(R"(["palette"])"));
+        const PostProcess* cam = e.world().get<PostProcess>(e.world().find("cam"));
+        REQUIRE(cam);
+        CHECK(cam->paletteEnabled);
+        CHECK(cam->palette == preset);
+        CHECK(cam->paletteDither == (std::string(preset) == "1bit" ? PaletteDither::BlueNoise : PaletteDither::Bayer4));
+    }
+    e.shutdown();
+}
+
 TEST_CASE("postprocess.get resolved: the stack of a camera with the source of each value") {
     TempProject p;
     Engine e;
@@ -392,9 +445,9 @@ TEST_CASE("render.supports answers with a status, or says there is no renderer, 
     } else {
         CHECK(
             r.result["features"].size() ==
-            64 +
+            71 +
                 std::size_t(
-                    kPostEffectCount));  // 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79
+                    kPostEffectCount));  // 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79, lowRes, retro3d and 5 display screen rows of M80
         r = c.call("render.supports", Json::parse(R"({"feature":"bloom"})"));
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         CHECK(r.result["feature"] == "bloom");

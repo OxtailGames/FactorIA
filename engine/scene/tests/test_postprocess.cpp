@@ -242,3 +242,85 @@ TEST_CASE("PostProcess: an unknown field is refused with a suggestion") {
     LoadReport report = load_scene(w, scene, "<test>");
     CHECK(report.summary().find("bloomIntensity") != std::string::npos);
 }
+
+TEST_CASE("PostProcess: the palette fields default to a neutral, documented, ranged effect") {
+    PostProcess p;
+    CHECK_FALSE(p.paletteEnabled);
+    CHECK(p.palette == "handheld4");
+    CHECK(p.paletteDither == PaletteDither::Bayer4);
+    CHECK(p.paletteDitherStrength == 1.0f);
+    CHECK(p.paletteDitherScale == 1);
+    CHECK(postprocess_neutral().paletteDitherStrength == 0.0f);  // the blend starts from no dither
+    const TypeInfo* t = info_of<PostProcess>();
+    REQUIRE(t);
+    for (const char* name :
+         {"paletteEnabled", "palette", "paletteDither", "paletteDitherStrength", "paletteDitherScale"}) {
+        CAPTURE(name);
+        const FieldInfo* f = t->field(name);
+        REQUIRE(f);
+        CHECK_FALSE(f->doc.empty());
+        CHECK(post_field_effect(name) == int(PostEffect::Palette));
+    }
+    CHECK(post_effect_from_name("palette") == PostEffect::Palette);
+    CHECK(t->field("paletteDither")->enumNames ==
+          std::vector<std::string>{"none", "bayer2", "bayer4", "bayer8", "bayer16", "clusteredDot", "blueNoise"});
+    CHECK(t->field("paletteDitherStrength")->minValue == 0.0f);
+    CHECK(t->field("paletteDitherStrength")->maxValue == 1.0f);
+    CHECK(t->field("paletteDitherScale")->minValue == 1.0f);
+    CHECK(t->field("paletteDitherScale")->maxValue == 16.0f);
+    CHECK(t->field("palette")->assetType == "palette");
+}
+
+TEST_CASE("PostProcess: the palette fields set from JSON, and an error-diffusion dither is a teaching error") {
+    const TypeInfo* t = info_of<PostProcess>();
+    REQUIRE(t);
+    PostProcess p;
+    auto ok = object_patch_from_json(
+        *t, &p, Json::parse(R"({"paletteEnabled": true, "palette": "assets/x.gpl", "paletteDither": "blueNoise",
+                                                     "paletteDitherStrength": 0.5, "paletteDitherScale": 4})"));
+    REQUIRE_MESSAGE(ok.ok(), (ok.ok() ? std::string() : ok.error().message));
+    CHECK(p.paletteEnabled);
+    CHECK(p.palette == "assets/x.gpl");
+    CHECK(p.paletteDither == PaletteDither::BlueNoise);
+    CHECK(p.paletteDitherStrength == 0.5f);
+    CHECK(p.paletteDitherScale == 4);
+    for (const char* name : {"floydSteinberg", "atkinson", "sierra", "sierraLite", "burkes", "jarvis", "stucki"}) {
+        CAPTURE(name);
+        PostProcess q;
+        Json patch = Json::object();
+        patch["paletteDither"] = name;
+        auto bad = object_patch_from_json(*t, &q, patch);
+        REQUIRE_FALSE(bad.ok());
+        CHECK(bad.error().message.find("paletteDither") != std::string::npos);
+        const std::string text = bad.error().message + " " + bad.error().hint;
+        CHECK(text.find("error diffusion is sequential: use it in the image tools (image.dither") != std::string::npos);
+        CHECK(text.find("blueNoise") != std::string::npos);
+        CHECK(q.paletteDither == PaletteDither::Bayer4);  // nothing was changed
+    }
+    // Any other unknown name still gets the usual suggestion.
+    PostProcess r;
+    auto typo = object_patch_from_json(*t, &r, Json::parse(R"({"paletteDither": "bayer44"})"));
+    REQUIRE_FALSE(typo.ok());
+    CHECK(typo.error().hint.find("bayer4") != std::string::npos);
+    CHECK(typo.error().hint.find("image tools") == std::string::npos);
+}
+
+TEST_CASE("PostProcess: a scene with a palette look saves it and loads it back") {
+    World w;
+    Entity e = w.create("look", "look");
+    PostProcess& p = w.add<PostProcess>(e);
+    p.paletteEnabled = true;
+    p.palette = "1bit";
+    p.paletteDither = PaletteDither::ClusteredDot;
+    p.paletteDitherScale = 2;
+    const Json saved = save_scene(w);
+    World back;
+    LoadReport report = load_scene(back, saved, "<test>");
+    CHECK(report.ok());
+    const PostProcess* q = back.get<PostProcess>(back.find("look"));
+    REQUIRE(q);
+    CHECK(q->paletteEnabled);
+    CHECK(q->palette == "1bit");
+    CHECK(q->paletteDither == PaletteDither::ClusteredDot);
+    CHECK(q->paletteDitherScale == 2);
+}

@@ -44,7 +44,9 @@
 #include "fa/render/ui_painter.h"
 #include "fa/render/framegen.h"
 #include "fa/render/latency.h"
+#include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
@@ -454,6 +456,31 @@ public:
     // docs/UPSCALING.md, "The render scale").
     void set_upscaler(const render::UpscalerSettings& settings);
     const render::UpscalerSettings& upscaler() const;
+    // Low-resolution rendering (fa/render/lowres.h, M80.1, docs/UPSCALING.md): with `enabled` the game is drawn at settings.width x settings.height
+    // (an absolute size, not a share of the window: set_render_scale and the upscalers are ignored while it is on) and shown by its own scaling and
+    // filter. Design size, layouts, cameras and the pointer mapping do not change. With hud "low" (and no upscale stage) the picture itself goes to
+    // present(), which places it with the scaling rule in the window; with hud "native" the caller turns the upscale stage on (the screen-space
+    // items are drawn over the placed picture at the design size). Off (the default) allocates nothing and draws as before. Recreates the game
+    // target when the size changes: draw again before capturing. Before init() it only stores the setting.
+    void set_low_res(const render::LowResSettings& settings);
+    const render::LowResSettings& low_res() const;
+    // Between begin_resolution_update and end_resolution_update, set_low_res and set_render_scale only record what changed and the targets are
+    // made again once, at the end (one change of the picture's size, one rebuild: turning the low resolution off and setting the scale in the
+    // same step would make the images twice). Calls nest; nothing is made again when nothing needs it. Reading render_width() inside the pair
+    // gives the old size. Every begin needs its end before the next frame is drawn: a frame drawn inside the pair uses the old images, and a
+    // begin left open means the targets are never made again.
+    void begin_resolution_update();
+    void end_resolution_update();
+    // Display screens (fa/render/screen.h, M80.3, docs/rendering/RENDERING_SCREENS.md): one output-size pass at the very end of the frame (after the
+    // screen-space items, before the colour filter, which then runs at the end of the same pass) shows the picture the way a CRT, an LCD, a
+    // composite signal or a VHS tape would. With render.lowRes on, the pattern follows the pixels of the low-resolution picture. Mode "none"
+    // (the default) adds no pass and makes no image; a mode that keeps the last frame (CRT persistence, LCD ghosting) makes two more only while it
+    // is on. Read at the next frame. Before init() it only stores the setting.
+    void set_screen(const render::ScreenSettings& settings);
+    const render::ScreenSettings& screen() const;
+    // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
+    int render_width() const;
+    int render_height() const;
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING.md "Graphics presets"): limits the renderer applies
     // to what the scene, its cameras' PostProcess and its lights ask for, from the next frame on. The default (QualityLimits{}) limits nothing.
     // Nothing of the scene is changed, so setting the default again brings the game's own look back unchanged; the simulation never reads it.
@@ -700,8 +727,19 @@ public:
     void screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;
     // The rendering cameras in draw order (ascending Camera.depth): empty when the world has none (a default camera draws).
     std::vector<Entity> cameras() const;
-    // The camera a screen point belongs to (see above); null when the world has no camera entity.
+    // The camera a screen point belongs to (see above); null when the world has no camera entity, and when the point is over a bar of the
+    // low-resolution picture (design_to_view says no view there).
     Entity camera_at(Vec2 screenPos) const;
+    // The spaces. DESIGN pixels are the window of the game at its design size: where the pointer, the UI and the HUD live. The VIEW is the
+    // picture the cameras draw, also counted in design pixels (0..design width/height, top-left origin: what the queries above take and give
+    // once they have mapped the pointer). They are the same space unless render.lowRes with hud "native" shows the low-resolution picture
+    // inside the design image with bars around it (scaling "integer" or "fit", an aspect other than the design's): then the view is only that
+    // rectangle, scaled to the design size. The queries above (world_to_screen, screen_to_world, screen_ray, camera_at) already map through it,
+    // so a click lands where it shows. design_to_view: nullopt over a bar; a design pixel always has an answer (itself) when the view fills the
+    // design image (lowRes off, hud "low", stretch or the same aspect). view_to_design: the other way; a view point outside the picture is
+    // outside the design image, never nullopt.
+    std::optional<Vec2> design_to_view(Vec2 designPos) const;
+    Vec2 view_to_design(Vec2 viewPos) const;
 
     // A render target seen from outside (Camera.renderTarget): the camera that draws it, its picture's size and where a world point lands
     // on that picture (pixels, top-left origin, the camera's own projection, orthographic or perspective). The pointer reaches the

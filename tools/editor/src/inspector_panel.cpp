@@ -1012,9 +1012,13 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                     auto& cache = assetFiles_[f.assetType];
                     if (cache.first + 2.0 < time_ || cache.second.empty()) {
                         cache.first = time_;
-                        cache.second = list_asset_files(projectDir_, f.assetType);
+                        cache.second = list_asset_choices(projectDir_, f.assetType);
                     }
-                    if (ImGui::Selectable("(none)", b.text.empty())) {
+                    const bool palette = f.assetType == "palette";
+                    if (ImGui::Selectable(
+                            palette ? (std::string("(empty: default palette ") + kEmptyPaletteIs + ")").c_str()
+                                    : "(none)",
+                            b.text.empty())) {
                         out = std::string();
                         changed = true;
                         b.dirty = false;
@@ -1030,7 +1034,12 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                     ImGui::EndCombo();
                 }
                 at_track(track + ":pick", !disabled);
-                tooltip("Pick one of the project's " + f.assetType + " files");
+                tooltip(f.assetType == "palette"
+                            ? std::string(
+                                  "Pick a built-in palette or one of the project's palette files. Empty is not \"no "
+                                  "palette\": it means the default palette, ") +
+                                  kEmptyPaletteIs
+                            : "Pick one of the project's " + f.assetType + " files");
             }
             if (asset && f.assetType == "mesh" && cur.is_string() && MeshStore::is_id(cur.get<std::string>())) {
                 // A procedural mesh (mesh.create): what it is, or why the entity shows the placeholder box.

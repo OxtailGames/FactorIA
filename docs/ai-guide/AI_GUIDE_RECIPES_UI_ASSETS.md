@@ -129,7 +129,7 @@ will, measure it, fix it, and repeat until the check has no `fail`.
    `no_model`, the user has no vision model set up: carry on with steps 2 to 4 and judge the pictures yourself.
 
 Set the house style first (`assets.json` `style`: `prompt`, `references`, `palette`, `outline`, `lightDirection`,
-`texelsPerUnit`, `pixelArt`, `value`, `saturation`; docs/ASSETS.md "House style"): the check and the review only judge what it says.
+`texelsPerUnit`, `pixelArt`, `maxColorsPerSprite` (the most colours one picture may use, 2 to 256), `value`, `saturation`; docs/ASSETS.md "House style"): the check and the review only judge what it says.
 
 **Art without an image provider.** When `assets.generate_image` fails with `no_provider`, do not draw pixels by hand and do
 not stop: the error lists which providers can make images and which keys would enable one (tell the user which), and two

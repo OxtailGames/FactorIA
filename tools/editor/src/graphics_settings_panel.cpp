@@ -1,8 +1,9 @@
 // The Graphics settings window (View > Graphics): the project's graphics preset, upscaler, dynamic resolution, low latency, frame
-// generation, ray tracing and path tracer, the keys `render.graphicsPreset`, `render.upscaler` {mode, quality, sharpness}, `render.dynamicResolution` {enabled, targetMs,
+// generation, ray tracing, path tracer, low resolution and display screen, the keys `render.graphicsPreset`, `render.upscaler` {mode, quality, sharpness}, `render.dynamicResolution` {enabled, targetMs,
 // minScale, maxScale} (M76, docs/UPSCALING.md), `render.latency` {mode, boost} (M78, docs/LATENCY.md) and `render.frameGeneration` {mode,
-// minBaseFps} (M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md) of factoria.json. It
-// edits a working copy: Save writes only those seven keys (fa/tooling/graphics_settings.h, validated by the engine's own parsers),
+// minBaseFps} (M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md), `render.lowRes` and `render.screen` (M80,
+// docs/rendering/RENDERING_SCREENS.md) of factoria.json. It
+// edits a working copy: Save writes only those nine keys (fa/tooling/graphics_settings.h, validated by the engine's own parsers),
 // Revert reads the file again. It does not preview: the editor has no render-settings preview toggle, and what a mode or a
 // preset looks like is seen by playing the project (Play) after Save, or by the player's own menu.
 #include <algorithm>
@@ -353,6 +354,214 @@ RayTracingLines draw_ray_tracing_groups(GraphicsSettings& g, const Json& support
     return out;
 }
 
+// What the renderer says of one display screen mode (the row `screen.<mode>` of render.supports). A report with no such row (an older engine,
+// or no renderer to ask) says nothing against the mode: the editor never refuses a project setting, it only notes what this machine does.
+std::string screen_support_note(const Json& report, const std::string& mode) {
+    if (mode == "none") return {};
+    const auto features = report.is_object() ? report.find("features") : report.end();
+    if (features == report.end() || !features->is_array()) return {};
+    for (const Json& f : *features) {
+        if (!f.is_object() || f.value("name", std::string()) != "screen." + mode) continue;
+        if (f.value("supported", false)) return {};
+        return "This machine's renderer cannot draw the " + mode +
+               " screen: " + f.value("status", std::string("not available here")) +
+               " The setting is saved; a run on a machine that can draw it uses it.";
+    }
+    return {};
+}
+
+// The names of the screen modes the combo offers: the engine's own list (fa/render/screen.h), so a mode the engine gains shows up here.
+std::vector<std::string> screen_mode_list() {
+    std::vector<std::string> out;
+    for (const std::string_view m : render::kScreenModeNames) out.emplace_back(m);
+    return out;
+}
+
+// The "Low resolution" and "Display screen" groups (render.lowRes and render.screen, docs/UPSCALING.md "Low-resolution rendering" and
+// docs/rendering/RENDERING_SCREENS.md): the fixed console-like size the game is drawn at and how it is scaled, then the display it is shown on
+// (a CRT, an LCD, a composite signal, a VHS tape) with the settings of the chosen mode only. Like the ray tracing groups they stay editable on
+// every machine and add a note when this renderer cannot draw a mode. It edits `g` only; returns the note about the chosen screen mode (the
+// autotest reads it).
+std::string draw_retro_groups(GraphicsSettings& g, const Json& support,
+                              const std::function<void(const std::string&, bool)>& track,
+                              const std::function<void(const char*)>& show_problem) {
+    render::LowResSettings& lr = g.lowRes;
+    ImGui::SeparatorText("Low resolution");
+    ImGui::Checkbox("Enabled##lowres", &lr.enabled);
+    track("gfx:lrEnabled", true);
+    gfx_tip_always("render.lowRes.enabled. Draws the game at the fixed size below (a console-like 320x240, say) "
+                   "whatever the window is, then "
+                   "scales it to the window. Off (the default) draws at the window's size.");
+    show_problem("/render/lowRes/enabled");
+    ImGui::BeginDisabled(!lr.enabled);
+    int width = lr.width, height = lr.height;
+    if (ImGui::InputInt("Width##lowres", &width, 8, 64))
+        lr.width = std::max(render::kLowResMinSize, std::min(width, render::kLowResMaxSize));
+    track("gfx:lrWidth", lr.enabled);
+    gfx_tip_always("render.lowRes.width, 8 to 4096. The picture's width in pixels.");
+    show_problem("/render/lowRes/width");
+    if (ImGui::InputInt("Height##lowres", &height, 8, 64))
+        lr.height = std::max(render::kLowResMinSize, std::min(height, render::kLowResMaxSize));
+    track("gfx:lrHeight", lr.enabled);
+    gfx_tip_always("render.lowRes.height, 8 to 4096. The picture's height in pixels.");
+    show_problem("/render/lowRes/height");
+    {
+        std::string scaling(render::low_res_scaling_name(lr.scaling));
+        std::vector<std::string> names;
+        for (const std::string_view n : render::kLowResScalingNames) names.emplace_back(n);
+        if (gfx_combo("Scaling##lowres", scaling, names,
+                      "render.lowRes.scaling. integer scales by whole multiples (every pixel the same size, the rest "
+                      "black), fit as large as "
+                      "fits with the right aspect (uneven pixels), stretch fills the window.",
+                      "gfx:lrScaling", [&](const std::string& id) { track(id, lr.enabled); })) {
+            for (int i = 0; i < render::kLowResScalingCount; ++i)
+                if (render::kLowResScalingNames[std::size_t(i)] == scaling) lr.scaling = render::LowResScaling(i);
+        }
+        show_problem("/render/lowRes/scaling");
+    }
+    {
+        std::string filter(render::low_res_filter_name(lr.filter));
+        std::vector<std::string> names;
+        for (const std::string_view n : render::kLowResFilterNames) names.emplace_back(n);
+        if (gfx_combo("Filter##lowres", filter, names,
+                      "render.lowRes.filter. How a pixel is sampled when scaled up: nearest (hard edges), "
+                      "sharpBilinear (hard with a smooth "
+                      "one-pixel edge, no shimmer at a fractional scale) or linear (soft).",
+                      "gfx:lrFilter", [&](const std::string& id) { track(id, lr.enabled); })) {
+            for (int i = 0; i < render::kLowResFilterCount; ++i)
+                if (render::kLowResFilterNames[std::size_t(i)] == filter) lr.filter = render::LowResFilter(i);
+        }
+        show_problem("/render/lowRes/filter");
+    }
+    float aspect = lr.pixelAspect;
+    if (ImGui::DragFloat("Pixel aspect##lowres", &aspect, 0.01f, 0.0f, render::kLowResMaxPixelAspect,
+                         aspect == 0.0f ? "square" : "%.3f"))
+        lr.pixelAspect = std::round(aspect * 1000.0f) / 1000.0f;
+    track("gfx:lrPixelAspect", lr.enabled);
+    gfx_tip_always("render.lowRes.pixelAspect, 0 or 0.25 to 4. The shape of one pixel on the screen, width over "
+                   "height: 0 is square; 1.1428 "
+                   "shows 256x224 as the nearly 4:3 picture a TV made of it.");
+    show_problem("/render/lowRes/pixelAspect");
+    {
+        std::string hud(render::low_res_hud_name(lr.hud));
+        std::vector<std::string> names;
+        for (const std::string_view n : render::kLowResHudNames) names.emplace_back(n);
+        if (gfx_combo("HUD##lowres", hud, names,
+                      "render.lowRes.hud. low draws the HUD and the UI into the low picture (as pixelated as the "
+                      "game); native draws them at "
+                      "the design size over it (sharp text).",
+                      "gfx:lrHud", [&](const std::string& id) { track(id, lr.enabled); })) {
+            for (int i = 0; i < render::kLowResHudCount; ++i)
+                if (render::kLowResHudNames[std::size_t(i)] == hud) lr.hud = render::LowResHud(i);
+        }
+        show_problem("/render/lowRes/hud");
+    }
+    ImGui::EndDisabled();
+
+    render::ScreenSettings& sc = g.screen;
+    const auto track_on = [&](const std::string& id) { track(id, true); };
+    ImGui::SeparatorText("Display screen");
+    std::string mode(render::screen_mode_name(sc.mode));
+    const std::vector<std::string> modes = screen_mode_list();
+    if (gfx_combo("Mode##screen", mode, modes,
+                  "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt "
+                  "(scanlines, phosphor mask, "
+                  "curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or vhs "
+                  "(tracking, noise, "
+                  "chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline is one row of "
+                  "the low picture.",
+                  "gfx:scMode", track_on)) {
+        for (int i = 0; i < render::kScreenModeCount; ++i)
+            if (render::kScreenModeNames[std::size_t(i)] == mode) sc.mode = render::ScreenMode(i);
+    }
+    show_problem("/render/screen/mode");
+    // A slider 0 to 1 over one key of a mode, rounded to two decimals; `key` is its name under render.screen.<object>.
+    const auto unit = [&](const char* label, float& value, const char* id, const char* object, const char* key,
+                          const char* tip) {
+        float v = value;
+        if (ImGui::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f")) value = std::round(v * 100.0f) / 100.0f;
+        track(id, true);
+        gfx_tip_always(tip);
+        show_problem((std::string("/render/screen/") + object + "/" + key).c_str());
+    };
+    if (sc.mode == render::ScreenMode::Crt) {
+        render::CrtSettings& c = sc.crt;
+        unit("Scanlines##crt", c.scanlines, "gfx:scCrtScanlines", "crt", "scanlines",
+             "render.screen.crt.scanlines, 0 to 1. How dark the gap between two scanlines is.");
+        std::string mask(render::crt_mask_name(c.mask));
+        std::vector<std::string> names;
+        for (const std::string_view n : render::kCrtMaskNames) names.emplace_back(n);
+        if (gfx_combo("Mask##crt", mask, names,
+                      "render.screen.crt.mask. The phosphor mask: aperture (vertical RGB stripes), slot (stripes "
+                      "broken into slots) or shadow "
+                      "(RGB dots); none draws no mask.",
+                      "gfx:scCrtMask", track_on)) {
+            for (int i = 0; i < render::kCrtMaskCount; ++i)
+                if (render::kCrtMaskNames[std::size_t(i)] == mask) c.mask = render::CrtMask(i);
+        }
+        show_problem("/render/screen/crt/mask");
+        unit("Mask strength##crt", c.maskStrength, "gfx:scCrtMaskStrength", "crt", "maskStrength",
+             "render.screen.crt.maskStrength, 0 to 1. How much the mask tints the pixels.");
+        unit("Curvature##crt", c.curvature, "gfx:scCrtCurvature", "crt", "curvature",
+             "render.screen.crt.curvature, 0 to 1. How much the tube bulges (black outside it).");
+        unit("Bloom##crt", c.bloom, "gfx:scCrtBloom", "crt", "bloom",
+             "render.screen.crt.bloom, 0 to 1. The glow of bright pixels.");
+        unit("Persistence##crt", c.persistence, "gfx:scCrtPersistence", "crt", "persistence",
+             "render.screen.crt.persistence, 0 to 1. How much of the last frame's light is still there (phosphor "
+             "afterglow).");
+        unit("Vignette##crt", c.vignette, "gfx:scCrtVignette", "crt", "vignette",
+             "render.screen.crt.vignette, 0 to 1. Darkening of the corners.");
+    } else if (sc.mode == render::ScreenMode::Lcd) {
+        render::LcdSettings& l = sc.lcd;
+        unit("Grid strength##lcd", l.gridStrength, "gfx:scLcdGrid", "lcd", "gridStrength",
+             "render.screen.lcd.gridStrength, 0 to 1. How dark the gaps between the pixels are.");
+        unit("Ghosting##lcd", l.ghosting, "gfx:scLcdGhosting", "lcd", "ghosting",
+             "render.screen.lcd.ghosting, 0 to 1. How much of the last frame's picture is still there (a slow pixel "
+             "response).");
+        float tint[3] = {l.tint[0], l.tint[1], l.tint[2]};
+        if (ImGui::ColorEdit3("Tint##lcd", tint, ImGuiColorEditFlags_Float)) {
+            for (int i = 0; i < 3; ++i) l.tint[std::size_t(i)] = std::round(tint[i] * 100.0f) / 100.0f;
+        }
+        track("gfx:scLcdTint", true);
+        gfx_tip_always("render.screen.lcd.tint, [r, g, b] each 0 to 1. The colour of the backlight (a green-grey for a "
+                       "handheld).");
+        show_problem("/render/screen/lcd/tint");
+    } else if (sc.mode == render::ScreenMode::Composite) {
+        render::CompositeSettings& c = sc.composite;
+        std::string standard(render::composite_standard_name(c.standard));
+        std::vector<std::string> names;
+        for (const std::string_view n : render::kCompositeStandardNames) names.emplace_back(n);
+        if (gfx_combo("Standard##composite", standard, names,
+                      "render.screen.composite.standard. ntsc: the colour carrier's phase moves every frame (dot "
+                      "crawl); pal: it flips on every line, "
+                      "which cancels most of the crawl and averages the colour of two lines.",
+                      "gfx:scCompStandard", track_on)) {
+            for (int i = 0; i < render::kCompositeStandardCount; ++i)
+                if (render::kCompositeStandardNames[std::size_t(i)] == standard)
+                    c.standard = render::CompositeStandard(i);
+        }
+        show_problem("/render/screen/composite/standard");
+        unit("Artefacts##composite", c.artefacts, "gfx:scCompArtefacts", "composite", "artefacts",
+             "render.screen.composite.artefacts, 0 to 1. Chroma bleed, dot crawl and colour fringing.");
+    } else if (sc.mode == render::ScreenMode::Vhs) {
+        render::VhsSettings& v = sc.vhs;
+        unit("Tracking##vhs", v.tracking, "gfx:scVhsTracking", "vhs", "tracking",
+             "render.screen.vhs.tracking, 0 to 1. The tracking bands that roll up the picture.");
+        unit("Noise##vhs", v.noise, "gfx:scVhsNoise", "vhs", "noise", "render.screen.vhs.noise, 0 to 1. Tape noise.");
+        unit("Chroma shift##vhs", v.chromaShift, "gfx:scVhsChroma", "vhs", "chromaShift",
+             "render.screen.vhs.chromaShift, 0 to 1. How far the colour is shifted off the picture.");
+        unit("Wobble##vhs", v.wobble, "gfx:scVhsWobble", "vhs", "wobble",
+             "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines.");
+    }
+    const std::string note = screen_support_note(support, mode);
+    if (!note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kStatusWarn);
+        ImGui::TextWrapped("%s", note.c_str());
+        ImGui::PopStyleColor();
+    }
+    return note;
+}
+
 }  // namespace
 
 void Editor::graphics_settings_reload() {
@@ -399,11 +608,12 @@ void Editor::draw_graphics_settings_panel() {
     }
     if (graphicsDir_ != projectDir_) graphics_settings_reload();
     ImGui::TextWrapped(
-        "The preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray tracing "
-        "and the path tracer a run of this "
+        "The preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray "
+        "tracing, "
+        "the path tracer, the low resolution and the display screen a run of this "
         "game starts with (factoria.json: render.graphicsPreset, render.upscaler, render.dynamicResolution, "
-        "render.latency, render.frameGeneration, render.rayTracing "
-        "and render.pathTracer). A game "
+        "render.latency, render.frameGeneration, render.rayTracing, "
+        "render.pathTracer, render.lowRes and render.screen). A game "
         "can let the player change them at run time (the menu kit's Graphics tab).");
     draw_play_banner(*this);
     if (!graphicsLoadError_.empty()) {
@@ -521,6 +731,8 @@ void Editor::draw_graphics_settings_panel() {
     graphicsRayTracingLine_ = rtLines.device;
     graphicsRayTracingCannotShow_ = rtLines.cannotShow;
     graphicsRayTracingPresetNote_ = rtLines.presetNote;
+    graphicsScreenNote_ = draw_retro_groups(
+        g, graphicsSupport_, [this](const std::string& id, bool enabled) { at_track(id, enabled); }, show_problem);
     ImGui::EndChild();
 
     ImGui::Separator();
@@ -538,7 +750,8 @@ void Editor::draw_graphics_settings_panel() {
     ImGui::EndDisabled();
     at_track("gfx:save", canSave);
     gfx_tip("Writes render.graphicsPreset, render.upscaler, render.dynamicResolution, render.latency, "
-            "render.frameGeneration, render.rayTracing and render.pathTracer of factoria.json; nothing else "
+            "render.frameGeneration, render.rayTracing, render.pathTracer, render.lowRes and render.screen of "
+            "factoria.json; nothing else "
             "in the file changes. "
             "Settings at their default are removed from the file.");
     ImGui::SameLine();

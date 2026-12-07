@@ -38,7 +38,7 @@ enum class PostSlot : std::int32_t {
     AfterSharpen,    // after the sharpen, before the outline
     AfterOutline,    // after the outline, before the posterize
     AfterPosterize,  // after the posterize, before the film grain
-    AfterGrain,      // after the film grain, before the flash / fade, the dither and the colour filter
+    AfterGrain,      // after the film grain, before the flash / fade, the palette, the dither and the colour filter
     Count
 };
 inline constexpr int kPostSlotCount = int(PostSlot::Count);

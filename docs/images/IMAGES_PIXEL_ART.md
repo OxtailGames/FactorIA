@@ -90,14 +90,48 @@ pixels (`scale` 1 to 32, default as large as fits 512 pixels; `previewScale` tel
   Image panel's palette bar runs them (docs/EDITOR.md, "Image panel").
 - `image.layer.convert {path, layer, to, palette?, dither?, space?, strength?, alphaThreshold?}`: `to: "indexed"` draws the layer
   alone (with its masks, adjustments and effects), crops it to what it shows and gives each pixel its nearest palette colour
-  (OKLab, or `space: "rgb"`), with the optional `dither` of the `dither` adjustment (`bayer2`, `bayer4`, `bayer8`,
-  `floydSteinberg`, `atkinson`) at `strength`. Pixels at least `alphaThreshold` (0.5) opaque stay, the rest become transparent;
+  (OKLab, or `space: "rgb"`), with the optional `dither` of the `dither` adjustment (any method of the table in "Dither methods") at `strength`. Pixels at least `alphaThreshold` (0.5) opaque stay, the rest become transparent;
   a pixel that already is a palette colour keeps it. `to: "pixels"` writes the layer's PNG (in `<document>.layers/`) and turns it
   into a pixels layer, which is the way back to `image.edit`, `image.paint` and the effects.
 
 `image.paint` and `image.edit` REFUSE an indexed layer with an error that names `image.pixel`, `image.draw` and
 `image.layer.convert`: a soft brush would put colours outside the palette on it. `image.select` and `image.export` work with it
 like with any layer.
+
+### Dither methods, palettes and colour limits
+
+Every place that takes a dither (the `dither` and `quantize` adjustments, `image.layer.convert`, `image.to_pixel_art`,
+`image.export` with `indexed`) takes the same names; an unknown one is an error that suggests the closest. Ordered methods add
+a fixed threshold per pixel (the same pixel always gets the same answer, so animation does not shimmer); error-diffusion methods
+push each pixel's error onto the next ones (left to right, top to bottom, no serpentine).
+
+| Method | Kind | Looks like | Use it for |
+|---|---|---|---|
+| `none` | - | flat bands | clean art, a palette that already fits |
+| `bayer2`, `bayer4`, `bayer8`, `bayer16` | ordered | a regular crosshatch, finer as the number grows (5, 17, 65, 257 levels) | retro consoles and PC art, gradients that must tile and animate |
+| `clusteredDot` | ordered | round halftone dots | newsprint, comics, one-bit looks |
+| `blueNoise` | ordered | an even grain with no pattern | the least visible ordered dither, photos at low colour counts |
+| `floydSteinberg` | error diffusion | a soft, slightly worm-like grain | photos and smooth gradients |
+| `atkinson` | error diffusion | high contrast, keeps lights and darks clean (spreads only part of the error) | one-bit Macintosh looks |
+| `sierra`, `sierraLite`, `burkes`, `jarvis`, `stucki` | error diffusion | wider kernels give smoother results; `sierraLite` is the fastest and the grainiest, `jarvis` and `stucki` the smoothest | photos where Floyd-Steinberg shows worms |
+
+**Palette formats.** Wherever a tool takes a palette it takes a built-in name (`1bit`, `handheld4`, `grey4`, `grey8`, `pc16`,
+`rgb332`, `websafe216`; `image.palette.list` shows them with their colours), `"style"`, or a list of colours. `image.palette.import
+{path, out?}` reads a palette file of a project (`.pal` JASC or RIFF, `.gpl` GIMP, `.hex` one colour per line, or a picture, whose
+colours in reading order become the palette), returns its colours and, with `out`, writes them as a `.hex` file. An adjustment
+inside an image document has no file access, so import the palette first and give its colours (or put them in the document's
+`palette`). A document's `palette` also takes a built-in name of 81 colours at most.
+
+**Indexed export.** `image.export {path, out, indexed: true}` writes an indexed PNG (1, 2, 4 or 8 bits). With a document palette
+the entries keep the palette's order and every visible pixel must be one of them (an error lists the first pixel that is not);
+without one, `palette` (a built-in name, "style", a palette file or a colour list, with `dither` and `strength`) maps the picture,
+and with neither the picture's own distinct colours are used in reading order. Transparent pixels get a transparent entry (`tRNS`).
+More than 256 colours is an error that names the fix: `{"type":"quantize","maxColors":N}`.
+
+**Colour limit.** `style.maxColorsPerSprite` in `assets.json` (2 to 256) is a rule of the art checks (`assets.check_art`,
+`project.validate`): a picture with more visible colours fails with its file, the count, the limit and the fix. The fix is the
+`quantize` adjustment with `maxColors` (a median cut to at most that many colours, no `palette`), or `image.to_pixel_art` /
+`image.layer.convert` with a palette.
 
 ### A 16x16 face, step by step
 
@@ -192,7 +226,7 @@ painted one into pixel art with `image.to_pixel_art`.
   names it in `light` {degrees, name, from}.
 - `image.pixel.dither {path, layer, colors | ramp, level | gradient, pattern?, onlyFilled?, rect?}`: fills the `selection` / `rect`
   (else the whole layer box) with pixels of exactly the given palette colours arranged by an ordered pattern: `pattern` `bayer4`
-  (default; also `bayer2` with 5 levels, `bayer8` with 65, and `checker`). `level` (0 to 1) is a constant share of the second
+  (default; also `bayer2` with 5 levels, `bayer8` with 65, `bayer16` with 257, `clusteredDot`, `blueNoise` and `checker`; the error-diffusion methods need a neighbour's error, so here they are refused with the ordered ones to use). `level` (0 to 1) is a constant share of the second
   colour; `gradient` {from [x, y], to [x, y]} runs the first colour into the last along that line, through any colours between
   them. `ramp` names any colour of a declared ramp and uses the whole ramp (a gradient then runs from its lightest to its darkest).
   `onlyFilled` leaves transparent pixels alone. The pattern lines up with the canvas, so two layers dithered alike match.
@@ -218,7 +252,7 @@ painted one into pixel art with `image.to_pixel_art`.
   proportions) or `pixelSize` (source pixels per art pixel). `method` `dominant` (default) maps every source pixel to its
   nearest palette colour (OKLab) and gives each art pixel the commonest colour of the area it covers, so edges stay crisp;
   `average` averages the area (a box filter with exact fractional edges, not bilinear) and quantizes with the `dither` of
-  `image.layer.convert` (`none`, `bayer2/4/8`, `floydSteinberg`, `atkinson`). Then it removes orphans (`orphans`, default true, but
+  `image.layer.convert` (any method of "Dither methods"). Then it removes orphans (`orphans`, default true, but
   false with a `dither`, which is made of single pixels) and can add an outer outline (`outline`: a colour, or `darkest`). The
   palette is the document's, else `palette`, else `style.palette`. The art lands where the source's pixels were (a PNG at 0, 0);
   the result has `sourceSize`, `size`, `at`, `colorsUsed`, `orphansFixed`, `outlinePixels`.

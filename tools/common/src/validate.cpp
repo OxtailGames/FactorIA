@@ -15,6 +15,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/palette.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/core/video.h"
@@ -135,6 +136,7 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
     std::string path = value.get<std::string>();
     if (path.empty()) return;
     if (f.assetType == "mesh" && is_builtin_mesh(path)) return;
+    if (f.assetType == "palette" && builtin_palette(path)) return;  // a built-in palette name is not a file
     // "target:<name>" is the live picture of the Camera whose renderTarget is <name>, not a file (docs/RENDERING.md, "Render targets").
     if (f.assetType == "texture" && path.rfind("target:", 0) == 0) {
         Camera probe;
@@ -240,6 +242,9 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
     if (!stdfs::exists(stdfs::path(c.dir) / path)) {
         // Suggest a similar file in the same folder.
         std::string hint = "Create the file or fix the path (project-relative, forward slashes).";
+        if (f.assetType == "palette" && path.find('.') == std::string::npos && path.find('/') == std::string::npos)
+            hint = "'" + path + "' is not a built-in palette either. " + did_you_mean(path, builtin_palette_names()) +
+                   " Or create the palette file (.pal, .gpl, .hex) and give its project-relative path.";
         stdfs::path parent = (stdfs::path(c.dir) / path).parent_path();
         std::error_code ec;
         if (stdfs::is_directory(parent, ec)) {

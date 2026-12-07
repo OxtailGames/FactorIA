@@ -6,6 +6,7 @@
 #include "mesh_buffer_draw.h"
 #include "renderer_impl.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/retro3d.h"
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "water2d.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -46,6 +48,7 @@ struct Renderer::Impl::PartDraw {
     TextureAsset *tex = nullptr, *normal = nullptr, *mr = nullptr, *occlusion = nullptr, *emissive = nullptr;
     gpu::View
         lightmap{};  // the lightmap page of the entity (view 26 of the engine's program); id 0 = none, a white texel is bound
+    bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -305,6 +308,9 @@ struct Renderer::Impl::DrawContext {
     gpu::View decalView{};
     mesh_fa_mesh_vs_params_t vuScene{};
     mesh_fa_mesh_fs_params_t fuScene{};
+    // M80.4: the scene's retro 3D defaults (SceneSettings.retro3d*); a mesh's own look is resolve_retro3d over them (mesh_retro).
+    Retro3dLook retroScene{};
+    float retroAspect = 1.0f;  // the camera picture's width / height (the vertex snap's grid is square in pixels)
     // fuScene with the camera's stack fog (PostProcess.fog*): the blended meshes fog themselves with it, while the opaque meshes and the sky
     // are fogged by the full-screen draw (fuScene has no fog then). Equal to fuScene when the camera has no stack fog.
     mesh_fa_mesh_fs_params_t fuBlend{};
@@ -1016,6 +1022,28 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 pp.settle_custom();
             }
         }
+        if (pp.fx.palette) {
+            // The nearest-colour table of the palette and, for an ordered dither, its matrix: made once and cached; a palette that
+            // cannot be loaded is logged once by the asset cache and the effect is skipped, the rest of the stack is drawn.
+            const PaletteAsset* pal = assets->palette(pp.palette);
+            if (pal && pal->view.id != 0) {
+                pp.paletteInfo.lut = pal->view;
+                pp.paletteInfo.size = pal->size;
+                pp.paletteInfo.cols = pal->cols;
+                pp.paletteInfo.colors = pal->colors;
+                if (pp.fx.palette_dithered()) {
+                    const DitherAsset* dm = assets->dither_matrix(pp.fx.paletteDither);
+                    if (dm && dm->view.id != 0) {
+                        pp.paletteInfo.dither = dm->view;
+                        pp.paletteInfo.ditherSize = dm->size;
+                    }
+                }
+            } else {
+                pp.fx.palette = false;
+                pp.palette.clear();
+                pp.settle_custom();
+            }
+        }
     }
 
     // A capture through a camera (Renderer::capture_camera): the custom passes of the camera's stack over the picture,
@@ -1495,14 +1523,14 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             mi.lodFade = groupFade;
         }
         if (!sm->hasLods) continue;
-        float screen = 0.0f;
+        float screenSize = 0.0f;
         const float lodDist = qualityOn ? mi.dist * std::max(quality.lodDistanceScale, 1.0f) : mi.dist;
         if (mr.lodMode ==
             LodMode::ScreenSize) {  // the box of the nearest level, so the size does not change with the level
             const float scale = std::max({length(Vec3{mi.model.at(0, 0), mi.model.at(0, 1), mi.model.at(0, 2)}),
                                           length(Vec3{mi.model.at(1, 0), mi.model.at(1, 1), mi.model.at(1, 2)}),
                                           length(Vec3{mi.model.at(2, 0), mi.model.at(2, 1), mi.model.at(2, 2)})});
-            screen = lod_screen_size(length(sm->bmax - sm->bmin) * scale, lodDist, lodView);
+            screenSize = lod_screen_size(length(sm->bmax - sm->bmin) * scale, lodDist, lodView);
         }
         // The impostor (M75-P1c) is one more level, past the last one: the sentinel level of LodFades, so its cross-fade with the last level is the
         // ordinary one. An atlas that cannot be used (a warning was given) leaves the last level drawn.
@@ -1518,9 +1546,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             }
             return lod_level_of(mr, dist, scr);
         };
-        const int target = level_at(lodDist, screen);
+        const int target = level_at(lodDist, screenSize);
         // The hysteresis: the pick again with the metric pushed farther (the distance up, the screen size down).
-        const int farTarget = level_at(lodDist * (1.0f + kLodHysteresis), screen * (1.0f - kLodHysteresis));
+        const int farTarget = level_at(lodDist * (1.0f + kLodHysteresis), screenSize * (1.0f - kLodHysteresis));
         const LodPick pick = lod_pick(LodKind::Mesh, mi.entity.bits(), target,
                                       canFade && groupFade == 0.0f ? mr.lodCrossFade : 0.0f, farTarget);
         // Puts the level `level` of the entity into `item` (the nearest level is what the scene gathered).
@@ -2788,11 +2816,20 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
         ss.skyColor = Color{0.55f * k, 0.58f * k, 0.65f * k, 1.0f};
         ss.horizonColor = Color{0.4f * k, 0.4f * k, 0.42f * k, 1.0f};
         ss.fogDensity = 0.0f;
+        ss.fogEnd = ss.fogStart;  // no linear fog either
     }
     // The camera's own fog (PostProcess.fog*, drawn from the depth inside the main pass) replaces the scene's: the two never add up. It is
     // only planned (fogFx.fog) when its prepass and shader exist, so a frame that cannot draw it keeps the scene's fog. The volumetric fog
     // (vol.on, planned the same way) replaces both.
-    if (ctx.postPlan.fogFx.fog || ctx.postPlan.vol.on) ss.fogDensity = 0.0f;
+    if (ctx.postPlan.fogFx.fog || ctx.postPlan.vol.on) {
+        ss.fogDensity = 0.0f;
+        ss.fogEnd = ss.fogStart;
+    }
+    // The linear draw-distance fog (SceneSettings.fogMode, M80.4) replaces the exponential one of fogDensity; fa_fog.w is its on-marker.
+    const bool linearFog = ss.fogMode == FogMode::Linear && std::isfinite(ss.fogStart) && std::isfinite(ss.fogEnd) &&
+                           ss.fogEnd > ss.fogStart;
+    ctx.retroScene = scene_retro3d(ss);
+    ctx.retroAspect = ctx.camPx.h > 0 ? float(ctx.camPx.w) / float(ctx.camPx.h) : 1.0f;
     // Colours the author picked are sRGB values; a linear scene computes with linear light (sky, fog and ambient, below, and the
     // main pass's sky and clear colour read these).
     ss.ambientLight = to_scene(ss.ambientLight, fr.linear);
@@ -2819,7 +2856,12 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     fuScene.fa_fog[0] = ss.fogColor.r;
     fuScene.fa_fog[1] = ss.fogColor.g;
     fuScene.fa_fog[2] = ss.fogColor.b;
-    fuScene.fa_fog[3] = ss.fogDensity;
+    fuScene.fa_fog[3] = linearFog ? 1.0f : (ss.fogMode == FogMode::Linear ? 0.0f : ss.fogDensity);
+    fuScene.fa_retro[2] =
+        fr.linear ? 1.0f : 0.0f;  // the colour depth is quantised on the sRGB-encoded colour (fa_retro_depth)
+    fuScene.fa_retro[3] = linearFog ? 1.0f : 0.0f;
+    fuScene.fa_retro_b[0] = linearFog ? ss.fogStart : 0.0f;
+    fuScene.fa_retro_b[1] = linearFog ? ss.fogEnd : 0.0f;
     // The lights of the view: the light table and the clusters in the data texture (light_clusters.h); fa_counts.x is how many of the
     // first lights the full-shader API fa_light_count() hands over.
     fuScene.fa_counts[0] = float(std::min<std::size_t>(lights.size(), 32));
@@ -2869,6 +2911,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
         fb.fa_fog[1] = ff.color[1];
         fb.fa_fog[2] = ff.color[2];
         fb.fa_fog[3] = ff.density;
+        fb.fa_retro[3] = 0.0f;  // the stack's exponential fog replaces the linear one
         fb.fa_fog_b[0] = ff.start;
         fb.fa_fog_b[1] = ff.heightDensity;
         fb.fa_fog_b[2] = ff.heightBase;
@@ -3069,9 +3112,26 @@ static void bind_extras(gpu::Bindings& b, const MaterialAsset& m, const SubMesh&
 }
 
 // What one part of an item is drawn with (reads ctx.white).
+// The retro 3D look of one mesh (M80.4): the scene's defaults under the MeshRenderer's own values. A probe or realtime GI capture is never
+// retro (its faces are lighting data, not a picture).
+static Retro3dLook mesh_retro(const Frame& fr, const Retro3dLook& scene, const MeshRenderer& mr) {
+    if (fr.noProbes || fr.giCapture) return {};
+    return resolve_retro3d(mr, scene);
+}
+
+// The vertex stage's share of the retro look (fa_retro of fa_mesh_vs_params): the grid, the picture's aspect and the affine mapping.
+// The shadow passes never call it, so the shadow maps are not snapped.
+static void fill_retro_vs(mesh_fa_mesh_vs_params_t& vu, float aspect, const Retro3dLook& look) {
+    vu.fa_retro[0] = float(look.snap);
+    vu.fa_retro[1] = aspect;
+    vu.fa_retro[2] = look.affine ? 1.0f : 0.0f;
+    vu.fa_retro[3] = 0.0f;
+}
+
 Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshItem& mi, const SubMesh& part) {
     TextureAsset* white = ctx.white;
     PartDraw d;
+    d.nearest = mesh_retro(ctx.fr, ctx.retroScene, *mi.mr).nearest;
     // A material that built but declares a channel this part lacks (vertexAttributes) is drawn as the error material
     // too.
     const char* lacks = mi.material && mi.material->ok ? missing_channel(*mi.material, part) : nullptr;
@@ -3259,6 +3319,11 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         decal_recv(mr));  // 0 = receives no decal, else 1 + MeshRenderer.decalLayer (the view's decals: fa_counts.y)
     fu.fa_gi[3] = mi.lodFade;  // the dithered LOD cross-fade (mesh_common.glsl fa_lod_dither); 0 = none
     fu.fa_gi_px[0] = 0.0f;     // set at the end of the probe block below: it depends on the draw's baked light
+    const Retro3dLook retro = mesh_retro(
+        ctx.fr, ctx.retroScene, *mi.mr);  // M80.4: the colour depth, its dither and the affine mapping of this mesh
+    fu.fa_retro[0] = float(retro.depth);
+    fu.fa_retro[1] = retro.dither ? 1.0f : 0.0f;
+    fu.fa_retro_b[2] = retro.affine ? 1.0f : 0.0f;
     const bool unlit = mr.unlit || d.error || (d.mat && d.mat->lighting == "unlit");
     fill_probe_fs(ctx, mi, !unlit, fu);
     // MeshRenderer.emissiveStrength scales both the component's colour and the model's own emission; a NaN or negative
@@ -3442,7 +3507,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)
         b.views[VIEW_mesh_fa_lightmap] = ctx.giPixel.view;
-    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(SamplerKind::LinearRepeat);
+    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(d.nearest ? SamplerKind::NearestRepeat : SamplerKind::LinearRepeat);
     b.samplers[SMP_mesh_fa_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
     // The light data of the view (the shadow pass has no lights: any image does for a program that declares the slot).
     b.views[VIEW_mesh_fa_light_tex] = shadowPass ? white->view : ctx.lightView;
@@ -4214,6 +4279,9 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         const MeshItem& mi = items[batch.rep];
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(
+            vu, ctx.retroAspect,
+            mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));  // the depth must match the colour pass: the same snap
         MaterialAsset* mat = mi.material && mi.material->ok ? mi.material : nullptr;
         MaterialInputs inputs{};
         if (mat && (mat->programs[kProgPrepass].shader.id || mat->programs[kProgPrepassSkin].shader.id))
@@ -4321,6 +4389,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
         if (own && !(mi.terrain ? ctx.gbufferTerrainOk : ctx.gbufferImpostorOk)) continue;
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
         MaterialAsset* mat = mi.material && mi.material->ok ? mi.material : nullptr;
         MaterialInputs inputs{};
         if (mat && own && mat->programs[kProgGbuffer].shader.id) material_inputs(mi, mat, inputs);
@@ -4413,6 +4482,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
         su.fa_sss[3] = sss[0];
         vu.fa_uv_scale[0] = mi.mr->uvScale.x;
         vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
         for (int k = 0; k < 4; ++k) vu.fa_lm_so[k] = mi.lm.mesh ? mi.lm.scaleOffset[k] : 0.0f;
         const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;
         for (const SubMesh& part : drawParts) {
@@ -5104,6 +5174,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 const MeshRenderer& mr = *mi.mr;
                 vu.fa_uv_scale[0] = mr.uvScale.x;
                 vu.fa_uv_scale[1] = mr.uvScale.y;
+                fill_retro_vs(vu, ctx.retroAspect,
+                              mesh_retro(ctx.fr, ctx.retroScene,
+                                         *mi.mr));  // M80.4: the vertex snap and the affine mapping of this batch
                 // A lightmapped entity: the rectangle of its page (fa_lm_so.x > 0 switches the lightmap on), its own geometry and no baked lights.
                 for (int k = 0; k < 4; ++k) vu.fa_lm_so[k] = mi.lm.mesh ? mi.lm.scaleOffset[k] : 0.0f;
                 const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;
@@ -6421,12 +6494,16 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     hudActive = false;
     outActive = false;
     outFilterActive = false;
+    screenActive = false;
     finalEncoded = false;
+    // The picture the frame shows when finish_output is done (the display screen, render.screen, reads it): the last pass that wrote it.
+    ResourceId shownRes;
+    const Target* shownTarget = nullptr;
     // The upscale stage (M76-P3a, render_upscale.h): the finished picture of the render resolution (`srcRes`, held by `srcTarget`) is
     // brought to the output size, the screen-space items are drawn over it there (hud-over-upscale), and the colour filter, which
     // must reach them, runs after. Nothing is declared (and no image made) unless Renderer::set_upscale_stage is on and the game
     // is drawn below the output size.
-    auto finish_output = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
+    auto finish_output_core = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
         outputPassLog.clear();
         if (!upscale_active() || plan.view) return;
         // With the items for it (hudOut) the image was made, with its depth, by plan_job for the format the picture has here; else it is made now.
@@ -6468,6 +6545,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             outputPassLog.push_back(render::kPassUpscale);
             run_upscale(outTarget, c);
         });
+        shownRes = outRes;  // the items drawn over it (hud-over-upscale) and the generated frame write the same image
+        shownTarget = &outTarget;
         // The colour filter (a screen-space item needs it too: it runs after them). Decided here because frame generation must see what it shows.
         const bool filterOn = ctx.hudOut && filterPlan && filterPlan->colorFilter != 0 &&
                               ensure_output_target(outFilterTarget, "output-filtered", gpu.display_format(), false);
@@ -6528,6 +6607,95 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         } else {
             add_framegen(outRes);
         }
+    };
+    // The display screen (render.screen, renderer_screen.cpp): one pass over the finished picture, after the screen-space items and the generated
+    // frame, with the colour filter at its end (the cameras handed it over: PostPlan::screenFilter). Declared only while the mode is not "none":
+    // a frame without it has no pass and no image. The pattern follows the pixels of the low-resolution picture when it is on, so a picture the
+    // upscale stage already placed in the design-size image (hud "native") is read as placed.
+    auto finish_output = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
+        shownRes = srcRes;
+        shownTarget = srcTarget;
+        finish_output_core(srcRes, srcTarget, filterPlan);
+        // A set_screen between update() and the render may have turned the mode off (and freed the images): no screen then.
+        if (!screenLive || screen.mode == render::ScreenMode::None || plan.view || !shownTarget || !shownRes.valid())
+            return;
+        const bool placed = lowActive && shownTarget == &outTarget;
+        if (!screen_prepare(*shownTarget, placed)) {
+            // The images could not be made now (a resize since update() reserved them): the picture is shown without the screen, but the cameras
+            // handed the colour filter over to the screen pass, so it is drawn here as the frame without a screen would have drawn it.
+            if (!filterPlan || filterPlan->screenFilter == 0) return;
+            PostPlan fp = *filterPlan;
+            fp.colorFilter = fp.screenFilter;
+            fp.screenFilter = 0;
+            const Target* src = shownTarget;
+            Target* dst = nullptr;
+            bool toOutput = false, toHud = false;
+            if (src == &outTarget) {
+                // At the output size: the image the output filter of the upscale stage would have written.
+                if (ensure_output_target(outFilterTarget, "output-filtered", gpu.display_format(), false)) {
+                    dst = &outFilterTarget;
+                    toOutput = true;
+                }
+            } else if (src == &filterTarget) {
+                // The final pass already wrote the filter image: the filter goes to the image the HUD pass uses, whichever of the two the frame shows.
+                if (ensure_hud_target()) {
+                    dst = &hudTarget;
+                    toHud = true;
+                }
+            } else if (ensure_filter_target()) {
+                dst = &filterTarget;
+            }
+            if (!dst) return;  // the error of the image is logged: the filter is lost this frame
+            const ResourceId filtered = graph.import_target("screen-fallback-filtered", dst->color.id,
+                                                            import_desc(dst->w, dst->h, dst->format, "color-filter"));
+            add("color-filter", {shownRes}, {filtered}, [this, fp, src, dst, toOutput, toHud](const PassContext&) {
+                post_pass(fp, false, fp.colorFilter, false, src->texView, assets->white()->view, gpu::View{}, *dst,
+                          "color-filter", toHud);
+                if (toOutput) {
+                    outFilterActive = true;
+                } else if (toHud) {
+                    hudActive = true;
+                    filterActive = false;
+                } else {
+                    filterActive = true;
+                }
+            });
+            return;
+        }
+        const Target* from = shownTarget;
+        ResourceId fromRes = shownRes;
+        if (screen.mode == render::ScreenMode::Text) {
+            // The picture reduced to one texel per cell; the screen pass draws the glyphs from that.
+            const ResourceId cellsRes =
+                graph.import_target("screen-cells", textCells.colorAtt.id,
+                                    import_desc(textCells.w, textCells.h, textCells.format, "screen-cells"));
+            add(render::kPassScreenCells, {fromRes}, {cellsRes}, [this, src = shownTarget](const PassContext& c) {
+                outputPassLog.push_back(render::kPassScreenCells);
+                screen_cells_pass(*src, c);
+            });
+            fromRes = cellsRes;
+        }
+        if (render::screen_persistence(screen) > 0.0f && screenHist[0].color.id && screenHist[1].color.id) {
+            const int now = screenHistNow;
+            screenHistNow ^= 1;
+            Target& hist = screenHist[now];
+            const ResourceId histRes = graph.import_target("screen-history", hist.colorAtt.id,
+                                                           import_desc(hist.w, hist.h, hist.format, "screen-history"));
+            add(render::kPassScreenHistory, {fromRes}, {histRes}, [this, src = shownTarget, now](const PassContext& c) {
+                outputPassLog.push_back(render::kPassScreenHistory);
+                screen_history_pass(*src, now, c);
+            });
+            from = &hist;
+            fromRes = histRes;
+        }
+        const ResourceId screenRes =
+            graph.import_target("screen", screenTarget.colorAtt.id,
+                                import_desc(screenTarget.w, screenTarget.h, screenTarget.format, "screen"));
+        const int filter = filterPlan ? filterPlan->screenFilter : 0;
+        add(render::kPassScreen, {fromRes}, {screenRes}, [this, from, filter](const PassContext& c) {
+            outputPassLog.push_back(render::kPassScreen);
+            screen_pass(*from, filter, c);
+        });
     };
     for (auto it = autoExposures.begin(); it != autoExposures.end();) {
         if (it->second.frame + 1 < postSerial) {  // its camera has not asked for two frames

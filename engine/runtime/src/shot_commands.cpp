@@ -458,13 +458,15 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             std::vector<Hit> hits;
             const CameraMask mask = CameraMask::of(
                 I.world, I.renderer->camera_at(p));  // world visuals this camera does not draw cannot be hit
+            // Over a bar of the low-resolution picture (hud "native") the world is not there: only screen-space visuals can be hit.
+            const bool overBar = !I.renderer->design_to_view(p).has_value();
             int entityIndex = 0;
             for (Entity e : I.world.entities()) {
                 ++entityIndex;
                 if (!I.world.active_in_hierarchy(e)) continue;
                 for (const VisualFootprint& part : visual_footprints(I.world, e, measure, true)) {
                     const bool screen = part.space == RenderSpace::Screen;
-                    if (!screen && !mask.draws(I.world, e)) continue;
+                    if (!screen && (overBar || !mask.draws(I.world, e))) continue;
                     if (!footprint_hit(I.world, e, part, design, screen ? p : world)) continue;
                     const std::string kind = part.component;
                     // A colour with no alpha draws nothing.
@@ -1020,14 +1022,17 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, "
          "2dLightCookies, 2dRimLight, 2dGeneratedNormals, 2dGlobalIllumination, 2dWater, spriteSceneColor, and the "
          "big-world rows of M75: lodCrossFade, hlod, "
-         "impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, and the upscaling rows of M76, "
-         "drawn: motionVectors, spatialUpscaler, temporalUpscaler, dynamicResolution, metalfx (Metal only: the reason "
+         "impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, the retro 3D row of M80 "
+         "(retro3d), and the upscaling rows of M76, "
+         "drawn: motionVectors, spatialUpscaler, lowRes, temporalUpscaler, dynamicResolution, metalfx (Metal only: the "
+         "reason "
          "says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what "
-         "is missing: the GPU, the backend, or the SDK to install with `factoria setup`); "
+         "is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of "
+         "M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); "
          "temporalAA is the effect row of the same name) or effect "
          "(one per PostProcess effect: ssao, ssr, fog, sunShafts, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "
-         "vignette, sharpen, outline, pixelate, posterize, filmGrain, colorFilter, temporalAA); "
+         "vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); "
          "`backends` says on which backends "
          "the feature can ever run. `status` is \"supported\", \"planned (<milestone>)\" for an engine feature or "
          "effect the "

@@ -459,6 +459,32 @@ TEST_CASE("prepass: a material with alphaMode clip cuts the same holes as the ma
     CHECK(covered > full / 10);
 }
 
+TEST_CASE("prepass: affine texture mapping of the retro look moves the cut holes of a tilted plane the same way in the "
+          "prepass") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    PrepassMaterialScope scope;
+    // A plane tilted 40 degrees away from the camera and long in depth, so the perspective-correct and the affine mapping of the cutout's
+    // texture differ over many pixels. The holes come from the surface function, which both passes run with the same interpolated uv.
+    auto tilted = [](World& w, bool affine) {
+        add_camera(w, {0, 0, 3});
+        Entity e = add_mesh(w, "plane", {0, 0, 0}, {6, 1, 6});
+        w.get<Transform>(e)->rotation = {50, 0, 0};
+        w.get<MeshRenderer>(e)->material = "materials/cutout.material.json";
+        w.settings().retro3dAffine = affine;
+    };
+    World plain, affine;
+    tilted(plain, false);
+    tilted(affine, true);
+    int plainCovered = 0, affineCovered = 0;
+    expect_same_coverage(g, plain, &plainCovered);
+    expect_same_coverage(g, affine,
+                         &affineCovered);  // the prepass and the main pass cut the same holes with the mapping on
+    const Mask a = mask_of(g.draw(plain), lit_pixel);
+    const Mask b = mask_of(g.draw(affine), lit_pixel);
+    CHECK(mismatch(a, b) > 200);  // the mapping really moved the holes
+}
+
 TEST_CASE("prepass: a material's vertex() moves the mesh in the prepass as in the main pass") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

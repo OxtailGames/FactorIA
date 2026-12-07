@@ -44,13 +44,15 @@ struct StyleIgnoreRule {
 struct StyleGuide {
     std::string prompt;                   // appended to every image prompt
     std::vector<std::string> references;  // project-relative images sent with every image request
-    std::optional<Palette> palette;       // the colours of the style (also the palette lock of assets.generate_image)
+    std::optional<RgbPalette> palette;    // the colours of the style (also the palette lock of assets.generate_image)
     std::optional<StyleOutline> outline;
     std::optional<double>
         lightDirection;  // degrees: direction TOWARDS the light, counter-clockwise from +x (right), [0, 360)
     std::string lightDirectionName;       // the name it was written as ("upper-left"), empty when written as degrees
     std::optional<double> texelsPerUnit;  // texture pixels per world unit
     std::optional<bool> pixelArt;
+    std::optional<int>
+        maxColorsPerSprite;  // the most distinct visible colours one picture may use (2..256; a retro colour limit)
     std::optional<StyleRange> value;       // brightness (HSV value) of the asset's darkest and lightest pixels
     std::optional<StyleRange> saturation;  // mean HSV saturation of the asset's visible pixels
     std::optional<StyleAudio> audio;

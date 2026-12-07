@@ -6,6 +6,7 @@
 #include <set>
 
 #include "fa/core/fs.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 
@@ -185,11 +186,18 @@ std::string command_error_text(const Json& error) {
 // ---------------------------------------------------------------------------------------------- asset fields
 bool asset_file_matches(std::string_view assetType, std::string_view relPath) {
     if (assetType == "any") return true;
+    if (assetType == "palette") {  // a palette is a small file of its own kind, or a .png of its colours
+        const std::size_t dot = relPath.rfind('.');
+        const std::string ext =
+            dot == std::string_view::npos ? std::string() : to_lower(std::string(relPath.substr(dot)));
+        return ext == ".pal" || ext == ".gpl" || ext == ".hex" || ext == ".png";
+    }
     const std::string type = asset_type_of(relPath);
     if (type != "other") return type == assetType;
     return assetType != "texture" && assetType != "audio" && assetType != "font" && assetType != "mesh" &&
            assetType != "script" && assetType != "scene" && assetType != "prefab" && assetType != "material" &&
-           assetType != "video" && assetType != "vfx" && assetType != "hdri";  // unknown type: anything
+           assetType != "video" && assetType != "vfx" && assetType != "hdri" &&
+           assetType != "palette";  // unknown type: anything
 }
 
 bool skip_project_dir(std::string_view name) {
@@ -221,6 +229,15 @@ std::vector<std::string> list_asset_files(const std::string& projectDir, std::st
         if (out.size() >= limit) break;
     }
     std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> list_asset_choices(const std::string& projectDir, std::string_view assetType,
+                                            std::size_t limit) {
+    std::vector<std::string> out;
+    if (assetType == "palette")
+        for (const std::string& name : builtin_palette_names()) out.push_back(name);
+    for (std::string& file : list_asset_files(projectDir, assetType, limit)) out.push_back(std::move(file));
     return out;
 }
 

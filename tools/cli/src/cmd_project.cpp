@@ -43,7 +43,8 @@ Command make_new_command() {
         "(types/factoria.d.ts) and a .mcp.json that connects\n"
         "Claude Code to 'factoria mcp'.";
     c.maxPositional = 1;
-    c.flags = {{"template", "NAME", "Template: 2d-empty (default), 2d-platformer, 3d-empty. See 'factoria templates'."},
+    c.flags = {{"template", "NAME",
+                "Template: 2d-empty (default), 2d-platformer, 3d-empty, retro-2d, retro-3d. See 'factoria templates'."},
                {"name", "NAME", "Display name (default: the folder name)."},
                {"id", "ID", "Reverse-DNS id, e.g. com.example.mygame (default: com.example.<slug>)."},
                {"force", "", "Allow a non-empty target folder (overwrites template files, keeps the rest)."},

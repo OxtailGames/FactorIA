@@ -210,9 +210,9 @@ struct Parser {
     }
 
     void parse(const Json& style) {
-        static const std::vector<std::string> known = {"prompt",         "references",    "palette",  "outline",
-                                                       "lightDirection", "texelsPerUnit", "pixelArt", "value",
-                                                       "saturation",     "audio",         "ignore",   "roles"};
+        static const std::vector<std::string> known = {
+            "prompt", "references", "palette", "outline", "lightDirection", "texelsPerUnit",     "pixelArt",
+            "value",  "saturation", "audio",   "ignore",  "roles",          "maxColorsPerSprite"};
         if (!style.is_object()) {
             problem("/style", "style must be an object, got " + describe_json_value(style),
                     "See docs/ASSETS.md, \"House style\".");
@@ -266,6 +266,19 @@ struct Parser {
                 problem("/style/pixelArt",
                         "style.pixelArt must be true or false, got " + describe_json_value(style["pixelArt"]),
                         "Write \"pixelArt\": true.");
+        }
+        if (style.contains("maxColorsPerSprite")) {
+            double x = 0;
+            if (number(style["maxColorsPerSprite"], "/style/maxColorsPerSprite", 2, 256, "style.maxColorsPerSprite",
+                       "16 (at most 16 distinct colours per picture)", x)) {
+                if (x != std::floor(x))
+                    problem("/style/maxColorsPerSprite",
+                            "style.maxColorsPerSprite must be a whole number of colours, got " +
+                                describe_json_value(style["maxColorsPerSprite"]),
+                            "Write 16 (at most 16 distinct colours per picture).");
+                else
+                    g.maxColorsPerSprite = int(x);
+            }
         }
         if (style.contains("value")) parse_range(style["value"], "value");
         if (style.contains("saturation")) parse_range(style["saturation"], "saturation");
@@ -383,7 +396,8 @@ std::string light_direction_label(double degrees) {
 }
 
 bool StyleGuide::has_art_rules() const {
-    return outline || lightDirection || texelsPerUnit || pixelArt || value || saturation || palette;
+    return outline || lightDirection || texelsPerUnit || pixelArt || value || saturation || palette ||
+           maxColorsPerSprite;
 }
 
 bool style_path_matches(const std::string& pattern, const std::string& path) {
@@ -405,9 +419,11 @@ const std::vector<std::string>& style_roles() {
 
 const std::vector<std::string>& style_rule_names() {
     static const std::vector<std::string> names = {
-        "outline",        "outline.color",    "outline.width",  "value",           "value.min",     "value.max",
-        "saturation",     "saturation.min",   "saturation.max", "lightDirection",  "texelsPerUnit", "pixelArt",
-        "pixelArt.edges", "pixelArt.colours", "palette",        "palette.offShare"};
+        "outline",           "outline.color",    "outline.width", "value",
+        "value.min",         "value.max",        "saturation",    "saturation.min",
+        "saturation.max",    "lightDirection",   "texelsPerUnit", "pixelArt",
+        "pixelArt.edges",    "pixelArt.colours", "palette",       "palette.offShare",
+        "maxColorsPerSprite"};
     return names;
 }
 

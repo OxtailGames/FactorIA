@@ -43,7 +43,7 @@ display output.
 - **Effect order, one list.** `kPostEffectOrder` (and `enum PostEffect`, same order) is the order the passes run, HDR effects first,
   display effects after the tonemap: `ssao`, `ssr`, `fog`, `sunShafts`, `exposure`, `temporalAA`, `depthOfField`, `motionBlur`, `radialBlur`,
   `lensDistortion`, `chromaticAberration`, `bloom`, `tonemap`, `colorGrading`, `vignette`, `sharpen`, `outline`, `pixelate`,
-  `posterize`, `filmGrain`, `colorFilter`. A pass never reorders it; `post_effect_is_hdr` tells the effects that run before the
+  `posterize`, `filmGrain`, `palette`, `colorFilter`. A pass never reorders it; `post_effect_is_hdr` tells the effects that run before the
   tonemap (up to `bloom`).
 - **The CPU resolve, in `engine/render` (`src/postprocess_resolve.h`).** `resolve_post_stack(world, camera)` returns the one
   `PostStack` of a frame: `fx` (a PostProcess whose values are already blended), `mask` (bit i = effect `PostEffect(i)` runs),
@@ -115,6 +115,17 @@ display output.
   then `color-filter` hudTarget -> `filterTarget` when a filter is on. `Impl::final_target()` is the image present, `capture()` and
   `read_rgba8` use; the `post` program is compiled only for a frame that converts or filters (`Gpu::post_ready()`, counted by
   `post_ready_calls()` in the tests), so a game without a stack never builds it; the pass sanitises NaN and Inf at the texel read.
+  The display screens (M80.3, `renderer_screen.cpp`, `screen.cpp`, `screen.glsl`, docs/rendering/RENDERING_SCREENS.md) end `finish_output`: the order
+  is ... -> `post` -> `hud-over-post` (or the upscale stage's `low-hud`) -> `screen-history` (only with persistence or ghosting above 0: 1:1 with the
+  picture, two ping-pong targets) -> `screen` -> present. The accessibility colour filter moves INTO `screen` (`CameraInfo::screenFilter` takes the
+  place of `colorFilter` while `screenLive`, so no `color-filter` pass is declared and the fused post pass applies none); `screen` writes display
+  values (`finalEncoded` true, `frameAboveWhite` false). `Renderer::update` decides `screenLive` (mode not none, not `screenBroken`, `Gpu::screen_ready()`)
+  before the cameras are built, because `low_direct()` is false with a screen: the screen pass itself places the low-resolution picture (a rectangle
+  and snapped reads), or reads the design-size image the upscale stage already placed (`placed`). `ScreenLayout` (`screen_layout()`) holds the grid
+  of the pattern: the pixels of the low-resolution picture, else a few output pixels; `screenTarget` is the design size times a whole number
+  (`screen_scale`, at most 8 and 4096 a side). The history targets and `screenTarget` are made only for a frame that needs them and freed when the
+  mode is none; a target that cannot be made sets `screenBroken` (one log line) until the next `set_screen`. `present_viewport` narrows the pointer
+  mapping to the placed rectangle; the curvature bends only the drawing. Frame generation is given the picture before the screen.
   `Impl::finalEncoded` says the final pass already encoded it, so the present blit must not encode again.
   Automatic exposure never reads back: `exposure-luma` takes 8x8 fixed log2-luminance taps per texel into a 32x32 transient,
   `exposure-adapt` moves a stored 1x1 EV (two persistent targets used in turn, imported into the graph) toward
@@ -154,7 +165,7 @@ display output.
   render target is in `fa_post_vs_params.fa_flip` and `fa_post_params.fa_a.x`, so a snippet always sees y running down. The feature
   `postMaterials` of `render.supports` is the Engine capability; the editor's panel edits the list (`tools/editor/src/postfx_custom.h`).
   *The cut final pass.* The stages of `post.glsl` are `PostStage` (`postprocess.h`: scene = lens/aberration/radial blur/haze + exposure
-  + tonemap + sRGB encode, grade, vignette, sharpen, outline, posterize, grain, tail = flash/fade overlay + dither + colour filter) and
+  + tonemap + sRGB encode, grade, vignette, sharpen, outline, posterize, grain, tail = flash/fade overlay + palette + dither + colour filter) and
   `PostSlice` says which of them one draw runs (`run_post_pass(..., slice)` masks the effect bits, so the shader is the same). The slot
   `AfterTonemap + i` sits after stage `i`. `build_graph` (`declare` in `renderer_draw.cpp`) walks the stages: where an entry sits at a
   slot and a stage before it is active, it draws the pending stages into one of two persistent images `ldrMid[2]`

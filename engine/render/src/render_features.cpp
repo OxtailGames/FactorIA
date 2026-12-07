@@ -68,6 +68,12 @@ constexpr EffectRow kEffectRows[kPostEffectCount] = {
     {"pixelate", "", "Pixelation (final pass): the picture drawn in big square pixels, block size in design pixels."},
     {"posterize", "", "Posterization (final pass): the display colours reduced to a few levels per channel."},
     {"filmGrain", "", "Film grain: noise over the picture, from the frame number (the same on every run)."},
+    {"palette", "",
+     "Palette (final pass): the picture's colours replaced by the nearest of a small palette (a built-in one such as "
+     "handheld4 or "
+     "1bit, or a .pal, .gpl, .hex or .png file), with an ordered dither (bayer, clustered dot or blue noise). A table "
+     "lookup "
+     "in the fused pass: the 2D strip image works on every GPU, GLES3 and WebGL2 included."},
     {"colorFilter", "", "The accessibility colour filter, the last pass of the frame."},
 };
 constexpr bool effect_rows_in_order() {
@@ -86,9 +92,9 @@ constexpr bool effect_drawn(PostEffect e) {
            e == PostEffect::ColorFilter || e == PostEffect::LensDistortion || e == PostEffect::ChromaticAberration ||
            e == PostEffect::ColorGrading || e == PostEffect::Vignette || e == PostEffect::Sharpen ||
            e == PostEffect::RadialBlur || e == PostEffect::Outline || e == PostEffect::Pixelate ||
-           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::DepthOfField ||
-           e == PostEffect::MotionBlur || e == PostEffect::Ssr || e == PostEffect::Fog || e == PostEffect::SunShafts ||
-           e == PostEffect::TemporalAA;
+           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::Palette ||
+           e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Ssr ||
+           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA;
 }
 
 // The milestone an effect that is not drawn yet is planned for.
@@ -405,6 +411,16 @@ std::vector<FeatureDef> build_table() {
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
+        {"retro3d", "",
+         "The retro 3D look of the meshes (docs/rendering/RENDERING_RETRO3D.md; M80.4): vertex snapping to a pixel "
+         "grid, "
+         "affine texture mapping, nearest texture filtering, a low colour depth with an ordered dither, and the linear "
+         "draw-distance fog (SceneSettings.fogMode), set per MeshRenderer or for the whole scene "
+         "(SceneSettings.retro3d*). "
+         "Uniforms of the engine's mesh programs and of custom mesh materials, so every backend draws it and a scene "
+         "that sets none pays nothing; a full-shader material is not affected, and a reflection probe's or realtime GI "
+         "capture never is.",
+         nullptr},
         // Temporal antialiasing and upscalers of M76 (docs/UPSCALING.md): planned "M76" until each package draws its row. The
         // temporalAA effect has its own row below (the effects).
         {"motionVectors", "half",
@@ -424,6 +440,53 @@ std::vector<FeatureDef> build_table() {
          "scaled up with an edge-adaptive filter and a contrast-adaptive sharpen (fragment passes, never compute), "
          "the HUD drawn at the output resolution. Needs no float targets, every GPU backend. Pixel-perfect games "
          "keep the plain nearest scaling.",
+         nullptr},
+        {"lowRes", "",
+         "Low-resolution rendering (render.lowRes, M80.1): the game is drawn at a fixed console-like size (320x240, "
+         "256x224...) and scaled to the window by whole pixels (integer), by aspect (fit) or to fill (stretch), with "
+         "a nearest, sharp-bilinear or linear filter; the HUD is drawn into the low picture or over it at the design "
+         "size. One fragment pass and plain texture reads, so every backend has it, the sharp-bilinear filter "
+         "included (no separate row). While it is on the render scale and the upscalers are ignored. Off allocates "
+         "nothing.",
+         nullptr},
+        // The display screens of M80.3 (render.screen, docs/rendering/RENDERING_SCREENS.md): one fragment pass of one program, so every backend runs all four
+        // or none (the program is compiled on first use; if the driver refuses it the picture is shown without the screen, with one log line).
+        {"screen.crt", "",
+         "The CRT screen (render.screen mode \"crt\"): scanlines, phosphor mask (aperture, slot, shadow), curvature, "
+         "bloom, "
+         "vignette and, with persistence above 0, afterglow. One output-size pass (9 texture reads per pixel "
+         "with "
+         "bloom, 1 without) and, with persistence, one more at the size of the picture plus two kept images. Off "
+         "allocates "
+         "nothing.",
+         nullptr},
+        {"screen.lcd", "",
+         "The LCD screen (render.screen mode \"lcd\"): a pixel grid, the backlight tint and, with ghosting above 0, "
+         "the "
+         "slow pixel response. One output-size pass (one texture read per pixel) and, with ghosting, one more plus two "
+         "kept images.",
+         nullptr},
+        {"screen.composite", "",
+         "The composite video screen (render.screen mode \"composite\"): NTSC or PAL colour bleed, dot crawl and "
+         "fringing, "
+         "from a luma/chroma signal rebuilt per line. One output-size pass (10 texture reads per pixel for NTSC: 3 for "
+         "the "
+         "luma and 7 for the colour; 17 for PAL, which averages the colour of two lines).",
+         nullptr},
+        {"screen.vhs", "",
+         "The VHS tape screen (render.screen mode \"vhs\"): tracking bands, tape noise, chroma shift and line wobble. "
+         "One "
+         "output-size pass (17 texture reads per pixel: 7 for the colour, 7 for the shifted colour and 3 for the "
+         "luma).",
+         nullptr},
+        {"screen.text", "",
+         "The text screen (render.screen mode \"text\"): the picture drawn as a grid of glyphs of a font, picked by "
+         "the "
+         "brightness (and, with edges, the edges) of the picture under each cell, in the colour of the cell, one "
+         "colour or the nearest of a palette. Two passes: the picture reduced to one texel per cell (64 texture reads "
+         "per "
+         "cell: about one per output pixel for 8 x 8 cells) and the glyphs (2 texel fetches per pixel, 10 with "
+         "edges). A glyph atlas of at most 2048 texels across and the cells image are made while the mode is on.",
          nullptr},
         {"temporalUpscaler", "",
          "The temporal upscaler (render.upscaler mode \"temporal\", also picked by \"auto\"): while the game is drawn "

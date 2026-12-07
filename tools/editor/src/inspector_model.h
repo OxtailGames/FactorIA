@@ -114,6 +114,11 @@ bool skip_project_dir(std::string_view name);
 // The project's files of that type, sorted, with forward slashes (the build and hidden folders are skipped).
 std::vector<std::string> list_asset_files(const std::string& projectDir, std::string_view assetType,
                                           std::size_t limit = 2000);
+// What the asset picker of a field offers: `list_asset_files`, and for a "palette" field the built-in palette names first (they are
+// not files; a name is a valid value). An empty palette field means the default palette, `kEmptyPaletteIs` (the renderer's own default).
+std::vector<std::string> list_asset_choices(const std::string& projectDir, std::string_view assetType,
+                                            std::size_t limit = 2000);
+inline constexpr const char* kEmptyPaletteIs = "handheld4";
 
 // ---------------------------------------------------------------------------------------------- material params
 // The material fields of any component: `material` + `materialParams` (MeshRenderer, Sprite, Shape2D, Tilemap, Text,

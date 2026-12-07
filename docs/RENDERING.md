@@ -15,7 +15,7 @@ widget see docs/MENUS.md, "A camera inside the UI".
 
 ## Pages
 
-This page has the render targets, the depth and normals prepass, capture and HDR output. The rest is on fourteen pages (`docs.read rendering-postprocess`, `docs.read rendering-2d-shadows`, `rendering-2d-emission`, `rendering-2d-gi`, `rendering-2d-water`, `rendering-effects`, `rendering-passes`, `rendering-screen-effects`, `rendering-lighting`, `rendering-lightmaps`, `rendering-decals-fog`, `rendering-probes`, `rendering-light-probes`, `rendering-transmission`):
+This page has the render targets, the depth and normals prepass, capture and HDR output. The rest is on fifteen pages (`docs.read rendering-postprocess`, `docs.read rendering-2d-shadows`, `rendering-2d-emission`, `rendering-2d-gi`, `rendering-2d-water`, `rendering-effects`, `rendering-passes`, `rendering-screen-effects`, `rendering-lighting`, `rendering-lightmaps`, `rendering-decals-fog`, `rendering-probes`, `rendering-light-probes`, `rendering-transmission`, `rendering-retro3d`):
 
 - 2D global illumination (`GlobalIllumination2D`, M74): a player can switch it Off, Low, Medium or High from the Graphics tab of the menu kit's options (the "2D lighting" button writes `enabled` and `quality` of every `GlobalIllumination2D` of the scene and of scenes loaded later, docs/MENUS.md); where `render.supports` says `2dGlobalIllumination` is not available the scene is drawn without it whatever the setting.
 - [2D emission and light masks (M74.2)](rendering/RENDERING_2D_EMISSION.md): `Sprite.emissive` and the bloom, `lightLayers`, `Light2D.cookie`, the rim light and the normal maps generated from a sprite.
@@ -29,6 +29,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Reflection probes (M73)](rendering/RENDERING_PROBES.md): the `ReflectionProbe` component, realtime and baked captures, `probe.bake`, `render.probes`, the atlas and its limits.
 - [Light probes and mixed lights](rendering/RENDERING_LIGHT_PROBES.md): `LightProbeGroup`, how the bake stores light for moving objects, what receives it, and what a light of each mode does to each receiver.
 - [Transmission, volume and the material cost](rendering/RENDERING_TRANSMISSION.md): glass and liquids (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`), what the refraction costs, and the `render.material_cost` view.
+- [The retro 3D look (M80.4)](rendering/RENDERING_RETRO3D.md): vertex snapping, affine mapping, nearest filter, colour depth with dither and linear fog, per mesh or per scene.
 - [2D water, distortion and the scene colour (M74.4)](rendering/RENDERING_2D_WATER.md): `Water2D`, `DistortionZone2D`, `fa_scene_color` in sprite materials, the copy of the picture and its cap.
 - [The post-processing stack](rendering/RENDERING_POSTPROCESS.md): bloom, exposure, tonemap, colour grading, lens effects, colour filter, the LUT, and the commands, looks and panel that read and change the stack.
 - [Frame generation (M78)](FRAME_GENERATION.md): `render.frameGeneration`, a vendor SDK's generated frames between two rendered ones (the seam and the AMD FSR 3 provider; DLSS and XeSS land in their own packages), the `minBaseFps` rule and the readout.
@@ -36,6 +37,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Low latency (M78)](LATENCY.md): `render.latency`, the sleep before the input is read (AMD Anti-Lag 2, Intel XeLL, the engine's own pacing) and the input-to-present readout.
 - [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets.
 - [Transient screen effects](rendering/RENDERING_SCREEN_EFFECTS.md): Shockwave, heat haze, radial blur pulse, flash and fade of the camera, drawn by its post pass.
+- [Display screens (M80.3)](rendering/RENDERING_SCREENS.md): `render.screen`, `window.screen`: CRT, LCD, composite, VHS and text (a grid of glyphs) looks in one last pass, with the cost of each.
 
 ## Render targets
 
@@ -467,12 +469,20 @@ What each M76 feature is switched on with, which GPU backends draw it and what i
 | Temporal upscaler | `render.upscaler` mode `temporal` | `temporalUpscaler` | every GPU backend; one camera over the whole window, else it draws `spatial` | one history at the window size, two passes, the depth prepass |
 | MetalFX | `render.upscaler` mode `metalfx` | `metalfx` | Metal only (macOS 13 or iOS 16 or later, a GPU with the MetalFX scalers, not the iOS simulator) | one more command buffer a frame; falls back to `temporal`, then `spatial` |
 | DLSS, XeSS, FSR 3.1 (M78) | `render.upscaler` mode `dlss`, `xess`, `fsr` (`auto` picks the GPU maker's own) | `dlss`, `xess`, `fsr` | Windows only: D3D12, Vulkan (and D3D11 for XeSS, not for DLSS or FSR); `dlss` needs an NVIDIA RTX GPU; the SDK installed with `factoria setup streamline`, `xess` or `fidelityfx` | one history in the SDK, the depth prepass and velocity; one jittered camera, else `spatial`; fall back to `metalfx`, `temporal`, then `spatial` with the reason in `render.supports` |
+| Low-resolution rendering | `render.lowRes` in `factoria.json`, `window.lowRes` | `lowRes` | every GPU backend (the sharp-bilinear filter included) | none: a smaller picture and one pass into the window; `hud` `native` adds one design-size image |
+| Display screens (M80.3) | `render.screen` in `factoria.json`, `window.screen` | `screen.crt`, `screen.lcd`, `screen.composite`, `screen.vhs`, `screen.text` | every GPU backend | one output-size pass; a second one and two more images while `persistence` or `ghosting` is above 0; the text mode adds a pass at one texel per cell, a cells image and a glyph atlas |
 | Dynamic resolution | `render.dynamic_resolution`, `window.dynamicResolution`, `render.dynamicResolution` in `factoria.json` | `dynamicResolution` | every GPU backend (GPU time where there are timer queries: Direct3D 11 and OpenGL; elsewhere the time between frames) | none of its own; the targets are made again at a step of the scale (at most twice a second) |
 | Graphics presets | `graphics.preset`, `game.graphics`, `render.graphicsPreset` | none (limits on other rows) | every backend; a knob for a feature the GPU cannot draw is capped | none: it only lowers what the scene asks for |
 
 Where a row says `false`, the mode that needs it draws as the next best one (`auto`, `dlss`, `xess`, `fsr`, `metalfx`, `temporal`, `spatial`, `stretch`) and `window.upscaler.effectiveMode`
 tells which. A sprite, tile or glyph that moves writes its own velocity in a 2D game, and a particle or an additive sprite is marked in the reactive mask
 (`ParticleEmitter.reactive`, `Sprite.reactive`) so it does not trail. The passes are in [The passes of a frame](rendering/RENDERING_PASSES.md).
+
+## Retro looks at a glance (M80)
+
+| Feature | Switched on with | `render.supports` row | Backends | Cost |
+|---|---|---|---|---|
+| Palette and dither | `PostProcess.paletteEnabled` (`palette`, `paletteDither`, or the looks `1bit` and `handheld4`) | `palette` | every GPU backend, GLES3 and WebGL2 too (a 2D table); CI checks OpenGL and D3D11 | none in the `post` pass beyond one table lookup; a 1 MB table made when first used and released after about 120 drawn frames without it ([the palette](rendering/RENDERING_POSTPROCESS.md#the-palette)) |
 
 ## Depth and normals
 

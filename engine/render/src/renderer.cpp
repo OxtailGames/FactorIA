@@ -182,6 +182,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             if (warnedCustomPass.insert(err.message).second) FA_WARN("render", "{} Hint: {}", err.message, err.hint);
         ci.bloom = bloom_from_stack(*stack);
         ci.colorFilter = stack->has(PostEffect::ColorFilter) ? std::clamp(int(stack->fx.colorFilterMode), 0, 5) : 0;
+        if (screenLive) std::swap(ci.colorFilter, ci.screenFilter);  // the screen pass runs it (render.screen)
         if (stack->any()) ci.postStack = std::move(stack);
     }
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
@@ -744,7 +745,8 @@ void Renderer::shutdown() {
         destroy_target(im.gpu.device(), im.gbufferProbe[0]);
         destroy_target(im.gpu.device(), im.gbufferProbe[1]);
         im.destroy_targets();
-        im.transients.reset();  // its pool destroys the targets it still holds: the context is still open
+        im.free_text_resources();  // the glyph atlas of the text screen survives destroy_targets
+        im.transients.reset();     // its pool destroys the targets it still holds: the context is still open
         im.destroy_light_resources();
         im.lightAtlas.destroy(im.gpu.device());  // its images are destroyed with the context still open
         im.destroy_decal_atlas();
@@ -770,15 +772,38 @@ void Renderer::set_render_scale(float scale, float baseScale) {
     scale = std::min(scale, kMaxRenderScale);
     if (!(baseScale >= kMinRenderScale)) baseScale = scale;  // 0 (and a NaN): no dynamic part
     baseScale = std::min(baseScale, kMaxRenderScale);
+    impl_->requestedScale = scale;  // kept while render.lowRes is on (it wins: the scale is not read until it is off)
+    impl_->requestedBase = baseScale;
+    if (impl_->lowActive) return;
     const bool dynamicStep =
         baseScale == impl_->renderBaseScale;  // only the dynamic part moved: the history of the upscaler lives on
     impl_->renderBaseScale = baseScale;
     if (scale == impl_->renderScale) return;
     impl_->renderScale = scale;
     impl_->shadowTargetFailed = false;
-    impl_->scaleStepOnly = dynamicStep;
-    impl_->create_targets(impl_->targetW, impl_->targetH);
-    impl_->scaleStepOnly = false;
+    impl_->remake_targets(dynamicStep);
+}
+void Renderer::Impl::remake_targets(bool stepOnly) {
+    if (resBatch > 0) {
+        resPending = true;
+        resStepOnly = resStepOnly && stepOnly;
+        return;
+    }
+    scaleStepOnly = stepOnly;
+    create_targets(targetW, targetH);
+    scaleStepOnly = false;
+}
+void Renderer::begin_resolution_update() {
+    if (impl_) ++impl_->resBatch;
+}
+void Renderer::end_resolution_update() {
+    if (!impl_ || impl_->resBatch <= 0 || --impl_->resBatch > 0 || !impl_->resPending) return;
+    Impl& im = *impl_;
+    const bool stepOnly = im.resStepOnly;
+    im.resPending = false;
+    im.resStepOnly = true;
+    if (!initialized() || im.targetW <= 0 || im.targetH <= 0) return;
+    im.remake_targets(stepOnly);
 }
 void Renderer::set_gpu_frame_timing(bool on) {
     if (!initialized()) return;
@@ -790,6 +815,49 @@ void Renderer::take_gpu_frame_ms(std::vector<double>& out) {
     out.insert(out.end(), impl_->gpuFrameMs.begin(), impl_->gpuFrameMs.end());
     impl_->gpuFrameMs.clear();
 }
+void Renderer::set_low_res(const render::LowResSettings& settings) {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    const bool wasActive = im.lowActive;
+    im.lowRes = settings;
+    im.lowActive = settings.enabled;
+    if (!initialized() || im.targetW <= 0 || im.targetH <= 0) return;
+    // The picture is made again only when its size changes (a change of scaling, filter, pixel aspect or hud is read at draw time).
+    bool remake = wasActive != im.lowActive;
+    if (im.lowActive && !remake) {
+        const render::LowResSize s = im.low_size();
+        remake = std::max(1, s.w) != im.physW || std::max(1, s.h) != im.physH;
+    }
+    if (!remake) return;
+    im.shadowTargetFailed = false;
+    im.remake_targets(false);
+}
+void Renderer::set_screen(const render::ScreenSettings& settings) {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    const bool offNow = settings.mode == render::ScreenMode::None;
+    // A mode that keeps no history (or none at all) frees the images it does not use; a change of mode or of what it keeps starts the history over.
+    if (offNow || render::screen_persistence(settings) <= 0.0f || settings.mode != im.screen.mode)
+        im.screenHistValid = false;
+    if (offNow)
+        im.free_screen_all();
+    else if (settings.mode != render::ScreenMode::Text)
+        im.free_text_resources();  // the atlas and the cells exist while the text mode is on
+    im.screen = settings;
+    im.screenHistFailed = false;
+    im.textPalWarned = false;
+    im.screenBroken = false;  // a new setting tries again (an image that could not be made is reported once)
+}
+const render::ScreenSettings& Renderer::screen() const {
+    static const render::ScreenSettings kOff;
+    return impl_ ? impl_->screen : kOff;
+}
+const render::LowResSettings& Renderer::low_res() const {
+    static const render::LowResSettings kOff;
+    return impl_ ? impl_->lowRes : kOff;
+}
+int Renderer::render_width() const { return impl_ ? impl_->physW : 0; }
+int Renderer::render_height() const { return impl_ ? impl_->physH : 0; }
 void Renderer::set_upscale_stage(bool on) {
     if (!initialized() || impl_->upscaleStage == on) return;
     impl_->upscaleStage = on;
@@ -1274,13 +1342,15 @@ Json Renderer::material_cost(const MeshRenderer& mr) {
 // ---- camera helpers ----
 Vec2 Renderer::world_to_screen(Vec3 p, Entity camera) const {
     if (!impl_) return {};
-    return impl_->camera_for(camera, nullptr).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)});
+    return impl_->view_to_pointer(
+        impl_->camera_for(camera, nullptr).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)}));
 }
 
 void Renderer::screen_ray(Vec2 s, Vec3& origin, Vec3& dir, Entity camera) const {
     origin = {};
     dir = kForward;
     if (!impl_) return;
+    s = impl_->pointer_to_view(s);
     impl_->camera_for(camera, &s).screen_ray(s, Vec2{float(impl_->targetW), float(impl_->targetH)}, origin, dir);
 }
 
@@ -1290,6 +1360,7 @@ Vec3 Renderer::screen_to_world(Vec2 s, float depth, Entity camera) const {
         screen_ray(s, o, d, camera);
         return o;
     }
+    s = impl_->pointer_to_view(s);
     return impl_->camera_for(camera, &s).screen_to_world(s, Vec2{float(impl_->targetW), float(impl_->targetH)}, depth);
 }
 
@@ -1302,8 +1373,18 @@ std::vector<Entity> Renderer::cameras() const {
 }
 
 Entity Renderer::camera_at(Vec2 screenPos) const {
-    return impl_ ? impl_->camera_for(kNullEntity, &screenPos).entity : kNullEntity;
+    if (!impl_ || !impl_->over_low_picture(screenPos)) return kNullEntity;
+    screenPos = impl_->pointer_to_view(screenPos);
+    return impl_->camera_for(kNullEntity, &screenPos).entity;
 }
+
+std::optional<Vec2> Renderer::design_to_view(Vec2 design) const {
+    if (!impl_) return design;
+    if (!impl_->over_low_picture(design)) return std::nullopt;
+    return impl_->pointer_to_view(design);
+}
+
+Vec2 Renderer::view_to_design(Vec2 view) const { return impl_ ? impl_->view_to_pointer(view) : view; }
 
 std::optional<Renderer::RenderTargetView> Renderer::render_target_view(World& world, const std::string& name) const {
     if (!impl_ || name.empty()) return std::nullopt;
@@ -1332,14 +1413,14 @@ std::optional<Renderer::RenderTargetView> Renderer::render_target_view(World& wo
 
 Vec2 Renderer::framebuffer_to_design(Vec2 fb, int fbW, int fbH, ScaleMode mode) const {
     int tw = impl_ ? impl_->targetW : fbW, th = impl_ ? impl_->targetH : fbH;
-    Viewport vp = compute_viewport(mode, fbW, fbH, tw, th);
+    Viewport vp = impl_ ? impl_->present_viewport(mode, fbW, fbH) : compute_viewport(mode, fbW, fbH, tw, th);
     if (vp.w <= 0 || vp.h <= 0) return fb;
     return {(fb.x - vp.x) / vp.w * float(tw), (fb.y - vp.y) / vp.h * float(th)};
 }
 
 Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) const {
     int tw = impl_ ? impl_->targetW : fbW, th = impl_ ? impl_->targetH : fbH;
-    Viewport vp = compute_viewport(mode, fbW, fbH, tw, th);
+    Viewport vp = impl_ ? impl_->present_viewport(mode, fbW, fbH) : compute_viewport(mode, fbW, fbH, tw, th);
     if (vp.w <= 0 || vp.h <= 0 || tw <= 0 || th <= 0) return d;
     return {vp.x + d.x / float(tw) * vp.w, vp.y + d.y / float(th) * vp.h};
 }
@@ -1707,6 +1788,34 @@ void RendererTestAccess::taa_set_budget(Renderer& r, std::uint64_t bytes) {
 void RendererTestAccess::taa_force_rgba8(Renderer& r, bool force) {
     if (r.impl_) r.impl_->taa.force_rgba8(force);
 }
+render::ScreenTextInfo RendererTestAccess::screen_text(Renderer& r) {
+    render::ScreenTextInfo o;
+    if (!r.impl_) return o;
+    const Renderer::Impl& im = *r.impl_;
+    o.atlas = im.textAtlasView.id != 0;
+    o.cells = im.textCells.valid(im.gpu.device());
+    o.target = im.screenTarget.valid(im.gpu.device());
+    o.palette = im.textPalView.id != 0;
+    o.atlasW = im.textAtlas.width;
+    o.atlasH = im.textAtlas.height;
+    o.cellsW = im.textCells.w;
+    o.cellsH = im.textCells.h;
+    o.cellW = im.textAtlas.cellW;
+    o.cellH = im.textAtlas.cellH;
+    o.glyphs = im.textAtlas.slots;
+    o.builds = im.textAtlasBuilds;
+    return o;
+}
+void RendererTestAccess::screen_fail_images(Renderer& r, bool fail) {
+    if (r.impl_) r.impl_->screenFailImages = fail;
+}
+void RendererTestAccess::screen_fail_prepare(Renderer& r, bool fail) {
+    if (r.impl_) r.impl_->screenFailPrepare = fail;
+}
+int RendererTestAccess::target_builds(Renderer& r) { return r.impl_ ? r.impl_->targetBuilds : 0; }
+std::uint64_t RendererTestAccess::screen_image_id(Renderer& r) {
+    return r.impl_ ? std::uint64_t(r.impl_->screenTarget.color.id) : 0;
+}
 int RendererTestAccess::output_idle_frames() { return Renderer::Impl::kOutputIdleFrames; }
 render::OutputTargetsInfo RendererTestAccess::output_targets(Renderer& r) {
     render::OutputTargetsInfo o;
@@ -1730,6 +1839,14 @@ void Renderer::update(World& world) {
     if (!initialized()) return;
     Impl& im = *impl_;
     im.watch_world(world);  // before the cameras: a rebase between two frames has already moved them
+    // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
+    // picture is placed (the screen places the low-resolution picture itself).
+    im.screenLive = im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
+    // Its images are made now, not when the picture is drawn: the cameras hand their colour filter to the screen pass, and a screen that cannot be
+    // made leaves the filter with them (the picture is drawn without the screen, the filter included).
+    if (im.screenLive && !im.screen_reserve()) im.screenLive = false;
+    im.screenFrame = std::uint32_t(world.frame() & 0xFFFFu);
+    if (!im.screenLive) im.screenActive = false;
     // Camera queries (world_to_screen, screen_to_world, screen_ray, camera_at) must not depend on drawing: a frame the runtime
     // does not draw (OnDemand, a test that steps without drawing) still refreshes the cameras here.
     im.lastCams = im.collect_cameras(world);
@@ -1744,7 +1861,17 @@ void Renderer::set_import_limits(const ImportLimits& limits) {
 }
 
 void Renderer::set_scale_mode(ScaleMode mode) {
-    if (impl_) impl_->scaleMode = mode;
+    if (!impl_) return;
+    const bool expandChanged = (mode == ScaleMode::Expand) != (impl_->scaleMode == ScaleMode::Expand);
+    impl_->scaleMode = mode;
+    // With low-resolution rendering "expand" gives the picture the window's shape (render::low_res_size): its size is made again.
+    if (expandChanged && impl_->lowActive && initialized() && impl_->targetW > 0 && impl_->targetH > 0) {
+        const render::LowResSize s = impl_->low_size();
+        if (std::max(1, s.w) != impl_->physW || std::max(1, s.h) != impl_->physH) {
+            impl_->shadowTargetFailed = false;
+            impl_->create_targets(impl_->targetW, impl_->targetH);
+        }
+    }
 }
 
 // The measuring of a run with no renderer is the same code (fa/render/text_measure.h, font_set.h): shaping and sizes come from the

@@ -323,6 +323,19 @@ editor's game view), so check `window.available` first or offer the option only 
   is the scaled size the game is drawn at, and `game.screenshot` the full size picture with the HUD. With a pixel-art game
   (`PixelPerfect` scaling) the scale-up keeps hard pixel edges, otherwise it is smooth. The engine saves nothing;
   keep the player's choice with `storage.set`.
+- `lowRes` (M80.1, docs/UPSCALING.md, "Low-resolution rendering"): draws the game at a fixed console-like size and scales it to the
+  window. Read `{ enabled, width, height, scaling, filter, pixelAspect, hud }` (all seven always there); write an object with any of
+  them, the keys left out keep their value: `window.lowRes = { enabled: true, width: 256, height: 224, scaling: "integer", filter:
+  "sharpBilinear", pixelAspect: 1.1428, hud: "low" }`. A wrong name, key or number throws with the valid values and a "did you mean",
+  and changes nothing. While `enabled` is true it wins over `window.renderScale` and the dynamic resolution (both are kept and apply
+  again when it is off) and no upscaler is used. The start value is `factoria.json` `render.lowRes`. The engine saves nothing.
+- `screen` (M80.3, docs/rendering/RENDERING_SCREENS.md): shows the picture the way a CRT, an LCD, a composite signal or a VHS tape would, or as a grid of
+  glyphs (`text`), in one last pass. Read `{ mode, crt, lcd, composite, vhs, text }` (every key always there; the first four are objects with their own numbers 0 to 1,
+  `text` has `font`, `cellWidth`, `cellHeight`, `charset`, `edges`, `colors`, `foreground`, `palette`, `background`);
+  write a partial object, the keys left out keep their value: `window.screen = { mode: "crt", crt: { scanlines: 0.6, mask: "slot" } }`.
+  `mode` is `"none"` (default), `"crt"`, `"lcd"`, `"composite"`, `"vhs"` or `"text"`: `window.screen = { mode: "text", text: { charset: " .oO@", colors: "mono", foreground: [0.2, 1, 0.3] } }`. A wrong name, key or number throws with the valid values and a
+  "did you mean", and changes nothing. The start value is `factoria.json` `render.screen`. The curvature of a CRT bends the drawing only, not the
+  pointer. The engine saves nothing.
 
 ### Pad rumble: `input.rumble(pad, low, high, seconds)`
 `input.rumble(0, 0.7, 0.3, 0.2)` shakes the motors of the pad in slot 0 (the slot `input.gamepad(i)` reads): `low` is the heavy,

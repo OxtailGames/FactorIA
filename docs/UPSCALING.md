@@ -109,6 +109,55 @@ is. A frame with several cameras makes them `spatial` (the section on the tempor
 `window.upscaler.scale` is the quality's own scale. A size held from outside (`--render-scale` of the CLI, the video recorder, a
 screenshot's `scale`) is an image that many times the size: it replaces the player's scale and quality and has no stage.
 
+## Low-resolution rendering
+
+The game can be drawn at a fixed, console-like size (320x240, 256x224, 160x144) whatever the window or the design size is, and scaled
+to the window by whole pixels. It is an absolute internal resolution, built into the upscale path above: design coordinates, layouts,
+cameras and the pointer mapping are those of the game without it (`input.pointer` is still in design coordinates; with `hud` `native` and bars the camera queries map it through the picture, see below). It is **off by
+default**, and off allocates nothing and draws what a build without the feature draws. The start value is `factoria.json`:
+
+```json
+"render": { "lowRes": { "enabled": true, "width": 320, "height": 240, "scaling": "integer", "filter": "nearest",
+                        "pixelAspect": 0, "hud": "low" } }
+```
+
+`window.lowRes` in scripts reads and sets the same object (a partial object changes only its keys; a wrong one throws with the
+valid values and changes nothing). Every key is optional. The editor's game view draws the same look as the game (low resolution and display screen are looks of the game, so the author sees what the player sees); only the dynamic resolution is left out there, because it follows the frame time of the editor:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `enabled` | `false` (default), `true` | draw at `width` x `height` |
+| `width`, `height` | whole pixels, 8 to 4096 (320x240) | the size of the picture. With `display.scaleMode` `expand` the height is kept and the width follows the window's aspect |
+| `scaling` | `integer` (default), `fit`, `stretch` | `integer`: the largest whole multiple that fits (never below 1: a window smaller than the picture falls back to `fit`), the rest is a black letterbox; `fit`: as large as fits with the right aspect, any ratio, letterboxed; `stretch`: fills the window whatever its aspect |
+| `filter` | `nearest` (default), `sharpBilinear`, `linear` | `nearest`: hard pixels; `sharpBilinear`: hard pixels with a smooth edge one output pixel wide at any scale (whole-number prescale, bilinear across the remainder; one pass, plain texture reads); `linear`: soft |
+| `pixelAspect` | `0` (default, square) or 0.25 to 4 | the width of one pixel over its height: 1.1428 (8/7) is the pixel of a 256x224 console, which fills about a 4:3 screen. `fit` and `integer` size the picture as `width * pixelAspect : height` |
+| `hud` | `low` (default), `native` | `low`: the HUD and the UI are drawn into the low-resolution picture, as pixelated as the world (the console look); `native`: they are drawn at the design size over the scaled picture, so text stays sharp (one more image of the design size; the picture is placed by the scaling rule, so it is crisp when the design size is the window's) |
+
+How it combines with the rest:
+
+- **It wins over `window.renderScale` and the dynamic resolution**: while it is on they are ignored (the player's `renderScale` is kept
+  and applies again when `lowRes` is turned off).
+- **The upscalers are not used**: the picture is placed by `scaling` with `filter`, whatever `render.upscaler` says
+  (`window.upscaler.effectiveMode` is `stretch`). `display.scaleMode` is replaced by `scaling` for the picture.
+- **Keep the design's aspect equal to the low resolution's** (a 4:3 design for 320x240): the camera's view is the design's, so another
+  aspect shows the same view scaled unevenly to the low-resolution picture.
+- **`hud` `native` with another aspect**: under `integer` or `fit` the low picture is letterboxed inside the design image (bars
+  around it). The pointer stays in design pixels (the HUD and the UI are drawn at that size), and the camera queries follow the
+  picture: `camera.screenToWorld`, `camera.screenRay`, `camera.worldToScreen` and the world `Interactable` hit test map through the
+  picture's rectangle, so a click lands on the world point it shows. A pointer over a bar hits nothing in the world (a world
+  `Interactable` is not hovered or newly pressed there, but a press that began on the picture keeps its drag, so a slider goes on following the pointer onto the bar, `render.pick` lists only screen-space visuals there, `camera.at` gives null); `screenToWorld` and
+  `screenRay` still answer there, extending the view in a straight line. With `hud` `low`, `stretch`, or a design of the low
+  resolution's aspect there are no bars and nothing changes.
+- **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
+  with `hud` `native`); one taken at a scale (`scale`, `--render-scale`, the video recorder) is drawn without the low resolution, as
+  a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture. A recording at scale 1 shows the look and keeps the size of its first frame: if `window.lowRes` or `window.screen` changes the picture's size mid-run, the video stops there with a message in the report: the frames before the change are kept in the file, the run goes on to the end and exits 2.
+- **Cost**: the game is drawn at a smaller size, so it is cheaper; `hud` `native` adds one image of the design size.
+
+`render.supports` with `lowRes` is `supported` on every GPU backend (the sharp-bilinear filter is arithmetic on the texture
+coordinate of one read, so it has no row of its own).
+
+A CRT, LCD, composite or VHS look over this picture is `render.screen` ([RENDERING_SCREENS.md](rendering/RENDERING_SCREENS.md)): with `lowRes` on, its scanlines and pixel grid follow the pixels of this small picture.
+
 ## The spatial upscaler
 
 `mode: "spatial"` (`UpscaleImpl::Spatial`, `engine/render/shaders/upscale_spatial.glsl`) runs two fragment passes, on every
@@ -520,7 +569,7 @@ upscaler is not put back by itself: applying the preset again does.
 
 ## What a game can already ask
 
-`render.supports` with `motionVectors`, `spatialUpscaler`, `temporalUpscaler`, `metalfx`, `dlss`, `xess`, `fsr`, `dynamicResolution`, or `temporalAA`
+`render.supports` with `motionVectors`, `lowRes`, `spatialUpscaler`, `temporalUpscaler`, `metalfx`, `dlss`, `xess`, `fsr`, `dynamicResolution`, or `temporalAA`
 (the effect's row). `temporalAA`, `spatialUpscaler`, `temporalUpscaler` and `dynamicResolution` are `supported` on every GPU
 backend; `metalfx` is `supported` on Metal where the OS and the GPU have MetalFX (else false, with the reason: the OS version, the
 iOS simulator, the GPU, or the OpenGL/D3D11 backend of this build); `motionVectors` answers
@@ -533,6 +582,7 @@ the world, and `render.debug_view {"view":"motionVectors"}` shows it).
 | `motionVectors` | every GPU backend | RGBA16F render targets that blend and filter (`half`) |
 | `temporalUpscaler` | every GPU backend | nothing (RGBA16F history where the GPU can, else RGBA8, as the temporal antialiasing) |
 | `spatialUpscaler` | every GPU backend | nothing |
+| `lowRes` | every GPU backend | nothing (one fragment pass, plain texture reads) |
 | `dynamicResolution` | every GPU backend | nothing (the GPU time needs timer queries: Direct3D 11 and OpenGL; elsewhere the time between frames) |
 | `metalfx` | Metal only (macOS, iOS) | macOS 13 or iOS 16 or later and a GPU with the MetalFX scalers (`reason` names what is missing); the reactive mask needs macOS 14.4 / iOS 17.4, an older OS draws without it |
 | `dlss` | Windows: D3D12, Vulkan | an NVIDIA RTX GPU and Streamline installed (`factoria setup streamline`); `reason` names what is missing |

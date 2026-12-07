@@ -119,10 +119,27 @@ bool Engine::Impl::inject_named(const std::string& name, bool down, std::string*
 void Engine::Impl::apply_render_scale() {
     if (!renderer) return;
     renderer->set_scale_mode(project.scaleMode);
+    // The low resolution and the render scale are one change of the picture's size: the targets are made once, at the end (turning the low
+    // resolution off and setting the scale would make them twice).
+    renderer->begin_resolution_update();
+    // Low-resolution rendering (M80.1) is an absolute size: it wins over the render scale and the upscalers while it is on, and the renderer
+    // ignores both. A scale held as a size (--render-scale, the video recorder, a screenshot at a scale) is a picture of that many pixels, so the
+    // low resolution is off for it. With the HUD "native" the stage draws the HUD over the placed picture at the design size.
+    // The editor's game view draws this look too (what the author sees is what the player sees); only the dynamic factor is left out there.
+    render::LowResSettings lowRes = self->low_res();
+    const bool lowOn = lowRes.enabled && (playerScale || heldScale == 1.0);
+    lowRes.enabled = lowOn;
+    renderer->set_low_res(lowRes);
+    // A display screen is a picture of the design size (times a whole number): like the low resolution, it is off for a scale held as a size.
+    render::ScreenSettings screenSet = self->screen();
+    if (!(playerScale || heldScale == 1.0)) screenSet.mode = render::ScreenMode::None;
+    renderer->set_screen(screenSet);
     float scale = float(heldScale);
     float base = 0.0f;  // 0: no dynamic factor in `scale`
     bool stage = false;
-    if (playerScale || heldScale == 1.0) {
+    if (lowOn) {
+        stage = lowRes.hud == render::LowResHud::Native;
+    } else if (playerScale || heldScale == 1.0) {
         const render::UpscalerMode mode = renderer->effective_upscaler_mode();
         const render::UpscalerQuality quality = renderer->upscaler().quality;
         const float dyn = dynamic_factor();
@@ -133,6 +150,7 @@ void Engine::Impl::apply_render_scale() {
         stage = plan.stage;
     }
     renderer->set_render_scale(scale, base);
+    renderer->end_resolution_update();
     renderer->set_upscale_stage(stage);
     renderStale = true;
 }
@@ -338,6 +356,18 @@ void Engine::Impl::apply_project_settings() {
     if (!appliedProjectDynRes || *appliedProjectDynRes != project.dynamicResolution) {
         appliedProjectDynRes = project.dynamicResolution;
         self->set_dynamic_resolution(render::dynamic_resolution_to_json(project.dynamicResolution), "factoria.json");
+    }
+    // The low-resolution setting of factoria.json ("render.lowRes"), applied when it changes (a script's window.lowRes survives an unrelated
+    // reload). Always valid: load_project checked it.
+    if (!appliedProjectLowRes || *appliedProjectLowRes != project.lowRes) {
+        appliedProjectLowRes = project.lowRes;
+        self->set_low_res(render::low_res_to_json(project.lowRes), "factoria.json");
+    }
+    // The display screen of factoria.json ("render.screen"), applied when it changes (a script's window.screen survives an unrelated reload).
+    // Always valid: load_project checked it.
+    if (!appliedProjectScreen || *appliedProjectScreen != project.screen) {
+        appliedProjectScreen = project.screen;
+        self->set_screen(render::screen_to_json(project.screen), "factoria.json");
     }
     // The graphics preset of factoria.json ("render.graphicsPreset"), applied when it changes (a player's choice survives an unrelated
     // reload). After the upscaler: a preset writes it. Always valid: load_project checked it.
@@ -1210,6 +1240,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         return CameraMask::of(I.world, cam);
     });
 
+    // Over a bar of the low-resolution picture (hud "native") nothing of the world is under the pointer (the projection itself stays the
+    // plain extrapolated one: a drag that began on the picture keeps following the pointer).
+    I.ui.set_world_blocked([&I](const Vec2* pointer) {
+        Renderer* r = I.renderer.get();
+        return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
+    });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
     I.ui.set_page_aim(make_ui_page_aim(I));  // ...and the way back: where to click a widget only such a mesh shows
 
@@ -1895,8 +1931,13 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
     } guard{I, scale != I.heldScale};
     if (guard
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
+        I.renderer->begin_resolution_update();  // low resolution off and the new scale: the targets are made once
+        I.renderer->set_low_res(
+            {});  // a screenshot at a scale is that many pixels of the design: the low resolution is off for it (ScaleGuard)
+        I.renderer->set_screen({});  // likewise the display screen (ScaleGuard)
         I.renderer->set_upscale_stage(false);
         I.renderer->set_render_scale(float(scale));
+        I.renderer->end_resolution_update();
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
@@ -2245,6 +2286,24 @@ std::string Engine::set_upscaler(const Json& value, const std::string& where) {
     if (err.empty() && impl_->renderer) {
         impl_->renderer->set_upscaler(upscaler());
         impl_->apply_render_scale();  // the quality and the mode decide the render scale and the stage
+        impl_->renderStale = true;
+    }
+    return err;
+}
+
+std::string Engine::set_low_res(const Json& value, const std::string& where) {
+    std::string err = ScriptHost::set_low_res(value, where);
+    if (err.empty() && impl_->renderer) {
+        impl_->apply_render_scale();  // hands the setting to the renderer and decides the stage
+        impl_->renderStale = true;
+    }
+    return err;
+}
+
+std::string Engine::set_screen(const Json& value, const std::string& where) {
+    std::string err = ScriptHost::set_screen(value, where);
+    if (err.empty() && impl_->renderer) {
+        impl_->apply_render_scale();  // hands the setting to the renderer
         impl_->renderStale = true;
     }
     return err;
@@ -2639,6 +2698,9 @@ render::UpscalerCaps Engine::upscaler_caps() const {
     // The vendor SDK upscalers (DLSS, XeSS, FSR) stay false here: they need a renderer to probe the GPU and load the SDK library, so a
     // headless run reports spatial or temporal for them (M78).
     caps.pixelArt = impl_->project.scaleMode == ScaleMode::PixelPerfect;
+    // Low-resolution rendering draws no upscaler: stretch. A scale held as a size (--render-scale, the recorder) turns it off in apply_render_scale, but
+    // a size can only be held with a renderer (hold_render_scale refuses without one), so here the scale that will be used is always the player's.
+    caps.lowRes = low_res().enabled;
     return caps;
 }
 
@@ -2691,10 +2753,10 @@ Json Engine::render_stats_now() {
     j.erase("cpuMs");  // wall-clock: not for scripts that must stay reproducible
     j["textureMB"] = std::round(double(I.renderer->texture_bytes()) / (1024.0 * 1024.0) * 100.0) / 100.0;
     const double drawnScale =
-        I.renderer->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale)
-    j["width"] =
-        std::max(1, int(std::lround(I.renderer->target_width() * drawnScale)));  // the size of the picture drawn
-    j["height"] = std::max(1, int(std::lround(I.renderer->target_height() * drawnScale)));
+        I.renderer
+            ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to
+    j["width"] = std::max(1, I.renderer->render_width());  // the size of the picture drawn
+    j["height"] = std::max(1, I.renderer->render_height());
     j["renderScale"] = std::round(drawnScale * 1000.0) / 1000.0;
     const render::DynamicResolutionState dyn = dynamic_resolution_state();
     j["dynamicScale"] =

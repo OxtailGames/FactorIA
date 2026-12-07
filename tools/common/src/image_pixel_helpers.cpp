@@ -516,11 +516,25 @@ Json image_pixel_shade(const std::string& projectDir, const Json& a) {
 
 Json image_pixel_dither(const std::string& projectDir, const Json& a) {
     const char* cmd = "image.pixel.dither";
-    const std::string pattern = choice_arg(cmd, a, "pattern", {"checker", "bayer2", "bayer4", "bayer8"}, "bayer4");
-    const DitherPattern pat = pattern == "checker"  ? DitherPattern::Checker
-                              : pattern == "bayer2" ? DitherPattern::Bayer2
-                              : pattern == "bayer4" ? DitherPattern::Bayer4
-                                                    : DitherPattern::Bayer8;
+    if (a.contains("pattern") && a["pattern"].is_string()) {
+        const auto method = parse_dither_method(a["pattern"].get<std::string>());
+        if (method && is_error_diffusion(*method))
+            arg_error(cmd, "/pattern",
+                      "'" + a["pattern"].get<std::string>() +
+                          "' is error diffusion: it spreads the rounding error of a whole picture, and this command "
+                          "blends two colours with a fixed pattern.",
+                      "Use an ordered pattern (checker, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise), or "
+                      "quantize a picture with image.to_pixel_art / image.layer.convert and `dither`.");
+    }
+    const std::string pattern = choice_arg(
+        cmd, a, "pattern", {"checker", "bayer2", "bayer4", "bayer8", "bayer16", "clusteredDot", "blueNoise"}, "bayer4");
+    const DitherPattern pat = pattern == "checker"        ? DitherPattern::Checker
+                              : pattern == "bayer2"       ? DitherPattern::Bayer2
+                              : pattern == "bayer4"       ? DitherPattern::Bayer4
+                              : pattern == "bayer8"       ? DitherPattern::Bayer8
+                              : pattern == "bayer16"      ? DitherPattern::Bayer16
+                              : pattern == "clusteredDot" ? DitherPattern::ClusteredDot
+                                                          : DitherPattern::BlueNoise;
     const bool hasLevel = a.contains("level") && !a["level"].is_null(),
                hasGradient = a.contains("gradient") && !a["gradient"].is_null();
     if (hasLevel == hasGradient)
@@ -941,8 +955,7 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
             tw, th, src.width, src.height));
 
     const std::string method = choice_arg(cmd, a, "method", {"dominant", "average"}, "dominant");
-    const std::vector<std::string> dithers = {"none", "bayer2", "bayer4", "bayer8", "floydSteinberg", "atkinson"};
-    const std::string dither = choice_arg(cmd, a, "dither", dithers, "none");
+    const std::string dither = choice_arg(cmd, a, "dither", dither_method_names(), "none");
     if (method == "dominant" && dither != "none")
         arg_error(cmd, "/dither",
                   "`dither` needs \"method\":\"average\": the dominant method gives every pixel one palette colour of "
@@ -1210,7 +1223,8 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
         "too unless `onlyFilled`) a blend of palette colours made of pixels of exactly those colours, "
         "arranged by an ordered pattern. `colors` are 2 or more palette colours (or `ramp`: any colour of a "
         "declared ramp uses the whole ramp). Either `level` 0..1, the share of the second colour (bayer2 has "
-        "5 steps, bayer4 17, bayer8 65; checker alternates the two between a quarter and three quarters), or "
+        "5 steps, bayer4 17, bayer8 65, bayer16 257, clusteredDot 65 halftone dots, blueNoise no visible pattern; "
+        "checker alternates the two between a quarter and three quarters), or "
         "`gradient` {from [x,y], to [x,y]} in canvas pixels: the first colour at `from`, the last at `to`, "
         "the colours between spaced evenly and dithered into each other (with `ramp` the gradient runs from "
         "the lightest colour to the darkest). The patterns line up with the canvas, not with the layer, so "
@@ -1227,7 +1241,8 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
             "blended.\"},"
             "\"ramp\":{\"description\":\"Any palette colour of a declared ramp: use that whole ramp as the colours "
             "(dark to light; a gradient runs light to dark).\"},"
-            "\"pattern\":{\"type\":\"string\",\"enum\":[\"checker\",\"bayer2\",\"bayer4\",\"bayer8\"],\"default\":"
+            "\"pattern\":{\"type\":\"string\",\"enum\":[\"checker\",\"bayer2\",\"bayer4\",\"bayer8\",\"bayer16\","
+            "\"clusteredDot\",\"blueNoise\"],\"default\":"
             "\"bayer4\",\"description\":\"The ordered pattern that decides which pixels take the second colour.\"},"
             "\"level\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1,\"description\":\"A constant blend: the share "
             "of the second colour. Give this or `gradient`.\"},"
@@ -1334,7 +1349,8 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
         "pixel the commonest colour of the source pixels it covers, so edges stay crisp and no colour is a "
         "blend; \"average\" averages the covered area (a box filter with exact fractional edges, not "
         "bilinear) and then quantizes to the palette with the dither of image.layer.convert (`dither` none, "
-        "bayer2/4/8, floydSteinberg, atkinson; `strength`; `space` oklab or rgb). Art pixels under "
+        "bayer2/4/8/16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki; "
+        "`strength`; `space` oklab or rgb). Art pixels under "
         "`alphaThreshold` opaque (default 0.5) are transparent." FA_COMMAND_DETAILS
         "Then `orphans` (default true, but false with a `dither`, whose pixels would look stray) removes "
         "stray single pixels (image.pixel.cleanup) and `outline` (a palette colour, or \"darkest\" for the "
@@ -1363,10 +1379,11 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
             "\"method\":{\"type\":\"string\",\"enum\":[\"dominant\",\"average\"],\"default\":\"dominant\","
             "\"description\":\"dominant: palette colour first, then the commonest in each area. average: area average, "
             "then quantize (with an optional dither).\"},"
-            "\"palette\":{\"description\":\"The palette when the document has none (a list of colours or "
-            "\\\"style\\\"); it is written into the document.\"},"
-            "\"dither\":{\"type\":\"string\",\"enum\":[\"none\",\"bayer2\",\"bayer4\",\"bayer8\",\"floydSteinberg\","
-            "\"atkinson\"],\"default\":\"none\",\"description\":\"method average: how colours between palette colours "
+            "\"palette\":{\"description\":\"The palette when the document has none (a list of colours, a built-in "
+            "palette name such as \\\"pc16\\\", or \\\"style\\\"); it is written into the document.\"},"
+            "\"dither\":{\"type\":\"string\",\"enum\":" +
+            indexed::dither_enum_json() +
+            ",\"default\":\"none\",\"description\":\"method average: how colours between palette colours "
             "are mixed.\"},"
             "\"strength\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1,\"default\":1,\"description\":\"method "
             "average: how strong the dither is.\"},"

@@ -24,12 +24,12 @@ filter), each with when it runs and what it draws, are on the page [The passes o
 
 A game in the default gamma colour space with only bloom or only a colour filter gets exactly the passes it had before the stack
 existed (the old pictures are byte for byte the same). Exposure and tonemap decode the stored colours to light, work in linear
-light and encode back, so `exposureEv` +1 doubles the light, not the stored number. A stack without the ten effects below runs the
+light and encode back, so `exposureEv` +1 doubles the light, not the stored number. A stack without the eleven effects below runs the
 same code as before: they are switched on by a bit mask, so an effect that is off costs no sample and no arithmetic.
 
 ### The effects of the final pass
 
-Ten effects run in the `post` pass, in the order of this table (`render.supports {"feature": "<effect>"}` is true where this build
+Eleven effects run in the `post` pass, in the order of this table (`render.supports {"feature": "<effect>"}` is true where this build
 draws them). They work in display space (the encoded values the screen shows), the same on an SDR and on an HDR output, except the
 two that bend the picture and the pixelation, which move the place it is read from.
 
@@ -45,6 +45,44 @@ two that bend the picture and the pixelation, which move the place it is read fr
 | `pixelate` | `pixelateSize` | Every pixel of a block of `pixelateSize` design pixels shows the colour at the block's centre (the block grid starts at the top-left of the camera's rectangle of the picture, so a block cut by the right or bottom edge reads its centre clamped to the picture). It moves the place everything of the final pass reads (the lens, the grade, the vignette, the sharpen and the outline see the block centre, so the outline is blocky too); only the film grain and the dither stay per pixel. |
 | `posterize` | `posterizeLevels` | Each colour channel of the display value is cut to `posterizeLevels` evenly spaced values (`round(c * (n - 1)) / (n - 1)`), after the grading, the vignette, the sharpen and the outline. An HDR excess above white is kept as it is. The 1/255 dither is switched off while it is on, since it would move a value off its level. |
 | `filmGrain` | `filmGrainIntensity`, `Size`, `Animated`, `LuminanceResponse` | An integer hash noise added to the display value, weighted toward the mid tones by `LuminanceResponse` (1) or even (0). It is seeded by the engine's frame counter (`world.frame()`), so a recorded or replayed run gives the same grain; `filmGrainAnimated` false uses a fixed seed. It is added before the dither and the colour filter. |
+| `palette` | `paletteEnabled`, `palette`, `paletteDither`, `paletteDitherStrength`, `paletteDitherScale` | Every colour of the finished picture becomes the nearest colour of a small palette (see "The palette" below), after the grain and the flash and fade, before the colour filter. |
+
+### The palette
+
+`paletteEnabled` limits the picture to a fixed set of colours: a four-green handheld, black and white, a 16-colour computer, or a
+palette of your own. `palette` is a **built-in name** (`1bit`, `handheld4`, `grey4`, `grey8`, `pc16`, `rgb332`, `websafe216`) or the
+project path of a **palette file**: `.pal` (JASC), `.gpl` (GIMP), `.hex` (one `RRGGBB` per line) or a `.png` (its distinct colours,
+up to 256). It runs last of the display effects: after the film grain and after the flash and fade of `camera.flash` and
+`camera.fade`, before the colour filter. So the frame ends in exactly the palette's colours, and the player's colour filter
+(an accessibility setting) still acts on top of it. The one-step noise of the final pass that hides banding is off while the palette is
+on, since it would move a colour off the palette.
+
+- **Which colour is nearest.** The distance is measured in OKLab (it follows what the eye sees; sRGB distance picks greens too often).
+  The CPU builds a table once per palette that maps every colour to its nearest palette colour (a 64x64x64 grid for a palette of up to 64
+  colours, 32x32x32 for a bigger one); the final pass reads it with one lookup. Because the match is in OKLab, the grey where `1bit`
+  turns from black to white is about 0.39 of white, not 0.5.
+- **The dither.** `paletteDither` adds an offset, from the pixel's position alone (a still picture never flickers), before the lookup:
+  `none` (flat bands), `bayer2`, `bayer4`, `bayer8`, `bayer16` (a Bayer matrix of that size), `clusteredDot` (halftone dots) or `blueNoise`
+  (a 64x64 blue-noise texture from the engine: no visible pattern). `paletteDitherStrength` (0..1) scales the offset (1 spreads colours by
+  the step between the palette's colours) and `paletteDitherScale` is the size of a dither cell in design pixels (1 to 16), so it matches
+  a `pixelateSize` or a low render scale. **Error diffusion** (`floydSteinberg`, `atkinson` and the other names of `image.dither`) is
+  sequential and cannot run on the GPU: naming it is an error (in a scene file, `set_component`, `postprocess.set` and a script) that says
+  "use it in the image tools (image.dither ...); at runtime use bayer2, bayer4, bayer8, bayer16, clusteredDot or blueNoise".
+- **Volumes.** The name of the palette switches over when a volume's influence reaches 0.5 (two palettes cannot be mixed); the dither
+  strength, the scale and the other numbers blend smoothly, so a volume can fade the dither in before the palette changes.
+- **A palette that cannot be read** (a missing file, a malformed one, an unknown name) is logged once, with the line and a "did you mean",
+  and the effect is skipped: the rest of the stack still draws.
+- **Custom post passes** (docs/shaders/SHADERS_POST.md): `before:palette` puts a pass before the palette (its colours are then replaced
+  by the palette's). There is no `after:palette`: a pass after it would bring back colours that are not in the palette.
+- **Cost and memory.** Off, nothing: no table, no matrix, no sample. On, one table lookup in the `post` pass (plus one matrix read with a
+  dither). The table is 1 MB of video memory (128 KB above 64 colours) and the blue-noise or Bayer matrix a few KB; they are made when
+  a frame first uses them, kept while the palette is drawn, and released after about 120 drawn frames without it (a look that blinks
+  does not rebuild them). A palette file is read once and is limited to 16 MB.
+- **Backends.** The table is a 2D strip of 8 tiles (no 3D texture), so it works where WebGL2 and OpenGL ES 3 do. The CPU side and the
+  shader code are tested on macOS (Metal); OpenGL, D3D11 and the GLES3/WebGL2 variants are checked by CI only.
+  `render.supports {"feature": "palette"}` says whether this build draws it.
+- The looks `1bit` (black and white, blue noise) and `handheld4` (four greens, Bayer 4x4) switch it on in one command
+  (`postprocess.apply_preset`).
 
 ### Ambient occlusion and the other screen-space effects
 
@@ -129,7 +167,7 @@ pixel, else RGBA8):
 | `exposureMode` auto | 2 more (32x32 and 1x1) | a few KB |
 | `bloomEnabled`, `bloomRadius` 20 | 4 (`bloom-bright`, two blurs, `bloom-composite`) | two 320x180 targets, 0.9 MB |
 | `bloomEnabled`, `bloomRadius` 64 | 6 | four smaller targets, 0.6 MB |
-| colour grading, vignette, chromatic aberration, lens distortion, sharpen, pixelate, posterize or film grain, alone or together | 1 (`post`; sharpen shades the pixel's four neighbours too, about five times that part's work; the LUT one table lookup) | one full-size target |
+| colour grading, vignette, chromatic aberration, lens distortion, sharpen, pixelate, posterize, film grain or palette, alone or together | 1 (`post`; sharpen shades the pixel's four neighbours too, about five times that part's work; the LUT and the palette one table lookup each) | one full-size target, and for the palette a 1 MB table |
 | `outlineEnabled`, depth mode | 1 (`post`, reads 4 texels of the prepass) + `prepass` | one full-size target and the prepass image (16 bytes a pixel) |
 | `outlineEnabled`, sprite mode | 1 (`post`, up to 17 texels of the coverage) + `sprite-coverage` (the 2D batches again) | one full-size target and one RGBA8 image (4 bytes a pixel) |
 | everything on except outline, with a HUD | 8: auto exposure 2 + bloom 4 + `post` 1 + `color-filter` 1 (its own pass because the HUD went between) | the sum of the above |
@@ -167,7 +205,8 @@ Things to know:
   {"id", "preset"}` applies one: without `"keep": true` the look replaces every effect of the target with exactly its own (the
   volume's shape, size and priority stay), with it only the effects the look names change. The looks are data, not code
   (`engine/runtime/data/postprocess_presets.json`): `neutral` (everything off, the way back), `cinematic`, `retro`, `noir`, `dreamy`,
-  `vivid` and `horror`, built only from fields that exist. A look that names an effect this renderer does not draw
+  `vivid`, `horror`, `1bit` and `handheld4` (the palette looks), built only from fields that exist. The `retro` look is a camera effect (pixelate, posterize, lens distortion); a CRT, LCD, composite or
+  VHS display over the whole picture is the project setting `render.screen`, which no look turns on ([RENDERING_SCREENS.md](RENDERING_SCREENS.md)). A look that names an effect this renderer does not draw
   (`render.supports` says `false` with the reason: a GPU without float targets or without the depth prepass, say) still
   applies, and the answer says so: `notDrawn` lists them and `note` explains that their fields are stored and show where
   the renderer can draw them. `drawnChecked` is false when there is no renderer to ask

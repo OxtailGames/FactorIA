@@ -19,7 +19,10 @@
 //      coverage image, both read by texel from aux_tex), the pixelate (the position every step above reads is moved to the centre of
 //      its block, so the whole of 0 to 5 is evaluated once per block) and the posterize (levels per channel); the grain and the dither
 //      keep the real pixel
-//   6. the colour filter (PostProcess.colorFilter), on the encoded picture, the same filters as colorfilter.glsl
+//   6. the palette (M80, PostProcess.palette, bit 65536): every colour of the finished picture (flash and fade included) replaced by the nearest
+//      colour of a small palette, after an ordered dither offset that comes from the pixel's place alone; the dither of one 8-bit step is
+//      off while it runs, so the picture ends in exactly the palette's colours
+//   7. the colour filter (PostProcess.colorFilter), on the encoded picture, the same filters as colorfilter.glsl
 //
 // One pass per camera (M71-C3a): a camera that does not cover the whole picture draws this pass into the rectangle of its viewport (the
 // pass sets the viewport), reads the same rectangle of the source (rc, mask bit 2048) and runs every step above in camera-local
@@ -55,6 +58,8 @@ layout(binding=0) uniform texture2D tex;
 layout(binding=1) uniform texture2D expo_tex;    // the adapted exposure (1x1, EV = x + y, see exposure.glsl); a 1x1 white image when the exposure is not automatic
 layout(binding=2) uniform texture2D lut_tex;     // the colour grading LUT as a strip of slices (RGBA8, cube_lut.h); a 1x1 white image when there is none
 layout(binding=3) uniform texture2D aux_tex;     // the outline's image: the prepass (depth mode) or the sprite coverage (sprite mode); a 1x1 white image when there is none
+layout(binding=4) uniform texture2D pal_tex;     // the palette's nearest-colour table as a strip of slices (RGBA8, read by texel; palette_lut.h); a 1x1 white image when there is no palette
+layout(binding=5) uniform texture2D dither_tex;  // the ordered dither matrix (RGBA8, n x n, rank = r * 256 + g, read by texel); a 1x1 white image when there is no dither
 layout(binding=0) uniform sampler smp;           // nearest: the source has the size of the destination
 layout(binding=1) uniform sampler lin_smp;       // bilinear, clamp to edge: the lens and the LUT
 layout(binding=2) uniform sampler aux_smp;       // nearest, and read by texelFetch: the prepass is a float image that cannot be filtered
@@ -67,7 +72,7 @@ layout(binding=1) uniform post_params {
     vec4 h;         // the HDR tonemap (p.z = 1): x = headroom (how many times paper white), y = the scene value where the HDR curve leaves the SDR one, z = the SDR curve's slope there, w = its display value there
 };
 layout(binding=2) uniform post_fx_params {
-    vec4 ex;        // x = the effect mask (1 lens, 2 chromatic aberration, 4 grade, 8 LUT, 16 vignette, 32 sharpen, 64 grain, 128 outline (depth), 256 outline (sprite), 512 pixelate, 1024 posterize, 2048 the pass covers one camera's rectangle (rc), 4096 shockwave, 8192 heat haze, 16384 radial blur, 32768 flash / fade overlay; 0 = none), y = 1 when render targets are bottom-up (OpenGL), z = width / height, w = the grain's seed (a whole number below 2^24)
+    vec4 ex;        // x = the effect mask (1 lens, 2 chromatic aberration, 4 grade, 8 LUT, 16 vignette, 32 sharpen, 64 grain, 128 outline (depth), 256 outline (sprite), 512 pixelate, 1024 posterize, 2048 the pass covers one camera's rectangle (rc), 4096 shockwave, 8192 heat haze, 16384 radial blur, 32768 flash / fade overlay, 65536 palette; 0 = none), y = 1 when render targets are bottom-up (OpenGL), z = width / height, w = the grain's seed (a whole number below 2^24)
     vec4 ln;        // lens: x = k (the radius grows by 1 + k r^2), y = zoom, zw = the centre (screen uv, top-left origin)
     vec4 ab;        // x = the aberration (red and blue move by (uv - 0.5) * x), y = the sharpen weight of each neighbour (negative), z = the LUT contribution, w = contrast
     vec4 wb;        // rgb = white balance gains, w = saturation
@@ -86,6 +91,8 @@ layout(binding=2) uniform post_fx_params {
     vec4 hz[4];     // heat hazes (mask 8192), two vec4 each: [2i] = the region [x, y, w, h] (camera-local uv); [2i+1] = x strength (picture heights, 0 = unused), y ripples per picture height, z the phase (cycles)
     vec4 rb;        // the radial blur (mask 16384): xy = the centre (camera-local uv), z = the streak length (a tap reads the position pulled toward the centre by up to this fraction), w = taps (4 to 32)
     vec4 ov;        // the flash / fade overlay (mask 32768): rgb = the colour (display space), a = its opacity
+    vec4 pl;        // the palette (mask 65536): x = the table's size (cells per side), y = tiles across, z = the dither matrix's size n (a power of two; 0 = no dither), w = the dither cell in pixels
+    vec4 pm;        // x = the dither's amplitude (the strength times the spread of the palette: the colour offset of the matrix's extremes is +-0.5 of it)
     vec4 rc;        // the camera's rectangle in the picture (bit 2048 of the mask): xy = its top-left corner, zw = its size, as fractions of the picture, top-left origin; the pass draws into that rectangle of its target (viewport), so uv and everything below are camera-local
 };
 in vec2 uv;
@@ -512,6 +519,24 @@ vec3 apply_posterize(vec3 c) {
     return floor(b * n + 0.5) / n + (c - b);
 }
 
+// The palette (PostProcess.palette*, post_palette.h is the CPU form): the colour moved by the ordered dither of its pixel, then replaced by the
+// entry of the nearest-colour table at the nearest cell. `pix`: the pixel in the camera's own rectangle (top-left origin, whole numbers).
+vec3 apply_palette(vec3 c, vec2 pix) {
+    vec3 b = clamp(c, 0.0, 1.0);
+    int n = int(pl.z + 0.5);
+    if (n > 0) {
+        ivec2 cell = ivec2(floor((pix + 0.5) / pl.w)) & ivec2(n - 1);  // the pixel's centre: a pixel is never on the edge of a cell
+        vec2 rk = floor(texelFetch(sampler2D(dither_tex, smp), cell, 0).rg * 255.0 + 0.5);
+        float threshold = (rk.x * 256.0 + rk.y + 0.5) / float(n * n);
+        b = clamp(b + (threshold - 0.5) * pm.x, 0.0, 1.0);
+    }
+    int size = int(pl.x + 0.5);
+    int cols = int(pl.y + 0.5);
+    ivec3 g = ivec3(floor(b * float(size - 1) + 0.5));
+    ivec2 tile = ivec2(g.b % cols, g.b / cols);
+    return texelFetch(sampler2D(pal_tex, smp), tile * size + g.rg, 0).rgb;
+}
+
 void main() {
     int fm = int(ex.x + 0.5);
     int filter_mode = int(p.w + 0.5);
@@ -538,6 +563,9 @@ void main() {
     if ((fm & 64) != 0) c = apply_grain(c, s_pixel);
     // the flash and the fade of the camera (screen_fx.h): one colour over the finished picture
     if ((fm & 32768) != 0) c = mix(c, ov.rgb, ov.a);
+    // the palette (PostProcess.palette): the finished picture replaced by the colours of the palette, from the pixel of the camera's own
+    // rectangle; the dither of one 8-bit step below is off then (q.w = 0), the colour filter still follows
+    if ((fm & 65536) != 0) c = apply_palette(c, floor(flip_v(uv) * r.xy));
     // the dither of one 8-bit step (q.w: after a conversion or an effect), from the pixel as the top-left origin counts it on every backend;
     // an HDR output gets it too (its 10-bit swapchain bands in a dark gradient like an 8-bit one, a float16 one just gets a finer noise)
     if (q.w > 0.0) c += (dither_noise(flip_v(uv) * r.xy) - 0.5) * q.w;

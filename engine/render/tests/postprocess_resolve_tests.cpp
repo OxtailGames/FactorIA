@@ -232,6 +232,39 @@ TEST_CASE("resolve_post_stack: weight scales the volume, modes switch at one hal
     CHECK_FALSE(s.resolve().any());
 }
 
+TEST_CASE("resolve_post_stack: the palette name switches at one half, the dither strength and cell fade in") {
+    Scene s;
+    Entity v = s.volume("look");
+    PostProcess& p = s.pp(v);
+    p.paletteEnabled = true;
+    p.palette = "1bit";
+    p.paletteDither = PaletteDither::BlueNoise;
+    p.paletteDitherStrength = 0.8f;
+    p.paletteDitherScale = 5;
+    p.weight = 0.25f;
+    PostStack st = s.resolve();
+    CHECK(st.has(PostEffect::Palette));
+    CHECK(st.fx.palette == "handheld4");  // below one half the neutral name stays (a name cannot be halfway)
+    CHECK(st.fx.paletteDither ==
+          PaletteDither::Bayer4);  // an enum switches like the name (the neutral one is the default)
+    CHECK(st.fx.paletteDitherStrength == doctest::Approx(0.2f));  // 0 * 0.75 + 0.8 * 0.25
+    CHECK(st.fx.paletteDitherScale == 2);                         // 1 * 0.75 + 5 * 0.25 = 2, a whole number
+    p.weight = 0.5f;
+    st = s.resolve();
+    CHECK(st.fx.palette == "1bit");
+    CHECK(st.fx.paletteDither == PaletteDither::BlueNoise);
+    CHECK(st.fx.paletteDitherStrength == doctest::Approx(0.4f));
+    p.weight = 1.0f;
+    st = s.resolve();
+    CHECK(st.fx.palette == "1bit");
+    CHECK(st.fx.paletteDitherStrength == doctest::Approx(0.8f));
+    CHECK(st.fx.paletteDitherScale == 5);
+    // A volume that leaves the palette off never switches it off, and the camera's own palette is the base.
+    Entity other = s.volume("plain");
+    s.pp(other).priority = 5;
+    CHECK(s.resolve().has(PostEffect::Palette));
+}
+
 TEST_CASE("resolve_post_stack: a higher priority wins, whatever the order the components were made in") {
     for (int swap = 0; swap < 2; ++swap) {
         Scene s;
@@ -392,6 +425,7 @@ TEST_CASE("custom post passes: the display-referred places parse, the ones that 
         {"after:outline", PostSlot::AfterOutline},      {"before:posterize", PostSlot::AfterOutline},
         {"after:posterize", PostSlot::AfterPosterize},  {"before:filmGrain", PostSlot::AfterPosterize},
         {"after:filmGrain", PostSlot::AfterGrain},      {"before:colorFilter", PostSlot::AfterGrain},
+        {"before:palette", PostSlot::AfterGrain},
     };
     for (const auto& [name, slot] : places) {
         INFO(name);
@@ -414,6 +448,15 @@ TEST_CASE("custom post passes: the display-referred places parse, the ones that 
                                         : "before:colorFilter") != std::string::npos);
         CHECK(bad.error().hint.find("not supported") == std::string::npos);
     }
+}
+
+TEST_CASE("custom post passes: nothing goes after the palette, and the message says to go before it") {
+    auto bad = parse_custom_post_pass(Json::object({{"material", "m"}, {"position", "after:palette"}}), "/p");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("/p/position") != std::string::npos);
+    CHECK(bad.error().hint.find("is not a place") != std::string::npos);
+    CHECK(bad.error().hint.find("before:palette") != std::string::npos);
+    CHECK(bad.error().hint.find("colour filter") == std::string::npos);
 }
 
 TEST_CASE("custom post passes: the temporal antialiasing (M76) is no place, and the message names the ones that are") {
@@ -587,8 +630,8 @@ bool supported(const FeatureEnv& env, const char* name, std::string* why = nullp
 
 TEST_CASE("features: the table has the capabilities, the engine features and every post effect once") {
     const std::vector<std::string> names = feature_names();
-    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the effects
-    CHECK(names.size() == 4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + std::size_t(kPostEffectCount));
+    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the lowRes, retro3d and 5 display screen rows of M80 + the effects
+    CHECK(names.size() == 4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 2 + 5 + std::size_t(kPostEffectCount));
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
     for (const char* n : {"floatTargets", "r11g11b10", "linearColor", "hdrOutput", "sampledDepth", "computeShaders",
                           "postMaterials", "float32Targets"})
@@ -640,10 +683,28 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
     std::string why;
     CHECK(supported(full, "linearColor", &why));  // M71-B1: drawn on every GPU
     // The effects the renderer draws (M71-B4, C1, C2, C3b, D1, D2, D3a, D3b) answer true on a GPU that can; the others are planned.
-    const std::string_view drawn[] = {
-        "ssao",         "exposure",   "bloom",      "tonemap", "colorFilter", "lensDistortion", "chromaticAberration",
-        "colorGrading", "vignette",   "sharpen",    "outline", "pixelate",    "posterize",      "filmGrain",
-        "depthOfField", "motionBlur", "radialBlur", "ssr",     "fog",         "sunShafts",      "temporalAA"};
+    const std::string_view drawn[] = {"ssao",
+                                      "exposure",
+                                      "bloom",
+                                      "tonemap",
+                                      "colorFilter",
+                                      "lensDistortion",
+                                      "chromaticAberration",
+                                      "colorGrading",
+                                      "vignette",
+                                      "sharpen",
+                                      "outline",
+                                      "pixelate",
+                                      "posterize",
+                                      "filmGrain",
+                                      "palette",
+                                      "depthOfField",
+                                      "motionBlur",
+                                      "radialBlur",
+                                      "ssr",
+                                      "fog",
+                                      "sunShafts",
+                                      "temporalAA"};
     for (const std::string_view e : kPostEffectOrder) {
         CAPTURE(e);
         if (std::find(std::begin(drawn), std::end(drawn), e) != std::end(drawn)) {

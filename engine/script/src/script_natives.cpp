@@ -3015,8 +3015,10 @@ NATIVE(fset) {
             for (size_t i = 0; i < f.enumNames.size(); ++i)
                 if (to_lower(f.enumNames[i]) == s) found = static_cast<int>(i);
             if (found < 0) {
-                return throw_err(ctx, "invalid value '" + CStr(ctx, v).str() + "' for " + what + ". " +
-                                          did_you_mean(CStr(ctx, v).view(), f.enumNames));
+                std::string tail = did_you_mean(CStr(ctx, v).view(), f.enumNames);
+                for (const auto& [hintName, hint] : f.enumHints)
+                    if (to_lower(hintName) == s) tail = hint;
+                return throw_err(ctx, "invalid value '" + CStr(ctx, v).str() + "' for " + what + ". " + tail);
             }
             *static_cast<std::int32_t*>(p) = found;
             break;
@@ -4797,8 +4799,8 @@ NATIVE(cameraAt) {
     SETUP;
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     if (Renderer* r = I->host->renderer(); r && r->initialized() && !r->cameras().empty()) {
-        const Entity e = r->camera_at(sp);
-        if (!e.is_null() && W.alive(e)) return ent_val(ctx, e);
+        const Entity e = r->camera_at(sp);  // null over a bar of the low-resolution picture (hud "native")
+        return ent_val(ctx, !e.is_null() && W.alive(e) ? e : kNullEntity);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->cameras().empty()) {
         const Entity e = cs->camera_at(sp);
         if (!e.is_null() && W.alive(e)) return ent_val(ctx, e);
@@ -4978,6 +4980,28 @@ NATIVE(dynamicResolutionSet) {  // "" or the reason it did not happen
 NATIVE(upscalerSet) {  // "" or the reason it did not happen
     SETUP;
     const std::string err = I->host->set_upscaler(I->to_json(argc > 0 ? argv[0] : JS_UNDEFINED));
+    return JS_NewString(ctx, err.c_str());
+}
+
+NATIVE(lowResGet) {  // {enabled, width, height, scaling, filter, pixelAspect, hud}
+    SETUP;
+    return I->from_json(render::low_res_to_json(I->host->low_res()));
+}
+
+NATIVE(lowResSet) {  // "" or the reason it did not happen
+    SETUP;
+    const std::string err = I->host->set_low_res(I->to_json(argc > 0 ? argv[0] : JS_UNDEFINED));
+    return JS_NewString(ctx, err.c_str());
+}
+
+NATIVE(screenGet) {  // {mode, crt, lcd, composite, vhs}
+    SETUP;
+    return I->from_json(render::screen_to_json(I->host->screen()));
+}
+
+NATIVE(screenSet) {  // "" or the reason it did not happen
+    SETUP;
+    const std::string err = I->host->set_screen(I->to_json(argc > 0 ? argv[0] : JS_UNDEFINED));
     return JS_NewString(ctx, err.c_str());
 }
 
@@ -6640,6 +6664,10 @@ const Reg kRegs[] = {
     R(renderScaleSet, 1),
     R(upscalerGet, 0),
     R(upscalerSet, 1),
+    R(lowResGet, 0),
+    R(lowResSet, 1),
+    R(screenGet, 0),
+    R(screenSet, 1),
     R(dynamicResolutionGet, 0),
     R(dynamicResolutionSet, 1),
     R(graphicsPreset, 1),

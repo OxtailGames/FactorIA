@@ -5,10 +5,12 @@
 #include <format>
 
 #include "fa/core/strings.h"
+#include "fa/tooling/palette.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
 #include "image_edit.h"
 #include "image_frames.h"
+#include "image_indexed.h"
 #include "util.h"
 
 namespace fa::imgedit {
@@ -289,7 +291,24 @@ Image scale_nearest(const Image& src, int w, int h) {
 
 Json image_export(const std::string& projectDir, const Json& a) {
     const char* cmd = "image.export";
-    check_arg_keys(cmd, a, "", {"path", "out", "scale", "layer", "trim", "filter", "overwrite", "frame"});
+    check_arg_keys(cmd, a, "",
+                   {"path", "out", "scale", "layer", "trim", "filter", "overwrite", "frame", "indexed", "palette",
+                    "dither", "strength"});
+    const bool wantIndexed = arg_bool(a, "indexed", false);
+    if (!wantIndexed)
+        for (const char* key : {"palette", "dither", "strength"})
+            if (a.contains(key) && !a[key].is_null())
+                arg_error(cmd, std::string("/") + key,
+                          std::string("`") + key + "` only applies to an indexed PNG, and `indexed` is not true.",
+                          "Add \"indexed\": true, or drop `" + std::string(key) + "`.");
+    const auto given = [&](const char* key) { return a.contains(key) && !a[key].is_null(); };
+    if (wantIndexed && !given("palette") && (given("dither") || given("strength")))
+        arg_error(
+            cmd, given("dither") ? "/dither" : "/strength",
+            a.contains("palette")
+                ? "a dither maps colours to a palette, and `palette` is null, so there is nothing to map to."
+                : "a dither maps colours to a palette, and no `palette` is given.",
+            "Add `palette` (a built-in name, \"style\", a palette file or a list of colours), or drop the dither.");
     // `out` is judged first, before the document is opened and rendered: a path that may not be written fails without any work.
     const std::string outArg = arg_string(a, "out", true);
     auto outNorm = fs::normalize_checked(outArg);
@@ -374,9 +393,70 @@ Json image_export(const std::string& projectDir, const Json& a) {
         extra["filter"] = filter;
     }
     require_usable_manifest(projectDir);
-    write_layer_png(projectDir, *outNorm, d.rel, img, cmd, false);
+    Json indexedInfo;
+    if (wantIndexed) {
+        std::optional<Palette> argPalette;
+        DitherMethod method = DitherMethod::None;
+        if (a.contains("palette") && !a["palette"].is_null()) {
+            const Json& spec = a["palette"];
+            if (spec.is_string() && spec.get<std::string>() == "style") {
+                auto style = load_style_guide(projectDir);
+                if (!style.guide.palette || style.guide.palette->empty())
+                    arg_error(cmd, "/palette", "assets.json has no `style.palette`.",
+                              "Set style.palette, or give a built-in name (1bit, handheld4, grey4, grey8, pc16, "
+                              "rgb332, websafe216), a palette file or a list of colours.");
+                Palette p;
+                for (const auto& c : *style.guide.palette) p.colors.push_back({c[0], c[1], c[2], 255});
+                argPalette = std::move(p);
+            } else if (spec.is_string()) {
+                assets_detail::ProjectRootGuard root(projectDir);
+                auto read = read_palette(spec.get<std::string>());
+                if (!read) arg_error(cmd, "/palette", read.error().message, read.error().hint);
+                argPalette = std::move(*read);
+            } else {
+                assets_detail::ProjectRootGuard root(projectDir);
+                auto list = load_palette(spec);
+                if (!list) arg_error(cmd, "/palette", list.error().message, list.error().hint);
+                Palette p;
+                for (const auto& c : *list) p.colors.push_back({c[0], c[1], c[2], 255});
+                argPalette = std::move(p);
+            }
+            const std::string name = a.contains("dither") ? arg_string(a, "dither", false) : "none";
+            auto parsed = parse_dither_method(name);
+            if (!parsed) arg_error(cmd, "/dither", parsed.error().message, parsed.error().hint);
+            method = *parsed;
+        }
+        float strength = 1.0f;
+        if (a.contains("strength") && !a["strength"].is_null()) {
+            if (!a["strength"].is_number() || a["strength"].get<double>() < 0 || a["strength"].get<double>() > 1)
+                arg_error(cmd, "/strength",
+                          "`strength` must be a number from 0 to 1, got " + describe_json_value(a["strength"]) + ".",
+                          "1 is the full dither.");
+            strength = a["strength"].get<float>();
+        }
+        // The document's own palette is only read when no `palette` argument is given: a document without one is fine then.
+        Palette docPalette;
+        if (!argPalette) {
+            const PixelPalette docPal = indexed::load_doc_palette(projectDir, d.rel, d.json, false, cmd);
+            for (const auto& e : docPal.entries) docPalette.colors.push_back({e.rgb[0], e.rgb[1], e.rgb[2], 255});
+        }
+        const IndexedExport result = make_indexed_png(img, argPalette ? nullptr : &docPalette,
+                                                      argPalette ? &*argPalette : nullptr, method, strength, cmd);
+        write_layer_png_bytes(projectDir, *outNorm, d.rel, result.png, cmd, false);
+        indexedInfo = Json::object({{"colors", result.colours},
+                                    {"bitDepth", result.bitDepth},
+                                    {"palette", result.source},
+                                    {"transparency", [&] {
+                                         for (const PaletteColor& c : result.palette.colors)
+                                             if (c.a < 255) return true;
+                                         return false;
+                                     }()}});
+    } else {
+        write_layer_png(projectDir, *outNorm, d.rel, img, cmd, false);
+    }
     Json out = Json::object(
         {{"document", d.rel}, {"path", *outNorm}, {"width", img.width}, {"height", img.height}, {"scale", scale}});
+    if (wantIndexed) out["indexed"] = indexedInfo;
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();
     out["$image"] = Json::object({{"path", outPath->string()}, {"mimeType", "image/png"}});
     if (!warnings.empty()) out["warnings"] = warnings;
@@ -666,7 +746,15 @@ void register_edit_commands(CommandRegistry& registry, const std::string& projec
         "(pixel art) or bilinear; the default filter is nearest when "
         "assets.json style.pixelArt is true, else bilinear. `trim` crops to the pixels that show. The PNG is a plain "
         "copy, not baked from the document. Refuses to replace "
-        "an existing file unless overwrite is true. Example: "
+        "an existing file unless overwrite is true. With `indexed` true the PNG is an indexed one (colour type 3, "
+        "1/2/4/8 bits, "
+        "tRNS for transparency; the palette order is kept): its palette is `palette` when given (a built-in name such "
+        "as "
+        "pc16, \"style\", a .pal/.gpl/.hex file or a list of colours; each pixel takes the nearest colour, with an "
+        "optional "
+        "`dither`/`strength`), else the document's own palette (every pixel must be one of its colours), else the "
+        "picture's own colours in reading order; a picture with more than 256 colours is refused with the fix. "
+        "Example: "
         "{\"path\":\"assets/art/hero.image.json\",\"out\":\"assets/art/hero-x2.png\",\"scale\":2}",
         R"({"type":"object","required":["path","out"],"properties":{
           "path":{"type":"string","description":"The image document."},
@@ -675,7 +763,11 @@ void register_edit_commands(CommandRegistry& registry, const std::string& projec
           "layer":{"description":"Export only this layer or group (name or index path) instead of the whole picture."},
           "trim":{"type":"boolean","default":false,"description":"Crop to the pixels that are not transparent."},
           "filter":{"type":"string","enum":["nearest","bilinear"],"description":"How scale resamples. Default: nearest for pixel-art projects, else bilinear."},
-          "overwrite":{"type":"boolean","default":false,"description":"Replace `out` when it exists."}}})",
+          "overwrite":{"type":"boolean","default":false,"description":"Replace `out` when it exists."},
+          "indexed":{"type":"boolean","default":false,"description":"Write an indexed PNG (palette + 1/2/4/8-bit indices, tRNS for transparent entries). Palette: `palette`, else the document's palette, else the picture's colours (at most 256)."},
+          "palette":{"x-fa-path":"read","description":"indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), \"style\", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end."},
+          "dither":{"type":"string","description":"indexed + palette: a dither method (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki). Default none."},
+          "strength":{"type":"number","minimum":0,"maximum":1,"description":"indexed + dither: how strong the dither is."}}})",
         image_export);
 
     add("image.layer.add",

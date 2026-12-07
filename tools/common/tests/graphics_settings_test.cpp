@@ -820,3 +820,109 @@ TEST_CASE("ray tracing in the window: the lists, the support row, the preset's n
     g.rayTracing.shadows = render::RtShadows::Hard;
     CHECK(ray_tracing_preset_note(g).empty());
 }
+
+TEST_CASE("graphics settings: render.lowRes and render.screen are saved with only the keys that differ, read back and "
+          "read by the project loader") {
+    Dir d;
+    d.write(kBare);
+    GraphicsSettings g;
+    g.lowRes.enabled = true;
+    g.lowRes.width = 256;
+    g.lowRes.height = 224;
+    g.lowRes.filter = render::LowResFilter::SharpBilinear;
+    g.screen.mode = render::ScreenMode::Crt;
+    g.screen.crt.scanlines = 0.3f;
+    g.screen.lcd.tint = {0.5f, 0.75f, 0.25f};
+    REQUIRE(write_graphics_settings(d.str(), g).ok());
+    const Json file = Json::parse(d.read());
+    CHECK(file["render"]["lowRes"] ==
+          Json::parse(R"({"enabled":true,"width":256,"height":224,"filter":"sharpBilinear"})"));
+    // The sub-object keeps only its own differing keys, with the numbers a person would have written (not 0.30000001192092896).
+    CHECK(file["render"]["screen"] ==
+          Json::parse(R"({"mode":"crt","crt":{"scanlines":0.3},"lcd":{"tint":[0.5,0.75,0.25]}})"));
+    CHECK(d.read().find("0.3000000") == std::string::npos);
+    auto back = read_graphics_settings(d.str());
+    REQUIRE(back.ok());
+    CHECK(back->lowRes == g.lowRes);
+    CHECK(back->screen == g.screen);
+    auto project = load_project(d.str());
+    REQUIRE(project.ok());
+    CHECK(project->lowRes == g.lowRes);
+    CHECK(project->screen == g.screen);
+    // The defaults remove both keys and the empty render object.
+    REQUIRE(write_graphics_settings(d.str(), GraphicsSettings{}).ok());
+    CHECK(d.read() == kBare);
+}
+
+TEST_CASE("graphics settings: a wrong lowRes or screen value is named by pointer, and nothing is written") {
+    Dir d;
+    d.write(kBare);
+    GraphicsSettings g;
+    g.lowRes.width = 4;
+    g.screen.crt.vignette = 2.0f;
+    g.screen.crt.scanlines = std::nanf("");
+    const auto problems = check_graphics_settings(g);
+    REQUIRE(problems.size() >= 2);
+    bool width = false, vignette = false;
+    for (const auto& p : problems) {
+        if (p.pointer == "/render/lowRes/width") width = true;
+        if (p.pointer == "/render/screen/crt/vignette") vignette = true;
+    }
+    CHECK(width);
+    CHECK(vignette);
+    CHECK_FALSE(write_graphics_settings(d.str(), g).ok());
+    CHECK(d.read() == kBare);
+}
+
+TEST_CASE("project.graphics reads and writes the lowRes and screen keys, and only when they are given") {
+    Dir d;
+    d.write(kBare);
+    CommandRegistry registry;
+    register_graphics_settings_commands(registry, d.str());
+    auto r = registry.call("project.graphics", Json::object());
+    REQUIRE(r.ok);
+    CHECK(r.result["lowRes"]["enabled"] == false);
+    CHECK(r.result["lowRes"]["width"] == 320);
+    CHECK(r.result["screen"]["mode"] == "none");
+    CHECK(d.read() == kBare);
+
+    r = registry.call(
+        "project.graphics",
+        Json::parse(R"({"lowRes":{"enabled":true,"scaling":"fit"},"screen":{"mode":"crt","crt":{"curvature":0.25}}})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["written"] == true);
+    CHECK(r.result["lowRes"]["scaling"] == "fit");
+    CHECK(r.result["screen"]["mode"] == "crt");
+    CHECK(Json::parse(d.read())["render"]["screen"] == Json::parse(R"({"mode":"crt","crt":{"curvature":0.25}})"));
+    // A later call that names one key keeps the others.
+    r = registry.call("project.graphics", Json::parse(R"({"screen":{"crt":{"scanlines":0.8}}})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(Json::parse(d.read())["render"]["screen"] ==
+          Json::parse(R"({"mode":"crt","crt":{"scanlines":0.8,"curvature":0.25}})"));
+    CHECK(r.result["lowRes"]["enabled"] == true);
+    // The same values again write nothing.
+    const std::string before = d.read();
+    r = registry.call("project.graphics", Json::parse(R"({"lowRes":{"scaling":"fit"}})"));
+    REQUIRE(r.ok);
+    CHECK(r.result["written"] == false);
+    CHECK(d.read() == before);
+    // A wrong name is refused with a did-you-mean and writes nothing.
+    r = registry.call("project.graphics", Json::parse(R"({"screen":{"mode":"crtt"}})"));
+    CHECK_FALSE(r.ok);
+    CHECK(r.error.dump().find("crt") != std::string::npos);
+    CHECK(d.read() == before);
+}
+
+TEST_CASE("project.graphics: every property of lowRes and screen in the input schema has a description") {
+    CommandRegistry registry;
+    register_graphics_settings_commands(registry, ".");
+    const CommandInfo* info = registry.info("project.graphics");
+    REQUIRE(info);
+    const Json& props = info->inputSchema["properties"];
+    for (const char* block : {"lowRes", "screen"}) {
+        REQUIRE(props.contains(block));
+        CHECK_FALSE(props[block].value("description", std::string()).empty());
+        for (const auto& [key, field] : props[block]["properties"].items())
+            CHECK_MESSAGE(!field.value("description", std::string()).empty(), block, ".", key);
+    }
+}

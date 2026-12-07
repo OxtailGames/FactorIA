@@ -112,7 +112,7 @@ Readability: the picture shrunk to the size it has on screen (`onScreenPx`, the 
 | `paths` | array | no | Several pictures to check one by one and as a set (pixel density, outline, palette spread). Give this or `path`. |
 | `backgrounds` | array | no | What the picture is drawn over. Default: the camera clear colour and background sprites of the scenes that use it, else a light and a dark default. |
 | `onScreenPx` | any | no | The longer side of the sprite on screen, in screen pixels: a number, or a list of up to 4. Default: derived from the scenes (Sprite size, scale, camera) at a phone and a desktop screen. |
-| `style` | boolean | no | Judge the rules set in assets.json style (outline, lightDirection, texelsPerUnit, pixelArt, value, saturation, palette). False skips them. Default true. |
+| `style` | boolean | no | Judge the rules set in assets.json style (outline, lightDirection, texelsPerUnit, pixelArt, value, saturation, palette, maxColorsPerSprite). False skips them. Default true. |
 
 ## `assets.check_mix` (modifies state)
 
@@ -1038,7 +1038,7 @@ Write the flattened picture of a document, or one layer or group of it, to a PNG
 
 Capabilities: read, writeProject
 
-Draws the document at `path` (or only `layer`, by name or index path, with its masks, adjustments and effects but at full opacity and normal blend; the offsets of the groups around it count) and writes a PNG to `out`. `scale` resizes (0.01..16) with `filter` nearest (pixel art) or bilinear; the default filter is nearest when assets.json style.pixelArt is true, else bilinear. `trim` crops to the pixels that show. The PNG is a plain copy, not baked from the document. Refuses to replace an existing file unless overwrite is true. Example: {"path":"assets/art/hero.image.json","out":"assets/art/hero-x2.png","scale":2} Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame to export: the picture of that frame is written.
+Draws the document at `path` (or only `layer`, by name or index path, with its masks, adjustments and effects but at full opacity and normal blend; the offsets of the groups around it count) and writes a PNG to `out`. `scale` resizes (0.01..16) with `filter` nearest (pixel art) or bilinear; the default filter is nearest when assets.json style.pixelArt is true, else bilinear. `trim` crops to the pixels that show. The PNG is a plain copy, not baked from the document. Refuses to replace an existing file unless overwrite is true. With `indexed` true the PNG is an indexed one (colour type 3, 1/2/4/8 bits, tRNS for transparency; the palette order is kept): its palette is `palette` when given (a built-in name such as pc16, "style", a .pal/.gpl/.hex file or a list of colours; each pixel takes the nearest colour, with an optional `dither`/`strength`), else the document's own palette (every pixel must be one of its colours), else the picture's own colours in reading order; a picture with more than 256 colours is refused with the fix. Example: {"path":"assets/art/hero.image.json","out":"assets/art/hero-x2.png","scale":2} Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame to export: the picture of that frame is written.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1049,6 +1049,10 @@ Draws the document at `path` (or only `layer`, by name or index path, with its m
 | `trim` | boolean | no | Crop to the pixels that are not transparent. Default false. |
 | `filter` | string ["nearest","bilinear"] | no | How scale resamples. Default: nearest for pixel-art projects, else bilinear. |
 | `overwrite` | boolean | no | Replace `out` when it exists. Default false. |
+| `indexed` | boolean | no | Write an indexed PNG (palette + 1/2/4/8-bit indices, tRNS for transparent entries). Palette: `palette`, else the document's palette, else the picture's colours (at most 256). Default false. |
+| `palette` | any | no | indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), "style", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end. Path the command reads. |
+| `dither` | string | no | indexed + palette: a dither method (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki). Default none. |
+| `strength` | number | no | indexed + dither: how strong the dither is. |
 | `frame` | integer | no | Which frame of an animated document to export (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
 
 ## `image.frame.add` (modifies state)
@@ -1286,7 +1290,7 @@ Turn a layer into an indexed pixel-art layer (quantized to the palette, optional
 
 Capabilities: read, writeProject
 
-`to: "indexed"`: the layer, drawn alone with its masks, adjustments and effects, is cropped to what it shows and each visible pixel takes its nearest palette colour (OKLab by default, `space: "rgb"` for stored values) with an optional `dither` (none, bayer2, bayer4, bayer8, floydSteinberg, atkinson; ordered patterns line up with the canvas) at `strength` 0..1; pixels at least `alphaThreshold` (default 0.5) opaque are kept, the others become transparent; a pixel that already has a palette colour keeps it, so pixels -> indexed -> pixels loses nothing. The palette is the document's, else `palette` (written into the document), else the style palette. A layer made from an AI-made picture marks the new layer `ai: true`. Masks, adjustments and effects are drawn into the pixels. `to: "pixels"`: the indexed layer is written as a PNG (in <document>.layers/) and becomes a pixels layer, so blur, edit and paint work on it. Both directions keep the layer's name, visibility, opacity, blend and clip, and place it where it was. Result: the baked document, `layer`, `colorsUsed`, `region`, warnings and `$image` magnified with hard pixels. Example: {"path":"assets/art/hero.image.json","layer":"painted","to":"indexed","dither":"bayer4"}
+`to: "indexed"`: the layer, drawn alone with its masks, adjustments and effects, is cropped to what it shows and each visible pixel takes its nearest palette colour (OKLab by default, `space: "rgb"` for stored values) with an optional `dither` (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki; ordered patterns line up with the canvas) at `strength` 0..1; pixels at least `alphaThreshold` (default 0.5) opaque are kept, the others become transparent; a pixel that already has a palette colour keeps it, so pixels -> indexed -> pixels loses nothing. The palette is the document's, else `palette` (written into the document), else the style palette. A layer made from an AI-made picture marks the new layer `ai: true`. Masks, adjustments and effects are drawn into the pixels. `to: "pixels"`: the indexed layer is written as a PNG (in <document>.layers/) and becomes a pixels layer, so blur, edit and paint work on it. Both directions keep the layer's name, visibility, opacity, blend and clip, and place it where it was. Result: the baked document, `layer`, `colorsUsed`, `region`, warnings and `$image` magnified with hard pixels. Example: {"path":"assets/art/hero.image.json","layer":"painted","to":"indexed","dither":"bayer4"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1294,7 +1298,7 @@ Capabilities: read, writeProject
 | `layer` | any | yes | The layer to convert: its name or an index path like "1/0". |
 | `to` | string ["indexed","pixels"] | yes | indexed: palette-locked pixel art. pixels: a PNG layer. |
 | `palette` | any | no | to indexed: the palette to use when the document has none (a list of colours or "style"); it is written into the document. |
-| `dither` | string ["none","bayer2","bayer4","bayer8","floydSteinberg","atkinson"] | no | to indexed: how colours between palette colours are mixed. Default "none". |
+| `dither` | string ["none","bayer2","bayer4","bayer8","bayer16","clusteredDot","blueNoise","floydSteinberg","atkinson","sierra","sierraLite","burkes","jarvis","stucki"] | no | to indexed: how colours between palette colours are mixed. Default "none". |
 | `space` | string ["oklab","rgb"] | no | to indexed: how colour distance is measured. Default "oklab". |
 | `strength` | number | no | to indexed: how strong the dither is. Default 1. |
 | `alphaThreshold` | number | no | to indexed: pixels at least this opaque become palette colours, the rest transparent. Default 0.5. |
@@ -1412,6 +1416,36 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 | `ramps` | any | no | New ramps: [[colour, colour, ...], ...] darkest first, colours by index, name or "#rrggbb"; null removes them. |
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 
+## `image.palette.import` (modifies state)
+
+Since 0.46.0.
+
+Read a palette file (.pal, .gpl, .hex, a picture) or a built-in palette and return its colours; optionally keep it as a .hex file of the project.
+
+Capabilities: read, writeProject
+
+Reads `path`: the project-relative path of a JASC or RIFF .pal, a GIMP .gpl, a .hex/.txt list (one #rrggbb or #rrggbbaa per line, ";" comments) or a picture (its distinct colours in reading order, at most 256), or the name of a built-in palette. Returns the colours in file order as "#rrggbb" strings. With `out` (a .hex path) it also writes them as a hex list, the format every palette argument accepts by path (style.palette, quantize, dither, image.export {indexed:true}). A bad file is an error naming the file and the line. Refuses to replace `out` unless overwrite is true. Example: {"path":"assets/palettes/pico8.gpl","out":"assets/palettes/pico8.hex"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The palette file (.pal, .gpl, .hex, .txt, .png, .jpg, .bmp, .tga), project-relative, or a built-in palette name. Path the command reads. |
+| `out` | string | no | A project-relative .hex path to write the colours to. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it exists. Default false. |
+
+## `image.palette.list`
+
+Since 0.46.0.
+
+List the built-in colour palettes (1bit, handheld4, pc16, ...) with their colours.
+
+Capabilities: read
+
+Returns every built-in palette with its name, size and "#rrggbb" colours in order, and the palette file formats the commands read (.pal, .gpl, .hex, pictures). A built-in name is a valid palette wherever a command, a quantize or dither adjustment, an image document or style.palette takes one. `name` lists only that palette. Example: {"name":"pc16"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | List only this built-in palette (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216). |
+
 ## `image.palette.move` (modifies state)
 
 Since 0.16.0.
@@ -1507,7 +1541,7 @@ Fill a region of an indexed layer with a dithered blend of palette colours (Baye
 
 Capabilities: read, writeProject
 
-Writes into the region (`selection`, and/or `rect`, else the whole layer box; transparent pixels too unless `onlyFilled`) a blend of palette colours made of pixels of exactly those colours, arranged by an ordered pattern. `colors` are 2 or more palette colours (or `ramp`: any colour of a declared ramp uses the whole ramp). Either `level` 0..1, the share of the second colour (bayer2 has 5 steps, bayer4 17, bayer8 65; checker alternates the two between a quarter and three quarters), or `gradient` {from [x,y], to [x,y]} in canvas pixels: the first colour at `from`, the last at `to`, the colours between spaced evenly and dithered into each other (with `ramp` the gradient runs from the lightest colour to the darkest). The patterns line up with the canvas, not with the layer, so two layers dithered alike match. Frames: `frame` or `frames`.
+Writes into the region (`selection`, and/or `rect`, else the whole layer box; transparent pixels too unless `onlyFilled`) a blend of palette colours made of pixels of exactly those colours, arranged by an ordered pattern. `colors` are 2 or more palette colours (or `ramp`: any colour of a declared ramp uses the whole ramp). Either `level` 0..1, the share of the second colour (bayer2 has 5 steps, bayer4 17, bayer8 65, bayer16 257, clusteredDot 65 halftone dots, blueNoise no visible pattern; checker alternates the two between a quarter and three quarters), or `gradient` {from [x,y], to [x,y]} in canvas pixels: the first colour at `from`, the last at `to`, the colours between spaced evenly and dithered into each other (with `ramp` the gradient runs from the lightest colour to the darkest). The patterns line up with the canvas, not with the layer, so two layers dithered alike match. Frames: `frame` or `frames`.
 
  Result as image.pixel: the baked document, `region` {x,y,width,height} of the changed pixels (of the first frame), `changed`, `pixelsChanged`, `layer` and `$image` = the picture magnified with hard pixels (`previewScale`). Every pixel stays a palette colour: nothing is blended and there is no anti-aliasing. Example: {"path":"assets/art/sky.image.json","layer":"sky","colors":["sky-light","sky","sky-dark"],"gradient":{"from":[0,0],"to":[0,31]},"pattern":"bayer4"} Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame to change: the layer's cel for that frame is changed and the other frames keep what they show; `onion` ghosts the neighbouring frames in the returned picture. A layer this command creates (`create: true`, or `image.edit` copy/cut) shows only in `frame` when you give it and in every frame when you do not. A cel picture the edit leaves unread is deleted in the same save and listed in `removedFiles`.
 
@@ -1521,7 +1555,7 @@ Writes into the region (`selection`, and/or `rect`, else the whole layer box; tr
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 | `colors` | array | no | Two or more palette colours (index, name, single character or #rrggbb in the palette). With `level` the first two are blended. |
 | `ramp` | any | no | Any palette colour of a declared ramp: use that whole ramp as the colours (dark to light; a gradient runs light to dark). |
-| `pattern` | string ["checker","bayer2","bayer4","bayer8"] | no | The ordered pattern that decides which pixels take the second colour. Default "bayer4". |
+| `pattern` | string ["checker","bayer2","bayer4","bayer8","bayer16","clusteredDot","blueNoise"] | no | The ordered pattern that decides which pixels take the second colour. Default "bayer4". |
 | `level` | number | no | A constant blend: the share of the second colour. Give this or `gradient`. |
 | `gradient` | object | no | A blend along a direction: {from: [x, y], to: [x, y]} canvas pixels. Give this or `level`. |
 | `onlyFilled` | boolean | no | Only change pixels that already have a colour (leave transparent ones transparent). Default false. |
@@ -1874,7 +1908,7 @@ Turn a painted, generated or imported picture (a layer or a PNG) into palette-ex
 
 Capabilities: read, writeProject
 
-Takes `source` (a layer of the document of any kind: a pixels layer, a painted, generated or vector one, drawn alone with its masks and effects) or `png` (a PNG of the project), makes it `width` x `height` pixels (one keeps the proportions) or `pixelSize` source pixels per art pixel, and writes the result into the indexed layer `into` (created at the top, or replaced). `method`: "dominant" (default) turns every source pixel into its nearest palette colour (OKLab) first and gives each art pixel the commonest colour of the source pixels it covers, so edges stay crisp and no colour is a blend; "average" averages the covered area (a box filter with exact fractional edges, not bilinear) and then quantizes to the palette with the dither of image.layer.convert (`dither` none, bayer2/4/8, floydSteinberg, atkinson; `strength`; `space` oklab or rgb). Art pixels under `alphaThreshold` opaque (default 0.5) are transparent.
+Takes `source` (a layer of the document of any kind: a pixels layer, a painted, generated or vector one, drawn alone with its masks and effects) or `png` (a PNG of the project), makes it `width` x `height` pixels (one keeps the proportions) or `pixelSize` source pixels per art pixel, and writes the result into the indexed layer `into` (created at the top, or replaced). `method`: "dominant" (default) turns every source pixel into its nearest palette colour (OKLab) first and gives each art pixel the commonest colour of the source pixels it covers, so edges stay crisp and no colour is a blend; "average" averages the covered area (a box filter with exact fractional edges, not bilinear) and then quantizes to the palette with the dither of image.layer.convert (`dither` none, bayer2/4/8/16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki; `strength`; `space` oklab or rgb). Art pixels under `alphaThreshold` opaque (default 0.5) are transparent.
 
 Then `orphans` (default true, but false with a `dither`, whose pixels would look stray) removes stray single pixels (image.pixel.cleanup) and `outline` (a palette colour, or "darkest" for the darkest of each fill colour's ramp) adds a 4-connected outer outline. The palette is the document's, else `palette` (written into the document), else the style palette. The art lands where the source's pixels were (a PNG: at 0, 0) unless `x` / `y` say otherwise. `frame` chooses the frame whose cel receives it. Result: as image.pixel plus `sourceSize`, `size`, `at`, `colorsUsed`, `orphansFixed`, `outlinePixels`. Example: {"path":"assets/art/hero.image.json","source":"painting","into":"sprite","width":32,"outline":"darkest"} Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame whose cel receives the pixel art: the layer's cel for that frame is changed and the other frames keep what they show; `onion` ghosts the neighbouring frames in the returned picture. A layer this command creates (`create: true`, or `image.edit` copy/cut) shows only in `frame` when you give it and in every frame when you do not. A cel picture the edit leaves unread is deleted in the same save and listed in `removedFiles`.
 
@@ -1888,8 +1922,8 @@ Then `orphans` (default true, but false with a `dither`, whose pixels would look
 | `height` | integer | no | Height of the pixel art in pixels. |
 | `pixelSize` | integer | no | Source pixels per art pixel (4 turns 128 x 128 into 32 x 32). Instead of width / height. |
 | `method` | string ["dominant","average"] | no | dominant: palette colour first, then the commonest in each area. average: area average, then quantize (with an optional dither). Default "dominant". |
-| `palette` | any | no | The palette when the document has none (a list of colours or "style"); it is written into the document. |
-| `dither` | string ["none","bayer2","bayer4","bayer8","floydSteinberg","atkinson"] | no | method average: how colours between palette colours are mixed. Default "none". |
+| `palette` | any | no | The palette when the document has none (a list of colours, a built-in palette name such as "pc16", or "style"); it is written into the document. |
+| `dither` | string ["none","bayer2","bayer4","bayer8","bayer16","clusteredDot","blueNoise","floydSteinberg","atkinson","sierra","sierraLite","burkes","jarvis","stucki"] | no | method average: how colours between palette colours are mixed. Default "none". |
 | `strength` | number | no | method average: how strong the dither is. Default 1. |
 | `space` | string ["oklab","rgb"] | no | method average: how colour distance is measured. Default "oklab". |
 | `alphaThreshold` | number | no | Art pixels at least this opaque become palette colours, the rest transparent. Default 0.5. |
@@ -3210,12 +3244,12 @@ Skip style rules for a file, folder or glob (all rules, or only the rules you na
 
 Capabilities: read, writeProject
 
-Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets.check_art, project.validate) do not judge those rules for the asset. `path` is a project-relative file, a folder ending in a slash ("assets/ui/") or a glob ("assets/fx/**"). `rules` names the rules to skip: outline (outline.color, outline.width), value (value.min, value.max), saturation, lightDirection, texelsPerUnit, pixelArt (pixelArt.edges, pixelArt.colours), palette (palette.offShare); without `rules` every rule is skipped for the path (the old plain-path entry). Naming only the rules that do not fit keeps the others checking, so a real problem is not hidden. assets.check_art still checks a file you name, and lists what it left out under `styleSkipped` with the reason. To skip by kind of asset instead, give it a role: style.set_role or assets.set_provenance `role`. `remove: true` takes an entry (or, with `rules`, those rules of it) back. Example: {"path":"assets/art/flame.png","rules":["texelsPerUnit","lightDirection"]}
+Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets.check_art, project.validate) do not judge those rules for the asset. `path` is a project-relative file, a folder ending in a slash ("assets/ui/") or a glob ("assets/fx/**"). `rules` names the rules to skip: outline (outline.color, outline.width), value (value.min, value.max), saturation, lightDirection, texelsPerUnit, pixelArt (pixelArt.edges, pixelArt.colours), palette (palette.offShare), maxColorsPerSprite; without `rules` every rule is skipped for the path (the old plain-path entry). Naming only the rules that do not fit keeps the others checking, so a real problem is not hidden. assets.check_art still checks a file you name, and lists what it left out under `styleSkipped` with the reason. To skip by kind of asset instead, give it a role: style.set_role or assets.set_provenance `role`. `remove: true` takes an entry (or, with `rules`, those rules of it) back. Example: {"path":"assets/art/flame.png","rules":["texelsPerUnit","lightDirection"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Project-relative file, folder ending in a slash, or glob (* and ? stay inside a folder, ** crosses folders). |
-| `rules` | array | no | Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare. Omit for every rule. |
+| `rules` | array | no | Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare, maxColorsPerSprite. Omit for every rule. |
 | `remove` | boolean | no | Take the entry back (with `rules`: only those rules). Default false. |
 
 ## `style.set_role` (modifies state)

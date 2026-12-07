@@ -55,6 +55,13 @@ struct Gi2dFieldInfo {
 // The images of the upscale stage that live at the output size (M76 POL-UPSCALE): outTarget (the picture the
 // screen-space items are drawn over), its depth image, outFilterTarget (the colour filter after the items) and the
 // spatial upscaler's target.
+// The images of the text screen (render.screen.mode "text"): the glyph atlas, the picture of one texel per cell and the screen's own image; all
+// false / zero while the mode is not on.
+struct ScreenTextInfo {
+    bool atlas = false, cells = false, target = false, palette = false;
+    int atlasW = 0, atlasH = 0, cellsW = 0, cellsH = 0, cellW = 0, cellH = 0, glyphs = 0,
+        builds = 0;  // builds: atlases drawn so far
+};
 struct OutputTargetsInfo {
     bool out = false, outDepth = false, filter = false, spatial = false;
     int outW = 0, outH = 0, outSamples = 0;
@@ -193,6 +200,15 @@ struct RendererTestAccess {
     static int output_idle_frames();
     // M76 POL-UPSCALE: which of the output-size images the renderer holds now (valid, with their depth).
     static render::OutputTargetsInfo output_targets(Renderer& r);
+    // M80-P3b: the images the text screen holds now, and a switch that makes the next frame's screen images fail (as a GPU that cannot make them):
+    // the frame then shows the picture without the screen, the colour filter included.
+    static render::ScreenTextInfo screen_text(Renderer& r);
+    static void screen_fail_images(Renderer& r, bool fail);
+    // POLISH 2a: the next frame's screen_reserve works and its screen_prepare fails (a resize between update and the render that the GPU
+    // cannot make the images for); how many times create_targets ran; the id of the screen's image (0: none), to tell a kept image from a new one.
+    static void screen_fail_prepare(Renderer& r, bool fail);
+    static int target_builds(Renderer& r);
+    static std::uint64_t screen_image_id(Renderer& r);
     // M76-P4: the temporal upscaler: the jitter phases the last frame asked of its camera (0: the frame was not
     // jittered for it), the implementation the last frame's upscale stage used (render::UpscaleImpl as an int), and
     // whether its last resolve blended with the history.

@@ -239,7 +239,9 @@ Entity UiSystem::widget_at(const World& w, Vec2 design, Vec2 p, const VisualMeas
         surface
             ? ui_detail::interactable_items(w, design, measure, modal, surface->project, &surface->point, surface->mask)
             : ui_detail::interactable_items(w, design, measure, modal, project_, &p, mask_at(&p));
+    const bool blocked = !surface && !press_ && world_blocked(&p);
     for (const ui_detail::Item& it : candidates) {
+        if (blocked && it.custom && it.world) continue;
         if (!it.inScope || !item_contains(it, surface && it.world ? surface->point : p)) continue;
         if (ignore) {
             bool under = false;
@@ -469,6 +471,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     std::vector<Item> items = controls(w, design, modal);  // creation order
     for (Item& it : ui_detail::interactable_items(w, design, measure, modal, project_, &mouse, mask_at(&mouse)))
         items.push_back(std::move(it));
+    if (!press_ &&
+        world_blocked(&mouse))  // over a bar of the low-resolution picture: the world takes no new hover or press
+        for (Item& it : items)
+            if (it.custom && it.world) it.interactable = false;
     std::vector<Item> ordered = items;  // reading order: top, then left
     reading_order(ordered);
     // A page under the pointer (a render target shown on a mesh): its world-space Interactables are seen through the page's camera and

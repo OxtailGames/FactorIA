@@ -223,6 +223,8 @@ Plantillas disponibles:
 - `2d-empty`: una escena 2D vacía, solo con una cámara. Para empezar desde cero.
 - `2d-platformer`: plataformas con física, monedas, marcador y una cámara que sigue al jugador.
 - `3d-empty`: una escena 3D vacía, solo con una cámara en perspectiva.
+- `retro-2d`: un proyecto 2D con aspecto de consola: imagen de 320x240 en píxeles enteros, paleta de 16 colores y sprites de pixel art; una pantalla CRT está a una línea.
+- `retro-3d`: un proyecto 3D con el aspecto de las primeras consolas 3D: imagen de 320x240, vértices ajustados a la cuadrícula, texturas afines, filtro nearest, color de 15 bits y niebla lineal.
 
 `factoria templates` muestra las plantillas disponibles con su descripción.
 
@@ -446,7 +448,7 @@ Las claves y los valores fijos (`category`, `severity`) van en inglés, como en 
 | Motor: escenas, scripts de JavaScript, render 2D y 3D, física (incluidas plataformas de un sentido y tilemaps), partículas y capturas | Funciona en Linux, Windows (Direct3D 11) y macOS (Metal). El texto dibuja latín, griego, cirílico, hebreo y árabe con la fuente integrada, con shaping y de derecha a izquierda donde hace falta; otras escrituras necesitan una fuente que incluya el juego (`docs/TEXT.md`). Los juegos se pueden traducir a varios idiomas (`docs/LOCALIZATION.md`). El audio no se ha probado en el entorno de documentación |
 | CLI `factoria`: `new`, `templates`, `run`, `screenshot`, `test`, `validate`, `call`, `session`, `commands`, `api`, `mcp`, `ai`, `feedback`, `docs`, `export`, `setup` | Funciona en Linux, Windows y macOS |
 | `factoria editor` (editor visual) | Incluido en las builds de escritorio (`docs/EDITOR.md`, en inglés). Necesita pantalla. Las pruebas `editor_autotest_*` de ctest lo ejercitan de punta a punta en Linux (con `xvfb-run`) y macOS |
-| Plantillas de proyecto (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty` | Funciona |
+| Plantillas de proyecto (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d` | Funciona |
 | Servidor MCP para Claude Code y Codex (`factoria mcp`) | Funciona |
 | IA integrada con clave de API (`factoria ai`) | `doctor`, `providers` y `config` funcionan. `ai run` necesita una clave de API o una CLI instalada (Claude Code o Codex) |
 | Exportar juegos (`factoria export`) | Linux probado (`--platform linux`); la CI exporta un juego de Android y compila su APK. Windows, macOS, Android e iOS: ver `docs/EXPORTING.md` y `docs/MOBILE.md` |

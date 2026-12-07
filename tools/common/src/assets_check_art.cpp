@@ -892,9 +892,10 @@ Json check(const std::string& projectDir, const Json& a) {
     }
     Json styleJson = Json::object({{"applied", applyStyle && style.has_art_rules()}});
     if (applyStyle && !style.has_art_rules())
-        styleJson["note"] = "assets.json sets no style rule that a picture can be measured against (outline, "
-                            "lightDirection, texelsPerUnit, pixelArt, value, saturation, palette): only the checks "
-                            "that need no style ran. See docs/ASSETS.md, \"House style\".";
+        styleJson["note"] =
+            "assets.json sets no style rule that a picture can be measured against (outline, "
+            "lightDirection, texelsPerUnit, pixelArt, value, saturation, palette, maxColorsPerSprite): only the checks "
+            "that need no style ran. See docs/ASSETS.md, \"House style\".";
     if (!applyStyle) styleJson["note"] = "style: false: the house style was not applied.";
     if (!styleParse.problems.empty()) {
         Json pj = Json::array();
@@ -984,11 +985,11 @@ void register_check_art_command(CommandRegistry& registry, const std::string& pr
                                               "a list of up to 4. Default: derived from the scenes (Sprite size, "
                                               "scale, camera) at a phone and a desktop screen."}})},
                {"style",
-                Json::object(
-                    {{"type", "boolean"},
-                     {"default", true},
-                     {"description", "Judge the rules set in assets.json style (outline, lightDirection, "
-                                     "texelsPerUnit, pixelArt, value, saturation, palette). False skips them."}})}})}});
+                Json::object({{"type", "boolean"},
+                              {"default", true},
+                              {"description", "Judge the rules set in assets.json style (outline, lightDirection, "
+                                              "texelsPerUnit, pixelArt, value, saturation, palette, "
+                                              "maxColorsPerSprite). False skips them."}})}})}});
     mark_paths(info.inputSchema, "read", {"path"});
     registry.add(info, [projectDir](const Json& args) { return check(projectDir, args); });
     // Capabilities (capability.h): it keeps a measuring cache in .factoria/art-cache and a temporary screenshot in

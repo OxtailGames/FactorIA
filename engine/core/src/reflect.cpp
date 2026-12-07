@@ -380,6 +380,11 @@ Result<void> field_from_json(const FieldInfo& f, void* o, const Json& value) {
                 }
                 err = "unknown value \"" + s + "\".";
                 std::string tail = did_you_mean(s, f.enumNames);
+                for (const auto& [hintName, hint] : f.enumHints)
+                    if (iequals(hintName, s)) {
+                        tail = hint;
+                        break;
+                    }
                 return make_error("Field '" + f.name + "': " + err, tail);
             }
             if (value.is_number_integer() || value.is_number_unsigned()) {

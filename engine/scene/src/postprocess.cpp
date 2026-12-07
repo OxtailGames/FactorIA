@@ -45,6 +45,7 @@ const PostProcess& postprocess_neutral() {
         p.sunShaftsIntensity = 0.0f;
         p.radialBlurIntensity = 0.0f;
         p.temporalAASharpen = 0.0f;
+        p.paletteDitherStrength = 0.0f;
         return p;
     }();
     return neutral;
@@ -75,7 +76,7 @@ void register_postprocess_component(TypeRegistry& r) {
          "radialBlur, "
          "lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, "
          "outline, "
-         "pixelate, posterize, filmGrain, colorFilter (the last pass). Every effect is drawn; "
+         "pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; "
          "render.supports {\"feature\": \"<effect>\"} says whether this backend and GPU can run it (an effect "
          "needs float targets, a depth image or both) and why not. The lens distortion, "
          "the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the "
@@ -342,6 +343,49 @@ void register_postprocess_component(TypeRegistry& r) {
                "Only used when filmGrainEnabled. 0..1: 0 = the grain is as strong in black and white as in the "
                "midtones, 1 = none in pure black and pure white, strongest at mid grey (like film).")
         .range(0, 1)
+
+        // palette
+        .field(
+            "paletteEnabled", &PostProcess::paletteEnabled,
+            "Switches the palette on: every colour of the finished picture is replaced by the nearest colour of the "
+            "palette (nearest in OKLab, a space where the distance follows what the eye sees), after the grain and "
+            "before the colour filter, so the frame ends in exactly the palette's colours (a handheld console's four "
+            "greens, black and white, a 16-colour computer). The ordered dither (paletteDither) spreads the "
+            "colours that are not in the palette over neighbouring pixels. Cost: one lookup in a table the CPU "
+            "builds once per palette (1 MB of video memory, or 128 KB for a palette of more than 64 colours) and, "
+            "with a dither, one read of a small matrix texture, in the final pass; they are made when a frame first "
+            "uses them and released after about 120 drawn frames without one. The final pass's one-step noise "
+            "that hides banding is off while the palette is on, so the colours stay exactly the palette's. Error "
+            "diffusion (Floyd-Steinberg, Atkinson) cannot run on the GPU: dither a picture in the image tools "
+            "instead (image.dither).")
+        .asset_field(
+            "palette", &PostProcess::palette, "palette",
+            "Only used when paletteEnabled. A built-in palette (1bit, handheld4, grey4, grey8, pc16, rgb332, "
+            "websafe216) or the project path of a palette file: .pal (JASC), .gpl (GIMP), .hex (one RRGGBB per line) "
+            "or a .png (its distinct colours, up to 256). A name or file that is missing or malformed is logged "
+            "once and the effect is skipped. In a volume the name switches over when the influence reaches 0.5 "
+            "(two palettes cannot be mixed), while the dither strength fades.")
+        .enum_field(
+            "paletteDither", &PostProcess::paletteDither,
+            {"none", "bayer2", "bayer4", "bayer8", "bayer16", "clusteredDot", "blueNoise"},
+            "Only used when paletteEnabled. The ordered dither: none = the nearest colour only (flat bands), "
+            "bayer2 .. bayer16 = a Bayer matrix of that size (a regular cross-hatch; bigger = finer gradation), "
+            "clusteredDot = growing halftone dots like print, blueNoise = a 64x64 blue-noise texture (no visible "
+            "pattern, a little grainy). It adds an offset to the colour before the nearest-colour lookup, "
+            "from the pixel's position alone, so a still picture does not flicker.")
+        .enum_hint({"floydSteinberg", "atkinson", "sierra", "sierraLite", "burkes", "jarvis", "stucki"},
+                   "error diffusion is sequential: use it in the image tools (image.dither ...); at runtime use "
+                   "bayer2, bayer4, bayer8, bayer16, clusteredDot or blueNoise.")
+        .field("paletteDitherStrength", &PostProcess::paletteDitherStrength,
+               "Only used when paletteEnabled. 0..1: how much of the dither is applied. 1 spreads the colours by the "
+               "step between the palette's colours (about 1.26 / cube root of the colour count of the palette, at "
+               "most 1 of the range), 0 = none, the same as paletteDither none.")
+        .range(0, 1)
+        .field("paletteDitherScale", &PostProcess::paletteDitherScale,
+               "Only used when paletteEnabled and paletteDither is not none. Design pixels per dither cell, 1 to 16 "
+               "(so the pattern looks the same at any render scale): 1 = a cell per pixel, 4 = a chunky pattern that "
+               "matches a pixelate of size 4.")
+        .range(1, 16)
 
         // lensDistortion
         .field(

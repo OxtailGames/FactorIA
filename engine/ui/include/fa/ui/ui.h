@@ -131,6 +131,10 @@ struct UiDropHooks {
 // the scene's cameras (fa/scene/camera_query.h), which is also what a game without a GPU gets.
 using UiProjectFn = std::function<Vec2(Vec3 world, const Vec2* pointer)>;
 
+// True when the pointer is over a place where the world is not drawn (a bar around the low-resolution picture): no world-space Interactable
+// is hovered or newly pressed there. A press already in progress keeps its drag.
+using UiWorldBlockedFn = std::function<bool(const Vec2* pointer)>;
+
 // The Camera.showTags / hideTags of the camera that draws at `pointer` (null = the main camera), so world-space Interactables the
 // camera does not draw take no pointer. The runtime gives the renderer's camera; without one the UI uses the scene's cameras.
 using UiMaskFn = std::function<CameraMask(const Vec2* pointer)>;
@@ -260,6 +264,8 @@ public:
     void set_world_projection(UiProjectFn project) { project_ = std::move(project); }
     // The culling mask of the camera that draws at the pointer (see UiMaskFn). Empty = no world-space Interactable is hidden.
     void set_world_mask(UiMaskFn mask) { mask_ = std::move(mask); }
+    // Where no world-space Interactable can be newly hovered or pressed (see UiWorldBlockedFn). Empty = nowhere.
+    void set_world_blocked(UiWorldBlockedFn blocked) { blocked_ = std::move(blocked); }
     // How the pointer reaches a render target shown on a mesh (see UiSurfaceFn). Empty = never: Interactables are only seen through the
     // main camera. Under the pointer a page replaces the main view's world-space Interactables with the ones seen by the page's camera:
     // hover, click, press / release and slider drags work through it. Screen widgets still win over the page.
@@ -381,6 +387,8 @@ private:
     Entity prevHover_;     // the Interactable the pointer was over at the last update (ui.hover is sent on a change)
     UiProjectFn project_;
     UiMaskFn mask_;
+    UiWorldBlockedFn blocked_;
+    bool world_blocked(const Vec2* pointer) const { return blocked_ && blocked_(pointer); }
     UiSurfaceFn surface_;
     UiPageAimFn pageAim_;
     CameraMask mask_at(const Vec2* pointer) const { return mask_ ? mask_(pointer) : CameraMask{}; }

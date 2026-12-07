@@ -1236,6 +1236,7 @@ MaterialRef Assets::resolve_kind_material(const std::string& path, const Json& o
 
 void Assets::begin_material_frame() {
     ++useTick_;
+    drop_idle_palettes();
     drop_material_cache();
     materialResolves_ = 0;
     for (auto& [k, m] : materials_)

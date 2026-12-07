@@ -6,12 +6,79 @@
 
 namespace fa {
 
+render::LowResSize Renderer::Impl::low_size() const {
+    return render::low_res_size(lowRes, targetW, targetH, scaleMode == ScaleMode::Expand);
+}
+
+// Where the finished image lands in a window of fbW x fbH. The low-resolution picture sent straight to the window is placed by its own scaling
+// rule (render.lowRes.scaling, the pixel aspect); every other image is the design size (the render scale only changes how many texels it has,
+// and a display screen's image has a whole multiple of them) and is placed by the display's scale mode.
+Viewport Renderer::Impl::image_viewport(ScaleMode mode, int fbW, int fbH) const {
+    if (low_direct() && fbW > 0 && fbH > 0 && physW > 0 && physH > 0) {
+        const render::LowResPlacement p =
+            render::low_res_placement(lowRes.scaling, physW, physH, lowRes.pixelAspect, fbW, fbH);
+        if (p.w > 0 && p.h > 0) return {float(p.x), float(p.y), float(p.w), float(p.h), p.scaleY};
+    }
+    return compute_viewport(mode, fbW, fbH, targetW, targetH);
+}
+
+// Where the finished picture itself lands in the window: the pointer mapping uses this, so a click lands where the picture shows it. It is the
+// image of image_viewport, except that a display screen that placed the low-resolution picture inside its image (bars around it) maps the
+// design size onto the picture, as it does when the picture goes to the window itself. The bend of a CRT's tube is not part of it.
+Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) const {
+    const Viewport vp = image_viewport(mode, fbW, fbH);
+    if (!screenActive || !lowActive || physW <= 0 || physH <= 0) return vp;
+    const std::array<float, 4>& r = screenLayout.rect;
+    if (r[2] <= 0.0f || r[3] <= 0.0f || (r[2] >= 1.0f && r[3] >= 1.0f)) return vp;
+    const float w = vp.w * r[2], h = vp.h * r[3];
+    return {vp.x + vp.w * r[0], vp.y + vp.h * r[1], w, h, h / float(physH)};
+}
+
+// The rectangle of the design image the low-resolution picture fills when the upscale stage places it there (hud "native", stretch_upscale: the
+// same arguments). A screen (render.screen) places it in its own image and present_viewport maps the pointer onto the picture, so nothing here.
+bool Renderer::Impl::low_view_placement(render::LowResPlacement& place) const {
+    if (!lowActive || !upscaleStage || !low_staged() || screenLive || physW <= 0 || physH <= 0) return false;
+    place = render::low_res_placement(lowRes.scaling, physW, physH, lowRes.pixelAspect, targetW, targetH);
+    if (place.w <= 0 || place.h <= 0) return false;
+    return place.x != 0 || place.y != 0 || place.w != targetW || place.h != targetH;
+}
+
+Vec2 Renderer::Impl::pointer_to_view(Vec2 d) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return d;
+    return {(d.x - float(p.x)) * float(targetW) / float(p.w), (d.y - float(p.y)) * float(targetH) / float(p.h)};
+}
+
+Vec2 Renderer::Impl::view_to_pointer(Vec2 v) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return v;
+    return {float(p.x) + v.x * float(p.w) / float(targetW), float(p.y) + v.y * float(p.h) / float(targetH)};
+}
+
+bool Renderer::Impl::over_low_picture(Vec2 d) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return true;
+    return d.x >= float(p.x) && d.y >= float(p.y) && d.x < float(p.x + p.w) && d.y < float(p.y + p.h);
+}
+
 void Renderer::Impl::create_targets(int w, int h, bool settle) {
+    ++targetBuilds;
     destroy_targets();
     targetW = std::max(1, w);
     targetH = std::max(1, h);
-    physW = std::max(1, int(std::lround(double(targetW) * renderScale)));
-    physH = std::max(1, int(std::lround(double(targetH) * renderScale)));
+    if (lowActive) {
+        // An absolute size: the render scale is what it amounts to at the design size (the glyphs and the CameraViews follow it), the player's
+        // scale and the dynamic resolution are not read.
+        const render::LowResSize s = low_size();
+        physW = std::max(1, s.w);
+        physH = std::max(1, s.h);
+        renderScale = renderBaseScale = std::min(float(physW) / float(targetW), float(physH) / float(targetH));
+    } else {
+        renderScale = requestedScale;
+        renderBaseScale = requestedBase;
+        physW = std::max(1, int(std::lround(double(targetW) * renderScale)));
+        physH = std::max(1, int(std::lround(double(targetH) * renderScale)));
+    }
     make_game_targets();
     // A GPU can list a float format as renderable and still refuse these images: GLES3/WebGL2 with multisampling but without
     // EXT_color_buffer_float, a framebuffer the driver calls incomplete (sokol marks the image or the attachment view
@@ -176,6 +243,13 @@ void Renderer::Impl::destroy_targets() {
     finalEncoded = false;
     destroy_target(gpu.device(), filterTarget);
     destroy_target(gpu.device(), hudTarget);
+    // The display screen's images are made again at the next frame that has the screen on. A dynamic step moves only the size the picture is
+    // drawn at (the step never happens while the low resolution is on): the screen's image and the text cells follow the design size and stay,
+    // the history images hold the picture at the render size and go.
+    if (scaleStepOnly)
+        free_screen_history();
+    else
+        free_screen_targets();
     // The output-size images do not depend on the render size: a dynamic step keeps them (render_world frees them after
     // kOutputIdleFrames frames without the stage); the MetalFX images are made for the input size, so they go.
     if (scaleStepOnly) {

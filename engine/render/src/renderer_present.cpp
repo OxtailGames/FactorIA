@@ -130,7 +130,7 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
     }
     const gpu::Swapchain sc = acquired.value();
     im.scaleMode = mode;
-    Viewport vp = compute_viewport(mode, fbW, fbH, im.targetW, im.targetH);
+    Viewport vp = im.image_viewport(mode, fbW, fbH);
     PassDesc pass = PassDesc::for_swapchain(sc, device.environment_defaults());
     pass.label = "present";
     pass.colorLoad = gpu::LoadAction::Clear;  // the letterbox bars
@@ -146,13 +146,24 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
     b.vertexBuffers[0] = im.gpu.fullscreen_triangle();
     b.views[VIEW_blit_tex] = im.final_view();
     bool integer = mode == ScaleMode::PixelPerfect || std::fabs(vp.scale - std::round(vp.scale)) < 1e-3f;
-    b.samplers[SMP_blit_smp] = im.gpu.sampler(integer ? SamplerKind::Nearest : SamplerKind::Linear);
+    const bool lowDirect = im.low_direct();  // the low-resolution picture: its own filter (render.lowRes.filter)
+    // A display screen's image is a whole multiple of the design size (more texels than the window gets): it is scaled down with the linear filter.
+    const bool screenBig = im.screenActive && im.screenLayout.scale > 1;
+    b.samplers[SMP_blit_smp] = im.gpu.sampler(lowDirect                 ? low_res_sampler(im.lowRes.filter)
+                                              : (integer && !screenBig) ? SamplerKind::Nearest
+                                                                        : SamplerKind::Linear);
     list.set_bindings(b);
     blit_blit_vs_params_t u{};
     u.flip[0] = im.gpu.is_gl() ? 1.0f : 0.0f;
     list.set_uniforms(UB_blit_blit_vs_params, gpu::Range{&u, sizeof(u)});
     // The encode for the window's output (hdr_encode.h): sRGB within white, or scRGB, HDR10 (PQ) or EDR linear light.
-    const blit_blit_fs_params_t fu = im.present_params();
+    blit_blit_fs_params_t fu = im.present_params();
+    if (lowDirect && vp.w > 0 && vp.h > 0) {
+        render::LowResPlacement place;
+        place.scaleX = vp.w / float(im.physW);
+        place.scaleY = vp.h / float(im.physH);
+        low_res_sharp(fu, im.lowRes.filter, im.physW, im.physH, place);
+    }
     list.set_uniforms(UB_blit_blit_fs_params, gpu::Range{&fu, sizeof(fu)});
     list.draw(0, 3, 1);
     list.end_pass();

@@ -281,3 +281,34 @@ preparation pass too; `src/render_upscale_metalfx.*`, class `MetalFxPrep`) and t
   descriptor is not touched, the frame's mask is ignored and `Scaler::reactive_mask()` says so. The engine's `temporalAAReactiveScale` is not applied
   (MetalFX takes the mask as is, 0 its own judgement, 1 no history); `Scaler::reactive_encoded()` and the test accessors
   `mfx_reactive_enabled`, `mfx_reactive_frames` and `mfx_no_reactive` (hand none: the contrast) show what was handed over.
+
+## The palette (M80)
+
+The palette is the eleventh effect of the final pass (`PostEffect::Palette`, between `FilmGrain` and `ColorFilter`; shader mask bit 65536,
+`PostFxBit` / `kFxPalette`). In `post.glsl` it runs after the flash/fade overlay and before the 8-bit dither and the colour filter, in display
+space, so the cut final pass has it in its tail (`PostStage` tail). The dither of one 8-bit step is forced off while it is on (it would move a
+colour off the palette), like under the posterize.
+
+- **One lookup.** `src/post_palette.{h,cpp}` is the CPU side and the reference the tests compare the GPU with: `build_palette_lut` fills a
+  nearest-colour table (nearest in OKLab through `PaletteMatcher`, core) over a grid of 64^3 for a palette of up to 64 colours or 32^3 above,
+  laid out as a 2D strip of 8 tiles across (`fa_pal_tex` at binding 4: a 2D texture, so GLES3 and WebGL2 need no 3D texture); `palette_lut_lookup`,
+  `palette_dither_offset` and `dither_image` (the Bayer, clustered-dot and blue-noise matrices of core `dither.h`, `fa_dither_tex` at binding 5) are
+  the same arithmetic as the shader. The ordered offset is added before the lookup: `(threshold - 0.5) * strength * dither_spread(colours)`. The
+  uniforms are `pl` (table size, tiles across, matrix size or 0, cell in render pixels) and `pm.x` (the amplitude); the cell is
+  `floor((pixel + 0.5) / cell) & (n - 1)` with the pixel `floor(flip_v(uv) * size)` of the camera's rectangle.
+- **The cache.** `palette_assets.cpp` follows the LUT asset (`LutAsset`): `Assets::palette(name)` and `dither_matrix(kind)` make the textures on the
+  first frame that asks, a built-in name goes through `builtin_palette`, a file through `load_palette` (16 MB at most, path normalised through the
+  `fs` helpers), a failure is logged once with `note_failure` (a retry once, as the LUT) and `renderer_draw.cpp` then switches the effect off for
+  the frame (`pp.fx.palette = false`, `settle_custom`), so the rest of the stack draws. `begin_material_frame` calls `drop_idle_palettes`: a table
+  not used for `kPaletteKeepFrames` (120) drawn frames is released, so a frame without the effect owns no palette texture. The textures count in
+  `texture_bytes` and are rebuilt on a reload of the file (`assets.cpp`).
+- **Fields.** `PostProcess::palette*` are five ordinary fields: the resolver blends the numbers and switches the name (an asset field of type
+  `palette`, accepted by `validate.cpp` for the built-in names) and the dither enum at 0.5. The neutral strength is 0. An error-diffusion name is
+  refused by the generic `FieldInfo::enumHints` of reflection (`enum_hint`), which the scene loader, `set_component`, the post-process commands and
+  the script natives share, so the teaching message is written once.
+- **Custom passes.** `before:palette` is the same slot as `before:colorFilter` (`PostSlot::AfterGrain`); `after:palette` has no place, and
+  `why_refused` says so (a pass after it would bring back colours outside the palette).
+- **Tests.** `postfx_tests.cpp` checks the CPU (table, dither, the picture), `postfx_render_tests.cpp` the GPU against that reference (the shader's
+  source can differ by one 8-bit step, which moves a colour near a cell's edge: the comparison accepts the neighbour of the source colour, and
+  the goldens `palette_*.png` use `expect_golden_edges`, so a tie that the system's libm or a fused multiply-add decides the other way does not
+  fail them), and the lifetime of the textures. Only Metal runs here; OpenGL, D3D11 and the GLES3/WebGL2 variants are checked by CI.

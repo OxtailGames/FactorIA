@@ -5,13 +5,13 @@ import { world, storage, scene, i18n, window, game as engine, fa } from "factori
 import * as settings from "../scripts/settings.js";
 
 /** Opens the options of the menu scene on the Graphics tab with a gamepad; focus is on the tab. */
-function openGraphics() {
+function openGraphics(extraPost = {}) {
   scene.load("scenes/menu.scene.json");
   const pad = game.gamepad(0);
   game.step(2);
   world.spawn({
     id: "screen_fx",
-    components: { PostProcess: { bloomEnabled: true, vignetteEnabled: true, filmGrainEnabled: false, ssaoEnabled: true } },
+    components: { PostProcess: { bloomEnabled: true, vignetteEnabled: true, filmGrainEnabled: false, ssaoEnabled: true, ...extraPost } },
   });
   settings.applyPostProcess(); // as a scene's start does
   pad.tap("DpadDown"); // Options
@@ -217,6 +217,13 @@ function openRayTracing(supports = () => true) {
   game.click("gfx_rt_page");
   return pad;
 }
+// The sixth page: the retro display rows (from the fifth). `extraPost` is added to the scene's PostProcess (a palette, for the palette row).
+function openRetro(supports = () => true, extraPost = {}) {
+  settings.overrideRenderSupports(supports);
+  const pad = openGraphics(extraPost);
+  for (const id of ["gfx_page", "gfx_latency_page", "gfx_fg_page", "gfx_rt_page", "gfx_retro_page"]) game.click(id);
+  return pad;
+}
 const rayTracing = () => fa.call("render.ray_tracing");
 const restore = () => {
   settings.overrideRenderSupports(null);
@@ -227,6 +234,8 @@ const restore = () => {
   engine.graphics.preset("custom");
   settings.setLatency({ mode: "off", boost: false });
   settings.setFrameGeneration({ mode: "off", minBaseFps: 60 });
+  window.screen = { mode: "none", crt: { scanlines: 0.5, curvature: 0.1 } };
+  window.lowRes = { enabled: false, scaling: "integer", filter: "nearest" };
 };
 const frameGen = () => fa.call("render.frame_generation");
 const latency = () => fa.call("render.latency");
@@ -808,6 +817,189 @@ test("graphics settings: the saved ray tracing applies at the start, and an old 
     settings.apply();
     expect(rayTracing().enabled).toBe(false);
     expect(rayTracing().shadows).toBe("soft");
+  } finally {
+    restore();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------- the retro display rows (render.screen, render.lowRes, the palette)
+
+const screenSupports = (...modes) => (feature) => modes.some((m) => feature === `screen.${m}`);
+
+test("graphics page: the retro page opens from the ray tracing page and goes back, and its button is hidden where there is nothing to show", () => {
+  storage.set("settings", {});
+  openRayTracing(screenSupports("crt"));
+  try {
+    expect(world.find("gfx_retro_page").active).toBe(true);
+    game.click("gfx_retro_page");
+    expect(world.find("raytracing_section").active).toBe(false);
+    expect(world.find("retro_section").active).toBe(true);
+    game.click("gfx_retro_back");
+    expect(world.find("raytracing_section").active).toBe(true);
+    expect(world.find("retro_section").active).toBe(false);
+    game.click("gfx_retro_page");
+    game.click("tab_video");
+    game.click("tab_graphics");
+    expect(world.find("graphics_section").active).toBe(true);
+    expect(world.find("retro_section").active).toBe(false);
+    // A renderer that can draw none of it: no row, so no button.
+    settings.overrideRenderSupports(() => false);
+    game.click("tab_video");
+    game.click("tab_graphics");
+    game.click("gfx_page");
+    game.click("gfx_latency_page");
+    game.click("gfx_fg_page");
+    game.click("gfx_rt_page");
+    expect(world.find("gfx_retro_page").active).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+test("graphics page: the screen modes offered are the ones this renderer can draw, an unknown row is hidden, and the choice applies and is saved", () => {
+  storage.set("settings", {});
+  openRetro(screenSupports("crt", "vhs", "text")); // "text" is a candidate: it shows up only when the engine has the mode (and its row)
+  try {
+    expect(settings.screenModes()).toEqual(["none", "crt", "vhs", "text"]);
+    expect(world.find("gfx_rs_mode").active).toBe(true);
+    expect(world.find("gfx_lr_scaling").active).toBe(false); // the game does not draw at a low resolution
+    expect(world.find("gfx_palette").active).toBe(false); // and has no palette
+    expect(world.find("gfx_rs_scan").active).toBe(false); // the CRT's sliders belong to the crt mode
+    expect(window.screen.mode).toBe("none");
+    game.click("gfx_rs_mode");
+    expect(window.screen.mode).toBe("crt");
+    expect(saved().screen).toEqual({ mode: "crt" });
+    expect(button("gfx_rs_mode").text).toBe(i18n.t("options.gfx.rsMode", { mode: i18n.t("options.gfx.rs.crt") }));
+    expect(world.find("gfx_rs_scan").active).toBe(true);
+    expect(world.find("gfx_rs_curve").active).toBe(true);
+    game.setSlider("gfx_rs_scan", 0.8);
+    game.step(1);
+    expect(window.screen.crt.scanlines).toBeCloseTo(0.8, 2);
+    expect(saved().screen.scanlines).toBeCloseTo(0.8, 2);
+    expect(world.find("gfx_rs_scan").get("Slider").label).toBe(i18n.t("options.gfx.rsScan", { percent: 80 }));
+    game.setSlider("gfx_rs_curve", 0);
+    game.step(1);
+    expect(window.screen.crt.curvature).toBe(0);
+    expect(saved().screen.curvature).toBe(0);
+    game.click("gfx_rs_mode"); // next supported one: lcd and composite are not offered
+    expect(window.screen.mode).toBe("vhs");
+    expect(world.find("gfx_rs_scan").active).toBe(false);
+    game.click("gfx_rs_mode"); // text: the engine has the mode, so it applies and is saved like the others
+    expect(window.screen.mode).toBe("text");
+    expect(saved().screen.mode).toBe("text");
+  } finally {
+    restore();
+  }
+});
+
+test("graphics page: with only one screen mode that works (none) the screen row is hidden", () => {
+  storage.set("settings", {});
+  window.lowRes = { enabled: true, width: 320, height: 240 }; // something else on the page, so that its button is shown
+  openRetro((feature) => feature === "lowRes");
+  try {
+    expect(settings.screenModes()).toEqual(["none"]);
+    expect(world.find("gfx_rs_mode").active).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+test("graphics page: the pixel scaling and filter rows follow a game that draws at a low resolution, apply at once and are saved", () => {
+  storage.set("settings", {});
+  openRetro((feature) => feature === "lowRes" || feature === "screen.crt"); // the screen row keeps the page's button shown
+  try {
+    expect(world.find("gfx_lr_scaling").active).toBe(false); // the game's low resolution is off
+    window.lowRes = { enabled: true, width: 320, height: 240 };
+    game.click("gfx_retro_back");
+    game.click("gfx_retro_page"); // opening the page asks again
+    expect(world.find("gfx_lr_scaling").active).toBe(true);
+    expect(world.find("gfx_lr_filter").active).toBe(true);
+    expect(button("gfx_lr_scaling").text).toBe(i18n.t("options.gfx.lrScaling", { value: i18n.t("options.gfx.lrs.integer") }));
+    game.click("gfx_lr_scaling");
+    expect(window.lowRes.scaling).toBe("fit");
+    expect(saved().lowRes).toEqual({ scaling: "fit" });
+    game.click("gfx_lr_scaling");
+    expect(window.lowRes.scaling).toBe("integer");
+    game.click("gfx_lr_filter");
+    expect(window.lowRes.filter).toBe("sharpBilinear");
+    expect(saved().lowRes).toEqual({ scaling: "integer", filter: "sharpBilinear" });
+    expect(window.lowRes.enabled).toBe(true); // the page never turns the game's low resolution on or off
+    expect(window.lowRes.width).toBe(320);
+    // A renderer without the lowRes row hides them even when the game has it on.
+    settings.overrideRenderSupports(() => false);
+    expect(settings.lowResAvailable()).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+test("graphics page: the palette switch only turns off the palette the game's scene has, and the choice is saved", () => {
+  storage.set("settings", {});
+  openRetro((feature) => feature === "palette", { paletteEnabled: true, palette: "pc16" });
+  try {
+    expect(world.find("gfx_palette").active).toBe(true);
+    const toggle = () => world.find("gfx_palette").get("Toggle");
+    expect(toggle().value).toBe(true);
+    game.click("gfx_palette");
+    expect(fx().paletteEnabled).toBe(false);
+    expect(saved().palette).toBe(false);
+    expect(toggle().value).toBe(false);
+    expect(settings.gamePaletteDefined()).toBe(true); // still the game's own palette that is offered back
+    game.click("gfx_palette");
+    expect(fx().paletteEnabled).toBe(true);
+    expect(saved().palette).toBe(null);
+    // A scene the player's save follows: off again after a new scene's PostProcess is applied.
+    game.click("gfx_palette");
+    settings.applyPostProcess();
+    expect(fx().paletteEnabled).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+test("graphics page: a scene with no palette, or a renderer that cannot draw one, has no palette row, and the switch never turns one on", () => {
+  storage.set("settings", { graphics: { palette: false } });
+  openRetro((feature) => feature === "palette" || feature === "screen.crt"); // the scene's PostProcess has no palette
+  try {
+    expect(world.find("gfx_palette").active).toBe(false);
+    expect(fx().paletteEnabled).toBe(false);
+    settings.applyPostProcess();
+    expect(fx().paletteEnabled).toBe(false);
+  } finally {
+    restore();
+  }
+  storage.set("settings", {});
+  openRetro((feature) => feature === "screen.crt", { paletteEnabled: true, palette: "pc16" });
+  try {
+    expect(world.find("gfx_palette").active).toBe(false); // the build does not draw palettes
+  } finally {
+    restore();
+  }
+});
+
+test("graphics settings: the saved retro choices apply at the start, and an old save changes nothing", () => {
+  storage.set("settings", { graphics: { screen: { mode: "crt", scanlines: 0.7 }, lowRes: { scaling: "fit" } } });
+  settings.overrideRenderSupports(() => true);
+  try {
+    expect(settings.load().graphics.screen).toEqual({ mode: "crt", scanlines: 0.7 });
+    settings.apply();
+    expect(window.screen.mode).toBe("crt");
+    expect(window.screen.crt.scanlines).toBeCloseTo(0.7, 2);
+    expect(window.lowRes.scaling).toBe("fit");
+    // A mode this renderer cannot draw (a save made on another machine) is left alone.
+    window.screen = { mode: "none" };
+    settings.overrideRenderSupports(() => false);
+    settings.apply();
+    expect(window.screen.mode).toBe("none");
+    // A save of an older kit has none of the keys: the game's own settings stay.
+    settings.overrideRenderSupports(() => true);
+    window.screen = { mode: "lcd" };
+    storage.set("settings", { volume: { music: 0.3 }, graphics: { quality: "low", effects: {} } });
+    expect(settings.load().graphics.screen).toEqual({});
+    expect(settings.load().graphics.lowRes).toEqual({});
+    expect(settings.load().graphics.palette).toBe(null);
+    settings.apply();
+    expect(window.screen.mode).toBe("lcd");
   } finally {
     restore();
   }

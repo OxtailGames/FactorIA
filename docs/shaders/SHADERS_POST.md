@@ -83,18 +83,18 @@ prepass. A scene with no mesh in view gives 60000 and `vec3(0)` everywhere. A GP
   | `after:sharpen`, `before:outline` | after the sharpen, before the outline |
   | `after:outline`, `before:posterize` | after the outline, before the posterize |
   | `after:posterize`, `before:filmGrain` | after the posterize, before the film grain |
-  | `after:filmGrain`, `before:colorFilter` | after the film grain, before what the frame draws last (a flash or fade overlay, the dither, the colour filter) |
+  | `after:filmGrain`, `before:palette`, `before:colorFilter` | after the film grain, before what the frame draws last (a flash or fade overlay, the palette, the dither, the colour filter); `before:palette` is the same place as `before:colorFilter`, written for a pass whose colours the palette then replaces |
 
   A position that names an effect but is not a place (`before:ssao`: the ambient occlusion is part of the scene's own pass;
   `after:depthOfField`; `after:exposure`; `before:pixelate` and `after:pixelate`: the pixelate is not a step of its own;
-  `after:colorFilter`: the colour filter is the last thing the frame draws) is refused with the reason and the ones that work.
+  `after:colorFilter` and `after:palette`: the colour filter and the palette are the last things the frame draws, so a pass goes before them) is refused with the reason and the ones that work.
   Passes at the same place run in **array order**, each reading the picture the one before wrote; places run in the order of the
   table, whatever the order of the array. An effect that is off does not change where the others go.
 - **The display-referred places cut the final pass.** The exposure, the lens effects, the tonemap, the grading, the vignette, the
-  sharpen, the outline, the posterize and the grain are one pass of the engine (`post.glsl`). Only where an entry sits at one of
+  sharpen, the outline, the posterize, the grain and the palette are one pass of the engine (`post.glsl`). Only where an entry sits at one of
   these places, that pass is drawn in two pieces: the effects before the place into an image, your pass(es), then the effects after
   it into the frame. A frame with no entry there draws the same one pass as always, at the same cost. What runs in the last piece
-  is what the frame draws last: a flash or fade overlay, the dither of one 8-bit step (not when the posterize is on) and the
+  is what the frame draws last: a flash or fade overlay, the palette, the dither of one 8-bit step (not when the posterize or the palette is on) and the
   colour filter. Things to know: the **pixelate** applies to every piece, so the picture is blocky again after your pass, and the
   **sharpen** after your pass compares a pixel with its neighbours in the picture your pass left. With the pixelate on and a cut
   before the sharpen, that picture is already blocky, so the sharpen finds no difference inside a block and only works on the

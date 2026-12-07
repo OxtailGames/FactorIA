@@ -101,6 +101,9 @@ constexpr std::string_view gpu_vendor_name(GpuVendor v) {
 struct UpscalerCaps {
     bool pixelArt =
         false;  // ScaleMode::PixelPerfect (integer scaling, Nearest): hard pixel edges are kept, nothing is filtered
+    // render.lowRes is on (M80.1, fa/render/lowres.h): the picture is drawn at an absolute size and scaled by its own filter (nearest, sharp bilinear,
+    // linear), so no upscaler runs: the effective mode is stretch.
+    bool lowRes = false;
     bool spatial = true;    // the "spatialUpscaler" row of render.supports: true wherever there is a GPU
     bool temporal = false;  // the "temporalUpscaler" row (M76 P4): the TAA shaders compiled and its histories fit
     bool multiCamera =
@@ -134,6 +137,7 @@ MetalFxHere metalfx_available_here();
 
 // The mode the renderer really draws with, so reading the setting back never lies:
 //  - pixel art (`caps.pixelArt`): always stretch (Nearest); a filter would blur the pixels the game keeps hard;
+//  - low-resolution rendering (`caps.lowRes`, render.lowRes): always stretch, with the filter of render.lowRes;
 //  - stretch: stretch;
 //  - spatial: spatial, stretch where the backend cannot draw it (`caps.spatial` false: no GPU);
 //  - temporal and metalfx: themselves when drawable, else the next best this GPU can draw (metalfx -> temporal -> spatial); temporal

@@ -222,7 +222,25 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_uv_scale;           // xy
     vec4 fa_time;               // x = seconds of game time since the scene started
     vec4 fa_lm_so;              // the lightmap rectangle of the entity drawn: page uv = lightmap uv * xy + zw; x = 0 = not lightmapped
+    vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = the vertex snap grid's height in pixels (0 = off), y = the picture's
+                                // aspect (width / height), z = 1 for affine texture mapping (the fragment stage undoes the perspective), w = 0
 };
+
+// Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
+// aspect wide); the position of a vertex behind the camera is left as it is. Free when fa_retro.x is 0.
+vec4 fa_retro_snap(vec4 p) {
+    if (fa_retro.x > 0.0 && p.w > 0.0) {
+        vec2 g = vec2(fa_retro.x * fa_retro.y, fa_retro.x) * 0.5;
+        p.xy = floor(p.xy / p.w * g + 0.5) / g * p.w;
+    }
+    return p;
+}
+// Affine texture mapping without `noperspective` (GLSL ES 3.00 has none): the texture coordinates leave the vertex stage times w, the
+// perspective-correct interpolation of that value times the interpolation of 1 / w (gl_FragCoord.w, fa_retro_uv in the fragment stage) is the
+// screen-space linear interpolation of the coordinates.
+vec2 fa_retro_uv_out(vec2 uv, vec4 p) {
+    return fa_retro.z > 0.5 ? uv * p.w : uv;
+}
 
 // Drawing from a storage buffer (M72.4): a material with "buffers" defines FA_BUFFER_INST. Its entity is drawn as
 // MeshRenderer.instances GPU instances, so the model matrix is one value per draw, a uniform block (binding 6,
@@ -333,9 +351,10 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     fa_world_pos = v.world_pos;
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
-    fa_uv = v.uv;
     fa_vertex_color = v.color;
-    gl_Position = fa_view_proj * wp;
+    vec4 clip = fa_retro_snap(fa_view_proj * wp);
+    fa_uv = fa_retro_uv_out(v.uv, clip);
+    gl_Position = clip;
 }
 @end
 
@@ -520,6 +539,10 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // w = the LOD cross-fade of the draw (fa_lod_dither): 0 = none, +a = the level fading in, -a = the level fading out
     vec4 fa_gi_px;              // x = 1 when view 26 (fa_lightmap) holds the per-pixel ray traced GI of the camera (M79-P4b-1; fa_indirect_diffuse reads it
                                 // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not; yzw = 0
+    vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
+                                // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
+                                // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
+    vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -588,6 +611,29 @@ vec3 fa_tex_fix(vec3 c, float mode) {
     } else if (mode > 0.5) {
         c = fa_srgb_to_linear(c);
     }
+    return c;
+}
+
+// Retro 3D (M80.4). The texture coordinates of an affine draw left the vertex stage times w (fa_retro_uv_out): times gl_FragCoord.w (the
+// interpolated 1 / w) they are the screen-space linear coordinates.
+vec2 fa_retro_uv(vec2 uv) {
+    return fa_retro_b.z > 0.5 ? uv * gl_FragCoord.w : uv;
+}
+// The 4x4 Bayer matrix at the pixel, in (0, 1) with the mean 0.5.
+float fa_bayer4(vec2 frag) {
+    ivec2 p = ivec2(frag) & 3;
+    int a = 2 * ((p.x & 1) ^ (p.y & 1)) + (p.y & 1);
+    int b = 2 * ((p.x >> 1) ^ (p.y >> 1)) + (p.y >> 1);
+    return (float(4 * a + b) + 0.5) / 16.0;
+}
+// The lit colour quantised to fa_retro.x bits per channel (rounded to the nearest level, or with the ordered dither added before the floor).
+vec3 fa_retro_depth(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    if (fa_retro.z > 0.5) { c = fa_linear_to_srgb(c); }
+    float levels = exp2(fa_retro.x) - 1.0;
+    float t = fa_retro.y > 0.5 ? fa_bayer4(gl_FragCoord.xy) : 0.5;
+    c = floor(c * levels + t) / levels;
+    if (fa_retro.z > 0.5) { c = fa_srgb_to_linear(c); }
     return c;
 }
 float fa_fix_of(float packed, float scale) { return mod(floor(packed / scale + 0.01), 4.0); }
@@ -1185,7 +1231,7 @@ void main() {
     i.world_normal = normalize(fa_world_normal);
     if (!i.front_facing) { i.world_normal = -i.world_normal; }
     i.world_tangent = fa_world_tangent;
-    i.uv = fa_uv;
+    i.uv = fa_retro_uv(fa_uv);
     i.vertex_color = fa_vertex_color;
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     fa_cluster_begin(fa_world_pos);
@@ -1295,6 +1341,7 @@ void main() {
                 tau += len * max(avg, 0.0);
             }
             float f = 1.0 - exp(-clamp(tau, 0.0, 80.0));
+            if (fa_retro.w > 0.5) { f = clamp((dist - fa_retro_b.x) / max(fa_retro_b.y - fa_retro_b.x, 1e-4), 0.0, 1.0); }
 #ifdef FA_SSS
             result *= 1.0 - clamp(f, 0.0, 1.0);  // the fog colour is not diffuse light of the surface: only what the fog lets through
 #else
@@ -1312,6 +1359,7 @@ void main() {
     fa_frag_color = vec4(result, fa_sss_depth);
     fa_sss_b = vec4(fa_sss.rgb, fa_sss_on);
 #else
+    if (fa_retro.x > 0.0) { result = fa_retro_depth(result); }
     fa_frag_color = vec4(result, s.alpha);
 #endif
 }
@@ -1522,14 +1570,15 @@ void fa_prepass_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec
     fa_world_pos = v.world_pos;
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
-    fa_uv = v.uv;
     fa_vertex_color = v.color;
+    vec4 clip = fa_retro_snap(fa_view_proj * wp);  // the same snap as the colour pass, so the depth matches
+    fa_uv = fa_retro_uv_out(v.uv, clip);
     // The camera looks down -z in view space: the depth is the distance along the view axis, positive in front.
     fa_pre_depth = -(view * wp).z;
     fa_pre_r0 = vec3(view[0].x, view[1].x, view[2].x);
     fa_pre_r1 = vec3(view[0].y, view[1].y, view[2].y);
     fa_pre_r2 = vec3(view[0].z, view[1].z, view[2].z);
-    gl_Position = fa_view_proj * wp;
+    gl_Position = clip;
     fa_vel_cur = vec3(0.0, 0.0, 1.0);
     fa_vel_prev = vec3(0.0);
     if (want_prev) {
@@ -1673,7 +1722,7 @@ void main() {
     i.world_normal = normalize(fa_world_normal);
     if (!i.front_facing) { i.world_normal = -i.world_normal; }
     i.world_tangent = fa_world_tangent;
-    i.uv = fa_uv;
+    i.uv = fa_retro_uv(fa_uv);
     i.vertex_color = fa_vertex_color;
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     Surface s = fa_standard_surface(i);

@@ -1631,6 +1631,27 @@
       const err = N.upscalerSet(settings);
       if (err) throw new Error(`window.upscaler = ${inspect(v)}: ${err}`);
     },
+    // Low-resolution rendering (M80.1, docs/UPSCALING.md): { enabled, width, height, scaling: "integer" | "fit" | "stretch", filter: "nearest" |
+    // "sharpBilinear" | "linear", pixelAspect, hud: "low" | "native" }. Writing takes any of the seven keys; the others stay. While enabled it wins
+    // over renderScale, dynamicResolution and upscaler (they are ignored).
+    get lowRes() { return N.lowResGet(); },
+    set lowRes(v) {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) {
+        throw new Error(`window.lowRes expects an object like { enabled: true, width: 320, height: 240, scaling: "integer", filter: "nearest" } (every key is optional), but got ${inspect(v)}`);
+      }
+      const err = N.lowResSet(v);
+      if (err) throw new Error(`window.lowRes = ${inspect(v)}: ${err}`);
+    },
+    // The display screen (M80.3, docs/rendering/RENDERING_SCREENS.md): { mode: "none" | "crt" | "lcd" | "composite" | "vhs" | "text", crt: {...}, lcd: {...},
+    // composite: {...}, vhs: {...}, text: {...} }. Writing takes any key (a mode's own object any of its keys); the others stay. "none" (default) draws nothing.
+    get screen() { return N.screenGet(); },
+    set screen(v) {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) {
+        throw new Error(`window.screen expects an object like { mode: "crt", crt: { scanlines: 0.6 } } (every key is optional), but got ${inspect(v)}`);
+      }
+      const err = N.screenSet(v);
+      if (err) throw new Error(`window.screen = ${inspect(v)}: ${err}`);
+    },
     // The dynamic resolution (M76, docs/UPSCALING.md): { enabled, targetMs (0 = the display's refresh), minScale, maxScale } plus, read-only,
     // effectiveTargetMs, scale (the factor in force), frameMs (the smoothed frame time) and source. Writing takes any of the four keys.
     get dynamicResolution() { return N.dynamicResolutionGet(); },

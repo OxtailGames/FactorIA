@@ -65,6 +65,12 @@ constexpr Exempt kExempt[] = {
     {"engine/core/include/fa/core/det_math.h", "defines the deterministic functions (the names are its own)"},
     {"engine/core/src/image.cpp",
      "sRGB <-> linear of decoded images: asset import and screenshots, not the simulation step"},
+    {"engine/core/src/palette.cpp", "OKLab nearest-colour search (pow, cbrt) for palettes: tools, image quantizing and "
+                                    "the table the palette pass uploads; not the "
+                                    "simulation step"},
+    {"engine/core/src/dither.cpp", "the ordered-dither spread of a palette (cbrt) for the CPU quantizer of the image "
+                                   "tools; the matrices and the blue noise are "
+                                   "integer maths"},
     {"engine/core/src/image_float.cpp",
      "sRGB <-> linear of float images (HDRI import, lightmaps): asset import and baking, not the simulation step"},
 };

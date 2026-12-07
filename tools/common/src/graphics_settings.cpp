@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 
 #include "fa/core/fs.h"
@@ -12,7 +13,9 @@
 #include "fa/render/framegen.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/latency.h"
+#include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/tooling/json_patch.h"
 
@@ -52,6 +55,30 @@ Json frame_gen_json(const GraphicsSettings& s) {
 
 Json ray_tracing_json(const GraphicsSettings& s) { return render::ray_tracing_to_json(s.rayTracing); }
 Json path_tracer_json(const GraphicsSettings& s) { return render::path_tracer_to_json(s.pathTracer); }
+
+// The engine's settings structs hold floats, and a float put in a Json becomes the double nearest to it (0.3f is 0.30000001192092896): every number is
+// written back the way a person would, with the seven significant digits a float has, so the file says 0.3.
+void clean_floats(Json& j) {
+    if (j.is_number_float()) {
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%.7g", j.get<double>());
+        j = std::strtod(buf, nullptr);
+    } else if (j.is_object() || j.is_array()) {
+        for (auto it = j.begin(); it != j.end(); ++it) clean_floats(*it);
+    }
+}
+
+Json low_res_json(const GraphicsSettings& s) {
+    Json j = render::low_res_to_json(s.lowRes);
+    clean_floats(j);
+    return j;
+}
+
+Json screen_json(const GraphicsSettings& s) {
+    Json j = render::screen_to_json(s.screen);
+    clean_floats(j);
+    return j;
+}
 
 // The render.supports row (feature name) of a frame-generation SDK mode, or null for off and auto.
 const char* frame_gen_row_name(const std::string& mode) {
@@ -307,6 +334,32 @@ std::vector<GraphicsSettingsProblem> check_graphics_settings(const GraphicsSetti
         if (!r.ok())
             out.push_back({std::string("/render/pathTracer/") + key, r.error().message + " " + r.error().hint});
     }
+    // The low resolution and the screen, one key of the object at a time (the keys are the ones the engine writes, so a key it adds later is checked too).
+    for (const auto& [name, json] : {std::pair<const char*, Json>{"lowRes", low_res_json(s)},
+                                     std::pair<const char*, Json>{"screen", screen_json(s)}}) {
+        // A screen mode's own object (crt, lcd...) is split once more, so each of its keys has its own pointer.
+        std::vector<std::pair<std::string, Json>> keys;
+        for (auto it = json.begin(); it != json.end(); ++it) {
+            if (it.value().is_object()) {
+                for (auto in = it.value().begin(); in != it.value().end(); ++in)
+                    keys.push_back({it.key() + "/" + in.key(),
+                                    Json::object({{it.key(), Json::object({{in.key(), in.value()}})}})});
+            } else {
+                keys.push_back({it.key(), Json::object({{it.key(), it.value()}})});
+            }
+        }
+        for (const auto& [key, one] : keys) {
+            const std::string objectWhere = std::string(kFile) + "#/render/" + name;
+            const std::string pointer = std::string("/render/") + name + "/" + key;
+            if (std::string(name) == "lowRes") {
+                auto r = render::parse_low_res_settings(one, objectWhere, {});
+                if (!r.ok()) out.push_back({pointer, r.error().message + " " + r.error().hint});
+            } else {
+                auto r = render::parse_screen_settings(one, objectWhere, {});
+                if (!r.ok()) out.push_back({pointer, r.error().message + " " + r.error().hint});
+            }
+        }
+    }
     return out;
 }
 
@@ -371,6 +424,16 @@ Result<GraphicsSettings> graphics_settings_from_json(const Json& json, const std
         if (!parsed.ok()) return parsed.error();
         s.pathTracer = *parsed;
     }
+    if (auto lr = render->find("lowRes"); lr != render->end() && !lr->is_null()) {
+        auto parsed = render::parse_low_res_settings(*lr, file + "#/render/lowRes", {});
+        if (!parsed.ok()) return parsed.error();
+        s.lowRes = *parsed;
+    }
+    if (auto sc = render->find("screen"); sc != render->end() && !sc->is_null()) {
+        auto parsed = render::parse_screen_settings(*sc, file + "#/render/screen", {});
+        if (!parsed.ok()) return parsed.error();
+        s.screen = *parsed;
+    }
     return s;
 }
 
@@ -393,12 +456,16 @@ struct KeyOp {
     std::optional<Json> value;
 };
 
-// Patches the keys `ops` name into <projectDir>/factoria.json (the others, the order and the formatting stay) and
-// answers whether the file changed. `preset`, `upscaler`, `dynamic`, `latency`, `frameGen`, `rayTracing` and `pathTracer` are the seven keys of
-// `render`.
-Result<bool> patch_render_keys(const std::string& projectDir, const KeyOp& preset, const KeyOp& upscaler,
-                               const KeyOp& dynamic, const KeyOp& latency, const KeyOp& frameGen,
-                               const KeyOp& rayTracing, const KeyOp& pathTracer) {
+// One key of `render` and what to do with it.
+struct RenderKeyOp {
+    const char* key;
+    KeyOp op;
+};
+
+// Patches the keys `keyOps` name into <projectDir>/factoria.json (the others, the order and the formatting stay) and
+// answers whether the file changed. The keys are the nine of the project.graphics command: `graphicsPreset`, `upscaler`,
+// `dynamicResolution`, `latency`, `frameGeneration`, `rayTracing`, `pathTracer`, `lowRes` and `screen`.
+Result<bool> patch_render_keys(const std::string& projectDir, const std::vector<RenderKeyOp>& keyOps) {
     const std::string path = project_file_path(projectDir);
     // The raw bytes, so a UTF-8 BOM the file starts with is written back (read_text drops it).
     auto bytes = fs::read_bytes(path);
@@ -422,36 +489,21 @@ Result<bool> patch_render_keys(const std::string& projectDir, const KeyOp& prese
     if (hasRender && !(*parsed)["render"].is_object())
         return make_error(path + "#/render: expected an object.", "Replace the value of \"render\" with an object.");
     Json render = hasRender ? (*parsed)["render"] : Json::object();
-    const auto apply = [&](const char* key, const KeyOp& op) {
-        if (!op.touch) return;
-        if (op.value)
-            render[key] = *op.value;
+    for (const RenderKeyOp& k : keyOps) {
+        if (!k.op.touch) continue;
+        if (k.op.value)
+            render[k.key] = *k.op.value;
         else
-            render.erase(key);
-    };
-    apply("upscaler", upscaler);
-    apply("graphicsPreset", preset);
-    apply("dynamicResolution", dynamic);
-    apply("latency", latency);
-    apply("frameGeneration", frameGen);
-    apply("rayTracing", rayTracing);
-    apply("pathTracer", pathTracer);
+            render.erase(k.key);
+    }
     if (render.empty()) {
         // Would `render` be empty afterwards? Then the key goes too.
         if (hasRender) ops.push_back({{"render"}, std::nullopt});
     } else {
         if (parsed->contains("render") && !hasRender) ops.push_back({{"render"}, Json::object()});  // null -> {}
         // Remove what is default, set what is not: one op per key, so the rest of `render` stays byte for byte.
-        const auto push = [&](const char* key, const KeyOp& op) {
-            if (op.touch) ops.push_back({{"render", key}, op.value});
-        };
-        push("upscaler", upscaler);
-        push("graphicsPreset", preset);
-        push("dynamicResolution", dynamic);
-        push("latency", latency);
-        push("frameGeneration", frameGen);
-        push("rayTracing", rayTracing);
-        push("pathTracer", pathTracer);
+        for (const RenderKeyOp& k : keyOps)
+            if (k.op.touch) ops.push_back({{"render", k.key}, k.op.value});
     }
     auto patched = patch_json_text(hasBom ? rawText.substr(3) : rawText, ops, path);
     if (!patched.ok()) return patched.error();
@@ -479,6 +531,29 @@ KeyOp block_op(const Json& value, const Json& defaults) {
     return set_or_remove(differing.empty(), differing);
 }
 
+// Only what differs from `defaults`, down to the key inside a sub-object ({"crt": {"scanlines": 0.3}} and not the whole crt block): the keys of a screen mode are
+// many and a file that lists the ones the project changed is the one a person can read. Arrays (a tint) are compared whole.
+Json deep_diff(const Json& value, const Json& defaults) {
+    Json differing = Json::object();
+    for (auto it = value.begin(); it != value.end(); ++it) {
+        const auto d = defaults.find(it.key());
+        if (d == defaults.end()) {
+            differing[it.key()] = it.value();
+        } else if (it.value().is_object() && d->is_object()) {
+            Json inner = deep_diff(it.value(), *d);
+            if (!inner.empty()) differing[it.key()] = std::move(inner);
+        } else if (*d != it.value()) {
+            differing[it.key()] = it.value();
+        }
+    }
+    return differing;
+}
+
+KeyOp deep_block_op(const Json& value, const Json& defaults) {
+    const Json differing = deep_diff(value, defaults);
+    return set_or_remove(differing.empty(), differing);
+}
+
 }  // namespace
 
 Result<void> write_graphics_settings(const std::string& projectDir, const GraphicsSettings& s) {
@@ -488,11 +563,15 @@ Result<void> write_graphics_settings(const std::string& projectDir, const Graphi
     const GraphicsSettings def;
     // One rule for every block: the keys that differ from the defaults are written, the others are not (a block with none
     // is removed). A reader gives an absent key its default, so the file says only what the project changed.
-    auto r = patch_render_keys(
-        projectDir, set_or_remove(s.preset == "custom", Json(s.preset)), block_op(upscaler_json(s), upscaler_json(def)),
-        block_op(dynamic_json(s), dynamic_json(def)), block_op(latency_json(s), latency_json(def)),
-        block_op(frame_gen_json(s), frame_gen_json(def)), block_op(ray_tracing_json(s), ray_tracing_json(def)),
-        block_op(path_tracer_json(s), path_tracer_json(def)));
+    auto r = patch_render_keys(projectDir, {{"upscaler", block_op(upscaler_json(s), upscaler_json(def))},
+                                            {"graphicsPreset", set_or_remove(s.preset == "custom", Json(s.preset))},
+                                            {"dynamicResolution", block_op(dynamic_json(s), dynamic_json(def))},
+                                            {"latency", block_op(latency_json(s), latency_json(def))},
+                                            {"frameGeneration", block_op(frame_gen_json(s), frame_gen_json(def))},
+                                            {"rayTracing", block_op(ray_tracing_json(s), ray_tracing_json(def))},
+                                            {"pathTracer", block_op(path_tracer_json(s), path_tracer_json(def))},
+                                            {"lowRes", deep_block_op(low_res_json(s), low_res_json(def))},
+                                            {"screen", deep_block_op(screen_json(s), screen_json(def))}});
     if (!r.ok()) return r.error();
     return {};
 }
@@ -504,11 +583,14 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
     info.readOnly = false;
     info.summary =
         "Reads or writes the graphics preset, the upscaler, the dynamic resolution, the low-latency mode, the frame "
-        "generation, the ray tracing and the path tracer a game starts with, in factoria.json.";
+        "generation, the ray tracing, the path tracer, the low resolution and the display screen a game starts with, "
+        "in "
+        "factoria.json.";
     info.description =
         "Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, "
-        "`render.frameGeneration`, `render.rayTracing` and `render.pathTracer` of factoria.json (docs/UPSCALING.md, "
-        "\"Graphics presets\"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md): the settings the run "
+        "`render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of "
+        "factoria.json (docs/UPSCALING.md, \"Graphics presets\" and \"Low-resolution rendering\"; docs/LATENCY.md; "
+        "docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run "
         "starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes "
         "nothing. The keys you give replace those of the file, the others stay. A value at its default removes its "
         "key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is "
@@ -520,12 +602,17 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
         "xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number "
         "of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, "
         "maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, "
-        "seed} (the keys of render.ray_tracing and render.path_tracer). "
+        "seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, "
+        "filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} "
+        "(the keys of window.screen; a mode's own object takes any of its keys). "
         "It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, "
-        "render.latency, render.frame_generation, render.ray_tracing and render.path_tracer do that, "
+        "render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and "
+        "window.screen do "
+        "that, "
         "and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, "
         "sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, "
-        "frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, written}; "
+        "frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, "
+        "written}; "
         "`written` is false when "
         "the file's bytes did not change (a read, or the same values written the same way; a key given at its "
         "default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown "
@@ -560,21 +647,36 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
             "maxSamples":{"type":"integer","description":"The accumulation stops after this many samples per pixel; 0 = never stops. Clamped to 0..16777216. Default 0."},
             "fireflyClamp":{"type":"number","minimum":0,"description":"Clamps the radiance of one path to this value (0 = off): fewer white dots for a little lost energy. Default 0."},
             "lights":{"type":"boolean","description":"Direct light from the point and spot lights (up to 8 of the frame); the sun is always sampled. Default true."},
-            "seed":{"type":"integer","description":"Changes the noise pattern; the same seed gives the same picture. Clamped to 0..1073741824. Default 0."}}}}})");
+            "seed":{"type":"integer","description":"Changes the noise pattern; the same seed gives the same picture. Clamped to 0..1073741824. Default 0."}}},
+        "lowRes":{"type":"object","description":"render.lowRes (docs/UPSCALING.md, \"Low-resolution rendering\"): the game is drawn at a fixed console-like size and scaled to the window. The keys given replace the file's.","properties":{
+            "enabled":{"type":"boolean","description":"Draw at width x height whatever the window is. Default false."},
+            "width":{"type":"integer","minimum":8,"maximum":4096,"description":"The picture's width in pixels. Default 320."},
+            "height":{"type":"integer","minimum":8,"maximum":4096,"description":"The picture's height in pixels. Default 240."},
+            "scaling":{"type":"string","enum":["integer","fit","stretch"],"description":"integer (whole multiples, the rest black), fit (as large as fits, the right aspect) or stretch (fills the window). Default integer."},
+            "filter":{"type":"string","enum":["nearest","sharpBilinear","linear"],"description":"How a pixel is sampled when scaled up: nearest (hard), sharpBilinear (hard with a smooth one-pixel edge) or linear (soft). Default nearest."},
+            "pixelAspect":{"type":"number","minimum":0,"maximum":4,"description":"Width over height of one pixel: 0 is square, 1.1428 shows 256x224 as almost 4:3. 0 or 0.25 to 4. Default 0."},
+            "hud":{"type":"string","enum":["low","native"],"description":"low (the HUD and UI are drawn into the low picture) or native (drawn at the design size over it). Default low."}}},
+        "screen":{"type":"object","description":"render.screen (docs/rendering/RENDERING_SCREENS.md): the picture is shown the way an old display showed it. The keys given replace the file's; a mode's own object takes any of its keys and the others keep their value.","properties":{
+            "mode":{"type":"string","description":"none (no pass), crt, lcd, composite, vhs, and text where the engine has it. Default none."},
+            "crt":{"type":"object","description":"The CRT's keys: scanlines, mask (none, aperture, slot, shadow), maskStrength, curvature, bloom, persistence, vignette (each number 0 to 1)."},
+            "lcd":{"type":"object","description":"The LCD's keys: gridStrength, ghosting (0 to 1) and tint ([r, g, b], each 0 to 1)."},
+            "composite":{"type":"object","description":"The composite signal's keys: standard (ntsc, pal) and artefacts (0 to 1)."},
+            "vhs":{"type":"object","description":"The VHS tape's keys: tracking, noise, chromaShift, wobble (each 0 to 1)."}}}}})");
     registry.add(info, [projectDir](const Json& args) {
         if (!args.is_null() && !args.is_object())
             throw CommandError("invalid_argument",
                                "project.graphics takes an object, got " + std::string(args.type_name()) + ".",
                                "Example: {\"preset\":\"medium\"}, or {} to read.");
-        const std::vector<std::string> keys = {"preset",          "upscaler",   "dynamicResolution", "latency",
-                                               "frameGeneration", "rayTracing", "pathTracer"};
+        const std::vector<std::string> keys = {"preset",     "upscaler",        "dynamicResolution",
+                                               "latency",    "frameGeneration", "rayTracing",
+                                               "pathTracer", "lowRes",          "screen"};
         if (args.is_object())
             for (auto it = args.begin(); it != args.end(); ++it)
                 if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
                     throw CommandError("invalid_argument",
                                        "Unknown argument '" + it.key() + "'. " + did_you_mean(it.key(), keys),
                                        "project.graphics takes `preset`, `upscaler`, `dynamicResolution`, `latency`, "
-                                       "`frameGeneration`, `rayTracing` and `pathTracer`.");
+                                       "`frameGeneration`, `rayTracing`, `pathTracer`, `lowRes` and `screen`.");
         // The numbers of the file as they are (no rounding of the editor's sliders): a key this call does not name is
         // not written, and one it names keeps what the caller wrote.
         auto current = read_graphics_settings(projectDir, false);
@@ -650,12 +752,22 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
             if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
             s.pathTracer = *parsed;
         }
+        if (const Json* lr = object_arg("lowRes")) {
+            auto parsed = render::parse_low_res_settings(*lr, "project.graphics lowRes", s.lowRes);
+            if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
+            s.lowRes = *parsed;
+        }
+        if (const Json* sc = object_arg("screen")) {
+            auto parsed = render::parse_screen_settings(*sc, "project.graphics screen", s.screen);
+            if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
+            s.screen = *parsed;
+        }
         if (auto problems = check_graphics_settings(s); !problems.empty())
             throw CommandError("invalid_argument", problems.front().pointer + ": " + problems.front().message,
                                "Fix the value; nothing was written.");
         // Only the blocks the call names are written, and in each only the keys that differ from the defaults (block_op).
         const GraphicsSettings def;
-        KeyOp presetOp, upscalerOp, dynamicOp, latencyOp, frameGenOp, rayTracingOp, pathTracerOp;
+        KeyOp presetOp, upscalerOp, dynamicOp, latencyOp, frameGenOp, rayTracingOp, pathTracerOp, lowResOp, screenOp;
         if (args.is_object() && args.contains("preset") && !args["preset"].is_null())
             presetOp = set_or_remove(s.preset == "custom", Json(s.preset));
         if (object_arg("upscaler")) upscalerOp = block_op(upscaler_json(s), upscaler_json(def));
@@ -674,11 +786,20 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
         if (object_arg("frameGeneration")) frameGenOp = block_op(frame_gen_json(s), frame_gen_json(def));
         if (object_arg("rayTracing")) rayTracingOp = block_op(ray_tracing_json(s), ray_tracing_json(def));
         if (object_arg("pathTracer")) pathTracerOp = block_op(path_tracer_json(s), path_tracer_json(def));
+        if (object_arg("lowRes")) lowResOp = deep_block_op(low_res_json(s), low_res_json(def));
+        if (object_arg("screen")) screenOp = deep_block_op(screen_json(s), screen_json(def));
         bool changed = false;
         if (presetOp.touch || upscalerOp.touch || dynamicOp.touch || latencyOp.touch || frameGenOp.touch ||
-            rayTracingOp.touch || pathTracerOp.touch) {
-            auto written = patch_render_keys(projectDir, presetOp, upscalerOp, dynamicOp, latencyOp, frameGenOp,
-                                             rayTracingOp, pathTracerOp);
+            rayTracingOp.touch || pathTracerOp.touch || lowResOp.touch || screenOp.touch) {
+            auto written = patch_render_keys(projectDir, {{"upscaler", upscalerOp},
+                                                          {"graphicsPreset", presetOp},
+                                                          {"dynamicResolution", dynamicOp},
+                                                          {"latency", latencyOp},
+                                                          {"frameGeneration", frameGenOp},
+                                                          {"rayTracing", rayTracingOp},
+                                                          {"pathTracer", pathTracerOp},
+                                                          {"lowRes", lowResOp},
+                                                          {"screen", screenOp}});
             if (!written.ok()) throw CommandError("failed", written.error().message, written.error().hint);
             changed = *written;
         }
@@ -691,6 +812,8 @@ void register_graphics_settings_commands(CommandRegistry& registry, const std::s
         out["frameGeneration"] = frame_gen_json(s);
         out["rayTracing"] = ray_tracing_json(s);
         out["pathTracer"] = path_tracer_json(s);
+        out["lowRes"] = low_res_json(s);
+        out["screen"] = screen_json(s);
         out["written"] = changed;
         return out;
     });

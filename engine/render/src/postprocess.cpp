@@ -5,6 +5,7 @@
 
 #include "fa/core/log.h"
 
+#include "post_palette.h"
 #include "postprocess_resolve.h"
 #include "render_features.h"
 #include "gpu/sokol_shaders.h"
@@ -46,6 +47,7 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
     const CameraInfo& fc = frameCam ? *frameCam : cam;
     p.bloom = fc.bloom;
     p.colorFilter = std::clamp(fc.colorFilter, 0, 5);
+    p.screenFilter = std::clamp(fc.screenFilter, 0, 5);
     p.sceneLinear = linear;
     std::uint32_t read = forceEffects;
     if (cam.postStack) {
@@ -113,6 +115,7 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
     p.fx = make_post_fx(s, frame, designScale);
     if (!cam.screenFx.empty()) add_screen_fx(p.fx, cam.screenFx, cam.queryViewProj);
     p.lut = p.fx.lut ? f.colorGradingLut : std::string();
+    if (p.fx.palette) p.palette = f.palette.empty() ? std::string(kDefaultPalette) : f.palette;
     // A linear scene is converted (and encoded) by the final pass only when something needs it; otherwise the present copy encodes it.
     p.linear = linear && (p.exposure || p.tonemap || p.colorFilter != 0 || p.fx.any());
     return p;
@@ -150,8 +153,8 @@ constexpr int kFxRect = 2048;
 
 // The effects' uniforms (post.glsl, post_fx_params): the plan's PostFx laid out as the shader reads it. `w` x `h`: the size of the pass's
 // own area (the camera's rectangle, or the whole picture); `picW` x `picH` the picture's, `rect` the camera's rectangle in it (`partial`).
-post_post_fx_params_t fx_uniforms(const PostFx& fx, const LutInfo& lut, bool gl, int w, int h, bool partial,
-                                  const PostRect& rect, int picW, int picH) {
+post_post_fx_params_t fx_uniforms(const PostFx& fx, const LutInfo& lut, const PaletteInfo& palette, bool gl, int w,
+                                  int h, bool partial, const PostRect& rect, int picW, int picH) {
     post_post_fx_params_t u{};
     const int mask = fx.mask() | (partial ? kFxRect : 0);
     u.ex[0] = float(mask);
@@ -226,6 +229,13 @@ post_post_fx_params_t fx_uniforms(const PostFx& fx, const LutInfo& lut, bool gl,
         u.rb[3] = float(fx.radialSamples);
     }
     if (fx.overlay) set(u.ov, fx.overlayColor, fx.overlayAlpha);
+    if (fx.palette) {
+        u.pl[0] = float(palette.size);
+        u.pl[1] = float(palette.cols);
+        u.pl[2] = fx.palette_dithered() ? float(palette.ditherSize) : 0.0f;
+        u.pl[3] = float(fx.paletteCell);
+        u.pm[0] = palette_dither_amplitude(fx.paletteStrength, std::size_t(palette.colors));
+    }
     u.rc[0] = uv.x;  // top-left uv: the shader's flip_v is applied after it (src_uv)
     u.rc[1] = uv.y;
     u.rc[2] = uv.w;
@@ -251,7 +261,7 @@ PostFx sliced_fx(const PostFx& in, const PostSlice& s) {
     if (!s.has(kStageOutline)) fx.outline = false;
     if (!s.has(kStagePosterize)) fx.posterize = false;
     if (!s.has(kStageGrain)) fx.grain = false;
-    if (!s.has(kStageTail)) fx.overlay = false;
+    if (!s.has(kStageTail)) fx.overlay = fx.palette = false;
     return fx;
 }
 
@@ -271,10 +281,14 @@ void run_post_pass(Gpu& gpu, const PostPlan& plan, bool finalPass, int filter, b
     const bool convert = convertAll && slice.has(kStageScene);
     PostFx all = finalPass ? plan.fx : PostFx{};
     all.lut = all.lut && plan.lutInfo.view.id != 0;  // the table the renderer found (none: the effect is skipped)
+    all.palette = all.palette && plan.paletteInfo.lut.id != 0;  // the same for the palette's table
     if (slice.whole()) all.outline = all.outline && aux.id != 0;
     PostFx fx = sliced_fx(all, slice);
     const bool lut = fx.lut;
-    fx.outline = fx.outline && aux.id != 0;  // the image the outline reads was not made: no outline
+    const bool palette = fx.palette;
+    const bool dither = fx.palette_dithered() && plan.paletteInfo.dither.id != 0;
+    if (palette && !dither) fx.paletteDither = 0;  // a matrix that could not be made: the nearest colour only
+    fx.outline = fx.outline && aux.id != 0;        // the image the outline reads was not made: no outline
     gpu::CommandList& list = gpu.commands();
     list.begin_pass(pass);
     list.set_pipeline(gpu.post_pipeline(pass.format));
@@ -288,6 +302,8 @@ void run_post_pass(Gpu& gpu, const PostPlan& plan, bool finalPass, int filter, b
     b.views[VIEW_post_expo_tex] = expo;
     b.views[VIEW_post_lut_tex] = lut ? plan.lutInfo.view : white;
     b.views[VIEW_post_aux_tex] = fx.outline ? aux : white;
+    b.views[VIEW_post_pal_tex] = palette ? plan.paletteInfo.lut : white;
+    b.views[VIEW_post_dither_tex] = dither ? plan.paletteInfo.dither : white;
     b.samplers[SMP_post_aux_smp] = gpu.sampler(SamplerKind::Nearest);
     b.samplers[SMP_post_smp] =
         gpu.sampler(SamplerKind::Nearest);  // the source has the size of the destination: texel for texel
@@ -306,8 +322,9 @@ void run_post_pass(Gpu& gpu, const PostPlan& plan, bool finalPass, int filter, b
     u.q[0] = convert && plan.tonemap ? float(plan.tonemapMode) : 0.0f;
     u.q[1] = convert && plan.exposure ? std::exp2(plan.exposureEv) : 1.0f;
     u.q[2] = convert && plan.exposure && autoExposure ? 1.0f : 0.0f;
-    // The dither: one 8-bit step of the display. Not under a posterize: it would move a colour across a level.
-    u.q[3] = slice.tail() && (convertAll || all.any()) && !all.posterize ? 1.0f / 255.0f : 0.0f;
+    // The dither: one 8-bit step of the display. Not under a posterize or a palette: it would move a colour across a level, or off the
+    // palette's colours.
+    u.q[3] = slice.tail() && (convertAll || all.any()) && !all.posterize && !all.palette ? 1.0f / 255.0f : 0.0f;
     u.r[0] = float(w);
     u.r[1] = float(h);
     if (hdr) {
@@ -320,7 +337,7 @@ void run_post_pass(Gpu& gpu, const PostPlan& plan, bool finalPass, int filter, b
     }
     apply_uniforms(list, UB_post_post_params, u);
     apply_uniforms(list, UB_post_post_fx_params,
-                   fx_uniforms(fx, plan.lutInfo, gpu.is_gl(), w, h, partial, rect, picW, picH));
+                   fx_uniforms(fx, plan.lutInfo, plan.paletteInfo, gpu.is_gl(), w, h, partial, rect, picW, picH));
     list.draw(0, 3, 1);
     list.end_pass();
 }
