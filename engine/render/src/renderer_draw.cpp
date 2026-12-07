@@ -1523,14 +1523,14 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             mi.lodFade = groupFade;
         }
         if (!sm->hasLods) continue;
-        float screen = 0.0f;
+        float screenSize = 0.0f;
         const float lodDist = qualityOn ? mi.dist * std::max(quality.lodDistanceScale, 1.0f) : mi.dist;
         if (mr.lodMode ==
             LodMode::ScreenSize) {  // the box of the nearest level, so the size does not change with the level
             const float scale = std::max({length(Vec3{mi.model.at(0, 0), mi.model.at(0, 1), mi.model.at(0, 2)}),
                                           length(Vec3{mi.model.at(1, 0), mi.model.at(1, 1), mi.model.at(1, 2)}),
                                           length(Vec3{mi.model.at(2, 0), mi.model.at(2, 1), mi.model.at(2, 2)})});
-            screen = lod_screen_size(length(sm->bmax - sm->bmin) * scale, lodDist, lodView);
+            screenSize = lod_screen_size(length(sm->bmax - sm->bmin) * scale, lodDist, lodView);
         }
         // The impostor (M75-P1c) is one more level, past the last one: the sentinel level of LodFades, so its cross-fade with the last level is the
         // ordinary one. An atlas that cannot be used (a warning was given) leaves the last level drawn.
@@ -1546,9 +1546,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             }
             return lod_level_of(mr, dist, scr);
         };
-        const int target = level_at(lodDist, screen);
+        const int target = level_at(lodDist, screenSize);
         // The hysteresis: the pick again with the metric pushed farther (the distance up, the screen size down).
-        const int farTarget = level_at(lodDist * (1.0f + kLodHysteresis), screen * (1.0f - kLodHysteresis));
+        const int farTarget = level_at(lodDist * (1.0f + kLodHysteresis), screenSize * (1.0f - kLodHysteresis));
         const LodPick pick = lod_pick(LodKind::Mesh, mi.entity.bits(), target,
                                       canFade && groupFade == 0.0f ? mr.lodCrossFade : 0.0f, farTarget);
         // Puts the level `level` of the entity into `item` (the nearest level is what the scene gathered).
