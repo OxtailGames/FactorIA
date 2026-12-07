@@ -67,7 +67,8 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
     if (auto it = palettes_.find(key); it != palettes_.end()) {
         it->second->tick = useTick_;
         if (it->second->view.id) return it->second.get();
-        if (!it->second->retryPending) return nullptr;  // a failed load stays in the cache: one error, no read every frame
+        if (!it->second->retryPending)
+            return nullptr;  // a failed load stays in the cache: one error, no read every frame
         it->second->retryPending = false;
         secondTry = true;
         slotPtr = it->second.get();
@@ -90,11 +91,13 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
         if (!fs::exists(key)) {
             const bool looksLikeFile = key.find('/') != std::string::npos || key.find('.') != std::string::npos;
             if (!looksLikeFile)
-                return fail(std::format("PostProcess.palette '{}' is not a built-in palette and no file has that name.", key),
-                            did_you_mean(key, builtin_palette_names()) +
-                                " Or set it to the project path of a .pal, .gpl, .hex or .png palette file.");
+                return fail(
+                    std::format("PostProcess.palette '{}' is not a built-in palette and no file has that name.", key),
+                    did_you_mean(key, builtin_palette_names()) +
+                        " Or set it to the project path of a .pal, .gpl, .hex or .png palette file.");
             return fail("palette " + missing_hint(key, fs::extension(key)),
-                        "Set PostProcess.palette to a built-in palette name or to a .pal, .gpl, .hex or .png file in the project.");
+                        "Set PostProcess.palette to a built-in palette name or to a .pal, .gpl, .hex or .png file in "
+                        "the project.");
         }
         const std::int64_t bytes = fs::file_size(key);
         if (bytes > kMaxPaletteFileBytes)
@@ -106,14 +109,16 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
         auto retry_once = [&](const std::string& what) {
             if (secondTry) return false;
             p.retryPending = true;
-            FA_WARN("render", "palette '{}' {}; trying once more on the next frame (a file that is still being written).", key,
+            FA_WARN("render",
+                    "palette '{}' {}; trying once more on the next frame (a file that is still being written).", key,
                     what);
             return true;
         };
         auto data = fs::read_bytes(key);
         if (!data) {
             if (retry_once("could not be read: " + data.error().message)) return nullptr;
-            return fail(std::format("palette '{}' could not be read: {}", key, data.error().message), data.error().hint);
+            return fail(std::format("palette '{}' could not be read: {}", key, data.error().message),
+                        data.error().hint);
         }
         auto parsed = load_palette(*data, key);
         if (!parsed) {
@@ -124,7 +129,8 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
         loaded = std::move(*parsed);
     }
     const PaletteLut lut = build_palette_lut(loaded);
-    if (lut.size <= 0) return fail(std::format("palette '{}' has no colours", key), "A palette needs at least one colour.");
+    if (lut.size <= 0)
+        return fail(std::format("palette '{}' has no colours", key), "A palette needs at least one colour.");
     gpu::ImageDesc d;
     d.width = lut.width();
     d.height = lut.height();

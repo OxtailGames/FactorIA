@@ -1252,7 +1252,7 @@ public:
     // The LUT of a .cube file, loaded on first use and cached (a failed load too: one logged error, null from then on, until the file
     // changes on disk and reload() forgets it). Null for an empty path, a missing file or a malformed one.
     const LutAsset* lut(const std::string& path);
-    // The nearest-colour table of a palette (PostProcess.palette): a built-in name (docs/rendering/RENDERING_POSTPROCESS.md "Palette") or the
+    // The nearest-colour table of a palette (PostProcess.palette): a built-in name (docs/rendering/RENDERING_POSTPROCESS.md, "The palette") or the
     // project path of a .pal, .gpl, .hex or .png file; an empty name is the default palette. Made on first use and cached (a failed one too:
     // one logged error, null from then on, until the file changes on disk and reload() forgets it); released when no drawn frame has asked for
     // it for kPaletteKeepFrames frames. Null for a name that is neither, a malformed file or a GPU that cannot make the image.

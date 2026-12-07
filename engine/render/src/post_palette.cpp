@@ -26,7 +26,8 @@ PaletteLut build_palette_lut(const Palette& palette) {
                 const float rgb[3] = {float(r) * step, float(g) * step, float(b) * step};
                 const int index = std::max(matcher.nearest(rgb), 0);
                 const PaletteColor& c = palette.colors[std::size_t(index)];
-                std::uint8_t* px = &lut.rgba[(std::size_t(tileY + g) * std::size_t(lut.width()) + std::size_t(tileX + r)) * 4];
+                std::uint8_t* px =
+                    &lut.rgba[(std::size_t(tileY + g) * std::size_t(lut.width()) + std::size_t(tileX + r)) * 4];
                 px[0] = c.r;
                 px[1] = c.g;
                 px[2] = c.b;

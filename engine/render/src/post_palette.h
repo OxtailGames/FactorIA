@@ -28,18 +28,19 @@ namespace fa::render {
 // The palette used when PostProcess.palette is empty.
 inline constexpr std::string_view kDefaultPalette = "handheld4";
 
-inline constexpr int kPaletteLutCols = 8;               // slices across the strip
-inline constexpr int kPaletteLutBigSize = 64;           // cells per channel for a palette of up to kPaletteLutBigColors colours
-inline constexpr int kPaletteLutSmallSize = 32;         // cells per channel for a larger one
+inline constexpr int kPaletteLutCols = 8;      // slices across the strip
+inline constexpr int kPaletteLutBigSize = 64;  // cells per channel for a palette of up to kPaletteLutBigColors colours
+inline constexpr int kPaletteLutSmallSize = 32;  // cells per channel for a larger one
 inline constexpr std::size_t kPaletteLutBigColors = 64;
 
 // Cells per channel of the table for a palette of `colors` entries.
 int palette_lut_size(std::size_t colors);
 
 struct PaletteLut {
-    int size = 0, cols = 0, rows = 0;  // cells per channel; the slices (one per blue value, size x size) tiled cols across, rows down
-    int colors = 0;                    // the palette's entries
-    std::vector<std::uint8_t> rgba;    // width() x height(), the palette colour of each cell, alpha 255
+    int size = 0, cols = 0,
+        rows = 0;    // cells per channel; the slices (one per blue value, size x size) tiled cols across, rows down
+    int colors = 0;  // the palette's entries
+    std::vector<std::uint8_t> rgba;  // width() x height(), the palette colour of each cell, alpha 255
     int width() const { return cols * size; }
     int height() const { return rows * size; }
     std::size_t bytes() const { return rgba.size(); }

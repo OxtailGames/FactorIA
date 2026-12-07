@@ -44,7 +44,7 @@ enum class SsaoQuality : std::int32_t { Low, Medium, High, Ultra };
 enum class MotionBlurMode : std::int32_t { Object, Camera };
 
 // PostProcess.paletteDither: the ordered dither that spreads the palette's colours over the picture (docs/rendering/
-// RENDERING_POSTPROCESS.md "Palette"). The names are the ordered methods of fa/core/dither.h in the same order; the error-diffusion
+// RENDERING_POSTPROCESS.md, "The palette"). The names are the ordered methods of fa/core/dither.h in the same order; the error-diffusion
 // ones (floydSteinberg, atkinson, ...) are sequential, so they are image tools only.
 enum class PaletteDither : std::int32_t { None, Bayer2, Bayer4, Bayer8, Bayer16, ClusteredDot, BlueNoise };
 
