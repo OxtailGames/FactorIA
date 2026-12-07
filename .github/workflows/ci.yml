@@ -381,11 +381,29 @@ jobs:
       - name: Fewer ASLR bits (the sanitizers' shadow memory fails to map on the runner's newer kernels otherwise)
         run: sudo sysctl vm.mmap_rnd_bits=28
 
+      # GitHub lost the runner of shard 2 three times in four runs (0.46.0), twelve minutes into the tests, with the whole log:
+      # the runner starves when the instrumented tests fill its 16 GB (llvmpipe keeps every texture in the process's own
+      # memory, ASan holds freed blocks in its quarantine). 8 GB of swap turn such a peak into a slower minute instead of a lost
+      # job, and scripts/ci-memory-watch.sh names the processes that used the most whenever memory gets low.
+      - name: Swap file, and the memory before the tests
+        run: |
+          sudo fallocate -l 8G /swapfile-asan
+          sudo chmod 600 /swapfile-asan
+          sudo mkswap /swapfile-asan
+          sudo swapon /swapfile-asan
+          free -m
+          df -h .
+
       - name: Test under Xvfb (Mesa llvmpipe), ASan + UBSan + LSan (shard ${{ matrix.shard }}/2)
         env:
           FA_REQUIRE_SHDC: '1'
         # --parallel 4: the runner's 4 vCPUs
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/ctest_shard.py --preset linux-asan --shard ${{ matrix.shard }} --of 2 -- --parallel 4
+        run: |
+          scripts/ci-memory-watch.sh start
+          status=0
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/ctest_shard.py --preset linux-asan --shard ${{ matrix.shard }} --of 2 -- --parallel 4 || status=$?
+          scripts/ci-memory-watch.sh stop
+          exit $status
 
       - name: Upload test output on failure
         if: failure()
