@@ -1,0 +1,64 @@
+{
+  "format": "factoria.scene/1",
+  "entities": [
+    {
+      "id": "camera",
+      "name": "Main Camera",
+      "components": {
+        "Camera": {
+          "projection": "orthographic",
+          "orthoSize": 120,
+          "clearColor": "#5555ff",
+          "primary": true
+        },
+        "PostProcess": {
+          "paletteEnabled": true,
+          "palette": "pc16",
+          "paletteDither": "bayer4",
+          "paletteDitherStrength": 0.5,
+          "paletteDitherScale": 1
+        }
+      }
+    },
+    {
+      "id": "hills",
+      "name": "Hills",
+      "components": {
+        "Transform": { "position": [0, -30, 0] },
+        "Sprite": { "size": [320, 80], "color": "#0000aa", "layer": -10, "pixelArt": true }
+      }
+    },
+    {
+      "id": "ground",
+      "name": "Ground",
+      "components": {
+        "Transform": { "position": [0, -96, 0] },
+        "Sprite": { "size": [320, 48], "color": "#00aa00", "layer": -5, "pixelArt": true }
+      }
+    },
+    {
+      "id": "ground_top",
+      "name": "Ground edge",
+      "components": {
+        "Transform": { "position": [0, -70, 0] },
+        "Sprite": { "size": [320, 4], "color": "#55ff55", "layer": -4, "pixelArt": true }
+      }
+    },
+    {
+      "id": "hero",
+      "name": "Hero (a 16x16 placeholder: draw the real one in assets/ and set Sprite.texture)",
+      "components": {
+        "Transform": { "position": [0, -60, 0] },
+        "Sprite": { "size": [16, 16], "color": "#ffff55", "layer": 0, "pixelArt": true }
+      }
+    },
+    {
+      "id": "title",
+      "name": "Title",
+      "components": {
+        "Transform": { "position": [0, 0, 0] },
+        "Text": { "text": "RETRO", "fontSize": 48, "color": "#ffffff", "space": "screen", "anchor": [0.5, 0.2], "pivot": [0.5, 0.5], "layer": 10 }
+      }
+    }
+  ]
+}

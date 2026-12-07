@@ -24,11 +24,13 @@ TEST_CASE("scaffold: templates are listed with descriptions") {
     CHECK(std::find(names.begin(), names.end(), "2d-empty") != names.end());
     CHECK(std::find(names.begin(), names.end(), "2d-platformer") != names.end());
     CHECK(std::find(names.begin(), names.end(), "3d-empty") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "retro-2d") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "retro-3d") != names.end());
     CHECK(std::find(names.begin(), names.end(), "common") == names.end());
 }
 
 TEST_CASE("scaffold: every template produces a valid project") {
-    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty"}) {
+    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
         CAPTURE(tpl);
         testing::TempDir tmp;
         std::string dir = tmp.sub("My Cool Game");  // quotes are not valid in Windows paths; the name keeps them
@@ -132,7 +134,7 @@ TEST_CASE("scaffold: a fresh project passes structural validation") {
 }
 
 TEST_CASE("scaffold: a fresh project's scenes load") {
-    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty"}) {
+    for (const char* tpl : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
         CAPTURE(tpl);
         testing::TempDir tmp;
         REQUIRE(create_project(tmp.sub("game"), tpl).ok());
@@ -252,4 +254,48 @@ TEST_CASE("mcp config helpers") {
     auto j = load_json_file(tmp.sub(".mcp.json"));
     CHECK((*j)["mcpServers"].contains("other"));
     CHECK((*j)["mcpServers"].contains("factoria"));
+}
+
+TEST_CASE("scaffold: the retro templates start with the looks their README explains") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("two"), "retro-2d").ok());
+    REQUIRE(create_project(tmp.sub("three"), "retro-3d").ok());
+    for (const char* sub : {"two", "three"}) {
+        CAPTURE(sub);
+        auto project = load_json_file(tmp.sub(sub) + "/factoria.json");
+        REQUIRE(project.ok());
+        const Json& low = (*project)["render"]["lowRes"];
+        CHECK(low["enabled"] == true);
+        CHECK(low["width"] == 320);
+        CHECK(low["height"] == 240);
+        CHECK(low["scaling"] == "integer");
+        CHECK(low["filter"] == "nearest");
+        CHECK((*project)["display"]["pixelArt"] == true);
+    }
+    // retro-2d: the CRT is off, one line enables it; the palette is a PostProcess on the camera.
+    auto two = load_json_file(tmp.sub("two") + "/factoria.json");
+    REQUIRE(two.ok());
+    CHECK((*two)["render"]["screen"]["mode"] == "none");
+    auto twoScene = load_json_file(tmp.sub("two") + "/scenes/main.scene.json");
+    REQUIRE(twoScene.ok());
+    bool palette = false;
+    for (const Json& e : (*twoScene)["entities"])
+        if (e.contains("components") && e["components"].contains("PostProcess"))
+            palette = e["components"]["PostProcess"]["paletteEnabled"] == true &&
+                      e["components"]["PostProcess"]["palette"] == "pc16";
+    CHECK(palette);
+    // retro-3d: the retro3d scene settings of the README.
+    auto threeScene = load_json_file(tmp.sub("three") + "/scenes/main.scene.json");
+    REQUIRE(threeScene.ok());
+    const Json& settings = (*threeScene)["settings"];
+    CHECK(settings["retro3dVertexSnap"] == 240);
+    CHECK(settings["retro3dAffine"] == true);
+    CHECK(settings["retro3dFilter"] == "nearest");
+    CHECK(settings["retro3dColorDepth"] == 5);
+    CHECK(settings["fogMode"] == "linear");
+    for (const char* sub : {"two", "three"}) {
+        CAPTURE(sub);
+        const std::string readme = testing::read_all(stdfs::path(tmp.sub(sub)) / "README.md");
+        CHECK(readme.find("What each setting does") != std::string::npos);
+    }
 }

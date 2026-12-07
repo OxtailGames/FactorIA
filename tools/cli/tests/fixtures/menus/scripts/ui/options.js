@@ -90,6 +90,7 @@ export default class Options extends Behaviour {
     world.find("latency_section").active = false;
     world.find("framegen_section").active = false;
     world.find("raytracing_section").active = false;
+    world.find("retro_section").active = false;
   }
 
   // ------------------------------------------------------------------------------------------------------------ video
@@ -284,6 +285,10 @@ export default class Options extends Behaviour {
    * The "Ray tracing" rows are a fifth page (raytracing_section, opened by gfx_rt_page from the frame-generation page; render.rayTracing, docs/RAY_TRACING.md): gfx_rt_enabled is the switch and gfx_rt_quality cycles high (hard shadows and ambient
    * occlusion) and ultra (everything the engine traces), the tiers of the High and Ultra presets; saved in settings.graphics.rayTracing. The graphics preset only caps what is drawn, and the note says when it does. A device that cannot trace
    * (render.supports "raytracing") greys both rows out and the note says why and how to get one.
+   * The "Retro display" rows are a sixth page (retro_section, opened by gfx_retro_page from the ray tracing page, gfx_retro_back returns; render.screen and render.lowRes, docs/rendering/RENDERING_SCREENS.md): gfx_rs_mode cycles
+   * the display screens this renderer can draw (settings.screenModes(): none, crt, lcd, composite, vhs, and text where the engine has it), gfx_rs_scan and gfx_rs_curve are the CRT's scanline and curvature strength (shown while the mode is crt),
+   * gfx_lr_scaling and gfx_lr_filter cycle the pixel scaling (integer, fit) and filter (nearest, sharpBilinear) of a game that draws at a low resolution, gfx_palette switches off the colour palette the game's scenes define. A row the
+   * renderer cannot do, or the game does not use, is hidden, and the page's button with them when none is left; saved in settings.graphics.screen, .lowRes and .palette.
    * gfx_dynamic (in gfx_dynamic_slot) cycles the dynamic resolution: off, 30 fps, 60 fps, the display's refresh (window.dynamicResolution); an old save has none
    * (null) and the row shows what the game set.
    */
@@ -297,6 +302,34 @@ export default class Options extends Behaviour {
     ui.on("click", "gfx_fg_back", () => this.showGraphicsPage("latency"));
     ui.on("click", "gfx_rt_page", () => this.showGraphicsPage("raytracing"));
     ui.on("click", "gfx_rt_back", () => this.showGraphicsPage("framegen"));
+    ui.on("click", "gfx_retro_page", () => this.showGraphicsPage("retro"));
+    ui.on("click", "gfx_retro_back", () => this.showGraphicsPage("raytracing"));
+    ui.on("click", "gfx_rs_mode", () => {
+      const all = settings.screenModes();
+      this.chooseRetro({ screen: { mode: all[(all.indexOf(settings.screenState().mode) + 1) % all.length] } }); // a mode the engine has but this renderer cannot draw is not in the list: -1 + 1 = the first
+    });
+    ui.on("change", "gfx_rs_scan", (e) => {
+      const value = round2(Math.min(1, Math.max(0, e.value)));
+      if (this.syncing || value === round2(settings.screenState().scanlines)) return;
+      this.chooseRetro({ screen: { scanlines: value } });
+    });
+    ui.on("change", "gfx_rs_curve", (e) => {
+      const value = round2(Math.min(1, Math.max(0, e.value)));
+      if (this.syncing || value === round2(settings.screenState().curvature)) return;
+      this.chooseRetro({ screen: { curvature: value } });
+    });
+    ui.on("click", "gfx_lr_scaling", () => {
+      const all = settings.LOWRES_SCALINGS;
+      this.chooseRetro({ lowRes: { scaling: all[(all.indexOf(settings.lowResState().scaling) + 1) % all.length] } });
+    });
+    ui.on("click", "gfx_lr_filter", () => {
+      const all = settings.LOWRES_FILTERS;
+      this.chooseRetro({ lowRes: { filter: all[(all.indexOf(settings.lowResState().filter) + 1) % all.length] } });
+    });
+    ui.on("change", "gfx_palette", (e) => {
+      if (this.syncing || e.value === (this.s.graphics.palette !== false)) return;
+      this.chooseRetro({ palette: e.value });
+    });
     ui.on("change", "gfx_rt_enabled", (e) => {
       if (this.syncing || e.value === settings.rayTracingState().enabled) return;
       this.chooseRayTracing({ enabled: e.value });
@@ -345,15 +378,18 @@ export default class Options extends Behaviour {
     });
   }
 
-  /** Shows a page of the Graphics tab ("effects", "quality" for preset and upscaling, "latency", "framegen", "raytracing"), with the focus on the page's first row. */
+  /** Shows a page of the Graphics tab ("effects", "quality" for preset and upscaling, "latency", "framegen", "raytracing", "retro"), with the focus on the page's first row. */
   showGraphicsPage(page) {
     world.find("graphics_section").active = page === "effects";
     world.find("quality_section").active = page === "quality";
     world.find("latency_section").active = page === "latency";
     world.find("framegen_section").active = page === "framegen";
     world.find("raytracing_section").active = page === "raytracing";
+    world.find("retro_section").active = page === "retro";
     if (page !== "effects") this.refreshQuality();
-    ui.focus(world.find({ effects: "gfx_page", quality: "gfx_preset_auto", latency: "gfx_latency_auto", framegen: "gfx_fg_auto", raytracing: "gfx_rt_enabled" }[page]));
+    const first = { effects: "gfx_page", quality: "gfx_preset_auto", latency: "gfx_latency_auto", framegen: "gfx_fg_auto", raytracing: "gfx_rt_enabled" }[page];
+    // The retro page hides the rows that do not apply: the focus goes to the first one that is shown.
+    ui.focus(world.find(first ?? ["gfx_rs_mode", "gfx_rs_scan", "gfx_rs_curve", "gfx_lr_scaling", "gfx_lr_filter", "gfx_palette", "gfx_retro_back"].find((id) => world.find(id).active)));
   }
 
   /**
@@ -432,6 +468,27 @@ export default class Options extends Behaviour {
         Object.assign(g.rayTracing, keys);
         // Turning it on: record the tier the engine ended up with (the preset's, when the player never chose one), so the next start draws the same.
         if (keys.enabled === true && keys.quality === undefined) g.rayTracing.quality = settings.rayTracingState().quality;
+      },
+    );
+  }
+
+  /**
+   * A choice of the retro page: { screen: { mode, scanlines, curvature }, lowRes: { scaling, filter }, palette }. It applies at once and is saved; `palette` true gives the game's own palette back (null in the save), false switches it off.
+   */
+  chooseRetro(keys) {
+    const g = this.s.graphics;
+    this.applyQuality(
+      () => {
+        if (keys.screen) settings.setScreen(keys.screen);
+        if (keys.lowRes) window.lowRes = keys.lowRes;
+      },
+      () => {
+        Object.assign(g.screen, keys.screen);
+        Object.assign(g.lowRes, keys.lowRes);
+        if (keys.palette !== undefined) {
+          g.palette = keys.palette ? null : false;
+          settings.applyPostProcess(this.s);
+        }
       },
     );
   }
@@ -537,6 +594,28 @@ export default class Options extends Behaviour {
       const rtNote = world.find("raytracing_note");
       rtNote.active = rtLines.length > 0;
       rtNote.get("Text").text = rtLines.join(" ");
+      // The sixth page: every row is shown only where this renderer can do it and the game uses it.
+      const screen = settings.screenState();
+      const modes = settings.screenModes();
+      world.find("gfx_retro_page").active = settings.retroAvailable();
+      const modeRow = world.find("gfx_rs_mode");
+      modeRow.active = modes.length > 1;
+      modeRow.get("Button").text = t("options.gfx.rsMode", { mode: t(`options.gfx.rs.${screen.mode}`) });
+      const crt = screen.mode === "crt" && settings.screenModeSupported("crt");
+      for (const [id, key, shown] of [["gfx_rs_scan", "rsScan", screen.scanlines], ["gfx_rs_curve", "rsCurve", screen.curvature]]) {
+        world.find(id).active = crt;
+        const slider = world.find(id).get("Slider");
+        if (Math.abs(slider.value - shown) > 0.004) slider.value = round2(shown);
+        slider.label = t(`options.gfx.${key}`, { percent: Math.round(round2(shown) * 100) });
+      }
+      const low = settings.lowResAvailable();
+      const lowState = settings.lowResState();
+      world.find("gfx_lr_scaling").active = low;
+      world.find("gfx_lr_filter").active = low;
+      world.find("gfx_lr_scaling").get("Button").text = t("options.gfx.lrScaling", { value: t(`options.gfx.lrs.${lowState.scaling}`) });
+      world.find("gfx_lr_filter").get("Button").text = t("options.gfx.lrFilter", { value: t(`options.gfx.lrf.${lowState.filter}`) });
+      world.find("gfx_palette").active = settings.paletteAvailable();
+      world.find("gfx_palette").get("Toggle").value = g.palette !== false;
       const unsupported = [...reasons].map(([reason, names]) => `${names.join(sep)}: ${reason}`);
       world.find("gfx_uq").get("Button").text = t("options.gfx.uqLabel", { quality: t(`options.gfx.uq.${up.quality}`) });
       world.find("gfx_dynamic_slot").active = settings.renderSupports("dynamicResolution");

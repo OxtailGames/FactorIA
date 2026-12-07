@@ -86,6 +86,21 @@ export const RAYTRACING_TIERS = {
   ultra: { shadows: "soft", ao: true, reflections: true, translucency: true, gi: "probes" },
 };
 
+/**
+ * The "Retro display" page (the sixth page of the graphics tab): the display screen a picture is shown on (render.screen, docs/rendering/RENDERING_SCREENS.md) and, in a game that draws at
+ * a low resolution (render.lowRes, docs/UPSCALING.md "Low-resolution rendering"), how its pixels are scaled. Each control is offered only where render.supports says the renderer can do it: a screen mode by its row
+ * `screen.<mode>` (an unknown row means not offered, so a mode the engine gains later appears here by itself once its row exists; "none" always works), the scaling and the filter by the row `lowRes`
+ * and a game that has low-resolution rendering on, the palette by the row `palette` and a game whose scenes have one (a PostProcess with paletteEnabled).
+ * SCREEN_MODES starts with the engine's own list (kScreenModeNames of fa/render/screen.h: none, crt, lcd, composite, vhs) and lists "text" last, which the engine adds later; tests/graphics.test.js keeps the two lists in step.
+ */
+export const SCREEN_MODES = ["none", "crt", "lcd", "composite", "vhs", "text"];
+/** The choices of the "Pixel scaling" row (window.lowRes.scaling; "stretch", which a game may set itself, is not offered: it ignores the shape of the pixels) and of the "Pixel filter" row (window.lowRes.filter). */
+export const LOWRES_SCALINGS = ["integer", "fit"];
+export const LOWRES_FILTERS = ["nearest", "sharpBilinear"];
+/** The CRT's scanlines and curvature, as window.screen.crt keys: what the two sliders of the page set. */
+export const SCREEN_DEFAULT_SCANLINES = 0.5;
+export const SCREEN_DEFAULT_CURVATURE = 0.1;
+
 /** The range window.renderScale accepts (a third of the window to all of it). */
 export const RENDER_SCALE_MIN = 0.33;
 export const RENDER_SCALE_MAX = 1;
@@ -130,7 +145,8 @@ const QUALITY_OFF = {
   low: [...EXPENSIVE, "bloomEnabled", "filmGrainEnabled", "lensDistortionEnabled", "sharpenEnabled"],
   off: [...EXPENSIVE, ...GRAPHICS_EFFECTS.map((e) => e.field), "lensDistortionEnabled", "sharpenEnabled", "pixelateEnabled", "posterizeEnabled"],
 };
-const POST_FIELDS = [...new Set(Object.values(QUALITY_OFF).flat())];
+// The palette is not part of a quality: the player's "Game colour palette" switch can only turn off the palette the game's scenes authored (settings.graphics.palette is false), never turn one on.
+const POST_FIELDS = [...new Set([...Object.values(QUALITY_OFF).flat(), "paletteEnabled"])];
 
 /**
  * What a player who never chose gets. The accessibility ones start from the system's settings (game.accessibility): they
@@ -164,7 +180,9 @@ function defaults() {
     // dynamicResolution is null (the game's own: window.dynamicResolution, off by default) or one of DYNAMIC_CHOICES;
     // latency holds only the keys of render.latency the player set (mode, boost), like upscaler: {} keeps the game's own (factoria.json render.latency, off by default);
     // frameGeneration the same for render.frameGeneration (mode, minBaseFps); rayTracing for render.rayTracing, as { enabled, quality } (one of RAYTRACING_QUALITIES; the keys the player touched).
-    graphics: { quality: "high", effects: {}, hdr: null, lighting2d: null, preset: null, detected: null, upscaler: {}, renderScale: null, dynamicResolution: null, latency: {}, frameGeneration: {}, rayTracing: {} },
+    // The sixth page: screen holds only the keys the player set of the display screen, { mode (one of SCREEN_MODES), scanlines, curvature } (the last two are render.screen.crt's); lowRes the keys of window.lowRes they set
+    // ({ scaling, filter }); palette is null (the game's own palette) or false (the player switched it off).
+    graphics: { quality: "high", effects: {}, hdr: null, lighting2d: null, preset: null, detected: null, upscaler: {}, renderScale: null, dynamicResolution: null, latency: {}, frameGeneration: {}, rayTracing: {}, screen: {}, lowRes: {}, palette: null },
   };
 }
 
@@ -179,7 +197,7 @@ export function load() {
     volume: { ...base.volume, ...saved.volume },
     bindings: { ...saved.bindings },
     playerBindings: { ...saved.playerBindings },
-    graphics: { ...base.graphics, ...saved.graphics, effects: { ...saved.graphics?.effects }, upscaler: { ...saved.graphics?.upscaler }, latency: { ...saved.graphics?.latency }, frameGeneration: { ...saved.graphics?.frameGeneration }, rayTracing: { ...saved.graphics?.rayTracing } },
+    graphics: { ...base.graphics, ...saved.graphics, effects: { ...saved.graphics?.effects }, upscaler: { ...saved.graphics?.upscaler }, latency: { ...saved.graphics?.latency }, frameGeneration: { ...saved.graphics?.frameGeneration }, rayTracing: { ...saved.graphics?.rayTracing }, screen: { ...saved.graphics?.screen }, lowRes: { ...saved.graphics?.lowRes } },
   };
 }
 
@@ -246,6 +264,7 @@ export function postProcessEntities() {
 
 /** The PostProcess switch `field` as the player's settings `s` want it, given what the game authored (`authored`). */
 function wantedSwitch(field, s, authored) {
+  if (field === "paletteEnabled") return s.graphics.palette === false ? false : authored;
   const effect = GRAPHICS_EFFECTS.find((e) => e.field === field);
   const chosen = effect ? s.graphics.effects[effect.id] : undefined;
   if (typeof chosen === "boolean") return chosen;
@@ -279,6 +298,68 @@ export function applyPostProcess(s = load()) {
     }
   }
   if (s.graphics.hdr !== null && world.settings) world.settings.hdrOutput = s.graphics.hdr ? "auto" : "off";
+}
+
+/** Whether the scene's own PostProcess components have a palette on (what the game authored, not what the player's switch left): the "Game colour palette" row only means something then. */
+export function gamePaletteDefined() {
+  const known = post.generation === scene.generation ? post.entities : new Map();
+  return postProcessEntities().some((e) => (known.get(e.id)?.authored.paletteEnabled ?? e.get("PostProcess").paletteEnabled) === true);
+}
+
+/** Whether the "Game colour palette" row is offered: this build draws the palette (render.supports "palette") and the scene has one. */
+export function paletteAvailable() {
+  return renderSupports("palette") && gamePaletteDefined();
+}
+
+/** Whether this renderer can draw the display screen `mode`: "none" always, the others by their row `screen.<mode>` of render.supports (an unknown row is false). */
+export function screenModeSupported(mode) {
+  return mode === "none" || renderSupports(`screen.${mode}`);
+}
+
+/** The display screen modes the page offers on this machine, in SCREEN_MODES order. */
+export function screenModes() {
+  return SCREEN_MODES.filter(screenModeSupported);
+}
+
+/** The display screen in force (window.screen): { mode, scanlines, curvature }; none with the defaults when there is nothing to ask. */
+export function screenState() {
+  try {
+    const sc = window.screen;
+    return { mode: sc.mode, scanlines: sc.crt?.scanlines ?? SCREEN_DEFAULT_SCANLINES, curvature: sc.crt?.curvature ?? SCREEN_DEFAULT_CURVATURE };
+  } catch {
+    return { mode: "none", scanlines: SCREEN_DEFAULT_SCANLINES, curvature: SCREEN_DEFAULT_CURVATURE };
+  }
+}
+
+/** Puts the keys { mode, scanlines, curvature } of the page into window.screen; throws what the engine refuses with. A mode this renderer cannot draw (a save made on another machine) is left out. */
+export function setScreen(keys) {
+  const send = {};
+  if (keys.mode !== undefined && screenModeSupported(keys.mode)) send.mode = keys.mode;
+  const crt = {};
+  if (keys.scanlines !== undefined) crt.scanlines = keys.scanlines;
+  if (keys.curvature !== undefined) crt.curvature = keys.curvature;
+  if (Object.keys(crt).length) send.crt = crt;
+  if (Object.keys(send).length) window.screen = send;
+}
+
+/** The low-resolution setting in force (window.lowRes): { enabled, scaling, filter }; off when there is nothing to ask. */
+export function lowResState() {
+  try {
+    const l = window.lowRes;
+    return { enabled: l.enabled === true, scaling: l.scaling, filter: l.filter };
+  } catch {
+    return { enabled: false, scaling: "integer", filter: "nearest" };
+  }
+}
+
+/** Whether the "Pixel scaling" and "Pixel filter" rows are offered: the renderer draws low-resolution pictures (render.supports "lowRes") and the game has them on. */
+export function lowResAvailable() {
+  return renderSupports("lowRes") && lowResState().enabled;
+}
+
+/** Whether the page has any row to show on this machine; the button that opens it is hidden otherwise. */
+export function retroAvailable() {
+  return screenModes().length > 1 || lowResAvailable() || paletteAvailable();
 }
 
 /** The entities of the scene that have a GlobalIllumination2D (the renderer uses the first). */
@@ -462,7 +543,7 @@ export function detectPreset(s = load()) {
 }
 
 /**
- * Puts the graphics page's choices into the engine: the preset (game.graphics.preset), then the keys of the upscaler the player set, the low-latency mode, the frame generation, the ray tracing, then the render
+ * Puts the graphics page's choices into the engine: the preset (game.graphics.preset), then the keys of the upscaler the player set, the low-latency mode, the frame generation, the ray tracing, the display screen and the pixel scaling, then the render
  * scale and the dynamic resolution. Nothing the player never chose is touched, so a save of an older kit changes nothing; a value the engine rejects is logged and skipped.
  * Settings outlive scene loads and so does the engine's state: apply() calls this once per run, and a row of the page calls it after each change.
  */
@@ -483,6 +564,8 @@ export function applyRenderSettings(s = load()) {
   if (Object.keys(g.latency).length) tryApply("the low-latency mode", () => setLatency(g.latency));
   if (Object.keys(g.frameGeneration).length) tryApply("the frame generation", () => setFrameGeneration(g.frameGeneration));
   if (Object.keys(g.rayTracing).length) tryApply("the ray tracing", () => setRayTracing(g.rayTracing));
+  if (Object.keys(g.screen).length) tryApply("the display screen", () => setScreen(g.screen));
+  if (Object.keys(g.lowRes).length && renderSupports("lowRes")) tryApply("the pixel scaling", () => (window.lowRes = g.lowRes));
   if (DYNAMIC_CHOICES.includes(g.dynamicResolution)) tryApply("the dynamic resolution", () => applyDynamicChoice(g.dynamicResolution));
   if (g.renderScale !== null) tryApply("the render scale", () => (window.renderScale = Math.min(RENDER_SCALE_MAX, Math.max(RENDER_SCALE_MIN, g.renderScale))));
 }

@@ -1,6 +1,6 @@
 # AI guide: recipes for the world, part 2
 
-Part of [AI guide](../AI_GUIDE.md): recipes 9.19 to 9.21.2: 3D ground checks and raycasts, glow and tonemap, colour-blind players, antialiasing and upscaling, ray tracing (when to use it, what it costs), sweeps, 2D water and glass, terrain. Recipes 9.9 to 9.18 are on [recipes for the world](AI_GUIDE_RECIPES_WORLD.md).
+Part of [AI guide](../AI_GUIDE.md): recipes 9.19 to 9.21.2: 3D ground checks and raycasts, glow and tonemap, colour-blind players, antialiasing and upscaling, ray tracing (when to use it, what it costs), retro looks (low resolution, palettes, screens), sweeps, 2D water and glass, terrain. Recipes 9.9 to 9.18 are on [recipes for the world](AI_GUIDE_RECIPES_WORLD.md).
 
 ### 9.19 3D ground checks and raycasts
 
@@ -92,6 +92,26 @@ Rules of thumb:
 - The graphics preset caps it and never turns it on: `low` and `medium` trace nothing, `high` allows `shadows: "hard"` and `ao` with 2 rays, `ultra` and `custom` everything the project asks for (soft shadows, `reflections`, `translucency` and `gi`, probes or perPixel, only there).
 - The path tracer (`render.pathTracer`, `render.pathtrace`) is a **reference tool**, not a game mode: about 34 ms per sample, a clean picture needs dozens. Use it to check that your lighting is right or to take a clean screenshot; it ignores textures and normal maps.
 - A headless run (`--no-graphics`) traces nothing. Judge an effect from a windowed run or `game.screenshot` with graphics, and say which GPU the numbers came from.
+
+### 9.20.4 Retro looks
+
+An old-console or old-computer look is a few settings, each cheap and each on its own: pick the ones the look needs, and start from a template (`factoria new mygame --template retro-2d` or `retro-3d`) that has them already.
+
+| The look | Set | What it costs |
+|---|---|---|
+| A small, blocky picture (320x240, 256x224, 160x144), whatever the window | `factoria.json` `render.lowRes` (`enabled`, `width`, `height`, `scaling` `integer`, `filter` `nearest`; script: `window.lowRes`; [UPSCALING.md](../UPSCALING.md), "Low-resolution rendering") | Cheaper than the game at full size: one small picture and one fragment pass. Off allocates nothing |
+| Pixels that stay crisp at any window size | `lowRes.scaling` `integer` (whole multiples, a letterbox) or `fit` (any ratio), `filter` `sharpBilinear` for a smooth edge between hard pixels | The same pass |
+| A fixed colour set (a 4-green handheld, black and white, 16 colours) | `PostProcess` `paletteEnabled` with `palette` a built-in name (`handheld4`, `1bit`, `grey4`, `pc16`, `rgb332`, ...) or a project palette file, and `paletteDither` (`bayer4` and `bayer8` for a console, `blueNoise` for no pattern; [RENDERING_POSTPROCESS.md](../rendering/RENDERING_POSTPROCESS.md), "The palette") | One lookup in the final pass |
+| A tube television: scanlines, a phosphor mask, a curved glass | `render.screen` `{"mode": "crt"}` with `crt.scanlines`, `crt.curvature` (script: `window.screen`; [RENDERING_SCREENS.md](../rendering/RENDERING_SCREENS.md)) | One pass at the output size, a few reads; `persistence` above 0 adds a second |
+| A handheld's pixel grid, a composite cable, a worn tape | `render.screen` `lcd`, `composite` or `vhs` | One pass; `composite` reads seven times for the colour |
+| The wobbling, swimming, banded look of early 3D | `SceneSettings` `retro3dVertexSnap` 240, `retro3dAffine`, `retro3dFilter` `nearest`, `retro3dColorDepth` 5, `retro3dColorDither`, `fogMode` `linear` with `fogStart` and `fogEnd` ([RENDERING_RETRO3D.md](../rendering/RENDERING_RETRO3D.md)); a `MeshRenderer` can override each one | Free when off; two meshes with different overrides are two draws |
+
+Rules of thumb:
+- Combine from the inside out: the low resolution first (it fixes the pixel size every other effect follows), the palette next, the screen last. The screen's scanlines and pixel grid follow the pixels of the low-resolution picture; a screen over a full-size picture draws its pattern at the window's pixels.
+- Ask `render.supports` (`lowRes`, `palette`, `screen.crt`, `screen.lcd`, `screen.composite`, `screen.vhs`, `retro3d`) before a script turns a look on; a row that says no is a build or a backend that does not draw it. The menu kit's retro page ([MENUS.md](../MENUS.md)) shows each control only where its row says yes (the screen mode and its strength, the pixel scaling and filter, and a switch for the game's palette), and `project.graphics` and the editor's Graphics window write `render.lowRes` and `render.screen` for the project.
+- The pointer, the layouts and the cameras keep the game's design coordinates under a low resolution (`hud` `low` draws the UI pixelated with the world, `native` keeps the text sharp); set `display.pixelArt` true and the sprites' `pixelArt` true so the textures are not smoothed.
+- Make the art for the look, not only the setting: `image.palette.list` shows the built-in palettes; `image.palette.import {path}` reads a `.pal`, `.gpl`, `.hex` or a picture's colours; the `dither` and `quantize` adjustments and `image.to_pixel_art` take the dither methods (`bayer2` to `bayer16`, `clusteredDot`, `blueNoise`, `floydSteinberg`, `atkinson`, ...; ordered ones do not shimmer when animated); `image.export` with `indexed: true` writes an indexed PNG; `style.maxColorsPerSprite` in `assets.json` is the colour limit `assets.check_art` judges (docs/images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits").
+- A screenshot with a scale (`game.screenshot` with `scale`) and `--render-scale` runs draw without the display screen: judge a look from a normal windowed run.
 
 ### 9.21 Sweep a shape instead of a ray: will it fit, how far can it go
 

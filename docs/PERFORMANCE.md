@@ -157,7 +157,7 @@ All three work on the project they run in (`--project DIR`) and are also MCP too
   `perf.check` takes the same object as its `budgets` argument (its keys win over the file's). A typo in a key is an
   error with a "did you mean". The failure names the cap: `maxTriangles 26 > budget 25`.
 - **`perf.startup`: the start-up budget.** `maxStartupMs` is the most CPU milliseconds the game may take from reading its
-  files to its first frame (`startupMs` of the sample). The three templates (`2d-empty`, `2d-platformer`, `3d-empty`) ship a
+  files to its first frame (`startupMs` of the sample). The templates (`2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`) ship a
   `perf.json` with `"maxStartupMs": 5000`: about a hundred times what they cost on a developer machine, so only a game that
   became slow trips it, never a busy CI machine. It is a time, so it fails when `CI` is set and warns elsewhere (see above);
   the message says what to do ("Startup").

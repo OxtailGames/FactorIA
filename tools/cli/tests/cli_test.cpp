@@ -591,7 +591,7 @@ TEST_CASE("call: @args.json, --batch-file and --input are found in the current d
 // validate, run and screenshots; this one needs no GPU and no Python, so it runs wherever the unit tests do (Wine too).
 TEST_CASE("templates: every template's tests pass on the engine that factoria test builds") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty"}) {
+    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
         CAPTURE(name);
         const stdfs::path root = fa::fs::make_temp_dir(std::string("fa_cli_template_") + name).value();
         const std::string dir = (root / "game").string();
@@ -665,7 +665,7 @@ TEST_CASE("session --no-scene: the project opens with an empty world, and the fl
 // off, so there are no pictures (the notes say so); the game time asked for is a few seconds.
 TEST_CASE("play.auto: runs on a project made from each template and writes a session play.report reads") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty"}) {
+    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d"}) {
         CAPTURE(name);
         const bool platformer = std::string(name) == "2d-platformer";
         const stdfs::path root = fa::fs::make_temp_dir(std::string("fa_cli_play_auto_") + name).value();

@@ -1,0 +1,1 @@
+{ "name": "retro-3d", "description": "3D project with the look of an early 3D console: 320x240 picture, vertex snapping, affine textures, nearest filter, 15-bit colour, linear fog. See README.md.", "dimension": "3d" }

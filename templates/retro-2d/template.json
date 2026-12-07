@@ -1,0 +1,1 @@
+{ "name": "retro-2d", "description": "2D project with a console-like look: 320x240 picture in whole pixels, a 16-colour palette, pixel-art sprites; a CRT screen is one line away. See README.md.", "dimension": "2d" }
