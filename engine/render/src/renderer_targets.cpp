@@ -34,6 +34,33 @@ Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) cons
     return {vp.x + vp.w * r[0], vp.y + vp.h * r[1], w, h, h / float(physH)};
 }
 
+// The rectangle of the design image the low-resolution picture fills when the upscale stage places it there (hud "native", stretch_upscale: the
+// same arguments). A screen (render.screen) places it in its own image and present_viewport maps the pointer onto the picture, so nothing here.
+bool Renderer::Impl::low_view_placement(render::LowResPlacement& place) const {
+    if (!lowActive || !upscaleStage || !low_staged() || screenLive || physW <= 0 || physH <= 0) return false;
+    place = render::low_res_placement(lowRes.scaling, physW, physH, lowRes.pixelAspect, targetW, targetH);
+    if (place.w <= 0 || place.h <= 0) return false;
+    return place.x != 0 || place.y != 0 || place.w != targetW || place.h != targetH;
+}
+
+Vec2 Renderer::Impl::pointer_to_view(Vec2 d) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return d;
+    return {(d.x - float(p.x)) * float(targetW) / float(p.w), (d.y - float(p.y)) * float(targetH) / float(p.h)};
+}
+
+Vec2 Renderer::Impl::view_to_pointer(Vec2 v) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return v;
+    return {float(p.x) + v.x * float(p.w) / float(targetW), float(p.y) + v.y * float(p.h) / float(targetH)};
+}
+
+bool Renderer::Impl::over_low_picture(Vec2 d) const {
+    render::LowResPlacement p;
+    if (!low_view_placement(p)) return true;
+    return d.x >= float(p.x) && d.y >= float(p.y) && d.x < float(p.x + p.w) && d.y < float(p.y + p.h);
+}
+
 void Renderer::Impl::create_targets(int w, int h, bool settle) {
     ++targetBuilds;
     destroy_targets();

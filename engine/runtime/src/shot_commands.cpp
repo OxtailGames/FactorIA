@@ -458,13 +458,15 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             std::vector<Hit> hits;
             const CameraMask mask = CameraMask::of(
                 I.world, I.renderer->camera_at(p));  // world visuals this camera does not draw cannot be hit
+            // Over a bar of the low-resolution picture (hud "native") the world is not there: only screen-space visuals can be hit.
+            const bool overBar = !I.renderer->design_to_view(p).has_value();
             int entityIndex = 0;
             for (Entity e : I.world.entities()) {
                 ++entityIndex;
                 if (!I.world.active_in_hierarchy(e)) continue;
                 for (const VisualFootprint& part : visual_footprints(I.world, e, measure, true)) {
                     const bool screen = part.space == RenderSpace::Screen;
-                    if (!screen && !mask.draws(I.world, e)) continue;
+                    if (!screen && (overBar || !mask.draws(I.world, e))) continue;
                     if (!footprint_hit(I.world, e, part, design, screen ? p : world)) continue;
                     const std::string kind = part.component;
                     // A colour with no alpha draws nothing.

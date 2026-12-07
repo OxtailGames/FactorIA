@@ -1240,6 +1240,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         return CameraMask::of(I.world, cam);
     });
 
+    // Over a bar of the low-resolution picture (hud "native") nothing of the world is under the pointer (the projection itself stays the
+    // plain extrapolated one: a drag that began on the picture keeps following the pointer).
+    I.ui.set_world_blocked([&I](const Vec2* pointer) {
+        Renderer* r = I.renderer.get();
+        return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
+    });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
     I.ui.set_page_aim(make_ui_page_aim(I));  // ...and the way back: where to click a widget only such a mesh shows
 

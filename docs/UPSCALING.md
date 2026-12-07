@@ -113,7 +113,7 @@ screenshot's `scale`) is an image that many times the size: it replaces the play
 
 The game can be drawn at a fixed, console-like size (320x240, 256x224, 160x144) whatever the window or the design size is, and scaled
 to the window by whole pixels. It is an absolute internal resolution, built into the upscale path above: design coordinates, layouts,
-cameras and the pointer mapping are those of the game without it (`input.pointer` is still in design coordinates). It is **off by
+cameras and the pointer mapping are those of the game without it (`input.pointer` is still in design coordinates; with `hud` `native` and bars the camera queries map it through the picture, see below). It is **off by
 default**, and off allocates nothing and draws what a build without the feature draws. The start value is `factoria.json`:
 
 ```json
@@ -141,9 +141,13 @@ How it combines with the rest:
   (`window.upscaler.effectiveMode` is `stretch`). `display.scaleMode` is replaced by `scaling` for the picture.
 - **Keep the design's aspect equal to the low resolution's** (a 4:3 design for 320x240): the camera's view is the design's, so another
   aspect shows the same view scaled unevenly to the low-resolution picture.
-- **`hud` `native` with another aspect**: under `integer` or `fit` the low picture is letterboxed inside the design image, but the
-  pointer mapping still maps the whole design to the window, so clicks on the world are offset. When the design's aspect is not the
-  low resolution's, use `hud` `low`, `scaling` `stretch`, or a design size with the low resolution's aspect.
+- **`hud` `native` with another aspect**: under `integer` or `fit` the low picture is letterboxed inside the design image (bars
+  around it). The pointer stays in design pixels (the HUD and the UI are drawn at that size), and the camera queries follow the
+  picture: `camera.screenToWorld`, `camera.screenRay`, `camera.worldToScreen` and the world `Interactable` hit test map through the
+  picture's rectangle, so a click lands on the world point it shows. A pointer over a bar hits nothing in the world (a world
+  `Interactable` is not hovered or newly pressed there, but a press that began on the picture keeps its drag, so a slider goes on following the pointer onto the bar, `render.pick` lists only screen-space visuals there, `camera.at` gives null); `screenToWorld` and
+  `screenRay` still answer there, extending the view in a straight line. With `hud` `low`, `stretch`, or a design of the low
+  resolution's aspect there are no bars and nothing changes.
 - **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
   with `hud` `native`); one taken at a scale (`scale`, `--render-scale`, the video recorder) is drawn without the low resolution, as
   a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture. A recording at scale 1 shows the look and keeps the size of its first frame: if `window.lowRes` or `window.screen` changes the picture's size mid-run, the video stops there with a message in the report: the frames before the change are kept in the file, the run goes on to the end and exits 2.

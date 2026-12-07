@@ -303,3 +303,80 @@ TEST_CASE("low resolution: a screenshot at a scale is drawn without it, and the 
     CHECK(e.renderer()->render_height() == 90);
     e.shutdown();
 }
+
+// hud "native" with a letterboxed picture: the pointer is in design pixels, the camera queries follow the picture, the bars hit nothing.
+TEST_CASE("low resolution: with hud native and bars, the camera queries follow the picture and a world Interactable "
+          "under a bar "
+          "is not hit") {
+    TempProject p("pick",
+                  R"(, "render": { "lowRes": { "enabled": true, "width": 160, "height": 120, "scaling": "integer",
+                                                        "hud": "native" } })");
+    // The scene: the camera sees (-160..160, -90..90) at one unit per design pixel. "mid" is at the world origin (the picture's centre),
+    // "far" at (-200, 0): outside the camera's view, where the plain linear mapping would put it over the left bar.
+    std::ofstream(p.dir / "scenes" / "main.scene.json", std::ios::binary)
+        << R"({ "format": "factoria.scene/1", "entities": [
+  { "id": "cam", "components": { "Camera": {} } },
+  { "id": "mid", "components": { "Transform": { "position": [0, 0] }, "Shape2D": { "size": [40, 40], "color": "#d04020" },
+                                 "Interactable": { "kind": "toggle" } } },
+  { "id": "far", "components": { "Transform": { "position": [-200, 0] }, "Shape2D": { "size": [60, 60], "color": "#20c040" },
+                                 "Interactable": { "kind": "toggle" } } },
+  { "id": "sl", "components": { "Transform": { "position": [0, -60] }, "Shape2D": { "size": [100, 10], "color": "#2040d0" },
+                                "Interactable": { "kind": "slider" } } } ] })";
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    REQUIRE(e.renderer() != nullptr);
+    e.step(2);
+    // Integer scaling: 160x120 at 1x, at (80, 30) of the 320x180 design image: bars left and right (80 px) and above and below (30 px).
+    REQUIRE(e.renderer()->design_to_view({80, 30}).has_value());
+    REQUIRE_FALSE(e.renderer()->design_to_view({40, 90}).has_value());
+
+    // The picture's centre is the world's origin; a point over a bar gives no camera.
+    CHECK(eval(e, "camera.screenToWorld({x: 160, y: 90}).x") == doctest::Approx(0.0));
+    CHECK(eval(e, "camera.at({x: 160, y: 90}) !== null") == true);
+    CHECK(eval(e, "camera.at({x: 40, y: 90}) === null") == true);
+    // screenToWorld still answers over a bar (the view extrapolated: 40 px left of the picture's edge is 80 view pixels).
+    CHECK(eval(e, "camera.screenToWorld({x: 40, y: 90}).x") == doctest::Approx(-240.0));
+
+    auto click = [&](Vec2 at) {
+        for (bool down : {true, false}) {
+            e.commands().call("game.input",
+                              Json{{"mouse", Json{{"position", Json::array({at.x, at.y})}, {"left", down}}}});
+            e.step(1);
+        }
+    };
+    Interactable& mid = *e.world().get<Interactable>(e.world().find("mid"));
+    Interactable& far = *e.world().get<Interactable>(e.world().find("far"));
+    click({160, 90});  // the picture's centre
+    CHECK(mid.on);
+    CHECK_FALSE(far.on);
+    // "far" is at world x -200, view x -40: the pointer at design x 60 (over the left bar) maps linearly to exactly there, but a bar hits
+    // nothing in the world.
+    click({60, 90});
+    CHECK_FALSE(far.on);
+
+    // ui.state with the pointer resting over a bar (it starts at 0, 0) reports the real rect: the view is 2x wide, so "mid" (40 view pixels)
+    // is 20 design pixels wide and 40 * 120/180 high, centred on the picture.
+    const Json state = e.commands().call("ui.state", Json::object()).result;
+    bool found = false;
+    for (const Json& w : state["widgets"]) {
+        if (w["id"] != "mid") continue;
+        found = true;
+        CHECK(w["rect"][2].get<double>() == doctest::Approx(20.0).epsilon(0.01));
+        CHECK(w["rect"][0].get<double>() == doctest::Approx(150.0).epsilon(0.01));
+    }
+    CHECK(found);
+
+    // A slider pressed inside the picture and dragged onto the right bar keeps following the pointer (it saturates at its end).
+    Interactable& sl = *e.world().get<Interactable>(e.world().find("sl"));
+    auto input = [&](Vec2 at, bool down) {
+        e.commands().call("game.input", Json{{"mouse", Json{{"position", Json::array({at.x, at.y})}, {"left", down}}}});
+        e.step(1);
+    };
+    input({160, 130}, true);
+    CHECK(sl.value == doctest::Approx(0.5).epsilon(0.05));
+    input({260, 130}, true);  // over the right bar, the press goes on
+    CHECK(sl.value == doctest::Approx(1.0));
+    input({260, 130}, false);
+    e.shutdown();
+}

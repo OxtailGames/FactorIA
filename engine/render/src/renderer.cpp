@@ -1342,13 +1342,15 @@ Json Renderer::material_cost(const MeshRenderer& mr) {
 // ---- camera helpers ----
 Vec2 Renderer::world_to_screen(Vec3 p, Entity camera) const {
     if (!impl_) return {};
-    return impl_->camera_for(camera, nullptr).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)});
+    return impl_->view_to_pointer(
+        impl_->camera_for(camera, nullptr).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)}));
 }
 
 void Renderer::screen_ray(Vec2 s, Vec3& origin, Vec3& dir, Entity camera) const {
     origin = {};
     dir = kForward;
     if (!impl_) return;
+    s = impl_->pointer_to_view(s);
     impl_->camera_for(camera, &s).screen_ray(s, Vec2{float(impl_->targetW), float(impl_->targetH)}, origin, dir);
 }
 
@@ -1358,6 +1360,7 @@ Vec3 Renderer::screen_to_world(Vec2 s, float depth, Entity camera) const {
         screen_ray(s, o, d, camera);
         return o;
     }
+    s = impl_->pointer_to_view(s);
     return impl_->camera_for(camera, &s).screen_to_world(s, Vec2{float(impl_->targetW), float(impl_->targetH)}, depth);
 }
 
@@ -1370,8 +1373,18 @@ std::vector<Entity> Renderer::cameras() const {
 }
 
 Entity Renderer::camera_at(Vec2 screenPos) const {
-    return impl_ ? impl_->camera_for(kNullEntity, &screenPos).entity : kNullEntity;
+    if (!impl_ || !impl_->over_low_picture(screenPos)) return kNullEntity;
+    screenPos = impl_->pointer_to_view(screenPos);
+    return impl_->camera_for(kNullEntity, &screenPos).entity;
 }
+
+std::optional<Vec2> Renderer::design_to_view(Vec2 design) const {
+    if (!impl_) return design;
+    if (!impl_->over_low_picture(design)) return std::nullopt;
+    return impl_->pointer_to_view(design);
+}
+
+Vec2 Renderer::view_to_design(Vec2 view) const { return impl_ ? impl_->view_to_pointer(view) : view; }
 
 std::optional<Renderer::RenderTargetView> Renderer::render_target_view(World& world, const std::string& name) const {
     if (!impl_ || name.empty()) return std::nullopt;

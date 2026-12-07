@@ -4799,8 +4799,8 @@ NATIVE(cameraAt) {
     SETUP;
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     if (Renderer* r = I->host->renderer(); r && r->initialized() && !r->cameras().empty()) {
-        const Entity e = r->camera_at(sp);
-        if (!e.is_null() && W.alive(e)) return ent_val(ctx, e);
+        const Entity e = r->camera_at(sp);  // null over a bar of the low-resolution picture (hud "native")
+        return ent_val(ctx, !e.is_null() && W.alive(e) ? e : kNullEntity);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->cameras().empty()) {
         const Entity e = cs->camera_at(sp);
         if (!e.is_null() && W.alive(e)) return ent_val(ctx, e);
