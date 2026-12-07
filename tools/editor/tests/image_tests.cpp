@@ -662,7 +662,7 @@ TEST_CASE("the terrain preview paints a map with the tileset's autotile tiles") 
 }
 
 TEST_CASE("quantize: built-in palette names and maxColors are offered, and each one replaces the other") {
-    const auto& fields = image_op_fields("quantize", false);
+    const std::vector<ImageOpField> fields = image_op_fields("quantize", false);
     const ImageOpField* palette = nullptr;
     const ImageOpField* maxColors = nullptr;
     for (const ImageOpField& f : fields) {
