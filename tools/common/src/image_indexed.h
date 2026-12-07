@@ -5,11 +5,16 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/dither.h"
+#include "fa/core/json.h"
 #include "fa/tooling/image_tile.h"
 #include "fa/tooling/pixel_art.h"
 #include "image_edit.h"
 
 namespace fa::imgedit::indexed {
+
+// The dither method names (fa/core/dither.h) as a JSON array text for a command's schema: ["none","bayer2",...].
+inline std::string dither_enum_json() { return Json(dither_method_names()).dump(); }
 
 // The indexed layer a command edits, as a grid.
 struct Target {

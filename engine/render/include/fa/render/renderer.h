@@ -44,6 +44,7 @@
 #include "fa/render/ui_painter.h"
 #include "fa/render/framegen.h"
 #include "fa/render/latency.h"
+#include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
 #include "fa/render/upscaler.h"
 #include "fa/scene/rich_text.h"
@@ -454,6 +455,17 @@ public:
     // docs/UPSCALING.md, "The render scale").
     void set_upscaler(const render::UpscalerSettings& settings);
     const render::UpscalerSettings& upscaler() const;
+    // Low-resolution rendering (fa/render/lowres.h, M80.1, docs/UPSCALING.md): with `enabled` the game is drawn at settings.width x settings.height
+    // (an absolute size, not a share of the window: set_render_scale and the upscalers are ignored while it is on) and shown by its own scaling and
+    // filter. Design size, layouts, cameras and the pointer mapping do not change. With hud "low" (and no upscale stage) the picture itself goes to
+    // present(), which places it with the scaling rule in the window; with hud "native" the caller turns the upscale stage on (the screen-space
+    // items are drawn over the placed picture at the design size). Off (the default) allocates nothing and draws as before. Recreates the game
+    // target when the size changes: draw again before capturing. Before init() it only stores the setting.
+    void set_low_res(const render::LowResSettings& settings);
+    const render::LowResSettings& low_res() const;
+    // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
+    int render_width() const;
+    int render_height() const;
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING.md "Graphics presets"): limits the renderer applies
     // to what the scene, its cameras' PostProcess and its lights ask for, from the next frame on. The default (QualityLimits{}) limits nothing.
     // Nothing of the scene is changed, so setting the default again brings the game's own look back unchanged; the simulation never reads it.

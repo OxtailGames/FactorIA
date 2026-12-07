@@ -13,7 +13,7 @@
 namespace fa::render {
 
 UpscalerMode effective_upscaler_mode(const UpscalerSettings& s, const UpscalerCaps& caps) {
-    if (caps.pixelArt) return UpscalerMode::Stretch;
+    if (caps.pixelArt || caps.lowRes) return UpscalerMode::Stretch;
     // The best the GPU can draw from here down: a mode that cannot be drawn falls to the next. Temporal needs a frame of one camera too
     // (caps.multiCamera), and so does the temporal scaler of MetalFX (one history); the spatial scaler of MetalFX needs none.
     const bool temporal_ok = caps.temporal && !caps.multiCamera;

@@ -6,6 +6,7 @@
 #include <format>
 
 #include "assets_internal.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/render/builtin_fonts.h"
 #include "fa/tooling/image_tileset.h"
@@ -366,7 +367,7 @@ struct Parser {
         const bool wanted = has_indexed_layer(json.contains("layers") ? json["layers"] : Json());
         const std::string paletteHint =
             "Example: \"palette\": [\"#1a1c2c\", {\"name\": \"skin\", \"color\": \"#e0a070\"}, \"#ffffff\"], or "
-            "\"palette\": \"style\" for the style palette of assets.json.";
+            "\"palette\": \"style\" for the style palette of assets.json, or a built-in name such as \"pc16\".";
         auto from_style = [&](const std::string& pointer) {
             if (projectDir.empty()) {
                 paletteDeferred = true;
@@ -392,11 +393,23 @@ struct Parser {
         if (it == json.end()) {
             if (wanted) from_style("/palette");
         } else if (it->is_string()) {
-            if (it->get<std::string>() != "style")
+            if (const Palette* builtin = builtin_palette(it->get<std::string>())) {
+                if (int(builtin->size()) > kMaxIndexedColours)
+                    add("/palette",
+                        std::format("The built-in palette '{}' has {} colours; an indexed picture holds at most {}.",
+                                    builtin->name, builtin->size(), kMaxIndexedColours),
+                        "Use a smaller built-in palette (1bit, handheld4, grey4, grey8, pc16) or list the colours the "
+                        "picture uses.");
+                else
+                    for (const PaletteColor& c : builtin->colors) palette.entries.push_back({"", {c.r, c.g, c.b}});
+            } else if (it->get<std::string>() != "style") {
+                std::vector<std::string> names = builtin_palette_names();
+                names.push_back("style");
                 add("/palette", "Unknown palette '" + it->get<std::string>() + "'.",
-                    did_you_mean(it->get<std::string>(), std::vector<std::string>{"style"}) + " " + paletteHint);
-            else
+                    did_you_mean(it->get<std::string>(), names) + " " + paletteHint);
+            } else {
                 from_style("/palette");
+            }
         } else if (!it->is_array() || it->empty()) {
             add("/palette",
                 "`palette` must be \"style\" or a non-empty list of colours, got " + describe_json_value(*it) + ".",

@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 
+#include "fa/core/dither.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -79,15 +81,11 @@ std::optional<int> PixelPalette::find_rgb(std::uint8_t r, std::uint8_t g, std::u
 }
 
 int PixelPalette::nearest(std::uint8_t r, std::uint8_t g, std::uint8_t b) const {
-    const auto p = oklab(r, g, b);
-    int best = 0;
-    double bestD = 1e30;
-    for (int i = 0; i < size(); ++i) {
-        const auto& c = entries[std::size_t(i)].rgb;
-        const double d = dist2(p, oklab(c[0], c[1], c[2]));
-        if (d < bestD) bestD = d, best = i;
-    }
-    return best;
+    // the OKLab search of fa/core/palette.h (double, the first of equally near entries)
+    Palette colours;
+    colours.colors.reserve(entries.size());
+    for (const Entry& e : entries) colours.colors.push_back({e.rgb[0], e.rgb[1], e.rgb[2], 255});
+    return std::max(0, nearest_index(colours, r, g, b));
 }
 
 std::optional<std::pair<int, int>> PixelPalette::ramp_of(int index) const {
@@ -573,6 +571,15 @@ bool dither_pick_b(double level, DitherPattern pattern, int x, int y) {
         if (level < 0.25) return false;
         if (level > 0.75) return true;
         return ((x + y) & 1) == 0;
+    }
+    if (pattern == DitherPattern::Bayer16 || pattern == DitherPattern::ClusteredDot ||
+        pattern == DitherPattern::BlueNoise) {
+        const OrderedMatrix& m = ordered_matrix(pattern == DitherPattern::Bayer16        ? DitherMethod::Bayer16
+                                                : pattern == DitherPattern::ClusteredDot ? DitherMethod::ClusteredDot
+                                                                                         : DitherMethod::BlueNoise);
+        const int k = int(std::lround(level * m.size * m.size));
+        const int mx = ((x % m.size) + m.size) % m.size, my = ((y % m.size) + m.size) % m.size;
+        return int(m.values[std::size_t(my) * std::size_t(m.size) + std::size_t(mx)]) < k;
     }
     const int n = pattern == DitherPattern::Bayer2 ? 2 : pattern == DitherPattern::Bayer4 ? 4 : 8;
     const int k = int(std::lround(level * n * n));

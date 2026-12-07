@@ -41,7 +41,7 @@ picture (`$image`). The schema is `schemas/image.schema.json`; `$schema` may poi
 | `background` | A colour the canvas starts with. Without it the canvas starts fully transparent. |
 | `output` | The PNG to bake, project-relative, ending in `.png`. Default: the document's name with `.image.json` replaced by `.png`. |
 | `description` | A sentence for people and AIs; unused by the drawing. |
-| `palette`, `ramps` | The colours the `indexed` layers are locked to, and their shades (see "Pixel art"). |
+| `palette`, `ramps` | The colours the `indexed` layers are locked to, and their shades (see "Pixel art"; palette files, dither methods, indexed export and the colour limit: images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits"). |
 | `tile` | Tile mode: the picture repeats, so editing wraps around the edges of a tile (see "Tiles"). `true`, or `{"width", "height"}` for a sheet of tiles. |
 | `frames`, `tags`, `sheet` | Make the document an animation: how long each frame shows, named runs of frames, the sheet's layout (see "Frames and tags"). |
 | `layers` | The layers, **bottom first**: a later layer is drawn over the earlier ones. |

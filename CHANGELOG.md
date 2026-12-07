@@ -15,6 +15,27 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
   command. Off it costs nothing; on, a 1 MB table is made when first used and released after about 120 drawn frames. `render.supports` row `palette`,
   custom post position `before:palette`; docs/rendering/RENDERING_POSTPROCESS.md, "The palette".
 
+- **Low-resolution rendering (M80.1).** `render.lowRes` in `factoria.json` and `window.lowRes` draw the game at a fixed console-like size
+  (320x240, 256x224, 160x144...) and scale it to the window by whole pixels (`integer`), by aspect (`fit`) or to fill (`stretch`), with a
+  `nearest`, `sharpBilinear` (hard pixels, smooth one-pixel edges at any scale) or `linear` filter, an optional `pixelAspect` (8/7 for a 256x224
+  console) and the HUD drawn into the low picture or over it at the design size (`hud`). It wins over `window.renderScale`, the dynamic
+  resolution and the upscalers while it is on, changes no design coordinate or pointer position, and off draws what earlier versions draw.
+  `render.supports` has a `lowRes` row. See docs/UPSCALING.md, "Low-resolution rendering".
+
+- **More dither methods, palette files and indexed PNGs in the image tools.** Every place that takes a dither accepts
+  `bayer16`, `clusteredDot`, `blueNoise`, `sierra`, `sierraLite`, `burkes`, `jarvis` and `stucki` next to the old ones (an
+  unknown name suggests the closest). A palette can be a built-in name (`pc16`, `handheld4`, `grey4`, ...), and
+  `image.palette.list` / `image.palette.import` read `.pal` (JASC and RIFF), `.gpl`, `.hex` and pictures.
+  `image.export {indexed: true}` writes an indexed PNG (the document's palette order, or `palette`, or the picture's own
+  colours; `tRNS` for transparency). The style rule `maxColorsPerSprite` reports pictures over a colour limit, and the
+  `quantize` adjustment's `maxColors` reduces them.
+- **Retro 3D look (M80.4, runtime).** Per `MeshRenderer` (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDither`; inherit by default) and for the
+  whole game in `SceneSettings` (`retro3dVertexSnap`, `retro3dAffine`, `retro3dFilter`, `retro3dColorDepth`, `retro3dColorDither`): vertex snapping to a
+  grid of screen pixels, affine texture mapping, nearest texture filtering, a low colour depth with an optional 4x4 ordered dither. `SceneSettings.fogMode`
+  `linear` with `fogStart` and `fogEnd` is the draw-distance fog of early 3D consoles. All off by default and free when off: a scene that sets none
+  is drawn as before. `renderer.supports` row `retro3d`; docs/rendering/RENDERING_RETRO3D.md. The mesh template changed, so the twins of the
+  renderer's fixture materials were regenerated.
+
 ## 0.45.0
 
 Ownership a game can trust, on every store and on the web (M149): `platform.ownership()` answers whether the player owns the game and each DLC, and how (`purchased`, `familyShared`, `free`), from Steam, Google Play and the App Store, and the game's validator checks the store's proof (`POST /v1/ownership`: Play Integrity, App Attest, AppTransaction and Steam session tickets, each proof accepted once) before `verified` is true. Purchases carry an integrity token the validator checks too (`integrity.require`). A `--release` Steam build starts through Steam (`export.steam.requireSteam`), an Android player notices an APK signed with another key, and a web export runs only on the hosts and inside the pages the developer lists (`export.web.allowedHosts`, `frameAncestors`). Plugin API version 6 lets a plugin read the game's settings and end the game at start.

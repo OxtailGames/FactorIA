@@ -835,7 +835,7 @@ Json image_palette_remove(const std::string& projectDir, const Json& a) {
 
 // ---- image.layer.convert -------------------------------------------------------------------------------------------------------
 
-const std::vector<std::string> kDithers = {"none", "bayer2", "bayer4", "bayer8", "floydSteinberg", "atkinson"};
+const std::vector<std::string>& kDithers = dither_method_names();
 
 bool layer_is_ai(const std::string& projectDir, const Json& layer) {
     if (layer.value("kind", std::string()) == "provider") return true;
@@ -1241,7 +1241,8 @@ void register_indexed_commands(CommandRegistry& registry, const std::string& pro
         "`to: \"indexed\"`: the layer, drawn alone with its masks, adjustments and effects, is cropped to what it "
         "shows and each visible pixel takes its nearest palette colour (OKLab by default, `space: \"rgb\"` for stored "
         "values) "
-        "with an optional `dither` (none, bayer2, bayer4, bayer8, floydSteinberg, atkinson; ordered patterns line up "
+        "with an optional `dither` (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, "
+        "atkinson, sierra, sierraLite, burkes, jarvis, stucki; ordered patterns line up "
         "with the canvas) at `strength` 0..1; pixels at least `alphaThreshold` (default 0.5) opaque are kept, the "
         "others become transparent; a pixel that already has a palette colour keeps it, so pixels -> indexed -> pixels "
         "loses nothing. "
@@ -1264,8 +1265,9 @@ void register_indexed_commands(CommandRegistry& registry, const std::string& pro
             "pixel art. pixels: a PNG layer.\"},"
             "\"palette\":{\"description\":\"to indexed: the palette to use when the document has none (a list of "
             "colours or \\\"style\\\"); it is written into the document.\"},"
-            "\"dither\":{\"type\":\"string\",\"enum\":[\"none\",\"bayer2\",\"bayer4\",\"bayer8\",\"floydSteinberg\","
-            "\"atkinson\"],\"default\":\"none\",\"description\":\"to indexed: how colours between palette colours are "
+            "\"dither\":{\"type\":\"string\",\"enum\":" +
+            dither_enum_json() +
+            ",\"default\":\"none\",\"description\":\"to indexed: how colours between palette colours are "
             "mixed.\"},"
             "\"space\":{\"type\":\"string\",\"enum\":[\"oklab\",\"rgb\"],\"default\":\"oklab\",\"description\":\"to "
             "indexed: how colour distance is measured.\"},"

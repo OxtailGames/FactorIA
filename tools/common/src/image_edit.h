@@ -20,7 +20,9 @@
 #include "fa/core/import_limits.h"
 
 #include "assets_internal.h"
+#include "fa/core/dither.h"
 #include "fa/core/image.h"
+#include "fa/core/palette.h"
 #include "fa/core/json.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/image_paint.h"
@@ -183,6 +185,23 @@ std::string add_pixels_layer(const std::string& projectDir, const std::string& r
 // Writes a PNG of the project (record: provenance in assets.json as made by `command`). Returns false and sets `err` on failure.
 void write_layer_png(const std::string& projectDir, const std::string& pngRel, const std::string& docRel,
                      const Image& img, const char* command, bool ai);
+// A PNG of the project from bytes already encoded (the indexed export); the provenance is recorded as write_layer_png does.
+void write_layer_png_bytes(const std::string& projectDir, const std::string& pngRel, const std::string& docRel,
+                           const std::vector<std::uint8_t>& png, const char* command, bool ai);
+
+// image.export {indexed: true} (image_indexed_export.cpp): the picture as an indexed PNG. The palette is `argPalette` when given
+// (every colour mapped to it with `method`), else `docPalette` when not null and not empty (every pixel must be one of its colours),
+// else the picture's own colours in reading order (at most 256). Transparent pixels get an entry (0,0,0,0) at the end of a given
+// palette. Throws CommandError with a fix (pointer /palette or /indexed) when it cannot.
+struct IndexedExport {
+    std::vector<std::uint8_t> png;
+    Palette palette;  // as written, in file order
+    int colours = 0;
+    int bitDepth = 8;
+    std::string source;  // "palette argument", "document palette" or "picture colours"
+};
+IndexedExport make_indexed_png(const Image& img, const Palette* docPalette, const Palette* argPalette,
+                               DitherMethod method, float strength, const char* cmd);
 std::string layer_png_path(const std::string& projectDir, const std::string& docRel, const std::string& layerName,
                            const Json& doc);
 
@@ -192,6 +211,7 @@ void register_edit_commands(CommandRegistry& registry, const std::string& projec
 void register_select_commands(CommandRegistry& registry, const std::string& projectDir);   // image_select.cpp
 void register_pixel_commands(CommandRegistry& registry, const std::string& projectDir);    // image_edit_pixels.cpp
 void register_indexed_commands(CommandRegistry& registry, const std::string& projectDir);  // image_indexed.cpp
+void register_palette_commands(CommandRegistry& registry, const std::string& projectDir);  // image_palette_commands.cpp
 void register_pixel_helper_commands(CommandRegistry& registry,
                                     const std::string& projectDir);                         // image_pixel_helpers.cpp
 void register_provider_commands(CommandRegistry& registry, const std::string& projectDir);  // image_provider.cpp

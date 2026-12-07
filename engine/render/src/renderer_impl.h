@@ -94,6 +94,10 @@ namespace fa {
 using namespace render;
 
 // ---------------------------------------------------------------------------
+struct Viewport {
+    float x, y, w, h, scale;
+};
+
 // Renderer::Impl
 // ---------------------------------------------------------------------------
 struct Renderer::Impl {
@@ -117,6 +121,21 @@ struct Renderer::Impl {
         false;  // the render scale has moved under renderBaseScale at least once (kept: the SDKs' contexts keep their flags)
     std::vector<double> gpuFrameMs;  // the GPU frame times it has not taken yet
     int physW = 0, physH = 0;        // size of the GPU images
+    // Low-resolution rendering (M80.1, fa/render/lowres.h, Renderer::set_low_res). lowActive (= lowRes.enabled): physW x physH is the absolute low
+    // resolution (create_targets) and renderScale / renderBaseScale are what it amounts to at the design size, whatever set_render_scale asked
+    // (requestedScale / requestedBase keep that for when lowRes goes off). Off: none of it is read and nothing is made.
+    render::LowResSettings lowRes;
+    bool lowActive = false;
+    float requestedScale = 1.0f, requestedBase = 1.0f;
+    // The picture is bigger or smaller than the design size and the HUD is drawn over it at the design size (hud "native"): the upscale stage runs.
+    bool low_staged() const {
+        return lowActive && lowRes.hud == render::LowResHud::Native && (physW != targetW || physH != targetH);
+    }
+    // The low-resolution picture itself goes to present(), which places it in the window (else the design-size image does, as always).
+    bool low_direct() const { return lowActive && !(upscaleStage && low_staged()); }
+    render::LowResSize low_size() const;  // the size create_targets gives the picture
+    Viewport present_viewport(ScaleMode mode, int fbW,
+                              int fbH) const;  // where the finished picture lands in a window of fbW x fbH
     Gpu gpu;
     GpuTimer gpuTimer;
     // Renderer::warm_step: the groups of pipelines to make before the first game frame, built on the first call.
@@ -1257,9 +1276,21 @@ struct Renderer::Impl {
     }
 };
 
-struct Viewport {
-    float x, y, w, h, scale;
-};
+// The sampler a low-resolution picture is read with (render.lowRes.filter): sharp bilinear reads through a Linear sampler and moves the uv in the
+// shader (blit.glsl), so the interior of a texel stays hard.
+inline SamplerKind low_res_sampler(render::LowResFilter f) {
+    return f == render::LowResFilter::Nearest ? SamplerKind::Nearest : SamplerKind::Linear;
+}
+
+// The blit's `sharp` uniform for a low-resolution picture of srcW x srcH drawn as `place` (left zero for the other filters: the plain read).
+template <class Fs>
+void low_res_sharp(Fs& fu, render::LowResFilter filter, int srcW, int srcH, const render::LowResPlacement& place) {
+    if (filter != render::LowResFilter::SharpBilinear) return;
+    fu.sharp[0] = float(srcW);
+    fu.sharp[1] = float(srcH);
+    fu.sharp[2] = render::low_res_prescale(place.scaleX);
+    fu.sharp[3] = render::low_res_prescale(place.scaleY);
+}
 
 inline Viewport compute_viewport(ScaleMode mode, int fbW, int fbH, int tw, int th) {
     if (fbW <= 0 || fbH <= 0 || tw <= 0 || th <= 0) return {0, 0, float(fbW), float(fbH), 1.0f};

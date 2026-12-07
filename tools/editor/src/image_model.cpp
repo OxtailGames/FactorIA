@@ -139,8 +139,9 @@ Field special(Field::Kind kind, const char* key) {
 
 const std::map<std::string, std::vector<Field>>& adjustment_fields() {
     static const std::vector<std::string> channels = {"rgb", "red", "green", "blue"};
-    static const std::vector<std::string> dithers = {"none",   "bayer2",         "bayer4",
-                                                     "bayer8", "floydSteinberg", "atkinson"};
+    static const std::vector<std::string> dithers = {
+        "none",           "bayer2",   "bayer4", "bayer8",     "bayer16", "clusteredDot", "blueNoise",
+        "floydSteinberg", "atkinson", "sierra", "sierraLite", "burkes",  "jarvis",       "stucki"};
     static const std::map<std::string, std::vector<Field>> m = {
         {"invert", {}},
         {"brightness", {num("amount", -1, 1, 0.2)}},

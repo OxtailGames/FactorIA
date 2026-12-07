@@ -176,9 +176,9 @@ int pixel_shade(IndexGrid& grid, const PixelPalette& palette, const PixelShade& 
 
 // -- dither
 
-enum class DitherPattern { Checker, Bayer2, Bayer4, Bayer8 };
+enum class DitherPattern { Checker, Bayer2, Bayer4, Bayer8, Bayer16, ClusteredDot, BlueNoise };
 // Fills the pixels of `mask` (all of them when empty; the transparent ones too unless onlyFilled) with a blend of colours a and b:
-// `level` 0..1 is the share of b. Bayer2 has 5 levels, Bayer4 17, Bayer8 65; Checker is a and b alternating (anything between a quarter and
+// `level` 0..1 is the share of b. Bayer2 has 5 levels, Bayer4 17, Bayer8 65, Bayer16 257, ClusteredDot 65 (halftone dots), BlueNoise one per cell of its 64 x 64 tile (no visible pattern); Checker is a and b alternating (anything between a quarter and
 // three quarters), or one colour alone.
 // `origin` is the canvas position of the grid's top-left pixel, so the pattern lines up with the canvas, not with the layer.
 int pixel_dither_blend(IndexGrid& grid, int a, int b, double level, DitherPattern pattern, const PixelMask& mask = {},

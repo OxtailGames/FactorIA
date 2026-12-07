@@ -2,6 +2,8 @@
 // and the commands image.pixel.outline / shade / dither / cleanup / rotate / scale and image.to_pixel_art.
 #include <doctest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 
@@ -162,6 +164,25 @@ TEST_CASE("pixel_dither: checker and Bayer patterns, gradients, canvas-aligned o
     CHECK(three.at(0, 0) == 0);
     CHECK(three.at(8, 0) == 2);
     CHECK(three.at(4, 0) == 1);
+}
+
+TEST_CASE("pixel_dither: bayer16, clusteredDot and blueNoise hit the level and are deterministic") {
+    for (const DitherPattern pattern :
+         {DitherPattern::Bayer16, DitherPattern::ClusteredDot, DitherPattern::BlueNoise}) {
+        IndexGrid a(16, 16);
+        IndexGrid b(16, 16);
+        pixel_dither_blend(a, 1, 2, 0.5, pattern);
+        const std::string shown = T(a);
+        CHECK(std::abs(int(std::count(shown.begin(), shown.end(), '2')) - 128) <= 8);  // about half of a whole tile
+        pixel_dither_blend(b, 1, 2, 0.5, pattern);
+        CHECK(T(a) == T(b));
+        IndexGrid none(16, 16);
+        pixel_dither_blend(none, 1, 2, 0.0, pattern);
+        CHECK(T(none).find('2') == std::string::npos);
+        IndexGrid all(16, 16);
+        pixel_dither_blend(all, 1, 2, 1.0, pattern);
+        CHECK(T(all).find('1') == std::string::npos);
+    }
 }
 
 TEST_CASE("pixel_cleanup: orphans, doubles, jaggies and the report") {

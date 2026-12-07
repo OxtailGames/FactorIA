@@ -150,6 +150,10 @@ struct ProjectSettings {
     // "render": {"dynamicResolution": {"enabled", "targetMs", "minScale", "maxScale"}} (M76-P6c, docs/UPSCALING.md, "Dynamic resolution"): the render
     // scale follows the frame time. Off (the default) draws at the fixed render scale.
     render::DynamicResolutionSettings dynamicResolution;
+    // "render": {"lowRes": {"enabled", "width", "height", "scaling", "filter", "pixelAspect", "hud"}} (M80.1, docs/UPSCALING.md, "Low-resolution
+    // rendering"): draw the game at a fixed console-like size and scale it to the window by whole pixels. Off (the default) draws as before and
+    // allocates nothing; scripts change it with window.lowRes.
+    render::LowResSettings lowRes;
     // "render": {"graphicsPreset": "high"} (M76-P6a, docs/UPSCALING.md "Graphics presets"): the preset a run starts with. custom (default) = none.
     render::GraphicsPreset graphicsPreset = render::GraphicsPreset::Custom;
     // "render": {"backend": "vulkan"} (M77-P9a, docs/RENDERING.md, "Choosing the GPU backend"): the GPU backend the

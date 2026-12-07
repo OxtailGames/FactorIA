@@ -411,6 +411,16 @@ std::vector<FeatureDef> build_table() {
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
          nullptr},
+        {"retro3d", "",
+         "The retro 3D look of the meshes (docs/rendering/RENDERING_RETRO3D.md; M80.4): vertex snapping to a pixel "
+         "grid, "
+         "affine texture mapping, nearest texture filtering, a low colour depth with an ordered dither, and the linear "
+         "draw-distance fog (SceneSettings.fogMode), set per MeshRenderer or for the whole scene "
+         "(SceneSettings.retro3d*). "
+         "Uniforms of the engine's mesh programs and of custom mesh materials, so every backend draws it and a scene "
+         "that sets none pays nothing; a full-shader material is not affected, and a reflection probe's or realtime GI "
+         "capture never is.",
+         nullptr},
         // Temporal antialiasing and upscalers of M76 (docs/UPSCALING.md): planned "M76" until each package draws its row. The
         // temporalAA effect has its own row below (the effects).
         {"motionVectors", "half",
@@ -430,6 +440,14 @@ std::vector<FeatureDef> build_table() {
          "scaled up with an edge-adaptive filter and a contrast-adaptive sharpen (fragment passes, never compute), "
          "the HUD drawn at the output resolution. Needs no float targets, every GPU backend. Pixel-perfect games "
          "keep the plain nearest scaling.",
+         nullptr},
+        {"lowRes", "",
+         "Low-resolution rendering (render.lowRes, M80.1): the game is drawn at a fixed console-like size (320x240, "
+         "256x224...) and scaled to the window by whole pixels (integer), by aspect (fit) or to fill (stretch), with "
+         "a nearest, sharp-bilinear or linear filter; the HUD is drawn into the low picture or over it at the design "
+         "size. One fragment pass and plain texture reads, so every backend has it, the sharp-bilinear filter "
+         "included (no separate row). While it is on the render scale and the upscalers are ignored. Off allocates "
+         "nothing.",
          nullptr},
         {"temporalUpscaler", "",
          "The temporal upscaler (render.upscaler mode \"temporal\", also picked by \"auto\"): while the game is drawn "

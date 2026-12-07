@@ -255,6 +255,18 @@ std::vector<ArtRule> evaluate_style_rules(const ArtMeasure& m, const StyleGuide&
                      std::string(kIgnoreHint)));
     }
     if (style.palette) palette_rule(m, *style.palette, style.pixelArt.value_or(false), out);
+    if (style.maxColorsPerSprite) {
+        const int limit = *style.maxColorsPerSprite;
+        out.push_back(
+            make("maxColorsPerSprite", m.distinct, limit, limit, m.distinct <= limit ? Verdict::Ok : Verdict::Fail,
+                 std::format("The picture has {} distinct colours; the style allows at most {} per picture.",
+                             m.distinct, limit),
+                 std::format("Reduce it to {} colours: add {{\"type\":\"quantize\",\"maxColors\":{}}} to the layer's "
+                             "adjustments (image.layer.set), or quantize it to a palette with image.to_pixel_art / "
+                             "image.layer.convert.{}",
+                             limit, limit, kIgnoreHint),
+                 Json::object({{"colours", m.distinct}, {"limit", limit}})));
+    }
     if (style.texelsPerUnit) {
         const double have = median_texels_per_unit(uses);
         if (have > 0) {

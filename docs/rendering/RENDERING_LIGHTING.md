@@ -207,6 +207,8 @@ mesh: the ambient light, and what a metal or glossy surface reflects, come from 
 
 ## MeshRenderer
 
+The retro 3D fields (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDither`) and the matching `SceneSettings` ones (`retro3d*`, `fogMode`, `fogStart`, `fogEnd`) are on [their own page](RENDERING_RETRO3D.md).
+
 | Field | Values | Default | Brought by |
 |---|---|---|---|
 | `lightmapScale` | 0..100 | 1 | M73.4a (0 = never lightmapped); the bake's texel density (`lightmap.bake`) |

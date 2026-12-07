@@ -362,6 +362,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"rendering-transmission",
          "Rendering, part: glass and liquids (transmission, thickness, attenuation) and the material cost view.",
          aud({kGameAi})},
+        {"rendering-retro3d",
+         "Rendering, part: the retro 3D look: vertex snapping, affine mapping, nearest filter, colour depth, linear "
+         "fog.",
+         aud({kGameAi})},
         {"rendering-screen-effects",
          "Rendering, part: shockwave, heat haze, radial blur pulse, flash and fade of the camera.", aud({kGameAi})},
         {"upscaling",

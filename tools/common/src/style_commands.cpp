@@ -218,7 +218,7 @@ void register_style_commands(CommandRegistry& registry, const std::string& proje
             "project-relative file, a folder ending in a slash (\"assets/ui/\") or a glob (\"assets/fx/**\"). `rules` "
             "names the rules to skip: outline (outline.color, outline.width), value "
             "(value.min, value.max), saturation, lightDirection, texelsPerUnit, pixelArt (pixelArt.edges, "
-            "pixelArt.colours), palette (palette.offShare); without `rules` every rule is skipped "
+            "pixelArt.colours), palette (palette.offShare), maxColorsPerSprite; without `rules` every rule is skipped "
             "for the path (the old plain-path entry). Naming only the rules that do not fit keeps the others checking, "
             "so a real problem is not hidden. assets.check_art still checks a file "
             "you name, and lists what it left out under `styleSkipped` with the reason. To skip by kind of asset "
@@ -228,7 +228,7 @@ void register_style_commands(CommandRegistry& registry, const std::string& proje
         info.inputSchema =
             Json::parse(R"({"type":"object","required":["path"],"additionalProperties":false,"properties":{
           "path":{"type":"string","description":"Project-relative file, folder ending in a slash, or glob (* and ? stay inside a folder, ** crosses folders)."},
-          "rules":{"type":"array","items":{"type":"string"},"description":"Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare. Omit for every rule."},
+          "rules":{"type":"array","items":{"type":"string"},"description":"Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare, maxColorsPerSprite. Omit for every rule."},
           "remove":{"type":"boolean","default":false,"description":"Take the entry back (with `rules`: only those rules)."}}})");
         registry.add(info, [projectDir](const Json& args) { return style_ignore(projectDir, args); });
     }

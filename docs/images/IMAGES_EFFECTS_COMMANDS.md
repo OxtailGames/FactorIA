@@ -25,8 +25,8 @@ in a Debug build. Pixels with alpha 0 are left alone by the adjustments that qua
 | `curves` | `points` [[x, y], ...] (2-32, x increasing, 0..1), `channel` | a monotone cubic through the points (Fritsch-Carlson: never overshoots between points; flat outside the first and last) |
 | `hsv` | `hue` degrees -180..180, `saturation` -1..1, `value` -1..1, `colorize` | turn the hue; saturation x (1 + `saturation`); value + `value`. With `colorize: true` the pixel gets hue `hue` (0..360) and saturation `saturation` (0..1, default 0.5) and keeps its Rec. 709 luma + `value` |
 | `posterize` | `levels` 2..256 (4) | each channel rounded to `levels` evenly spaced values |
-| `quantize` | `palette` "style" or [colours] ("style"), `space` oklab or rgb (oklab), `dither` (none), `strength` 0..1 (1) | every pixel takes the nearest palette colour |
-| `dither` | `method` none, bayer2, bayer4, bayer8, floydSteinberg, atkinson (bayer4), `levels` 2..256 (2), `palette`, `space`, `strength` | reduces the colours with a dither: to `palette` when given, else to `levels` values per channel |
+| `quantize` | `palette` "style", a built-in name or [colours] ("style"), or `maxColors` 2..256 instead of a palette (a median cut), `space` oklab or rgb (oklab), `dither` (none), `strength` 0..1 (1) | every pixel takes the nearest palette colour |
+| `dither` | `method` none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki (bayer4), `levels` 2..256 (2), `palette`, `space`, `strength` | reduces the colours with a dither: to `palette` when given, else to `levels` values per channel |
 | `gradientMap` | `stops` [{`at`, `color`}] (2-64, `at` not decreasing) | the colour of the gradient at the pixel's Rec. 709 luma |
 | `colorBalance` | `shadows`, `midtones`, `highlights`: [r, g, b] each -1..1 | adds 0.5 x weight x shift; weights from the luma l: shadows (1-l)^2, highlights l^2, midtones 4l(1-l) |
 | `threshold` | `level` 0..1 (0.5), `above` (white), `below` (black) | luma at or above `level` becomes `above` |
@@ -160,7 +160,7 @@ and unknown anchors are errors with the JSON pointer and a "did you mean".
 - `image.info {path}` lists the layers as a tree (index path, name, kind, size, source, number of masks, adjustments and
   effects), whether the document is valid, its palette (source, number of colours and ramps) when it has one, its bake status,
   the files it reads and its stored selections. Read-only.
-- `image.export {path, out, scale?, layer?, trim?, filter?}` writes a plain PNG copy: the whole picture, or one layer or group
+- `image.export {path, out, scale?, layer?, trim?, filter?, indexed?, palette?, dither?, strength?}` writes a plain PNG copy (an indexed one with `indexed`: docs/images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits"): the whole picture, or one layer or group
   (at full opacity, normal blend). `scale` resamples with `nearest` (the default when `style.pixelArt` is true) or `bilinear`.
 
 ### Layers
