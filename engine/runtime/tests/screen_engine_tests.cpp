@@ -89,6 +89,56 @@ TEST_CASE("project: render.screen loads, round-trips and is off by default") {
     CHECK(u->screen == t->screen);
 }
 
+TEST_CASE("project: render.screen.text loads, round-trips and teaches with the JSON pointer") {
+    TempProject set("text",
+                    R"(, "render": { "screen": { "mode": "text", "text": { "font": "builtin:pixel", "cellWidth": 6,
+        "cellHeight": 10, "charset": " .oO@", "edges": true, "colors": "mono", "foreground": [0.2, 1, 0.3],
+        "palette": "pc16", "background": "cell" } } })");
+    auto t = load_project(set.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->screen.mode == render::ScreenMode::Text);
+    CHECK(t->screen.text.cellWidth == 6);
+    CHECK(t->screen.text.cellHeight == 10);
+    CHECK(t->screen.text.charset == " .oO@");
+    CHECK(t->screen.text.edges);
+    CHECK(t->screen.text.colors == render::TextColors::Mono);
+    CHECK(t->screen.text.foreground[1] == doctest::Approx(1.0f));
+    CHECK(t->screen.text.palette == "pc16");
+    CHECK(t->screen.text.background == render::TextBackground::Cell);
+    auto j = t->to_json();
+    CHECK(j["render"]["screen"]["mode"] == "text");
+    CHECK(j["render"]["screen"]["text"]["colors"] == "mono");
+    const stdfs::path again = set.dir / "again";
+    stdfs::create_directories(again / "scenes");
+    std::ofstream(again / "factoria.json", std::ios::binary) << j.dump(2);
+    std::ofstream(again / "scenes" / "main.scene.json", std::ios::binary) << kScene;
+    auto u = load_project(again.generic_string());
+    REQUIRE_MESSAGE(u.ok(), u.error().message);
+    CHECK(u->screen == t->screen);
+
+    auto load = [](const char* name, const std::string& block) {
+        TempProject p(name, block);
+        auto s = load_project(p.path());
+        REQUIRE_FALSE(s.ok());
+        return s.error().message + " " + s.error().hint;
+    };
+    std::string text = load("mode", R"(, "render": { "screen": { "mode": "txt" } })");
+    CHECK(text.find("/render/screen/mode") != std::string::npos);
+    CHECK(text.find("text") != std::string::npos);
+    text = load("colors", R"(, "render": { "screen": { "text": { "colors": "monoo" } } })");
+    CHECK(text.find("/render/screen/text/colors") != std::string::npos);
+    CHECK(text.find("mono") != std::string::npos);
+    text = load("cell", R"(, "render": { "screen": { "text": { "cellWidth": 2 } } })");
+    CHECK(text.find("/render/screen/text/cellWidth") != std::string::npos);
+    text = load("charset", R"(, "render": { "screen": { "text": { "charset": "" } } })");
+    CHECK(text.find("/render/screen/text/charset") != std::string::npos);
+    text = load("key", R"(, "render": { "screen": { "text": { "charsett": "ab" } } })");
+    CHECK(text.find("/render/screen/text/charsett") != std::string::npos);
+    CHECK(text.find("charset") != std::string::npos);
+    text = load("fg", R"(, "render": { "screen": { "text": { "foreground": [1, 2, 0] } } })");
+    CHECK(text.find("/render/screen/text/foreground") != std::string::npos);
+}
+
 TEST_CASE("project: a wrong render.screen teaches with the JSON pointer, the valid values and a did you mean") {
     auto load = [](const char* name, const std::string& block) {
         TempProject p(name, block);
@@ -115,7 +165,16 @@ TEST_CASE("project: the schema describes render.screen with its enums and ranges
     const Json schema = project_json_schema();
     const Json& sc = schema["properties"]["render"]["properties"]["screen"];
     REQUIRE(sc.is_object());
-    CHECK(sc["properties"]["mode"]["enum"].size() == 5);
+    CHECK(sc["properties"]["mode"]["enum"].size() == 6);
+    const Json& tx = sc["properties"]["text"];
+    REQUIRE(tx.is_object());
+    CHECK(tx["properties"]["colors"]["enum"].size() == 3);
+    CHECK(tx["properties"]["background"]["enum"].size() == 2);
+    CHECK(tx["properties"]["cellWidth"]["maximum"] == 64);
+    CHECK(tx["additionalProperties"] == false);
+    for (const char* key :
+         {"font", "cellWidth", "cellHeight", "charset", "edges", "colors", "foreground", "palette", "background"})
+        CHECK_MESSAGE(tx["properties"][key].contains("description"), key);
     CHECK(sc["properties"]["crt"]["properties"]["mask"]["enum"].size() == 4);
     CHECK(sc["properties"]["composite"]["properties"]["standard"]["enum"].size() == 2);
     CHECK(sc["properties"]["crt"]["properties"]["scanlines"]["maximum"] == 1);
@@ -130,7 +189,7 @@ TEST_CASE("window.screen reads and sets the setting, refuses without changing an
     CHECK(eval(e, "window.screen.mode") == "none");
     CHECK(eval(e, "window.screen.crt.mask") == "aperture");
     CHECK(eval(e, "window.screen.composite.standard") == "ntsc");
-    for (const char* f : {"screen.crt", "screen.lcd", "screen.composite", "screen.vhs"}) {
+    for (const char* f : {"screen.crt", "screen.lcd", "screen.composite", "screen.vhs", "screen.text"}) {
         auto sup = e.commands().call("render.supports", Json::object({{"feature", f}}));
         if (sup.ok) CHECK(sup.result["feature"] == f);  // without a GPU the command says so instead
     }
@@ -144,6 +203,19 @@ TEST_CASE("window.screen reads and sets the setting, refuses without changing an
     CHECK(eval(e, "window.screen.vhs.tracking").get<double>() == doctest::Approx(0.3));
     CHECK(e.renderer()->screen().mode == render::ScreenMode::Vhs);
 
+    // The text screen: a partial object, and a wrong value teaches.
+    eval(e,
+         "window.screen = { mode: 'text', text: { charset: ' .oO@', colors: 'mono', foreground: [0.2, 1, 0.3] } }; 0");
+    CHECK(eval(e, "window.screen.mode") == "text");
+    CHECK(eval(e, "window.screen.text.charset") == " .oO@");
+    CHECK(eval(e, "window.screen.text.colors") == "mono");
+    CHECK(eval(e, "window.screen.text.font") == "builtin:pixel");
+    CHECK(eval(e, "window.screen.text.foreground[1]").get<double>() == doctest::Approx(1.0));
+    CHECK(e.renderer()->screen().mode == render::ScreenMode::Text);
+    CHECK(e.renderer()->screen().text.charset == " .oO@");
+    eval(e, "window.screen = { mode: 'vhs' }; 0");
+    CHECK(eval(e, "window.screen.text.charset") == " .oO@");  // kept for when the script comes back
+
     // A wrong value throws and changes nothing.
     auto bad = [&](const std::string& value, const std::string& needle) {
         const Json msg = eval(e, "(() => { try { window.screen = " + value +
@@ -156,6 +228,9 @@ TEST_CASE("window.screen reads and sets the setting, refuses without changing an
     bad("{ crt: { scanlines: 2 } }", "scanlines");
     bad("{ lcd: { tint: [1, 1] } }", "tint");
     bad("{ composite: { standard: 'secam' } }", "ntsc");
+    bad("{ text: { colors: 'duo' } }", "mono");
+    bad("{ text: { cellWidth: 1 } }", "cellWidth");
+    bad("{ text: { charsett: 'ab' } }", "charset");
     bad("5", "screen");
     CHECK(eval(e, "window.screen.mode") == "vhs");
     CHECK(eval(e, "window.screen.vhs.noise").get<double>() == doctest::Approx(0.7));

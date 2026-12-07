@@ -3,7 +3,8 @@ Part of [RENDERING.md](../RENDERING.md): the display screens (M80.3), the last p
 # Rendering: display screens (M80.3)
 
 A display screen shows the finished picture the way an old display would: a CRT with scanlines and a phosphor mask, an LCD with a pixel grid, a
-composite video signal with colour bleed, a VHS tape with tracking bands and noise. It is one pass at the very end of the frame, a setting of the
+composite video signal with colour bleed, a VHS tape with tracking bands and noise, or a text terminal that draws the picture as a grid of
+characters. It is one pass at the very end of the frame, a setting of the
 project (`render.screen` in `factoria.json`) that a script can change (`window.screen`). It changes only how the picture looks: no entity, no
 simulation, no pointer position and no design coordinate changes.
 
@@ -12,12 +13,12 @@ simulation, no pointer position and no design coordinate changes.
                                                 "curvature": 0.12, "bloom": 0.15, "persistence": 0, "vignette": 0.2 } } }
 ```
 
-`mode` is `none` (the default), `crt`, `lcd`, `composite` or `vhs`. Only the object of the chosen mode is read; the other three keep their values, so a
+`mode` is `none` (the default), `crt`, `lcd`, `composite`, `vhs` or `text`. Only the object of the chosen mode is read; the others keep their values, so a
 script can switch the mode and come back. In a script, `window.screen` reads the whole object (every key always present) and writes a partial one
 (`window.screen = { mode: "vhs", vhs: { noise: 0.6 } }`): the keys left out keep their value. A wrong mode, key or number throws (and a wrong
 `factoria.json` fails to load) with the JSON pointer, the valid values or range and a "did you mean", and changes nothing.
 
-## The four screens
+## The four display screens
 
 Every number is 0 to 1.
 
@@ -42,6 +43,38 @@ Every number is 0 to 1.
 
 The noise of the VHS (and the jitter of the lines) is deterministic: it is a hash of the pixel and of the frame number, with no clock and no random
 number, so the same frame of the same game draws the same picture on every machine and in every capture.
+
+## The text screen
+
+`mode: "text"` draws the picture as a grid of glyphs: each cell of the grid shows one glyph of a font, picked by the brightness of the picture under
+the cell (a charset from dark to light), in the colour of the cell, in one colour or in the nearest colour of a palette. Picture it as an ASCII-art
+terminal: a lit 3D scene becomes light characters (`@#%`) where the sun hits and dots (`. :`) in the shade, on a black background, with the glyphs
+of the font's own cell size across the whole picture.
+
+```json
+"render": { "screen": { "mode": "text", "text": { "font": "builtin:pixel", "charset": " .:-=+*#%@", "edges": true,
+                                                  "colors": "cell", "background": "black" } } }
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `font` | `builtin:pixel` | `builtin:pixel` (the 8x8 pixel font), `""` (the built-in DejaVu Sans) or a font asset of the project (`.ttf` / `.otf`). The atlas is rasterised from it (the font is read once for all the glyphs) while the mode is on. A font that cannot be read fails with the font named and its hint: the log says so once and the picture is shown without the screen until the next `set_screen`. |
+| `cellWidth`, `cellHeight` | 0 | The size of a cell in output pixels, 4 to 64. 0 takes the font's own cell (8x8 for the pixel font, 8x16 for the others). The glyphs are rasterised at the height of the cell (shrunk if the font's ascent and descent do not fit) and centred in it. |
+| `charset` | `" .:-=+*#%@"` | The glyphs from dark to light, UTF-8, 1 to 128 of them. The brightness (Rec. 709 luma of the cell's mean colour) picks the glyph by whole steps: the first glyph is the darkest cell. More than 128 glyphs or none fails with the count. |
+| `edges` | false | Where the picture has a strong edge (the Sobel gradient of the cell's brightness above 0.25) the cell draws `\|`, `/`, `-` or `\` along the edge instead of the brightness glyph. The four glyphs are added to the atlas. |
+| `colors` | `cell` | `cell`: the mean colour of the picture under the cell. `mono`: `foreground` for every glyph. `palette`: the nearest colour of the palette `palette` names (a built-in palette such as `pc16` or `handheld4`, or a `.pal`/`.gpl`/`.hex`/`.png` file of the project). |
+| `foreground` | `[1, 1, 1]` | `colors: "mono"`: the colour of every glyph, each 0 to 1. |
+| `palette` | `""` | `colors: "palette"`: the palette (see the palette effect, RENDERING_POSTPROCESS.md, "The palette"; `""` takes its default). A name that is no palette is one message in the log, naming `render.screen.text.palette`, and the glyphs take the cell colour. |
+| `background` | `black` | `black`, or `cell`: the cell's own mean colour at 30 % behind the glyph. |
+
+The grid is laid on the whole design-size picture, one cell after the other from the top-left; the last column and row are cut by the edge, and a
+picture smaller than one cell shows a single cell. With `render.lowRes` on, the grid still covers the whole design-size
+image (the cells are the size you give, not scaled with the low-resolution picture, and the bars around the picture are cells of the background). The mean of a cell is
+computed on the GPU in floating point, so a cell whose brightness sits within rounding of the border between two glyphs can show the next glyph on another GPU or
+driver; the picture is otherwise the same everywhere.
+
+The accessibility colour filter works on the characters' colours, once, like every screen. One mode is on at a time: the text screen has no scanlines,
+curvature or colour bleed of its own.
 
 ## Where the pattern lines up
 
@@ -78,7 +111,10 @@ corners when you use a strong `curvature`.
 | `lcd` with `ghosting` above 0 | 2 | the output size, and two of the size of the picture | one, and the history pass reads two |
 | `composite` | 1 | the output size | seven for the colour, a few for the luma |
 | `vhs` | 1 | the output size | the composite's, and more inside a tracking band |
+| `text` | 2 (`screen-cells`, then `screen`) | the output size, one texel per cell (RGBA8) and the glyph atlas (at most 2048 texels a side, RGBA8) | the cell pass reads the cell's pixels (64 reads a cell at most, about one a pixel for 8x8 cells); the glyph pass fetches 2 texels a pixel (10 with `edges`) |
 
+The atlas and the cells image of the text screen are made when `text` is the mode and freed when it changes. The atlas does not depend on the size of the picture: a window resize, a `render.lowRes` change or a dynamic-resolution step keeps it (only the
+cells image, which follows the size, is made again), and it is made again only when the font, the cell size, the charset or `edges` change; a 1920x1080 picture of 8x8 cells is 240x135 texels, 130 KB, and a 2048x2048 atlas is 16 MB at most.
 The history images exist only while a mode that uses them is on and its persistence is above 0; set `mode` to `none` (or the value to 0) and they are
 freed. The output-size image is made for a frame that has a screen and freed when the mode is `none`.
 
@@ -87,9 +123,9 @@ picture is a number of pixels of the design, and the screen comes back after it.
 
 ## Support
 
-`render.supports` has four rows: `screen.crt`, `screen.lcd`, `screen.composite` and `screen.vhs`. All four are drawn with arithmetic on a texture
-(no float render target, no compute), so they are `supported` on every GPU backend. A driver that refuses the screen's shader, or a window too
-big for the pass's image, gets one error in the log that says what failed and how to turn the screen off (`render.screen.mode` `none`); the
+`render.supports` has five rows: `screen.crt`, `screen.lcd`, `screen.composite`, `screen.vhs` and `screen.text`. All five are drawn with arithmetic on a texture
+(no float render target, no compute), so they are `supported` on every GPU backend. A driver that refuses the screen's shader, a font that cannot be rasterised (the error names `render.screen.text.font` or
+`render.screen.text.charset`), or a window too big for the pass's image, gets one error in the log that says what failed and how to turn the screen off (`render.screen.mode` `none`); the
 picture is shown without the screen until the next `window.screen` change.
 
 ## Notes for other features

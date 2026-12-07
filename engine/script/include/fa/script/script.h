@@ -298,7 +298,7 @@ public:
         return {};
     }
     // The display screen (`window.screen`, M80.3, docs/rendering/RENDERING_SCREENS.md): the picture shown the way a CRT, an LCD, a composite signal or
-    // a VHS tape shows it. set_screen takes a partial object ({"mode", "crt": {...}, "lcd": {...}, "composite": {...}, "vhs": {...}}: the keys present
+    // a VHS tape shows it. set_screen takes a partial object ({"mode", "crt": {...}, "lcd": {...}, "composite": {...}, "vhs": {...}, "text": {...}}: the keys present
     // change, the rest stays) and returns "" when done, else the error sentence; nothing changes on an error. Engine also hands it to the renderer;
     // the default only keeps it.
     virtual render::ScreenSettings screen() const { return screen_; }

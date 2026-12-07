@@ -487,7 +487,7 @@
         },
         "screen": {
           "type": "object",
-          "description": "Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the picture is shown the way a CRT, an LCD, a composite signal or a VHS tape would show it, in one output-size pass at the end of the frame (after the HUD, before the colour filter). With render.lowRes on the pattern follows the pixels of the low-resolution picture. Only the object of the chosen mode is read. The pointer is not bent by the CRT's curvature.",
+          "description": "Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the picture is shown the way a CRT, an LCD, a composite signal or a VHS tape would show it (or as a grid of text glyphs), in one output-size pass at the end of the frame (after the HUD, before the colour filter). With render.lowRes on the pattern follows the pixels of the low-resolution picture. Only the object of the chosen mode is read. The pointer is not bent by the CRT's curvature.",
           "additionalProperties": false,
           "properties": {
             "mode": {
@@ -497,10 +497,11 @@
                 "crt",
                 "lcd",
                 "composite",
-                "vhs"
+                "vhs",
+                "text"
               ],
               "default": "none",
-              "description": "Which display: none (default: no pass, no image), crt, lcd, composite or vhs. render.supports lists screen.crt, screen.lcd, screen.composite and screen.vhs."
+              "description": "Which display: none (default: no pass, no image), crt, lcd, composite, vhs or text (the picture as a grid of glyphs). render.supports lists screen.crt, screen.lcd, screen.composite, screen.vhs and screen.text."
             },
             "crt": {
               "type": "object",
@@ -654,6 +655,82 @@
                   "maximum": 1,
                   "default": 0.3,
                   "description": "0 to 1: the horizontal jitter of the lines."
+                }
+              }
+            },
+            "text": {
+              "type": "object",
+              "description": "The text screen: the picture drawn as a grid of glyphs of a font, one glyph per cell, picked by the brightness of the picture under the cell (and, with edges, by the direction of an edge). While the mode is on the renderer keeps a glyph atlas and a picture of one texel per cell.",
+              "additionalProperties": false,
+              "properties": {
+                "font": {
+                  "type": "string",
+                  "default": "builtin:pixel",
+                  "description": "The font of the glyphs: \"builtin:pixel\" (the pixel font, default), \"\" (the built-in DejaVu Sans) or the project path of a .ttf / .otf file."
+                },
+                "cellWidth": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64,
+                  "default": 0,
+                  "description": "The width of a cell in output pixels, 4 to 64; 0 takes the font's own cell (8)."
+                },
+                "cellHeight": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64,
+                  "default": 0,
+                  "description": "The height of a cell in output pixels, 4 to 64; 0 takes the font's own cell (8 for the pixel font, 16 for the others)."
+                },
+                "charset": {
+                  "type": "string",
+                  "default": " .:-=+*#%@",
+                  "description": "The glyphs from dark to light, 1 to 128 characters (UTF-8): the brightness of a cell is split into that many equal steps."
+                },
+                "edges": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Where the picture has a strong edge (a step of a quarter of the brightness range or more between neighbouring cells), draw | / - or \\ along it instead of the brightness glyph."
+                },
+                "colors": {
+                  "type": "string",
+                  "enum": [
+                    "cell",
+                    "mono",
+                    "palette"
+                  ],
+                  "default": "cell",
+                  "description": "The colour of the glyphs: cell (the mean colour of the picture under the cell), mono (foreground) or palette (the nearest colour of `palette` to the cell's colour)."
+                },
+                "foreground": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "default": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "description": "The colour of every glyph with colors \"mono\", [r, g, b] each 0 to 1."
+                },
+                "palette": {
+                  "type": "string",
+                  "default": "",
+                  "description": "With colors \"palette\": a built-in palette name or the project path of a .pal, .gpl, .hex or .png file; empty takes the default palette."
+                },
+                "background": {
+                  "type": "string",
+                  "enum": [
+                    "black",
+                    "cell"
+                  ],
+                  "default": "black",
+                  "description": "What is behind a glyph: black, or the cell's own colour dimmed to 30 percent."
                 }
               }
             }

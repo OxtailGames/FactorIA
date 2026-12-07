@@ -6616,12 +6616,25 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         shownRes = srcRes;
         shownTarget = srcTarget;
         finish_output_core(srcRes, srcTarget, filterPlan);
-        if (!screenLive || plan.view || !shownTarget || !shownRes.valid()) return;
+        // A set_screen between update() and the render may have turned the mode off (and freed the images): no screen then.
+        if (!screenLive || screen.mode == render::ScreenMode::None || plan.view || !shownTarget || !shownRes.valid())
+            return;
         const bool placed = lowActive && shownTarget == &outTarget;
         if (!screen_prepare(*shownTarget, placed)) return;
         const Target* from = shownTarget;
         ResourceId fromRes = shownRes;
-        if (render::screen_persistence(screen) > 0.0f) {
+        if (screen.mode == render::ScreenMode::Text) {
+            // The picture reduced to one texel per cell; the screen pass draws the glyphs from that.
+            const ResourceId cellsRes =
+                graph.import_target("screen-cells", textCells.colorAtt.id,
+                                    import_desc(textCells.w, textCells.h, textCells.format, "screen-cells"));
+            add(render::kPassScreenCells, {fromRes}, {cellsRes}, [this, src = shownTarget](const PassContext& c) {
+                outputPassLog.push_back(render::kPassScreenCells);
+                screen_cells_pass(*src, c);
+            });
+            fromRes = cellsRes;
+        }
+        if (render::screen_persistence(screen) > 0.0f && screenHist[0].color.id && screenHist[1].color.id) {
             const int now = screenHistNow;
             screenHistNow ^= 1;
             Target& hist = screenHist[now];

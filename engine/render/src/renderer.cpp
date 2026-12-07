@@ -745,7 +745,8 @@ void Renderer::shutdown() {
         destroy_target(im.gpu.device(), im.gbufferProbe[0]);
         destroy_target(im.gpu.device(), im.gbufferProbe[1]);
         im.destroy_targets();
-        im.transients.reset();  // its pool destroys the targets it still holds: the context is still open
+        im.free_text_resources();  // the glyph atlas of the text screen survives destroy_targets
+        im.transients.reset();     // its pool destroys the targets it still holds: the context is still open
         im.destroy_light_resources();
         im.lightAtlas.destroy(im.gpu.device());  // its images are destroyed with the context still open
         im.destroy_decal_atlas();
@@ -818,8 +819,13 @@ void Renderer::set_screen(const render::ScreenSettings& settings) {
     // A mode that keeps no history (or none at all) frees the images it does not use; a change of mode or of what it keeps starts the history over.
     if (offNow || render::screen_persistence(settings) <= 0.0f || settings.mode != im.screen.mode)
         im.screenHistValid = false;
-    if (offNow) im.free_screen_targets();
+    if (offNow)
+        im.free_screen_all();
+    else if (settings.mode != render::ScreenMode::Text)
+        im.free_text_resources();  // the atlas and the cells exist while the text mode is on
     im.screen = settings;
+    im.screenHistFailed = false;
+    im.textPalWarned = false;
     im.screenBroken = false;  // a new setting tries again (an image that could not be made is reported once)
 }
 const render::ScreenSettings& Renderer::screen() const {
@@ -1749,6 +1755,27 @@ void RendererTestAccess::taa_set_budget(Renderer& r, std::uint64_t bytes) {
 void RendererTestAccess::taa_force_rgba8(Renderer& r, bool force) {
     if (r.impl_) r.impl_->taa.force_rgba8(force);
 }
+render::ScreenTextInfo RendererTestAccess::screen_text(Renderer& r) {
+    render::ScreenTextInfo o;
+    if (!r.impl_) return o;
+    const Renderer::Impl& im = *r.impl_;
+    o.atlas = im.textAtlasView.id != 0;
+    o.cells = im.textCells.valid(im.gpu.device());
+    o.target = im.screenTarget.valid(im.gpu.device());
+    o.palette = im.textPalView.id != 0;
+    o.atlasW = im.textAtlas.width;
+    o.atlasH = im.textAtlas.height;
+    o.cellsW = im.textCells.w;
+    o.cellsH = im.textCells.h;
+    o.cellW = im.textAtlas.cellW;
+    o.cellH = im.textAtlas.cellH;
+    o.glyphs = im.textAtlas.slots;
+    o.builds = im.textAtlasBuilds;
+    return o;
+}
+void RendererTestAccess::screen_fail_images(Renderer& r, bool fail) {
+    if (r.impl_) r.impl_->screenFailImages = fail;
+}
 int RendererTestAccess::output_idle_frames() { return Renderer::Impl::kOutputIdleFrames; }
 render::OutputTargetsInfo RendererTestAccess::output_targets(Renderer& r) {
     render::OutputTargetsInfo o;
@@ -1775,6 +1802,9 @@ void Renderer::update(World& world) {
     // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
     // picture is placed (the screen places the low-resolution picture itself).
     im.screenLive = im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
+    // Its images are made now, not when the picture is drawn: the cameras hand their colour filter to the screen pass, and a screen that cannot be
+    // made leaves the filter with them (the picture is drawn without the screen, the filter included).
+    if (im.screenLive && !im.screen_reserve()) im.screenLive = false;
     im.screenFrame = std::uint32_t(world.frame() & 0xFFFFu);
     if (!im.screenLive) im.screenActive = false;
     // Camera queries (world_to_screen, screen_to_world, screen_ray, camera_at) must not depend on drawing: a frame the runtime

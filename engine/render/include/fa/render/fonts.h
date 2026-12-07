@@ -55,6 +55,10 @@ struct TextBitmap {
 // then the built-in DejaVu Sans for characters the font lacks. Plain left-to-right advance: no kerning, shaping or line
 // breaks (a '\n' is dropped). Text with no ink (empty, spaces) gives an empty bitmap. An unreadable font is an error.
 Result<TextBitmap> rasterize_text(std::string_view utf8, const std::string& font, float pixelSize);
+// Several texts drawn with one load of the font (and of the built-in fallback): rasterize_text for each of `texts`, in order. For a caller
+// that draws many glyphs (the text screen's atlas); rasterize_text alone loads the font file again at every call.
+Result<std::vector<TextBitmap>> rasterize_texts(const std::vector<std::string>& texts, const std::string& font,
+                                                float pixelSize);
 // The same with the font file (.ttf / .otf) already in memory instead of a key: a damaged or truncated file is an error that says what
 // is wrong, never a crash. For tools and tests, and what the fuzz target `font` calls.
 Result<TextBitmap> rasterize_text(std::string_view utf8, const std::vector<std::uint8_t>& fontBytes, float pixelSize);

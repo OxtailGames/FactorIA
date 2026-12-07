@@ -13,10 +13,10 @@ namespace {
 constexpr std::int64_t kMaxGlyphPixels = 1 << 22;   // one glyph's bitmap
 constexpr std::int64_t kMaxBitmapPixels = 1 << 26;  // the whole line's bitmap
 
-Result<TextBitmap> rasterize_with(std::string_view utf8, std::unique_ptr<render::FontFace> primary, float pixelSize) {
-    if (!primary->ok) return make_error(primary->error, primary->hint);
-    auto fallback = render::load_font_face("");
-    const render::FontFace* faces[2] = {primary.get(), fallback->ok ? fallback.get() : nullptr};
+// `primary` is a face that loaded (the caller checked); `fallback` may be null.
+Result<TextBitmap> rasterize_faces(std::string_view utf8, const render::FontFace* primary,
+                                   const render::FontFace* fallback, float pixelSize) {
+    const render::FontFace* faces[2] = {primary, fallback};
 
     struct Placed {
         const render::FontFace* face;
@@ -94,7 +94,28 @@ Result<TextBitmap> rasterize_with(std::string_view utf8, std::unique_ptr<render:
     return out;
 }
 
+Result<TextBitmap> rasterize_with(std::string_view utf8, std::unique_ptr<render::FontFace> primary, float pixelSize) {
+    if (!primary->ok) return make_error(primary->error, primary->hint);
+    auto fallback = render::load_font_face("");
+    return rasterize_faces(utf8, primary.get(), fallback->ok ? fallback.get() : nullptr, pixelSize);
+}
+
 }  // namespace
+
+Result<std::vector<TextBitmap>> rasterize_texts(const std::vector<std::string>& texts, const std::string& font,
+                                                float pixelSize) {
+    const auto primary = render::load_font_face(font);
+    if (!primary->ok) return make_error(primary->error, primary->hint);
+    const auto fallback = render::load_font_face("");
+    std::vector<TextBitmap> out;
+    out.reserve(texts.size());
+    for (const std::string& t : texts) {
+        Result<TextBitmap> b = rasterize_faces(t, primary.get(), fallback->ok ? fallback.get() : nullptr, pixelSize);
+        if (!b) return make_error(b.error().message, b.error().hint);
+        out.push_back(std::move(b.value()));
+    }
+    return out;
+}
 
 Result<TextBitmap> rasterize_text(std::string_view utf8, const std::string& font, float pixelSize) {
     return rasterize_with(utf8, render::load_font_face(font), pixelSize);

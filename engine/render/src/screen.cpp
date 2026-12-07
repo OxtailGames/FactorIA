@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "fa/core/strings.h"
+#include "fa/core/utf8.h"
 
 namespace fa::render {
 
@@ -52,8 +53,7 @@ Result<float> read_unit(const Json& v, const std::string& ptr, const char* what)
 }
 
 // The keys of `j` must all be in `keys`; a misspelt one gets a "did you mean".
-Result<bool> check_keys(const Json& j, const std::string& at, const std::vector<std::string>& keys,
-                        const char* what) {
+Result<bool> check_keys(const Json& j, const std::string& at, const std::vector<std::string>& keys, const char* what) {
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(at + "/" + e.key() + ": '" + e.key() + "' is not " + what, did_you_mean(e.key(), keys));
@@ -79,8 +79,9 @@ Result<bool> read_unit_key(const Json& j, const std::string& at, const char* key
 Result<bool> parse_crt(const Json& j, const std::string& at, CrtSettings& s) {
     if (auto r = expect_object(j, at, "{\"scanlines\": 0.5, \"mask\": \"aperture\", \"curvature\": 0.1}"); !r.ok())
         return r.error();
-    if (auto r = check_keys(j, at, {"scanlines", "mask", "maskStrength", "curvature", "bloom", "persistence", "vignette"},
-                            "a CRT setting");
+    if (auto r =
+            check_keys(j, at, {"scanlines", "mask", "maskStrength", "curvature", "bloom", "persistence", "vignette"},
+                       "a CRT setting");
         !r.ok())
         return r.error();
     if (auto it = j.find("mask"); it != j.end()) {
@@ -93,19 +94,19 @@ Result<bool> parse_crt(const Json& j, const std::string& at, CrtSettings& s) {
         const char* what;
         float* field;
     };
-    for (const Key& k : {Key{"scanlines", "darkness of the gap between two scanlines", &s.scanlines},
-                         Key{"maskStrength", "strength of the phosphor mask", &s.maskStrength},
-                         Key{"curvature", "bulge of the tube", &s.curvature},
-                         Key{"bloom", "glow of bright pixels", &s.bloom},
-                         Key{"persistence", "share of the last frame's light that stays (phosphor afterglow)",
-                             &s.persistence},
-                         Key{"vignette", "darkening of the corners", &s.vignette}})
+    for (const Key& k :
+         {Key{"scanlines", "darkness of the gap between two scanlines", &s.scanlines},
+          Key{"maskStrength", "strength of the phosphor mask", &s.maskStrength},
+          Key{"curvature", "bulge of the tube", &s.curvature}, Key{"bloom", "glow of bright pixels", &s.bloom},
+          Key{"persistence", "share of the last frame's light that stays (phosphor afterglow)", &s.persistence},
+          Key{"vignette", "darkening of the corners", &s.vignette}})
         if (auto r = read_unit_key(j, at, k.name, k.what, *k.field); !r.ok()) return r.error();
     return true;
 }
 
 Result<bool> parse_lcd(const Json& j, const std::string& at, LcdSettings& s) {
-    if (auto r = expect_object(j, at, "{\"gridStrength\": 0.35, \"ghosting\": 0.2, \"tint\": [0.7, 0.8, 0.6]}"); !r.ok())
+    if (auto r = expect_object(j, at, "{\"gridStrength\": 0.35, \"ghosting\": 0.2, \"tint\": [0.7, 0.8, 0.6]}");
+        !r.ok())
         return r.error();
     if (auto r = check_keys(j, at, {"gridStrength", "ghosting", "tint"}, "an LCD setting"); !r.ok()) return r.error();
     if (auto r = read_unit_key(j, at, "gridStrength", "darkness of the gaps between the pixels", s.gridStrength);
@@ -161,6 +162,93 @@ Result<bool> parse_vhs(const Json& j, const std::string& at, VhsSettings& s) {
     return true;
 }
 
+Result<bool> parse_text(const Json& j, const std::string& at, TextScreenSettings& s) {
+    if (auto r =
+            expect_object(j, at, "{\"font\": \"builtin:pixel\", \"charset\": \" .:-=+*#%@\", \"colors\": \"cell\"}");
+        !r.ok())
+        return r.error();
+    if (auto r = check_keys(
+            j, at,
+            {"font", "cellWidth", "cellHeight", "charset", "edges", "colors", "foreground", "palette", "background"},
+            "a text screen setting");
+        !r.ok())
+        return r.error();
+    TextScreenSettings t = s;
+    for (const char* key : {"font", "palette"})
+        if (auto it = j.find(key); it != j.end()) {
+            if (!it->is_string())
+                return make_error(at + "/" + key + ": expected a string, got " + describe_json_value(*it),
+                                  std::string(key) == "font" ? "A font file of the project (\"fonts/mono.ttf\"), "
+                                                               "\"builtin:pixel\" or \"\" for the built-in DejaVu Sans."
+                                                             : "A built-in palette name or a .pal, .gpl, .hex or .png "
+                                                               "file of the project; \"\" is the default palette.");
+            (std::string(key) == "font" ? t.font : t.palette) = it->get<std::string>();
+        }
+    for (const char* key : {"cellWidth", "cellHeight"})
+        if (auto it = j.find(key); it != j.end()) {
+            const std::string p = at + "/" + key;
+            const double d = it->is_number() ? it->get<double>() : -1.0;
+            if (!it->is_number() || !(d == 0.0 || (d >= kTextMinCell && d <= kTextMaxCell)) || d != std::floor(d))
+                return make_error(p + ": " + describe_json_value(*it) + " is not a cell size",
+                                  "A whole number of output pixels from " + std::to_string(kTextMinCell) + " to " +
+                                      std::to_string(kTextMaxCell) +
+                                      ", or 0 for the font's own cell (8x8 for builtin:pixel).");
+            (std::string(key) == "cellWidth" ? t.cellWidth : t.cellHeight) = int(d);
+        }
+    if (auto it = j.find("charset"); it != j.end()) {
+        const std::string p = at + "/charset";
+        if (!it->is_string())
+            return make_error(p + ": expected a string of glyphs ordered from dark to light, got " +
+                                  describe_json_value(*it),
+                              "For example \" .:-=+*#%@\" (the default) or \" .oO@\".");
+        const std::string cs = it->get<std::string>();
+        const std::vector<char32_t> glyphs = text_charset_glyphs(cs);
+        if (glyphs.empty() || glyphs.size() > std::size_t(kTextMaxGlyphs))
+            return make_error(
+                p + ": the charset has " + std::to_string(glyphs.size()) + " glyphs; it needs 1 to " +
+                    std::to_string(kTextMaxGlyphs),
+                "List the glyphs from the darkest (usually a space) to the lightest, e.g. \" .:-=+*#%@\".");
+        for (const char32_t g : glyphs)
+            if (g < 0x20 || (g >= 0x7F && g < 0xA0))
+                return make_error(p + ": the charset has a control character (U+" + std::to_string(unsigned(g)) +
+                                      " decimal)",
+                                  "Use printable glyphs only; a space is fine.");
+        t.charset = cs;
+    }
+    if (auto it = j.find("edges"); it != j.end()) {
+        if (!it->is_boolean())
+            return make_error(at + "/edges: expected true or false, got " + describe_json_value(*it),
+                              "true draws | / - \\ along strong edges instead of the brightness glyph.");
+        t.edges = it->get<bool>();
+    }
+    if (auto it = j.find("colors"); it != j.end()) {
+        auto r = read_name(*it, at + "/colors", kTextColorsNames);
+        if (!r.ok()) return r.error();
+        t.colors = TextColors(r.value());
+    }
+    if (auto it = j.find("background"); it != j.end()) {
+        auto r = read_name(*it, at + "/background", kTextBackgroundNames);
+        if (!r.ok()) return r.error();
+        t.background = TextBackground(r.value());
+    }
+    if (auto it = j.find("foreground"); it != j.end()) {
+        const std::string p = at + "/foreground";
+        if (!it->is_array() || it->size() != 3)
+            return make_error(p + ": expected three numbers [red, green, blue], got " + describe_json_value(*it),
+                              "The colour of every glyph with colors \"mono\", each channel from 0 to 1: [0.3, 1, 0.4] "
+                              "is a green terminal.");
+        std::array<float, 3> f = t.foreground;
+        for (std::size_t i = 0; i < 3; ++i) {
+            auto r = read_unit((*it)[i], p + "/" + std::to_string(i), "channel of the glyph colour");
+            if (!r.ok()) return r.error();
+            f[i] = r.value();
+        }
+        t.foreground = f;
+    }
+    s = std::move(t);
+    return true;
+}
+
 }  // namespace
 
 Json screen_to_json(const ScreenSettings& s) {
@@ -190,17 +278,31 @@ Json screen_to_json(const ScreenSettings& s) {
     vhs["chromaShift"] = s.vhs.chromaShift;
     vhs["wobble"] = s.vhs.wobble;
     j["vhs"] = std::move(vhs);
+    Json text = Json::object();
+    text["font"] = s.text.font;
+    text["cellWidth"] = s.text.cellWidth;
+    text["cellHeight"] = s.text.cellHeight;
+    text["charset"] = s.text.charset;
+    text["edges"] = s.text.edges;
+    text["colors"] =
+        std::string(kTextColorsNames[std::size_t(std::clamp(int(s.text.colors), 0, kTextColorsCount - 1))]);
+    text["foreground"] = Json::array({s.text.foreground[0], s.text.foreground[1], s.text.foreground[2]});
+    text["palette"] = s.text.palette;
+    text["background"] =
+        std::string(kTextBackgroundNames[std::size_t(std::clamp(int(s.text.background), 0, kTextBackgroundCount - 1))]);
+    j["text"] = std::move(text);
     return j;
 }
 
 Result<ScreenSettings> parse_screen_settings(const Json& j, std::string_view where, const ScreenSettings& base) {
     const std::string at(where);
     if (!j.is_object())
-        return make_error(at + ": expected an object like {\"mode\": \"crt\", \"crt\": {\"scanlines\": 0.5}}, got " +
-                              describe_json_value(j),
-                          "mode is one of \"none\" (the default), \"crt\", \"lcd\", \"composite\", \"vhs\"; each mode "
-                          "has its own object of 0 to 1 settings (crt, lcd, composite, vhs). Every key is optional.");
-    if (auto r = check_keys(j, at, {"mode", "crt", "lcd", "composite", "vhs"}, "a screen setting"); !r.ok())
+        return make_error(
+            at + ": expected an object like {\"mode\": \"crt\", \"crt\": {\"scanlines\": 0.5}}, got " +
+                describe_json_value(j),
+            "mode is one of \"none\" (the default), \"crt\", \"lcd\", \"composite\", \"vhs\", \"text\"; each "
+            "mode has its own object of settings (crt, lcd, composite, vhs, text). Every key is optional.");
+    if (auto r = check_keys(j, at, {"mode", "crt", "lcd", "composite", "vhs", "text"}, "a screen setting"); !r.ok())
         return r.error();
     ScreenSettings s = base;
     if (auto it = j.find("mode"); it != j.end()) {
@@ -216,6 +318,8 @@ Result<ScreenSettings> parse_screen_settings(const Json& j, std::string_view whe
         if (auto r = parse_composite(*it, at + "/composite", s.composite); !r.ok()) return r.error();
     if (auto it = j.find("vhs"); it != j.end())
         if (auto r = parse_vhs(*it, at + "/vhs", s.vhs); !r.ok()) return r.error();
+    if (auto it = j.find("text"); it != j.end())
+        if (auto r = parse_text(*it, at + "/text", s.text); !r.ok()) return r.error();
     return s;
 }
 
@@ -225,6 +329,7 @@ std::string_view screen_feature_name(ScreenMode mode) {
         case ScreenMode::Lcd: return "screen.lcd";
         case ScreenMode::Composite: return "screen.composite";
         case ScreenMode::Vhs: return "screen.vhs";
+        case ScreenMode::Text: return "screen.text";
         case ScreenMode::None: break;
     }
     return {};
@@ -237,6 +342,53 @@ float screen_persistence(const ScreenSettings& s) {
     else if (s.mode == ScreenMode::Lcd)
         p = s.lcd.ghosting;
     return std::clamp(p, 0.0f, kScreenMaxPersistence);
+}
+
+std::vector<char32_t> text_charset_glyphs(std::string_view utf8) {
+    std::vector<char32_t> out;
+    for (std::size_t i = 0; i < utf8.size();) out.push_back(utf8_next(utf8, i));
+    return out;
+}
+
+TextGrid text_grid(int imageW, int imageH, int cellW, int cellH) {
+    TextGrid g;
+    g.cellW = std::clamp(cellW, kTextMinCell, kTextMaxCell);
+    g.cellH = std::clamp(cellH, kTextMinCell, kTextMaxCell);
+    g.cols = std::max(1, (std::max(imageW, 1) + g.cellW - 1) / g.cellW);
+    g.rows = std::max(1, (std::max(imageH, 1) + g.cellH - 1) / g.cellH);
+    return g;
+}
+
+float text_luma(float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
+
+int text_glyph_for_luma(float luma, int count) {
+    if (count <= 1) return 0;
+    const float l = luma >= 0.0f ? std::min(luma, 1.0f) : 0.0f;  // a NaN is 0
+    return std::min(int(l * float(count)), count - 1);
+}
+
+void text_sobel(const float (&l)[9], float& gx, float& gy) {
+    gx = ((l[2] + 2.0f * l[5] + l[8]) - (l[0] + 2.0f * l[3] + l[6])) * 0.25f;
+    gy = ((l[6] + 2.0f * l[7] + l[8]) - (l[0] + 2.0f * l[1] + l[2])) * 0.25f;
+}
+
+int text_edge_glyph(float gx, float gy, float threshold) {
+    const float ax = std::fabs(gx), ay = std::fabs(gy);
+    if (!(std::sqrt(gx * gx + gy * gy) >= threshold)) return -1;
+    constexpr float kTan22 = 0.41421356f;  // tan(22.5 degrees)
+    if (ay < kTan22 * ax) return EdgeVertical;
+    if (ax < kTan22 * ay) return EdgeHorizontal;
+    return (gx * gy > 0.0f) ? EdgeSlash : EdgeBackslash;
+}
+
+int text_pick_slot(const float (&luma)[9], int count, bool edges) {
+    if (edges) {
+        float gx = 0.0f, gy = 0.0f;
+        text_sobel(luma, gx, gy);
+        const int e = text_edge_glyph(gx, gy);
+        if (e >= 0) return count + e;
+    }
+    return text_glyph_for_luma(luma[4], count);
 }
 
 int screen_scale(int srcRows, int placedRows, int outW, int outH) {
@@ -260,6 +412,14 @@ ScreenLayout screen_layout(ScreenMode mode, const LowResSettings* low, bool plac
     const bool lowRes = low && low->enabled && srcW > 0 && srcH > 0;
     LowResPlacement place;
     if (lowRes) place = low_res_placement(low->scaling, srcW, srcH, low->pixelAspect, designW, designH);
+    if (mode == ScreenMode::Text) {
+        // The cells are laid on the whole design-size image (the grid does not depend on how the low-resolution picture is placed); a picture that
+        // is not placed yet is read through its rectangle and the cells around it are black. The pass is never made bigger: a cell is its own size.
+        if (lowRes && place.w > 0 && place.h > 0 && !placed)
+            L.rect = {float(place.x) / float(designW), float(place.y) / float(designH), float(place.w) / float(designW),
+                      float(place.h) / float(designH)};
+        return L;
+    }
     if (!lowRes || place.w <= 0 || place.h <= 0) {
         // The pattern follows the output pixels: a scanline is two rows, an LCD pixel three, a signal sample two across.
         float cx = 1.0f, cy = 1.0f;

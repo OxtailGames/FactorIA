@@ -1026,7 +1026,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "reason "
          "says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what "
          "is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of "
-         "M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs (render.screen); "
+         "M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); "
          "temporalAA is the effect row of the same name) or effect "
          "(one per PostProcess effect: ssao, ssr, fog, sunShafts, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "

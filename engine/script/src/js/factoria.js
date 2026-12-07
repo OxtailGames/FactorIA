@@ -1642,8 +1642,8 @@
       const err = N.lowResSet(v);
       if (err) throw new Error(`window.lowRes = ${inspect(v)}: ${err}`);
     },
-    // The display screen (M80.3, docs/rendering/RENDERING_SCREENS.md): { mode: "none" | "crt" | "lcd" | "composite" | "vhs", crt: {...}, lcd: {...},
-    // composite: {...}, vhs: {...} }. Writing takes any key (a mode's own object any of its keys); the others stay. "none" (default) draws nothing.
+    // The display screen (M80.3, docs/rendering/RENDERING_SCREENS.md): { mode: "none" | "crt" | "lcd" | "composite" | "vhs" | "text", crt: {...}, lcd: {...},
+    // composite: {...}, vhs: {...}, text: {...} }. Writing takes any key (a mode's own object any of its keys); the others stay. "none" (default) draws nothing.
     get screen() { return N.screenGet(); },
     set screen(v) {
       if (v === null || typeof v !== "object" || Array.isArray(v)) {

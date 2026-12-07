@@ -21,6 +21,13 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
   accessibility colour filter; with `render.lowRes` on the pattern follows the pixels of the low-resolution picture. `none` (the default) draws no
   pass and makes no image, so off draws what earlier versions draw. The curvature bends the drawing, not the pointer. `render.supports` has the rows
   `screen.crt`, `screen.lcd`, `screen.composite` and `screen.vhs`. See docs/rendering/RENDERING_SCREENS.md.
+- **Text screen (M80.3).** `render.screen.mode` `"text"` (and `window.screen = { mode: "text", text: {...} }`) draws the picture as a grid of glyphs of a
+  font: a downsample pass makes one texel per cell (mean colour, brightness, edge direction) and the screen pass draws the glyph of a `charset` (dark to
+  light) that the brightness picks, in the colour of the cell (`colors` `cell`), in one colour (`mono`) or in the nearest colour of a palette
+  (`palette`), on black or on a dimmed cell colour (`background`); `edges` draws `| / - \` along strong edges. `font` is `builtin:pixel`, the built-in
+  font or a project font, `cellWidth` and `cellHeight` default to the font's cell. The glyph atlas and the cells image exist only while the mode is
+  on. `render.supports` has the row `screen.text`. Also: if the screen's images cannot be made the picture is still drawn with the accessibility colour
+  filter, and a failed image for the persistence of a CRT or LCD only drops the persistence. See docs/rendering/RENDERING_SCREENS.md.
 - **Low-resolution rendering (M80.1).** `render.lowRes` in `factoria.json` and `window.lowRes` draw the game at a fixed console-like size
   (320x240, 256x224, 160x144...) and scale it to the window by whole pixels (`integer`), by aspect (`fit`) or to fill (`stretch`), with a
   `nearest`, `sharpBilinear` (hard pixels, smooth one-pixel edges at any scale) or `linear` filter, an optional `pixelAspect` (8/7 for a 256x224
