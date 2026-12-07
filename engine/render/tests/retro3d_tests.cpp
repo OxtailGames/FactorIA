@@ -7,10 +7,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <string>
+#include <vector>
 
+#include "fa/core/image.h"
+#include "fa/scene/foliage.h"
+#include "fa/scene/impostor.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/terrain.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -345,4 +351,224 @@ TEST_CASE("retro3d: a custom mesh material still compiles and draws with the ret
     g.render(plain.w);
     CHECK(g.renderer.stats().materialFallbacks.empty());
     CHECK(mean_difference(img, g.render(plain.w)) > 0.5);
+}
+
+// ---- The other mesh programs: terrain, foliage, impostor cards and the subsurface pass use the same fragment stage (mesh_common.glsl), so the
+// scene's colour depth reaches them. Each case draws one of them with the look on and checks that it draws and that the colour depth is applied.
+
+namespace {
+
+// The distinct values of the colour channels of the whole picture. The tests below use a flat sky (the sky is not quantised: it adds at most
+// three values), so a picture the colour depth reached has few values and one it did not has many (the light and the fog are gradients).
+std::size_t distinct_values(const Image& img) { return distinct_channel_values(img, 0); }
+
+constexpr std::size_t kSkyValues = 3;  // the flat sky, at most one value a channel
+
+Entity add_flat_sky_camera(World& w, Vec3 pos, float pitchDeg) {
+    Entity cam = make(w, "cam", pos);
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    c.farPlane = 500.0f;
+    c.clearColor = Color::hex(0x202830);
+    w.settings().skyColor = w.settings().horizonColor = Color::hex(0x202830);
+    w.get<Transform>(cam)->rotation = {pitchDeg, 0, 0};
+    return cam;
+}
+
+void add_retro_sun(World& w) {
+    Entity sun = make(w, "sun", {0, 50, 0});
+    w.get<Transform>(sun)->rotation = {-55, 30, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.4f;
+    l.castShadows = false;
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+}
+
+}  // namespace
+
+TEST_CASE("retro3d: terrain is drawn with the look on, and the colour depth reaches it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(g.renderer.supports("terrain"));
+    constexpr int kSamples = 65;
+    GrayImage16 h;
+    h.width = h.height = kSamples;
+    h.sixteenBit = true;
+    h.samples.resize(std::size_t(kSamples) * kSamples);
+    for (int r = 0; r < kSamples; ++r)
+        for (int c = 0; c < kSamples; ++c) {
+            const double dx = (c - 32) / 32.0, dz = (r - 32) / 32.0;
+            const double v = 0.15 + 0.5 * std::max(0.0, 1.0 - std::sqrt(dx * dx + dz * dz) * 1.4);
+            h.samples[std::size_t(r) * kSamples + std::size_t(c)] = std::uint16_t(std::clamp(v, 0.0, 1.0) * 65535.0);
+        }
+    const auto png = encode_png_gray16(h);
+    const std::string file = fs::path_to_utf8(g.projectDir / "retro_terrain.png");
+    REQUIRE(fs::write_bytes(file, png.data(), png.size()).ok());
+    auto scene = [&](World& w) {
+        add_flat_sky_camera(w, {0, 45, 55}, -30.0f);
+        add_retro_sun(w);
+        Entity e = make(w, "ground", {0, 0, 0});
+        auto& t = w.add<Terrain3D>(e);
+        t.heightmap = file;
+        t.size = {64.0f, 64.0f};
+        t.heightScale = 20.0f;
+    };
+    World plain, retro;
+    scene(plain);
+    scene(retro);
+    retro.settings().retro3dColorDepth = 3;
+    const Image ip = g.render(plain);
+    const Image ir = g.render(retro);
+    CHECK(g.renderer.stats().terrainTiles > 0);
+    CHECK(distinct_values(ip) > 30);
+    CHECK(distinct_values(ir) <= 8 + kSkyValues);  // 3 bits: 8 levels a channel
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("retro3d: foliage is drawn with the look on, and the colour depth reaches it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(g.renderer.supports("foliage"));
+    std::vector<FoliageInstance> in;
+    for (int j = 0; j < 6; ++j)
+        for (int i = 0; i < 6; ++i) {
+            FoliageInstance f;
+            f.position = {(float(i) - 2.5f) * 1.6f, 0.0f, -8.0f - float(j) * 1.6f};
+            f.scale = 0.7f;
+            f.yaw = float(i + j) * 0.7f;
+            in.push_back(f);
+        }
+    const std::string file = fs::path_to_utf8(g.projectDir / "retro_foliage.foliage");
+    {
+        const auto r = write_foliage(file, in, 1);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    }
+    auto scene = [&](World& w) {
+        add_flat_sky_camera(w, {0, 2, 0}, 0.0f);
+        add_retro_sun(w);
+        Entity e = make(w, "forest", {0, 0, 0});
+        w.add<Foliage>(e).instances = file;
+    };
+    auto render_loaded = [&](World& w) {
+        g.render(w);
+        g.renderer.wait_foliage_loaded();
+        return g.render(w);
+    };
+    World plain, retro;
+    scene(plain);
+    scene(retro);
+    retro.settings().retro3dColorDepth = 3;
+    retro.settings().retro3dAffine = true;  // the other stages of the look go through the same program: no crash
+    retro.settings().retro3dVertexSnap = 180;
+    const Image ip = render_loaded(plain);
+    const Image ir = render_loaded(retro);
+    CHECK(g.renderer.stats().foliageInstances == 36);
+    CHECK(distinct_values(ip) > 12);
+    CHECK(distinct_values(ir) <= 8 + kSkyValues);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("retro3d: an impostor card is drawn with the look on, and the colour depth reaches it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(g.renderer.supports("impostors"));
+    // A 3 x 3 atlas of 16-pixel frames, a disc of one colour in each (transparent around it): the card at 40 m shows one frame.
+    constexpr int kViews = 3, kFrame = 16, kSide = kViews * kFrame;
+    ImpostorAtlas a;
+    a.mode = ImpostorMode::Octahedral;
+    a.views = kViews;
+    a.frameSize = kFrame;
+    a.albedo = "assets/imp/retro.impostor.png";
+    a.normal = "assets/imp/retro.impostor.normal.png";
+    a.center = {0, 0, 0};
+    a.radius = 1.0f;
+    Image albedo, normal;
+    albedo.width = albedo.height = normal.width = normal.height = kSide;
+    albedo.rgba.assign(std::size_t(kSide) * kSide * 4, 0);
+    normal.rgba.assign(std::size_t(kSide) * kSide * 4, 0);
+    for (int y = 0; y < kSide; ++y)
+        for (int x = 0; x < kSide; ++x) {
+            const std::size_t at = (std::size_t(y) * kSide + std::size_t(x)) * 4;
+            const float fx = float(x % kFrame) + 0.5f - kFrame * 0.5f, fy = float(y % kFrame) + 0.5f - kFrame * 0.5f;
+            const bool inside = std::sqrt(fx * fx + fy * fy) < kFrame * 0.45f;
+            albedo.rgba[at] = std::uint8_t(60 + 20 * (x / kFrame) + (x % kFrame) * 5);  // a gradient: many values
+            albedo.rgba[at + 1] = std::uint8_t(90 + 30 * (y / kFrame) + (y % kFrame) * 4);
+            albedo.rgba[at + 2] = 200;
+            albedo.rgba[at + 3] = inside ? 255 : 0;
+            normal.rgba[at] = 128;
+            normal.rgba[at + 1] = 255;
+            normal.rgba[at + 2] = 128;
+            normal.rgba[at + 3] = 255;
+        }
+    std::filesystem::create_directories(g.projectDir / "assets" / "imp");
+    for (auto [img, path] : {std::pair<const Image*, std::string>{&albedo, a.albedo}, {&normal, a.normal}}) {
+        const auto png = encode_png(*img);
+        REQUIRE(
+            fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path)), png.data(), png.size()).ok());
+    }
+    const std::string atlas = "assets/imp/retro.impostor.json";
+    const std::string text = impostor_to_json(a).dump(2);
+    REQUIRE(fs::write_bytes(fs::path_to_utf8(g.projectDir / fs::path_from_utf8(atlas)), text.data(), text.size()).ok());
+    auto scene = [&](World& w) {
+        add_flat_sky_camera(w, {0, 0, 10}, 0.0f);
+        Entity e = make(w, "tree", {0, 0, -30});  // 40 m from the camera: the card
+        w.get<Transform>(e)->scale = {6, 6, 6};
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "cube";
+        m.unlit = true;
+        m.impostor = atlas;
+        m.impostorDistance = 40.0f;
+    };
+    World plain, retro;
+    scene(plain);
+    scene(retro);
+    retro.settings().retro3dColorDepth = 3;
+    const Image ip = g.render(plain);
+    CHECK(g.renderer.stats().impostors == 1);
+    const Image ir = g.render(retro);
+    CHECK(g.renderer.stats().impostors == 1);
+    CHECK(distinct_values(ip) > 20);
+    CHECK(distinct_values(ir) <= 8 + kSkyValues);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("retro3d: the subsurface pass draws with the look on, and does not quantise the colour (as the docs say)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("subsurface"))
+        return;  // the pass needs RGBA16F targets and a sampled depth (docs/RENDERING.md)
+    auto scene = [&](World& w) {
+        add_flat_sky_camera(w, {0, 0, 4}, 0.0f);
+        w.settings().ambientLight = Color{0.04f, 0.04f, 0.05f, 1};
+        Entity e = add_mesh(w, "sphere", {0, 0, 0}, Color::hex(0xe8d8c0), {2, 2, 2});
+        auto& m = *w.get<MeshRenderer>(e);
+        m.roughness = 0.8f;
+        m.subsurface = 0.5f;
+        m.subsurfaceRadius = 0.3f;
+        m.subsurfaceColor = Color{1.0f, 0.5f, 0.3f, 1.0f};
+        Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {0, 90, 0};
+        auto& l = w.add<Light>(sun);
+        l.type = LightType::Directional;
+        l.intensity = 2.0f;
+        l.castShadows = false;
+    };
+    World plain, retro;
+    scene(plain);
+    scene(retro);
+    retro.settings().retro3dColorDepth = 3;
+    retro.settings().retro3dVertexSnap = 180;
+    retro.settings().retro3dAffine = true;
+    const Image ip = g.render(plain);
+    CHECK(g.renderer.stats().subsurfaceDraws >= 1);
+    const Image ir = g.render(retro);
+    CHECK(g.renderer.stats().subsurfaceDraws >= 1);  // the pass ran with the look on
+    CHECK(distinct_values(ip) > 30);
+    // docs/rendering/RENDERING_RETRO3D.md, "Subsurface meshes": the scatter is added over the colour after the main pass, so the colour depth
+    // does not reach a mesh the pass scatters. A mesh that does not scatter (subsurface 0) is quantised as any other.
+    CHECK(distinct_values(ir) > 8 + kSkyValues);
+    retro.get<MeshRenderer>(retro.find("sphere"))->subsurface = 0.0f;
+    CHECK(distinct_values(g.render(retro)) <= 8 + kSkyValues);
 }

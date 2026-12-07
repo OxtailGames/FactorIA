@@ -464,6 +464,12 @@ public:
     // target when the size changes: draw again before capturing. Before init() it only stores the setting.
     void set_low_res(const render::LowResSettings& settings);
     const render::LowResSettings& low_res() const;
+    // Between begin_resolution_update and end_resolution_update, set_low_res and set_render_scale only record what changed and the targets are
+    // made again once, at the end (one change of the picture's size, one rebuild: turning the low resolution off and setting the scale in the
+    // same step would make the images twice). Calls nest; nothing is made again when nothing needs it. Reading render_width() inside the pair
+    // gives the old size.
+    void begin_resolution_update();
+    void end_resolution_update();
     // Display screens (fa/render/screen.h, M80.3, docs/rendering/RENDERING_SCREENS.md): one output-size pass at the very end of the frame (after the
     // screen-space items, before the colour filter, which then runs at the end of the same pass) shows the picture the way a CRT, an LCD, a
     // composite signal or a VHS tape would. With render.lowRes on, the pattern follows the pixels of the low-resolution picture. Mode "none"

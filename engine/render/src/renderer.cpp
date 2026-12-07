@@ -781,9 +781,29 @@ void Renderer::set_render_scale(float scale, float baseScale) {
     if (scale == impl_->renderScale) return;
     impl_->renderScale = scale;
     impl_->shadowTargetFailed = false;
-    impl_->scaleStepOnly = dynamicStep;
-    impl_->create_targets(impl_->targetW, impl_->targetH);
-    impl_->scaleStepOnly = false;
+    impl_->remake_targets(dynamicStep);
+}
+void Renderer::Impl::remake_targets(bool stepOnly) {
+    if (resBatch > 0) {
+        resPending = true;
+        resStepOnly = resStepOnly && stepOnly;
+        return;
+    }
+    scaleStepOnly = stepOnly;
+    create_targets(targetW, targetH);
+    scaleStepOnly = false;
+}
+void Renderer::begin_resolution_update() {
+    if (impl_) ++impl_->resBatch;
+}
+void Renderer::end_resolution_update() {
+    if (!impl_ || impl_->resBatch <= 0 || --impl_->resBatch > 0 || !impl_->resPending) return;
+    Impl& im = *impl_;
+    const bool stepOnly = im.resStepOnly;
+    im.resPending = false;
+    im.resStepOnly = true;
+    if (!initialized() || im.targetW <= 0 || im.targetH <= 0) return;
+    im.remake_targets(stepOnly);
 }
 void Renderer::set_gpu_frame_timing(bool on) {
     if (!initialized()) return;
@@ -810,7 +830,7 @@ void Renderer::set_low_res(const render::LowResSettings& settings) {
     }
     if (!remake) return;
     im.shadowTargetFailed = false;
-    im.create_targets(im.targetW, im.targetH);
+    im.remake_targets(false);
 }
 void Renderer::set_screen(const render::ScreenSettings& settings) {
     if (!impl_) return;
@@ -1775,6 +1795,13 @@ render::ScreenTextInfo RendererTestAccess::screen_text(Renderer& r) {
 }
 void RendererTestAccess::screen_fail_images(Renderer& r, bool fail) {
     if (r.impl_) r.impl_->screenFailImages = fail;
+}
+void RendererTestAccess::screen_fail_prepare(Renderer& r, bool fail) {
+    if (r.impl_) r.impl_->screenFailPrepare = fail;
+}
+int RendererTestAccess::target_builds(Renderer& r) { return r.impl_ ? r.impl_->targetBuilds : 0; }
+std::uint64_t RendererTestAccess::screen_image_id(Renderer& r) {
+    return r.impl_ ? std::uint64_t(r.impl_->screenTarget.color.id) : 0;
 }
 int RendererTestAccess::output_idle_frames() { return Renderer::Impl::kOutputIdleFrames; }
 render::OutputTargetsInfo RendererTestAccess::output_targets(Renderer& r) {

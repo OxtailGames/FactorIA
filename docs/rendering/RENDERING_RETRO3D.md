@@ -72,7 +72,9 @@ The goldens `retro3d_*` of `engine/render/tests` show each effect on a textured,
   RENDERING_DECALS_FOG.md): the linear mode is then off and the stack's fog (exponential squared) is drawn. The studio camera of the editor draws
   without the scene's fog, linear or not.
 - **Subsurface meshes.** A mesh with `subsurface` above 0 is drawn by the subsurface pass, which snaps and maps like any mesh but does not quantise the colour.
-- **Terrain, foliage and impostors** are drawn by the same mesh passes from the same template, so the scene's defaults reach them; no golden shows them.
+- **Terrain, foliage and impostors** are drawn by the same mesh passes from the same template, so the scene's colour depth (and its dither) reaches them; the
+  tests check that each is drawn with the look on and quantised (a numeric check, no golden). Terrain and impostor cards have their own vertex stage, so the
+  vertex snap and the affine mapping do not move them.
 
 ## Backends
 

@@ -159,12 +159,13 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
 }
 
 const DitherAsset* Assets::dither_matrix(int method) {
-    const DitherImage img = dither_image(DitherMethod(std::clamp(method, 0, int(DitherMethod::Stucki))));
-    if (img.size <= 0) return nullptr;
+    // The cache first: the matrix is looked up every frame for each camera, and building its image copies up to 16 KB.
     if (auto it = dithers_.find(method); it != dithers_.end()) {
         it->second->tick = useTick_;
         return it->second->view.id ? it->second.get() : nullptr;
     }
+    const DitherImage img = dither_image(DitherMethod(std::clamp(method, 0, int(DitherMethod::Stucki))));
+    if (img.size <= 0) return nullptr;
     auto slot = std::make_unique<DitherAsset>();
     slot->tick = useTick_;
     gpu::ImageDesc d;

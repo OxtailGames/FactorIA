@@ -128,6 +128,12 @@ struct Renderer::Impl {
     render::LowResSettings lowRes;
     bool lowActive = false;
     float requestedScale = 1.0f, requestedBase = 1.0f;
+    // Renderer::begin_resolution_update: the changes of the picture's size are recorded (resPending, resStepOnly: every one was a dynamic step)
+    // and the targets are made again once by the matching end. targetBuilds counts create_targets (tests: one change, one rebuild).
+    int resBatch = 0;
+    bool resPending = false, resStepOnly = true;
+    int targetBuilds = 0;
+    void remake_targets(bool stepOnly);  // create_targets at the design size now, or at the end of the batch
     // The picture is bigger or smaller than the design size and the HUD is drawn over it at the design size (hud "native"): the upscale stage runs.
     bool low_staged() const {
         return lowActive && lowRes.hud == render::LowResHud::Native && (physW != targetW || physH != targetH);
@@ -273,6 +279,8 @@ struct Renderer::Impl {
     bool screenHistFailed =
         false;  // the history images could not be made: said once, the screen shows no persistence until the next set_screen
     bool screenFailImages = false;  // tests: the next screen_reserve fails, as a GPU that cannot make the images
+    bool screenFailPrepare =
+        false;  // tests: screen_reserve works and screen_prepare fails (a resize between update and the render)
     // Makes the images the screen pass draws into that do not depend on the picture (render() calls it before the cameras are built, which hand the
     // colour filter over to the screen). False (one logged error, the screen stays off until the next set_screen): the frame is drawn without it.
     bool screen_reserve();
@@ -291,6 +299,7 @@ struct Renderer::Impl {
                              const PassContext& c);  // blends `src` with the last picture into screenHist[now]
     void screen_pass(const Target& src, int filter, const PassContext& c);
     void free_screen_targets();
+    void free_screen_history();  // the history images only: they follow the size of the picture the screen reads
     // Consecutive frames the stage was inactive while its images existed (render_world): they are freed at kOutputIdleFrames, so a dynamic
     // resolution or a render scale that crosses 1 every few frames does not make and free them again and again.
     static constexpr int kOutputIdleFrames = 60;

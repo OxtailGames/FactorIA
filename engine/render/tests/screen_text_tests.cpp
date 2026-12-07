@@ -7,9 +7,12 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include "fa/core/log.h"
 #include "fa/render/screen.h"
 #include "glsl_source.h"
 #include "render_features.h"
@@ -20,6 +23,30 @@ using namespace fa;
 using namespace fa::test;
 
 namespace {
+
+// The errors logged while the object lives.
+struct ErrorLog {
+    struct Lines {
+        std::mutex mu;
+        std::vector<std::string> lines;
+    };
+    std::shared_ptr<Lines> shared = std::make_shared<Lines>();
+    int id;
+    ErrorLog()
+        : id(add_log_sink([l = shared](const LogEntry& e) {
+              if (e.level < LogLevel::Error) return;
+              std::lock_guard<std::mutex> lk(l->mu);
+              l->lines.push_back(e.message);
+          })) {}
+    ~ErrorLog() { remove_log_sink(id); }
+    ErrorLog(const ErrorLog&) = delete;
+    ErrorLog& operator=(const ErrorLog&) = delete;
+    int count(const std::string& needle) const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        return int(std::count_if(shared->lines.begin(), shared->lines.end(),
+                                 [&](const std::string& x) { return x.find(needle) != std::string::npos; }));
+    }
+};
 
 struct Own {
     Gfx& g;
@@ -599,8 +626,13 @@ TEST_CASE("text screen: a font that cannot be read leaves the picture without th
     const Image plain = own.draw(w);
     render::ScreenSettings s = text_screen();
     s.text.font = "fonts/no-such-font.ttf";
+    ErrorLog errors;
     own.r.set_screen(s);
     CHECK(own.draw(w).rgba == plain.rgba);
+    // Said once: the screen stays off over the next frames, which do not try the font again.
+    CHECK(own.draw(w).rgba == plain.rgba);
+    CHECK(own.draw(w).rgba == plain.rgba);
+    CHECK(errors.count("no-such-font.ttf") == 1);
     const auto info = RendererTestAccess::screen_text(own.r);
     CHECK_FALSE(info.atlas);
     CHECK_FALSE(info.cells);

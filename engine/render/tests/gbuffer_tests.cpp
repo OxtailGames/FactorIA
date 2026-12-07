@@ -289,6 +289,40 @@ TEST_CASE("gbuffer: an alphaMode clip material leaves its holes in both images, 
     gfx().renderer.clear_asset_cache();
 }
 
+TEST_CASE("gbuffer: affine texture mapping of the retro look moves the cut holes of a tilted plane in both images") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    gfx().renderer.clear_asset_cache();
+    install_gbuffer_materials();
+    World plain, affine;
+    for (World* w : {&plain, &affine}) {
+        add_camera(*w, {0, 0, 3});
+        Entity e = make(*w, "plane", {0, 0, 0});
+        w->get<Transform>(e)->scale = {6, 1, 6};
+        w->get<Transform>(e)->rotation = {50, 0, 0};  // tilted 40 degrees away from the camera
+        auto& m = w->add<MeshRenderer>(e);
+        m.mesh = "plane";
+        m.color = Color{1, 0, 0, 1};
+        m.material = "materials/cutout.material.json";
+        w->settings().retro3dAffine = w == &affine;
+    }
+    Own o(g);
+    REQUIRE(o.ok);
+    o.frame(plain);
+    const GImage plainAlb = read(o, 0);
+    o.frame(affine);
+    const GImage alb = read(o, 0), mat = read(o, 1);
+    const int holes = covered(alb);
+    CHECK(holes > 1000);
+    CHECK(covered(mat) == holes);  // both images are cut by the same (affine) uv
+    int moved = 0;
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) moved += (plainAlb.at(x, y)[3] > 0.5f) != (alb.at(x, y)[3] > 0.5f) ? 1 : 0;
+    CHECK(moved > 200);  // the mapping really moved the holes
+    gfx().renderer.set_shader_compiler({});
+    gfx().renderer.clear_asset_cache();
+}
+
 TEST_CASE("gbuffer: a scene with no opaque mesh makes no G-buffer, the request is not an error") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
