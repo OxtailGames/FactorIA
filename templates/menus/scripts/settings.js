@@ -246,6 +246,7 @@ export function overrideRenderSupports(fn) {
 
 /** The rows of render.supports, asked once and kept until resetRenderSupports(): { feature -> supported }; null when nothing was asked yet. */
 let supportsTable = null;
+// A call before the renderer exists (a startup apply) caches an empty table; refreshGraphics and applyRenderSettings reset it before they read, so it never outlives that call.
 
 /** Forgets the answers of render.supports: called at the start of a refresh, so one refresh asks the renderer once and the next sees what changed. */
 export function resetRenderSupports() {

@@ -715,6 +715,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     AviWriter avi;
     std::string aviPath;  // where the AVI is written: the output itself, or a temporary one that ffmpeg converts
     bool videoFailed = false;
+    bool videoStopped =
+        false;  // the picture's size changed: no more frames are recorded, the ones before it are kept and finished
     int videoW = 0, videoH = 0;                            // the size of the first frame: the size of the whole video
     const auto video_fail = [&](const std::string& why) {  // the report says why; the video stops, the run goes on
         replayProblems.push_back("video: " + why);
@@ -811,7 +813,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         maxEntities = std::max(maxEntities, int(engine.world().entity_count()));
         sample_render();
         ++ran;
-        if (wantVideo && !videoFailed) {
+        if (wantVideo && !videoFailed && !videoStopped) {
             Image frameImg;
             std::string verr;
             if (!engine.capture_scaled(frameImg, options.renderScale, &verr)) {
@@ -819,15 +821,16 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
             } else if (avi.frame_count() > 0 && (frameImg.width != videoW || frameImg.height != videoH)) {
                 // One AVI has one frame size. At --render-scale 1 the recording shows the game's look (render.lowRes, render.screen), so
                 // a script or a menu that changes window.lowRes or window.screen mid-run changes the picture's size: the video stops.
-                video_fail(
-                    "frame " + std::to_string(f) + " is " + std::to_string(frameImg.width) + "x" +
+                replayProblems.push_back(
+                    std::string("video: frame ") + std::to_string(f) + " is " + std::to_string(frameImg.width) + "x" +
                     std::to_string(frameImg.height) + " but the video started at " + std::to_string(videoW) + "x" +
                     std::to_string(videoH) +
                     ". A video keeps the size of its first frame, so window.lowRes, window.screen "
                     "and the design size must not change the picture's size during a recording (record at "
                     "--render-scale "
                     "other than 1 to draw without the low resolution and the display screen). The video stops here (" +
-                    std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                    std::to_string(avi.frame_count()) + " frames, which are kept); the run goes on.");
+                videoStopped = true;
             } else {
                 if (avi.frame_count() == 0) {
                     videoW = frameImg.width;
@@ -1019,7 +1022,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     int code = 0;
     if (options.failOnScriptError && (!scriptErrs.empty() || I.sceneErrorCount > 0)) code = 1;
     if (watchdogCut && options.failOnWatchdogCut) code = 1;
-    if (videoFailed) code = 2;
+    if (videoFailed || videoStopped)
+        code = 2;  // a video that stopped early is a problem of the run, though its file is there
     engine.shutdown();
     return finish(code);
 }

@@ -225,6 +225,7 @@ TEST_CASE("run_headless: --record-video stops, with a message, when window.lowRe
   {"id":"cam","components":{"Camera":{"clearColor":"#203040"}}},
   {"id":"go","components":{"Transform":{},"Script":{"path":"scripts/flip.js"}}}]})";
     Project p("flip", scene);
+    p.write("factoria.json", std::string(kProject));  // the design size is 320x180, written in kProject
     p.write("scripts/flip.js", R"(import { Behaviour, window } from "factoria";
 export default class Flip extends Behaviour {
   onUpdate() {

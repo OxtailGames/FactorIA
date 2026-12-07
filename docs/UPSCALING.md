@@ -146,7 +146,7 @@ How it combines with the rest:
   low resolution's, use `hud` `low`, `scaling` `stretch`, or a design size with the low resolution's aspect.
 - **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
   with `hud` `native`); one taken at a scale (`scale`, `--render-scale`, the video recorder) is drawn without the low resolution, as
-  a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture. A recording at scale 1 shows the look and keeps the size of its first frame: if `window.lowRes` or `window.screen` changes the picture's size mid-run, the video stops with a message in the report (the run goes on).
+  a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture. A recording at scale 1 shows the look and keeps the size of its first frame: if `window.lowRes` or `window.screen` changes the picture's size mid-run, the video stops there with a message in the report: the frames before the change are kept in the file, the run goes on to the end and exits 2.
 - **Cost**: the game is drawn at a smaller size, so it is cheaper; `hud` `native` adds one image of the design size.
 
 `render.supports` with `lowRes` is `supported` on every GPU backend (the sharp-bilinear filter is arithmetic on the texture
