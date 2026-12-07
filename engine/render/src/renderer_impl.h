@@ -147,6 +147,14 @@ struct Renderer::Impl {
     // Where the finished picture itself lands there (the pointer mapping uses it): image_viewport, but the low-resolution picture a screen placed
     // inside its image counts as the picture, not the bars around it.
     Viewport present_viewport(ScaleMode mode, int fbW, int fbH) const;
+    // The camera queries take the pointer in design pixels, and the camera's view is the design size. With hud "native" and the upscale stage on,
+    // the low-resolution picture is placed INSIDE the design-size image (bars around it): the view is only that rectangle. low_view_placement
+    // gives it (false: the view is the whole design image, identity); pointer_to_view / view_to_pointer map linearly (a point over a bar
+    // extrapolates, as a pointer outside the window does) and over_low_picture says whether a design pixel is on the picture.
+    bool low_view_placement(render::LowResPlacement& place) const;
+    Vec2 pointer_to_view(Vec2 design) const;
+    Vec2 view_to_pointer(Vec2 view) const;
+    bool over_low_picture(Vec2 design) const;
     Gpu gpu;
     GpuTimer gpuTimer;
     // Renderer::warm_step: the groups of pipelines to make before the first game frame, built on the first call.

@@ -727,8 +727,19 @@ public:
     void screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;
     // The rendering cameras in draw order (ascending Camera.depth): empty when the world has none (a default camera draws).
     std::vector<Entity> cameras() const;
-    // The camera a screen point belongs to (see above); null when the world has no camera entity.
+    // The camera a screen point belongs to (see above); null when the world has no camera entity, and when the point is over a bar of the
+    // low-resolution picture (design_to_view says no view there).
     Entity camera_at(Vec2 screenPos) const;
+    // The spaces. DESIGN pixels are the window of the game at its design size: where the pointer, the UI and the HUD live. The VIEW is the
+    // picture the cameras draw, also counted in design pixels (0..design width/height, top-left origin: what the queries above take and give
+    // once they have mapped the pointer). They are the same space unless render.lowRes with hud "native" shows the low-resolution picture
+    // inside the design image with bars around it (scaling "integer" or "fit", an aspect other than the design's): then the view is only that
+    // rectangle, scaled to the design size. The queries above (world_to_screen, screen_to_world, screen_ray, camera_at) already map through it,
+    // so a click lands where it shows. design_to_view: nullopt over a bar; a design pixel always has an answer (itself) when the view fills the
+    // design image (lowRes off, hud "low", stretch or the same aspect). view_to_design: the other way; a view point outside the picture is
+    // outside the design image, never nullopt.
+    std::optional<Vec2> design_to_view(Vec2 designPos) const;
+    Vec2 view_to_design(Vec2 viewPos) const;
 
     // A render target seen from outside (Camera.renderTarget): the camera that draws it, its picture's size and where a world point lands
     // on that picture (pixels, top-left origin, the camera's own projection, orthographic or perspective). The pointer reaches the

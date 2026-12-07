@@ -936,6 +936,118 @@ TEST_CASE("low resolution: the pointer mapping follows the low-resolution pictur
     CHECK(d.y == doctest::Approx(90.0f));
 }
 
+TEST_CASE("low resolution: the camera queries map the pointer through the picture placed inside the design image (hud "
+          "native)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    const Entity cam = make(w, "cam");
+    w.add<Camera>(cam);
+    own.frames(w, 1);
+    const Vec3 probe{-60, 20, 0};
+    const Vec2 viewOfProbe = own.r.world_to_screen(probe);  // lowRes off: the view is the design image
+    CHECK(own.r.design_to_view({10, 20}).value() == Vec2{10, 20});
+    CHECK(own.r.view_to_design({10, 20}) == Vec2{10, 20});
+
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 160;
+    low.height =
+        120;  // 4:3 in a 16:9 design: integer scaling is 1 x 160x120 at (80, 30), bars left and right and above and below
+    low.scaling = render::LowResScaling::Integer;
+    low.hud = render::LowResHud::Native;
+    own.r.set_low_res(low);
+    own.r.set_upscale_stage(true);
+    own.frames(w, 1);
+
+    // The corners and the centre of the picture are the corners and the centre of the view.
+    auto view = own.r.design_to_view({80, 30});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(0.0f));
+    CHECK(view->y == doctest::Approx(0.0f));
+    view = own.r.design_to_view(
+        {239.5f, 149.5f});  // the last pixel of the picture (its far edge, 240 x 150, belongs to the bar)
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(319.0f));
+    CHECK(view->y == doctest::Approx(179.25f));
+    const Vec2 farCorner = own.r.view_to_design({320, 180});
+    CHECK(farCorner.x == doctest::Approx(240.0f));
+    CHECK(farCorner.y == doctest::Approx(150.0f));
+    view = own.r.design_to_view({160, 90});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(160.0f));
+    CHECK(view->y == doctest::Approx(90.0f));
+    view = own.r.design_to_view({120, 60});  // a quarter of the way: 40 of 160 and 30 of 120
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(80.0f));
+    CHECK(view->y == doctest::Approx(45.0f));
+    // A bar has no view.
+    CHECK_FALSE(own.r.design_to_view({10, 90}).has_value());
+    CHECK_FALSE(own.r.design_to_view({160, 10}).has_value());
+    CHECK_FALSE(own.r.design_to_view({250, 90}).has_value());
+    CHECK_FALSE(own.r.design_to_view({160, 150}).has_value());  // the far edge is not inside
+    // The way back.
+    const Vec2 back = own.r.view_to_design({80, 45});
+    CHECK(back.x == doctest::Approx(120.0f));
+    CHECK(back.y == doctest::Approx(60.0f));
+
+    // A world point lands where the picture shows it: the view position of before, placed in the picture.
+    const Vec2 shown = own.r.world_to_screen(probe);
+    CHECK(shown.x == doctest::Approx(80.0f + viewOfProbe.x * 0.5f));
+    CHECK(shown.y == doctest::Approx(30.0f + viewOfProbe.y * (120.0f / 180.0f)));
+    // And the pointer there gives the world point back (z = 0 of the 2D view).
+    const Vec3 world = own.r.screen_to_world(shown);
+    CHECK(world.x == doctest::Approx(probe.x).epsilon(1e-3));
+    CHECK(world.y == doctest::Approx(probe.y).epsilon(1e-3));
+    const Vec2 again = own.r.world_to_screen(world);
+    CHECK(again.x == doctest::Approx(shown.x).epsilon(1e-3));
+    CHECK(again.y == doctest::Approx(shown.y).epsilon(1e-3));
+    // The picture's centre is the world's origin; a bar extrapolates (the pointer left of the picture is left of the view).
+    const Vec3 centre = own.r.screen_to_world({160, 90});
+    CHECK(centre.x == doctest::Approx(0.0f).epsilon(1e-3));
+    CHECK(centre.y == doctest::Approx(0.0f).epsilon(1e-3));
+    CHECK(own.r.screen_to_world({20, 90}).x < own.r.screen_to_world({80, 90}).x);
+
+    // The camera: on the picture, and none over a bar.
+    CHECK(own.r.camera_at({160, 90}) == cam);
+    CHECK(own.r.camera_at({10, 90}) == kNullEntity);
+    CHECK(own.r.camera_at({160, 10}) == kNullEntity);
+
+    // Fit: 240x180 at (40, 0): no bar above or below.
+    low.scaling = render::LowResScaling::Fit;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    view = own.r.design_to_view({40, 0});
+    REQUIRE(view.has_value());
+    CHECK(view->x == doctest::Approx(0.0f));
+    CHECK(view->y == doctest::Approx(0.0f));
+    CHECK_FALSE(own.r.design_to_view({20, 90}).has_value());
+    CHECK(own.r.camera_at({20, 90}) == kNullEntity);
+
+    // hud "low": the picture is what the window shows, so the pointer is the view.
+    low.hud = render::LowResHud::Low;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    CHECK(own.r.design_to_view({20, 90}).value() == Vec2{20, 90});
+    CHECK(own.r.camera_at({20, 90}) == cam);
+    // Stretch: the picture fills the design image, nothing to map.
+    low.hud = render::LowResHud::Native;
+    low.scaling = render::LowResScaling::Stretch;
+    own.r.set_low_res(low);
+    own.frames(w, 1);
+    CHECK(own.r.design_to_view({20, 90}).value() == Vec2{20, 90});
+    CHECK(own.r.view_to_design({20, 90}) == Vec2{20, 90});
+    CHECK(own.r.camera_at({20, 90}) == cam);
+    CHECK(own.r.world_to_screen(probe).x == doctest::Approx(viewOfProbe.x));
+    // Off: the same.
+    own.r.set_low_res(render::LowResSettings{});
+    own.frames(w, 1);
+    CHECK(own.r.world_to_screen(probe).y == doctest::Approx(viewOfProbe.y));
+    CHECK(own.r.camera_at({20, 90}) == cam);
+}
+
 // Golden images of what the player sees (hud "native": the capture is the design-size picture with the low-resolution picture placed in it,
 // the bars black), one per scaling, filter and pixel aspect.
 TEST_CASE("low resolution: golden images of the placed picture") {
