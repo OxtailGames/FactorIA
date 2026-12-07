@@ -342,7 +342,7 @@ void quantize_plane(std::span<float> rgba, int width, int height, const Palette&
             for (int x = 0; x < width; ++x) {
                 const std::size_t i = std::size_t(y) * std::size_t(width) + std::size_t(x);
                 const float* p = &rgba[i * 4];
-                if (p[3] <= 0) continue;
+                if (!(p[3] > 0)) continue;  // NaN alpha too, as in the None branch
                 const float t = m.threshold(x + params.originX, y + params.originY) - 0.5f;
                 float in[3];
                 for (std::size_t c = 0; c < 3; ++c) in[c] = p[c] + t * spread * strength;
@@ -356,7 +356,7 @@ void quantize_plane(std::span<float> rgba, int width, int height, const Palette&
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x) {
                 const std::size_t i = std::size_t(y) * std::size_t(width) + std::size_t(x);
-                if (rgba[i * 4 + 3] <= 0) continue;
+                if (!(rgba[i * 4 + 3] > 0)) continue;  // NaN alpha too, as in the None branch
                 float* p = &buf[i * 4];
                 const int index = matcher.nearest(p);
                 const auto& out = matcher.rgb(std::size_t(index));

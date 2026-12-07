@@ -73,7 +73,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     fa::quantize_plane(plane, kW, kH, *palette, params, out);
     for (std::size_t i = 0; i < out.size(); ++i) {
         if (out[i] >= std::int16_t(palette->size())) fa::fuzz::fail("quantize_plane gave an index outside the palette");
-        // A pixel with alpha > 0 is always mapped, even when its colour is NaN; any other pixel (alpha <= 0 or NaN) is left alone.
+        // A pixel with alpha > 0 is always mapped, even when its colour is NaN; any other pixel (alpha <= 0 or NaN) is left alone
+        // by every method (dither.cpp skips !(alpha > 0)).
         const bool visible = before[i * 4 + 3] > 0.0f;
         if (visible && out[i] < 0) fa::fuzz::fail("quantize_plane left a visible pixel (alpha > 0) unmapped");
         if (!visible && out[i] >= 0) fa::fuzz::fail("quantize_plane mapped a pixel whose alpha is not above 0");
