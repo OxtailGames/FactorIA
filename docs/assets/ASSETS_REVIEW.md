@@ -215,7 +215,7 @@ The rules (default thresholds; `style` rules override only what they set):
 | `pixelArt.edges` | share of partly transparent pixels (`style.pixelArt`) | at most 1% | at most 5% |
 | `pixelArt.colours` | distinct colours (`style.pixelArt`) | at most 64 | at most 256 |
 | `palette.offShare` | share of pixels farther than 40 (2 for pixel art) from every colour of `style.palette` | at most 20% (0.1% pixel art) | at most 50% (2%) |
-| `maxColorsPerSprite` | visible colours of the picture against `style.maxColorsPerSprite` | at most the limit | never (over the limit is `fail`); fix: `image.apply` with `{"type":"quantize","maxColors":N}` |
+| `maxColorsPerSprite` | visible colours of the picture against `style.maxColorsPerSprite` | at most the limit | never (over the limit is `fail`); fix: `image.layer.set` with `{"set":{"adjustments":[{"type":"quantize","maxColors":N}]}}` |
 | `texelsPerUnit` | texture pixels per world unit, median of the scenes' uses, against `style.texelsPerUnit` | within 15% | within 35% |
 
 Anything beyond the `warn` limit is `fail`. Style rules need the rule to be set in `style` (and `style.ignore` removes the

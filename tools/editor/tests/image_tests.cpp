@@ -11,6 +11,7 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/palette.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/image_doc.h"
 #include "image_model.h"
@@ -658,4 +659,47 @@ TEST_CASE("the terrain preview paints a map with the tileset's autotile tiles") 
     CHECK(img.width > 0);
     CHECK(img.height > 0);
     CHECK(p.model->terrain_preview({}).width == 0);
+}
+
+TEST_CASE("quantize: built-in palette names and maxColors are offered, and each one replaces the other") {
+    const auto& fields = image_op_fields("quantize", false);
+    const ImageOpField* palette = nullptr;
+    const ImageOpField* maxColors = nullptr;
+    for (const ImageOpField& f : fields) {
+        if (f.key == "palette") palette = &f;
+        if (f.key == "maxColors") maxColors = &f;
+    }
+    REQUIRE(palette);
+    REQUIRE(maxColors);
+    CHECK(maxColors->optional);
+    CHECK(maxColors->min == 2);
+    CHECK(maxColors->max == 256);
+    CHECK(palette->options.front() == "style");
+    for (const std::string& name : builtin_palette_names())
+        CHECK(std::find(palette->options.begin(), palette->options.end(), name) != palette->options.end());
+
+    Project p;
+    make_pixels_doc(p);
+    REQUIRE(p.model->begin_stroke(false, red_brush(8), 10, 10));
+    REQUIRE(p.model->end_stroke().ok);
+    REQUIRE(p.model->add_operation("1", false, "quantize").ok);
+    CHECK(p.model->layer("1")->adjustments[0]["palette"] == "style");
+    // a built-in name: the operation draws with it (the red of the stroke goes to a colour of grey4)
+    p.model->preview_operation("1", false, 0, Json::object({{"palette", "grey4"}}));
+    REQUIRE(p.model->commit_operation_preview().ok);
+    CHECK(p.model->layer("1")->adjustments[0]["palette"] == "grey4");
+    CHECK(p.model->valid());
+    // maxColors takes the palette away (the two cannot be combined), and a palette takes maxColors away
+    p.model->preview_operation("1", false, 0, Json::object({{"maxColors", 4}}));
+    REQUIRE(p.model->commit_operation_preview().ok);
+    const Json op = p.model->layer("1")->adjustments[0];
+    CHECK(op["maxColors"] == 4);
+    CHECK_FALSE(op.contains("palette"));
+    CHECK(p.model->valid());
+    p.model->picture();
+    p.model->preview_operation("1", false, 0, Json::object({{"palette", "pc16"}}));
+    REQUIRE(p.model->commit_operation_preview().ok);
+    CHECK_FALSE(p.model->layer("1")->adjustments[0].contains("maxColors"));
+    CHECK(p.model->layer("1")->adjustments[0]["palette"] == "pc16");
+    CHECK(p.model->valid());
 }

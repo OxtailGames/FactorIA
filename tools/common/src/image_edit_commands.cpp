@@ -301,10 +301,13 @@ Json image_export(const std::string& projectDir, const Json& a) {
                 arg_error(cmd, std::string("/") + key,
                           std::string("`") + key + "` only applies to an indexed PNG, and `indexed` is not true.",
                           "Add \"indexed\": true, or drop `" + std::string(key) + "`.");
-    if (wantIndexed && !a.contains("palette") && (a.contains("dither") || a.contains("strength")))
+    const auto given = [&](const char* key) { return a.contains(key) && !a[key].is_null(); };
+    if (wantIndexed && !given("palette") && (given("dither") || given("strength")))
         arg_error(
-            cmd, a.contains("dither") ? "/dither" : "/strength",
-            "a dither maps colours to a palette, and no `palette` is given.",
+            cmd, given("dither") ? "/dither" : "/strength",
+            a.contains("palette")
+                ? "a dither maps colours to a palette, and `palette` is null, so there is nothing to map to."
+                : "a dither maps colours to a palette, and no `palette` is given.",
             "Add `palette` (a built-in name, \"style\", a palette file or a list of colours), or drop the dither.");
     // `out` is judged first, before the document is opened and rendered: a path that may not be written fails without any work.
     const std::string outArg = arg_string(a, "out", true);
@@ -431,9 +434,12 @@ Json image_export(const std::string& projectDir, const Json& a) {
                           "1 is the full dither.");
             strength = a["strength"].get<float>();
         }
-        PixelPalette docPal = indexed::load_doc_palette(projectDir, d.rel, d.json, false, cmd);
+        // The document's own palette is only read when no `palette` argument is given: a document without one is fine then.
         Palette docPalette;
-        for (const auto& e : docPal.entries) docPalette.colors.push_back({e.rgb[0], e.rgb[1], e.rgb[2], 255});
+        if (!argPalette) {
+            const PixelPalette docPal = indexed::load_doc_palette(projectDir, d.rel, d.json, false, cmd);
+            for (const auto& e : docPal.entries) docPalette.colors.push_back({e.rgb[0], e.rgb[1], e.rgb[2], 255});
+        }
         const IndexedExport result = make_indexed_png(img, argPalette ? nullptr : &docPalette,
                                                       argPalette ? &*argPalette : nullptr, method, strength, cmd);
         write_layer_png_bytes(projectDir, *outNorm, d.rel, result.png, cmd, false);
@@ -759,7 +765,7 @@ void register_edit_commands(CommandRegistry& registry, const std::string& projec
           "filter":{"type":"string","enum":["nearest","bilinear"],"description":"How scale resamples. Default: nearest for pixel-art projects, else bilinear."},
           "overwrite":{"type":"boolean","default":false,"description":"Replace `out` when it exists."},
           "indexed":{"type":"boolean","default":false,"description":"Write an indexed PNG (palette + 1/2/4/8-bit indices, tRNS for transparent entries). Palette: `palette`, else the document's palette, else the picture's colours (at most 256)."},
-          "palette":{"description":"indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), \"style\", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end."},
+          "palette":{"x-fa-path":"read","description":"indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), \"style\", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end."},
           "dither":{"type":"string","description":"indexed + palette: a dither method (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki). Default none."},
           "strength":{"type":"number","minimum":0,"maximum":1,"description":"indexed + dither: how strong the dither is."}}})",
         image_export);

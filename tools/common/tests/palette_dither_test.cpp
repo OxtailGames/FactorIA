@@ -324,3 +324,51 @@ TEST_CASE("maxColorsPerSprite: parsed, judged by the art checks and fixed by qua
     Json d2 = {{"format", kImageDocFormat}, {"width", 6}, {"height", 1}, {"layers", Json::array({both})}};
     CHECK_FALSE(parse_image_document(d2, "t.image.json", p.dir).ok());
 }
+
+TEST_CASE("palette files with CRLF line endings: .gpl and .hex are read from disk and used by image.export") {
+    AssetsProject p;
+    write_all(p.file("assets/crlf.gpl"),
+              "GIMP Palette\r\nName: Win\r\n#\r\n255 0 0 red\r\n0 255 0 green\r\n0 0 255 blue\r\n");
+    write_all(p.file("assets/crlf.hex"), "; win\r\nff0000\r\n00ff00\r\n0000ff\r\n");
+    {
+        ProjectRoot root(p.dir);
+        for (const char* file : {"assets/crlf.gpl", "assets/crlf.hex"}) {
+            CAPTURE(file);
+            auto pal = read_palette(file);
+            REQUIRE(pal.ok());
+            REQUIRE(pal->colors.size() == 3);
+            CHECK(pal->colors[0].r == 255);
+            CHECK(pal->colors[2].b == 255);
+        }
+    }
+    // a document without a palette of its own: the `palette` argument is a project file
+    const std::string doc = "assets/art/f.image.json";
+    Json layers = Json::array({{{"kind", "fill"}, {"color", "#00ff00"}, {"width", 2}, {"height", 2}}});
+    p.ok("image.create", {{"path", doc}, {"width", 2}, {"height", 2}, {"layers", layers}});
+    for (const char* file : {"assets/crlf.gpl", "assets/crlf.hex"}) {
+        CAPTURE(file);
+        const std::string out = std::string("assets/art/f-") + (file[12] == 'g' ? "gpl" : "hex") + ".png";
+        const Json r = p.ok("image.export", {{"path", doc}, {"out", out}, {"indexed", true}, {"palette", file}});
+        CHECK(r["indexed"]["colors"].get<int>() == 3);
+        const Image back = read_png(p.file(out));
+        CHECK(get(back, 0, 0) == Rgba{0, 255, 0, 255});
+    }
+}
+
+TEST_CASE("image.export: a null palette with a dither is an error, not ignored") {
+    AssetsProject p;
+    const std::string doc = "assets/art/n.image.json";
+    p.ok("image.create", {{"path", doc},
+                          {"width", 2},
+                          {"height", 2},
+                          {"layers", Json::array({{{"kind", "fill"}, {"color", "#00ff00"}}})}});
+    const CommandResult r = p.call(
+        "image.export",
+        {{"path", doc}, {"out", "assets/art/n.png"}, {"indexed", true}, {"palette", nullptr}, {"dither", "bayer4"}});
+    REQUIRE_FALSE(r.ok);
+    const std::string text = r.error.dump();
+    INFO(text);
+    CHECK(text.find("/dither") != std::string::npos);
+    CHECK(text.find("null") != std::string::npos);
+    CHECK(text.find("palette") != std::string::npos);
+}

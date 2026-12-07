@@ -6,6 +6,7 @@
 #include <set>
 
 #include "fa/core/fs.h"
+#include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 
@@ -228,6 +229,15 @@ std::vector<std::string> list_asset_files(const std::string& projectDir, std::st
         if (out.size() >= limit) break;
     }
     std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> list_asset_choices(const std::string& projectDir, std::string_view assetType,
+                                            std::size_t limit) {
+    std::vector<std::string> out;
+    if (assetType == "palette")
+        for (const std::string& name : builtin_palette_names()) out.push_back(name);
+    for (std::string& file : list_asset_files(projectDir, assetType, limit)) out.push_back(std::move(file));
     return out;
 }
 
