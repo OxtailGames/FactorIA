@@ -131,11 +131,12 @@ struct UiDropHooks {
 // the scene's cameras (fa/scene/camera_query.h), which is also what a game without a GPU gets.
 using UiProjectFn = std::function<Vec2(Vec3 world, const Vec2* pointer)>;
 
-// The Camera.showTags / hideTags of the camera that draws at `pointer` (null = the main camera), so world-space Interactables the
-// camera does not draw take no pointer. The runtime gives the renderer's camera; without one the UI uses the scene's cameras.
 // True when the pointer is over a place where the world is not drawn (a bar around the low-resolution picture): no world-space Interactable
 // is hovered or newly pressed there. A press already in progress keeps its drag.
 using UiWorldBlockedFn = std::function<bool(const Vec2* pointer)>;
+
+// The Camera.showTags / hideTags of the camera that draws at `pointer` (null = the main camera), so world-space Interactables the
+// camera does not draw take no pointer. The runtime gives the renderer's camera; without one the UI uses the scene's cameras.
 using UiMaskFn = std::function<CameraMask(const Vec2* pointer)>;
 
 // Which mesh and triangle a pointer landed on, so a drag that started there can follow the pointer off the mesh. Opaque to the UI.

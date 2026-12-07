@@ -47,6 +47,8 @@ Retro looks done right (M80): a game can draw at a fixed console-like resolution
   `nearest`, `sharpBilinear` (hard pixels, smooth one-pixel edges at any scale) or `linear` filter, an optional `pixelAspect` (8/7 for a 256x224
   console) and the HUD drawn into the low picture or over it at the design size (`hud`). It wins over `window.renderScale`, the dynamic
   resolution and the upscalers while it is on, changes no design coordinate or pointer position, and off draws what earlier versions draw.
+  With `hud` `native` and a letterboxed picture, the world's pointer queries (`camera.at`, `screenToWorld`, `screenRay`, `render.pick`, world-space
+  Interactables) follow the picture inside the bars; over a bar they hit nothing, and a press already in progress keeps its drag.
   `render.supports` has a `lowRes` row. See docs/UPSCALING.md, "Low-resolution rendering".
 
 - **More dither methods, palette files and indexed PNGs in the image tools.** Every place that takes a dither accepts
