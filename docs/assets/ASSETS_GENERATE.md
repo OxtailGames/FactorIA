@@ -46,6 +46,10 @@ settings steer the generation of images; the others are rules that `assets.check
   region), so it only judges textures a Sprite draws.
 - `pixelArt` is `true` when the art is pixel art: no soft edges (partly transparent pixels), few colours, and a palette
   that is matched strictly.
+- `maxColorsPerSprite` (2 to 256) is the most visible colours one picture may use. `assets.check_art` and `project.validate`
+  count the colours of each picture (pixels with alpha 0 do not count) and `fail` a picture over the limit, naming the count and
+  the fix: `image.layer.set` with `{"set":{"adjustments":[{"type":"quantize","maxColors":N}]}}` on the layer (a median cut to at
+  most N colours), or `image.to_pixel_art`. The rule can be skipped for a file with `style.ignore`.
 - `value` and `saturation` are `{"min", "max"}` in 0 to 1 (either end may be left out; min must not be above max).
   `value` is the HSV brightness of the darkest and the lightest pixels (the 1st and the 99th percentile of the visible
   pixels, so a stray pixel does not count); `saturation` is the mean HSV saturation of the visible pixels.

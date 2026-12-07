@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 
 #include "fa/core/image.h"
 #include "fa/core/json.h"
+#include "fa/core/palette.h"
 #include "fa/core/types.h"
 
 namespace fa {
@@ -53,6 +55,10 @@ struct PixelPalette {
     // Declared colour ramps: palette indices from the darkest to the lightest, at least two each, a colour in at most one ramp.
     std::vector<std::vector<int>> ramps;
 
+    // Cache of `nearest`: the matcher of the colours in `matcherKey_`. Private by convention: do not touch.
+    mutable std::shared_ptr<const PaletteMatcher> matcher_;
+    mutable std::vector<std::array<std::uint8_t, 3>> matcherKey_;
+
     int size() const { return int(entries.size()); }
     bool empty() const { return entries.empty(); }
     // "name" when it has one, else "#rrggbb".
@@ -62,6 +68,8 @@ struct PixelPalette {
     std::optional<int> find_rgb(std::uint8_t r, std::uint8_t g, std::uint8_t b) const;
     // The palette colour nearest to (r, g, b) by Euclidean distance in OKLab; a tie takes the earlier entry. Needs a non-empty palette.
     int nearest(std::uint8_t r, std::uint8_t g, std::uint8_t b) const;
+    // (The search works on a copy of the colours that is kept between calls and rebuilt when `entries` changed; one PixelPalette is not
+    // shared between threads.)
     // The ramp that holds `index` (position in PixelPalette::ramps) and the place in it, or nullopt when no declared ramp has it.
     std::optional<std::pair<int, int>> ramp_of(int index) const;
     // `steps` steps along the ramp of `index`: negative = darker (shade), positive = lighter. The step stops at the end of the ramp.

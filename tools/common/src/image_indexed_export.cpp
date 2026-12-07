@@ -47,7 +47,7 @@ IndexedExport make_indexed_png(const Image& img, const Palette* docPalette, cons
             assets_detail::arg_error(cmd, "/palette", "the palette has more than 256 colours.",
                                      "An indexed PNG holds 256 colours; use a smaller palette.");
         auto mapped = quantize_indices(img, palette, method, strength);
-        if (!mapped) assets_detail::arg_error(cmd, "/palette", mapped.error().message, mapped.error().hint);
+        if (!mapped) assets_detail::arg_error(cmd, "/indexed", mapped.error().message, mapped.error().hint);
         std::uint8_t clear = 0;
         if (transparent > 0) clear = add_transparent("/palette");
         for (std::size_t i = 0; i < pixels; ++i) indices[i] = (*mapped)[i] < 0 ? clear : std::uint8_t((*mapped)[i]);

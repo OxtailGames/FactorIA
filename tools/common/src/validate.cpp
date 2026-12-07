@@ -242,6 +242,9 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
     if (!stdfs::exists(stdfs::path(c.dir) / path)) {
         // Suggest a similar file in the same folder.
         std::string hint = "Create the file or fix the path (project-relative, forward slashes).";
+        if (f.assetType == "palette" && path.find('.') == std::string::npos && path.find('/') == std::string::npos)
+            hint = "'" + path + "' is not a built-in palette either. " + did_you_mean(path, builtin_palette_names()) +
+                   " Or create the palette file (.pal, .gpl, .hex) and give its project-relative path.";
         stdfs::path parent = (stdfs::path(c.dir) / path).parent_path();
         std::error_code ec;
         if (stdfs::is_directory(parent, ec)) {

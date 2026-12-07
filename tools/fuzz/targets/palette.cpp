@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "fa/core/dither.h"
-#include "fa/core/dither.h"
 #include "fa/core/image.h"
 #include "fa/core/palette.h"
 #include "fuzz_support.h"
@@ -70,8 +69,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     params.method = fa::DitherMethod(pick % (int(fa::DitherMethod::Stucki) + 1));
     if (bodySize >= 4) std::memcpy(&params.strength, body, 4);
     std::vector<std::int16_t> out(std::size_t(kW) * kH, std::int16_t(-1));
+    const std::vector<float> before = plane;
     fa::quantize_plane(plane, kW, kH, *palette, params, out);
-    for (const std::int16_t index : out)
-        if (index >= std::int16_t(palette->size())) fa::fuzz::fail("quantize_plane gave an index outside the palette");
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (out[i] >= std::int16_t(palette->size())) fa::fuzz::fail("quantize_plane gave an index outside the palette");
+        // A pixel with alpha > 0 is always mapped, even when its colour is NaN; any other pixel (alpha <= 0 or NaN) is left alone
+        // by every method (dither.cpp skips !(alpha > 0)).
+        const bool visible = before[i * 4 + 3] > 0.0f;
+        if (visible && out[i] < 0) fa::fuzz::fail("quantize_plane left a visible pixel (alpha > 0) unmapped");
+        if (!visible && out[i] >= 0) fa::fuzz::fail("quantize_plane mapped a pixel whose alpha is not above 0");
+    }
     return 0;
 }

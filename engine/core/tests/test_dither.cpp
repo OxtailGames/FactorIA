@@ -417,6 +417,28 @@ TEST_CASE("quantize_plane: a NaN pixel or a huge strength keeps every index insi
     }
 }
 
+TEST_CASE("quantize_plane: a pixel whose alpha is NaN is left alone by every method, like a transparent one") {
+    const Palette& palette = *builtin_palette("grey4");
+    const int w = 8, h = 8;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (int i = 0; i <= int(DitherMethod::Stucki); ++i) {
+        const auto method = DitherMethod(i);
+        CAPTURE(dither_method_name(method));
+        auto plane = test_plane(w, h);
+        const std::size_t p = std::size_t(3 * w + 4);
+        plane[p * 4 + 3] = nan;
+        const float r = plane[p * 4], g = plane[p * 4 + 1], b = plane[p * 4 + 2];
+        QuantizeParams params;
+        params.method = method;
+        std::vector<std::int16_t> indices(std::size_t(w) * h, std::int16_t(-2));
+        quantize_plane(plane, w, h, palette, params, indices);
+        CHECK(indices[p] == -1);
+        CHECK(plane[p * 4] == r);
+        CHECK(plane[p * 4 + 1] == g);
+        CHECK(plane[p * 4 + 2] == b);
+    }
+}
+
 TEST_CASE(
     "quantize: a grey gradient to 1 bit gets whiter from left to right with every method, and each method differs") {
     const int w = 128, h = 16;

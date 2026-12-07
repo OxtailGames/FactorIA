@@ -1,10 +1,12 @@
 // The Hierarchy and Inspector logic (inspector_model.h): field kind -> widget -> command arguments, the Json box, asset
 // lists, a material's params and the entity tree's filter. GPU-free.
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
 #include "doctest.h"
 #include "fa/core/fs.h"
+#include "fa/core/palette.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/tilemap.h"
@@ -445,4 +447,26 @@ TEST_CASE("prefab overrides: revert and apply are the commands' own arguments") 
           Json::parse(R"({"id":"a","component":"Sprite","field":"/layer"})"));
     CHECK(prefab_edit_args("a", "Sprite", "/layer") ==
           Json::parse(R"({"id":"a","component":"Sprite","field":"/layer"})"));
+}
+
+TEST_CASE(
+    "palette fields: the picker offers the built-in names before the project's files, and empty means the default") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fs::make_temp_dir("fa_inspector_palettes").value();
+    std::error_code ec;
+    stdfs::create_directories(dir / "assets", ec);
+    {
+        std::ofstream(dir / "assets" / "mine.hex") << "ff0000\n00ff00\n";
+    }
+    const std::vector<std::string> choices = list_asset_choices(dir.string(), "palette");
+    const std::vector<std::string>& names = builtin_palette_names();
+    REQUIRE(choices.size() == names.size() + 1);
+    for (std::size_t i = 0; i < names.size(); ++i) CHECK(choices[i] == names[i]);
+    CHECK(choices.back() == "assets/mine.hex");
+    CHECK(std::find(choices.begin(), choices.end(), "handheld4") != choices.end());
+    CHECK(std::string(kEmptyPaletteIs) == "handheld4");
+    CHECK(builtin_palette(kEmptyPaletteIs) != nullptr);
+    // other types are the plain file list
+    CHECK(list_asset_choices(dir.string(), "texture").empty());
+    stdfs::remove_all(dir, ec);
 }

@@ -218,7 +218,7 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 256,
-          "description": "Most visible colours one picture may use (2 to 256). The art checks report a picture over it with its count and the fix: image.apply with {\"type\":\"quantize\",\"maxColors\":N}."
+          "description": "Most visible colours one picture may use (2 to 256). The art checks report a picture over it with its count and the fix: image.layer.set with {\"set\":{\"adjustments\":[{\"type\":\"quantize\",\"maxColors\":N}]}}."
         },
         "pixelArt": {
           "type": "boolean",

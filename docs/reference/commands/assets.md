@@ -1050,7 +1050,7 @@ Draws the document at `path` (or only `layer`, by name or index path, with its m
 | `filter` | string ["nearest","bilinear"] | no | How scale resamples. Default: nearest for pixel-art projects, else bilinear. |
 | `overwrite` | boolean | no | Replace `out` when it exists. Default false. |
 | `indexed` | boolean | no | Write an indexed PNG (palette + 1/2/4/8-bit indices, tRNS for transparent entries). Palette: `palette`, else the document's palette, else the picture's colours (at most 256). Default false. |
-| `palette` | any | no | indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), "style", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end. |
+| `palette` | any | no | indexed only: the palette to map the picture to, in this order: a built-in name (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216), "style", the project path of a .pal/.gpl/.hex/image file, or a list of colours. Transparent pixels get an extra entry at the end. Path the command reads. |
 | `dither` | string | no | indexed + palette: a dither method (none, bayer2, bayer4, bayer8, bayer16, clusteredDot, blueNoise, floydSteinberg, atkinson, sierra, sierraLite, burkes, jarvis, stucki). Default none. |
 | `strength` | number | no | indexed + dither: how strong the dither is. |
 | `frame` | integer | no | Which frame of an animated document to export (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
