@@ -58,9 +58,9 @@ of the font's own cell size across the whole picture.
 
 | Key | Default | What it does |
 |---|---|---|
-| `font` | `builtin:pixel` | `builtin:pixel` (the 8x8 pixel font), `""` (the built-in DejaVu Sans) or a font asset of the project (`.ttf` / `.otf`). The atlas is rasterised from it once, while the mode is on. |
+| `font` | `builtin:pixel` | `builtin:pixel` (the 8x8 pixel font), `""` (the built-in DejaVu Sans) or a font asset of the project (`.ttf` / `.otf`). The atlas is rasterised from it (the font is read once for all the glyphs) while the mode is on. A font that cannot be read fails with the font named and its hint: the log says so once and the picture is shown without the screen until the next `set_screen`. |
 | `cellWidth`, `cellHeight` | 0 | The size of a cell in output pixels, 4 to 64. 0 takes the font's own cell (8x8 for the pixel font, 8x16 for the others). The glyphs are rasterised at the height of the cell (shrunk if the font's ascent and descent do not fit) and centred in it. |
-| `charset` | `" .:-=+*#%@"` | The glyphs from dark to light, UTF-8, 1 to 128 of them. The brightness (Rec. 709 luma of the cell's mean colour) picks the glyph by whole steps: the first glyph is the darkest cell. A font that cannot be read fails with the font named; more than 128 glyphs or none fails with the count. |
+| `charset` | `" .:-=+*#%@"` | The glyphs from dark to light, UTF-8, 1 to 128 of them. The brightness (Rec. 709 luma of the cell's mean colour) picks the glyph by whole steps: the first glyph is the darkest cell. More than 128 glyphs or none fails with the count. |
 | `edges` | false | Where the picture has a strong edge (the Sobel gradient of the cell's brightness above 0.25) the cell draws `\|`, `/`, `-` or `\` along the edge instead of the brightness glyph. The four glyphs are added to the atlas. |
 | `colors` | `cell` | `cell`: the mean colour of the picture under the cell. `mono`: `foreground` for every glyph. `palette`: the nearest colour of the palette `palette` names (a built-in palette such as `pc16` or `handheld4`, or a `.pal`/`.gpl`/`.hex`/`.png` file of the project). |
 | `foreground` | `[1, 1, 1]` | `colors: "mono"`: the colour of every glyph, each 0 to 1. |
@@ -69,8 +69,9 @@ of the font's own cell size across the whole picture.
 
 The grid is laid on the whole design-size picture, one cell after the other from the top-left; the last column and row are cut by the edge, and a
 picture smaller than one cell shows a single cell. With `render.lowRes` on, the grid still covers the whole design-size
-image (the cells are the size you give, not scaled with the low-resolution picture, and the bars around the picture are cells of the background). Everything is integer arithmetic on the picture's own texels, so the same picture gives the same
-characters on every machine.
+image (the cells are the size you give, not scaled with the low-resolution picture, and the bars around the picture are cells of the background). The mean of a cell is
+computed on the GPU in floating point, so a cell whose brightness sits within rounding of the border between two glyphs can show the next glyph on another GPU or
+driver; the picture is otherwise the same everywhere.
 
 The accessibility colour filter works on the characters' colours, once, like every screen. One mode is on at a time: the text screen has no scanlines,
 curvature or colour bleed of its own.
@@ -112,8 +113,8 @@ corners when you use a strong `curvature`.
 | `vhs` | 1 | the output size | the composite's, and more inside a tracking band |
 | `text` | 2 (`screen-cells`, then `screen`) | the output size, one texel per cell (RGBA8) and the glyph atlas (at most 2048 texels a side, RGBA8) | the cell pass reads the cell's pixels (64 reads a cell at most, about one a pixel for 8x8 cells); the glyph pass fetches 2 texels a pixel (10 with `edges`) |
 
-The atlas and the cells image of the text screen are made when `text` is the mode and freed when it changes (the atlas is made again only when the
-font, the cell size or the charset change); a 1920x1080 picture of 8x8 cells is 240x135 texels, 130 KB, and a 2048x2048 atlas is 16 MB at most.
+The atlas and the cells image of the text screen are made when `text` is the mode and freed when it changes. The atlas does not depend on the size of the picture: a window resize, a `render.lowRes` change or a dynamic-resolution step keeps it (only the
+cells image, which follows the size, is made again), and it is made again only when the font, the cell size, the charset or `edges` change; a 1920x1080 picture of 8x8 cells is 240x135 texels, 130 KB, and a 2048x2048 atlas is 16 MB at most.
 The history images exist only while a mode that uses them is on and its persistence is above 0; set `mode` to `none` (or the value to 0) and they are
 freed. The output-size image is made for a frame that has a screen and freed when the mode is `none`.
 

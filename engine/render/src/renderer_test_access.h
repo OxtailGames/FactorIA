@@ -59,7 +59,8 @@ struct Gi2dFieldInfo {
 // false / zero while the mode is not on.
 struct ScreenTextInfo {
     bool atlas = false, cells = false, target = false, palette = false;
-    int atlasW = 0, atlasH = 0, cellsW = 0, cellsH = 0, cellW = 0, cellH = 0, glyphs = 0;
+    int atlasW = 0, atlasH = 0, cellsW = 0, cellsH = 0, cellW = 0, cellH = 0, glyphs = 0,
+        builds = 0;  // builds: atlases drawn so far
 };
 struct OutputTargetsInfo {
     bool out = false, outDepth = false, filter = false, spatial = false;

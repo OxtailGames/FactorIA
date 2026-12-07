@@ -51,21 +51,23 @@ Result<TextAtlas> build_text_atlas(const TextScreenSettings& t) {
     for (std::size_t i = 3; i < a.rgba.size(); i += 4) a.rgba[i] = 255;
 
     // The em that fits the cell: the font's ascent plus descent (read on an "M") is never taller than the cell.
-    Result<TextBitmap> probe = rasterize_text("M", t.font, float(a.cellH));
+    Result<std::vector<TextBitmap>> probe = rasterize_texts({"M"}, t.font, float(a.cellH));
     if (!probe) return make_error("render.screen.text.font: " + probe.error().message, probe.error().hint);
-    const float total = probe->ascent + probe->descent;
+    const float total = probe->front().ascent + probe->front().descent;
     const float fit = total > float(a.cellH) ? float(a.cellH) / total : 1.0f;
     const float em = float(a.cellH) * fit;
-    const float ascent = probe->ascent * fit, descent = probe->descent * fit;
+    const float ascent = probe->front().ascent * fit, descent = probe->front().descent * fit;
     const int baseY = int(std::lround((float(a.cellH) - (ascent + descent)) * 0.5f + ascent));
 
     std::vector<char32_t> all = chars;
     if (t.edges) all.insert(all.end(), {U'|', U'/', U'-', U'\\'});
+    std::vector<std::string> glyphs(all.size());
+    for (std::size_t slot = 0; slot < all.size(); ++slot) utf8_append(glyphs[slot], all[slot]);
+    // One load of the font for every glyph.
+    Result<std::vector<TextBitmap>> bitmaps = rasterize_texts(glyphs, t.font, em);
+    if (!bitmaps) return make_error("render.screen.text.font: " + bitmaps.error().message, bitmaps.error().hint);
     for (std::size_t slot = 0; slot < all.size(); ++slot) {
-        std::string glyph;
-        utf8_append(glyph, all[slot]);
-        Result<TextBitmap> bmp = rasterize_text(glyph, t.font, em);
-        if (!bmp) return make_error("render.screen.text.font: " + bmp.error().message, bmp.error().hint);
+        const TextBitmap* bmp = &(*bitmaps)[slot];
         if (bmp->width <= 0 || bmp->height <= 0) continue;  // a space
         const int baseX = int(std::lround((float(a.cellW) - bmp->advance) * 0.5f));
         const int x0 = int(slot % std::size_t(a.perRow)) * a.cellW;

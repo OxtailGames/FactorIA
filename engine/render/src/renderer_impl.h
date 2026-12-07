@@ -260,7 +260,7 @@ struct Renderer::Impl {
     // The text screen (render.screen.mode "text", screen_text.h): the glyph atlas (textAtlas keeps what it was made from, not its pixels; the
     // image is textAtlasImage / textAtlasView), the picture of one texel per cell the downsample pass makes (textCells), and the table of the
     // palette the glyph colours come from (textPalView: the asset cache's view, asked again every frame so that it is kept). All made by
-    // screen_reserve while the mode is on, freed by free_screen_targets when it changes.
+    // screen_reserve while the mode is on. The cells follow the size of the picture (free_screen_targets); the atlas is freed when the mode or what it is made from changes, when the screen cannot be made, and at shutdown.
     render::TextAtlas textAtlas;
     render::TextGrid textGrid;  // the cells of the text screen over the image the screen pass draws
     gpu::Image textAtlasImage{};
@@ -277,7 +277,12 @@ struct Renderer::Impl {
     // colour filter over to the screen). False (one logged error, the screen stays off until the next set_screen): the frame is drawn without it.
     bool screen_reserve();
     bool text_reserve(const render::ScreenLayout& L);
-    void free_text_resources();
+    void free_text_cells();      // the cells image and the palette view: they follow the size of the picture
+    void free_text_resources();  // those and the glyph atlas
+    void free_screen_all();      // free_screen_targets and the atlas
+    int textAtlasBuilds = 0;     // how many times the atlas was drawn (tests: a resize keeps it)
+    bool textAtlasFailed =
+        false;  // the last screen_reserve / screen_prepare failed on the glyph atlas (its own error was logged)
     void screen_cells_pass(const Target& src, const PassContext& c);  // text: the picture reduced to one texel per cell
     // Makes the images of the screen pass for a picture `src` (placed: the low-resolution picture is already inside it, at the design size) and
     // fills screenLayout. False (one logged error): the picture is shown without the screen.

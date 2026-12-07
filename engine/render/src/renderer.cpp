@@ -745,7 +745,8 @@ void Renderer::shutdown() {
         destroy_target(im.gpu.device(), im.gbufferProbe[0]);
         destroy_target(im.gpu.device(), im.gbufferProbe[1]);
         im.destroy_targets();
-        im.transients.reset();  // its pool destroys the targets it still holds: the context is still open
+        im.free_text_resources();  // the glyph atlas of the text screen survives destroy_targets
+        im.transients.reset();     // its pool destroys the targets it still holds: the context is still open
         im.destroy_light_resources();
         im.lightAtlas.destroy(im.gpu.device());  // its images are destroyed with the context still open
         im.destroy_decal_atlas();
@@ -819,7 +820,7 @@ void Renderer::set_screen(const render::ScreenSettings& settings) {
     if (offNow || render::screen_persistence(settings) <= 0.0f || settings.mode != im.screen.mode)
         im.screenHistValid = false;
     if (offNow)
-        im.free_screen_targets();
+        im.free_screen_all();
     else if (settings.mode != render::ScreenMode::Text)
         im.free_text_resources();  // the atlas and the cells exist while the text mode is on
     im.screen = settings;
@@ -1769,6 +1770,7 @@ render::ScreenTextInfo RendererTestAccess::screen_text(Renderer& r) {
     o.cellW = im.textAtlas.cellW;
     o.cellH = im.textAtlas.cellH;
     o.glyphs = im.textAtlas.slots;
+    o.builds = im.textAtlasBuilds;
     return o;
 }
 void RendererTestAccess::screen_fail_images(Renderer& r, bool fail) {

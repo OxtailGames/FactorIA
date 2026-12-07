@@ -358,13 +358,19 @@ TEST_CASE("text screen: the glyph a cell draws is the one the CPU maths picks, a
     const render::TextScreenSettings def;
     Result<render::TextAtlas> atlas = render::build_text_atlas(def);
     REQUIRE(atlas.ok());
-    for (float level : {0.0f, 0.3f, 0.6f, 1.0f}) {
+    // Levels in the middle of a step of the 10 glyphs (a step is a tenth wide): a GPU that rounds a tenth of a step differently must pick the same glyph.
+    for (float level : {0.0f, 0.25f, 0.55f, 0.85f, 1.0f}) {
         INFO("level " << level);
         World w;
         flat_scene(w, level);
         own.r.set_screen(render::ScreenSettings{});
         const Image plain = own.draw(w);
         const float shown = luma01(plain.pixel(160, 90));
+        if (level > 0.0f && level < 1.0f) {
+            const float frac = shown * 10.0f - std::floor(shown * 10.0f);
+            CHECK(frac > 0.15f);  // not near a boundary between two glyphs
+            CHECK(frac < 0.85f);
+        }
         const int slot = render::text_glyph_for_luma(shown, 10);
         own.r.set_screen(text_screen());
         const Image img = own.draw(w);
@@ -528,6 +534,77 @@ TEST_CASE("text screen: the atlas, the cells and the screen image exist only whi
     CHECK_FALSE(off.target);
     own.draw(w);
     CHECK(RendererTestAccess::output_passes(own.r).empty());
+}
+
+TEST_CASE("text screen: a resize, a low-resolution change and a dynamic step keep the glyph atlas") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    shapes_scene(w);
+    own.r.set_screen(text_screen());
+    own.draw(w);
+    const auto first = RendererTestAccess::screen_text(own.r);
+    REQUIRE(first.atlas);
+    CHECK(first.builds == 1);
+    CHECK(first.cellsW == 40);
+
+    own.r.set_target_size(400, 225);
+    own.draw(w);
+    auto now = RendererTestAccess::screen_text(own.r);
+    CHECK(now.atlas);
+    CHECK(now.builds == 1);   // the atlas does not depend on the size of the picture
+    CHECK(now.cellsW == 50);  // the cells follow it
+
+    own.r.set_render_scale(0.5f, 0.5f);
+    own.draw(w);
+    now = RendererTestAccess::screen_text(own.r);
+    CHECK(now.atlas);
+    CHECK(now.builds == 1);
+
+    render::LowResSettings low;
+    low.enabled = true;
+    low.width = 64;
+    low.height = 36;
+    own.r.set_low_res(low);
+    own.draw(w);
+    now = RendererTestAccess::screen_text(own.r);
+    CHECK(now.atlas);
+    CHECK(now.builds == 1);
+    own.r.set_low_res(render::LowResSettings{});
+    own.draw(w);
+    CHECK(RendererTestAccess::screen_text(own.r).builds == 1);
+
+    // What the atlas is made from changes it: a new charset draws it again; the mode off frees it, back on draws it again.
+    render::ScreenSettings other = text_screen();
+    other.text.charset = " .oO0@";
+    own.r.set_screen(other);
+    own.draw(w);
+    CHECK(RendererTestAccess::screen_text(own.r).builds == 2);
+    own.r.set_screen(render::ScreenSettings{});
+    CHECK_FALSE(RendererTestAccess::screen_text(own.r).atlas);
+    own.r.set_screen(text_screen());
+    own.draw(w);
+    CHECK(RendererTestAccess::screen_text(own.r).builds == 3);
+}
+
+TEST_CASE("text screen: a font that cannot be read leaves the picture without the screen and says so once") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    shapes_scene(w);
+    const Image plain = own.draw(w);
+    render::ScreenSettings s = text_screen();
+    s.text.font = "fonts/no-such-font.ttf";
+    own.r.set_screen(s);
+    CHECK(own.draw(w).rgba == plain.rgba);
+    const auto info = RendererTestAccess::screen_text(own.r);
+    CHECK_FALSE(info.atlas);
+    CHECK_FALSE(info.cells);
+    CHECK_FALSE(info.target);
 }
 
 TEST_CASE("text screen: the colour filter runs once, at the end of the screen pass") {

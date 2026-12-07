@@ -28,29 +28,43 @@ bool Renderer::Impl::ensure_screen_target(Target& t, const char* label, int w, i
     return true;
 }
 
+// The text screen's picture of one texel per cell: it follows the size of the output, so a resize, a low-resolution change or a dynamic-resolution step frees it.
+void Renderer::Impl::free_text_cells() {
+    if (gpu.has_device()) destroy_target(gpu.device(), textCells);
+    textPalView = {};
+    textPalSize = textPalCols = 0;
+    textGrid = render::TextGrid{};
+}
+
+// The glyph atlas does not depend on any size of the picture (it depends on the font, the charset, the edges and the cell): it is kept across
+// resizes and freed only when the mode or what the atlas is made from changes, when the screen cannot be made, and at shutdown.
 void Renderer::Impl::free_text_resources() {
+    free_text_cells();
     if (gpu.has_device()) {
-        destroy_target(gpu.device(), textCells);
         if (textAtlasView.id) gpu.device().destroy_view(textAtlasView);
         if (textAtlasImage.id) gpu.device().destroy_image(textAtlasImage);
     }
     textAtlasView = {};
     textAtlasImage = {};
-    textPalView = {};
-    textPalSize = textPalCols = 0;
     textAtlas = render::TextAtlas{};
-    textGrid = render::TextGrid{};
 }
 
+// The images that follow the size of the picture (a create_targets frees them: the next frame with the screen on makes them again).
 void Renderer::Impl::free_screen_targets() {
     if (gpu.has_device()) {
         destroy_target(gpu.device(), screenTarget);
         destroy_target(gpu.device(), screenHist[0]);
         destroy_target(gpu.device(), screenHist[1]);
     }
-    free_text_resources();
+    free_text_cells();
     screenActive = false;
     screenHistValid = false;
+}
+
+// Everything the screen made, the glyph atlas included.
+void Renderer::Impl::free_screen_all() {
+    free_screen_targets();
+    free_text_resources();
 }
 
 // The text screen's images for the layout `L`: the glyph atlas (made again only when the font, the charset, the edges or the cell size changed),
@@ -68,9 +82,12 @@ bool Renderer::Impl::text_reserve(const render::ScreenLayout& L) {
         textAtlasImage = {};
         Result<render::TextAtlas> made = render::build_text_atlas(t);
         if (!made) {
-            FA_ERROR("render", "render.screen.text: {}", made.error().to_string());
+            // The error names the font or the charset and says how to fix it; the "cannot create the images" line would be false here.
+            FA_ERROR("render", "{}; the picture is shown without the screen", made.error().to_string());
+            textAtlasFailed = true;
             return false;
         }
+        ++textAtlasBuilds;
         textAtlas = std::move(made.value());
         gpu::ImageDesc d;
         d.width = textAtlas.width;
@@ -123,17 +140,19 @@ bool Renderer::Impl::text_reserve(const render::ScreenLayout& L) {
 bool Renderer::Impl::screen_reserve() {
     const render::LowResSettings* low = lowActive ? &lowRes : nullptr;
     const render::ScreenLayout L = render::screen_layout(screen.mode, low, false, physW, physH, targetW, targetH);
+    textAtlasFailed = false;
     const bool ok = !screenFailImages &&
                     ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
                     (screen.mode != render::ScreenMode::Text || text_reserve(L));
     if (ok) return true;
-    FA_ERROR("render",
-             "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown without "
-             "the screen. Hint: "
-             "lower the window size, or set render.screen.mode to \"none\"",
-             L.outW, L.outH, render::screen_mode_name(screen.mode));
+    if (!textAtlasFailed)
+        FA_ERROR("render",
+                 "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown "
+                 "without the screen. Hint: "
+                 "lower the window size, or set render.screen.mode to \"none\"",
+                 L.outW, L.outH, render::screen_mode_name(screen.mode));
     screenBroken = true;  // said once: the screen stays off until the next set_screen
-    free_screen_targets();
+    free_screen_all();
     return false;
 }
 
@@ -142,16 +161,18 @@ bool Renderer::Impl::screen_prepare(const Target& src, bool placed) {
     screenLayout = render::screen_layout(screen.mode, low, placed, physW, physH, targetW, targetH);
     const render::ScreenLayout& L = screenLayout;
     // The images are those screen_reserve made (render() calls it first); a size that changed since asks again here.
+    textAtlasFailed = false;
     bool ok = !screenFailImages && ensure_screen_target(screenTarget, "screen", L.outW, L.outH, gpu.display_format()) &&
               (screen.mode != render::ScreenMode::Text || text_reserve(L));
     if (!ok) {
-        FA_ERROR("render",
-                 "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is shown "
-                 "without the screen. Hint: "
-                 "lower the window size, or set render.screen.mode to \"none\"",
-                 L.outW, L.outH, render::screen_mode_name(screen.mode));
+        if (!textAtlasFailed)
+            FA_ERROR("render",
+                     "render.screen: cannot create the {}x{} images the \"{}\" screen draws into; the picture is "
+                     "shown without the screen. Hint: "
+                     "lower the window size, or set render.screen.mode to \"none\"",
+                     L.outW, L.outH, render::screen_mode_name(screen.mode));
         screenBroken = true;  // said once: the screen stays off until the next set_screen
-        free_screen_targets();
+        free_screen_all();
         return false;
     }
     if (render::screen_persistence(screen) > 0.0f && !screenHistFailed) {
