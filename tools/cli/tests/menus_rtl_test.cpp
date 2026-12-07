@@ -292,20 +292,20 @@ TEST_CASE("menus fixture in Arabic: the options panel mirrors, and it matches th
             engine.step(5);
             const fa::Json st = command(*session, R"({"command":"ui.state","args":{}})");
             REQUIRE(st["ok"] == true);
-            const std::vector<float> box = rect_of(st, "retro_section"), back = rect_of(st, "gfx_retro_back"),
-                                     root = rect_of(st, "options");
+            const std::vector<float> section = rect_of(st, "retro_section"), back = rect_of(st, "gfx_retro_back"),
+                                     optionsRect = rect_of(st, "options");
             for (const char* id :
                  {"gfx_rs_mode", "gfx_rs_scan", "gfx_rs_curve", "gfx_lr_scaling", "gfx_lr_filter", "gfx_retro_back"}) {
                 CAPTURE(id);
                 const std::vector<float> r = rect_of(st, id);
                 REQUIRE(r.size() == 4);
-                CHECK(r[0] >= box[0] - 0.5f);
-                CHECK(r[0] + r[2] <= box[0] + box[2] + 0.5f);
-                CHECK(r[1] + r[3] <= box[1] + box[3] + 0.5f);
+                CHECK(r[0] >= section[0] - 0.5f);
+                CHECK(r[0] + r[2] <= section[0] + section[2] + 0.5f);
+                CHECK(r[1] + r[3] <= section[1] + section[3] + 0.5f);
             }
-            CHECK(back[1] + back[3] <= box[1] + box[3] - 8.0f);  // the margin
-            CHECK(root[1] >= 0.0f);
-            CHECK(root[1] + root[3] <= 720.0f);
+            CHECK(back[1] + back[3] <= section[1] + section[3] - 8.0f);  // the margin
+            CHECK(optionsRect[1] >= 0.0f);
+            CHECK(optionsRect[1] + optionsRect[3] <= 720.0f);
         }
     };
     REQUIRE(eval("world.find('raytracing_section').active = false; world.find('retro_section').active = true; "

@@ -139,8 +139,8 @@ TEST_CASE("palette: .pal (JASC and RIFF), .gpl, .hex, images and built-in names 
     write_all(tmp.path / "a.pal", "JASC-PAL\r\n0100\r\n3\r\n255 0 0\r\n0 255 0\r\n0 0 255\r\n");
     std::string riff = "RIFF";
     auto le32 = [](std::uint32_t v) { return std::string{char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; };
-    const std::string data = std::string{0, 3} + std::string{3, 0} + std::string{char(255), 0, 0, 0} +
-                             std::string{0, char(255), 0, 0} + std::string{0, 0, char(255), 0};
+    const std::string data = std::string{0, 3} + std::string{3, 0} + std::string{'\xff', 0, 0, 0} +
+                             std::string{0, '\xff', 0, 0} + std::string{0, 0, '\xff', 0};
     riff += le32(4 + 8 + std::uint32_t(data.size())) + "PAL data" + le32(std::uint32_t(data.size())) + data;
     write_all(tmp.path / "b.pal", riff);
     write_all(tmp.path / "c.gpl", "GIMP Palette\nName: Test\n#\n255 0 0 red\n0 255 0 green\n0 0 255 blue\n");
