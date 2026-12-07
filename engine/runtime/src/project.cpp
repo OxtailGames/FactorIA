@@ -95,8 +95,8 @@ Json ProjectSettings::to_json() const {
         latency != render::LatencySettings{} || frameGeneration != render::FrameGenSettings{} ||
         rayTracing != render::RayTracingSettings{} || pathTracer != render::PathTracerSettings{} ||
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
-        graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
-        !renderMultiThreadRecording) {
+        screen != render::ScreenSettings{} || graphicsPreset != render::GraphicsPreset::Custom ||
+        renderBackend != "auto" || !renderAsyncCompute || !renderMultiThreadRecording) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -134,6 +134,10 @@ Json ProjectSettings::to_json() const {
             render["lowRes"] = render::low_res_to_json(lowRes);
         else
             render.erase("lowRes");
+        if (screen != render::ScreenSettings{})
+            render["screen"] = render::screen_to_json(screen);
+        else
+            render.erase("screen");
         if (graphicsPreset != render::GraphicsPreset::Custom)
             render["graphicsPreset"] = std::string(render::graphics_preset_name(graphicsPreset));
         else
@@ -159,6 +163,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("frameGeneration");
         j["render"].erase("rayTracing");
         j["render"].erase("lowRes");
+        j["render"].erase("screen");
         j["render"].erase("pathTracer");
         j["render"].erase("dynamicResolution");
         j["render"].erase("graphicsPreset");
@@ -755,6 +760,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 render::parse_low_res_settings(*lr, at("/render/lowRes"), render::LowResSettings{});
             if (!lowResSet.ok()) return lowResSet.error();
             s.lowRes = lowResSet.value();
+        }
+        if (auto sc = it->find("screen"); sc != it->end() && !sc->is_null()) {
+            Result<render::ScreenSettings> screenSet =
+                render::parse_screen_settings(*sc, at("/render/screen"), render::ScreenSettings{});
+            if (!screenSet.ok()) return screenSet.error();
+            s.screen = screenSet.value();
         }
         if (auto gp = it->find("graphicsPreset"); gp != it->end() && !gp->is_null()) {
             std::optional<render::GraphicsPreset> preset;
@@ -1418,7 +1429,114 @@ constexpr const char* kSchemaText =
             }
           }
         },
-        "backend": {
+)JSON"
+    R"JSON(        "screen": {
+          "type": "object",
+          "description": "Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the picture is shown the way a CRT, an LCD, a composite signal or a VHS tape would show it, in one output-size pass at the end of the frame (after the HUD, before the colour filter). With render.lowRes on the pattern follows the pixels of the low-resolution picture. Only the object of the chosen mode is read. The pointer is not bent by the CRT's curvature.",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["none", "crt", "lcd", "composite", "vhs"],
+              "default": "none",
+              "description": "Which display: none (default: no pass, no image), crt, lcd, composite or vhs. render.supports lists screen.crt, screen.lcd, screen.composite and screen.vhs."
+            },
+            "crt": {
+              "type": "object",
+              "description": "The CRT: scanlines, phosphor mask, curvature, bloom, afterglow and vignette.",
+              "additionalProperties": false,
+              "properties": {
+                "scanlines": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.5,
+                  "description": "0 to 1: how dark the gap between two scanlines is. 0 draws none."
+                },
+                "mask": {
+                  "type": "string", "enum": ["none", "aperture", "slot", "shadow"], "default": "aperture",
+                  "description": "The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into slots), shadow (RGB dots in a staggered triad) or none."
+                },
+                "maskStrength": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.3,
+                  "description": "0 to 1: how much the phosphor mask tints the pixels."
+                },
+                "curvature": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.1,
+                  "description": "0 to 1: how much the tube bulges. The corners go black outside the tube. The pointer is NOT bent: screen positions still map as if the picture were flat."
+                },
+                "bloom": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.15,
+                  "description": "0 to 1: the glow of bright pixels."
+                },
+                "persistence": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0,
+                  "description": "0 to 1: how much of the last frame's light is still there (phosphor afterglow). Above 0 the renderer keeps two more images of the picture's size while the mode is on."
+                },
+                "vignette": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.2,
+                  "description": "0 to 1: darkening of the corners."
+                }
+              }
+            },
+            "lcd": {
+              "type": "object",
+              "description": "The LCD: the grid between the pixels, slow-pixel ghosting and a backlight tint.",
+              "additionalProperties": false,
+              "properties": {
+                "gridStrength": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.35,
+                  "description": "0 to 1: how dark the gaps between the pixels are."
+                },
+                "ghosting": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0,
+                  "description": "0 to 1: how much of the last frame's picture is still there (slow pixel response). Above 0 the renderer keeps two more images of the picture's size while the mode is on."
+                },
+                "tint": {
+                  "type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 3, "maxItems": 3, "default": [1, 1, 1],
+                  "description": "The colour of the backlight, [r, g, b] each 0 to 1 (a green-grey for a handheld)."
+                }
+              }
+            },
+            "composite": {
+              "type": "object",
+              "description": "A composite video signal: chroma bleed, dot crawl and colour fringing.",
+              "additionalProperties": false,
+              "properties": {
+                "standard": {
+                  "type": "string", "enum": ["ntsc", "pal"], "default": "ntsc",
+                  "description": "ntsc (the colour carrier's phase moves every frame: dot crawl) or pal (it flips on every line, which cancels most of the crawl)."
+                },
+                "artefacts": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.5,
+                  "description": "0 to 1: chroma bleed, dot crawl and colour fringing."
+                }
+              }
+            },
+            "vhs": {
+              "type": "object",
+              "description": "A VHS tape: tracking bands, noise, colour shift and line jitter.",
+              "additionalProperties": false,
+              "properties": {
+                "tracking": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.3,
+                  "description": "0 to 1: the tracking bands that roll up the picture."
+                },
+                "noise": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.3,
+                  "description": "0 to 1: tape noise."
+                },
+                "chromaShift": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.4,
+                  "description": "0 to 1: how far the colour is shifted off the picture."
+                },
+                "wobble": {
+                  "type": "number", "minimum": 0, "maximum": 1, "default": 0.3,
+                  "description": "0 to 1: the horizontal jitter of the lines."
+                }
+              }
+            }
+          }
+        },
+)JSON"
+    R"JSON(        "backend": {
           "type": "string",
           "enum": ["auto", "d3d11", "d3d12", "vulkan", "metal", "gl", "gles3", "webgl2"],
           "default": "auto",

@@ -146,6 +146,8 @@ struct PostPlan {
     bool tonemap = false;
     int tonemapMode = 0;  // TonemapMode as an int: 0 none (a clip), 1 neutral, 2 aces, 3 agx, 4 reinhard
     int colorFilter = 0;  // PostProcess.colorFilterMode as an int, 0 none .. 5 tritanopia
+    int screenFilter =
+        0;  // the same, when a display screen (render.screen) runs it at the end of its own pass (colorFilter is then 0)
     bool linear =
         false;  // a linear scene that has exposure, a tonemap, an effect or a colour filter: the target holds linear light,
                 // the final pass encodes it

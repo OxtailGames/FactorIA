@@ -192,6 +192,9 @@ inline constexpr const char* kPassFrameGenHudless = "framegen-hudless";
 inline constexpr const char* kPassHudOverUpscale = "hud-over-upscale";
 inline constexpr const char* kPassFrameGen = "framegen";
 inline constexpr const char* kPassOutputColorFilter = "output-color-filter";
+// The display screen (render.screen, renderer_screen.cpp) is declared after them: [screen-history], screen (the colour filter runs at the end of it).
+inline constexpr const char* kPassScreenHistory = "screen-history";
+inline constexpr const char* kPassScreen = "screen";
 // The passes finish_output adds, in the order they run (RendererTestAccess::output_passes reads what a frame ran): upscale,
 // [framegen-hudless], [hud-over-upscale], [output-color-filter], [framegen]. The hudless copy is before the screen-space items; the dispatch
 // after them and after the colour filter.

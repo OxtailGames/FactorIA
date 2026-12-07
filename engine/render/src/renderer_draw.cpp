@@ -6421,12 +6421,16 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     hudActive = false;
     outActive = false;
     outFilterActive = false;
+    screenActive = false;
     finalEncoded = false;
+    // The picture the frame shows when finish_output is done (the display screen, render.screen, reads it): the last pass that wrote it.
+    ResourceId shownRes;
+    const Target* shownTarget = nullptr;
     // The upscale stage (M76-P3a, render_upscale.h): the finished picture of the render resolution (`srcRes`, held by `srcTarget`) is
     // brought to the output size, the screen-space items are drawn over it there (hud-over-upscale), and the colour filter, which
     // must reach them, runs after. Nothing is declared (and no image made) unless Renderer::set_upscale_stage is on and the game
     // is drawn below the output size.
-    auto finish_output = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
+    auto finish_output_core = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
         outputPassLog.clear();
         if (!upscale_active() || plan.view) return;
         // With the items for it (hudOut) the image was made, with its depth, by plan_job for the format the picture has here; else it is made now.
@@ -6468,6 +6472,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             outputPassLog.push_back(render::kPassUpscale);
             run_upscale(outTarget, c);
         });
+        shownRes = outRes;  // the items drawn over it (hud-over-upscale) and the generated frame write the same image
+        shownTarget = &outTarget;
         // The colour filter (a screen-space item needs it too: it runs after them). Decided here because frame generation must see what it shows.
         const bool filterOn = ctx.hudOut && filterPlan && filterPlan->colorFilter != 0 &&
                               ensure_output_target(outFilterTarget, "output-filtered", gpu.display_format(), false);
@@ -6528,6 +6534,41 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         } else {
             add_framegen(outRes);
         }
+    };
+    // The display screen (render.screen, renderer_screen.cpp): one pass over the finished picture, after the screen-space items and the generated
+    // frame, with the colour filter at its end (the cameras handed it over: PostPlan::screenFilter). Declared only while the mode is not "none":
+    // a frame without it has no pass and no image. The pattern follows the pixels of the low-resolution picture when it is on, so a picture the
+    // upscale stage already placed in the design-size image (hud "native") is read as placed.
+    auto finish_output = [&](ResourceId srcRes, const Target* srcTarget, const PostPlan* filterPlan) {
+        shownRes = srcRes;
+        shownTarget = srcTarget;
+        finish_output_core(srcRes, srcTarget, filterPlan);
+        if (!screenLive || plan.view || !shownTarget || !shownRes.valid()) return;
+        const bool placed = lowActive && shownTarget == &outTarget;
+        if (!screen_prepare(*shownTarget, placed)) return;
+        const Target* from = shownTarget;
+        ResourceId fromRes = shownRes;
+        if (render::screen_persistence(screen) > 0.0f) {
+            const int now = screenHistNow;
+            screenHistNow ^= 1;
+            Target& hist = screenHist[now];
+            const ResourceId histRes = graph.import_target("screen-history", hist.colorAtt.id,
+                                                           import_desc(hist.w, hist.h, hist.format, "screen-history"));
+            add(render::kPassScreenHistory, {fromRes}, {histRes}, [this, src = shownTarget, now](const PassContext& c) {
+                outputPassLog.push_back(render::kPassScreenHistory);
+                screen_history_pass(*src, now, c);
+            });
+            from = &hist;
+            fromRes = histRes;
+        }
+        const ResourceId screenRes =
+            graph.import_target("screen", screenTarget.colorAtt.id,
+                                import_desc(screenTarget.w, screenTarget.h, screenTarget.format, "screen"));
+        const int filter = filterPlan ? filterPlan->screenFilter : 0;
+        add(render::kPassScreen, {fromRes}, {screenRes}, [this, from, filter](const PassContext& c) {
+            outputPassLog.push_back(render::kPassScreen);
+            screen_pass(*from, filter, c);
+        });
     };
     for (auto it = autoExposures.begin(); it != autoExposures.end();) {
         if (it->second.frame + 1 < postSerial) {  // its camera has not asked for two frames

@@ -6,6 +6,12 @@ Older versions, one file per minor version with its patch releases: [0.44](chang
 
 ## Unreleased
 
+- **Display screens (M80.3).** `render.screen` in `factoria.json` and `window.screen` show the finished picture the way a CRT (scanlines, a phosphor
+  mask, curvature, bloom, afterglow, vignette), an LCD (a pixel grid, ghosting, a backlight tint), a composite signal (NTSC or PAL colour bleed and dot
+  crawl) or a VHS tape (tracking bands, noise, colour shift, line wobble) would. It is one pass at the end of the frame, after the HUD and before the
+  accessibility colour filter; with `render.lowRes` on the pattern follows the pixels of the low-resolution picture. `none` (the default) draws no
+  pass and makes no image, so off draws what earlier versions draw. The curvature bends the drawing, not the pointer. `render.supports` has the rows
+  `screen.crt`, `screen.lcd`, `screen.composite` and `screen.vhs`. See docs/rendering/RENDERING_SCREENS.md.
 - **Low-resolution rendering (M80.1).** `render.lowRes` in `factoria.json` and `window.lowRes` draw the game at a fixed console-like size
   (320x240, 256x224, 160x144...) and scale it to the window by whole pixels (`integer`), by aspect (`fit`) or to fill (`stretch`), with a
   `nearest`, `sharpBilinear` (hard pixels, smooth one-pixel edges at any scale) or `linear` filter, an optional `pixelAspect` (8/7 for a 256x224

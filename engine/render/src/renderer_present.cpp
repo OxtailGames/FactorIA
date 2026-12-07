@@ -130,7 +130,7 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
     }
     const gpu::Swapchain sc = acquired.value();
     im.scaleMode = mode;
-    Viewport vp = im.present_viewport(mode, fbW, fbH);
+    Viewport vp = im.image_viewport(mode, fbW, fbH);
     PassDesc pass = PassDesc::for_swapchain(sc, device.environment_defaults());
     pass.label = "present";
     pass.colorLoad = gpu::LoadAction::Clear;  // the letterbox bars
@@ -147,9 +147,11 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
     b.views[VIEW_blit_tex] = im.final_view();
     bool integer = mode == ScaleMode::PixelPerfect || std::fabs(vp.scale - std::round(vp.scale)) < 1e-3f;
     const bool lowDirect = im.low_direct();  // the low-resolution picture: its own filter (render.lowRes.filter)
-    b.samplers[SMP_blit_smp] = im.gpu.sampler(lowDirect ? low_res_sampler(im.lowRes.filter)
-                                              : integer ? SamplerKind::Nearest
-                                                        : SamplerKind::Linear);
+    // A display screen's image is a whole multiple of the design size (more texels than the window gets): it is scaled down with the linear filter.
+    const bool screenBig = im.screenActive && im.screenLayout.scale > 1;
+    b.samplers[SMP_blit_smp] = im.gpu.sampler(lowDirect                 ? low_res_sampler(im.lowRes.filter)
+                                              : (integer && !screenBig) ? SamplerKind::Nearest
+                                                                        : SamplerKind::Linear);
     list.set_bindings(b);
     blit_blit_vs_params_t u{};
     u.flip[0] = im.gpu.is_gl() ? 1.0f : 0.0f;

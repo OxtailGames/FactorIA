@@ -3034,6 +3034,7 @@
     "WindowAPI.mode": "0.3.0",
     "WindowAPI.monitor": "0.3.0",
     "WindowAPI.lowRes": "unreleased",
+    "WindowAPI.screen": "unreleased",
     "WindowAPI.monitors": "0.3.0",
     "WindowAPI.renderScale": "0.3.0",
     "WindowAPI.resolutions": "0.1.6",

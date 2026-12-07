@@ -131,11 +131,15 @@ struct Renderer::Impl {
     bool low_staged() const {
         return lowActive && lowRes.hud == render::LowResHud::Native && (physW != targetW || physH != targetH);
     }
-    // The low-resolution picture itself goes to present(), which places it in the window (else the design-size image does, as always).
-    bool low_direct() const { return lowActive && !(upscaleStage && low_staged()); }
+    // The low-resolution picture itself goes to present(), which places it in the window (else the design-size image does, as always). With a
+    // display screen (render.screen) the screen pass places it, in its own design-size image, and that image is what present() shows.
+    bool low_direct() const { return lowActive && !(upscaleStage && low_staged()) && !screenLive; }
     render::LowResSize low_size() const;  // the size create_targets gives the picture
-    Viewport present_viewport(ScaleMode mode, int fbW,
-                              int fbH) const;  // where the finished picture lands in a window of fbW x fbH
+    Viewport image_viewport(ScaleMode mode, int fbW,
+                            int fbH) const;  // where present() draws the finished image in a window of fbW x fbH
+    // Where the finished picture itself lands there (the pointer mapping uses it): image_viewport, but the low-resolution picture a screen placed
+    // inside its image counts as the picture, not the bars around it.
+    Viewport present_viewport(ScaleMode mode, int fbW, int fbH) const;
     Gpu gpu;
     GpuTimer gpuTimer;
     // Renderer::warm_step: the groups of pipelines to make before the first game frame, built on the first call.
@@ -239,6 +243,26 @@ struct Renderer::Impl {
     render::UpscaleImpl upscaleImpl = render::UpscaleImpl::Stretch;
     Target outTarget, outFilterTarget;
     bool outActive = false, outFilterActive = false;
+    // Display screens (M80.3, fa/render/screen.h, renderer_screen.cpp, docs/rendering/RENDERING_SCREENS.md). `screen`: Renderer::set_screen.
+    // screenLive: this frame draws the screen (the mode is not "none" and its program exists); it stays false while the mode is none, and nothing
+    // below is made. screenTarget: the picture of the screen pass (display values, the design size times the layout's scale); screenHist: the
+    // pictures of the last two frames, made only while the mode keeps one (CRT persistence, LCD ghosting). screenActive: the last frame's
+    // picture is in screenTarget (it comes first in final_target()). screenBroken: an image could not be made: said once, the screen stays off
+    // until the next set_screen.
+    render::ScreenSettings screen;
+    render::ScreenLayout screenLayout;
+    Target screenTarget, screenHist[2];
+    bool screenLive = false, screenActive = false, screenBroken = false, screenHistValid = false;
+    int screenHistNow = 0;          // the screenHist image the next frame writes
+    std::uint32_t screenFrame = 0;  // world.frame() modulo 65536: the frame counter of the noise and the dot crawl
+    bool ensure_screen_target(Target& t, const char* label, int w, int h, gpu::PixelFormat format);
+    // Makes the images of the screen pass for a picture `src` (placed: the low-resolution picture is already inside it, at the design size) and
+    // fills screenLayout. False (one logged error): the picture is shown without the screen.
+    bool screen_prepare(const Target& src, bool placed);
+    void screen_history_pass(const Target& src, int now,
+                             const PassContext& c);  // blends `src` with the last picture into screenHist[now]
+    void screen_pass(const Target& src, int filter, const PassContext& c);
+    void free_screen_targets();
     // Consecutive frames the stage was inactive while its images existed (render_world): they are freed at kOutputIdleFrames, so a dynamic
     // resolution or a render scale that crosses 1 every few frames does not make and free them again and again.
     static constexpr int kOutputIdleFrames = 60;
@@ -1008,7 +1032,7 @@ struct Renderer::Impl {
     // The picture of the render resolution (what the upscale stage reads), else the image of the output size the stage made.
     const Target& scene_target() const { return filterActive ? filterTarget : hudActive ? hudTarget : gameTarget; }
     const Target& final_target() const {
-        return outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
+        return screenActive ? screenTarget : outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
     }
     int final_w() const { return final_target().w > 0 ? final_target().w : physW; }  // the size of the finished picture
     int final_h() const { return final_target().h > 0 ? final_target().h : physH; }

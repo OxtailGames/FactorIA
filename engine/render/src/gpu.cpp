@@ -15,6 +15,7 @@
 #include "gpu/sokol_shaders.h"
 #include "shaders/bloom.glsl.h"
 #include "shaders/colorfilter.glsl.h"
+#include "shaders/screen.glsl.h"
 #include "shaders/exposure.glsl.h"
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/quad_motion.glsl.h"
@@ -472,6 +473,9 @@ void Gpu::shutdown() {
     if (colorfilter_shader_.id) device_->destroy_shader(colorfilter_shader_);
     colorfilter_shader_ = {};
     colorfilterState_ = 0;
+    if (screen_shader_.id) device_->destroy_shader(screen_shader_);
+    screen_shader_ = {};
+    screenState_ = 0;
     if (post_shader_.id) device_->destroy_shader(post_shader_);
     post_shader_ = {};
     postState_ = 0;
@@ -950,6 +954,37 @@ gpu::Pipeline Gpu::colorfilter_pipeline(const TargetFormat& format) {
     d.depth.writeEnabled = false;
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.label = "colorfilter";
+    return find_or_make(key, format, d);
+}
+
+bool Gpu::screen_ready() {
+    if (screenState_ != 0) return screenState_ > 0;
+    screen_shader_ = make_builtin(screen_screen_shader_desc, "screen_screen");
+    if (!shader_valid(screen_shader_)) {
+        device_->destroy_shader(screen_shader_);
+        screen_shader_ = {};
+        screenState_ = -1;
+        FA_ERROR("render",
+                 "render.screen is unavailable: the screen shader failed to compile for this graphics backend (see the "
+                 "sokol log "
+                 "lines above). The picture is shown without the screen. Hint: update the graphics driver (Mesa: try "
+                 "LIBGL_ALWAYS_SOFTWARE=1) or set render.screen.mode to \"none\".");
+        return false;
+    }
+    screenState_ = 1;
+    return true;
+}
+
+gpu::Pipeline Gpu::screen_pipeline(const TargetFormat& format) {
+    if (!screen_ready()) return {};
+    PipelineKey key{0x1200u};
+    gpu::PipelineDesc d{};
+    d.shader = screen_shader_;
+    d.layout.attrs[ATTR_screen_screen_pos].format = gpu::VertexFormat::Float2;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = false;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "screen";
     return find_or_make(key, format, d);
 }
 
