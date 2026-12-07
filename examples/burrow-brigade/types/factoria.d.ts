@@ -3030,12 +3030,12 @@ declare module "factoria" {
     dynamicResolution: { enabled?: boolean; targetMs?: number; minScale?: number; maxScale?: number; readonly effectiveTargetMs?: number; readonly scale?: number; readonly frameMs?: number; readonly source?: "gpu" | "interval" | "injected" | "none"; readonly refreshHz?: number; readonly refreshSource?: "platform" | "estimated" | "default" };
     /**
      * Low-resolution rendering (M80.1, docs/UPSCALING.md, "Low-resolution rendering"): the game is drawn at a fixed console-like size (320x240, 256x224, 160x144...) whatever the window or the design size is, and scaled to the window by whole pixels. Read: { enabled, width, height, scaling, filter, pixelAspect, hud } (all seven are always there; the type marks them optional only so that the object you assign may leave keys out). enabled (default false: nothing changes and nothing is allocated); width and height the picture's size in pixels (8 to 4096, default 320x240; with display.scaleMode "expand" the height is kept and the width follows the window's aspect); scaling "integer" (default: the largest whole multiple that fits, the rest black bars; a window smaller than the picture falls back to "fit"), "fit" (as large as fits with the right aspect) or "stretch" (fills the window); filter "nearest" (default: hard pixels), "sharpBilinear" (hard pixels with a smooth one-pixel edge at any scale, the best at a non-integer scale) or "linear" (soft); pixelAspect the shape of one pixel, width over height: 0 (default) is square, 1.1428 (8/7) shows 256x224 as almost 4:3 (0 or 0.25 to 4); hud "low" (default: the HUD and the UI are drawn into the low picture, as pixelated as the world) or "native" (drawn at the design size over the scaled-up picture, so text stays sharp; one more image of the design size, and the picture is crisp when the design size is the window's). While enabled it wins over window.renderScale, window.dynamicResolution and window.upscaler: they are ignored (the upscaler draws as "stretch" and window.upscaler.effectiveMode says so), and a screenshot or a recording at a scale is drawn at that scale without it. Design coordinates, layouts, cameras and the pointer mapping do not change, so input.pointer is still in design units; a design size whose aspect differs from width:height shows the picture stretched to the design view, so give them the same aspect. With hud "native" and a design aspect different from width:height, under scaling "integer" or "fit" the low picture is letterboxed inside the design image while the pointer mapping still maps the whole design to the window, so world clicks are offset: use hud "low", scaling "stretch", or a design size with the low resolution's aspect. Write: an object with any of the seven keys; keys left out keep their value. A wrong key, type, name or number throws with the valid values and a "did you mean", and changes nothing. The start value is factoria.json "render": { "lowRes": ... }. game.renderStats().width and height are the picture's size. The engine saves nothing: keep the player's choice with storage.set(). Example: window.lowRes = { enabled: true, width: 320, height: 180, filter: "sharpBilinear" }.
-     * @since unreleased
+     * @since 0.46.0
      */
     lowRes: { enabled?: boolean; width?: number; height?: number; scaling?: "integer" | "fit" | "stretch"; filter?: "nearest" | "sharpBilinear" | "linear"; pixelAspect?: number; hud?: "low" | "native" };
     /**
      * Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the finished picture is shown the way an old display showed it, one output-size pass after the HUD and before the accessibility colour filter (which then works on what the screen shows). Read: { mode, crt, lcd, composite, vhs, text } (every key is always there; the type marks them optional only so that the object you assign may leave keys out). mode "none" (default: no pass, nothing allocated), "crt", "lcd", "composite", "vhs" or "text". crt: scanlines 0 to 1 (0.5), mask "aperture" (default) | "slot" | "shadow" | "none", maskStrength 0 to 1 (0.3), curvature 0 to 1 (0.1: black outside the tube; the pointer is not bent), bloom 0 to 1 (0.15), persistence 0 to 1 (0: the light of the last frame that stays, two more images of the picture's size while above 0), vignette 0 to 1 (0.2). lcd: gridStrength 0 to 1 (0.35), ghosting 0 to 1 (0: how much of the last frame stays), tint [r, g, b] each 0 to 1 (white). composite: standard "ntsc" (default: dot crawl) | "pal", artefacts 0 to 1 (0.5). vhs: tracking, noise, chromaShift, wobble, each 0 to 1 (0.3, 0.3, 0.4, 0.3). text: the picture as a grid of glyphs, one per cell, picked by the brightness under the cell: font "builtin:pixel" (default), "" (DejaVu Sans) or a project .ttf/.otf, cellWidth and cellHeight 4 to 64 output pixels (0: the font's own cell, 8x8 for the pixel font), charset the glyphs from dark to light (" .:-=+*#%@", up to 128), edges (false: with true a strong edge draws | / - \ along it), colors "cell" (default: the mean colour of the cell) | "mono" (foreground [r, g, b], white) | "palette" (the nearest colour of the palette named by palette, a built-in name or a project file), background "black" (default) | "cell" (the cell colour at 30 %); it allocates a glyph atlas and a one-texel-per-cell image while on. With window.lowRes on the scanlines, the grid and the colour bleed follow the pixels of the low-resolution picture (one scanline per row of it), otherwise the output pixels; a picture of few rows makes the pass up to 8 times bigger so a scanline has room for its shape (the screenshot has that size). Write: an object with any of the keys; a mode's own object takes any of its keys and the others keep their value. A wrong name, key or number throws with the valid values and a "did you mean", and changes nothing. The start value is factoria.json render.screen. The engine saves nothing. While window.renderScale is held as a size (a screenshot at a scale, a recording) the screen is off. render.supports answers screen.crt, screen.lcd, screen.composite, screen.vhs and screen.text.
-     * @since unreleased
+     * @since 0.46.0
      */
     screen: { mode?: "none" | "crt" | "lcd" | "composite" | "vhs" | "text"; crt?: { scanlines?: number; mask?: "none" | "aperture" | "slot" | "shadow"; maskStrength?: number; curvature?: number; bloom?: number; persistence?: number; vignette?: number }; lcd?: { gridStrength?: number; ghosting?: number; tint?: [number, number, number] }; composite?: { standard?: "ntsc" | "pal"; artefacts?: number }; vhs?: { tracking?: number; noise?: number; chromaShift?: number; wobble?: number }; text?: { font?: string; cellWidth?: number; cellHeight?: number; charset?: string; edges?: boolean; colors?: "cell" | "mono" | "palette"; foreground?: [number, number, number]; palette?: string; background?: "black" | "cell" } };
     /**
@@ -8214,27 +8214,27 @@ declare module "factoria" {
     impostorDistance: number;
     /**
      * Retro 3D (docs/rendering/RENDERING_RETRO3D.md): snaps every vertex to a grid of screen pixels, as early 3D consoles did, so a slowly moving model wobbles. The value is the grid's height in pixels (the width follows the picture's aspect): 240 snaps to the pixels of a 240-line picture, 0 = off, -1 (default) = inherit SceneSettings.retro3dVertexSnap. -1 or 0..4096. The snap is done in the vertex stage of the standard mesh program and of custom mesh materials (not of full-shader materials) and is free when off; the shadow maps are not snapped (renderer.supports retro3d).
-     * @since unreleased
+     * @since 0.46.0
      */
     vertexSnap: number;
     /**
      * Retro 3D: affine texture mapping, the texture coordinates interpolate linearly across the screen instead of across the surface, so a texture swims and bends on a large polygon seen at an angle (the look of early 3D consoles); more triangles hide it. inherit (default) = SceneSettings.retro3dAffine, off = perspective-correct, on = affine. Free when off; a full-shader material is not affected (renderer.supports retro3d).
-     * @since unreleased
+     * @since 0.46.0
      */
     affine: "inherit" | "off" | "on";
     /**
      * Retro 3D: how the textures of the standard mesh surface (base colour, normal, metallic-roughness, occlusion and emissive maps; fa_smp in a custom mesh material) are sampled. linear = smooth (the look of every scene made before this field), nearest = hard pixels. inherit (default) = SceneSettings.retro3dFilter. Both repeat (renderer.supports retro3d).
-     * @since unreleased
+     * @since 0.46.0
      */
     filter: "inherit" | "linear" | "nearest";
     /**
      * Retro 3D: quantises the lit colour of the mesh to this many bits per colour channel (5 = the 15-bit colour of early consoles), after lighting and fog. 0 = off, -1 (default) = inherit SceneSettings.retro3dColorDepth. -1 or 0..8. In a scene with colorSpace linear the quantising is done on the sRGB-encoded colour, so the steps look the same in both. It happens at the end of the main mesh pass, before tonemap, exposure and bloom: with PostProcess on the steps of the final image are not exactly 2^bits, and a colour above 1 (HDR) is clipped before the bloom. For exact steps on the final image use the posterize post effect. A full-shader material is not affected (renderer.supports retro3d).
-     * @since unreleased
+     * @since 0.46.0
      */
     colorDepth: number;
     /**
      * Retro 3D: a 4x4 ordered (Bayer) dither added before colorDepth quantises, in screen pixels, so the steps of a gradient break into a pattern instead of bands. inherit (default) = SceneSettings.retro3dColorDither. Only matters where colorDepth is above 0. The same pattern every frame.
-     * @since unreleased
+     * @since 0.46.0
      */
     colorDither: "inherit" | "off" | "on";
   }
@@ -12050,27 +12050,27 @@ declare module "factoria" {
     filmGrainLuminanceResponse: number;
     /**
      * Switches the palette on: every colour of the finished picture is replaced by the nearest colour of the palette (nearest in OKLab, a space where the distance follows what the eye sees), after the grain and before the colour filter, so the frame ends in exactly the palette's colours (a handheld console's four greens, black and white, a 16-colour computer). The ordered dither (paletteDither) spreads the colours that are not in the palette over neighbouring pixels. Cost: one lookup in a table the CPU builds once per palette (1 MB of video memory, or 128 KB for a palette of more than 64 colours) and, with a dither, one read of a small matrix texture, in the final pass; they are made when a frame first uses them and released after about 120 drawn frames without one. The final pass's one-step noise that hides banding is off while the palette is on, so the colours stay exactly the palette's. Error diffusion (Floyd-Steinberg, Atkinson) cannot run on the GPU: dither a picture in the image tools instead (image.dither).
-     * @since unreleased
+     * @since 0.46.0
      */
     paletteEnabled: boolean;
     /**
      * Only used when paletteEnabled. A built-in palette (1bit, handheld4, grey4, grey8, pc16, rgb332, websafe216) or the project path of a palette file: .pal (JASC), .gpl (GIMP), .hex (one RRGGBB per line) or a .png (its distinct colours, up to 256). A name or file that is missing or malformed is logged once and the effect is skipped. In a volume the name switches over when the influence reaches 0.5 (two palettes cannot be mixed), while the dither strength fades. (asset path: palette)
-     * @since unreleased
+     * @since 0.46.0
      */
     palette: string;
     /**
      * Only used when paletteEnabled. The ordered dither: none = the nearest colour only (flat bands), bayer2 .. bayer16 = a Bayer matrix of that size (a regular cross-hatch; bigger = finer gradation), clusteredDot = growing halftone dots like print, blueNoise = a 64x64 blue-noise texture (no visible pattern, a little grainy). It adds an offset to the colour before the nearest-colour lookup, from the pixel's position alone, so a still picture does not flicker.
-     * @since unreleased
+     * @since 0.46.0
      */
     paletteDither: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise";
     /**
      * Only used when paletteEnabled. 0..1: how much of the dither is applied. 1 spreads the colours by the step between the palette's colours (about 1.26 / cube root of the colour count of the palette, at most 1 of the range), 0 = none, the same as paletteDither none.
-     * @since unreleased
+     * @since 0.46.0
      */
     paletteDitherStrength: number;
     /**
      * Only used when paletteEnabled and paletteDither is not none. Design pixels per dither cell, 1 to 16 (so the pattern looks the same at any render scale): 1 = a cell per pixel, 4 = a chunky pattern that matches a pixelate of size 4.
-     * @since unreleased
+     * @since 0.46.0
      */
     paletteDitherScale: number;
     /**
@@ -12989,42 +12989,42 @@ declare module "factoria" {
     lightmaps: string;
     /**
      * How the scene's own fog (fogColor) thickens with distance. exp2 (default) = exponential squared by fogDensity, 0 = no fog. linear = no fog before fogStart, full fogColor from fogEnd on, a straight ramp between them (the draw-distance fog of early 3D consoles); fogDensity is ignored in this mode and the fog is on when fogEnd is above fogStart. The PostProcess fog, the volumetric fog and the studio camera replace the scene's fog in either mode. The scene's fog is applied by the mesh shaders: the sky is not fogged by it (renderer.supports retro3d).
-     * @since unreleased
+     * @since 0.46.0
      */
     fogMode: "exp2" | "linear";
     /**
      * Linear fog (fogMode linear): the distance from the camera in metres where the fog starts, 0..100000. Ignored with fogMode exp2.
-     * @since unreleased
+     * @since 0.46.0
      */
     fogStart: number;
     /**
      * Linear fog (fogMode linear): the distance in metres where the fog is complete, 0..100000. A value not above fogStart switches the linear fog off. Ignored with fogMode exp2.
-     * @since unreleased
+     * @since 0.46.0
      */
     fogEnd: number;
     /**
      * Whole-game default of MeshRenderer.vertexSnap (the retro 3D look, docs/rendering/RENDERING_RETRO3D.md): the height in pixels of the grid the vertices snap to, 0 (default) = off. 0..4096. A MeshRenderer.vertexSnap of 0 or more replaces it for that mesh.
-     * @since unreleased
+     * @since 0.46.0
      */
     retro3dVertexSnap: number;
     /**
      * Whole-game default of MeshRenderer.affine: affine (screen-space linear) texture mapping. false (default) = perspective-correct.
-     * @since unreleased
+     * @since 0.46.0
      */
     retro3dAffine: boolean;
     /**
      * Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear (default) = smooth, nearest = hard pixels.
-     * @since unreleased
+     * @since 0.46.0
      */
     retro3dFilter: "linear" | "nearest";
     /**
      * Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8.
-     * @since unreleased
+     * @since 0.46.0
      */
     retro3dColorDepth: number;
     /**
      * Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0.
-     * @since unreleased
+     * @since 0.46.0
      */
     retro3dColorDither: boolean;
   }

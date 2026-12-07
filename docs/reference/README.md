@@ -241,8 +241,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`image.normal.generate`](commands/assets.md#imagenormalgenerate-modifies-state): Make a tangent-space normal map from a layer or the whole picture as a new hidden pixels layer, ready to paint, smooth, flip and export. _Since 0.34.0._
 - [`image.paint`](commands/assets.md#imagepaint-modifies-state): Paint round-brush strokes onto a pixels layer of an image document (deterministic stamping), creating the layer's PNG when asked. _Since 0.16.0._
 - [`image.palette`](commands/assets.md#imagepalette-modifies-state): Show or change the palette and the colour ramps that indexed pixel-art layers of an image document are locked to. _Since 0.16.0._
-- [`image.palette.import`](commands/assets.md#imagepaletteimport-modifies-state): Read a palette file (.pal, .gpl, .hex, a picture) or a built-in palette and return its colours; optionally keep it as a .hex file of the project. _Not released yet._
-- [`image.palette.list`](commands/assets.md#imagepalettelist): List the built-in colour palettes (1bit, handheld4, pc16, ...) with their colours. _Not released yet._
+- [`image.palette.import`](commands/assets.md#imagepaletteimport-modifies-state): Read a palette file (.pal, .gpl, .hex, a picture) or a built-in palette and return its colours; optionally keep it as a .hex file of the project. _Since 0.46.0._
+- [`image.palette.list`](commands/assets.md#imagepalettelist): List the built-in colour palettes (1bit, handheld4, pc16, ...) with their colours. _Since 0.46.0._
 - [`image.palette.move`](commands/assets.md#imagepalettemove-modifies-state): Move one colour of an image document's palette to another position; the pixels follow it, so the picture does not change. _Since 0.16.0._
 - [`image.palette.remove`](commands/assets.md#imagepaletteremove-modifies-state): Remove one colour from an image document's palette; its pixels become another colour or transparent. _Since 0.16.0._
 - [`image.pixel`](commands/assets.md#imagepixel-modifies-state): Write exact pixels (a list, runs or a text stamp) onto an indexed pixel-art layer by palette colour; no anti-aliasing. _Since 0.16.0._

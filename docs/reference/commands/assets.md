@@ -1418,7 +1418,7 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 
 ## `image.palette.import` (modifies state)
 
-Not released yet (on main after 0.45.0).
+Since 0.46.0.
 
 Read a palette file (.pal, .gpl, .hex, a picture) or a built-in palette and return its colours; optionally keep it as a .hex file of the project.
 
@@ -1434,7 +1434,7 @@ Reads `path`: the project-relative path of a JASC or RIFF .pal, a GIMP .gpl, a .
 
 ## `image.palette.list`
 
-Not released yet (on main after 0.45.0).
+Since 0.46.0.
 
 List the built-in colour palettes (1bit, handheld4, pc16, ...) with their colours.
 
