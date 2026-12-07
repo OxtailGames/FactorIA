@@ -218,7 +218,13 @@ in the job summary (`scripts/ci-perf-warnings.sh`, docs/PERFORMANCE.md "The band
 source files and test cases of every test executable whose cases took 60 s or more (the `[fa-slowest]` lines
 `cmake/doctest_main.cpp` prints and ctest keeps in `LastTest.log`), so a suite that got slow on a CI machine (a software
 GPU, a slower disk) says where the time goes. Locally: `FA_TEST_SLOWEST_MIN_S=0 <test executable>` prints them after any
-run, `FA_TEST_SLOWEST=<n>` lists n of each (0 turns them off).
+run, `FA_TEST_SLOWEST=<n>` lists n of each (0 turns them off). A test executable whose resident memory reached 1 GB also
+prints `[fa-memory]` lines, which the same step lists (and the `linux-asan` job, after its tests): the memory at the start,
+at the end and at most (under AddressSanitizer also the live blocks and the sanitizer's heap), then the files and cases
+after which the process held the most new resident memory. A case that frees what it took counts 0, so many small growths
+that add up to the peak are memory nothing gives back. `FA_TEST_MEMORY_MIN_MB=0` prints them after any run,
+`FA_TEST_MEMORY=<n>` lists n of each (0 turns them off). Each case is timed with the steady clock, not doctest's wall-clock
+timer, so a machine that slept or synced its clock mid-run lists true times.
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
 leaves the next run a warm cache. Four rules keep that cache from shrinking, piling up or being pushed out:
 

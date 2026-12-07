@@ -5,7 +5,8 @@
 # reads the log and lists, per `*_perf` test, the warn messages: on stdout, as a GitHub annotation (::warning::) and,
 # when GITHUB_STEP_SUMMARY is set, as a table in the job summary. Exit status 0 always: a warning is not a failure, and
 # a missing log (the tests did not run) is only said. It also lists the "[fa-slowest]" lines of the suites that took 60 s or
-# more (their slowest files and cases, cmake/doctest_main.cpp).
+# more (their slowest files and cases, cmake/doctest_main.cpp) and the "[fa-memory]" lines of those whose resident memory
+# reached 1 GB (the files and cases after which the process held the most new memory).
 #
 #   scripts/ci-perf-warnings.sh <ctest build dir, e.g. build/linux-release> [log file]
 #
@@ -27,26 +28,33 @@ found="$(tr -d '\r' < "$log" | awk '
     }
 ')"
 
-# The "[fa-slowest]" lines a test executable prints after a run of 60 s or more (cmake/doctest_main.cpp): its slowest source
-# files and test cases, so a suite that got slow on a CI machine says where the time goes.
-slowest="$(tr -d '\r' < "$log" | awk '
-    /^[0-9]+\/[0-9]+ Testing: / { name = $3; next }
-    /^\[fa-slowest\] / { sub(/^\[fa-slowest\] /, ""); print name ": " $0 }
-')"
-if [ -n "$slowest" ]; then
-    echo "slowest test cases (suites that took 60 s or more; cmake/doctest_main.cpp):"
-    printf '%s\n' "$slowest" | sed 's/^/  /'
+# The "[<tag>]" lines a test executable prints at the end of its run (cmake/doctest_main.cpp), each prefixed with the ctest
+# name, listed under <title> on stdout and in the job summary: "[fa-slowest]" after a run of 60 s or more (its slowest
+# source files and test cases, so a suite that got slow on a CI machine says where the time goes), "[fa-memory]" after a
+# run whose resident memory reached 1 GB (the cases after which the process held the most new memory, so a suite that
+# fills a CI machine says what grew).
+list_tagged() {
+    local tag="$1" title="$2" lines
+    lines="$(tr -d '\r' < "$log" | awk -v tag="[$tag] " '
+        /^[0-9]+\/[0-9]+ Testing: / { name = $3; next }
+        index($0, tag) == 1 { print name ": " substr($0, length(tag) + 1) }
+    ')"
+    [ -n "$lines" ] || return 0
+    echo "$title:"
+    printf '%s\n' "$lines" | sed 's/^/  /'
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
         {
-            echo "### Slowest test cases ($dir)"
+            echo "### $title ($dir)"
             echo
             echo '```'
-            printf '%s\n' "$slowest"
+            printf '%s\n' "$lines"
             echo '```'
             echo
         } >> "$GITHUB_STEP_SUMMARY"
     fi
-fi
+}
+list_tagged fa-slowest "Slowest test cases (suites that took 60 s or more; cmake/doctest_main.cpp)"
+list_tagged fa-memory "Test cases that kept the most memory (suites that reached 1 GB; cmake/doctest_main.cpp)"
 
 if [ -z "$found" ]; then echo "perf warnings: none in $log"; exit 0; fi
 count="$(printf '%s\n' "$found" | wc -l | tr -d ' ')"

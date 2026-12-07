@@ -33,6 +33,42 @@
 #endif
 #endif
 
+// Resident memory of the process, for the "[fa-memory]" report below.
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// windows.h first: psapi.h needs its types.
+#include <psapi.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "psapi.lib")
+#endif
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/resource.h>
+#else
+#include <sys/resource.h>
+#include <unistd.h>
+#include <fstream>
+#endif
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define FA_TEST_ASAN 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(FA_TEST_ASAN)
+#define FA_TEST_ASAN 1
+#endif
+#if defined(FA_TEST_ASAN) && !defined(_MSC_VER)
+// The sanitizer runtimes of Clang and GCC both export these (GCC ships no header that declares them).
+extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
+extern "C" std::size_t __sanitizer_get_heap_size();
+#endif
+
 #if defined(_MSC_VER) && !defined(_DLL)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -128,7 +164,8 @@ struct TrustFile {
         if (const char* owner = std::getenv("FA_TEST_TRUST_OWNER"); owner && *owner) return;
         std::error_code ec;
         const char* cache = std::getenv("FA_CACHE_DIR");
-        std::filesystem::path base = cache && *cache ? std::filesystem::path(cache) : std::filesystem::temp_directory_path(ec);
+        std::filesystem::path base =
+            cache && *cache ? std::filesystem::path(cache) : std::filesystem::temp_directory_path(ec);
         base = std::filesystem::absolute(base, ec);
         remove_orphans(base / "trust");
         std::random_device rd;
@@ -204,6 +241,9 @@ struct SlowestCases : doctest::IReporter {
     };
     std::vector<Case> cases;
     const doctest::TestCaseData* current = nullptr;
+    // doctest times a case with the wall clock, which can step back (a machine that slept, a clock sync) and then gives
+    // a case 10^13 s: the listener times the cases itself with the steady clock.
+    std::chrono::steady_clock::time_point started;
 
     explicit SlowestCases(const doctest::ContextOptions&) {}
 
@@ -212,10 +252,15 @@ struct SlowestCases : doctest::IReporter {
         const std::size_t slash = s.find_last_of("/\\");
         return slash == std::string::npos ? s : s.substr(slash + 1);
     }
-    void test_case_start(const doctest::TestCaseData& tc) override { current = &tc; }
-    void test_case_end(const doctest::CurrentTestCaseStats& st) override {
+    void test_case_start(const doctest::TestCaseData& tc) override {
+        current = &tc;
+        started = std::chrono::steady_clock::now();
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats&) override {
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         if (current)
-            cases.push_back({st.seconds, current->m_name, base_name(current->m_file.c_str()), static_cast<int>(current->m_line)});
+            cases.push_back(
+                {seconds, current->m_name, base_name(current->m_file.c_str()), static_cast<int>(current->m_line)});
     }
     void test_run_end(const doctest::TestRunStats&) override {
         int count = 10;
@@ -234,15 +279,17 @@ struct SlowestCases : doctest::IReporter {
             it->second.first += c.seconds;
             it->second.second += 1;
         }
-        std::sort(byFile.begin(), byFile.end(), [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
-        std::printf("[fa-slowest] %.1f s in %zu test cases; the slowest files and cases (FA_TEST_SLOWEST=0 hides this):\n", total,
-                    cases.size());
+        std::sort(byFile.begin(), byFile.end(),
+                  [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
+        std::printf(
+            "[fa-slowest] %.1f s in %zu test cases; the slowest files and cases (FA_TEST_SLOWEST=0 hides this):\n",
+            total, cases.size());
         for (std::size_t i = 0; i < byFile.size() && i < static_cast<std::size_t>(count); ++i)
             std::printf("[fa-slowest] file %8.2f s %5d cases  %s\n", byFile[i].second.first, byFile[i].second.second,
                         byFile[i].first.c_str());
         for (std::size_t i = 0; i < byCase.size() && i < static_cast<std::size_t>(count); ++i)
-            std::printf("[fa-slowest] case %8.2f s  %s:%d  %s\n", byCase[i].seconds, byCase[i].file.c_str(), byCase[i].line,
-                        byCase[i].name.c_str());
+            std::printf("[fa-slowest] case %8.2f s  %s:%d  %s\n", byCase[i].seconds, byCase[i].file.c_str(),
+                        byCase[i].line, byCase[i].name.c_str());
         std::fflush(stdout);
     }
     void report_query(const doctest::QueryData&) override {}
@@ -256,9 +303,139 @@ struct SlowestCases : doctest::IReporter {
     void test_case_skipped(const doctest::TestCaseData&) override {}
 };
 
+// Resident memory of this process now, and the most it has had since it started, in MB (0 where the system does not say).
+struct ResidentMb {
+    double now = 0, peak = 0;
+};
+ResidentMb resident_mb() {
+    constexpr double kMb = 1024.0 * 1024.0;
+    ResidentMb r;
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        r.now = static_cast<double>(pmc.WorkingSetSize) / kMb;
+        r.peak = static_cast<double>(pmc.PeakWorkingSetSize) / kMb;
+    }
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
+        r.now = static_cast<double>(info.resident_size) / kMb;
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) r.peak = static_cast<double>(usage.ru_maxrss) / kMb;  // bytes on macOS
+#else
+    long pages = 0, residentPages = 0;
+    std::ifstream statm("/proc/self/statm");
+    if (statm >> pages >> residentPages)
+        r.now = static_cast<double>(residentPages) * static_cast<double>(sysconf(_SC_PAGESIZE)) / kMb;
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) r.peak = static_cast<double>(usage.ru_maxrss) / 1024.0;  // KB on Linux
+#endif
+    if (r.peak < r.now) r.peak = r.now;
+    return r;
+}
+
+// Under AddressSanitizer, the blocks the program holds and the heap the sanitizer keeps for them, in MB: a resident memory far
+// above the live blocks is the sanitizer's quarantine and free lists, not memory the tests keep.
+double sanitizer_live_mb() {
+#if defined(FA_TEST_ASAN) && !defined(_MSC_VER)
+    return static_cast<double>(__sanitizer_get_current_allocated_bytes()) / (1024.0 * 1024.0);
+#else
+    return -1;
+#endif
+}
+std::string sanitizer_heap() {
+#if defined(FA_TEST_ASAN) && !defined(_MSC_VER)
+    constexpr double kMb = 1024.0 * 1024.0;
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "; AddressSanitizer: %.0f MB in live blocks, a %.0f MB heap",
+                  static_cast<double>(__sanitizer_get_current_allocated_bytes()) / kMb,
+                  static_cast<double>(__sanitizer_get_heap_size()) / kMb);
+    return buf;
+#else
+    return {};
+#endif
+}
+
+// A run whose resident memory reached kMemoryMinMb ends by listing the source files and test cases after which the process
+// held the most new resident memory, one "[fa-memory] ..." line each, on stdout. Like "[fa-slowest]", ctest keeps them in
+// LastTest.log and scripts/ci-perf-warnings.sh shows them in the CI job's log and summary, so a suite that fills a CI machine
+// (a software GPU keeps every texture in the process, a sanitizer holds freed blocks) says which cases keep what they
+// allocate. The growth of a case is the resident memory after it minus before it: a case that frees what it took counts 0,
+// so a list of small growths that add up to the peak is memory nothing gives back. FA_TEST_MEMORY=<n> lists n of each
+// (default 10; 0 turns the list off), FA_TEST_MEMORY_MIN_MB=<MB> changes the 1024 MB threshold (0 lists them after any run).
+constexpr double kMemoryMinMb = 1024.0;
+
+struct MemoryGrowth : doctest::IReporter {
+    struct Case {
+        double growthMb, afterMb, liveMb;
+        std::string name, file;
+        int line;
+    };
+    std::vector<Case> cases;
+    const doctest::TestCaseData* current = nullptr;
+    double startMb = 0, beforeMb = 0;
+
+    explicit MemoryGrowth(const doctest::ContextOptions&) {}
+
+    void test_run_start() override { startMb = resident_mb().now; }
+    void test_case_start(const doctest::TestCaseData& tc) override {
+        current = &tc;
+        beforeMb = resident_mb().now;
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats&) override {
+        if (!current) return;
+        const double after = resident_mb().now;
+        cases.push_back({after - beforeMb, after, sanitizer_live_mb(), current->m_name,
+                         SlowestCases::base_name(current->m_file.c_str()), static_cast<int>(current->m_line)});
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        int count = 10;
+        if (const char* v = std::getenv("FA_TEST_MEMORY"); v && *v) count = std::atoi(v);
+        double minMb = kMemoryMinMb;
+        if (const char* v = std::getenv("FA_TEST_MEMORY_MIN_MB"); v && *v) minMb = std::atof(v);
+        const ResidentMb end = resident_mb();
+        if (count <= 0 || cases.empty() || end.peak < minMb) return;
+        std::vector<Case> byCase = cases;
+        std::sort(byCase.begin(), byCase.end(), [](const Case& a, const Case& b) { return a.growthMb > b.growthMb; });
+        std::vector<std::pair<std::string, std::pair<double, int>>> byFile;
+        for (const Case& c : cases) {
+            auto it = std::find_if(byFile.begin(), byFile.end(), [&](const auto& f) { return f.first == c.file; });
+            if (it == byFile.end()) it = byFile.insert(byFile.end(), {c.file, {0.0, 0}});
+            if (c.growthMb > 0) it->second.first += c.growthMb;
+            it->second.second += 1;
+        }
+        std::sort(byFile.begin(), byFile.end(),
+                  [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
+        std::printf("[fa-memory] resident memory: %.0f MB at the start, %.0f MB at the end, %.0f MB at most%s; the "
+                    "files and cases after which the process held the most new memory (FA_TEST_MEMORY=0 hides this):\n",
+                    startMb, end.now, end.peak, sanitizer_heap().c_str());
+        for (std::size_t i = 0; i < byFile.size() && i < static_cast<std::size_t>(count); ++i)
+            std::printf("[fa-memory] file %+8.0f MB %5d cases  %s\n", byFile[i].second.first, byFile[i].second.second,
+                        byFile[i].first.c_str());
+        for (std::size_t i = 0; i < byCase.size() && i < static_cast<std::size_t>(count); ++i)
+            std::printf("[fa-memory] case %+8.0f MB (%.0f MB after%s)  %s:%d  %s\n", byCase[i].growthMb,
+                        byCase[i].afterMb,
+                        byCase[i].liveMb < 0
+                            ? ""
+                            : (", " + std::to_string(static_cast<long>(byCase[i].liveMb)) + " MB live").c_str(),
+                        byCase[i].file.c_str(), byCase[i].line, byCase[i].name.c_str());
+        std::fflush(stdout);
+    }
+    void report_query(const doctest::QueryData&) override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
 }  // namespace
 
 DOCTEST_REGISTER_LISTENER("fa_slowest", 1, SlowestCases);
+DOCTEST_REGISTER_LISTENER("fa_memory", 2, MemoryGrowth);
 
 // A --release export signs game.pak with the project's key (export.protect). Tests that export without asking for it must not
 // write a key store into the home folder of whoever runs them, so the test process gets fixed test keys in the environment

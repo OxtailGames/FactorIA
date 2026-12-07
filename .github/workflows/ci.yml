@@ -382,9 +382,10 @@ jobs:
         run: sudo sysctl vm.mmap_rnd_bits=28
 
       # GitHub lost the runner of shard 2 three times in four runs (0.46.0), twelve minutes into the tests, with the whole log:
-      # the runner starves when the instrumented tests fill its 16 GB (llvmpipe keeps every texture in the process's own
-      # memory, ASan holds freed blocks in its quarantine). 8 GB of swap turn such a peak into a slower minute instead of a lost
-      # job, and scripts/ci-memory-watch.sh names the processes that used the most whenever memory gets low.
+      # the runner starves when the instrumented tests fill its 16 GB (fa_test_runtime reached 8.9 GB, nearly all of it the
+      # allocation stacks ASan keeps of llvmpipe's in-process shader compilers, now compressed: compress_stack_depot in
+      # cmake/FactoriaSanitize.cmake, 2.1 GB). 8 GB of swap turn a peak into a slower minute instead of a lost job, and
+      # scripts/ci-memory-watch.sh names the processes that used the most whenever memory gets low.
       - name: Swap file, and the memory before the tests
         run: |
           sudo fallocate -l 8G /swapfile-asan
@@ -404,6 +405,13 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/ctest_shard.py --preset linux-asan --shard ${{ matrix.shard }} --of 2 -- --parallel 4 || status=$?
           scripts/ci-memory-watch.sh stop
           exit $status
+
+      # The slowest cases and, for a test executable that reached 1 GB, the cases after which it held the most new memory
+      # (the "[fa-slowest]" and "[fa-memory]" lines of cmake/doctest_main.cpp, kept in LastTest.log), in the log and the job
+      # summary: the instrumented suites are where time and memory grow first.
+      - name: Slowest and memory-heaviest test cases (shard ${{ matrix.shard }}/2)
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci-perf-warnings.sh build/linux-asan
 
       - name: Upload test output on failure
         if: failure()
