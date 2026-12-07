@@ -1211,6 +1211,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.ui.set_world_projection([&I](Vec3 p, const Vec2* pointer) {
         Renderer* r = I.renderer.get();
         if (r && r->initialized() && !r->cameras().empty()) {
+            // Over a bar of the low-resolution picture (hud "native") there is no view: nothing of the world is under the pointer.
+            if (pointer && !r->design_to_view(*pointer)) return Vec2{-1e9f, -1e9f};
             const Entity cam = pointer ? r->camera_at(*pointer) : kNullEntity;
             return r->world_to_screen(p, cam != kNullEntity && I.world.alive(cam) ? cam : kNullEntity);
         }

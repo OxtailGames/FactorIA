@@ -14070,7 +14070,7 @@ declare module "factoria" {
      */
     readonly all: Entity[];
     /**
-     * The camera whose viewport contains the screen point `v` (design pixels): where two viewports overlap, the one drawn last. A point outside every viewport gives the first camera; null when no camera is active. Use it to pick which player a click belongs to.
+     * The camera whose viewport contains the screen point `v` (design pixels): where two viewports overlap, the one drawn last. A point outside every viewport gives the first camera; null when no camera is active. Use it to pick which player a click belongs to. Null over a bar of the low-resolution picture (render.lowRes with hud "native" and a letterboxed scaling): the world is not drawn there.
      * @since 0.3.0
      */
     at(v: Vec2Like): Entity | null;
@@ -14079,11 +14079,11 @@ declare module "factoria" {
      */
     worldToScreen(v: Vec3Like, camera?: Entity | string): Vec2;
     /**
-     * The world point under the screen point `v` (design pixels). `depth` is the world z of a 2D view (default 0), or the distance along the ray of a perspective view. `camera` defaults to the camera whose viewport contains `v`, else the first camera; the camera may also be given as the second argument: screenToWorld(v, cam).
+     * The world point under the screen point `v` (design pixels; with render.lowRes and hud "native" the picture sits inside the design image, and the point is mapped through it, so a click lands on the world point it shows; over a bar the answer extrapolates the view linearly, use camera.at to tell). `depth` is the world z of a 2D view (default 0), or the distance along the ray of a perspective view. `camera` defaults to the camera whose viewport contains `v`, else the first camera; the camera may also be given as the second argument: screenToWorld(v, cam).
      */
     screenToWorld(v: Vec2Like, depth?: number | Entity | string, camera?: Entity | string): Vec3;
     /**
-     * The ray under the screen point `v` (design pixels) through `camera` (default: the camera whose viewport contains `v`, else the first camera). For a 3D pick: physics.raycast(origin, origin + direction * distance).
+     * The ray under the screen point `v` (design pixels; mapped through the low-resolution picture as in screenToWorld) through `camera` (default: the camera whose viewport contains `v`, else the first camera). For a 3D pick: physics.raycast(origin, origin + direction * distance).
      * @since 0.3.0
      */
     screenRay(v: Vec2Like, camera?: Entity | string): { origin: Vec3; direction: Vec3 };
