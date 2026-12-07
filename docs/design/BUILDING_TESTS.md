@@ -156,6 +156,11 @@ every race of the run and fails the test with its exit code.
   (`tsan_platform_websocket`). Both are part of `CI result` and run
   when the change touches anything but docs. Each runs `sudo sysctl vm.mmap_rnd_bits=28` before the tests: the runner's kernel
   randomizes mappings with more bits than the sanitizers' shadow memory layout supports, and the programs would not start.
+  `linux-asan` also adds 8 GB of swap before its tests and runs them under `scripts/ci-memory-watch.sh`: instrumented tests
+  on llvmpipe (every texture in the process's own memory, freed blocks held in ASan's quarantine) can fill the runner's
+  16 GB, and GitHub then loses the runner with its whole log. With the swap a peak is a slower minute; the watcher prints
+  the five largest processes every 20 s while less than 3 GB is available (the first time as a `::warning::`), and the
+  lowest available memory at the end, so a run that came close names what grew.
 - **The curl WebSocket tests on Linux:** `engine/platform/tests/websocket_curl_tests.cpp` loads libcurl (7.45 or newer) at
   run time. On desktop Linux a machine where it cannot be loaded fails those cases with the reason, so that a CI image that
   lost libcurl does not pass by skipping them; `FA_ALLOW_NO_CURL=1` in the environment turns that into a skip, for a local
