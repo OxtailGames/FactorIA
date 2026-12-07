@@ -10,16 +10,28 @@ render::LowResSize Renderer::Impl::low_size() const {
     return render::low_res_size(lowRes, targetW, targetH, scaleMode == ScaleMode::Expand);
 }
 
-// Where the finished picture lands in a window of fbW x fbH. The low-resolution picture sent straight to the window is placed by its own scaling
-// rule (render.lowRes.scaling, the pixel aspect); every other picture is the design size (the render scale only changes how many texels it has)
-// and is placed by the display's scale mode. The pointer mapping uses this too, so a click lands where the picture shows it.
-Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) const {
+// Where the finished image lands in a window of fbW x fbH. The low-resolution picture sent straight to the window is placed by its own scaling
+// rule (render.lowRes.scaling, the pixel aspect); every other image is the design size (the render scale only changes how many texels it has,
+// and a display screen's image has a whole multiple of them) and is placed by the display's scale mode.
+Viewport Renderer::Impl::image_viewport(ScaleMode mode, int fbW, int fbH) const {
     if (low_direct() && fbW > 0 && fbH > 0 && physW > 0 && physH > 0) {
         const render::LowResPlacement p =
             render::low_res_placement(lowRes.scaling, physW, physH, lowRes.pixelAspect, fbW, fbH);
         if (p.w > 0 && p.h > 0) return {float(p.x), float(p.y), float(p.w), float(p.h), p.scaleY};
     }
     return compute_viewport(mode, fbW, fbH, targetW, targetH);
+}
+
+// Where the finished picture itself lands in the window: the pointer mapping uses this, so a click lands where the picture shows it. It is the
+// image of image_viewport, except that a display screen that placed the low-resolution picture inside its image (bars around it) maps the
+// design size onto the picture, as it does when the picture goes to the window itself. The bend of a CRT's tube is not part of it.
+Viewport Renderer::Impl::present_viewport(ScaleMode mode, int fbW, int fbH) const {
+    const Viewport vp = image_viewport(mode, fbW, fbH);
+    if (!screenActive || !lowActive || physW <= 0 || physH <= 0) return vp;
+    const std::array<float, 4>& r = screenLayout.rect;
+    if (r[2] <= 0.0f || r[3] <= 0.0f || (r[2] >= 1.0f && r[3] >= 1.0f)) return vp;
+    const float w = vp.w * r[2], h = vp.h * r[3];
+    return {vp.x + vp.w * r[0], vp.y + vp.h * r[1], w, h, h / float(physH)};
 }
 
 void Renderer::Impl::create_targets(int w, int h, bool settle) {
@@ -203,6 +215,7 @@ void Renderer::Impl::destroy_targets() {
     finalEncoded = false;
     destroy_target(gpu.device(), filterTarget);
     destroy_target(gpu.device(), hudTarget);
+    free_screen_targets();  // the display screen's images are made again at the next frame that has the screen on
     // The output-size images do not depend on the render size: a dynamic step keeps them (render_world frees them after
     // kOutputIdleFrames frames without the stage); the MetalFX images are made for the input size, so they go.
     if (scaleStepOnly) {

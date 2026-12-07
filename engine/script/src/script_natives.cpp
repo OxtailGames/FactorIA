@@ -4994,6 +4994,17 @@ NATIVE(lowResSet) {  // "" or the reason it did not happen
     return JS_NewString(ctx, err.c_str());
 }
 
+NATIVE(screenGet) {  // {mode, crt, lcd, composite, vhs}
+    SETUP;
+    return I->from_json(render::screen_to_json(I->host->screen()));
+}
+
+NATIVE(screenSet) {  // "" or the reason it did not happen
+    SETUP;
+    const std::string err = I->host->set_screen(I->to_json(argc > 0 ? argv[0] : JS_UNDEFINED));
+    return JS_NewString(ctx, err.c_str());
+}
+
 NATIVE(graphicsPreset) {  // (args object): {ok: true, value} or {ok: false, error}
     SETUP;
     std::string err;
@@ -6655,6 +6666,8 @@ const Reg kRegs[] = {
     R(upscalerSet, 1),
     R(lowResGet, 0),
     R(lowResSet, 1),
+    R(screenGet, 0),
+    R(screenSet, 1),
     R(dynamicResolutionGet, 0),
     R(dynamicResolutionSet, 1),
     R(graphicsPreset, 1),

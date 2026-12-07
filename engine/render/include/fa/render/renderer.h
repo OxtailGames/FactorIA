@@ -46,6 +46,7 @@
 #include "fa/render/latency.h"
 #include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
@@ -463,6 +464,13 @@ public:
     // target when the size changes: draw again before capturing. Before init() it only stores the setting.
     void set_low_res(const render::LowResSettings& settings);
     const render::LowResSettings& low_res() const;
+    // Display screens (fa/render/screen.h, M80.3, docs/rendering/RENDERING_SCREENS.md): one output-size pass at the very end of the frame (after the
+    // screen-space items, before the colour filter, which then runs at the end of the same pass) shows the picture the way a CRT, an LCD, a
+    // composite signal or a VHS tape would. With render.lowRes on, the pattern follows the pixels of the low-resolution picture. Mode "none"
+    // (the default) adds no pass and makes no image; a mode that keeps the last frame (CRT persistence, LCD ghosting) makes two more only while it
+    // is on. Read at the next frame. Before init() it only stores the setting.
+    void set_screen(const render::ScreenSettings& settings);
+    const render::ScreenSettings& screen() const;
     // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
     int render_width() const;
     int render_height() const;

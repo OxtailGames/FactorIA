@@ -152,6 +152,8 @@ How it combines with the rest:
 `render.supports` with `lowRes` is `supported` on every GPU backend (the sharp-bilinear filter is arithmetic on the texture
 coordinate of one read, so it has no row of its own).
 
+A CRT, LCD, composite or VHS look over this picture is `render.screen` ([RENDERING_SCREENS.md](rendering/RENDERING_SCREENS.md)): with `lowRes` on, its scanlines and pixel grid follow the pixels of this small picture.
+
 ## The spatial upscaler
 
 `mode: "spatial"` (`UpscaleImpl::Spatial`, `engine/render/shaders/upscale_spatial.glsl`) runs two fragment passes, on every

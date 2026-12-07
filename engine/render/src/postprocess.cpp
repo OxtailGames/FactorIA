@@ -47,6 +47,7 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
     const CameraInfo& fc = frameCam ? *frameCam : cam;
     p.bloom = fc.bloom;
     p.colorFilter = std::clamp(fc.colorFilter, 0, 5);
+    p.screenFilter = std::clamp(fc.screenFilter, 0, 5);
     p.sceneLinear = linear;
     std::uint32_t read = forceEffects;
     if (cam.postStack) {

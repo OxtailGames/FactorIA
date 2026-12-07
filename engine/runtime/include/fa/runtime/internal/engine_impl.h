@@ -201,6 +201,7 @@ struct Engine::Impl {
     int gpuMissFrames = 0;
     std::optional<render::DynamicResolutionSettings>
         appliedProjectDynRes;                                    // the project's render.dynamicResolution last applied
+    std::optional<render::ScreenSettings> appliedProjectScreen;  // the project's render.screen last applied
     std::optional<render::LowResSettings> appliedProjectLowRes;  // the project's render.lowRes last applied
     // The low-latency setting (M78, docs/LATENCY.md): the project's render.latency, or what render.latency / Engine::set_latency last
     // set. The renderer holds the same value once it exists; the engine passes the display's refresh rate to it every frame.

@@ -37,6 +37,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [Low latency (M78)](LATENCY.md): `render.latency`, the sleep before the input is read (AMD Anti-Lag 2, Intel XeLL, the engine's own pacing) and the input-to-present readout.
 - [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets.
 - [Transient screen effects](rendering/RENDERING_SCREEN_EFFECTS.md): Shockwave, heat haze, radial blur pulse, flash and fade of the camera, drawn by its post pass.
+- [Display screens (M80.3)](rendering/RENDERING_SCREENS.md): `render.screen`, `window.screen`: CRT, LCD, composite and VHS looks in one last pass, with the cost of each.
 
 ## Render targets
 
@@ -469,6 +470,7 @@ What each M76 feature is switched on with, which GPU backends draw it and what i
 | MetalFX | `render.upscaler` mode `metalfx` | `metalfx` | Metal only (macOS 13 or iOS 16 or later, a GPU with the MetalFX scalers, not the iOS simulator) | one more command buffer a frame; falls back to `temporal`, then `spatial` |
 | DLSS, XeSS, FSR 3.1 (M78) | `render.upscaler` mode `dlss`, `xess`, `fsr` (`auto` picks the GPU maker's own) | `dlss`, `xess`, `fsr` | Windows only: D3D12, Vulkan (and D3D11 for XeSS, not for DLSS or FSR); `dlss` needs an NVIDIA RTX GPU; the SDK installed with `factoria setup streamline`, `xess` or `fidelityfx` | one history in the SDK, the depth prepass and velocity; one jittered camera, else `spatial`; fall back to `metalfx`, `temporal`, then `spatial` with the reason in `render.supports` |
 | Low-resolution rendering | `render.lowRes` in `factoria.json`, `window.lowRes` | `lowRes` | every GPU backend (the sharp-bilinear filter included) | none: a smaller picture and one pass into the window; `hud` `native` adds one design-size image |
+| Display screens (M80.3) | `render.screen` in `factoria.json`, `window.screen` | `screen.crt`, `screen.lcd`, `screen.composite`, `screen.vhs` | every GPU backend | one output-size pass; a second one and two more images while `persistence` or `ghosting` is above 0 |
 | Dynamic resolution | `render.dynamic_resolution`, `window.dynamicResolution`, `render.dynamicResolution` in `factoria.json` | `dynamicResolution` | every GPU backend (GPU time where there are timer queries: Direct3D 11 and OpenGL; elsewhere the time between frames) | none of its own; the targets are made again at a step of the scale (at most twice a second) |
 | Graphics presets | `graphics.preset`, `game.graphics`, `render.graphicsPreset` | none (limits on other rows) | every backend; a knob for a feature the GPU cannot draw is capped | none: it only lowers what the scene asks for |
 

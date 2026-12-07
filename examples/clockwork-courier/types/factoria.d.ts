@@ -3034,6 +3034,11 @@ declare module "factoria" {
      */
     lowRes: { enabled?: boolean; width?: number; height?: number; scaling?: "integer" | "fit" | "stretch"; filter?: "nearest" | "sharpBilinear" | "linear"; pixelAspect?: number; hud?: "low" | "native" };
     /**
+     * Display screens (M80.3, docs/rendering/RENDERING_SCREENS.md): the finished picture is shown the way an old display showed it, one output-size pass after the HUD and before the accessibility colour filter (which then works on what the screen shows). Read: { mode, crt, lcd, composite, vhs } (every key is always there; the type marks them optional only so that the object you assign may leave keys out). mode "none" (default: no pass, nothing allocated), "crt", "lcd", "composite" or "vhs". crt: scanlines 0 to 1 (0.5), mask "aperture" (default) | "slot" | "shadow" | "none", maskStrength 0 to 1 (0.3), curvature 0 to 1 (0.1: black outside the tube; the pointer is not bent), bloom 0 to 1 (0.15), persistence 0 to 1 (0: the light of the last frame that stays, two more images of the picture's size while above 0), vignette 0 to 1 (0.2). lcd: gridStrength 0 to 1 (0.35), ghosting 0 to 1 (0: how much of the last frame stays), tint [r, g, b] each 0 to 1 (white). composite: standard "ntsc" (default: dot crawl) | "pal", artefacts 0 to 1 (0.5). vhs: tracking, noise, chromaShift, wobble, each 0 to 1 (0.3, 0.3, 0.4, 0.3). With window.lowRes on the scanlines, the grid and the colour bleed follow the pixels of the low-resolution picture (one scanline per row of it), otherwise the output pixels; a picture of few rows makes the pass up to 8 times bigger so a scanline has room for its shape (the screenshot has that size). Write: an object with any of the keys; a mode's own object takes any of its keys and the others keep their value. A wrong name, key or number throws with the valid values and a "did you mean", and changes nothing. The start value is factoria.json render.screen. The engine saves nothing. While window.renderScale is held as a size (a screenshot at a scale, a recording) the screen is off. render.supports answers screen.crt, screen.lcd, screen.composite and screen.vhs.
+     * @since unreleased
+     */
+    screen: { mode?: "none" | "crt" | "lcd" | "composite" | "vhs"; crt?: { scanlines?: number; mask?: "none" | "aperture" | "slot" | "shadow"; maskStrength?: number; curvature?: number; bloom?: number; persistence?: number; vignette?: number }; lcd?: { gridStrength?: number; ghosting?: number; tint?: [number, number, number] }; composite?: { standard?: "ntsc" | "pal"; artefacts?: number }; vhs?: { tracking?: number; noise?: number; chromaShift?: number; wobble?: number } };
+    /**
      * Whether this run can do `feature`, so an options menu hides what a phone, tablet or test cannot instead of catching the Error: frameCap, fullscreen and resize need a desktop window (window.available and game.device.formFactor "desktop"; their setters throw otherwise), renderScale works wherever the game runs, clipboard works on Windows, macOS, Linux and the web (and in headless runs and tests, which have an in-memory clipboard), not on phones and tablets. An unknown name throws with a "did you mean". borderless needs a desktop window (Windows, macOS, Linux; not the web), monitors needs a desktop window that can list and move between monitors (Windows, macOS, Linux; true with one monitor too: offer the choice when window.monitors().length > 1). Read window.supports("frameCap") before offering window.frameCap.
      * @since 0.3.0
      */
@@ -13169,6 +13174,11 @@ declare module "factoria" {
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).
    */
   export interface PluginsAPI {
+    /**
+     * Native plugin 'apple' (not loaded when these typings were generated, so its functions are not listed: build it, then run `factoria api --dts` again; `factoria validate` says why it did not load).
+     */
+    readonly apple: {
+    };
     readonly [plugin: string]: Record<string, (...args: any[]) => any> | undefined;
   }
 }

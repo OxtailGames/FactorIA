@@ -115,6 +115,17 @@ display output.
   then `color-filter` hudTarget -> `filterTarget` when a filter is on. `Impl::final_target()` is the image present, `capture()` and
   `read_rgba8` use; the `post` program is compiled only for a frame that converts or filters (`Gpu::post_ready()`, counted by
   `post_ready_calls()` in the tests), so a game without a stack never builds it; the pass sanitises NaN and Inf at the texel read.
+  The display screens (M80.3, `renderer_screen.cpp`, `screen.cpp`, `screen.glsl`, docs/rendering/RENDERING_SCREENS.md) end `finish_output`: the order
+  is ... -> `post` -> `hud-over-post` (or the upscale stage's `low-hud`) -> `screen-history` (only with persistence or ghosting above 0: 1:1 with the
+  picture, two ping-pong targets) -> `screen` -> present. The accessibility colour filter moves INTO `screen` (`CameraInfo::screenFilter` takes the
+  place of `colorFilter` while `screenLive`, so no `color-filter` pass is declared and the fused post pass applies none); `screen` writes display
+  values (`finalEncoded` true, `frameAboveWhite` false). `Renderer::update` decides `screenLive` (mode not none, not `screenBroken`, `Gpu::screen_ready()`)
+  before the cameras are built, because `low_direct()` is false with a screen: the screen pass itself places the low-resolution picture (a rectangle
+  and snapped reads), or reads the design-size image the upscale stage already placed (`placed`). `ScreenLayout` (`screen_layout()`) holds the grid
+  of the pattern: the pixels of the low-resolution picture, else a few output pixels; `screenTarget` is the design size times a whole number
+  (`screen_scale`, at most 8 and 4096 a side). The history targets and `screenTarget` are made only for a frame that needs them and freed when the
+  mode is none; a target that cannot be made sets `screenBroken` (one log line) until the next `set_screen`. `present_viewport` narrows the pointer
+  mapping to the placed rectangle; the curvature bends only the drawing. Frame generation is given the picture before the screen.
   `Impl::finalEncoded` says the final pass already encoded it, so the present blit must not encode again.
   Automatic exposure never reads back: `exposure-luma` takes 8x8 fixed log2-luminance taps per texel into a 32x32 transient,
   `exposure-adapt` moves a stored 1x1 EV (two persistent targets used in turn, imported into the graph) toward

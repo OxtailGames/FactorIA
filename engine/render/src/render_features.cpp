@@ -449,6 +449,32 @@ std::vector<FeatureDef> build_table() {
          "included (no separate row). While it is on the render scale and the upscalers are ignored. Off allocates "
          "nothing.",
          nullptr},
+        // The display screens of M80.3 (render.screen, docs/rendering/RENDERING_SCREENS.md): one fragment pass of one program, so every backend runs all four
+        // or none (the program is compiled on first use; if the driver refuses it the picture is shown without the screen, with one log line).
+        {"screen.crt", "",
+         "The CRT screen (render.screen mode \"crt\"): scanlines, phosphor mask (aperture, slot, shadow), curvature, "
+         "bloom, "
+         "vignette and, with persistence above 0, afterglow. One output-size pass (about 11 texture reads per pixel "
+         "with "
+         "bloom) and, with persistence, one more at the size of the picture plus two kept images. Off allocates "
+         "nothing.",
+         nullptr},
+        {"screen.lcd", "",
+         "The LCD screen (render.screen mode \"lcd\"): a pixel grid, the backlight tint and, with ghosting above 0, "
+         "the "
+         "slow pixel response. One output-size pass (one texture read per pixel) and, with ghosting, one more plus two "
+         "kept images.",
+         nullptr},
+        {"screen.composite", "",
+         "The composite video screen (render.screen mode \"composite\"): NTSC or PAL colour bleed, dot crawl and "
+         "fringing, "
+         "from a luma/chroma signal rebuilt per line. One output-size pass (about 10 texture reads per pixel).",
+         nullptr},
+        {"screen.vhs", "",
+         "The VHS tape screen (render.screen mode \"vhs\"): tracking bands, tape noise, chroma shift and line wobble. "
+         "One "
+         "output-size pass (about 7 texture reads per pixel).",
+         nullptr},
         {"temporalUpscaler", "",
          "The temporal upscaler (render.upscaler mode \"temporal\", also picked by \"auto\"): while the game is drawn "
          "below the output size the camera is jittered at the render resolution and the frames are accumulated into a "

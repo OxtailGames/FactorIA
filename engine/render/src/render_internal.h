@@ -1177,6 +1177,9 @@ struct CameraInfo : CameraGeometry {
     // What the passes draw (postprocess.h, make_post_plan): the bloom and the colour filter of postStack after clamping to the supported ranges.
     BloomSettings bloom;
     int colorFilter = 0;  // 0 none, 1 greyscale, 2 highContrast, 3 protanopia, 4 deuteranopia, 5 tritanopia
+    // With a display screen (render.screen) on, the filter is the screen pass's: it runs at the end of that shader, on what the screen shows, so
+    // colorFilter is 0 here and the filter is in screenFilter (the same numbers).
+    int screenFilter = 0;
     // The transient screen effects of this camera (fa/scene/screen_fx.h, copied from World::feel() when the camera is built): the live
     // ones that belong to it or to every camera, oldest first. Empty (no allocation) when none is alive: the usual case.
     std::vector<ScreenFx> screenFx;
@@ -1978,6 +1981,10 @@ public:
     gpu::Pipeline colorfilter_pipeline() {
         return colorfilter_pipeline(TargetFormat{scene_format(), gpu::PixelFormat::None, 1});
     }
+    // render.screen (screen.glsl, renderer_screen.cpp): one program, created on first use; false + one logged error when it cannot be created, and
+    // the picture is then shown without the screen. The pipeline draws into `format` (the display format, or the format of the history image).
+    bool screen_ready();
+    gpu::Pipeline screen_pipeline(const TargetFormat& format);
 
     // The final pass of the post-processing stack (post.glsl: exposure, tonemap, output encode, colour filter): one program, created on
     // first use like the others; false + one logged error when it cannot be created, and the frame is then drawn without it.
@@ -2089,6 +2096,7 @@ public:
         prepassSkinLodShader_{};  // made on the first fade
     gpu::Shader bloom_shaders_[int(BloomStage::Count)]{};
     gpu::Shader colorfilter_shader_{};
+    gpu::Shader screen_shader_{};
     gpu::Shader post_shader_{};
     gpu::Shader exposure_shaders_[int(ExposureStage::Count)]{};
     gpu::Shader ssao_shaders_[3]{};  // ao, blur, apply (SsaoStage::View uses the last)
@@ -2134,6 +2142,7 @@ private:
     int postReadyCalls_ = 0;
     int bloomState_ = 0;        // 0 = shaders not created yet, 1 = ready, -1 = creation failed
     int colorfilterState_ = 0;  // same meaning as bloomState_
+    int screenState_ = 0;       // same meaning as bloomState_
     int lightState_ = 0;        // same meaning as bloomState_
     int postState_ = 0;         // same meaning as bloomState_
     int exposureState_ = 0;     // same meaning as bloomState_

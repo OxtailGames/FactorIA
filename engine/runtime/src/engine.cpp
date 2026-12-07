@@ -126,6 +126,10 @@ void Engine::Impl::apply_render_scale() {
     const bool lowOn = lowRes.enabled && (playerScale || heldScale == 1.0);
     lowRes.enabled = lowOn;
     renderer->set_low_res(lowRes);
+    // A display screen is a picture of the design size (times a whole number): like the low resolution, it is off for a scale held as a size.
+    render::ScreenSettings screenSet = self->screen();
+    if (!(playerScale || heldScale == 1.0)) screenSet.mode = render::ScreenMode::None;
+    renderer->set_screen(screenSet);
     float scale = float(heldScale);
     float base = 0.0f;  // 0: no dynamic factor in `scale`
     bool stage = false;
@@ -353,6 +357,12 @@ void Engine::Impl::apply_project_settings() {
     if (!appliedProjectLowRes || *appliedProjectLowRes != project.lowRes) {
         appliedProjectLowRes = project.lowRes;
         self->set_low_res(render::low_res_to_json(project.lowRes), "factoria.json");
+    }
+    // The display screen of factoria.json ("render.screen"), applied when it changes (a script's window.screen survives an unrelated reload).
+    // Always valid: load_project checked it.
+    if (!appliedProjectScreen || *appliedProjectScreen != project.screen) {
+        appliedProjectScreen = project.screen;
+        self->set_screen(render::screen_to_json(project.screen), "factoria.json");
     }
     // The graphics preset of factoria.json ("render.graphicsPreset"), applied when it changes (a player's choice survives an unrelated
     // reload). After the upscaler: a preset writes it. Always valid: load_project checked it.
@@ -1912,6 +1922,7 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
         I.renderer->set_low_res(
             {});  // a screenshot at a scale is that many pixels of the design: the low resolution is off for it (ScaleGuard)
+        I.renderer->set_screen({});  // likewise the display screen (ScaleGuard)
         I.renderer->set_upscale_stage(false);
         I.renderer->set_render_scale(float(scale));
     }
@@ -2271,6 +2282,15 @@ std::string Engine::set_low_res(const Json& value, const std::string& where) {
     std::string err = ScriptHost::set_low_res(value, where);
     if (err.empty() && impl_->renderer) {
         impl_->apply_render_scale();  // hands the setting to the renderer and decides the stage
+        impl_->renderStale = true;
+    }
+    return err;
+}
+
+std::string Engine::set_screen(const Json& value, const std::string& where) {
+    std::string err = ScriptHost::set_screen(value, where);
+    if (err.empty() && impl_->renderer) {
+        impl_->apply_render_scale();  // hands the setting to the renderer
         impl_->renderStale = true;
     }
     return err;

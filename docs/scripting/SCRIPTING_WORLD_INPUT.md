@@ -329,6 +329,12 @@ editor's game view), so check `window.available` first or offer the option only 
   "sharpBilinear", pixelAspect: 1.1428, hud: "low" }`. A wrong name, key or number throws with the valid values and a "did you mean",
   and changes nothing. While `enabled` is true it wins over `window.renderScale` and the dynamic resolution (both are kept and apply
   again when it is off) and no upscaler is used. The start value is `factoria.json` `render.lowRes`. The engine saves nothing.
+- `screen` (M80.3, docs/rendering/RENDERING_SCREENS.md): shows the picture the way a CRT, an LCD, a composite signal or a VHS tape would, in one
+  last pass. Read `{ mode, crt, lcd, composite, vhs }` (every key always there; each of the four is an object with its own numbers 0 to 1);
+  write a partial object, the keys left out keep their value: `window.screen = { mode: "crt", crt: { scanlines: 0.6, mask: "slot" } }`.
+  `mode` is `"none"` (default), `"crt"`, `"lcd"`, `"composite"` or `"vhs"`. A wrong name, key or number throws with the valid values and a
+  "did you mean", and changes nothing. The start value is `factoria.json` `render.screen`. The curvature of a CRT bends the drawing only, not the
+  pointer. The engine saves nothing.
 
 ### Pad rumble: `input.rumble(pad, low, high, seconds)`
 `input.rumble(0, 0.7, 0.3, 0.2)` shakes the motors of the pad in slot 0 (the slot `input.gamepad(i)` reads): `low` is the heavy,

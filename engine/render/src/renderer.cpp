@@ -182,6 +182,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             if (warnedCustomPass.insert(err.message).second) FA_WARN("render", "{} Hint: {}", err.message, err.hint);
         ci.bloom = bloom_from_stack(*stack);
         ci.colorFilter = stack->has(PostEffect::ColorFilter) ? std::clamp(int(stack->fx.colorFilterMode), 0, 5) : 0;
+        if (screenLive) std::swap(ci.colorFilter, ci.screenFilter);  // the screen pass runs it (render.screen)
         if (stack->any()) ci.postStack = std::move(stack);
     }
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
@@ -809,6 +810,21 @@ void Renderer::set_low_res(const render::LowResSettings& settings) {
     if (!remake) return;
     im.shadowTargetFailed = false;
     im.create_targets(im.targetW, im.targetH);
+}
+void Renderer::set_screen(const render::ScreenSettings& settings) {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    const bool offNow = settings.mode == render::ScreenMode::None;
+    // A mode that keeps no history (or none at all) frees the images it does not use; a change of mode or of what it keeps starts the history over.
+    if (offNow || render::screen_persistence(settings) <= 0.0f || settings.mode != im.screen.mode)
+        im.screenHistValid = false;
+    if (offNow) im.free_screen_targets();
+    im.screen = settings;
+    im.screenBroken = false;  // a new setting tries again (an image that could not be made is reported once)
+}
+const render::ScreenSettings& Renderer::screen() const {
+    static const render::ScreenSettings kOff;
+    return impl_ ? impl_->screen : kOff;
 }
 const render::LowResSettings& Renderer::low_res() const {
     static const render::LowResSettings kOff;
@@ -1756,6 +1772,11 @@ void Renderer::update(World& world) {
     if (!initialized()) return;
     Impl& im = *impl_;
     im.watch_world(world);  // before the cameras: a rebase between two frames has already moved them
+    // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
+    // picture is placed (the screen places the low-resolution picture itself).
+    im.screenLive = im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
+    im.screenFrame = std::uint32_t(world.frame() & 0xFFFFu);
+    if (!im.screenLive) im.screenActive = false;
     // Camera queries (world_to_screen, screen_to_world, screen_ray, camera_at) must not depend on drawing: a frame the runtime
     // does not draw (OnDemand, a test that steps without drawing) still refreshes the cameras here.
     im.lastCams = im.collect_cameras(world);

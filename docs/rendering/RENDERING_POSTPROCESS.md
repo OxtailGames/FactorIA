@@ -205,7 +205,8 @@ Things to know:
   {"id", "preset"}` applies one: without `"keep": true` the look replaces every effect of the target with exactly its own (the
   volume's shape, size and priority stay), with it only the effects the look names change. The looks are data, not code
   (`engine/runtime/data/postprocess_presets.json`): `neutral` (everything off, the way back), `cinematic`, `retro`, `noir`, `dreamy`,
-  `vivid`, `horror`, `1bit` and `handheld4` (the palette looks), built only from fields that exist. A look that names an effect this renderer does not draw
+  `vivid`, `horror`, `1bit` and `handheld4` (the palette looks), built only from fields that exist. The `retro` look is a camera effect (pixelate, posterize, lens distortion); a CRT, LCD, composite or
+  VHS display over the whole picture is the project setting `render.screen`, which no look turns on ([RENDERING_SCREENS.md](RENDERING_SCREENS.md)). A look that names an effect this renderer does not draw
   (`render.supports` says `false` with the reason: a GPU without float targets or without the depth prepass, say) still
   applies, and the answer says so: `notDrawn` lists them and `note` explains that their fields are stored and show where
   the renderer can draw them. `drawnChecked` is false when there is no renderer to ask
