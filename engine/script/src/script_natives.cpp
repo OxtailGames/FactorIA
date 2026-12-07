@@ -3015,8 +3015,10 @@ NATIVE(fset) {
             for (size_t i = 0; i < f.enumNames.size(); ++i)
                 if (to_lower(f.enumNames[i]) == s) found = static_cast<int>(i);
             if (found < 0) {
-                return throw_err(ctx, "invalid value '" + CStr(ctx, v).str() + "' for " + what + ". " +
-                                          did_you_mean(CStr(ctx, v).view(), f.enumNames));
+                std::string tail = did_you_mean(CStr(ctx, v).view(), f.enumNames);
+                for (const auto& [hintName, hint] : f.enumHints)
+                    if (to_lower(hintName) == s) tail = hint;
+                return throw_err(ctx, "invalid value '" + CStr(ctx, v).str() + "' for " + what + ". " + tail);
             }
             *static_cast<std::int32_t*>(p) = found;
             break;

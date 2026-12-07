@@ -15,6 +15,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/palette.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/core/video.h"
@@ -135,6 +136,7 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
     std::string path = value.get<std::string>();
     if (path.empty()) return;
     if (f.assetType == "mesh" && is_builtin_mesh(path)) return;
+    if (f.assetType == "palette" && builtin_palette(path)) return;  // a built-in palette name is not a file
     // "target:<name>" is the live picture of the Camera whose renderTarget is <name>, not a file (docs/RENDERING.md, "Render targets").
     if (f.assetType == "texture" && path.rfind("target:", 0) == 0) {
         Camera probe;

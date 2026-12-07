@@ -822,6 +822,10 @@ void Assets::clear() {
     textures_.clear();
     for (auto& [k, l] : luts_) destroy_lut(*l);
     luts_.clear();
+    for (auto& [k, p] : palettes_) destroy_palette(*p);
+    palettes_.clear();
+    for (auto& [k, d] : dithers_) destroy_dither(*d);
+    dithers_.clear();
     for (auto& [k, h] : hdris_) destroy_hdri(*h);
     hdris_.clear();
     probeBakes_.clear();
@@ -2266,6 +2270,13 @@ void Assets::reload(const std::string& pathIn) {
         make_generated_normal(g->first, g->second);
         ++g;
     }
+    if (auto pl = palettes_.find(path); pl != palettes_.end()) {  // a palette file: forgotten like a LUT
+        destroy_palette(*pl->second);
+        palettes_.erase(pl);
+        failures_.erase(std::remove_if(failures_.begin(), failures_.end(),
+                                       [&](const Failure& f) { return f.kind == "palette" && f.path == path; }),
+                        failures_.end());
+    }
     if (auto l = luts_.find(path); l != luts_.end()) {  // forgotten: the next frame that names it loads the new file
         destroy_lut(*l->second);
         luts_.erase(l);
@@ -2352,6 +2363,8 @@ std::size_t Assets::texture_bytes() const {
         if (g.tex) total += g.tex->bytes;
     for (const auto& [k, t] : runtime_) total += t->bytes;
     for (const auto& [k, l] : luts_) total += l->bytes;
+    for (const auto& [k, p] : palettes_) total += p->bytes;
+    for (const auto& [k, d] : dithers_) total += d->bytes;
     for (const auto& [k, h] : hdris_) total += h->bytes;
     return total;
 }

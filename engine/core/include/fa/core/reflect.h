@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -69,8 +70,11 @@ struct FieldInfo {
     std::size_t offset = 0;              // byte offset inside the owning struct
     std::string doc;                     // one or two sentences; shown to humans and AIs
     std::vector<std::string> enumNames;  // Enum: value i <-> enumNames[i] (lowercase)
+    // Enum: names that are NOT values of this field but that a caller is likely to try, each with the sentence that teaches what to
+    // use instead (shown as the hint of the "unknown value" error, in place of the "did you mean" list).
+    std::vector<std::pair<std::string, std::string>> enumHints;
     std::string
-        assetType;  // Asset: "texture" | "mesh" | "audio" | "video" | "font" | "script" | "scene" | "prefab" | "hdri" | "any"
+        assetType;  // Asset: "texture" | "mesh" | "audio" | "video" | "font" | "script" | "scene" | "prefab" | "hdri" | "palette" | "any"
     float minValue = 0.0f;  // UI/validation hint; minValue == maxValue means unbounded
     float maxValue = 0.0f;
     bool serialized = true;  // false = runtime-only state (not saved to scenes)
@@ -247,6 +251,13 @@ public:
         f.doc = doc;
         for (const char* n : names) f.enumNames.emplace_back(n);
         info_->fields.push_back(std::move(f));
+        return *this;
+    }
+
+    // Modifier of the last enum field: setting it to one of `names` fails with `hint` (a sentence that says what to use instead)
+    // rather than a spelling suggestion.
+    TypeBuilder& enum_hint(std::initializer_list<const char*> names, const char* hint) {
+        for (const char* n : names) last().enumHints.emplace_back(n, hint);
         return *this;
     }
 

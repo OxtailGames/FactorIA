@@ -1022,6 +1022,28 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 pp.settle_custom();
             }
         }
+        if (pp.fx.palette) {
+            // The nearest-colour table of the palette and, for an ordered dither, its matrix: made once and cached; a palette that
+            // cannot be loaded is logged once by the asset cache and the effect is skipped, the rest of the stack is drawn.
+            const PaletteAsset* pal = assets->palette(pp.palette);
+            if (pal && pal->view.id != 0) {
+                pp.paletteInfo.lut = pal->view;
+                pp.paletteInfo.size = pal->size;
+                pp.paletteInfo.cols = pal->cols;
+                pp.paletteInfo.colors = pal->colors;
+                if (pp.fx.palette_dithered()) {
+                    const DitherAsset* dm = assets->dither_matrix(pp.fx.paletteDither);
+                    if (dm && dm->view.id != 0) {
+                        pp.paletteInfo.dither = dm->view;
+                        pp.paletteInfo.ditherSize = dm->size;
+                    }
+                }
+            } else {
+                pp.fx.palette = false;
+                pp.palette.clear();
+                pp.settle_custom();
+            }
+        }
     }
 
     // A capture through a camera (Renderer::capture_camera): the custom passes of the camera's stack over the picture,

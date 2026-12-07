@@ -1029,7 +1029,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "temporalAA is the effect row of the same name) or effect "
          "(one per PostProcess effect: ssao, ssr, fog, sunShafts, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "
-         "vignette, sharpen, outline, pixelate, posterize, filmGrain, colorFilter, temporalAA); "
+         "vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); "
          "`backends` says on which backends "
          "the feature can ever run. `status` is \"supported\", \"planned (<milestone>)\" for an engine feature or "
          "effect the "

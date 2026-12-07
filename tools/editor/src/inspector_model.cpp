@@ -185,11 +185,18 @@ std::string command_error_text(const Json& error) {
 // ---------------------------------------------------------------------------------------------- asset fields
 bool asset_file_matches(std::string_view assetType, std::string_view relPath) {
     if (assetType == "any") return true;
+    if (assetType == "palette") {  // a palette is a small file of its own kind, or a .png of its colours
+        const std::size_t dot = relPath.rfind('.');
+        const std::string ext =
+            dot == std::string_view::npos ? std::string() : to_lower(std::string(relPath.substr(dot)));
+        return ext == ".pal" || ext == ".gpl" || ext == ".hex" || ext == ".png";
+    }
     const std::string type = asset_type_of(relPath);
     if (type != "other") return type == assetType;
     return assetType != "texture" && assetType != "audio" && assetType != "font" && assetType != "mesh" &&
            assetType != "script" && assetType != "scene" && assetType != "prefab" && assetType != "material" &&
-           assetType != "video" && assetType != "vfx" && assetType != "hdri";  // unknown type: anything
+           assetType != "video" && assetType != "vfx" && assetType != "hdri" &&
+           assetType != "palette";  // unknown type: anything
 }
 
 bool skip_project_dir(std::string_view name) {

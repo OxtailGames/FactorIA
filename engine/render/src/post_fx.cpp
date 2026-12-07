@@ -3,9 +3,20 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fa/core/dither.h"
 #include "fa/render/cube_lut.h"
 
 namespace fa::render {
+
+// PostFx::paletteDither is a DitherMethod as an int, and PaletteDither names the ordered ones in the same order.
+static_assert(int(PaletteDither::None) == int(DitherMethod::None) &&
+                  int(PaletteDither::Bayer2) == int(DitherMethod::Bayer2) &&
+                  int(PaletteDither::Bayer4) == int(DitherMethod::Bayer4) &&
+                  int(PaletteDither::Bayer8) == int(DitherMethod::Bayer8) &&
+                  int(PaletteDither::Bayer16) == int(DitherMethod::Bayer16) &&
+                  int(PaletteDither::ClusteredDot) == int(DitherMethod::ClusteredDot) &&
+                  int(PaletteDither::BlueNoise) == int(DitherMethod::BlueNoise),
+              "PaletteDither: the ordered methods of DitherMethod, in its order");
 
 namespace {
 
@@ -126,6 +137,13 @@ PostFx make_post_fx(const PostStack& stack, std::uint64_t frame, float designSca
     if (stack.has(PostEffect::Posterize)) {
         o.posterizeLevels = std::clamp(int(f.posterizeLevels), 2, 256);
         o.posterize = o.posterizeLevels < 256;
+    }
+    if (stack.has(PostEffect::Palette)) {
+        o.palette = true;
+        o.paletteDither = std::clamp(int(f.paletteDither), int(PaletteDither::None), int(PaletteDither::BlueNoise));
+        o.paletteStrength = clean(f.paletteDitherStrength, 0.0f, 1.0f, 1.0f);
+        const float cell = clean(float(std::clamp(int(f.paletteDitherScale), 1, 16)), 1.0f, 16.0f, 1.0f) * scale;
+        o.paletteCell = std::clamp(int(std::lround(cell)), 1, 4096);
     }
     return o;
 }

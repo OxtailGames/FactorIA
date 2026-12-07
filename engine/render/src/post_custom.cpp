@@ -55,6 +55,7 @@ const CustomPostPosition kCustomPostPositions[] = {
     {"after:posterize", PostSlot::AfterPosterize},
     {"before:filmGrain", PostSlot::AfterPosterize},
     {"after:filmGrain", PostSlot::AfterGrain},
+    {"before:palette", PostSlot::AfterGrain},
     {"before:colorFilter", PostSlot::AfterGrain},
 };
 const int kCustomPostPositionCount = int(sizeof(kCustomPostPositions) / sizeof(kCustomPostPositions[0]));
@@ -93,6 +94,12 @@ std::string why_refused(std::string_view side, std::string_view effect) {
                " is not a place: the pixelate is not a step of its own, it moves the position every display effect "
                "reads (the picture is blocky before and after them). A custom pass goes around the effects it is made "
                "for, e.g. \"after:outline\" or \"before:posterize\".";
+    if (e == PostEffect::Palette)
+        return at +
+               " is not a place: the palette replaces the colours of the finished picture (after the flash and fade), "
+               "so a "
+               "custom pass that ran after it would bring back colours that are not in the palette. A custom pass goes "
+               "before it, at \"before:palette\", and its colours are then replaced by the palette's.";
     return at + " is not a place: the colour filter is the last thing the frame draws, so a custom pass goes before it "
                 "(\"before:colorFilter\").";
 }

@@ -62,7 +62,7 @@ Sets the fields of the preset on the PostProcess of `id` (added when missing). B
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name): a camera, or a volume. The PostProcess is added when it has none. |
-| `preset` | string | yes | Preset name, as listed by postprocess.presets (neutral, cinematic, retro, noir, dreamy, vivid, horror). |
+| `preset` | string | yes | Preset name, as listed by postprocess.presets (neutral, cinematic, retro, noir, dreamy, vivid, horror, 1bit, handheld4). |
 | `keep` | boolean | no | true = write only the preset's fields and keep every other effect as it is; false = reset every effect to its default first. Default false. |
 
 ## `postprocess.get`
@@ -91,7 +91,7 @@ List the named post-processing looks that postprocess.apply_preset can apply.
 
 Capabilities: read
 
-A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off), cinematic, retro, noir, dreamy, vivid and horror, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
+A preset is a named set of PostProcess fields (a look). The list is data (engine/runtime/data/postprocess_presets.json): neutral (everything off), cinematic, retro, noir, dreamy, vivid, horror, 1bit and handheld4, each using only fields that exist. Result: {presets: [{name, doc, effects, fields}]}; `effects` are the effects the preset switches on, in the order they run. Example: postprocess.presets {}
 
 A preset may switch on an effect the renderer does not draw yet: apply_preset still stores its fields and says which effects are not drawn (render.supports lists the effects a renderer draws).
 

@@ -1194,6 +1194,29 @@ struct LutAsset {
         false;  // the first read or parse failed: the next ask reads the file once more before it is an error
 };
 
+// The nearest-colour table of a palette on the GPU (PostProcess.palette, post_palette.h): the slices tiled in one RGBA8 image like a LutAsset's.
+// `view` is empty when the palette could not be loaded (Assets::palette then answers null). `tick` is the drawn frame (Assets::useTick_) that
+// last asked for it: a table that no frame asks for is released (Assets::kPaletteKeepFrames).
+struct PaletteAsset {
+    std::string key;  // a built-in palette's lower-case name, or the project path of the file
+    gpu::Image image{};
+    gpu::View view{};
+    int size = 0, cols = 0, colors = 0;  // cells per channel, slices across, the palette's entries
+    std::size_t bytes = 0;
+    std::uint64_t tick = 0;
+    bool retryPending = false;  // as LutAsset: the first read or parse failure is tried once more on the next ask
+};
+
+// An ordered dither matrix on the GPU (post_palette.h dither_image): n x n RGBA8, the rank in r and g. `view` is empty when the GPU could not
+// make it.
+struct DitherAsset {
+    gpu::Image image{};
+    gpu::View view{};
+    int size = 0;
+    std::size_t bytes = 0;
+    std::uint64_t tick = 0;
+};
+
 // An equirectangular .hdr on the GPU (SceneSettings.environmentMap): RGBA16F with its whole mip chain (include/fa/render/hdri.h says what
 // the file goes through). `view` is empty when the file could not be loaded (Assets::hdri then answers null). `serial` is different for every
 // successful load, so a file that is reloaded is a different environment even at the same path.
@@ -1229,6 +1252,18 @@ public:
     // The LUT of a .cube file, loaded on first use and cached (a failed load too: one logged error, null from then on, until the file
     // changes on disk and reload() forgets it). Null for an empty path, a missing file or a malformed one.
     const LutAsset* lut(const std::string& path);
+    // The nearest-colour table of a palette (PostProcess.palette): a built-in name (docs/rendering/RENDERING_POSTPROCESS.md, "The palette") or the
+    // project path of a .pal, .gpl, .hex or .png file; an empty name is the default palette. Made on first use and cached (a failed one too:
+    // one logged error, null from then on, until the file changes on disk and reload() forgets it); released when no drawn frame has asked for
+    // it for kPaletteKeepFrames frames. Null for a name that is neither, a malformed file or a GPU that cannot make the image.
+    const PaletteAsset* palette(const std::string& nameOrPath);
+    // The matrix image of an ordered dither method (DitherMethod as an int, 1..6: bayer2 .. blueNoise); made on first use, released like the
+    // tables. Null for none or a method that is not ordered, and for a GPU that cannot make it.
+    const DitherAsset* dither_matrix(int method);
+    // Frames a palette table or a dither matrix is kept after the last frame that used it (drawn frames, not time).
+    static constexpr std::uint64_t kPaletteKeepFrames = 120;
+    // The number of palette tables and dither matrices alive (the tests check that they are released with the effect).
+    std::size_t palette_resources() const;
     // The HDRI of a .hdr file, loaded on first use and cached like a LUT (a failed load too: one logged error, null from then on, until the
     // file changes on disk and reload() forgets it). Null for an empty path, a missing or malformed file, or a GPU that cannot filter RGBA16F.
     const HdriAsset* hdri(const std::string& path);
@@ -1458,6 +1493,11 @@ private:
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> textures_;
     std::unordered_map<std::string, std::unique_ptr<LutAsset>> luts_;
     void destroy_lut(LutAsset& l);
+    std::unordered_map<std::string, std::unique_ptr<PaletteAsset>> palettes_;
+    std::unordered_map<int, std::unique_ptr<DitherAsset>> dithers_;
+    void destroy_palette(PaletteAsset& p);
+    void destroy_dither(DitherAsset& d);
+    void drop_idle_palettes();  // begin_material_frame: releases what no frame asked for lately
     std::unordered_map<std::string, std::unique_ptr<HdriAsset>> hdris_;
     std::uint64_t hdriSerial_ = 0;
     std::unordered_map<std::string, std::unique_ptr<ProbeBakeAsset>> probeBakes_;

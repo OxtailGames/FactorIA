@@ -43,6 +43,11 @@ enum class SsaoQuality : std::int32_t { Low, Medium, High, Ultra };
 // own motion only, from the depth.
 enum class MotionBlurMode : std::int32_t { Object, Camera };
 
+// PostProcess.paletteDither: the ordered dither that spreads the palette's colours over the picture (docs/rendering/
+// RENDERING_POSTPROCESS.md, "The palette"). The names are the ordered methods of fa/core/dither.h in the same order; the error-diffusion
+// ones (floydSteinberg, atkinson, ...) are sequential, so they are image tools only.
+enum class PaletteDither : std::int32_t { None, Bayer2, Bayer4, Bayer8, Bayer16, ClusteredDot, BlueNoise };
+
 // The effects of the stack in the canonical ORDER they run in, written once. Everything up to Bloom works on scene-linear HDR
 // colour (before the tonemap); Tonemap brings it to the display range; the rest work on the display-referred picture.
 // Why this order: ambient occlusion, reflections, fog and sun shafts belong to the lighting of the scene; the exposure scales
@@ -50,8 +55,9 @@ enum class MotionBlurMode : std::int32_t { Object, Camera };
 // the lit, exposed HDR picture before anything blurs it (a blur before it would be smeared by the history); depth of field and the blurs (motion, radial) act on the
 // scene before the lens effects (distortion, chromatic aberration) and the bloom, which glows from what the lens shows; the
 // tonemap and the colour grading make the picture; vignette, sharpen, outline, pixelate and posterize are then looks drawn on
-// the finished picture; grain goes over everything but the colour filter, which stays the LAST pass (the accessibility filter
-// is the last pass of the frame, HUD included).
+// the finished picture; grain goes over everything but the palette and the colour filter; the palette (every colour of the picture
+// replaced by the nearest of a small set) comes after the grain so that the picture ends in exactly the palette's colours, and the
+// colour filter stays the LAST pass (the accessibility filter is the last pass of the frame, HUD included).
 enum class PostEffect : std::int32_t {
     Ssao,
     Ssr,
@@ -73,6 +79,7 @@ enum class PostEffect : std::int32_t {
     Pixelate,
     Posterize,
     FilmGrain,
+    Palette,
     ColorFilter,
     Count
 };
@@ -100,6 +107,7 @@ inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder
                                                                                     "pixelate",
                                                                                     "posterize",
                                                                                     "filmGrain",
+                                                                                    "palette",
                                                                                     "colorFilter"};
 
 constexpr std::string_view post_effect_name(PostEffect e) { return kPostEffectOrder[std::size_t(e)]; }
@@ -191,6 +199,14 @@ struct PostProcess {
     bool filmGrainAnimated = true;    // a new pattern each frame (from the frame number, so a run is reproducible)
     float filmGrainLuminanceResponse =
         0.8f;  // 0..1: 0 = the same grain everywhere, 1 = none in pure black and pure white
+
+    // --- palette: every colour of the picture replaced by the nearest colour of a small palette, with an ordered dither (M80) -------
+    bool paletteEnabled = false;
+    std::string palette =
+        "handheld4";  // a built-in palette name or the project path of a .pal, .gpl, .hex or .png palette
+    PaletteDither paletteDither = PaletteDither::Bayer4;
+    float paletteDitherStrength = 1.0f;   // 0..1: how much of the dither's spread is applied (0 = nearest colour only)
+    std::int32_t paletteDitherScale = 1;  // design pixels per dither cell (1 = a cell per pixel)
 
     // --- lensDistortion: a barrel or pincushion lens ----------------------------------------------------------------------
     bool lensDistortionEnabled = false;
