@@ -122,7 +122,7 @@ default**, and off allocates nothing and draws what a build without the feature 
 ```
 
 `window.lowRes` in scripts reads and sets the same object (a partial object changes only its keys; a wrong one throws with the
-valid values and changes nothing). Every key is optional:
+valid values and changes nothing). Every key is optional. The editor's game view draws the same look as the game (low resolution and display screen are looks of the game, so the author sees what the player sees); only the dynamic resolution is left out there, because it follows the frame time of the editor:
 
 | Key | Values | Meaning |
 |---|---|---|
@@ -146,7 +146,7 @@ How it combines with the rest:
   low resolution's, use `hud` `low`, `scaling` `stretch`, or a design size with the low resolution's aspect.
 - **Captures**: a screenshot or a recording is the size of the drawn picture (width x height with `hud` `low`, the design size
   with `hud` `native`); one taken at a scale (`scale`, `--render-scale`, the video recorder) is drawn without the low resolution, as
-  a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture.
+  a picture of that many pixels. `game.render_stats` reports `width` and `height` of the low-resolution picture. A recording at scale 1 shows the look and keeps the size of its first frame: if `window.lowRes` or `window.screen` changes the picture's size mid-run, the video stops with a message in the report (the run goes on).
 - **Cost**: the game is drawn at a smaller size, so it is cheaper; `hud` `native` adds one image of the design size.
 
 `render.supports` with `lowRes` is `supported` on every GPU backend (the sharp-bilinear filter is arithmetic on the texture

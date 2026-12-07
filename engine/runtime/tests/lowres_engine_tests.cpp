@@ -223,6 +223,41 @@ TEST_CASE("the project's low resolution is applied when the engine starts, and e
     e.shutdown();
 }
 
+TEST_CASE(
+    "without a renderer the caps say what a player would see: low resolution follows the scale that will be used") {
+    TempProject p("nogfx", R"(, "render": { "lowRes": { "enabled": true, "width": 256, "height": 224 } })");
+    EngineConfig c = cfg(p);
+    c.graphics = false;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    REQUIRE(e.renderer() == nullptr);
+    CHECK(e.upscaler_caps().lowRes);
+    // The only scale a run without a renderer can hold is the player's option (a size cannot be held: hold_render_scale refuses), and the
+    // low resolution wins over it, as it does with a renderer.
+    CHECK(eval(e, "window.renderScale = 0.5; window.renderScale") == 0.5);
+    CHECK(e.upscaler_caps().lowRes);
+    CHECK(eval(e, "window.upscaler.effectiveMode") == "stretch");
+    std::string why;
+    CHECK_FALSE(e.hold_render_scale(0.5, &why));  // a size needs a renderer
+    CHECK(e.upscaler_caps().lowRes);
+    e.shutdown();
+}
+
+TEST_CASE("the editor's game view shows the game's low resolution (only the dynamic resolution is left out there)") {
+    TempProject p("editor", R"(, "render": { "lowRes": { "enabled": true, "width": 256, "height": 224 } })");
+    EngineConfig c = cfg(p);
+    c.editorMode = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    REQUIRE(e.renderer() != nullptr);
+    CHECK(e.renderer()->low_res().enabled);
+    CHECK(e.renderer()->render_width() == 256);
+    CHECK(e.renderer()->render_height() == 224);
+    e.shutdown();
+}
+
 TEST_CASE("low resolution: a capture is the low-resolution picture (hud low), off draws what a build without the "
           "feature draws") {
     TempProject plain("plain_image");

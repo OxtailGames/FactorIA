@@ -622,6 +622,12 @@ TEST_CASE("templates: every template's tests pass on the engine that factoria te
                     if (c.file == "tests/level.test.js" && c.passed) ++levelChecks;
                 CHECK(levelChecks == 2);
             }
+            if (std::string(name).starts_with("retro-")) {
+                // The scenes are saved in scene.save's format, so `factoria validate` on a fresh project prints no "formatted by hand" note.
+                auto fmt = session->registry().call("scene.format", fa::Json{{"check", true}});
+                REQUIRE_MESSAGE(fmt.ok, fmt.error.dump());
+                CHECK_MESSAGE(fmt.result["notCanonical"].empty(), fmt.result.dump());
+            }
             for (const auto& e : session->engine().scripts().errors()) MESSAGE(e.to_string());
             CHECK(session->engine().scripts().errors().empty());
         }

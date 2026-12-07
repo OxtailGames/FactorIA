@@ -219,6 +219,32 @@ TEST_CASE("run_headless: --record-video of a silent run has no audio stream; bad
     CHECK(report["error"].get<std::string>().find("scale") != std::string::npos);
 }
 
+TEST_CASE("run_headless: --record-video stops, with a message, when window.lowRes or window.screen change the "
+          "picture's size mid-recording") {
+    const char* scene = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{"clearColor":"#203040"}}},
+  {"id":"go","components":{"Transform":{},"Script":{"path":"scripts/flip.js"}}}]})";
+    Project p("flip", scene);
+    p.write("scripts/flip.js", R"(import { Behaviour, window } from "factoria";
+export default class Flip extends Behaviour {
+  onUpdate() {
+    this.n = (this.n || 0) + 1;
+    if (this.n == 2) { window.lowRes = { enabled: true, width: 64, height: 48 }; window.screen = { mode: "crt" }; }
+  }
+})");
+    EngineConfig c = p.config();
+    HeadlessRunOptions o;
+    o.frames = 5;
+    o.videoOutPath = (p.dir / "flip.avi").generic_string();
+    Json report;
+    CHECK(run_headless(c, o, &report) == 2);  // the run goes on, and the report says why the video stopped
+    const std::string text = report.dump();
+    CHECK(text.find("keeps the size of its first frame") != std::string::npos);
+    CHECK(text.find("window.lowRes") != std::string::npos);
+    CHECK(text.find("started at 320x180") !=
+          std::string::npos);  // the size of the first frame is the one the video keeps
+}
+
 TEST_CASE("run_headless: --record-video keeps memory flat (every frame goes to the spool file, none stays in memory)") {
     // LL/FB-0802: a recording of 1480 frames at 1080p took 4.4 GB, because on macOS every read-back kept its command buffer
     // (one frame of pixels) alive. 150 frames at 1280x720 are 3.7 MB each: kept, they would add more than 500 MB.

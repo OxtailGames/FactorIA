@@ -715,6 +715,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     AviWriter avi;
     std::string aviPath;  // where the AVI is written: the output itself, or a temporary one that ffmpeg converts
     bool videoFailed = false;
+    int videoW = 0, videoH = 0;                            // the size of the first frame: the size of the whole video
     const auto video_fail = [&](const std::string& why) {  // the report says why; the video stops, the run goes on
         replayProblems.push_back("video: " + why);
         videoFailed = true;
@@ -815,7 +816,23 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
             std::string verr;
             if (!engine.capture_scaled(frameImg, options.renderScale, &verr)) {
                 video_fail("frame " + std::to_string(f) + ": " + verr);
+            } else if (avi.frame_count() > 0 && (frameImg.width != videoW || frameImg.height != videoH)) {
+                // One AVI has one frame size. At --render-scale 1 the recording shows the game's look (render.lowRes, render.screen), so
+                // a script or a menu that changes window.lowRes or window.screen mid-run changes the picture's size: the video stops.
+                video_fail(
+                    "frame " + std::to_string(f) + " is " + std::to_string(frameImg.width) + "x" +
+                    std::to_string(frameImg.height) + " but the video started at " + std::to_string(videoW) + "x" +
+                    std::to_string(videoH) +
+                    ". A video keeps the size of its first frame, so window.lowRes, window.screen "
+                    "and the design size must not change the picture's size during a recording (record at "
+                    "--render-scale "
+                    "other than 1 to draw without the low resolution and the display screen). The video stops here (" +
+                    std::to_string(avi.frame_count()) + " frames); the run goes on.");
             } else {
+                if (avi.frame_count() == 0) {
+                    videoW = frameImg.width;
+                    videoH = frameImg.height;
+                }
                 if (avi.frame_count() == 0)
                     if (auto b = avi.begin(aviPath, frameImg.width, frameImg.height, 1.0 / engine.fixed_dt()); !b.ok())
                         video_fail(b.error().to_string());
