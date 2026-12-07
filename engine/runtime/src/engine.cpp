@@ -1925,11 +1925,13 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
     } guard{I, scale != I.heldScale};
     if (guard
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
+        I.renderer->begin_resolution_update();  // low resolution off and the new scale: the targets are made once
         I.renderer->set_low_res(
             {});  // a screenshot at a scale is that many pixels of the design: the low resolution is off for it (ScaleGuard)
         I.renderer->set_screen({});  // likewise the display screen (ScaleGuard)
         I.renderer->set_upscale_stage(false);
         I.renderer->set_render_scale(float(scale));
+        I.renderer->end_resolution_update();
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame

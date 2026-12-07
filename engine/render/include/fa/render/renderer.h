@@ -467,7 +467,8 @@ public:
     // Between begin_resolution_update and end_resolution_update, set_low_res and set_render_scale only record what changed and the targets are
     // made again once, at the end (one change of the picture's size, one rebuild: turning the low resolution off and setting the scale in the
     // same step would make the images twice). Calls nest; nothing is made again when nothing needs it. Reading render_width() inside the pair
-    // gives the old size.
+    // gives the old size. Every begin needs its end before the next frame is drawn: a frame drawn inside the pair uses the old images, and a
+    // begin left open means the targets are never made again.
     void begin_resolution_update();
     void end_resolution_update();
     // Display screens (fa/render/screen.h, M80.3, docs/rendering/RENDERING_SCREENS.md): one output-size pass at the very end of the frame (after the
