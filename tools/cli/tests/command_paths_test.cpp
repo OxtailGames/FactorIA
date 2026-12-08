@@ -212,9 +212,10 @@ Json extra_arguments(const std::string& name) {
         {"sfx.preset", Json::parse(R"({"name":"coin"})")},
         {"world.bake_hlod", Json::parse(R"({"entity":"block"})")},
         {"vector.to_rig", Json::parse(R"({"source":"assets/art/hero.svg"})")},
+        {"vector.trace", Json::parse(R"({"image":"assets/art/hero.png"})")},
     };
-    if (name.rfind("vector.", 0) == 0 &&
-        name != "vector.to_rig")  // the SVG comes from `svg`: `source`, `document` and `out` are free
+    if (name.rfind("vector.", 0) == 0 && name != "vector.to_rig" &&
+        name != "vector.trace")  // the SVG comes from `svg`: `source`, `document` and `out` are free
         return Json::parse(R"({"svg":"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>"})");
     const auto it = extra.find(name);
     return it == extra.end() ? Json::object() : it->second;

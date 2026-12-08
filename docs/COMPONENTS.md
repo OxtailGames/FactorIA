@@ -11420,6 +11420,36 @@ JOINTS: a shape with the id <part>-pivot (or <part>_pivot) anywhere in the SVG m
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the pictures for the provenance record. Default CC0-1.0. |
 
+### `vector.trace` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Trace a picture into an SVG: one filled group per colour, curves fitted to the outlines.
+
+Capabilities: read, writeProject
+
+Turns a raster picture (a rough illustration, a generated image, a sprite) into an SVG you can edit with the vector.* commands. The colours are reduced to `colours` (a count picked in OKLab, or your own list of #rrggbb), regions smaller than `minArea` pixels are merged into the neighbour they touch most, and every outline (holes included) is fitted with lines and cubic Beziers within `tolerance` pixels. The SVG has one <g id="colour-<n>" fill="#rrggbb"> per colour, largest area first; one SVG unit is one pixel. Writes `out` (default: the picture's name with .svg; an existing file needs overwrite: true), or with dryRun: true only returns `svg`. Result: `layers`, `paths`, `nodes`, `colourMatch`, a preview as `$image` and `nextSteps`. Example: {"image": "assets/art/hero.png", "colours": 6, "tolerance": 0.6}. Docs: docs.read VECTOR (Trace an image).
+
+A picture with fewer colours than `colours` keeps its own. The stairs of slanted or curved edges are smoothed (`smooth: false` keeps every pixel corner, for hard pixel art); corners turning more than `cornerAngle` degrees stay sharp; pixels with alpha below `alphaThreshold` stay empty. Each layer also covers the colours painted after it, so touching colours share one edge and no hairline gap shows. Each connected piece is a <path id="colour-<n>-<m>"> with its holes (fill-rule evenodd). The result also has `speckles` merged, `tolerance`, and `colourMatch` (the share of pixels that have their colour when the SVG is drawn back at the picture's size). Pictures up to 2048 x 2048 pixels, at most 64 colours and 500000 nodes: past that the call fails and says what to change.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | no | The project-relative picture to trace (PNG, JPG, BMP or TGA), e.g. "assets/art/hero.png". Give exactly one of `image`, `source` (the same) and `document`. Path the command reads. |
+| `source` | string | no | The same as `image`. Path the command reads. |
+| `document` | string | no | A project-relative *.image.json document: its flattened picture is traced. Path the command reads. |
+| `colours` | any | no | How many colours to keep (1 to 64), or the list of colours to use: ["#102a43", "#f0b429"]. Default 8. With a count, a picture with fewer colours keeps its own; with a list, every opaque pixel takes the nearest listed colour. |
+| `tolerance` | number | no | The largest distance, in pixels of the picture (one SVG unit), between the fitted curves and the smoothed pixel outline: 0.05 to 20. Default 0.5; a larger one gives fewer nodes. |
+| `minArea` | integer | no | Regions of fewer pixels than this are merged into the neighbour they share the longest border with (0 or 1 keeps them all). Default 4. |
+| `cornerAngle` | number | no | Degrees of direction change (1 to 89) above which a vertex stays a sharp corner instead of being smoothed into a curve. Default 28. |
+| `alphaThreshold` | integer | no | Pixels with alpha below this are "no colour" and stay empty. Default 128. |
+| `smooth` | boolean | no | Smooth the stairs of slanted and curved pixel edges before fitting. false keeps every pixel corner (hard pixel art) and gives more nodes. Default true. |
+| `measure` | boolean | no | Draw the SVG back at the picture's size and report `colourMatch`. Default true. |
+| `out` | string | no | The .svg file to write, project-relative. Default: the picture's path with .svg. An existing file needs overwrite: true. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it already exists. Default false. |
+| `dryRun` | boolean | no | Trace and preview without writing anything; the SVG comes back in `svg`. Default false. |
+| `preview` | boolean | no | false skips the preview picture (`$image`). Default true. |
+| `previewSize` | integer | no | The longer side of the preview picture returned as `$image`, in pixels. Default 512. |
+
 ### `vector.transform` (modifies state)
 
 Since 0.16.0.

@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "fa/core/fs.h"
@@ -427,6 +428,229 @@ Result<Palette> palette_from_image(const Image& image, std::string_view file) {
             std::format("{} has no opaque pixels, so it holds no colours", where(file)),
             "Pixels with alpha below 128 are not colours of the palette; use a picture with opaque pixels.");
     return p;
+}
+
+// ---- N-colour quantization ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// OKLab on an integer grid: 1/65536 per unit, so every later step is integer maths in a fixed order.
+constexpr double kLabScale = 65536.0;
+
+struct QEntry {
+    std::uint32_t key = 0;  // r << 16 | g << 8 | b
+    std::int64_t count = 0;
+    std::int64_t c[3] = {0, 0, 0};  // L, a, b on the grid
+};
+
+std::int64_t div_round(std::int64_t n, std::int64_t d) {  // d > 0, half away from zero
+    return n >= 0 ? (2 * n + d) / (2 * d) : -((-2 * n + d) / (2 * d));
+}
+
+std::uint64_t splitmix64(std::uint64_t x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+std::int64_t dist2(const std::int64_t* a, const std::int64_t* b) {
+    const std::int64_t dl = a[0] - b[0], da = a[1] - b[1], db = a[2] - b[2];
+    return dl * dl + da * da + db * db;
+}
+
+std::uint32_t rgb_from_oklab_grid(const std::int64_t* c) {
+    const double L = double(c[0]) / kLabScale, a = double(c[1]) / kLabScale, b = double(c[2]) / kLabScale;
+    const double l_ = L + 0.3963377774 * a + 0.2158037573 * b, m_ = L - 0.1055613458 * a - 0.0638541728 * b,
+                 s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    const double lin[3] = {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                           -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                           -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s};
+    std::uint32_t out = 0;
+    for (double v : lin) {
+        v = v < 0 ? 0 : v > 1 ? 1 : v;
+        const double e = v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
+        out = out << 8 | std::uint32_t(std::lround(std::clamp(e, 0.0, 1.0) * 255.0));
+    }
+    return out;
+}
+
+}  // namespace
+
+Palette quantize_colours(const Image& image, int maxColours, std::uint64_t seed, int alphaThreshold, int refineRounds) {
+    Palette result;
+    const std::size_t want = std::size_t(std::clamp(maxColours, 1, int(kMaxPaletteColors)));
+    const int threshold = std::clamp(alphaThreshold, 0, 255);
+    const std::size_t pixels =
+        image.empty() ? 0 : std::min(image.rgba.size() / 4, std::size_t(image.width) * std::size_t(image.height));
+    std::unordered_map<std::uint32_t, std::int64_t> histogram;
+    for (std::size_t i = 0; i < pixels; ++i) {
+        const std::uint8_t* px = &image.rgba[i * 4];
+        if (px[3] < threshold) continue;
+        ++histogram[std::uint32_t(px[0]) << 16 | std::uint32_t(px[1]) << 8 | px[2]];
+    }
+    std::vector<QEntry> e;
+    e.reserve(histogram.size());
+    for (const auto& [key, count] : histogram) {
+        QEntry q;
+        q.key = key;
+        q.count = count;
+        e.push_back(q);
+    }
+    std::sort(e.begin(), e.end(), [](const QEntry& a, const QEntry& b) { return a.key < b.key; });
+    if (e.empty()) return result;
+    auto push_colour = [&](std::uint32_t key) {
+        result.colors.push_back({std::uint8_t(key >> 16), std::uint8_t(key >> 8), std::uint8_t(key), 255});
+    };
+    if (e.size() <= want) {
+        std::stable_sort(e.begin(), e.end(), [](const QEntry& a, const QEntry& b) { return a.count > b.count; });
+        for (const QEntry& q : e) push_colour(q.key);
+        return result;
+    }
+    for (QEntry& q : e) {
+        const auto lab = oklab_from_bytes(std::uint8_t(q.key >> 16), std::uint8_t(q.key >> 8), std::uint8_t(q.key));
+        for (int k = 0; k < 3; ++k) q.c[k] = std::int64_t(std::llround(lab[std::size_t(k)] * kLabScale));
+    }
+
+    // Median cut: boxes are runs of `e`; the box with the most weight x widest extent is cut at its weighted median.
+    struct Box {
+        std::size_t begin, end;
+    };
+    std::vector<Box> boxes{{0, e.size()}};
+    auto extent = [&](const Box& b, int& axis, std::int64_t& weight) {
+        std::int64_t lo[3], hi[3];
+        weight = 0;
+        for (int k = 0; k < 3; ++k) lo[k] = hi[k] = e[b.begin].c[k];
+        for (std::size_t i = b.begin; i < b.end; ++i) {
+            weight += e[i].count;
+            for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], e[i].c[k]), hi[k] = std::max(hi[k], e[i].c[k]);
+        }
+        axis = 0;
+        std::int64_t widest = hi[0] - lo[0];
+        for (int k = 1; k < 3; ++k)
+            if (hi[k] - lo[k] > widest) widest = hi[k] - lo[k], axis = k;
+        return widest;
+    };
+    while (boxes.size() < want) {
+        std::size_t pick = boxes.size();
+        std::int64_t bestPriority = 0;
+        int pickAxis = 0;
+        std::int64_t pickWeight = 0;
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            if (boxes[i].end - boxes[i].begin < 2) continue;
+            int axis = 0;
+            std::int64_t weight = 0;
+            const std::int64_t widest = extent(boxes[i], axis, weight);
+            const std::int64_t priority = widest > 0 ? std::min<std::int64_t>(weight, INT64_MAX >> 20) * widest : 0;
+            if (priority > bestPriority) bestPriority = priority, pick = i, pickAxis = axis, pickWeight = weight;
+        }
+        if (pick == boxes.size()) break;  // nothing left that two colours could split
+        const Box b = boxes[pick];
+        std::sort(e.begin() + std::ptrdiff_t(b.begin), e.begin() + std::ptrdiff_t(b.end),
+                  [pickAxis](const QEntry& x, const QEntry& y) {
+                      return x.c[pickAxis] != y.c[pickAxis] ? x.c[pickAxis] < y.c[pickAxis] : x.key < y.key;
+                  });
+        // The cut that leaves the least spread on both sides (the largest Wl * Wr / W * (meanR - meanL)^2). The means are rounded to
+        // the grid first, so the only floating-point maths is a product and a division of exact integers: the same on every CPU.
+        std::int64_t total = 0;
+        for (std::size_t i = b.begin; i < b.end; ++i) total += e[i].count * e[i].c[pickAxis];
+        std::size_t split = 0;
+        double bestGain = 0;
+        std::int64_t wl = 0, sl = 0;
+        for (std::size_t i = b.begin; i + 1 < b.end; ++i) {
+            wl += e[i].count;
+            sl += e[i].count * e[i].c[pickAxis];
+            const std::int64_t d = div_round(total - sl, pickWeight - wl) - div_round(sl, wl);
+            const double gain = double(wl) * double(pickWeight - wl) / double(pickWeight) * double(d) * double(d);
+            if (gain > bestGain) bestGain = gain, split = i + 1;
+        }
+        if (split == 0) {  // no cut separates the means: halve the weight
+            std::int64_t cum = 0;
+            split = b.begin + 1;
+            for (std::size_t i = b.begin; i < b.end; ++i) {
+                cum += e[i].count;
+                if (cum * 2 >= pickWeight) {
+                    split = i + 1;
+                    break;
+                }
+            }
+            split = std::clamp(split, b.begin + 1, b.end - 1);
+        }
+        boxes[pick] = {b.begin, split};
+        boxes.push_back({split, b.end});
+    }
+
+    // k-means from the box means.
+    const std::size_t k = boxes.size();
+    std::vector<std::array<std::int64_t, 3>> centre(k);
+    for (std::size_t i = 0; i < k; ++i) {
+        std::int64_t sum[3] = {0, 0, 0}, weight = 0;
+        for (std::size_t j = boxes[i].begin; j < boxes[i].end; ++j) {
+            weight += e[j].count;
+            for (int a = 0; a < 3; ++a) sum[a] += e[j].count * e[j].c[a];
+        }
+        for (int a = 0; a < 3; ++a) centre[i][std::size_t(a)] = div_round(sum[a], weight);
+    }
+    std::vector<std::size_t> owner(e.size(), k);
+    std::vector<std::int64_t> weightOf(k, 0);
+    auto assign = [&]() {
+        bool moved = false;
+        for (std::size_t i = 0; i < e.size(); ++i) {
+            std::size_t best = 0;
+            std::int64_t bestD = dist2(e[i].c, centre[0].data());
+            for (std::size_t j = 1; j < k; ++j) {
+                const std::int64_t d = dist2(e[i].c, centre[j].data());
+                if (d < bestD) bestD = d, best = j;
+            }
+            if (owner[i] != best) owner[i] = best, moved = true;
+        }
+        return moved;
+    };
+    assign();
+    for (int round = 0; round < std::clamp(refineRounds, 0, 64); ++round) {
+        std::vector<std::array<std::int64_t, 3>> sum(k, {0, 0, 0});
+        std::fill(weightOf.begin(), weightOf.end(), 0);
+        for (std::size_t i = 0; i < e.size(); ++i) {
+            weightOf[owner[i]] += e[i].count;
+            for (std::size_t a = 0; a < 3; ++a) sum[owner[i]][a] += e[i].count * e[i].c[a];
+        }
+        for (std::size_t j = 0; j < k; ++j) {
+            if (weightOf[j] > 0) {
+                for (std::size_t a = 0; a < 3; ++a) centre[j][a] = div_round(sum[j][a], weightOf[j]);
+                continue;
+            }
+            // an empty cluster takes the colour that is the farthest from its own centre (seed picks among equals)
+            std::int64_t far = -1;
+            std::vector<std::size_t> ties;
+            for (std::size_t i = 0; i < e.size(); ++i) {
+                const std::int64_t d = dist2(e[i].c, centre[owner[i]].data());
+                if (d > far)
+                    far = d, ties.assign(1, i);
+                else if (d == far)
+                    ties.push_back(i);
+            }
+            const std::size_t at = ties[std::size_t(splitmix64(seed + std::uint64_t(round) * 977 + j) % ties.size())];
+            for (std::size_t a = 0; a < 3; ++a) centre[j][a] = e[at].c[a];
+        }
+        if (!assign()) break;
+    }
+    std::fill(weightOf.begin(), weightOf.end(), 0);
+    for (std::size_t i = 0; i < e.size(); ++i) weightOf[owner[i]] += e[i].count;
+    struct Out {
+        std::int64_t weight;
+        std::uint32_t key;
+    };
+    std::vector<Out> out;
+    for (std::size_t j = 0; j < k; ++j)
+        if (weightOf[j] > 0) out.push_back({weightOf[j], rgb_from_oklab_grid(centre[j].data())});
+    std::sort(out.begin(), out.end(),
+              [](const Out& a, const Out& b) { return a.weight != b.weight ? a.weight > b.weight : a.key < b.key; });
+    for (const Out& o : out) {
+        const PaletteColor c{std::uint8_t(o.key >> 16), std::uint8_t(o.key >> 8), std::uint8_t(o.key), 255};
+        if (std::find(result.colors.begin(), result.colors.end(), c) == result.colors.end()) result.colors.push_back(c);
+    }
+    return result;
 }
 
 Result<Palette> load_palette(Bytes bytes, std::string_view pathHint) {
