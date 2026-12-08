@@ -35,6 +35,8 @@ using RigBoneSet = std::bitset<kRigBoneCapacity>;  // a set of bones by index (w
 // What a chain may have: segments per chain and chains per `count` (a skirt, the width of a cape).
 inline constexpr int kRigChainMaxSegments = 16;
 inline constexpr int kRigChainMaxCount = 32;
+inline constexpr std::size_t kRigChainNameMax =
+    30;  // longest chain name: the bone names `<name>_<strand>_<segment>_l` stay valid
 
 // One problem of a document: where (a JSON pointer such as "/options/spine"), what is wrong, and how to fix it.
 struct RigIssue {
@@ -92,6 +94,13 @@ struct RigChain {
     bool mirror = false;  // make `_l` / `_r` pairs mirrored across the symmetry plane (ears); `count` is then per side
     std::string pointer;  // "/chains/0": where the document says it
 };
+
+// The name a chain gives its bones: `name`, or the part's name in lowercase letters, digits and underscores when the document leaves it out.
+std::string rig_chain_name(const RigChain& chain);
+// How many bones the chain adds to the rig: segments * count, doubled by `mirror`.
+int rig_chain_bone_count(const RigChain& chain);
+// The bone of strand `strand` (0-based), segment `segment` (1-based) of the chain: `<name>_<strand>_<segment>`, plus `_l` or `_r` (`side`) when it mirrors.
+std::string rig_chain_bone_name(const RigChain& chain, int strand, int segment, char side = 0);
 
 struct RigDoc {
     std::string doc;    // what the rig is for

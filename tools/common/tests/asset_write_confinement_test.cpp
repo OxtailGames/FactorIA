@@ -306,6 +306,8 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "model.texture",
                              "model.uv",
                              "rig.fit",
+                             "rig.add_chain",
+                             "rig.remove_chain",
                              "rig.bake",
                              "skin3d.auto",
                              "anim3d.set_keys",
