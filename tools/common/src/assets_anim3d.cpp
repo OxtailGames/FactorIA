@@ -1141,6 +1141,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
     const std::string kUndoNote =
         " The result carries `undo`: {command: \"anim3d.restore\", args} puts the whole clip file back as it was (or "
         "deletes a file this call created), which is how the editor undoes it.";
+    Json kind_names = Json::array();  // the generator table is the one list of kinds
+    for (const std::string& k : anim3d_generator_kinds()) kind_names.push_back(k);
     const Json rigProp = path_property(
         "read", "The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative.");
     const Json pathProp = path_property("write", "The 3D clip file, project-relative, ending in .anim.json.");
@@ -1154,8 +1156,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.generators";
         info.category = "anim";
         info.readOnly = true;
-        info.summary = "List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit) with "
-                       "their parameters, ranges and defaults.";
+        info.summary = "List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit, jump, "
+                       "attack, crouch, death, fall) with their parameters, ranges and defaults.";
         info.description = "The catalog behind anim3d.generate: for each kind what it makes, the rig templates it fits "
                            "and every parameter with its meaning, default and range. Defaults that scale with the leg "
                            "are written as 'N x leg' (the leg is hip to ankle "
@@ -1289,14 +1291,18 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.generate";
         info.category = "anim";
         info.readOnly = false;  // it writes a clip, and assets.regenerate only runs commands that write
-        info.summary = "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
-                       "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
-                       "reactions. Planted feet do not slide.";
+        info.summary =
+            "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
+            "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
+            "reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.";
         info.description =
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "
             "gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a "
-            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles). `params` "
+            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), jump "
+            "(crouch, take-off, arc, landing; events takeoff and land), attack (chop or lunge, event hit at "
+            "the strike), crouch (down and hold), death (collapse to the ground), fall (an airborne loop). "
+            "`params` "
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "
@@ -1314,9 +1320,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
              {"properties",
               obj({{"rig", rigProp},
                    {"kind",
-                    Json::object({{"type", "string"},
-                                  {"enum", Json::array({"walk", "run", "trot", "gallop", "idle", "swing", "hit"})},
-                                  {"description", "What to generate."}})},
+                    Json::object({{"type", "string"}, {"enum", kind_names}, {"description", "What to generate."}})},
                    {"params", obj_prop("The kind's parameters (anim3d.generators lists them): strideLength, cadence, "
                                        "bounce, armSwing, fps...")},
                    {"out",

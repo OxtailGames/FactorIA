@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.46](chang
 
 ## Unreleased
 
+- **Generated jump, attack, crouch, death and fall (M82).** `anim3d.generate` makes five more kinds on the humanoid, quadruped and bird templates: `jump` (crouch, take-off, arc, landing with the feet planted; events `takeoff` and `land`), `attack` (`variant` `chop` or `lunge`, the `hit` event at the strike: the wolf bite and the warden chop of Kindlewatch), `crouch` (a held loop or a descent), `death` (collapse and lie on the ground, any `direction`) and `fall` (an airborne loop). Clips with elbows bent near 90 degrees no longer swing through the other Euler triple between keys. A rig of another template gets an error that names the templates that can.
+
 ## 0.47.0
 
 Cleaner art from rough sources (M81): `image.detect_pixel_grid` and `image.to_pixel_art {pixelSize: "auto"}` turn upscaled or blurred pixel art back into clean cells, `image.clean_edges` and `image.remove_background` take the halo and a flat background off a cut-out (and `assets.check_art` offers them as a `fix`), `image.sheet_from_video` and `image.sheet_fix` make an even, looping sprite sheet from a video or a rough sheet, `vector.trace` turns a flat picture into an SVG, model documents get `knobs` and `model.variants` with a review sheet to pick from, and `assets.directions_from_image` draws every facing of a character from one illustration and says how far each one drifted. The editor has buttons for all of it and the AI guide a recipe (9.23.1).

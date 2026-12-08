@@ -83,6 +83,25 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
     }
 }
 
+TEST_CASE("anim3d.generate writes the whole-body action kinds: jump, attack, crouch, death and fall") {
+    RigProject p;
+    for (const char* kind : {"jump", "attack", "crouch", "death", "fall"}) {
+        const std::string out = std::string("anim/hero_") + kind + ".anim.json";
+        const Json r = p.ok("anim3d.generate", {{"rig", kHero}, {"kind", kind}, {"out", out}});
+        INFO(kind);
+        CHECK(r["kind"] == kind);
+        CHECK(r["tracks"].get<int>() > 3);
+        const Json info = p.ok("anim3d.info", {{"path", out}, {"rig", kHero}});
+        CHECK(info["rigCheck"]["ok"] == true);
+    }
+    const Json jump = p.clip("anim/hero_jump.anim.json");
+    CHECK(jump["events"].size() == 2);
+    CHECK(jump["contacts"].size() >= 4);
+    CHECK(contains(
+        p.error_text("anim3d.generate", {{"rig", kHero}, {"kind", "death"}, {"params", {{"direction", "sideways"}}}}),
+        "left"));
+}
+
 TEST_CASE("anim3d.generate writes a walk clip that anim3d.info reads back, the same call writes the same bytes, and "
           "errors teach") {
     RigProject p;

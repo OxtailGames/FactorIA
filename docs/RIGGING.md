@@ -264,7 +264,7 @@ The bones of the `.rig.glb` are animated with `*.anim.json` 3D clips (`format` `
 bent by the `IK3D` component; all of it is described in [ANIMATION.md](ANIMATION.md) ("3D bone clips", "3D IK", "Generators",
 "Retargeting", "Previewing a clip"). In short:
 
-- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing or hit clip from the skeleton's proportions.
+- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death or fall clip from the skeleton's proportions.
 - `anim3d.retarget {path, to, out}` carries a clip to another rig by the (role, index, side) of its bones, keeping planted feet.
 - `anim3d.preview {path, rig}` draws a filmstrip of the clip on the model without a window (`yaws` for several angles).
 - The editor's Animation panel edits these clips on the posed model: pick a bone, turn it with a gizmo or drag an IK handle, and the result is
