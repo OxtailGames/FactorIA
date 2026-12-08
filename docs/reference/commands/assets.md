@@ -1817,6 +1817,34 @@ keepMotion true keeps a real walk across the cell and removes only one-frame jit
 | `out` | string | no | PNG to write (default <name>_fixed.png next to the image). Not written when the sheet needed no change. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `dryRun` | boolean | no | Report what would change and write nothing (default false). |
 
+## `image.sheet_from_video` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Turn an imported video into a looping sprite sheet: sample frames, key the background, pick the loop.
+
+Capabilities: read, writeProject
+
+Decodes an imported video (the .mpg that assets.import makes; no ffmpeg here) with the engine's own decoder: samples frames at `fps` between `from` and `to`, crops (`crop`), drops repeated frames, keys one background colour out of all of them (`background`: "auto" measures it from the borders, or "#00ff00"; default "none"), picks the shortest loop that repeats best (`minLoopFrames`; `loop: false` keeps the whole run), trims to the common box and writes a PNG (`out`, default <video>_sheet.png) with a `sheet` entry and one clip (`clip`) in assets.json. The clip plays at the video's speed. Example: {"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"walk"}.
+
+ Result: the video, what was sampled and how many duplicates were dropped, the loop (start, end, times, seam error, 0 is perfect) with a warning when the seam is poor, the background colour used, the sheet, `$image` and nextSteps (assets.preview_sheet to look at it, image.sheet_fix to steady it). An existing `out` is replaced. Limits: 256 sampled frames, 33 million pixels held while sampling and a sheet up to 8192 px a side; the errors say which argument to lower.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The imported video: a project-relative .mpg (assets.import converts an mp4, mov or webm to one), e.g. "assets/video/walk.mpg". Path the command reads. |
+| `fps` | number | no | Frames sampled per second of video, up to 60. Default: the video's own rate. |
+| `from` | number | no | Seconds into the video where sampling starts. Default 0. |
+| `to` | number | no | Seconds into the video where sampling stops. Default: the end. |
+| `crop` | object | no | The part of the video to keep, in video pixels. Default: the whole picture. |
+| `background` | string | no | The flat background to make transparent: "auto" (measured from the borders of all the frames, one colour for the clip), a colour like "#00ff00", or "none" (default) to keep the picture opaque. |
+| `tolerance` | number | no | How far from the background colour a pixel may be and still be background (perceptual distance, as image.remove_background). Raise it for noisy video. Default 0.1. |
+| `loop` | boolean | no | Pick the best looping part of the run (true), or keep every frame and play it once (false). Default true. |
+| `minLoopFrames` | integer | no | The fewest frames the chosen loop may have. Default 4. |
+| `columns` | integer | no | Frames per row of the sheet. Default: a near-square grid. |
+| `out` | string | no | The project-relative .png to write. Default: <video name>_sheet.png next to the video. An existing file is replaced. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `clip` | string | no | The name of the clip in the sheet entry. Default: the video's file name without extension. |
+| `dryRun` | boolean | no | Work out the sheet and return it as $image (a temporary file) without writing the PNG or assets.json. Default false. |
+
 ## `image.tag.remove` (modifies state)
 
 Since 0.16.0.

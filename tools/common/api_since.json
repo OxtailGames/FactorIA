@@ -1490,6 +1490,7 @@
     "image.save": "0.16.0",
     "image.select": "0.16.0",
     "image.sheet_fix": "unreleased",
+    "image.sheet_from_video": "unreleased",
     "image.tag.remove": "0.16.0",
     "image.tag.set": "0.16.0",
     "image.tile.check": "0.16.0",
