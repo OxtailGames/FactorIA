@@ -24,6 +24,18 @@ struct MaterialLayers {
     std::array<float, 3> attenuationColor{1.0f, 1.0f, 1.0f};  // 0..1 (attenuationColor)
     float attenuationDistance = 0.0f;  // metres, 0..100000 (attenuationDistance); 0 = no tint (glTF: infinity)
 
+    // The hair shading of the standard material (M82): two shifted highlights along the strand tangent and a soft wrap of the diffuse light.
+    // Not a glTF extension: the factors travel in the material's extras ({"factoriaHair": {...}}), which read_material_layers reads and mesh_to_glb writes.
+    float hair =
+        0.0f;  // 0..1 how much the hair model replaces the surface's GGX specular; 0 = off (every other hair field is ignored)
+    float hairShift =
+        -0.1f;  // -1..1 where the primary highlight sits along the strand: negative toward the root, positive toward the tip
+    float hairSecondaryShift = 0.2f;                            // -1..1 the same for the coloured secondary highlight
+    std::array<float, 3> hairSecondaryColor{1.0f, 1.0f, 1.0f};  // 0..4 linear colour of the secondary highlight
+    float hairWrap = 0.3f;  // 0..1 how far the diffuse light wraps past the terminator
+    bool hairFlowMap =
+        false;  // the strand direction is the RG of the normal map (0.5, 0.5 = along the tangent) instead of the mesh tangent
+
     bool operator==(const MaterialLayers&) const = default;
     // True when the material uses any layer or a specular / ior that is not the engine's own.
     bool any() const { return !(*this == MaterialLayers{}); }

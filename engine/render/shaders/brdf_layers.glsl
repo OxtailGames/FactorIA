@@ -9,6 +9,15 @@
 // A fragment whose layers are all off (FaLayers.on false: specular 1, ior 1.5, no coat, no sheen, no anisotropy) takes the plain term
 // of the loop, so a material that does not use a layer draws the same pixels and pays one branch.
 //
+// Hair (M82): the standard material's hair model, for hair cards and strands. Two highlights of the shifted-tangent model (Kajiya and Kay 1989,
+// with the shifts of Scheuermann 2004, "Hair Rendering and Shading"): the strand direction t, tilted toward the normal by a shift per lobe, is
+// the axis of a cone of reflected light, and the lobe is sin(angle between t' and the half vector)^exponent. The primary lobe is white, sits
+// toward the root (a negative shift) and has the exponent of the material's GGX roughness (2 / alpha^2 - 2, the Blinn exponent with the same
+// lobe width); the secondary lobe is coloured, sits toward the tip and is broader (a quarter of the exponent). The diffuse light wraps past the
+// terminator ((n.l + w) / (1 + w)). `hair` blends the model with the plain GGX specular, so 0 is the surface as before. The strand is the mesh
+// tangent turned by anisotropyRotation (the glTF tangent runs along U: a card whose strands run along V wants 90 degrees), or the flow of the
+// normal map. Lit by the same lights, sky, probes and SH as every layer; an area light gives the plain shading (like the anisotropy).
+
 // The model is the glTF one (KHR_materials_clearcoat, _sheen, _anisotropy, _specular, _ior): the base layer (diffuse + GGX specular,
 // anisotropic when asked) is scaled by the sheen's albedo scaling and gets the sheen lobe added, and the coat lies on top: it scales
 // what is under it by 1 - coat * Fresnel(view) and adds its own GGX lobe, with the geometric normal (a normal map does not bend it).
@@ -62,6 +71,13 @@ struct FaLayers {
     vec3 b;             // and the one across it
     float at;           // GGX alpha along t and along b
     float ab;
+    bool hair_on;       // the hair model (Surface.hair > 0)
+    float hair;         // 0..1 blend of the hair lobes with the GGX specular
+    vec3 ht;            // the strand direction: orthogonal to the shading normal
+    float hair_shift;   // the shifts of the two lobes along the strand
+    float hair_shift2;
+    vec3 hair_color2;   // the secondary lobe's colour
+    float hair_wrap;
 };
 
 // f0 is the base layer's reflectance at normal incidence from the plain model (0.04 for a dielectric, the albedo for a metal); the
@@ -89,6 +105,13 @@ FaLayers fa_layers_setup(in SurfaceInput i, in Surface s, vec3 n, vec3 v, float 
     L.b = vec3(0.0, 0.0, 1.0);
     L.at = 1.0;
     L.ab = 1.0;
+    L.hair_on = false;
+    L.hair = 0.0;
+    L.ht = vec3(1.0, 0.0, 0.0);
+    L.hair_shift = 0.0;
+    L.hair_shift2 = 0.0;
+    L.hair_color2 = vec3(1.0);
+    L.hair_wrap = 0.0;
 
     // Specular and ior: the dielectric f0 is ((ior - 1) / (ior + 1))^2 * specularColor * specular and its f90 is specular
     // (KHR_materials_specular); ior 1.5, specular 1 and a white specular colour are the engine's own 0.04 and 1, left untouched.
@@ -152,6 +175,32 @@ FaLayers fa_layers_setup(in SurfaceInput i, in Surface s, vec3 n, vec3 v, float 
         L.aniso = an;
         L.on = true;
     }
+
+    // Hair: the strand direction in the tangent plane (the mesh tangent, a degenerate one replaced as for the anisotropy), taken from the flow
+    // (x along the tangent, y along the bitangent) when the surface has one, else turned by the rotation.
+    float hr = clamp(s.hair, 0.0, 1.0);
+    if (hr > 0.0) {
+        vec3 t = i.world_tangent.xyz;
+        t -= n * dot(n, t);
+        if (dot(t, t) < 1e-8) {
+            t = cross(abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n);
+        }
+        t = normalize(t);
+        vec3 b = cross(n, t) * (i.world_tangent.w < 0.0 ? -1.0 : 1.0);
+        vec2 flow = s.hair_flow;
+        if (dot(flow, flow) > 1e-6) {
+            L.ht = normalize(t * flow.x + b * flow.y);
+        } else {
+            L.ht = normalize(t * cos(s.anisotropy_rotation) + b * sin(s.anisotropy_rotation));
+        }
+        L.hair_on = true;
+        L.hair = hr;
+        L.hair_shift = clamp(s.hair_shift, -1.0, 1.0);
+        L.hair_shift2 = clamp(s.hair_secondary_shift, -1.0, 1.0);
+        L.hair_color2 = clamp(s.hair_secondary_color, vec3(0.0), vec3(4.0));
+        L.hair_wrap = clamp(s.hair_wrap, 0.0, 1.0) * hr;
+        L.on = true;
+    }
     return L;
 }
 
@@ -169,7 +218,11 @@ FaLayers fa_layers_setup(in SurfaceInput i, in Surface s, vec3 n, vec3 v, float 
 vec3 fa_layers_ibl(in FaLayers L, vec3 n, vec3 v, vec3 f0, float roughness, float occlusion) {
     float ndv = max(dot(n, v), 1e-4);
     vec3 rn = n;
-    if (L.aniso != 0.0) {
+    if (L.hair_on) {
+        // The reflection of a strand is a cone around it: the normal bent toward the view across the strand, as for the anisotropy.
+        vec3 an = cross(cross(L.ht, v), L.ht);
+        if (dot(an, an) > 1e-8) { rn = normalize(mix(n, normalize(an), L.hair * smoothstep(0.0, 0.25, roughness))); }
+    } else if (L.aniso != 0.0) {
         vec3 dir = L.aniso >= 0.0 ? L.b : L.t;
         vec3 an = cross(cross(dir, v), dir);
         rn = normalize(mix(n, an, abs(L.aniso) * smoothstep(0.0, 0.25, roughness)));
@@ -250,6 +303,21 @@ float fa_layers_coat(in FaLayers L, vec3 l, vec3 h, float vdh) {
     return L.coat * f_c * (d_c * vis_c * FA_PI) * step(0.0001, cdl) * cdl;
 }
 
+// The hair specular of one light: the white primary lobe and the coloured secondary one, each times the Fresnel `fres` and the normalisation
+// (e + 2) / 2 of its exponent, so the peak is about the Fresnel times half the exponent (the highlight of a thin cylinder is a line, not a
+// disc). a2 = alpha^2 of the material's roughness.
+vec3 fa_hair_spec(in FaLayers L, vec3 n, vec3 h, vec3 fres, float a2) {
+    float e1 = clamp(2.0 / max(a2, 1e-4) - 2.0, 1.0, 512.0);
+    float e2 = max(e1 * 0.25, 1.0);
+    vec3 t1 = normalize(L.ht + n * L.hair_shift);
+    vec3 t2 = normalize(L.ht + n * L.hair_shift2);
+    float d1 = dot(t1, h);
+    float d2 = dot(t2, h);
+    float l1 = smoothstep(-1.0, 0.0, d1) * pow(sqrt(max(1.0 - d1 * d1, 0.0)), e1);
+    float l2 = smoothstep(-1.0, 0.0, d2) * pow(sqrt(max(1.0 - d2 * d2, 0.0)), e2);
+    return fres * (l1 * (e1 + 2.0) * 0.5) + fres * L.hair_color2 * (l2 * (e2 + 2.0) * 0.5);
+}
+
 // The BRDF of one light with the layers on, times the cosine of the incidence (the coat's own for the coat lobe), to be multiplied by
 // the light's colour and attenuation. Like the plain loop term, the specular carries the factor pi (the lights are not divided by pi).
 // n is the shading normal, h the half vector, ndl, ndv, ndh and vdh their clamped dot products, alpha = roughness^2 and a2 = alpha^2.
@@ -268,11 +336,17 @@ vec3 fa_layers_light(in FaLayers L, vec3 diffuse_color, vec3 f0, vec3 n, vec3 v,
         vis = 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, alpha), 1e-4);
     }
     vec3 base = diffuse_color + fres * (d_ggx * vis * FA_PI) * lit_ok;
+    float lit_n = ndl;
+    if (L.hair_on) {
+        // The diffuse light wraps past the terminator and the hair lobes replace the GGX one by `hair`.
+        lit_n = clamp((dot(n, l) + L.hair_wrap) / (1.0 + L.hair_wrap), 0.0, 1.0);
+        base = diffuse_color + mix(fres * (d_ggx * vis * FA_PI) * lit_ok, fa_hair_spec(L, n, h, fres, a2) * step(0.0001, lit_n), L.hair);
+    }
     if (L.sheen_on) {
         base = base * L.sheen_scale +
                L.sheen * (fa_d_charlie(L.sheen_alpha, ndh) * fa_v_ashikhmin(ndl, ndv) * FA_PI * lit_ok);
     }
-    vec3 result = base * (L.keep * ndl);
+    vec3 result = base * (L.keep * lit_n);
     if (L.coat > 0.0) { result += vec3(fa_layers_coat(L, l, h, vdh)); }
     return result;
 }

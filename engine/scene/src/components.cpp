@@ -2243,6 +2243,44 @@ void register_builtin_components(TypeRegistry& r) {
                "Degrees that turn the direction of the anisotropic stretch around the normal. 0 leaves the model's own "
                "rotation.")
         .range(-360, 360)
+        .field(
+            "hair", &MeshRenderer::hair,
+            "Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by "
+            "two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the "
+            "diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent "
+            "turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal "
+            "map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface "
+            "(an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without "
+            "the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the "
+            "fields here that are not at their default.")
+        .range(0, 1)
+        .field("hairShift", &MeshRenderer::hairShift,
+               "Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted "
+               "toward the normal by this much, so a negative value moves the highlight toward the root and a positive "
+               "one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is "
+               "above 0.")
+        .range(-1, 1)
+        .field(
+            "hairSecondaryShift", &MeshRenderer::hairSecondaryShift,
+            "Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one "
+            "is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0.")
+        .range(-1, 1)
+        .field("hairSecondaryColor", &MeshRenderer::hairSecondaryColor,
+               "Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary "
+               "highlight is always white. White (default) leaves the model's own value. Has an effect only when hair "
+               "is above 0.")
+        .field("hairWrap", &MeshRenderer::hairWrap,
+               "How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole "
+               "sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps "
+               "nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0.")
+        .range(0, 1)
+        .field("hairFlowMap", &MeshRenderer::hairFlowMap,
+               "true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are "
+               "the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the "
+               "normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal "
+               "map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh "
+               "shader has no spare texture unit for a map of its own. Has an "
+               "effect only when hair is above 0.")
         .field("specular", &MeshRenderer::specular,
                "Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the "
                "usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x "

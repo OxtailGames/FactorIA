@@ -88,6 +88,14 @@ struct Surface {                // what the lighting reads
     float thickness;            // metres of the volume behind the surface: how far the light travels inside, bending it and tinting it
     vec3 attenuation_color;     // the colour the light has after travelling attenuation_distance inside the volume
     float attenuation_distance; // metres; 0 = the volume does not tint the light
+    // Hair (M82; brdf_layers.glsl): two shifted highlights along the strand and a wrapped diffuse. The strand is the tangent turned by
+    // anisotropy_rotation, or hair_flow in the tangent frame when that is not zero. 0 = off: the surface is shaded as before.
+    float hair;                 // 0..1: how much the hair model replaces the GGX specular
+    float hair_shift;           // -1..1: where the primary (white) highlight sits along the strand (negative = toward the root)
+    float hair_secondary_shift; // -1..1: the same for the secondary highlight
+    vec3 hair_secondary_color;  // linear colour of the secondary highlight
+    float hair_wrap;            // 0..1: how far the diffuse light wraps past the terminator
+    vec2 hair_flow;             // the strand direction (x along the tangent, y along the bitangent); (0, 0) = along the tangent
 };
 struct LightSample {            // light(): one light as the engine's light loop selected it (lighting "custom")
     vec3 direction;             // surface -> light, normalized (a directional light: the direction its light comes from)
@@ -543,6 +551,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
+    vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
+    vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -648,10 +658,15 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.albedo = albedo4.rgb;
     s.alpha = albedo4.a;
     s.normal = i.world_normal;
+    s.hair_flow = vec2(0.0);
     if (fa_maps.z > 0.5) {
         vec3 m = fa_tex_fix(texture(sampler2D(fa_normal_tex, fa_smp), i.uv, fa_mip_bias).xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
-        m.xy *= fa_maps.x;
-        s.normal = fa_tangent_normal(i, m);
+        if (fa_layers_f.w > 0.5 && fa_layers_e.x > 0.0) {
+            s.hair_flow = m.xy;  // hair with a flow map: the normal map's RG is the strand direction, not a bump
+        } else {
+            m.xy *= fa_maps.x;
+            s.normal = fa_tangent_normal(i, m);
+        }
     }
     vec4 mrt = texture(sampler2D(fa_mr_tex, fa_smp), i.uv, fa_mip_bias);
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
@@ -675,6 +690,11 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.thickness = fa_tr_a.y;
     s.attenuation_distance = fa_tr_a.z;
     s.attenuation_color = fa_tr_b.rgb;
+    s.hair = fa_layers_e.x;
+    s.hair_shift = fa_layers_e.y;
+    s.hair_secondary_shift = fa_layers_e.z;
+    s.hair_wrap = fa_layers_e.w;
+    s.hair_secondary_color = fa_layers_f.rgb;
     float packed_maps = fa_layers_c.z;
     if (packed_maps > 0.5) {
         if (mod(packed_maps, 2.0) > 0.5) {

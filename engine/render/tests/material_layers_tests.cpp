@@ -502,6 +502,92 @@ TEST_CASE("layers: a row of spheres per layer (golden)") {
     CHECK(expect_golden(img, "3d_material_layers", 0.008).ok());
 }
 
+TEST_CASE("hair: off draws the same pixels, on adds two highlights along the strand and wraps the light") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Ball ball(Color{0.25f, 0.12f, 0.05f, 1}, 0.0f, 0.5f, 2.0f);
+    ball.world.get<Transform>(ball.sun)->rotation = {-30, -30, 0};
+    const Image plain = g.render(ball.world);
+    // The other hair fields do nothing while the strength is 0: the same bytes as before the hair model existed.
+    ball.mesh().hairShift = 0.3f;
+    ball.mesh().hairSecondaryShift = -0.4f;
+    ball.mesh().hairSecondaryColor = Color{1, 0, 0, 1};
+    ball.mesh().hairWrap = 0.9f;
+    ball.mesh().hairFlowMap = true;
+    CHECK(g.render(ball.world).rgba == plain.rgba);
+
+    ball.mesh().hairShift = -0.1f;
+    ball.mesh().hairSecondaryShift = 0.2f;
+    ball.mesh().hairSecondaryColor = Color{1, 1, 1, 1};
+    ball.mesh().hairWrap = 0.3f;
+    ball.mesh().hairFlowMap = false;
+    ball.mesh().hair = 1.0f;
+    const Image hair = g.render(ball.world);
+    CHECK(mean_abs_diff(plain, hair) > 0.002);
+
+    // The secondary highlight takes its colour from hairSecondaryColor: black is not red.
+    ball.mesh().hairSecondaryColor = Color{1, 0, 0, 1};
+    const Image red = g.render(ball.world);
+    ball.mesh().hairSecondaryColor = Color{0, 0, 0, 1};
+    const Image none = g.render(ball.world);
+    CHECK(mean_abs_diff(red, none) > 0.0005);
+    CHECK(mean_abs_diff(hair, none) > 0.0005);
+
+    // The shifts move the highlights, and the wrap lets the light reach past the terminator.
+    ball.mesh().hairSecondaryColor = Color{1, 1, 1, 1};
+    ball.mesh().hairShift = 0.4f;
+    CHECK(mean_abs_diff(hair, g.render(ball.world)) > 0.0005);
+    ball.mesh().hairShift = -0.1f;
+    ball.mesh().hairWrap = 1.0f;
+    const Image wrapped = g.render(ball.world);
+    CHECK(brightness(wrapped) > brightness(hair));
+
+    // A strength of 0.5 lies between the plain picture and the full one.
+    ball.mesh().hairWrap = 0.3f;
+    ball.mesh().hair = 0.5f;
+    const double half = mean_abs_diff(plain, g.render(ball.world));
+    CHECK(half > 0.0);
+    CHECK(half < mean_abs_diff(plain, hair));
+}
+
+TEST_CASE("hair: a row of spheres (golden)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = make(w, "cam", {0, 0, 7.2f});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 30;
+    w.settings().ambientLight = Color{0.08f, 0.08f, 0.1f, 1};
+    w.settings().skyColor = Color{0.25f, 0.4f, 0.7f, 1};
+    w.settings().horizonColor = Color{0.75f, 0.7f, 0.6f, 1};
+    Entity sun = make(w, "sun", {0, 3, 3});
+    w.get<Transform>(sun)->rotation = {-25, -55, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 2.2f;
+    l.castShadows = false;
+    // Five dark-brown spheres: no hair, the default hair, a red secondary highlight, a wide shift, a strong wrap.
+    for (int i = 0; i < 5; ++i) {
+        Entity e = make(w, "ball", {(float(i) - 2.0f) * 1.3f, 0, 0});
+        w.get<Transform>(e)->scale = {0.85f, 0.85f, 0.85f};
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "sphere";
+        m.castShadows = false;
+        m.color = Color{0.22f, 0.11f, 0.05f, 1};
+        m.roughness = 0.45f;
+        m.hair = i == 0 ? 0.0f : 1.0f;
+        if (i == 2) m.hairSecondaryColor = Color{1.0f, 0.2f, 0.1f, 1};
+        if (i == 3) {
+            m.hairShift = -0.3f;
+            m.hairSecondaryShift = 0.4f;
+        }
+        if (i == 4) m.hairWrap = 1.0f;
+    }
+    const Image img = g.render(w);
+    CHECK(expect_golden(img, "3d_hair_shading", 0.008).ok());
+}
+
 TEST_CASE(
     "decode_gltf: a model over the project's import limits, or with a count that is not a whole number, is refused") {
     const std::string text = triangle_gltf(Json::array({Json{{"name", "plain"}}}), Json::array(), Json::array());

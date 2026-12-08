@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.45.0",
-  "template": "b906a4217e2229d59b5d356c8ae70f423a11355ed15f5ca4a069b8988f4a7de6",
+  "engine": "0.47.0",
+  "template": "4259ce6cbb340b9256a05d1d35fa99ffca3e873f7914bb4eb08df377216b549b",
   "slang": "metal_macos",
   "params": [
     "tint"
