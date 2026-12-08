@@ -62,7 +62,8 @@ std::vector<std::string> video_warnings(const VideoInfo& i, std::uintmax_t bytes
 
 }  // namespace
 
-Result<void> convert_video_to_mpg(const stdfs::path& source, const stdfs::path& dest) {
+// The ffmpeg that converts `source`, or the error that says how to get one.
+static Result<MachineToolFound> locate_video_ffmpeg(const stdfs::path& source) {
     const std::string file = fs::path_to_utf8(source.filename());
     std::optional<std::string> over;
     {
@@ -87,6 +88,13 @@ Result<void> convert_video_to_mpg(const stdfs::path& source, const stdfs::path& 
                 ffmpeg.error().message,
             hint);
     }
+    return ffmpeg;
+}
+
+Result<void> convert_video_to_mpg(const stdfs::path& source, const stdfs::path& dest) {
+    const std::string file = fs::path_to_utf8(source.filename());
+    Result<MachineToolFound> ffmpeg = locate_video_ffmpeg(source);
+    if (!ffmpeg.ok()) return ffmpeg.error();
 
     std::string failure;
     bool timedOut = false;
@@ -156,6 +164,8 @@ Result<ImportOutput> import_video(const ImportRequest& request) {
     } cleanup;
 
     if (!alreadyMpeg) {
+        // ffmpeg first: with none, the error says so and no scratch folder is made
+        if (Result<MachineToolFound> ffmpeg = locate_video_ffmpeg(request.source); !ffmpeg.ok()) return ffmpeg.error();
         auto scratchDir = fs::make_temp_dir("fa_video");
         if (!scratchDir.ok()) return scratchDir.error();
         cleanup.dir = *scratchDir;

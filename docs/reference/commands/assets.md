@@ -1706,12 +1706,12 @@ Make the flat background of a picture transparent.
 
 Capabilities: read, writeProject
 
-Keys out the background colour: pixels within `tolerance` (OKLab distance) of it become transparent, with an alpha ramp over `softness` beyond it, and the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix and the shape's colour. Without `colour` it is the most common colour of the border, and the border must be near-flat (the error says so otherwise). With `contiguous` (default) only background that touches the border goes, so an eye of the same colour stays. A noisy or JPEG-blurred flat colour keys cleanly. Works on a PNG of the project or a layer of an image document and writes a PNG (`out`). Result: the colour used, the share of the border it covers, the share of the picture made transparent, `$image` and nextSteps.
+Keys out the background colour: pixels within `tolerance` (a perceptual distance, 0 the same colour, about 0.9 black against white) of it become transparent, with an alpha ramp over `softness` beyond it, and the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix and the shape's colour. Without `colour` it is the most common colour of the border, and the border must be near-flat (the error says so otherwise). With `contiguous` (default) only background that touches the border goes, so an eye of the same colour stays. A noisy or JPEG-blurred flat colour keys cleanly. Works on a PNG of the project or a layer of an image document and writes a PNG (`out`). Result: the colour used, the share of the border it covers, the share of the picture made transparent, `$image` and nextSteps.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `colour` | string | no | The background colour, like "#00ff00". Default: the most common colour of the picture's border. |
-| `tolerance` | number | no | How far from the colour (a perceptual distance: 0 the same, 1 black against white; OKLab of the colours lifted a little towards grey, so noise in the darks counts like noise in the lights) a pixel may be and still be background. Default 0.1. |
+| `tolerance` | number | no | How far from the colour (a perceptual distance: 0 the same, about 0.9 black against white; OKLab of the colours lifted a little towards grey, so noise in the darks counts like noise in the lights) a pixel may be and still be background. Default 0.1. |
 | `softness` | number | no | The width of the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting. Default 0.05. |
 | `contiguous` | boolean | no | Only the background that touches the border is removed. False removes the colour everywhere (also holes inside the shape). Default true. |
 | `png` | string | no | A picture of the project to clean (PNG, JPG, BMP, TGA), project-relative. Give this or `source`. Path the command reads. |
@@ -4215,7 +4215,7 @@ A picture with fewer colours than `colours` keeps its own. The stairs of slanted
 | `document` | string | no | A project-relative *.image.json document: its flattened picture is traced. Path the command reads. |
 | `colours` | any | no | How many colours to keep (1 to 64), or the list of colours to use: ["#102a43", "#f0b429"]. Default 8. With a count, a picture with fewer colours keeps its own; with a list, every opaque pixel takes the nearest listed colour. |
 | `tolerance` | number | no | The largest distance, in pixels of the picture (one SVG unit), between the fitted curves and the smoothed pixel outline: 0.05 to 20. Default 0.5; a larger one gives fewer nodes. |
-| `minArea` | integer | no | Regions of fewer pixels than this are merged into the neighbour they share the longest border with (0 or 1 keeps them all). Default 4. |
+| `minArea` | integer | no | Regions of fewer pixels than this are merged into the neighbour they share the longest border with (0 or 1 keeps them all). Default 4, which merges details of 1 to 3 pixels; pixel art: 1. |
 | `cornerAngle` | number | no | Degrees of direction change (1 to 89) above which a vertex stays a sharp corner instead of being smoothed into a curve. Default 28. |
 | `alphaThreshold` | integer | no | Pixels with alpha below this are "no colour" and stay empty. Default 128. |
 | `smooth` | boolean | no | Smooth the stairs of slanted and curved pixel edges before fitting. false keeps every pixel corner (hard pixel art) and gives more nodes. Default true. |

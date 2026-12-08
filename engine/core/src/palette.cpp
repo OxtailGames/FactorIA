@@ -479,16 +479,33 @@ std::uint32_t rgb_from_oklab_grid(const std::int64_t* c) {
 }  // namespace
 
 Palette quantize_colours(const Image& image, int maxColours, std::uint64_t seed, int alphaThreshold, int refineRounds) {
+    constexpr std::size_t kMaxHistogramColours = 200000;
     Palette result;
     const std::size_t want = std::size_t(std::clamp(maxColours, 1, int(kMaxPaletteColors)));
     const int threshold = std::clamp(alphaThreshold, 0, 255);
     const std::size_t pixels =
         image.empty() ? 0 : std::min(image.rgba.size() / 4, std::size_t(image.width) * std::size_t(image.height));
+    // A picture with very many distinct colours (a noisy photo) would cost a hash entry each and N*k in k-means: above
+    // kMaxHistogramColours the channels are cut to 7, then 6 bits (the low bits set to the middle of the step), decided by
+    // the picture alone, so the result stays the same on every run and machine.
     std::unordered_map<std::uint32_t, std::int64_t> histogram;
-    for (std::size_t i = 0; i < pixels; ++i) {
-        const std::uint8_t* px = &image.rgba[i * 4];
-        if (px[3] < threshold) continue;
-        ++histogram[std::uint32_t(px[0]) << 16 | std::uint32_t(px[1]) << 8 | px[2]];
+    for (int shift = 0; shift <= 2; ++shift) {
+        histogram.clear();
+        const auto reduce = [shift](std::uint8_t v) -> std::uint32_t {
+            if (shift == 0) return v;
+            return std::min<std::uint32_t>(255, (std::uint32_t(v >> shift) << shift) + (1u << shift) / 2);
+        };
+        bool tooMany = false;
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const std::uint8_t* px = &image.rgba[i * 4];
+            if (px[3] < threshold) continue;
+            ++histogram[reduce(px[0]) << 16 | reduce(px[1]) << 8 | reduce(px[2])];
+            if (shift < 2 && histogram.size() > kMaxHistogramColours) {
+                tooMany = true;
+                break;
+            }
+        }
+        if (!tooMany) break;
     }
     std::vector<QEntry> e;
     e.reserve(histogram.size());
