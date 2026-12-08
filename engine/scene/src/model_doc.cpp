@@ -625,6 +625,57 @@ std::vector<ModelOpInfo> build_ops() {
              field("toMaterial", "string",
                    "A key of the document's `materials` the faces get. Left out: they keep their material.")},
             "The nodes to edit; they are merged into one mesh first."));
+        {
+            ModelFieldInfo guides = list_field(
+                "guides", "rings",
+                "The guide curves, each a list of [x, y, z] points from the root (on the scalp) to the tip, in the "
+                "space "
+                "of this node's children, in metres. Each card bends like the three nearest guides (by their roots) "
+                "blended; a guide's shape is measured from its first point and turned from the surface normal under "
+                "that point to the normal at the card's root. One guide gives every card the same lock.",
+                1, 64, -kMaxSize, kMaxSize);
+            guides.innerMinItems = 2;
+            guides.innerMaxItems = 64;
+            std::vector<ModelFieldInfo> hair = {
+                sel_field("region", "faces",
+                          "The faces of the children (the scalp, the fur skin) the cards grow from." + faceDoc),
+                guides,
+                number("density",
+                       "Cards per square metre of the region (area-weighted, so a bigger face gets more). The count is "
+                       "round(area x density); more than the limits of a model allow fails and says how low to go.",
+                       200, 0.001, 1000000),
+                number("width", "Width of a card at its root, in metres.", 0.02, 0.0001, 10),
+                number("widthTip", "Width of a card at its tip, in metres; 0 ends in a point.", 0.005, 0, 10),
+                integer("segments", "Quads from the root to the tip of a card: 3 or 4 bend it smoothly.", 4, 1, 16),
+                number("clump",
+                       "0..1: how much a card follows the nearest guide alone rather than the blend of three, "
+                       "more and more towards the tip, so hair gathers into locks.",
+                       0.3, 0, 1),
+                number(
+                    "jitter",
+                    "0..1: per-card variation of length (up to +-25%), lean and twist round the strand. 0: every card "
+                    "is exactly the guides' blend.",
+                    0.3, 0, 1),
+                integer("seed", "Chooses where the cards grow and how they vary; the same seed gives the same hair.", 0,
+                        0, 2000000000),
+                field("newPart", "string",
+                      "Name of the part the cards become (its own submesh, so the rig can weight it to a chain). Left "
+                      "out: \"hair\".",
+                      Json("hair")),
+                field(
+                    "newMaterial", "string",
+                    "A key of the document's `materials` for the cards (a material with a strand texture and the hair "
+                    "shading model). Left out: the material of the children.")};
+            ops.push_back(modifier(
+                "hair_cards",
+                "Grows hair cards (flat strips that carry a strand texture) over the faces `region` chooses and keeps "
+                "the children as they are: the scalp stays, the cards are added as their own part. Cards lie along "
+                "the surface normal at their root and follow the guide curves; u runs across a card and v from the "
+                "root (0) to the tip (1). Pair it with a material that uses hair_strand_texture's picture and `hair` "
+                "shading (cards have one side: the material needs `doubleSided: true`), and weight the part to a rig "
+                "chain (rig.add_chain) for hair that moves.",
+                std::move(hair), "The scalp: the nodes the region is chosen on and the cards grow from."));
+        }
     }
     // ---- signed-distance shapes (docs/MODELING.md, "Organic shapes: sdf") --------------------------------------------------------------
     {

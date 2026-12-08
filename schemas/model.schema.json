@@ -10953,6 +10953,376 @@
         }
       }
     },
+    "hair_cards": {
+      "type": "object",
+      "description": "Grows hair cards (flat strips that carry a strand texture) over the faces `region` chooses and keeps the children as they are: the scalp stays, the cards are added as their own part. Cards lie along the surface normal at their root and follow the guide curves; u runs across a card and v from the root (0) to the tip (1). Pair it with a material that uses hair_strand_texture's picture and `hair` shading (cards have one side: the material needs `doubleSided: true`), and weight the part to a rig chain (rig.add_chain) for hair that moves.",
+      "required": [
+        "op",
+        "region",
+        "guides"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "hair_cards",
+          "description": "Always \"hair_cards\" for this node."
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A name for this node that stays the same when the tree changes: model.edit finds nodes by it. Letters, digits, `_`, `-` and `.`, at most 64 characters, unique in the document."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A comment for the next person (or AI) reading the document; it has no effect."
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "false leaves the node (and everything below it) out without deleting it.",
+          "default": true
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The part of the model this node and the nodes below it belong to (\"door\", \"left_wheel\"). Parts become submeshes of the baked .glb, named in the primitive's extras, so tools and scripts can find them. A name may not contain \"+\" (rig.bake mergeParts joins names with it). Left out: the part of the group above, else none."
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials`. Left out: the material of the group above, else the default (white). Nodes with the same part and material share a submesh."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 4
+                },
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Vertex colour, [r, g, b] or [r, g, b, a] in 0..1, or \"#rrggbb\" / \"#rrggbbaa\". Multiplies the material's colour when drawn. Left out: the colour of the group above, else none."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Where the node's origin goes, [x, y, z] in metres, relative to the group above.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "$ref": "#/$defs/knob_ref"
+                  }
+                ]
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Rotation in degrees, [pitch (X), yaw (Y), roll (Z)], applied roll first, then pitch, then yaw.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "$ref": "#/$defs/knob_ref"
+                    }
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              ]
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Scale: one number, or [x, y, z]. A negative entry mirrors the node (the triangles are turned so they still face out). Never 0.",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/face_selection"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The faces of the children (the scalp, the fur skin) the cards grow from. A selection is a query by meaning, never an index: {\"by\": \"normal\", \"direction\": \"top\"}, {\"by\": \"part\", \"part\": \"lid\"}, {\"by\": \"top\", \"axis\": \"y\"}, a `box` / `sphere` / `halfspace` region, combined with `and` / `or` / `not` / `grow` / `shrink` (model.info lists them all). It is evaluated on the mesh below this node every time the document is evaluated, so it keeps choosing the same faces when a box gets more segments or a primitive changes size. model.select tries a query and says what it matched."
+        },
+        "guides": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": -1000.0,
+                        "maximum": 1000.0
+                      },
+                      {
+                        "$ref": "#/$defs/knob_ref"
+                      }
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "minItems": 2,
+                "maxItems": 64
+              },
+              "minItems": 1,
+              "maxItems": 64
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "The guide curves, each a list of [x, y, z] points from the root (on the scalp) to the tip, in the space of this node's children, in metres. Each card bends like the three nearest guides (by their roots) blended; a guide's shape is measured from its first point and turned from the surface normal under that point to the normal at the card's root. One guide gives every card the same lock."
+        },
+        "density": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000000.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Cards per square metre of the region (area-weighted, so a bigger face gets more). The count is round(area x density); more than the limits of a model allow fails and says how low to go.",
+          "default": 200.0
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0001,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Width of a card at its root, in metres.",
+          "default": 0.02
+        },
+        "widthTip": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Width of a card at its tip, in metres; 0 ends in a point.",
+          "default": 0.005
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Quads from the root to the tip of a card: 3 or 4 bend it smoothly.",
+          "default": 4
+        },
+        "clump": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "0..1: how much a card follows the nearest guide alone rather than the blend of three, more and more towards the tip, so hair gathers into locks.",
+          "default": 0.3
+        },
+        "jitter": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "0..1: per-card variation of length (up to +-25%), lean and twist round the strand. 0: every card is exactly the guides' blend.",
+          "default": 0.3
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000000000
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Chooses where the cards grow and how they vary; the same seed gives the same hair.",
+          "default": 0
+        },
+        "newPart": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "Name of the part the cards become (its own submesh, so the rig can weight it to a chain). Left out: \"hair\".",
+          "default": "hair"
+        },
+        "newMaterial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/knob_ref"
+            }
+          ],
+          "description": "A key of the document's `materials` for the cards (a material with a strand texture and the hair shading model). Left out: the material of the children."
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "description": "The scalp: the nodes the region is chosen on and the cards grow from."
+        }
+      }
+    },
     "sdf_sphere": {
       "type": "object",
       "description": "A ball, as a shape of an `sdf` node. Its transform (`position`, `rotation`, `scale`) places it in the sdf; `part`, `material` and `color` give it its look and name the part its surface becomes.",
@@ -14365,6 +14735,9 @@
         },
         {
           "$ref": "#/$defs/assign_faces"
+        },
+        {
+          "$ref": "#/$defs/hair_cards"
         },
         {
           "$ref": "#/$defs/sdf_sphere"

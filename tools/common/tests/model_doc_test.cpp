@@ -209,7 +209,7 @@ TEST_CASE("model.info: with no arguments lists the operations; with a document c
           "every issue of a broken one") {
     AssetsProject p;
     const Json catalog = p.ok("model.info", {});
-    REQUIRE(catalog["operations"].size() == 46);
+    REQUIRE(catalog["operations"].size() == 47);
     CHECK(catalog["operations"][0]["op"] == "box");
     // the modifiers are in the catalogue with their children, ranges and defaults
     const Json* array = nullptr;
