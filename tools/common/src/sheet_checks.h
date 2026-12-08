@@ -10,8 +10,7 @@
 
 namespace fa::assets_detail {
 
-// Mean difference between two pictures of the same size, 0 (equal) to 2.
-double picture_difference(const Image& a, const Image& b);
+// (The difference of two frames is fa::frame_difference, fa/tooling/sheet_tools.h.)
 // True when no pixel has any alpha.
 bool picture_is_empty(const Image& im);
 // True when a visible pixel (alpha > 8) sits on the outermost row or column: the shape may be cut by the cell.

@@ -220,6 +220,11 @@ void register_normal_command(CommandRegistry& registry,
                              const std::string& projectDir);  // image_normal_command.cpp (image.normal.generate)
 void register_resize_command(CommandRegistry& registry,
                              const std::string& projectDir);  // image_resize_command.cpp (image.resize)
+// M81: the commands of the packages that fill them (no command is registered until then).
+void register_pixel_grid_commands(CommandRegistry& registry, const std::string& projectDir);   // image_pixel_grid.cpp
+void register_clean_commands(CommandRegistry& registry, const std::string& projectDir);        // image_clean.cpp
+void register_sheet_video_commands(CommandRegistry& registry, const std::string& projectDir);  // image_sheet_video.cpp
+void register_sheet_fix_commands(CommandRegistry& registry, const std::string& projectDir);    // image_sheet_fix.cpp
 
 // ---- PSD (image_psd.cpp) ------------------------------------------------------------------------------------------
 
