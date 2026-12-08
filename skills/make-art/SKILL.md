@@ -26,7 +26,7 @@ image_pixel_rotate (RotSprite) and image_pixel_scale; image_to_pixel_art turns a
 `frames: "all"` and a stored `selection`.
 A rough source (an AI picture, a drawing, a video) is cleaned in a loop, not by hand: assets_check_art, apply the `fix` of each rule that
 carries one (image_clean_edges for a halo, image_remove_background for a flat background), check again. A picture that was drawn on a grid and
-then scaled or blurred goes through image_to_pixel_art with `pixelSize: "auto"` (image_detect_pixel_grid shows the grid and its `confidence`
+then scaled or blurred goes through image_to_pixel_art (into a layer of an image document) with `pixelSize: "auto"` (image_detect_pixel_grid shows the grid and its `confidence`
 first; below 0.5 give the size by hand). Run image_sheet_fix on a sheet before wiring it into a SpriteAnimator, and make 4 or 8 directions of
 one illustration with assets_directions_from_image (`dryRun` first; remake only the directions listed in `redo`). docs_read {"name":"ai-guide","heading":"9.23.1"}.
 A texture or wall that repeats is drawn in tile mode (image_tile_set: edits wrap around the tile edges) and checked with image_tile_check

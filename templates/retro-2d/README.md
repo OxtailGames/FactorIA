@@ -60,5 +60,5 @@ the `color` (or keep it as a tint), keeping `size` at the picture's size in pixe
 `style.maxColorsPerSprite` in `assets.json`) are described in the AI guide, section 9.20.4.
 
 A picture that did not come out clean (a generated or scaled-up image, a rough sheet) has tools for that: `assets.check_art` lists what is
-wrong and offers a fix for the edge halo (`image.clean_edges`); `image.to_pixel_art` with `pixelSize: "auto"` finds the pixel grid of a scaled
+wrong and offers a fix for the edge halo (`image.clean_edges`); `image.to_pixel_art` (into a layer of an image document) with `pixelSize: "auto"` finds the pixel grid of a scaled
 picture; `image.sheet_fix` lines up the frames of a sheet; `assets.directions_from_image` makes 4 or 8 directions from one illustration.
