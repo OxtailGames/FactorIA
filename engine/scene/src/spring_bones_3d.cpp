@@ -136,14 +136,20 @@ Kids children_of(const SkeletonAsset& sk) {
     return kids;
 }
 
-// The bone paths of the chain `chain`: a path starts at a bone whose parent is not of the chain (or has several children of it) and
-// goes down while the bone has exactly one child of the chain.
+// The bone paths of the chain `chain`: one per strand. A strand is the bones of the chain that share a `chainIndex` (a model baked
+// before the extra existed has 0 everywhere, so its strands are found by the parent links alone). A path starts at a bone whose
+// parent is not of its strand (or has several children of it) and goes down while the bone has exactly one child of the strand.
 void strands_of_chain(const SkeletonAsset& sk, const Kids& kids, const std::string& chain,
                       std::vector<std::vector<int>>& out) {
-    auto chain_kids = [&](int node, int& only) {
+    auto same_strand = [&](int a, int b) {
+        const SkelNode& na = sk.nodes[std::size_t(a)];
+        const SkelNode& nb = sk.nodes[std::size_t(b)];
+        return na.chain == chain && nb.chain == chain && na.chainIndex == nb.chainIndex;
+    };
+    auto strand_kids = [&](int node, int& only) {
         int count = 0;
         for (int k : kids[std::size_t(node)])
-            if (sk.nodes[std::size_t(k)].chain == chain) {
+            if (same_strand(node, k)) {
                 only = k;
                 ++count;
             }
@@ -153,13 +159,13 @@ void strands_of_chain(const SkeletonAsset& sk, const Kids& kids, const std::stri
         if (sk.nodes[std::size_t(i)].chain != chain) continue;
         const int p = sk.nodes[std::size_t(i)].parent;
         int unused = -1;
-        if (p >= 0 && sk.nodes[std::size_t(p)].chain == chain && chain_kids(p, unused) == 1) continue;
+        if (p >= 0 && same_strand(p, i) && strand_kids(p, unused) == 1) continue;
         std::vector<int> path;
         int cur = i;
         for (;;) {
             path.push_back(cur);
             int next = -1;
-            if (chain_kids(cur, next) != 1) break;
+            if (strand_kids(cur, next) != 1) break;
             cur = next;
         }
         out.push_back(std::move(path));

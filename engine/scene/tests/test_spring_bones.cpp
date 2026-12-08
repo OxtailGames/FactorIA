@@ -350,6 +350,54 @@ TEST_CASE("spring bones: the same inputs give the same bits") {
     CHECK(same_bits(x, y));
 }
 
+TEST_CASE("spring bones: the mirrored strands of one chain are two strands that sag on their own") {
+    TempProject project;
+    ensure_builtin_components();
+    auto doc = parse_model_doc(J(R"({"format":"factoria.model/1","nodes":[
+      {"op":"box","size":[0.2,0.2,0.4],"position":[0,0.5,0.2],"part":"body"},
+      {"op":"box","size":[0.1,0.1,2.0],"position":[0,0.5,-1.0],"part":"tail"},
+      {"op":"box","size":[0.6,0.05,0.1],"position":[0.4,0.5,0.2],"part":"fin"}]})"),
+                               "t.model.json");
+    REQUIRE(doc.ok());
+    auto built = evaluate_model(*doc);
+    REQUIRE(built.ok());
+    std::vector<RigIssue> issues;
+    auto rd = parse_rig_doc(J(R"({"format":"factoria.rig/1","model":"p.model.json","template":"tail",
+        "options":{"segments":4},"chains":[{"part":"fin","from":"root","segments":1,"mirror":true}]})"),
+                            "t.rig.json", &issues);
+    REQUIRE_MESSAGE(rd.ok(), (rd.ok() ? std::string() : rd.error().to_string()));
+    auto fit = fit_rig(*rd, built->data);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    auto bytes = rig_to_glb(built->data, *fit, "x.rig.glb");
+    REQUIRE(bytes.ok());
+    REQUIRE(fs::write_bytes("fin.rig.glb", bytes->data(), bytes->size()));
+    auto sk = parse_skeleton(*bytes, "x.rig.glb");
+    REQUIRE(sk.ok());
+    int fins = 0, strands = 0;
+    for (const SkelNode& n : sk->nodes)
+        if (n.chain == "fin") {
+            ++fins;
+            strands = std::max(strands, n.chainIndex + 1);
+        }
+    REQUIRE(fins == 2);
+    REQUIRE(strands == 2);
+
+    World w;
+    Entity e = w.create("fish", "fish");
+    w.add<MeshRenderer>(e).mesh = "fin.rig.glb";
+    w.add<Animator>(e);
+    SpringBones& sb = w.add<SpringBones>(e);
+    sb.chains = Json::array({Json::object({{"root", "fin"}, {"stiffness", 0.0}})});
+    for (int i = 0; i < 240; ++i) {
+        update_animators(w, 1.0f / 60.0f);
+        update_spring_bones(w, 1.0f / 60.0f);
+    }
+    REQUIRE(sb.status.size() == 1);
+    CHECK(sb.status[0]["bones"] == 2);
+    CHECK(sb.status[0]["active"] == false);  // both fins hung and settled
+    CHECK(spring_bones_check(sb.chains, Json::array(), &*sk).empty());
+}
+
 TEST_CASE("spring bones: chains name chains or bones, with teaching issues for the rest") {
     SpringScene s;
     const SkeletonAsset& sk = *s.tail.sk;
