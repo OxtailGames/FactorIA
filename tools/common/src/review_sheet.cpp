@@ -1605,9 +1605,9 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                 return refuse("review.pick: the kept model '" + source +
                                   "' could not be baked: " + footprint.error().message,
                               footprint.error().hint.empty() ? "Nothing was changed." : footprint.error().hint);
-            constexpr std::size_t kKeepLimit = 256ull * 1024 * 1024;  // bytes kept for the undo
             std::size_t kept = 0;
             const auto keep = [&](const std::string& rel, bool& tooBig) {
+                constexpr std::size_t kKeepLimit = 256ull * 1024 * 1024;  // bytes kept for the undo
                 SavedFile f;
                 f.rel = rel;
                 std::error_code ec;
