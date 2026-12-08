@@ -1756,6 +1756,7 @@
     "vector.style": "0.16.0",
     "vector.text_to_path": "0.16.0",
     "vector.to_rig": "0.16.0",
+    "vector.trace": "unreleased",
     "vector.transform": "0.16.0",
     "vector.ungroup": "0.16.0",
     "tilemap.generate_cancel": "0.17.0",

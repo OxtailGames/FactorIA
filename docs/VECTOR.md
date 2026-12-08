@@ -3,7 +3,7 @@
 SVG is the document. You write it (`assets.rasterize_svg` draws it, see [ASSETS.md](ASSETS.md)); these commands edit it:
 combine shapes, grow or shrink them, turn strokes into outlines, tidy paths, line elements up, repeat them and apply the project's
 style. A second group **builds** shapes the way AIs draw badly by hand (stars, gears, speech bubbles, smooth blobs, mirrored halves, text as
-outlines, shading from the light), and `vector.to_rig` turns a character drawn in named groups into something that animates in parts. Each command reads an SVG, changes it, **writes it back keeping its ids, groups, transforms and styles**, and returns a
+outlines, shading from the light), `vector.to_rig` turns a character drawn in named groups into something that animates in parts, and `vector.trace` turns a raster picture into an SVG of filled colour shapes. Each command reads an SVG, changes it, **writes it back keeping its ids, groups, transforms and styles**, and returns a
 rasterized preview of the result as `$image`, so you look at the picture after every step.
 
 ```text
@@ -23,6 +23,7 @@ vector.mirror        mirror a shape across an axis and weld the halves (or add t
 vector.text_to_path  text as path outlines, with the engine's own fonts
 vector.shade         shadow and highlight bands from the light direction
 vector.to_rig        a character drawn in named groups becomes part pictures, joints and a Bone2D prefab
+vector.trace         a raster picture becomes an SVG: one filled group per colour, curves fitted to the outlines
 vector.add           add a path, rectangle, ellipse or line
 vector.nodes         move anchors and handles, insert, delete, convert, break, join, close, append
 vector.set_path      replace the path data of a shape
@@ -36,7 +37,7 @@ vector.reorder       change the drawing order or move into another group
 vector.assign_ids    give every drawn element without an id one
 ```
 
-The last eleven are what the editor's Vector panel runs for every gesture ([EDITOR.md](EDITOR.md), "Vector panel"), so they are also
+The last eleven (from `vector.add`) are what the editor's Vector panel runs for every gesture ([EDITOR.md](EDITOR.md), "Vector panel"), so they are also
 the way to draw by hand: see "Editing by hand".
 
 ## Where the SVG comes from
@@ -479,6 +480,47 @@ and write the clip with `anim.create_clip`; this one lifts the right arm at the 
 
 See [ANIMATION.md](ANIMATION.md) for clips, the Animator and `anim.filmstrip` (the poses as one picture).
 
+## Trace an image
+
+`vector.trace` turns a raster picture (a rough illustration, a generated image, a sprite) into an SVG made of filled shapes, one group per
+colour, that the other `vector.*` commands then edit. Nothing outside the engine is needed.
+
+```text
+vector.trace {"image": "assets/art/hero.png", "colours": 6, "tolerance": 0.6}
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `image` / `source` / `document` | exactly one: a PNG, JPG, BMP or TGA of the project, or a `*.image.json` (its flattened picture is traced) |
+| `colours` | a count (1 to 64, default 8) or a list `["#102a43", "#f0b429"]`. A count picks the colours from the picture (median cut and k-means in OKLab, the same result every run); a picture with fewer colours keeps its own. With a list every opaque pixel takes the nearest listed colour |
+| `tolerance` | the largest distance, in pixels of the picture, between a fitted curve and the smoothed pixel outline (0.05 to 20, default 0.5). Larger: fewer nodes, softer shapes |
+| `minArea` | a region (pixels of one colour that touch along an edge) smaller than this is a speckle and takes the colour it shares the longest border with, "no colour" included (default 4; 0 or 1 keeps all) |
+| `cornerAngle` | a vertex that turns more than this many degrees (1 to 89, default 28) stays a sharp corner; the others become curves |
+| `alphaThreshold` | pixels with alpha below this (default 128) are "no colour": nothing is drawn there, so a transparent background stays transparent |
+| `smooth` | `true` (default) smooths the stairs of slanted and curved pixel edges; `false` keeps every pixel corner, for hard pixel art (more nodes, exact squares) |
+| `out`, `overwrite`, `dryRun` | `out` defaults to the picture's path with `.svg`; an existing file needs `overwrite: true`; `dryRun` returns the text in `svg` and writes nothing |
+| `preview`, `previewSize`, `measure` | the `$image` preview (default 512 px on the longer side), and whether to draw the SVG back to measure `colourMatch` |
+
+**The SVG.** `viewBox="0 0 width height"`: one unit is one pixel of the picture, y down. Each colour is `<g id="colour-<n>" fill="#rrggbb"
+fill-rule="evenodd">`, painted largest area first, with one `<path id="colour-<n>-<m>">` per connected piece (its outline and its holes).
+Edit it like any SVG: `vector.set` a fill, `vector.style` to snap to the palette, `vector.simplify` for fewer nodes, `vector.boolean`.
+
+**Touching colours share one edge.** A layer covers its own pixels and the pixels of every colour painted after it, so the later layer's
+outline lies on top of the earlier layer's fill. There is no hairline gap between two colours, whatever the renderer's anti-aliasing does,
+and an edge is fitted once. The `pixels` of a layer count its own colour; the area it covers is larger.
+
+**Result.** `layers` (colour, `pixels`, `paths`, `nodes` of each, in painting order), `colours`, `paths`, `nodes`, `speckles` (regions merged),
+`tolerance`, `colourMatch` (0 to 1: the share of pixels that have their colour when the SVG is drawn back at the picture's size; the edge pixels the renderer
+anti-aliases count as the colour they are nearest to), `svgBytes`, `written` and `path`, the `$image` preview, `nextSteps` and `warnings`.
+
+**Limits** (counts, never time, so a result does not depend on the machine): a picture of at most 2048 x 2048 pixels (`image.resize` a bigger one first),
+at most 64 colours and 500000 nodes in all. Past a limit the call fails and says what to change (a larger `tolerance` or `minArea`, fewer
+`colours`). Noise with no structure (a photograph with 64 colours) makes many small regions: raise `minArea` or lower `colours`.
+
+Choosing the options: a painted illustration traces well with 6 to 12 colours, `minArea` 8 to 30 and `tolerance` 0.5 to 1. A pixel-art
+sprite: `colours` as the sprite's own palette, `smooth: false`, `minArea` 1. A flat logo: `colours` 2 to 4, `tolerance` 0.3. If `colourMatch` is low
+the palette is too small for the picture; if the node count is high, raise `tolerance` or `minArea`.
+
 ## Errors
 
 Every error names the argument (a JSON pointer such as `/elements/1`), what is wrong and how to fix it:
@@ -500,6 +542,7 @@ Every error names the argument (a JSON pointer such as `/elements/1`), what is w
    face), `vector.text_to_path` (a title); then `vector.shade` them from the style's light. `vector.align` / `vector.distribute` /
    `vector.repeat` the parts into a layout; `vector.style` last, so the outline and palette are the project's.
 5. A character drawn in named groups: `vector.to_rig` (see "Characters in parts"), then animate the prefab.
+   A raster picture to clean up: `vector.trace` it (see "Trace an image"), then edit the SVG with the commands above.
 6. Look at each `$image`; `assets.rasterize_svg` the final `.svg` to its PNG (or keep it as an svg layer of a `*.image.json`), then
    `assets.check_art` it.
 
@@ -511,3 +554,6 @@ an `SvgDoc`; `vector_shapes.h`: the shape geometry). The shapes are also availab
 (`vector_star_path`, `vector_gear_path`, `vector_polygon_path`, `vector_arrow_path`, `vector_bubble_path`, `vector_ribbon_paths`,
 `vector_blob_path`, `vector_text_path`), each returning the `d` of a path (y down, angles clockwise on screen); text outlines come from
 `outline_text` in `fa/render/fonts.h`. Clipping and offsetting use [Clipper2](https://github.com/AngusJohnson/Clipper2) (`external/clipper2`, Boost license).
+
+The tracer behind `vector.trace` is `trace_image` in `fa/tooling/vector_trace.h` (an `Image` and `TraceOptions` in, an SVG and the counts out); the colour picking is
+`quantize_colours` in `fa/core/palette.h`.
