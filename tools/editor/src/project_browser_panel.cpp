@@ -5,7 +5,8 @@
 // Actions, all through the commands the AI uses: dragging a file (payload "FA_ASSET", the project-relative path) onto an
 // Inspector asset field of the same type sets that field (inspector_panel.cpp) and a prefab onto the Viewport spawns it with
 // scene.spawn (viewport.cpp, Editor::viewport_accept_drop); a double click opens a scene; the right-click menu reveals a file in
-// the file manager, copies its path or deletes it (fs.delete, after a confirmation).
+// the file manager, copies its path, regenerates it, runs an art action on it (project_browser_actions.cpp) or deletes it (fs.delete,
+// after a confirmation).
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -222,6 +223,7 @@ void Editor::draw_project_panel() {
         }
         ImGui::EndPopup();
     }
+    draw_browser_action_popup();
     ImGui::End();
 }
 
@@ -406,6 +408,12 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
             if (!recipe->missing.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Input '%s' no longer exists: restore it, or run %s again with the new path.",
                                   recipe->missing.front().c_str(), recipe->command.c_str());
+        }
+        // The art actions of this file type (project_browser_actions.cpp): each opens a popup with the command's options.
+        for (const BrowserAction act : browser_actions(f.path)) {
+            if (ImGui::MenuItem(browser_action_label(act), nullptr, false, !browserAct_.running))
+                open_browser_action(act, f.path);
+            at_track(std::string("proj:ctx:") + browser_action_track(act), !browserAct_.running);
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Delete...")) pb.deleteAsk = f.path;
