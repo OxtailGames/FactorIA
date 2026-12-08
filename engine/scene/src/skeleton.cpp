@@ -21,7 +21,8 @@ namespace fa {
 
 namespace {
 
-constexpr int kRigidSkinJoints = 64;  // same as the renderer's kMaxSkinJoints: one palette upload per skin
+constexpr int kRigidSkinJoints =
+    64;  // joints of one rigid skin (the renderer takes up to 128 per skin: kMaxSkinJoints)
 
 cgltf_result file_read(const cgltf_memory_options*, const cgltf_file_options*, const char* path, cgltf_size* size,
                        void** data) {

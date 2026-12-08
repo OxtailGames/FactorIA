@@ -101,7 +101,7 @@ lists each template's options and exact words; `rig.templates {name}` lists its 
   bottom), and a leaf's tail defaults to the opposite side of the part. `rig.create` with the generic template writes one bone per
   model part; edit the file to give them a hierarchy.
 
-A rig has at most **64 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
+A rig has at most **128 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
 
 ## How the fit works
 
@@ -303,7 +303,7 @@ out); `rig.info` lists the chains with their bones and length.
   Their role is `chain`, `chain` carries the chain's name and `chainIndex` the strand (unique in the chain: the `_r` strands of a
   mirrored chain follow the `_l` ones), both in `rig.info`'s fit and in the baked `.glb`'s node extras (`chain`, `chainIndex`), where
   SpringBones finds them. The part follows only its chain's bones.
-- The skin has at most 64 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
+- The skin has at most 128 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
   and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
 
 The result of `rig.add_chain` ends with the SpringBones component to add to the entity.
@@ -320,4 +320,4 @@ The result of `rig.add_chain` ends with the SpringBones component to add to the 
   bake the rig again (`rig.bake {"force": true}`): the rig only learns of the picture once it exists. `rig.bake` warns when a
   textured model has not been baked.
 - A model document is the only thing a rig fits (not a `.glb` you imported); merged and LOD results are not used.
-- At most 64 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.
+- At most 128 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.

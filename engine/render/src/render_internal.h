@@ -147,20 +147,25 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
     const int first = (skinned ? kExtraAttrBaseSkinned : kExtraAttrBase) + (custom ? e.count() : 0);
     return first + 3 <= 16 ? first : -1;
 }
-// The previous joint palette of a skinned draw of the prepass with motion vectors (M76-P1c) is read from an RGBA32F image by the vertex stage
-// (shaders/mesh_common.glsl, block fa_prev_palette: view 29, sampler 11, texelFetch), so a skin of any joint count up to kMaxSkinJoints has
-// vectors and no uniform is used. The image is a stream of texels in rows of kPrevPaletteWidth: a joint is 3 texels, a palette is
-// kPrevPaletteTexels (the 64 joints, the unused ones the identity, so a joint index the weights ignore still reads a matrix) and each
-// skinned draw of the frame has its own. At most kPrevPaletteMaxRows rows (16 MiB): 5461 skinned draws a camera and frame; the rest write the
-// sentinel (a warning, once). One image per camera job and frame (Impl::upload_prev_palettes, Gpu::write_palette_image: the frame graph runs after every job has uploaded, so each camera keeps its own).
-// Slot table: vertex view 29 and vertex sampler 11 belong to fa_prev_palette (a vertex-stage slot, so none of the fragment-stage rows of
-// kMeshFragmentViews below uses it), and sampler 11 was the last free one of the 12 sokol has: the next vertex-stage image must share a sampler.
+// Joint palettes are read from RGBA32F images by the vertex stage with texelFetch (shaders/mesh_common.glsl), so no vertex uniform limits
+// the joint count: a skin has up to kMaxSkinJoints joints (128; a model with more is drawn in bind pose). Each image is a stream of texels in rows
+// of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix), a palette is kPrevPaletteTexels (all kMaxSkinJoints joints, the
+// unused ones the identity, so a joint index the weights ignore still reads a matrix). There are two images per camera job and frame, each at
+// most kPrevPaletteMaxRows rows (16 MiB: 2730 palettes):
+//  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
+//    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase): a draw's uniform
+//    block fa_skin holds the first texel of its palette (-1 = none: the draw is in bind pose, one warning when the image is full);
+//  - the PREVIOUS palettes of the motion vectors (M76-P1c; block fa_prev_palette: view 29, sampler 11), one per skinned draw of the prepass
+//    (Impl::upload_prev_palettes); the draws past the rows get no palette and their fragments write the sentinel (one warning).
+// Both come from Gpu::write_palette_image (the frame graph runs after every job has uploaded, so each camera keeps its own).
+// Slot table: vertex views 29 and 30 and vertex sampler 11 belong to fa_prev_palette and fa_skin_common (vertex-stage slots, so none of the
+// fragment-stage rows of kMeshFragmentViews below uses them), and sampler 11 was the last free one of the 12 sokol has: the next vertex-stage
+// image must share a sampler. View 31 is the last free view slot.
 constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
-// Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw uploads the joint
-// palette as kMaxSkinJoints 3x4 matrices (three vec4 rows each = 192 vec4, which fits the 256 vec4 of vertex uniforms
-// that GLES3 / WebGL2 guarantee next to the other uniforms). A model with more joints is drawn in bind pose.
-constexpr int kMaxSkinJoints = 64;
-constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // one previous palette in the image of the motion vectors
+// Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
+constexpr int kMaxSkinJoints = 128;
+constexpr int kPrevPaletteTexels =
+    3 * kMaxSkinJoints;  // one palette in the images (the same size for the current and the previous ones)
 struct SkinVertex {
     std::uint8_t joints[4];
     float weights[4];

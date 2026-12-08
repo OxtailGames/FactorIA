@@ -11,6 +11,7 @@
 #include "fa/scene/rig_doc.h"
 #include "fa/scene/rig_fit.h"
 #include "fa/scene/rig_glb.h"
+#include "fa/scene/rig_skin.h"
 #include "fa/scene/skeleton.h"
 
 using namespace fa;
@@ -471,7 +472,7 @@ TEST_CASE("rig glb: the skeleton is a glTF skin that loads back and rests in the
 }
 
 TEST_CASE(
-    "rig: no template reaches the renderer's 64 joints, and a generic rig over the limit is refused with the fix") {
+    "rig: no template reaches the renderer's 128 joints, and a generic rig over the limit is refused with the fix") {
     CHECK(
         rig_template_bones(
             rig(R"({"format":"factoria.rig/1","model":"a.model.json","template":"humanoid","options":{"spine":5,"neck":3,"tail":12}})"))
@@ -481,9 +482,9 @@ TEST_CASE(
               .size() == 33);
 
     Json bones = Json::array();
-    for (int i = 0; i < 64; ++i) bones.push_back(Json::object({{"name", "b" + std::to_string(i)}}));
+    for (std::size_t i = 0; i < kRigMaxBones; ++i) bones.push_back(Json::object({{"name", "b" + std::to_string(i)}}));
     Json j = J(R"({"format":"factoria.rig/1","model":"a.model.json","template":"generic"})");
-    j["bones"] = bones;  // 64 bones and the root: one too many
+    j["bones"] = bones;  // kRigMaxBones bones and the root: one too many
     std::vector<RigIssue> issues;
     auto d = parse_rig_doc(j, "t.rig.json", &issues);
     bool refused = !d.ok();
@@ -492,8 +493,7 @@ TEST_CASE(
 }
 
 TEST_CASE("rig chains: a bone of a whole-model tail or chain carries its chain name through the .glb extras") {
-    static_assert(kRigBoneCapacity >= 2 * kRigMaxBones,
-                  "the skin's bone sets must be able to hold the renderer's next limit");
+    static_assert(kRigBoneCapacity >= kRigMaxBones, "the skin's bone sets must be able to hold every bone of a skin");
     const RigChain defaults;
     CHECK(defaults.segments == 4);
     CHECK(defaults.count == 1);
@@ -580,15 +580,15 @@ TEST_CASE("rig chains: the document lists every mistake of a chain with a pointe
 
     // what needs the template: the from bone, duplicate names, the bone budget
     RigDoc d =
-        rig(chains_doc(R"([{"part":"hair","from":"hed"},{"part":"hair"},{"part":"skirt","segments":16,"count":3}])")
+        rig(chains_doc(R"([{"part":"hair","from":"hed"},{"part":"hair"},{"part":"skirt","segments":16,"count":8}])")
                 .c_str());
     const std::vector<RigIssue> more = rig_check_doc(d);
     bool from = false, dup = false, budget = false;
     for (const RigIssue& i : more) {
         from = from || (i.pointer == "/chains/0/from" && i.hint.find("head") != std::string::npos);
         dup = dup || (i.pointer == "/chains/1/part" && i.message.find("two chains") != std::string::npos);
-        budget = budget || (i.pointer == "/chains" && i.message.find("'skirt' 48") != std::string::npos &&
-                            i.message.find("at most 64") != std::string::npos);
+        budget = budget || (i.pointer == "/chains" && i.message.find("'skirt' 128") != std::string::npos &&
+                            i.message.find("at most 128") != std::string::npos);
     }
     CHECK(from);
     CHECK(dup);
@@ -684,4 +684,55 @@ TEST_CASE("rig chains: hair hangs down from the head, a skirt is a ring, ears mi
     REQUIRE_FALSE(missing.ok());
     CHECK(missing.error().message.find("/chains/0/part") != std::string::npos);
     CHECK(missing.error().hint.find("hair") != std::string::npos);
+}
+
+TEST_CASE("rig: a skin of 128 bones is fitted, skinned and baked, and 129 is refused with the number and the fix") {
+    ModelBuild b = build(kStyled);
+    const std::size_t tmpl = rig_template_bones(rig(chains_doc("[]").c_str())).size();
+    REQUIRE(tmpl < kRigMaxBones);
+    // skirt chains of 16 segments plus one hair chain make exactly `total` bones
+    auto doc_of = [&](std::size_t total) {
+        const std::size_t n = total - tmpl;
+        const std::size_t k = (n - 1) / 16, r = n - 16 * k;
+        return std::format(
+            R"([{{"part":"skirt","from":"root","segments":16,"count":{}}},{{"part":"hair","from":"head","segments":{}}}])",
+            k, r);
+    };
+    const RigDoc full = rig(chains_doc(doc_of(kRigMaxBones).c_str()).c_str());
+    CHECK(rig_check_doc(full).empty());
+    auto fit = fit_rig(full, b.data);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    REQUIRE(fit->bones.size() == kRigMaxBones);
+    auto skin = compute_rig_skin(full.skin, *fit, b.data);
+    REQUIRE_MESSAGE(skin.ok(), (skin.ok() ? std::string() : skin.error().to_string()));
+    std::uint16_t highest = 0;
+    for (std::uint16_t j : skin->weights.joints) highest = std::max(highest, j);
+    CHECK(highest < kRigMaxBones);
+    auto bytes = rig_to_glb(b.data, *fit, "full.rig.glb");
+    REQUIRE_MESSAGE(bytes.ok(), (bytes.ok() ? std::string() : bytes.error().to_string()));
+    auto sk = parse_skeleton(*bytes, "full.rig.glb");
+    REQUIRE(sk.ok());
+    CHECK(sk->skins[0].joints.size() == kRigMaxBones);
+
+    // one bone more: the document check, the fit, the skin and the glb all say how many and what to lower
+    const RigDoc over = rig(chains_doc(doc_of(kRigMaxBones + 1).c_str()).c_str());
+    const std::vector<RigIssue> issues = rig_check_doc(over);
+    REQUIRE_FALSE(issues.empty());
+    CHECK(issues[0].pointer == "/chains");
+    CHECK(issues[0].message.find("at most 128") != std::string::npos);
+    CHECK(issues[0].message.find("129 in all") != std::string::npos);
+    CHECK(issues[0].hint.find("segments") != std::string::npos);
+    auto refused = fit_rig(over, b.data);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("at most 128") != std::string::npos);
+
+    RigFit tooMany = *fit;
+    tooMany.bones.push_back(tooMany.bones.back());
+    auto noSkin = compute_rig_skin(full.skin, tooMany, b.data);
+    REQUIRE_FALSE(noSkin.ok());
+    CHECK(noSkin.error().message.find("1 to 128 bones, the rig has 129") != std::string::npos);
+    CHECK(noSkin.error().hint.find("Lower") != std::string::npos);
+    auto noGlb = rig_to_glb(b.data, tooMany, "full.rig.glb");
+    REQUIRE_FALSE(noGlb.ok());
+    CHECK(noGlb.error().message.find("1 to 128 joints, the rig has 129") != std::string::npos);
 }

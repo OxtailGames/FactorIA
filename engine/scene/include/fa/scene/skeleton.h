@@ -94,7 +94,7 @@ struct SkinVertices {
     std::vector<std::array<float, 4>> weights;
 };
 
-// `skins` has the file's skins first, then "rigid" skins (up to 64 joints each) made by the importer for meshes that
+// `skins` has the file's skins first, then "rigid" skins (up to 64 joints each: kRigidSkinJoints) made by the importer for meshes that
 // follow animated nodes without a skin of their own (SkinVertices::rigid).
 struct SkeletonAsset {
     std::string path;

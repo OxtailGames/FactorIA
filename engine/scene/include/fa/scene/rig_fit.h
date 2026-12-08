@@ -71,11 +71,11 @@ struct RigBoneInfo {
 std::vector<RigBoneInfo> rig_template_bones(const RigDoc& doc);
 
 // Checks what needs the template: the names in `parts` and `landmarks` (did you mean...), "<bone>.tail" only on leaf bones, the bones of a
-// generic rig (parents, names, at most 64 bones in all).
+// generic rig (parents, names, at most kRigMaxBones bones in all).
 std::vector<RigIssue> rig_check_doc(const RigDoc& doc);
 
 // Fits the template. Fails, with a message that says what to add, when the document is wrong for the template, a part named in `parts` is not in
-// the model, the rig needs more than 64 bones, or `strict` is set and a landmark could only be estimated.
+// the model, the rig needs more than kRigMaxBones bones, or `strict` is set and a landmark could only be estimated.
 Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& model);
 
 // The rest skeleton as JSON, for the commands and the editor: bones with role, index, side, parent, head, tail, sources and parts.

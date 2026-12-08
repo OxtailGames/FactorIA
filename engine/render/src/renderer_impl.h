@@ -542,6 +542,7 @@ struct Renderer::Impl {
         quadMotionStream;  // build_quad_stream: the per-vertex motion of `stream` (vertex buffer 1 of the quad motion programs)
     std::vector<float>
         prevPalTexels;  // upload_prev_palettes' CPU copy of the palette image (the capacity stays from frame to frame)
+    std::vector<float> skinPalTexels;  // the same for upload_skin_palettes
     // The game time (World::time, seconds) of the last frame that kept the histories (`clockCur`, the postSerial `clockFrame`) and of the one
     // before (`clockPrev`): what a material's vertex() sees as fa_time.x in the second run of the motion vectors.
     float clockPrev = 0.0f, clockCur = 0.0f;
@@ -549,10 +550,11 @@ struct Renderer::Impl {
     bool warnedNoVelocity = false;  // one warning for a GPU with no RG16F render target
     bool warnedPrevPalette =
         false;  // one warning for skinned draws that got no previous palette (upload_prev_palettes)
+    bool warnedSkinPalette = false;  // one warning for skinned draws that got no palette (upload_skin_palettes)
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,
-    // and as one whose palette image holds only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 5461 skinned draws).
+    // and as one whose palette image holds only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 2730 skinned draws; it limits the previous palettes only).
     bool noPaletteSampling = false;
     int paletteRowCap = kPrevPaletteMaxRows;
     void fill_prev_models(DrawContext& ctx);
@@ -560,6 +562,7 @@ struct Renderer::Impl {
     void keep_prev_palette(const MeshItem& mi);
     const std::vector<Mat4>& prev_palette(const DrawContext& ctx, const MeshItem& mi, int skin) const;
     void upload_prev_palettes(DrawContext& ctx);
+    void upload_skin_palettes(DrawContext& ctx);
     // Tests (renderer_test_access.h): called once per frame when everything is gathered and the passes are about to
     // run, so a test can change the world's resources (destroy a compute buffer) between the gather and the draw.
     std::function<void()> beforeFrameGraph;

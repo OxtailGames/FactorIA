@@ -6,9 +6,9 @@ Ring 0 is weighted to Root, ring 1 half and half, ring 2 to Tip. Clips (buffer e
   Slide   STEP translation of Root: x = 0 (t 0), 1 (t 0.5), 2 (t 1).
   Spline  CUBICSPLINE translation of Tip from (0,1,0) to (0,2,0) over 1 s, out tangent of key 0 = (1,0,0).
 Run: python make_skinned_two_bone.py  (the scene tests check the numbers against hand-computed values). Also writes skinned_forty_joints.gltf and
-skinned_sixty_four_joints.gltf (M76-P1b, P1c): the same column with a skin of 40 and of 64 joints, the most the loader takes. The joints in
-between carry no vertex and "Tip" is the LAST joint of the skin (index 39 and 63), so the vertices of the upper rings read a joint far past
-the first 32 of the palette.
+skinned_sixty_four_joints.gltf (M76-P1b, P1c) and skinned_hundred_joints.gltf, skinned_max_joints.gltf (M82): the same column with a skin of
+40, 64, 100 and 128 joints, the most the loader takes. The joints in between carry no vertex and "Tip" is the LAST joint of the skin (index
+39, 63, 99 and 127), so the vertices of the upper rings read a joint far past the first 32 (and the first 64) of the palette.
 """
 import base64, json, math, struct, pathlib
 
@@ -90,8 +90,9 @@ def build(extra):
 
 
 here = pathlib.Path(__file__).parent
-# The rig of the tests (two joints) and the same column with a skin of 40 and of 64 joints (all but two carry no vertex).
-for name, extra in (("skinned_two_bone.gltf", 0), ("skinned_forty_joints.gltf", 38), ("skinned_sixty_four_joints.gltf", 62)):
+# The rig of the tests (two joints) and the same column with a skin of 40, 64, 100 and 128 joints (all but two carry no vertex).
+for name, extra in (("skinned_two_bone.gltf", 0), ("skinned_forty_joints.gltf", 38), ("skinned_sixty_four_joints.gltf", 62),
+                    ("skinned_hundred_joints.gltf", 98), ("skinned_max_joints.gltf", 126)):
     out = here / name
     out.write_text(json.dumps(build(extra), indent=1))
     print("wrote", out)

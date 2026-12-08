@@ -27,9 +27,8 @@ namespace fa {
 inline constexpr const char* kRigDocFormat = "factoria.rig/1";
 inline constexpr const char* kRigDocSuffix = ".rig.json";
 inline constexpr std::size_t kRigMaxBones =
-    64;  // joints one glTF skin may have for the renderer (render3d skinning palette)
-// The size of the bone sets the skin computation works with (RigBoneSet, rig_skin.cpp). It is already larger than kRigMaxBones so the
-// renderer's limit can grow (to 128) without touching the skin code again.
+    128;  // joints one glTF skin may have for the renderer: kMaxSkinJoints (render_internal.h), the palette image of the skinned draws
+// The size of the bone sets the skin computation works with (RigBoneSet, rig_skin.cpp). It is larger than kRigMaxBones or equal to it.
 inline constexpr std::size_t kRigBoneCapacity = 128;
 using RigBoneSet = std::bitset<kRigBoneCapacity>;  // a set of bones by index (which bones a part's vertices may follow)
 // What a chain may have: segments per chain and chains per `count` (a skirt, the width of a cape).

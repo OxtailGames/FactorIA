@@ -28,7 +28,7 @@
 // holds the VIEW matrix (the shadow matrix is not used), fa_view_proj the camera's.
 //
 // Every engine identifier starts with fa_ (FA_ for constants), so "names starting with fa_ are the engine's" is the one
-// rule a snippet follows. Uniform block bindings: vertex 0 fa_mesh_vs_params, 3 fa_skin (4 is left for the material's
+// rule a snippet follows. Uniform block bindings: vertex 0 fa_mesh_vs_params, 3 fa_skin (the first texel of the joint palette; 4 is left for the material's
 // vertex-stage block); fragment 1 fa_mesh_fs_params (5 for the material). Views 0-5 and samplers 0-1 are
 // the engine's, and so are views 14-15 and sampler 10 (the baked sky, fa_fs_head). A material texture is bound twice, so both stages can sample it (a sokol view slot belongs to one stage and
 // sokol-shdc refuses one name in both): the fragment stage reads it at view 6.. and sampler 2.., the vertex stage at view 10..
@@ -293,43 +293,55 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 }
 @end
 
-// The palette is 64 joints of 3 rows (a 3x4 matrix as three vec4 rows).
+// The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
+// three texels (the three rows of its 3x4 skinning matrix) and a palette is 128 joints (384 texels), unused joints the identity. The image holds
+// the palettes of the frame one after the other as a stream of texels in rows of 1024; fa_skin_info.x is the first texel of this draw's palette
+// (texel t is at (t & 1023, t >> 10)), or -1 when the draw has none (the part is drawn in its bind pose). The uniform is a single vec4, so the
+// number of joints is not limited by the vertex uniforms of GLES3 / WebGL2. Sampler 11 is shared with fa_prev_palette (the previous palette
+// of the motion vectors, view 29).
 @block fa_skin_common
 layout(binding=3) uniform fa_skin {
-    vec4 fa_joint_rows[192];    // joint j: rows 3j .. 3j+2 of its skinning matrix
+    vec4 fa_skin_info;          // x = the first texel of the palette in fa_pal_tex (-1: none)
 };
+layout(binding=30) uniform texture2D fa_pal_tex;
+layout(binding=11) uniform sampler fa_pal_smp;
+@image_sample_type fa_pal_tex unfilterable_float
+@sampler_type fa_pal_smp nonfiltering
+vec4 fa_pal_texel(int t) {
+    return texelFetch(sampler2D(fa_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
+}
 
-// The blend of up to four joint matrices (joint indices are bytes, normalized: x255).
+// The blend of up to four joint matrices (joint indices are bytes, normalized: x255; a byte past the last joint reads the last one).
 mat4 fa_skin_matrix(vec4 joints, vec4 weights) {
+    int base = int(fa_skin_info.x);
+    if (base < 0) return mat4(1.0);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int j = int(joints[i] * 255.0 + 0.5) * 3;
+        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
         float w = weights[i];
-        r0 += fa_joint_rows[j] * w;
-        r1 += fa_joint_rows[j + 1] * w;
-        r2 += fa_joint_rows[j + 2] * w;
+        r0 += fa_pal_texel(t) * w;
+        r1 += fa_pal_texel(t + 1) * w;
+        r2 += fa_pal_texel(t + 2) * w;
     }
     return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
                 vec4(r0.w, r1.w, r2.w, 1.0));
 }
 @end
 
-// The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11,
-// read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint is three
-// texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 64 joints (192 texels) and starts at texel `base` of the stream
-// (fa_vel_on.w), so a skin of any joint count up to 64 fits and no uniform is used. `base` -> texel t is at (t & 1023, t >> 10).
+// The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11 of
+// fa_skin_common, read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint
+// is three texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 128 joints (384 texels) and starts at texel `base` of the stream
+// (fa_vel_on.w), so no uniform is used. `base` -> texel t is at (t & 1023, t >> 10). Included after fa_skin_common (it declares the sampler).
 @block fa_prev_palette
 layout(binding=29) uniform texture2D fa_prev_pal_tex;
-layout(binding=11) uniform sampler fa_prev_pal_smp;
 @image_sample_type fa_prev_pal_tex unfilterable_float
-@sampler_type fa_prev_pal_smp nonfiltering
 vec4 fa_prev_pal_texel(int t) {
-    return texelFetch(sampler2D(fa_prev_pal_tex, fa_prev_pal_smp), ivec2(t & 1023, t >> 10), 0);
+    return texelFetch(sampler2D(fa_prev_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + int(joints[i] * 255.0 + 0.5) * 3;
+        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
         float w = weights[i];
         r0 += fa_prev_pal_texel(t) * w;
         r1 += fa_prev_pal_texel(t + 1) * w;
