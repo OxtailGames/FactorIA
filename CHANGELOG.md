@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.45](chang
 
 ## Unreleased
 
+- **Guides for cleaner art (M81).** The AI guide has a recipe, 9.23.1, with the order to follow for a rough source (check_art and its fix, pixel grid and `pixelSize: "auto"`, sheets from video and `image.sheet_fix`, directions with their drift numbers and redo, tracing, model variants); the make-art skill and the retro-2d template point to it.
 - **Project panel art actions (M81).** Right-click a video for **Make sprite sheet...**, a PNG for **Fix sheet...** and **Trace to vector...** (the SVG opens in the Vector panel). Each is a popup with the command's main options, **Preview** (a dry run that writes nothing) and a button that runs it in a child process, so the editor never waits; a failure shows the command's own message and hint.
 - **Image panel art tools and Art check (M81).** An Art tools section in the Image panel runs Detect pixel grid (with Snap to grid), To pixel art (auto), Clean edges and Remove background on the selected layer, each as one undo step, and the inspector shows the doc string of the `cleanEdges` and `removeBackground` effect fields. A new Art check window (the panel's Check art button, or the Project panel's right-click menu on a texture) lists every `assets.check_art` rule and has a button for each rule that carries a fix.
 

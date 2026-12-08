@@ -238,6 +238,39 @@ as `<path>.qoa`, about 5 times smaller; scenes and scripts keep the `.wav` name)
 adding sounds: it measures their loudness and keeps the result in `assets.json` (needed on mobile, where the engine
 never measures), and `project_validate` warns about clipped, very loud, very quiet and unevenly loud sounds.
 
+#### 9.23.1 Cleaner art from rough sources
+
+An AI-generated picture, a hand drawing, a video or a rough sheet is cleaned with the engine's own commands, in a fixed order: look first,
+fix what the numbers name, look again. Most commands below say their next step in `nextSteps`; add `dryRun: true`
+to the ones that write when you want to see the result first. Details: `docs_read {"name":"images"}`, `{"name":"assets"}`, `{"name":"vector"}`, `{"name":"modeling"}`.
+
+1. **Any picture: check, fix, check.** `assets_check_art {"path":"assets/hero.png"}`. A rule that is not `ok` has a `hint`, and a rule
+   with a `fix` carries `{"command", "args", "label"}`: the halo of a cut-out (`fringe.partial`, `fringe.bleed`) has `image.clean_edges`.
+   Call that command with those `args` (it writes `hero.clean.png` next to the picture), then `assets_check_art` again on the new file
+   until the rules are `ok`. A rule with no `fix` only has a hint: do what it says. A flat background that is still there:
+   `image_remove_background {"png":"assets/hero.png"}` (`tolerance` 0.1 by default; raise it for a JPEG-like noisy background).
+   In an image document the same two steps are the `removeBackground` and `cleanEdges` effects of a layer.
+2. **Pixel art from a picture that was drawn on a grid and then scaled or blurred.** Do not guess the size:
+   `image_detect_pixel_grid {"png":"assets/hero_big.png"}` reads (never writes) `cellWidth`, `cellHeight`, `columns`, `rows` and
+   `confidence`. At 0.5 or more, `image_to_pixel_art {"path":"assets/art/hero.image.json","png":"assets/hero_big.png","into":"art","pixelSize":"auto"}` snaps to that grid and
+   applies the palette. The result lands in the indexed layer `into` of that image document (no PNG is written); with no document yet, make one first with `image_create {"path":"assets/art/hero.image.json","width":64,"height":64}`. With no grid found, or a confidence below 0.5, the picture is not pixel art: give `width` or `height` by hand, or leave it as it is.
+3. **A sheet from a video or a rough sheet.** A video (`.mpg`): `image_sheet_from_video {"path":"assets/video/walk.mpg","background":"auto","clip":"walk"}`
+   (`dryRun` first; read `loop.seamError` and its warning: a poor seam means film a loop or give `from` and `to`). A sheet from an
+   AI picture with uneven frames: `assets_slice_sheet` with `auto: true` first. Before you wire either into a `SpriteAnimator`:
+   `image_sheet_fix {"path":"assets/hero_walk.png","pivot":"feet"}` (the feet on one baseline, one cell size, flipped frames turned back;
+   `changed: false` means it was already clean), then `assets_preview_sheet` and look.
+4. **An illustration that needs 4 or 8 directions.** `assets_directions_from_image`:
+   `{"image":"assets/hero.png","directions":4,"clip":"walk","frames":6,"dryRun":true}` shows the requests and the cost first; run
+   it without `dryRun` once the plan is right. Read each direction in the result: `ok` and `drift` (`paletteDrift`, `proportionDrift`). A direction
+   that drifted is in `redo`: call its `call` (a new seed, only that direction), or `redoCall` for all; do not rerun the whole command.
+   Then `assets_check_art` and `assets_preview_sheet` on each sheet.
+5. **A rough picture that should become a vector.** `vector_trace {"image":"assets/art/hero.png","colours":8,"tolerance":0.6}` makes an SVG
+   of filled shapes that the other `vector.*` commands edit; `colourMatch` low means more `colours`, many nodes means a larger
+   `tolerance` or `minArea`.
+6. **A model that needs variations.** Give the `.model.json` knobs (`model_edit {"path":"assets/models/door.model.json","op":"knob","knob":"width","values":{"default":1,"min":0.8,"max":1.4,"doc":"Door width"}}`,
+   then `op: "bind"` to point a node field at it), then `model_variants {"path":"assets/models/door.model.json","count":4,"seed":1}`. Its result has a
+   `reviewSheet`: pass it to `review_sheet` and ask the person for ONE number with `review_pick` (9.32).
+
 ### 9.24 Game menus: main menu, options, credits, loading screen, pause
 
 New projects have no menus. `factoria call project.add_menu_kit` (MCP `project_add_menu_kit {"parts":[...]}`, default all
