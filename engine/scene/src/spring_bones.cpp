@@ -23,7 +23,8 @@ void register_spring_bones_components(TypeRegistry& r) {
          "SpringBones",
          "Secondary motion for the skinned model of the Animator on the same entity "
          "(docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, "
-         "ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed "
+         "ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a "
+         "clip. Every fixed "
          "step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a "
          "bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls "
          "(gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the "
@@ -43,13 +44,14 @@ void register_spring_bones_components(TypeRegistry& r) {
                "World acceleration of the chains, units per second squared. The default is the pull of the earth "
                "(0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not "
                "sag. A chain of `chains` can set its own.")
-        .field("chains", &SpringBones::chains,
-               "Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` "
-               "is the chain's name (the \"chain\" of the skeleton's bones, e.g. \"hair\", \"tail\") or the name of its "
-               "first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; "
-               "`radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = "
-               "every chain the skeleton marks, with the component's values. A chain not listed does not spring when "
-               "the array has entries.")
+        .field(
+            "chains", &SpringBones::chains,
+            "Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` "
+            "is the chain's name (the \"chain\" of the skeleton's bones, e.g. \"hair\", \"tail\") or the name of its "
+            "first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; "
+            "`radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = "
+            "every chain the skeleton marks, with the component's values. A chain not listed does not spring when "
+            "the array has entries.")
         .field("colliders", &SpringBones::colliders,
                "Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An "
                "array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its "
