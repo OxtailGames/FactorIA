@@ -42,10 +42,17 @@ const char* model_bake_state_name(ModelBakeState state);
 struct ModelBakeOptions {
     bool onlyIfNeeded = false;  // do nothing when the status is Fresh
     bool overwrite = false;     // replace a file at the output that this document did not make
+    ModelKnobValues knobs =
+        {};  // knob values that replace the document's defaults (model.bake `knobs`); recorded in the recipe
+    // With no `knobs`: bake with the values the last bake recorded in the recipe (a stale rebake, an edit of the document), so a
+    // member of a kit stays that member. False bakes the defaults (what `model.bake {path}` and a variants run want).
+    bool keepRecordedKnobs = true;
 };
 struct ModelBakeResult {
     std::string document;  // project-relative
     std::string output;    // the .glb, project-relative
+    ModelKnobValues
+        knobs;             // the knob values this bake used (the given ones, or the recorded ones); empty: the defaults
     bool written = false;  // false: it was Fresh and onlyIfNeeded was set
     std::size_t bytes = 0;
     ModelBuild build;    // what was evaluated (empty when not written)

@@ -15,6 +15,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,6 +36,7 @@ inline constexpr const char* kModelDocFormat = "factoria.model/1";
 inline constexpr const char* kModelDocSuffix = ".model.json";
 inline constexpr std::size_t kModelDocMaxNodes = 2048;  // nodes in one document, groups included
 inline constexpr int kModelDocMaxDepth = 16;            // levels of nested groups and modifiers
+inline constexpr std::size_t kModelDocMaxKnobs = 256;   // knobs in one document
 
 // One problem of a document: where (a JSON pointer such as "/nodes/2/radius"), what is wrong, and how to fix it.
 struct ModelIssue {
@@ -98,6 +100,27 @@ struct ModelNode {
     std::string pointer;              // where it is in the document: "/nodes/0/children/1"
 };
 
+// One knob of a document's `knobs` section: a named, documented value that node params (and material values) refer to with
+// {"$knob": "<name>"}, so a kit (a house, a crate, a tree) is one document with a few settings. `type` is taken from the default:
+// "number", "boolean", "color" (an [r, g, b] list or "#rrggbb") or "string" (a part or material name, a text).
+struct ModelKnob {
+    std::string name;
+    std::string type;
+    std::string doc;  // what the knob changes (required in the document)
+    Json def;         // the declared default
+    Json value;       // what the references got: the override when parse_model_doc was given one, else `def`
+    bool overridden = false;
+    std::optional<double> min, max,
+        step;                       // numbers: the range (checked) and the step a slider moves by (a hint, not checked)
+    std::vector<Json> choices;      // the only values allowed; empty = any in range
+    std::vector<std::string> uses;  // the JSON pointers of the references, in document order
+};
+// Knob values that replace the defaults: {name: value}. The names must be knobs the document declares.
+using ModelKnobValues = std::map<std::string, Json>;
+// Reads `{name: value}` (the `knobs` argument of model.bake and model.preview). Fails, naming `what` (an argument path such as "/knobs"),
+// when it is not an object.
+Result<ModelKnobValues> model_knob_values_from_json(const Json& json, std::string_view what = "/knobs");
+
 struct ModelDoc {
     std::string doc;
     std::string outputPath;  // where bake writes the .glb (project-relative); "" = next to the document
@@ -112,6 +135,10 @@ struct ModelDoc {
     std::vector<std::pair<std::string, ModelMaterialTexturing>>
         materialTexturing;  // per material of `materials`, same order: mapping, textureScale...
     const ModelMaterialTexturing* texturing_of(const std::string& material) const;  // nullptr for "" or an unknown name
+    std::vector<ModelKnob> knobs;  // the `knobs` section, in declared order
+    std::vector<ModelIssue>
+        warnings;  // what is valid but probably not meant (a knob no node refers to); the errors are parse_model_doc's `issues`
+    const ModelKnob* knob(const std::string& name) const;  // nullptr for an unknown name
 };
 
 // Reads the `uv` section of a document (the JSON under "uv"). Problems go to `issues` with pointers starting at "/uv"; none is returned
@@ -122,10 +149,15 @@ Json model_uv_schema();
 
 // Reads a document. Every problem found is listed in `issues` (not only the first), each with its JSON pointer, what is wrong and the
 // fix, and "did you mean" for names. `file` only names the document in the message of the error that is returned for the first.
+// Knobs: every {"$knob": ...} is replaced by the knob's value before the nodes are read, so each param keeps its own checks and
+// defaults, and a problem is reported at the pointer of the reference. `knobs` (optional) replaces defaults; a name the document does
+// not declare, or a value of the wrong type, outside the range or not among the choices, is an issue at "/knobs/<name>". A document
+// with no `knobs` section and no reference is read exactly as before.
 Result<ModelDoc> parse_model_doc(const Json& json, std::string_view file = {},
-                                 std::vector<ModelIssue>* issues = nullptr);
+                                 std::vector<ModelIssue>* issues = nullptr, const ModelKnobValues* knobs = nullptr);
 // parse_model_doc of a file read through the VFS (project-relative).
-Result<ModelDoc> load_model_doc(std::string_view path, std::vector<ModelIssue>* issues = nullptr);
+Result<ModelDoc> load_model_doc(std::string_view path, std::vector<ModelIssue>* issues = nullptr,
+                                const ModelKnobValues* knobs = nullptr);
 
 // The node at `ref` in a document's JSON: a node id ("door_frame"), or a JSON pointer ("/nodes/0/children/1"). nullptr when nothing is
 // there; `why` (optional) gets the teaching message, with the ids that exist.

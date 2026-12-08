@@ -2093,7 +2093,7 @@ Build model documents into .glb files next to them (only the missing or stale on
 
 Capabilities: read, writeProject
 
-Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. Example: {} or {"path":"assets/models/door.model.json"}
+Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale document use them again, and a bake with no `knobs` goes back to the defaults. Example: {} or {"path":"assets/models/door.model.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2101,6 +2101,7 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 | `force` | boolean | no | Bake documents that are fresh too. Default false. |
 | `dryRun` | boolean | no | List what would be baked and why, and write nothing. Default false. |
 | `overwrite` | boolean | no | Replace a file at the output that no model document baked. Default false. |
+| `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. model.info lists the knobs with their ranges. |
 
 ## `model.bake_impostor` (modifies state)
 
@@ -2175,13 +2176,14 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
 | `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}. |
+| `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
 | `vertexColors` | object | no | The vertexColors section: low-poly colour without a texture ({palette, parts, flat, variation, ...}; docs/MODELING.md, "Texturing"). model.palette changes it. |
@@ -2220,17 +2222,24 @@ Add, change, remove or move one node of a model document by its id (or JSON poin
 
 Capabilities: read, writeProject
 
-`op` is one of: add (insert `node`, an object, into the group or modifier `parent` at `index`, default the end of the top level; a node without an id gets one), set (change the fields of `target` with `values`; a null value removes a field, back to its default), remove (delete `target` and everything below it), move (take `target` to the group or modifier `parent`, or the top level, at `index`), document (change `materials`, `output`, `gameReady` or `doc`; `materials` replaces the whole table). `target` and `parent` are a node id (stable when the tree changes) or a JSON pointer such as /nodes/1/children/0. The result document is checked as a whole before anything is written, so a bad value returns every issue with its JSON pointer and writes nothing; the file keeps the other nodes as written. Then the .glb is baked again (unless bake is false) and the measurements tell what the edit did. Example: {"path":"assets/models/door.model.json","op":"set","target":"knob","values":{"radius":0.07}}
+`op` is one of: add (insert `node`, an object, into the group or modifier `parent` at `index`, default the end of the top level; a node without an id gets one), set (change the fields of `target` with `values`; a null value removes a field, back to its default), remove (delete `target` and everything below it), move (take `target` to the group or modifier `parent`, or the top level, at `index`), document (change `materials`, `knobs`, `output`, `gameReady` or `doc`; `materials` and `knobs` replace the whole table), knob, remove_knob and bind (the knobs of a kit, below). `target` and `parent` are a node id (stable when the tree changes) or a JSON pointer such as /nodes/1/children/0. The result document is checked as a whole before anything is written, so a bad value returns every issue with its JSON pointer and writes nothing; the file keeps the other nodes as written. Then the .glb is baked again (unless bake is false) and the measurements tell what the edit did. Example: {"path":"assets/models/door.model.json","op":"set","target":"knob","values":{"radius":0.07}}
+
+Knobs (docs/MODELING.md, "Knobs"): knob adds the knob named `knob`, or changes its fields, with `values`: {default, doc, min, max, step, choices} (a new knob needs `default` and `doc`); remove_knob deletes it (refused, and nothing written, while a param still refers to it); bind points the field `param` of `target` at the knob `knob`, with optional `scale` and `offset`: the param is knob * scale + offset, and "size/0" is one entry of a list.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `op` | string ["add","set","remove","move","document"] | yes | What to do. |
+| `op` | string ["add","set","remove","move","document","knob","remove_knob","bind"] | yes | What to do. |
 | `target` | string | no | set, remove, move: the node to act on, by id or JSON pointer. |
 | `node` | object | no | add: the new node, {"op": ..., fields}. |
 | `parent` | string | no | add, move: the group or modifier to put the node in, by id or JSON pointer. Left out: the top level. |
 | `index` | integer | no | add, move: the position in the list the node goes into. Left out: the end. |
-| `values` | object | no | set: fields to change; null removes a field. |
+| `values` | object | no | set: fields to change; null removes a field. knob: the knob's fields ({default, doc, min, max, step, choices}); null removes one. |
+| `knob` | string | no | knob, remove_knob, bind: the name of the knob (letters, digits, _). |
+| `param` | string | no | bind: the field of `target` to point at the knob, e.g. "size", or "size/0" for the first entry of a list the node already gives. |
+| `scale` | number | no | bind: the param is knob * scale + offset (default 1). |
+| `offset` | number | no | bind: the param is knob * scale + offset (default 0). |
+| `knobs` | object | no | document: the whole knobs table; null removes it. |
 | `doc` | string | no | document: the new note. |
 | `output` | object | no | document: the new output settings ({path}); null removes them. |
 | `materials` | object | no | document: the new materials table; null removes it. |
@@ -2335,13 +2344,16 @@ Check a model document and measure what it builds; with no arguments, list the o
 
 Capabilities: read
 
-A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, radial_array, bevel, subdivide, solidify, bend, twist, taper, noise, smooth, weld, shade), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: see model.select and the "selections" of the catalog), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it in memory: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog of operations with every field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend, twist and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+
+A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
 | `document` | object | no | The document itself, as JSON, to check before writing it to a file (format is filled in). |
 | `evaluate` | boolean | no | Build the mesh in memory for the measurements. Turn it off to only check the document. Default true. |
+| `knobs` | object | no | Knob values that replace the document's defaults, {name: value}; a name the document does not declare, or a value its knob does not allow, is an issue. |
 
 ## `model.palette` (modifies state)
 
@@ -2373,7 +2385,9 @@ Draw a model document from 4 to 8 sides (a turntable sheet, shaded and/or wirefr
 
 Capabilities: read, state
 
-The way to SEE a model. It builds the document in memory and draws it with a software renderer (no graphics device, the same pixels on every machine): one picture with `views` sides evenly spaced around the model, starting at `yaw`, seen from `pitch` degrees above the horizon, each framed the same way so sizes compare across the sheet. A blue 1.8 m figure stands beside the model on the ground (turn it off with figure false) and a grid lies on y = 0 with the origin's axes brighter, so scale, how it stands and where its origin is can be read at once. The header gives the triangle count, the size in metres and the number of parts. A dark red surface is one seen from inside (a flipped triangle). `mode` is "shaded", "wireframe" (the triangle edges; hidden ones stay hidden) or "shaded_wireframe"; `part` draws one part in orange. It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to keep it. Nothing in the project changes otherwise (a caller that may not write the project cannot use `out`). Example: {"path":"assets/models/crate.model.json","views":4,"mode":"shaded_wireframe"}
+The way to SEE a model. It builds the document in memory and draws it with a software renderer (no graphics device, the same pixels on every machine): one picture with `views` sides evenly spaced around the model, starting at `yaw`, seen from `pitch` degrees above the horizon, each framed the same way so sizes compare across the sheet. A blue 1.8 m figure stands beside the model on the ground (turn it off with figure false) and a grid lies on y = 0 with the origin's axes brighter, so scale, how it stands and where its origin is can be read at once. The header gives the triangle count, the size in metres and the number of parts. A dark red surface is one seen from inside (a flipped triangle). `mode` is "shaded", "wireframe" (the triangle edges; hidden ones stay hidden) or "shaded_wireframe"; `part` draws one part in orange. It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to keep it. Nothing in the project changes otherwise. Example: {"path":"assets/models/crate.model.json","views":4,"mode":"shaded_wireframe"}
+
+`knobs` ({name: value}) draws the document with other values of its knobs; the result lists the knobs with the values used (docs/MODELING.md, "Knobs").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2389,6 +2403,7 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `part` | string | no | A part of the model to draw in orange. |
 | `out` | string | no | Keep the picture as a PNG at this project-relative path (ending in .png; needs the writeProject capability, never inside .git or .factoria). Left out, it is a temporary file. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
+| `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this picture. Nothing is written. |
 
 ## `model.select`
 

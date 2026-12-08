@@ -38,9 +38,10 @@ Json manifest_entry(const std::string& projectDir, const std::string& rel) {
     return assets::entry(rel);
 }
 
-bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status) {
+bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status,
+                   const ModelKnobValues* knobs = nullptr) {
     ProjectRootGuard root(projectDir);
-    auto loaded = load_model_doc(rel);
+    auto loaded = load_model_doc(rel, nullptr, knobs);
     if (!loaded.ok()) {
         status.state = ModelBakeState::Broken;
         status.reason = loaded.error().message;
@@ -188,10 +189,35 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
                           "Name it like \"assets/models/door.model.json\".");
     ModelDoc doc;
     ModelBakeStatus status;
-    if (!load_for_bake(projectDir, rel, doc, status)) return make_error(status.reason, status.hint);
+    ModelKnobValues knobs = options.knobs;
+    std::string droppedKnobs;
+    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
+        return make_error(status.reason, status.hint);
+    if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty()) {
+        // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
+        const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
+        if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand &&
+            recipe["args"].is_object() && recipe["args"].contains("knobs")) {
+            ModelDoc withKnobs;
+            ModelBakeStatus withStatus;
+            auto recorded = model_knob_values_from_json(recipe["args"]["knobs"]);
+            if (recorded.ok() && !recorded->empty() &&
+                load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
+                knobs = std::move(*recorded);
+                doc = std::move(withKnobs);
+                status = std::move(withStatus);
+            } else if (!recorded.ok() || !recorded->empty()) {
+                droppedKnobs = recipe["args"]["knobs"].dump();
+            }
+        }
+    }
     ModelBakeResult result;
     result.document = rel;
     result.output = status.output;
+    result.knobs = knobs;
+    if (!droppedKnobs.empty())
+        result.warnings.push_back("The knob values the last bake of '" + rel + "' used (" + droppedKnobs +
+                                  ") no longer fit the document, so it was baked with the defaults.");
     if (options.onlyIfNeeded && model_bake_status(projectDir, rel).state == ModelBakeState::Fresh) return result;
     if (!starts_with(result.output, "assets/"))
         return make_error(rel + ": the model would be written to '" + result.output + "', outside assets/.",
@@ -339,7 +365,14 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
                                   {"source", rel},
                                   {"notes", notes},
                                   {"date", assets::today()}});
-        prov["recipe"] = assets_detail::make_recipe(projectDir, kBakeCommand, Json::object({{"path", rel}}), inputs);
+        // the knob values this bake used are part of the recipe: assets.regenerate and a later bake of a stale document repeat them
+        Json recipeArgs = Json::object({{"path", rel}});
+        if (!knobs.empty()) {
+            Json used = Json::object();
+            for (const auto& [name, value] : knobs) used[name] = value;
+            recipeArgs["knobs"] = used;
+        }
+        prov["recipe"] = assets_detail::make_recipe(projectDir, kBakeCommand, recipeArgs, inputs);
         // a `uv` section that leaves the texel density to the style guide depends on it: the bake is stale when the style changes it
         if (doc.uv && !doc.uv->texelsPerUnit)
             assets_detail::add_style_texels_context(prov["recipe"], assets_detail::style_texels_per_unit(projectDir));

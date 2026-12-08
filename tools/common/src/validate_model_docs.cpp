@@ -21,6 +21,12 @@ void check_model_documents(const std::string& projectDir, std::vector<Validation
                                                 "' measures it and draws the layout."});
             }
         }
+        // a knob nothing uses: valid, but probably a reference that was lost
+        if (status.state != ModelBakeState::Broken) {
+            ProjectRootGuard root(projectDir);
+            if (auto doc = load_model_doc(rel); doc.ok())
+                for (const ModelIssue& w : doc->warnings) warnings.push_back({rel, w.pointer, w.message, w.hint});
+        }
         switch (status.state) {
             case ModelBakeState::Broken: {
                 // every issue of the document with its pointer

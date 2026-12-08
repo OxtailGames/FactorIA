@@ -40,6 +40,7 @@ returns the same catalog this page describes, with every field, range and defaul
 | `format` | `"factoria.model/1"`. Required. |
 | `doc` | A sentence for people and AIs; unused by the evaluation. |
 | `output` | `{"path": "assets/..../name.glb"}`: where to bake. Default: the document's name with `.model.json` replaced by `.glb`. `model.bake` refuses a path outside `assets/`. |
+| `knobs` | `{name: {default, min?, max?, step?, choices?, doc}}`: named values that nodes and materials refer to with `{"$knob": name}`, so one document is a kit of models (below, "Knobs"). Left out: no knobs, and the document reads as it always did. |
 | `materials` | `{name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}`, the materials nodes refer to by name. The fields are those of a `mesh.save` material (docs/SCRIPTING.md, "Procedural meshes"); `texture` is a project file. |
 | `uv` | How the model gets its UVs (below, "UVs"). Left out: every primitive keeps its own UVs (the list in "UV coordinates"). |
 | `nodes` | The tree, in order. Required, at least one node that makes a triangle. At most 2048 nodes (groups and modifiers included) and 16 levels of nested groups and modifiers. |
@@ -69,6 +70,75 @@ Metres, right-handed, +Y up, as everywhere in the engine. Triangles are counter-
 normal points out of the solid. A mirrored node keeps that. Every primitive is built centred on its origin (`text` starts at its
 baseline); use `align` and `position` to place it.
 
+## Knobs
+
+A document can declare KNOBS: named values (a number, a choice, a colour, a switch) that nodes and materials refer to
+instead of a literal. The document then describes a kit, a whole family of models, and one bake picks a member of it by
+giving other values for the knobs. A document with no `knobs` section reads, bakes and measures exactly as before.
+
+```json
+{
+  "format": "factoria.model/1",
+  "doc": "A small house kit: width, roof slope, how worn the walls are and which wall material.",
+  "knobs": {
+    "width": {"default": 4, "min": 2, "max": 8, "step": 0.5, "doc": "Width of the house in metres."},
+    "roofPitch": {"default": 30, "min": 10, "max": 45, "step": 5, "doc": "Slope of each roof slab in degrees."},
+    "wear": {"default": 0.3, "min": 0, "max": 1, "doc": "0 is new (smooth walls), 1 is weathered (rough walls)."},
+    "palette": {"default": "stone", "choices": ["stone", "timber", "plaster"], "doc": "The material of the walls."}
+  },
+  "materials": {
+    "stone": {"color": [0.5, 0.5, 0.5, 1], "roughness": {"$knob": "wear", "scale": 0.5, "offset": 0.5}},
+    "timber": {"color": [0.45, 0.28, 0.12, 1], "roughness": {"$knob": "wear", "scale": 0.4, "offset": 0.6}},
+    "plaster": {"color": [0.9, 0.85, 0.75, 1], "roughness": {"$knob": "wear", "scale": 0.3, "offset": 0.7}},
+    "tile": {"color": [0.6, 0.2, 0.1, 1], "roughness": 0.7}
+  },
+  "nodes": [
+    {"op": "box", "id": "walls", "size": [{"$knob": "width"}, 2.4, 3], "align": "bottom", "part": "walls",
+     "material": {"$knob": "palette"}},
+    {"op": "group", "id": "roof", "part": "roof", "material": "tile", "position": [0, 2.4, 0], "children": [
+      {"op": "box", "id": "roofLeft", "size": [{"$knob": "width", "scale": 0.6}, 0.15, 3.4],
+       "position": [{"$knob": "width", "scale": -0.22}, 0.5, 0], "rotation": [0, 0, {"$knob": "roofPitch"}]},
+      {"op": "box", "id": "roofRight", "size": [{"$knob": "width", "scale": 0.6}, 0.15, 3.4],
+       "position": [{"$knob": "width", "scale": 0.22}, 0.5, 0], "rotation": [0, 0, {"$knob": "roofPitch", "scale": -1}]}
+    ]}
+  ]
+}
+```
+
+- **Declaring.** `knobs` is an object whose keys are the knob names (letters, digits and `_`, starting with a letter, up
+  to 64 characters; at most 256 knobs). Each knob has a `default` and a `doc` (both required; the doc is the sentence
+  people and AIs read in `model.info` to know what the knob changes). The type of a knob is the type of its default:
+  `number`, `string`, `boolean` or `color` (a `[r, g, b]` or `[r, g, b, a]` list, or a `"#rrggbb"` text). A number knob
+  may have `min`, `max` and `step` (above 0; a hint for a slider, not enforced); a number, text or colour knob may have
+  `choices`, a list of the values it may take (the default must be one of them). Fields other than these are errors.
+- **Using.** Anywhere in the document (a node, a material, `uv`, `texturing`, `vertexColors`, `gameReady`) a value may
+  be `{"$knob": "width"}`. It is replaced by the knob's value BEFORE the document is checked, so every range and every
+  default of the field it stands in applies to the resolved value, and the evaluator sees an ordinary document. For a
+  number knob, `{"$knob": "width", "scale": 0.6, "offset": 0.1}` gives `value * scale + offset` (`scale` 1 and `offset`
+  0 when left out). A reference may stand for a whole value (`"material"`, `"size"`) or one entry of a list
+  (`"position": [{"$knob": "width"}, 0, 0]`). `schemas/model.schema.json` allows a reference in every node field and in
+  every material value.
+- **Overriding.** `model.bake`, `model.preview` and `model.info` take `knobs: {name: value}`: the values replace the
+  defaults for that one call. A value is checked like a default (type, `min`, `max`, `choices`). The file is not
+  changed; to change a default write it: `model.edit {path, op: "knob", knob: "width", values: {default: 5}}`.
+  `fa::parse_model_doc` and `fa::load_model_doc` take the same overrides as a `ModelKnobValues` map.
+- **Mistakes** are reported with the JSON pointer of the reference, for example `/nodes/0/size/0`: an unknown knob
+  (with "did you mean" over the declared names), a value of the wrong type, a value below `min`, above `max` or
+  outside `choices`, and `scale` or `offset` on a knob that is not a number. A problem that the resolved value causes
+  in its field names the knob and the value that gave it. An override for a knob the document does not declare is
+  reported at `/knobs/<name>`. A knob that nothing refers to is a WARNING, not an error: `knobWarnings` in
+  `model.info` and `model.edit`, and a warning in `project.validate`.
+- **Baking.** `model.bake {path, knobs}` writes the `.glb` of that member of the kit and records the overrides in the
+  recipe in `assets.json`, so `assets.regenerate` and `factoria export` rebuild the same member when the document
+  changes (if the recorded values no longer fit the document, the bake uses the defaults and says so in a warning).
+  `knobs` needs a `path`: it belongs to one document. Staleness compares the document, not the knob values.
+- **Editing.** `model.edit` has three more ops. `knob` adds the knob named by `knob` (with `values`: its fields) or
+  merges `values` into an existing one (a null value removes a field). `remove_knob` removes `knob`; it is refused, and
+  nothing is written, while a node still refers to it. `bind` points a field of the node `target` at a knob:
+  `{path, op: "bind", target: "roofLeft", param: "rotation/2", knob: "roofPitch", scale?, offset?}`, where `param` is
+  a field name, or a field name and an index of a list the node already has (`size/0`). The whole document is checked
+  before anything is written.
+
 ## Determinism
 
 The same document gives the same mesh and the same `.glb` bytes on every platform. The kernel builds with `+ - * /`, `sqrt`
@@ -80,10 +150,10 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | Command | What it does |
 |---|---|
 | `model.info {}` | The catalog: operations with their fields (type, range, default, doc), and the fields every node takes. |
-| `model.info {path}` (or `{document}`) | Checks a document, returns the tree (pointer, op, id, part, material), where it bakes to, whether the `.glb` is fresh, and (unless `evaluate` is false) measurements: vertices, triangles, bounds and size, closed surface, volume, and the triangles and bounds of each part. A document with mistakes returns `valid: false` and ALL its issues. |
+| `model.info {path, knobs?}` (or `{document}`) | Checks a document, returns the tree (pointer, op, id, part, material), its knobs (name, type, default, value, range, choices, doc, where used; see "Knobs"), where it bakes to, whether the `.glb` is fresh, and (unless `evaluate` is false) measurements: vertices, triangles, bounds and size, closed surface, volume, and the triangles and bounds of each part. A document with mistakes returns `valid: false` and ALL its issues. |
 | `model.select {path, node, faces? | edges?}` | Tries a face or edge selection chosen by meaning on the mesh a node receives and reports how many matched, their area or length, bounds and parts, with a teaching warning when nothing matched. |
-| `model.create {path, nodes?, materials?, uv?, texturing?, vertexColors?, output?, doc?, overwrite?, bake?}` | Writes a document (default: one box), gives the nodes ids, bakes it. |
-| `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it). `target` and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
+| `model.create {path, nodes?, materials?, knobs?, uv?, texturing?, vertexColors?, output?, doc?, overwrite?, bake?}` | Writes a document (default: one box), gives the nodes ids, bakes it. |
+| `model.edit {path, op, ...}` | `add` (`node`, `parent?`, `index?`), `set` (`target`, `values`; a null value removes a field), `remove` (`target`), `move` (`target`, `parent?`, `index?`), `document` (`doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors`, `gameReady`; each replaces the whole field, null removes it), `knob` (`knob`, `values`), `remove_knob` (`knob`) and `bind` (`target`, `param`, `knob`, `scale?`, `offset?`; see "Knobs"). `target`  and `parent` are a node id or a JSON pointer such as `/nodes/1/children/0`. The whole document is checked before anything is written. Then it bakes again. |
 | `model.uv {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Gives the model UVs: merges `set` into the document's `uv` section (or replaces or clears it), checks the whole document, bakes the `.glb` again and returns the measurements and the layout picture. With neither `set` nor `clear` it only measures. See "UVs". |
 | `model.texture {path, set?, replace?, clear?, bake?, overwrite?, picture?}` | Edits the `texturing` section (triplanar material textures, ambient occlusion, wear, decals, maps) the way `model.uv` edits `uv`, checks the whole document, bakes the model and its texture (an image document you can paint on) and returns the measurements and the texture picture. See "Texturing". |
 | `model.decal {path, add?, remove?, clear?, bake?, overwrite?, picture?}` | Adds, replaces, removes or lists the decals of the `texturing` section; reports the texels each one painted. |
@@ -92,8 +162,8 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.import_clean {source, out?, height? | reference? | scale?, platform?, triangles?, remesh?, ...}` | Cleans a `.glb`, `.gltf` or `.obj` (weld, floating pieces, scale, ground-centre origin, optional remesh, decimation to the platform budget, unwrap) into a baked model document with a `mesh` node, and reports what it did. See "Cleaning an imported mesh". |
 | `model.game_ready {path, origin?, merge?, lods?, lodChain?, collider?, platforms?, clear?, bake?}` | Sets the game-ready settings of a document (each value given replaces that setting; null removes it; `clear` removes all), then bakes the `.glb`, LODs, collider and prefab. With no setting it only reports the budget check. See Game-ready models. |
 | `model.generate_lods {model, levels?, ratios?, errors?, maxError?, screenSizes?, minTriangles?, lockBorder?, normalWeight?, uvWeight?, dryRun?, bake?, overwrite?}` | Turns on `gameReady.lodChain`, an automatic chain of simplified LODs drawn by screen size, bakes it and reports triangles, error and screen size per level. See docs/BIG_WORLDS_LOD.md, "Automatic LOD chain". |
-| `model.bake {path?, force?, dryRun?, overwrite?}` | Builds the documents whose `.glb` is missing or stale (one with `path`; `force` also the fresh ones). Writes the `.glb` the way `mesh.save` writes a mesh, with provenance and a recipe in `assets.json`. |
-| `model.preview {path \| document, views?, yaw?, pitch?, cell?, mode?, figure?, ground?, part?, out?, overwrite?}` | A turntable sheet PNG (4 to 8 views, shaded and/or wireframe) beside a 1.8 m figure, with the triangle count and size; returns the picture and `stats`. Read-only. See "Looking at a model". |
+| `model.bake {path?, knobs?, force?, dryRun?, overwrite?}` | Builds the documents whose `.glb` is missing or stale (one with `path`; `force` also the fresh ones). `knobs: {name: value}` (needs `path`) bakes that member of a kit and records the values in the recipe. Writes the `.glb` the way `mesh.save` writes a mesh, with provenance and a recipe in `assets.json`. |
+| `model.preview {path \| document, knobs?, views?, yaw?, pitch?, cell?, mode?, figure?, ground?, part?, out?, overwrite?}` | A turntable sheet PNG (4 to 8 views, shaded and/or wireframe) beside a 1.8 m figure, with the triangle count and size; returns the picture and `stats`. Read-only. See "Looking at a model". |
 | `model.check {path \| document, expectedHeight?, tolerance?, platforms?, ignore?, samples?}` | Scale, origin, flipped and inconsistent triangles, open and non-manifold edges, degenerate triangles and the platform budgets, each finding with where, what and how to fix. Read-only; with no document it returns the catalog. |
 
 `assets.regenerate` rebuilds a stale model, `project.validate` lists documents that do not load (an error per issue) or were
