@@ -209,7 +209,7 @@ const std::map<std::string, std::vector<Field>>& effect_fields() {
          {text("normalMap"), flag("flipGreen"), num("smooth", 0, 16, 1), num("strength", 0, 32, 3),
           num("lightDirection", -360, 360, 135, true), num("elevation", 1, 90, 45), num("intensity", 0, 4, 1),
           num("amount", 0, 1, 1)}},
-        // M81: the fields only; the inspector's own help for them is part of the editor package of M81
+        // M81: the inspector shows the doc string of each field (the property of image.clean_edges / image.remove_background)
         {"cleanEdges",
          {colour("matte", "#ffffff", true), num("strength", 0, 1, 1), integer("radius", 1, 8, 1),
           flag("trimRim", true)}},
@@ -1077,10 +1077,12 @@ ImageEditOutcome ImageModel::run(const std::string& label, Calls calls, const Pr
     }
     for (const auto& [name, args] : calls) {
         const bool frameAware = name == "image.edit" || name == "image.paint" || name == "image.pixel" ||
-                                name == "image.draw" || name == "image.select";
+                                name == "image.draw" || name == "image.select" || name == "image.to_pixel_art";
         Json a = args;
         a["path"] = rel_;
-        if (name != "image.select") a["bake"] = false;
+        // image.select has no `bake`; the commands that write a PNG (image.clean_edges, image.remove_background) never bake
+        if (name != "image.select" && name != "image.clean_edges" && name != "image.remove_background")
+            a["bake"] = false;
         if (frameAware && animated()) a["frame"] = frame_;
         CommandResult r = call_(name, a);
         if (!r.ok) return fail(label + ": " + command_error_text(r.error));
@@ -1254,6 +1256,121 @@ ImageEditOutcome ImageModel::add_layer(const std::string& kind) {
     ImageEditOutcome out = run("Add " + kind + " layer", {{"image.layer.add", args}}, prepare);
     if (out.ok) selected_ = (parent.empty() ? "" : parent + "/") + std::to_string(index);
     return out;
+}
+
+// ---- art actions ---------------------------------------------------------------------------------------------------------------
+namespace {
+ImageEditOutcome refuse_art(ImageModel& m, const std::string& why) {
+    ImageEditOutcome e;
+    e.ok = false;
+    e.error = why;
+    m.set_status(why);
+    return e;
+}
+double json_number_or(const Json& j, const char* key, double fallback) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_number() ? it->get<double>() : fallback;
+}
+// The size options of the grid commands, clamped to what the commands accept (2..4096, confidence 0..1).
+Json grid_option_args(const Json& options) {
+    Json a = Json::object();
+    if (!options.is_object()) return a;
+    for (const char* key : {"minCell", "maxCell"})
+        if (options.contains(key) && options[key].is_number())
+            a[key] = int(std::clamp(json_number_or(options, key, 2), 2.0, 4096.0));
+    if (options.contains("minConfidence") && options["minConfidence"].is_number())
+        a["minConfidence"] = std::clamp(json_number_or(options, "minConfidence", 0.5), 0.0, 1.0);
+    return a;
+}
+}  // namespace
+
+ImageModel::PixelGridInfo ImageModel::detect_pixel_grid(const Json& options) {
+    PixelGridInfo info;
+    if (!valid_ || !layer(selected_)) {
+        info.error = "Select a layer first: the grid is looked for in the selected layer.";
+        return info;
+    }
+    Json a = grid_option_args(options);
+    a["path"] = rel_;
+    a["source"] = selected_;
+    if (animated()) a["frame"] = frame_;
+    const CommandResult r = call_("image.detect_pixel_grid", a);
+    if (!r.ok) {
+        info.error = command_error_text(r.error);
+        return info;
+    }
+    info.found = true;
+    info.cellWidth = json_number_or(r.result, "cellWidth", 0);
+    info.cellHeight = json_number_or(r.result, "cellHeight", 0);
+    info.offsetX = json_number_or(r.result, "offsetX", 0);
+    info.offsetY = json_number_or(r.result, "offsetY", 0);
+    info.confidence = json_number_or(r.result, "confidence", 0);
+    info.columns = int(std::clamp(json_number_or(r.result, "columns", 0), 0.0, 1e6));
+    info.rows = int(std::clamp(json_number_or(r.result, "rows", 0), 0.0, 1e6));
+    info.method = r.result.value("method", std::string());
+    return info;
+}
+
+ImageEditOutcome ImageModel::to_pixel_art_auto(const Json& options) {
+    const ImageLayer* src = layer(selected_);
+    if (!valid_ || !src) return refuse_art(*this, "Select the layer to turn into pixel art first.");
+    const std::string into = src->name == "pixel art" ? unique_layer_name("pixel art") : std::string("pixel art");
+    Json args = grid_option_args(options);
+    args["source"] = selected_;
+    args["into"] = into;
+    args["pixelSize"] = "auto";
+    ImageEditOutcome out = run("To pixel art", {{"image.to_pixel_art", args}});
+    if (out.ok) {
+        const std::string path = find_path_by_name(into);
+        if (!path.empty()) selected_ = path;
+        mark_dirty();
+        status_ = "Pixel art made in the layer \"" + into + "\".";
+    }
+    return out;
+}
+
+ImageEditOutcome ImageModel::cut_out_layer(const char* command, const char* suffix, const char* label) {
+    const ImageLayer* src = layer(selected_);
+    if (!valid_ || !src) return refuse_art(*this, std::string("Select the layer first: ") + label + " works on it.");
+    if (animated())
+        return refuse_art(*this, std::string(label) +
+                                     " works on one picture and this document has frames: add the effect to the layer "
+                                     "instead (Effects > + Add), it follows every frame.");
+    if (src->kind == ImageLayerKind::Group || src->kind == ImageLayerKind::Adjustment)
+        return refuse_art(*this,
+                          std::string(label) + " needs a layer with pixels, not a group or an adjustment layer.");
+    const std::string name = unique_layer_name(src->name + " " + suffix);
+    std::string file;
+    for (int i = 1;; ++i) {
+        file = layers_dir_of(rel_) + slug_of(name) + (i > 1 ? "-" + std::to_string(i) : "") + ".png";
+        auto abs = resolve_project_path(projectDir_, file);
+        if (!abs.ok()) return refuse_art(*this, abs.error().message);
+        std::error_code ec;
+        if (!stdfs::exists(*abs, ec)) break;
+    }
+    const std::vector<int> sel = split_path(selected_);
+    const int index = sel.back() + 1;
+    const std::string parent = join_path(std::vector<int>(sel.begin(), sel.end() - 1));
+    Json add = Json::object(
+        {{"layer", Json::object({{"kind", "pixels"}, {"name", name}, {"source", file}})}, {"index", index}});
+    if (!parent.empty()) add["parent"] = parent;
+    ImageEditOutcome out =
+        run(label,
+            {{command, Json::object({{"source", selected_}, {"out", file}})},
+             {"image.layer.add", add},
+             {"image.layer.set", Json::object({{"layer", selected_}, {"set", Json::object({{"visible", false}})}})}});
+    if (out.ok) {
+        const std::string path = find_path_by_name(name);
+        if (!path.empty()) selected_ = path;
+        mark_dirty();
+        status_ = std::string(label) + ": the result is the layer \"" + name + "\"; the original is hidden.";
+    }
+    return out;
+}
+
+ImageEditOutcome ImageModel::clean_layer_edges() { return cut_out_layer("image.clean_edges", "clean", "Clean edges"); }
+ImageEditOutcome ImageModel::remove_layer_background() {
+    return cut_out_layer("image.remove_background", "keyed", "Remove background");
 }
 
 ImageEditOutcome ImageModel::add_provider_layer(const std::string& label, Json addArgs) {

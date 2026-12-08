@@ -2049,6 +2049,7 @@ void Editor::build_ui() {
             anim_unpose();  // the panel was closed: the entity goes back to its rest values
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showImage_) draw_image_panel();
+        if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
         if (showSound_)
             draw_sound_panel();
