@@ -88,7 +88,7 @@ Each item has exactly one of these keys, plus `label` (default: the file name) a
   "knobs": {"width": 3}, "candidate": true}`. `review.pick` of a model item does one more thing than the other types, in the same
   all-or-nothing change as the moves: it bakes the kept document (`model.bake` with the item's `knobs`, so the recipe in `assets.json`
   records them) and returns `step.baked` ({document, output, knobs, bytes}). The kept document is checked first like the file of any
-  other candidate (a document that was moved, deleted or broken since the sheet was made refuses the pick before anything moves), and its
+  other candidate (a document that was moved, deleted or broken since the sheet was made fails the pick and the moved files are put back), and its
   knob values must be ones the document declares. If the bake fails, what it wrote is removed and `assets.json` is as it was, the moved
   files are put back and the error says so; the same happens when the sheet's manifest cannot be written after the bake (the bake is
   undone: the files it made are removed, a `.glb` it replaced comes back, and `assets.json` returns to its bytes, or is removed when the
