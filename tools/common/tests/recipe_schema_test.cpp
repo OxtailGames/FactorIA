@@ -75,6 +75,7 @@ void run(const AssetsProject& p, const std::string& command, const Json& args) {
 // Files that call make_recipe with a command that is a parameter, not a literal or a constant, and why that is fine here.
 const std::set<std::string> kVariableCommandFiles = {
     "assets_anim3d.cpp",  // made_clip_provenance forwards its `command` parameter; its callers pass literals, which are found below
+    "assets_anim3d_internal.cpp",  // made_clip_provenance lives here now; same callers
 };
 
 // Function-local constants passed as the command of a recipe ("file:name" -> command); the scan only resolves constants at file scope.

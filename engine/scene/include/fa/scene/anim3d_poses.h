@@ -1,0 +1,36 @@
+// Named poses for a baked rig (a T-pose, a crouch, a salute...), as keys a clip can use. Declared here so the generators and the
+// pose commands share one catalog; the poses are made with + - * / and fa::det trigonometry only, so the same call gives the same
+// keys on every machine. NOT BUILT YET: named_pose_keys returns an error until its package fills it in.
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/core/types.h"
+#include "fa/scene/anim3d.h"
+#include "fa/scene/rig3d.h"
+
+namespace fa {
+
+// One key of a named pose: the value of one channel of one bone (rotation as Euler degrees, translation in model units).
+struct Anim3DPoseKey {
+    std::string bone;
+    Anim3DChannel channel = Anim3DChannel::Rotation;
+    float value[3] = {0.0f, 0.0f, 0.0f};
+};
+
+// How a named pose is made for a rig.
+struct PoseOptions {
+    float strength = 1.0f;  // 0 = the rest pose, 1 = the pose in full, up to 1.5 for an exaggerated one
+    bool mirror = false;    // swap the left and right sides of the pose
+};
+
+// The poses a rig can be given: [{name, doc, templates}].
+Json named_pose_catalog();
+// The keys that put the rig in pose `pose` (bones with no key stay at rest). An Error names the pose or the bones that are
+// missing, with did-you-mean.
+Result<std::vector<Anim3DPoseKey>> named_pose_keys(const Rig3D& rig, std::string_view pose, const PoseOptions& options);
+
+}  // namespace fa
