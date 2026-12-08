@@ -29,6 +29,21 @@ std::string lower_slug(const std::string& s) {
     return out;
 }
 
+// The doc string of an effect field that the command of the same name documents: the cleanEdges and removeBackground effects are
+// image.clean_edges and image.remove_background (the colour of the second is `colour` there). "" for any other field.
+std::string effect_field_help(CommandRegistry& commands, const std::string& type, const std::string& key) {
+    const char* command = type == "cleanEdges"         ? "image.clean_edges"
+                          : type == "removeBackground" ? "image.remove_background"
+                                                       : nullptr;
+    if (!command) return {};
+    const CommandInfo* info = commands.info(command);
+    if (!info || !info->inputSchema.is_object() || !info->inputSchema.contains("properties")) return {};
+    const Json& props = info->inputSchema["properties"];
+    const std::string name = type == "removeBackground" && key == "color" ? "colour" : key;
+    if (!props.is_object() || !props.contains(name) || !props[name].is_object()) return {};
+    return props[name].value("description", std::string());
+}
+
 std::string hex_of(float r, float g, float b, float a) {
     auto q = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     char buf[16];
@@ -1114,6 +1129,7 @@ void Editor::draw_image_frames(ImageModel& m) {
 void Editor::draw_image_side(ImageModel& m) {
     draw_image_layers(m);
     ImGui::Separator();
+    draw_image_art_actions(m);
     draw_image_terrain(m);
     draw_image_layer_inspector(m);
 }
@@ -1557,6 +1573,12 @@ void Editor::draw_image_operations(ImageModel& m, const ImageLayer& L, bool effe
                                     : "[{\"at\":0,\"color\":\"#000000\"},{\"at\":1,\"color\":\"#ffffff\"}]");
                         break;
                     }
+                }
+                if (f.kind != ImageOpField::Kind::Curve && f.kind != ImageOpField::Kind::Stops &&
+                    ImGui::IsItemHovered()) {
+                    const std::string help =
+                        effect ? effect_field_help(engine_->commands(), type, f.key) : std::string();
+                    if (!help.empty()) ImGui::SetTooltip("%s", help.c_str());
                 }
                 ImGui::PopID();
             }

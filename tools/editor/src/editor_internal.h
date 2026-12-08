@@ -80,6 +80,7 @@
 #include "review_model.h"
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
+#include "art_check_model.h"
 #include "image_ui.h"
 #include "vector_ui.h"
 #include "sound_ui.h"
@@ -604,6 +605,13 @@ public:
     }  // the autotest drives the canvas
     ImageUi image_;
     bool showImage_ = false;
+    // Art check window (art_check_panel.cpp; the "Check art" button of the Image panel and the Project panel's file menu): the rules of
+    // assets.check_art for one picture, a button for every rule that has a fix. The rules are in art_check_model.h.
+    void open_art_check(const std::string& picture);  // shows the window and checks `picture` (project-relative)
+    void draw_art_check_window();
+    void
+    draw_image_art_actions(ImageModel& m);  // the Image panel's "Art" section: grid, pixel art, clean edges, Check art
+    ArtCheckUi artCheck_;
     // Vector panel (vector_panel.cpp, vector_canvas.cpp; View > Vector, or a double click on a *.svg in the Project panel): an SVG as a
     // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
     // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same
@@ -2075,6 +2083,7 @@ public:
     void at_section_E4(AtScript& at);
     void at_section_R2(AtScript& at);  // autotest_feedback.cpp
     void at_section_I2(AtScript& at);
+    void at_section_I4(AtScript& at);  // autotest_m81_image.cpp
     void at_section_L3(AtScript& at);
     void at_section_J2(AtScript& at);  // autotest_image_vector.cpp
     void at_section_K3(AtScript& at);

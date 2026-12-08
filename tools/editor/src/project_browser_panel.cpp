@@ -415,6 +415,10 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
                 open_browser_action(act, f.path);
             at_track(std::string("proj:ctx:") + browser_action_track(act), !browserAct_.running);
         }
+        if (f.type == "texture") {
+            if (ImGui::MenuItem("Check art")) open_art_check(f.path);
+            at_track("proj:ctx:checkart");
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Delete...")) pb.deleteAsk = f.path;
         at_track("proj:ctx:delete");

@@ -159,6 +159,14 @@ struct ImageUi {
     bool litDrawn = false;     // the last frame drew it (autotest)
     ImageTexture litTex;
 
+    // ---- art actions (the "Art" section of the side column: pixel grid, pixel art, clean edges, Check art)
+    bool artOpen = false;                   // the section is unfolded
+    int gridMinCell = 2, gridMaxCell = 64;  // the options popup of the grid actions (image.to_pixel_art ...)
+    float gridMinConfidence = 0.5f;
+    ImageModel::PixelGridInfo grid;  // the last Detect pixel grid
+    std::string gridKey;             // what it was about: document, layer, revision ("" = none yet)
+    std::string artError;            // why the last art action failed (shown under the buttons)
+
     // ---- textures
     ImageTexture picture, selectionTint;
     struct Dead {
