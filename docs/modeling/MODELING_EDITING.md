@@ -64,6 +64,7 @@ that way.
 | `bevel_edges` | Rounds or chamfers only the chosen edges (like `bevel`, which does every sharp edge). | `edges`, `width` (0.05), `segments` (2), `roundness` (1) |
 | `delete_faces` | Removes the chosen faces; the hole is left open. | `faces` |
 | `assign_faces` | Moves the chosen faces to another part and/or material without changing the shape. | `faces`, `toPart`, `toMaterial` (at least one) |
+| `hair_cards` | Grows hair cards over the chosen faces (see "Hair cards" below); the children stay. | `region` (a face query), `guides`, `density` (200), `width` (0.02), `widthTip` (0.005), `segments` (4), `clump` (0.3), `jitter` (0.3), `seed`, `newPart` (`hair`), `newMaterial` |
 
 **Parts are kept.** Every face keeps the part of the face it came from. The walls of an extrusion and the ring of an inset
 are new faces: they take `newPart` / `newMaterial` (a part name of your choice, or a key of `materials`) or, left out, the
@@ -344,3 +345,22 @@ The pixels you painted are stored at the atlas positions of the moment you paint
 **Staleness.** The recipe of the model records the image document (its hash and the layers it reads), the decal images and the textures of the materials, and the style palette for `vertexColors.palette: "style"`. A change to any of them, or an image document whose picture is not current, makes the model stale for `model.info`, `project.validate` and `assets.regenerate`; the bake then renews the texture and the `.glb`.
 
 **Cost and limits.** The occlusion and thickness maps trace `samples` rays per texel of the atlas, so the time grows with `size` squared times `samples`. Use `model.bake_maps` with a small `size` to try values, and bake at the final size once (a model is baked again whenever anything it depends on changes). The atlas holds the whole model in one picture: a model with several textures per part, or a texture per instance, is not possible. Texels that two triangles share (the `overlap` of the report, from projected parts such as `planar`) show what is painted on both. Rays see the model as built: nothing else of the scene occludes it.
+
+## Hair cards
+
+`hair_cards` wraps the scalp (or the fur skin) like the other edits: its `children` are kept as they are and the cards are
+added as their own part (`newPart`, default `hair`, so `rig.add_chain` can weight it to a chain of bones). `region` is a face
+query on the merged children; the cards grow only on those faces.
+
+- **Where.** `round(area x density)` roots are spread over the region's area (a bigger face gets more) with `seed`; the same
+  seed gives the same bytes. A count that would not fit the triangle and vertex limits of a model fails and says how low
+  `density` can go; a region with no faces gives a warning and no cards.
+- **Shape.** `guides` are curves from the root to the tip, in the space of the children. A card bends like the blend of its
+  three nearest guides; the shape of a guide is measured from its first point and turned from the surface normal under
+  that point to the normal at the card's root. `clump` pulls the card towards the nearest guide alone (more at the tip),
+  `jitter` varies its length (up to 25 %), lean and twist.
+- **Strip.** `segments` quads from the root to the tip, `width` to `widthTip` wide, facing away from the surface (a strand
+  that leaves the surface straight up takes a seeded facing). uv u runs across the card and v from the root (0) to the tip (1),
+  so the tangent the mesh computes from the uvs runs along the strand.
+- **Texture.** `make_hair_strand_texture` (fa/scene/hair_strand_texture.h) draws a matching picture: A = strand alpha (strands
+  thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d`, B = a tone per strand and per clump.
