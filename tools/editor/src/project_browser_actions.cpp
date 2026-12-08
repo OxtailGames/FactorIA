@@ -99,7 +99,8 @@ void Editor::poll_browser_action() {
     a.running = false;
     if (!mine) return;
     if (done->cancelled) {
-        a.message = "Cancelled: nothing was reported. Run it again when you are ready.";
+        a.message = "Cancelled: nothing was reported, and a file may have been written: check the Project panel. Run "
+                    "it again when you are ready.";
         a.messageBad = false;
         return;
     }
@@ -110,7 +111,7 @@ void Editor::poll_browser_action() {
         return;
     }
     if (a.runDry) {
-        a.previewLines = browser_action_preview(a.runAction, done->value);
+        a.previewLines = browser_action_preview(a.runAction, done->value, a.runArgs);
         Json key = a.runArgs;
         key.erase("dryRun");
         a.previewKey = key.dump();
@@ -212,7 +213,7 @@ void Editor::draw_browser_action_popup() {
         at_track("proj:act:columns");
         ImGui::SetItemTooltip("Only for a picture with no sheet entry: frames per row. 0 uses the sheet entry.");
         ImGui::InputInt("Rows", &f.rows);
-        f.rows = std::clamp(f.rows, 0, 16384);
+        f.rows = std::clamp(f.rows, 0, 1024);
         at_track("proj:act:rows");
         ImGui::SetItemTooltip("Only for a picture with no sheet entry: number of rows. 0 uses the sheet entry.");
         ImGui::InputTextWithHint("Save as", "<name>_fixed.png", &f.out);

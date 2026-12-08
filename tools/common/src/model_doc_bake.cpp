@@ -147,8 +147,9 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
         }
     }
     const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
-    if (recipe.is_null() || recipe.value("command", std::string()) != kBakeCommand ||
-        recipe["args"].value("path", std::string()) != rel) {
+    const auto recipeArgs = recipe.is_object() ? recipe.find("args") : recipe.end();
+    if (recipe.is_null() || recipe.value("command", std::string()) != kBakeCommand || recipeArgs == recipe.end() ||
+        !recipeArgs->is_object() || recipeArgs->value("path", std::string()) != rel) {
         status.state = ModelBakeState::Unrecorded;
         status.reason = "'" + status.output + "' exists, but assets.json does not say it was baked from '" + rel + "'.";
         return status;
@@ -179,6 +180,36 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
     status.state = ModelBakeState::Fresh;
     status.reason = "'" + status.output + "' matches the document and the files it reads.";
     return status;
+}
+
+Result<std::vector<std::string>> model_bake_footprint(const std::string& projectDir, const std::string& relIn,
+                                                      const ModelKnobValues& knobs) {
+    const std::string rel = normalized(relIn);
+    ModelDoc doc;
+    ModelBakeStatus status;
+    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
+        return make_error(status.reason, status.hint);
+    std::vector<std::string> files = {status.output};
+    const auto add = [&files](const std::string& file) {
+        if (!file.empty() && std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
+    };
+    for (const std::string& e : model_expected_extras(doc, status.output)) add(e);
+    for (const std::string& e : model_texture_detail::layer_files(doc, status.output)) add(e);
+    if (doc.texturing) {
+        const std::string texDoc = model_texture_detail::document_path(doc, status.output);
+        add(texDoc);
+        add(model_texture_detail::output_stem(status.output) + ".paint.png");
+        auto loaded = load_image_document(projectDir, texDoc);
+        add(image_document_output(loaded.ok() ? *loaded : ImageDocument{}, texDoc));
+    }
+    const Json recorded = manifest_entry(projectDir, status.output);
+    const Json list = recorded.is_object() && recorded.value("provenance", Json()).is_object()
+                          ? recorded["provenance"].value("extras", Json())
+                          : Json();
+    if (list.is_array())
+        for (const Json& e : list)
+            if (e.is_string()) add(e.get<std::string>());
+    return files;
 }
 
 Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const std::string& relIn,

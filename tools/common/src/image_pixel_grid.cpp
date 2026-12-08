@@ -43,7 +43,7 @@ namespace {
 constexpr double kStrongEdge = 0.05;      // OKLab distance between neighbours that counts as a colour change
 constexpr int kMaxProfileSamples = 2048;  // rows (columns) read per axis: more is skipped by a fixed stride
 constexpr int kWindow = 1024;             // boundaries of the coarse search (the refinement uses the whole axis)
-constexpr int kMaxPeriods = 12000;        // candidate periods of the coarse search at most (a work count, not a time)
+constexpr int kMaxPeriods = 16000;        // candidate periods of the coarse search at most (a work count, not a time)
 constexpr double kCoarseStep = 0.25;      // the coarse grid drifts at most this many picture pixels over the window
 constexpr double kFineStep = 0.2;         // the same for the refinement, over the whole axis
 constexpr double kChanceZ = 2.5;          // how many standard deviations of luck the confidence subtracts

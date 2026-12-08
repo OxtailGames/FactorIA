@@ -308,6 +308,15 @@ TEST_CASE("project browser: the sheet popup builds image.sheet_fix arguments and
     CHECK(sheet_fix_problem("assets/hero.png", g).find("/out") == 0);  // the picture itself
     g.out = "Assets\\HERO.PNG";                                        // the same file on Windows and macOS
     CHECK(!sheet_fix_problem("assets/hero.png", g).empty());
+    // other spellings of the same file are caught too: an empty segment, ".", "..", a backslash
+    for (const char* same : {"assets//hero.png", "assets/./hero.png", "assets/x/../hero.png", "./assets/hero.png",
+                             "assets\\sub\\..\\Hero.png"}) {
+        g.out = same;
+        CHECK_MESSAGE(sheet_fix_problem("assets/hero.png", g).find("/out") == 0, same);  // Preview and Apply stay off
+        CHECK_MESSAGE(browser_same_file(same, "assets/hero.png"), same);
+    }
+    CHECK_FALSE(browser_same_file("assets/sub/hero.png", "assets/hero.png"));
+    g.out = "Assets\\HERO.PNG";
     g.replaceSource = true;
     CHECK(sheet_fix_problem("assets/hero.png", g).empty());
     g.replaceSource = false;
@@ -363,6 +372,11 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
 
     const Json clean = Json::parse(R"({"path":"a.png","changed":false,"pivot":"feet","mirrored":[]})");
     CHECK(browser_action_preview(BrowserAction::FixSheet, clean).front().find("needs no change") != std::string::npos);
+    // a new speed alone still rewrites the sheet entry: the preview does not say "nothing would be written"
+    const std::vector<std::string> speed = browser_action_preview(BrowserAction::FixSheet, clean, Json{{"fps", 12.0}});
+    REQUIRE(!speed.empty());
+    CHECK(speed.front().find("sheet entry") != std::string::npos);
+    CHECK(speed.front().find("nothing would be written") == std::string::npos);
 
     const Json video =
         Json::parse(R"({"wouldWrite":"assets/walk_sheet.png","sampled":{"fps":12,"kept":20,"duplicatesDropped":2},

@@ -433,4 +433,50 @@ TEST_CASE("image.detect_pixel_grid and image.to_pixel_art pixelSize auto") {
     REQUIRE_FALSE(noiseArt.ok);
     CHECK(error_of(noiseArt).find("confidence") != std::string::npos);
     CHECK(error_of(noiseArt).find("by hand") != std::string::npos);
+
+    // the grid options belong to "auto": with a hand-given size they are ignored, and the result says so
+    Json manual = p.ok("image.to_pixel_art", {{"path", "assets/art/hero.image.json"},
+                                              {"png", "assets/art/up.png"},
+                                              {"into", "sprite3"},
+                                              {"pixelSize", 4},
+                                              {"minCell", 3},
+                                              {"minConfidence", 0.7}});
+    REQUIRE(manual.contains("warnings"));
+    const std::string warned = manual["warnings"].dump();
+    CHECK(warned.find("minCell") != std::string::npos);
+    CHECK(warned.find("minConfidence") != std::string::npos);
+    CHECK(warned.find("maxCell") == std::string::npos);
+    CHECK(warned.find("\\\"auto\\\"") != std::string::npos);
+}
+
+TEST_CASE("pixel grid: a large picture with 4.5 pixel cells and a wide maxCell still gives the exact cell") {
+    // 266 x 266 art pixels of 4.5 px: a 1200 px picture, searched between 2 and 4096 (clamped to a quarter of the picture)
+    constexpr int kArt = 266;
+    std::vector<int> art(std::size_t(kArt) * kArt);
+    std::uint32_t state = 4242;
+    for (int y = 0; y < kArt; ++y)
+        for (int x = 0; x < kArt; ++x) {
+            state = state * 1664525u + 1013904223u;
+            int c = int((state >> 16) % 6);
+            if (x > 0 && ((state >> 8) & 3) == 0) c = art[std::size_t(y) * kArt + x - 1];
+            if (y > 0 && ((state >> 10) & 3) == 0) c = art[std::size_t(y - 1) * kArt + x];
+            art[std::size_t(y) * kArt + x] = c;
+        }
+    const double cell = 4.5;
+    const int size = int(std::ceil(kArt * cell));
+    Image img = make_image(size, size);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            const int cx = std::min(kArt - 1, int(std::floor((x + 0.5) / cell)));
+            const int cy = std::min(kArt - 1, int(std::floor((y + 0.5) / cell)));
+            const Rgba c = kColours[art[std::size_t(cy) * kArt + cx]];
+            std::uint8_t* q = &img.rgba[(std::size_t(y) * size + x) * 4];
+            q[0] = c.r, q[1] = c.g, q[2] = c.b, q[3] = c.a;
+        }
+    auto grid = detect_pixel_grid(img, PixelGridOptions{.minCell = 2, .maxCell = 4096});
+    REQUIRE_MESSAGE(grid.ok(), grid.error().message);
+    CHECK(std::abs(grid->cellWidth - cell) < 0.01);
+    CHECK(std::abs(grid->cellHeight - cell) < 0.01);
+    CHECK(grid->columns >= kArt - 1);
+    CHECK(grid->columns <= kArt);
 }

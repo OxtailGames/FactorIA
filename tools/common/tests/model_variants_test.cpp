@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <set>
 
 #include "asset_test_helpers.h"
@@ -61,9 +62,13 @@ bool has(const std::string& s, const std::string& needle) { return s.find(needle
 
 }  // namespace
 
-TEST_CASE("model.variants: the same seed gives the same variants, ranges and steps are honoured, duplicates are skipped") {
+TEST_CASE(
+    "model.variants: the same seed gives the same variants, ranges and steps are honoured, duplicates are skipped") {
     VariantProject p;
-    const Json args = {{"path", "assets/models/kit.model.json"}, {"count", 6}, {"seed", 7}, {"dryRun", true},
+    const Json args = {{"path", "assets/models/kit.model.json"},
+                       {"count", 6},
+                       {"seed", 7},
+                       {"dryRun", true},
                        {"ranges", {{"width", {2, 3}}}}};
     const Json a = p.ok("model.variants", args);
     const Json b = p.ok("model.variants", args);
@@ -108,7 +113,8 @@ TEST_CASE("model.variants: writes a document and a preview per variant that a ga
     }
     CHECK(r["reviewSheet"]["items"].size() == 3);
     // A second run would replace files it made: refused unless overwrite.
-    const CommandResult again = p.call("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 1}});
+    const CommandResult again =
+        p.call("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 1}});
     CHECK_FALSE(again.ok);
     CHECK(again.error["code"] == "exists");
     p.ok("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 1}, {"overwrite", true}});
@@ -178,3 +184,114 @@ TEST_CASE("review.sheet: a model item must be a .model.json and knobs belong to 
     CHECK_FALSE(r.ok);
     CHECK(has(text_of(r), "/items/0/knobs"));
 }
+
+namespace {
+
+// A snapshot of every file of the project outside .factoria/ (name -> bytes): what a failed or undone pick must leave as it was.
+std::map<std::string, std::string> project_files(const VariantProject& p) {
+    std::map<std::string, std::string> out;
+    const stdfs::path root(p.dir);
+    for (stdfs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        if (!it->is_regular_file()) continue;
+        const std::string rel = fs::path_to_utf8(stdfs::relative(it->path(), root));
+        if (rel.rfind(".factoria", 0) == 0) continue;
+        out[rel] = read_all(it->path());
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("model.variants: the values drawn for one seed are the same on every machine (golden)") {
+    VariantProject p;
+    write_all(p.file("assets/models/tint.model.json"),
+              R"({"format": "factoria.model/1",
+    "knobs": {
+        "width": {"default": 2, "min": 1, "max": 4, "step": 0.5, "doc": "Width."},
+        "wall": {"default": "stone", "choices": ["stone", "wood", "brick"], "doc": "Material."},
+        "tall": {"default": false, "doc": "Tall or not."},
+        "tint": {"default": "#c06030", "doc": "A colour."}},
+    "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}, "wood": {"color": [0.5, 0.3, 0.1, 1]}, "brick": {"color": [0.6, 0.2, 0.1, 1]}},
+    "nodes": [{"op": "box", "id": "body", "size": [{"$knob": "width"}, 1, 1], "material": {"$knob": "wall"}}]})");
+    const Json r = p.ok("model.variants", {{"path", "assets/models/tint.model.json"},
+                                           {"count", 4},
+                                           {"seed", 5},
+                                           {"dryRun", true},
+                                           {"vary", {"width", "wall", "tall", "tint"}}});
+    Json drawn = Json::array();
+    for (const Json& v : r["variants"]) drawn.push_back(v["knobs"]);
+    INFO(drawn.dump());
+    CHECK(drawn == Json::parse(R"([{"tall":true,"tint":"#a3171b","wall":"wood","width":1},
+                                     {"tall":false,"tint":"#c5a035","wall":"wood","width":1},
+                                     {"tall":false,"tint":"#b89d48","wall":"stone","width":2.5},
+                                     {"tall":true,"tint":"#ba7d34","wall":"wood","width":4}])"));
+}
+
+TEST_CASE("model.variants: an orphan preview of an earlier run does not block the next run; a range on a non-number "
+          "teaches") {
+    VariantProject p;
+    // an earlier run died after its preview and before its document: only the picture is left
+    write_all(p.file("assets/models/kit.v2.preview.png"), "orphan");
+    const Json first = p.ok("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 1}});
+    REQUIRE(first["variants"].size() == 3);
+    CHECK(p.exists("assets/models/kit.v2.model.json"));
+    CHECK(read_all(p.file("assets/models/kit.v2.preview.png")) != "orphan");  // drawn again
+    // a range on a knob that is not a number
+    const CommandResult bad =
+        p.call("model.variants",
+               {{"path", "assets/models/kit.model.json"}, {"overwrite", true}, {"ranges", {{"wall", {0, 1}}}}});
+    REQUIRE_FALSE(bad.ok);
+    const std::string text = text_of(bad);
+    CHECK(has(text, "/ranges/wall"));
+    CHECK(has(text, "string"));
+    CHECK(has(text, "Remove the range"));
+}
+
+TEST_CASE("review.pick of a model: a variant that breaks after the sheet was made fails the pick and leaves everything "
+          "as it was") {
+    VariantProject p;
+    const Json v = p.ok("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 3}});
+    const Json sheet = p.ok("review.sheet", v["reviewSheet"]);
+    const std::string id = sheet["sheet"];
+    const std::string source = sheet["items"][1]["source"];
+    std::string broken = kKit;  // the same knobs, but a node that no longer builds
+    broken.replace(broken.find("\"op\": \"box\""), 12, "\"op\": \"no_such_op\"");
+    write_all(p.file(source), broken);
+    const auto before = project_files(p);
+    const CommandResult r = p.call("review.pick", {{"sheet", id}, {"n", 2}});
+    REQUIRE_FALSE(r.ok);
+    INFO(text_of(r));
+    CHECK(project_files(p) == before);  // the candidates are all back, no .glb, assets.json as it was
+    CHECK(p.manifest(id).value("picked", Json()).is_null());
+    for (const Json& item : sheet["items"]) CHECK(p.exists(item["source"].get<std::string>()));
+}
+
+#ifndef _WIN32
+TEST_CASE("review.pick of a model: when the sheet cannot be written after the bake, the bake is undone") {
+    VariantProject p;
+    const Json v = p.ok("model.variants", {{"path", "assets/models/kit.model.json"}, {"count", 3}, {"seed", 3}});
+    const Json sheet = p.ok("review.sheet", v["reviewSheet"]);
+    const std::string id = sheet["sheet"];
+    const auto before = project_files(p);
+    // a folder that cannot be written (the user running the tests as root can write anywhere: then there is nothing to test)
+    const stdfs::path sheetDir = p.file(".factoria/review/" + id);
+    stdfs::permissions(sheetDir, stdfs::perms::owner_read | stdfs::perms::owner_exec, stdfs::perm_options::replace);
+    bool writable = false;
+    {
+        std::ofstream probe(sheetDir / "probe.tmp");
+        writable = probe.is_open();
+    }
+    CommandResult r;
+    if (!writable) r = p.call("review.pick", {{"sheet", id}, {"n", 2}, {"drop", false}});
+    stdfs::permissions(sheetDir, stdfs::perms::owner_all, stdfs::perm_options::replace);
+    stdfs::remove(sheetDir / "probe.tmp");
+    if (writable) {
+        MESSAGE("running as a user that can write to a read-only folder: the undo is not exercised here");
+        return;
+    }
+    REQUIRE_FALSE(r.ok);
+    INFO(text_of(r));
+    CHECK(project_files(p) == before);
+    CHECK(p.manifest(id).value("picked", Json()).is_null());
+}
+#endif

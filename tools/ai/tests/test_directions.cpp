@@ -74,6 +74,24 @@ fa::ai::HttpResponse reply_with(const Image& img) {
                  .dump());
 }
 
+// OpenAI with a price of its own (0.30 a sheet), so the cost paths run on a scripted wire, and a user folder in a temp dir.
+AiConfig priced_openai(const std::string& limits = R"({"askAboveUsd":100})") {
+    return config_from(Json::parse(
+        R"({"providers":{"openai":{"assetPricing":{"image":0.30,"checked":"2026-11-06","source":"https://example.com/p"}}},
+            "assets":{"image":{"provider":"openai"}},"limits":)" +
+        limits + "}"));
+}
+
+ShareEnv temp_home(const std::string& home) {
+    ShareEnv env;
+    env.env = [home](const std::string& name) -> std::string {
+        return name == "HOME" || name == "USERPROFILE" || name == "APPDATA" ? home : "";
+    };
+    env.lockWaitSec = 2.0;
+    env.lockStaleSec = 600.0;
+    return env;
+}
+
 AiConfig openai_config() { return config_from(R"({"assets":{"image":{"provider":"openai"}}})"); }
 std::map<std::string, std::string> key() { return {{"OPENAI_API_KEY", "sk-test-0123456789abcdef"}}; }
 
@@ -367,4 +385,107 @@ TEST_CASE("assets.directions_from_image: errors say what to do, before anything 
     CHECK(noProvider.error["code"] == "no_provider");
     INFO(noProvider.error.dump());
     CHECK(noProvider.error["hint"].get<std::string>().find("\"provider\"") != std::string::npos);
+}
+
+TEST_CASE("assets.directions_from_image: an illustration outside assets/ gets a default folder under assets/") {
+    Game game(config_from(R"({"providers":{"paid":{"type":"fake","assetPricing":{"image":0.30,"checked":"2026-11-06",
+                              "source":"https://example.com/p"}}},"assets":{"image":{"provider":"paid"}}})"));
+    game.put("concept/hero.png", as_png(illustration()));
+    game.put("hero.png", as_png(illustration()));
+    for (const char* image : {"concept/hero.png", "hero.png"}) {
+        const Json r = game.ok("assets.directions_from_image",
+                               {{"image", image}, {"directions", Json::array({"down"})}, {"dryRun", true}});
+        CHECK_MESSAGE(r["plan"][0]["path"] == "assets/hero_directions/walk_down.png", image);
+    }
+    // a folder the user names outside assets/ is still refused, with the example
+    auto outside = game.call("assets.directions_from_image", {{"image", "hero.png"}, {"out", "concept/sheets"}});
+    REQUIRE_FALSE(outside.ok);
+    CHECK(outside.error["message"].get<std::string>().find("concept/sheets") != std::string::npos);
+    CHECK(outside.error["hint"].get<std::string>().find("assets/hero_directions") != std::string::npos);
+}
+
+TEST_CASE("assets.directions_from_image: a provider that fails for some directions is charged for the others only") {
+    TempDir homeDir;
+    ScopedShareEnv scoped(temp_home(homeDir.str()));
+    Wire wire;
+    wire.replies = {reply_with(sheet_of()), reply_with(sheet_of()),
+                    Wire::reply(503, R"({"error":{"message":"down"}})")};
+    Game game(priced_openai(), wire.runtime(key()));
+    game.put("assets/hero.png", as_png(illustration()));
+    AssetRunScope run("directions-part");
+    asset_run_begin("directions-part");
+    const Json r = game.ok("assets.directions_from_image", {{"image", "assets/hero.png"}, {"seed", 40}});
+    REQUIRE(r["directions"].size() == 4);
+    CHECK(r["directions"][0]["ok"] == true);
+    CHECK(r["directions"][1]["ok"] == true);
+    CHECK(r["directions"][2]["ok"] == false);
+    CHECK(r["directions"][3]["ok"] == false);
+    // the good sheets are written, the failed ones are in redo
+    CHECK(game.exists("assets/hero_directions/walk_down.png"));
+    CHECK(game.exists("assets/hero_directions/walk_left.png"));
+    CHECK_FALSE(game.exists("assets/hero_directions/walk_right.png"));
+    CHECK_FALSE(game.exists("assets/hero_directions/walk_up.png"));
+    CHECK(r["redo"].size() == 2);
+    CHECK(r["redoCall"]["args"]["directions"] == Json::array({"right", "up"}));
+    // two of four were made: the result says what was charged, not the estimate of four
+    CHECK(r["requestsMade"] == 2);
+    CHECK(r["requestsFailed"] == 2);
+    CHECK(r["estimatedCostUsd"].get<double>() == doctest::Approx(0.60));
+    CHECK(r["cost"]["spentThisRunUsd"].get<double>() == doctest::Approx(0.60));
+    CHECK(asset_run_spent("directions-part") == doctest::Approx(0.60));
+    REQUIRE(asset_spent_today(game.dir.str()).has_value());
+    CHECK(*asset_spent_today(game.dir.str()) ==
+          doctest::Approx(0.60));  // the day's share of the failed ones is refunded
+}
+
+TEST_CASE("assets.directions_from_image: above askAboveUsd it asks first, and nothing is requested or written") {
+    TempDir homeDir;
+    ScopedShareEnv scoped(temp_home(homeDir.str()));
+    Wire wire;
+    wire.replies = {reply_with(sheet_of())};
+    Game game(priced_openai(R"({"askAboveUsd":0.50})"), wire.runtime(key()));
+    game.put("assets/hero.png", as_png(illustration()));
+    auto r = game.call("assets.directions_from_image", {{"image", "assets/hero.png"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["needsApproval"] == true);
+    CHECK(r.result["plan"]["count"] == 4);
+    CHECK(r.result["plan"]["estimatedCostUsd"].get<double>() == doctest::Approx(1.20));
+    CHECK(wire.requests.empty());
+    CHECK_FALSE(game.exists("assets/hero_directions/walk_down.png"));
+    CHECK_FALSE(game.exists("assets.json"));
+}
+
+TEST_CASE("assets.directions_from_image: a provider that runs a local program cannot take the illustration") {
+    Game game(config_from(
+        R"({"providers":{"mytool":{"type":"asset-command","command":"python","argv":["gen.py","{output}"],"license":"CC0"}},
+            "assets":{"image":{"provider":"mytool"}}})"));
+    game.put("assets/hero.png", as_png(illustration()));
+    auto r = game.call("assets.directions_from_image", {{"image", "assets/hero.png"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "no_reference_support");
+    CHECK(r.error["message"].get<std::string>().find("mytool") != std::string::npos);
+    CHECK_FALSE(game.exists("assets/hero_directions/walk_down.png"));
+}
+
+TEST_CASE("assets.directions_from_image: limits.maxAssetCostUsd.perRun refuses the whole batch before the provider") {
+    TempDir homeDir;
+    ScopedShareEnv scoped(temp_home(homeDir.str()));
+    Wire wire;
+    wire.replies = {reply_with(sheet_of())};
+    Game game(priced_openai(R"({"maxAssetCostUsd":{"perRun":0.80},"askAboveUsd":100})"), wire.runtime(key()));
+    game.put("assets/hero.png", as_png(illustration()));
+    AssetRunScope run("directions-limit");
+    asset_run_begin("directions-limit");
+    auto r = game.call("assets.directions_from_image", {{"image", "assets/hero.png"}});  // 4 x 0.30 = 1.20 > 0.80
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "asset_cost_limit");
+    CHECK(r.error["message"].get<std::string>().find("limits.maxAssetCostUsd.perRun") != std::string::npos);
+    CHECK(wire.requests.empty());
+    CHECK_FALSE(game.exists("assets/hero_directions/walk_down.png"));
+    CHECK(asset_run_spent("directions-limit") == 0);
+    // two directions (0.60) fit
+    auto two = game.call("assets.directions_from_image",
+                         {{"image", "assets/hero.png"}, {"directions", Json::array({"down", "left"})}});
+    REQUIRE_MESSAGE(two.ok, two.error.dump());
+    CHECK(asset_run_spent("directions-limit") == doctest::Approx(0.60));
 }

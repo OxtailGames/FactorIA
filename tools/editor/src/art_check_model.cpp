@@ -72,6 +72,8 @@ bool art_check_apply_fix(ArtCheckUi& s, std::size_t row, const ArtCheckCall& cal
         s.error = "That rule has no fix to run: its hint says what to change.";
         return false;
     }
+    // No whitelist of commands is needed: a row only gets fixCommand and fixArgs from the engine's own rules
+    // (assets_check_art.cpp), never from the picture or from anything the user typed.
     const ArtCheckRow fix = s.rows[row];  // a copy: the check below replaces the rows
     const CommandResult r = call(fix.fixCommand, fix.fixArgs);
     if (!r.ok) {

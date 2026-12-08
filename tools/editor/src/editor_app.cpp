@@ -670,10 +670,11 @@ bool Editor::boot(const std::string& dirIn) {
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
-        reset_review_state();    // the Review window's reader and its sheet of seeds stop; its pictures are freed
-        sound_.player.reset();   // before the engine: it owns a voice of the mixer
-        music_.preview.reset();  // ...and so does the Music panel's preview
-        music_.model.reset();    // (its render worker is joined here)
+        reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
+        artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
+        sound_.player.reset();     // before the engine: it owns a voice of the mixer
+        music_.preview.reset();    // ...and so does the Music panel's preview
+        music_.model.reset();      // (its render worker is joined here)
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;

@@ -1484,6 +1484,20 @@ ModelNode read_node(Reader& r, const Json& j, const std::string& at, int depth, 
 
 // ---- knobs ---------------------------------------------------------------------------------------------------------------------
 
+// A JSON pointer token: '~' and '/' are escaped (RFC 6901), so a key with a slash still points at itself.
+std::string pointer_token(const std::string& key) {
+    std::string out;
+    for (char c : key) {
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
+    }
+    return out;
+}
+
 bool valid_knob_name(const std::string& name) {
     if (name.empty() || name.size() > 64 || !std::isalpha(static_cast<unsigned char>(name[0]))) return false;
     for (char c : name)
@@ -1543,7 +1557,7 @@ void read_knobs(Reader& r, const Json& section, ModelDoc& doc) {
     }
     static const std::vector<std::string> keys = {"default", "min", "max", "step", "choices", "doc"};
     for (auto it = section.begin(); it != section.end(); ++it) {
-        const std::string at = "/knobs/" + it.key();
+        const std::string at = "/knobs/" + pointer_token(it.key());
         if (doc.knobs.size() >= kModelDocMaxKnobs) {
             r.err("/knobs", std::format("the document has more than {} knobs", kModelDocMaxKnobs),
                   "A kit with that many settings is several kits: split it into documents.");
@@ -1563,7 +1577,8 @@ void read_knobs(Reader& r, const Json& section, ModelDoc& doc) {
         }
         for (auto f = def.begin(); f != def.end(); ++f)
             if (std::find(keys.begin(), keys.end(), f.key()) == keys.end())
-                r.err(at + "/" + f.key(), "\"" + f.key() + "\" is not a field of a knob", did_you_mean(f.key(), keys));
+                r.err(at + "/" + pointer_token(f.key()), "\"" + f.key() + "\" is not a field of a knob",
+                      did_you_mean(f.key(), keys));
         ModelKnob k;
         k.name = it.key();
         if (auto d = def.find("doc"); d == def.end() || !d->is_string() || d->get<std::string>().empty())
@@ -1638,30 +1653,56 @@ void read_knobs(Reader& r, const Json& section, ModelDoc& doc) {
     }
 }
 
+// True when `v` holds a {"$knob": ...} reference at any depth the pass walks (no allocation).
+bool has_knob_reference(const Json& v, int depth) {
+    if (depth > 64) return false;  // the pass leaves a tree this deep as it is
+    if (v.is_object()) {
+        if (v.contains("$knob")) return true;
+        for (auto it = v.begin(); it != v.end(); ++it)
+            if (has_knob_reference(it.value(), depth + 1)) return true;
+    } else if (v.is_array()) {
+        for (const Json& e : v)
+            if (has_knob_reference(e, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Where the pass is in the document: a chain on the stack, turned into a JSON pointer only when a reference needs it.
+struct KnobPath {
+    const KnobPath* up = nullptr;
+    const std::string* key = nullptr;  // an object member, or
+    std::size_t index = 0;             // an array element
+
+    std::string text() const {
+        std::string out = up ? up->text() : std::string();
+        return out + "/" + (key ? pointer_token(*key) : std::to_string(index));
+    }
+};
+
 // Replaces every {"$knob": name[, scale, offset]} of the document with the knob's value.
 struct KnobPass {
     Reader& r;
     ModelDoc& doc;
+    std::set<std::string> broken;     // knobs the section declares but read_knobs rejected (it has reported why)
     std::vector<std::string> failed;  // pointers of the references that could not be resolved
     std::map<std::string, std::pair<std::string, Json>>
         resolved;  // pointer of a reference -> its knob and the value it got
 
-    Json walk(const Json& v, const std::string& at, int depth) {
-        if (depth > 64) return v;  // read_node reports a tree this deep
+    // The subtree with its references replaced; one without references is copied as it is.
+    Json walk(const Json& v, const KnobPath& path, int depth) {
+        if (depth > 64 || !has_knob_reference(v, depth)) return v;  // read_node reports a tree this deep
         if (v.is_object()) {
-            if (v.contains("$knob")) return reference(v, at);
+            if (v.contains("$knob")) return reference(v, path.text());
             Json out = Json::object();
-            for (auto it = v.begin(); it != v.end(); ++it)
-                out[it.key()] = walk(it.value(), at + "/" + it.key(), depth + 1);
+            for (auto it = v.begin(); it != v.end(); ++it) {
+                const std::string& key = it.key();
+                out[key] = walk(it.value(), KnobPath{&path, &key, 0}, depth + 1);
+            }
             return out;
         }
-        if (v.is_array()) {
-            Json out = Json::array();
-            for (std::size_t i = 0; i < v.size(); ++i)
-                out.push_back(walk(v[i], at + "/" + std::to_string(i), depth + 1));
-            return out;
-        }
-        return v;
+        Json out = Json::array();
+        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(walk(v[i], KnobPath{&path, nullptr, i}, depth + 1));
+        return out;
     }
 
     Json fail(const Json& v, const std::string& at, std::string message, std::string hint) {
@@ -1675,7 +1716,8 @@ struct KnobPass {
         for (auto it = v.begin(); it != v.end(); ++it)
             if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
                 return fail(v, at,
-                            "\"" + it.key() + "\" is not a field of a knob reference (" + at + "/" + it.key() + ")",
+                            "\"" + it.key() + "\" is not a field of a knob reference (" + at + "/" +
+                                pointer_token(it.key()) + ")",
                             did_you_mean(it.key(), keys) + " A reference is {\"$knob\": \"name\"}, with `scale` and "
                                                            "`offset` for a number: value * scale + offset.");
         if (!v["$knob"].is_string())
@@ -1683,6 +1725,10 @@ struct KnobPass {
                         "Example: {\"$knob\": \"roofPitch\"}.");
         const std::string name = v["$knob"].get<std::string>();
         const ModelKnob* knob = doc.knob(name);
+        if (!knob && broken.count(name)) {  // the knob's own problem is already in the list
+            failed.push_back(at);
+            return v;
+        }
         if (!knob)
             return fail(v, at, "unknown knob \"" + name + "\"",
                         doc.knobs.empty() ? "The document declares no knobs: add \"knobs\": {\"" + name +
@@ -1735,7 +1781,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
     Reader r;
     ModelDoc doc;
     std::size_t knobIssues = 0;  // the issues of the knob pass come first; the rest are the document's own
-    KnobPass pass{r, doc, {}, {}};
+    KnobPass pass{r, doc, {}, {}, {}};
     auto finish = [&]() -> Result<ModelDoc> {
         if (!pass.failed.empty() || !pass.resolved.empty()) {
             // a reference that failed leaves its value as it was, so the checks below it say nothing useful; one that worked
@@ -1787,26 +1833,40 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
             for (ModelKnob& k : doc.knobs)
                 if (k.name == name) knob = &k;
             if (!knob) {
-                r.err("/knobs/" + name, "the knobs given include \"" + name + "\", which the document does not declare",
+                r.err("/knobs/" + pointer_token(name),
+                      "the knobs given include \"" + name + "\", which the document does not declare",
                       doc.knobs.empty() ? "The document declares no knobs (a top-level \"knobs\" object)."
                                         : did_you_mean(name, knob_names(doc)));
                 continue;
             }
             if (const std::string problem = knob_value_problem(*knob, value); !problem.empty()) {
-                r.err("/knobs/" + name, "the value given for knob \"" + name + "\" " + problem,
+                r.err("/knobs/" + pointer_token(name), "the value given for knob \"" + name + "\" " + problem,
                       knob->doc.empty() ? "Give a value the knob allows." : knob->doc);
                 continue;
             }
             knob->value = value;
             knob->overridden = true;
         }
-    Json json = Json::object();
-    for (auto it = input.begin(); it != input.end(); ++it)
-        json[it.key()] = it.key() == "knobs" ? it.value() : pass.walk(it.value(), "/" + it.key(), 1);
+    if (auto it = input.find("knobs"); it != input.end() && it->is_object())
+        for (auto k = it->begin(); k != it->end(); ++k)
+            if (!doc.knob(k.key())) pass.broken.insert(k.key());
+    // a document with no reference is read as it is; one with references is rebuilt with them replaced
+    Json rebuilt;
+    bool anyReference = false;
+    for (auto it = input.begin(); it != input.end() && !anyReference; ++it)
+        anyReference = it.key() != "knobs" && has_knob_reference(it.value(), 1);
+    if (anyReference) {
+        rebuilt = Json::object();
+        for (auto it = input.begin(); it != input.end(); ++it) {
+            const std::string& key = it.key();
+            rebuilt[key] = key == "knobs" ? it.value() : pass.walk(it.value(), KnobPath{nullptr, &key, 0}, 1);
+        }
+    }
+    const Json& json = anyReference ? rebuilt : input;
     knobIssues = r.issues.size();
     for (const ModelKnob& k : doc.knobs)
         if (k.uses.empty())
-            doc.warnings.push_back({"/knobs/" + k.name,
+            doc.warnings.push_back({"/knobs/" + pointer_token(k.name),
                                     "knob \"" + k.name + "\" is not used: nothing in the document refers to it",
                                     "Point a param at it with {\"$knob\": \"" + k.name +
                                         "\"} (model.edit op bind), or remove it (model.edit op remove_knob)."});

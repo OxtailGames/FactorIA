@@ -9,6 +9,7 @@
 #include <format>
 #include <unordered_map>
 
+#include "fa/core/det_math.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/image_clean.h"
@@ -74,10 +75,17 @@ double transparent_border_share(const Image& img) {
     return total ? static_cast<double>(clear) / static_cast<double>(total) : 0;
 }
 
-std::array<double, 3> lab_of(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
-    const float rgb[3] = {static_cast<float>(r) / 255.f, static_cast<float>(g) / 255.f, static_cast<float>(b) / 255.f};
-    const auto lab = oklab_from_srgb(rgb);
-    return {lab[0], lab[1], lab[2]};
+// OKLab of an sRGB byte colour, in double with fa::det pow and cbrt: the drift thresholds below (and so `ok` and `farShare`)
+// must not flip because one platform's libm rounds the last digit of powf or cbrtf differently.
+std::array<double, 3> lab_of(std::uint8_t r8, std::uint8_t g8, std::uint8_t b8) {
+    auto lin = [](double c) { return c <= 0.04045 ? c / 12.92 : det::f64::pow((c + 0.055) / 1.055, 2.4); };
+    const double r = lin(r8 / 255.0), g = lin(g8 / 255.0), b = lin(b8 / 255.0);
+    const double l = det::f64::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const double m = det::f64::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const double s = det::f64::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return {0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s};
 }
 
 double lab_distance(const std::array<double, 3>& a, const std::array<double, 3>& b) {

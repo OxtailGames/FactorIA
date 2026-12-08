@@ -2,6 +2,8 @@
 // picture (docs/MODELING.md, "Variants"). The drawing is fa/tooling/model_variants.h; review.sheet shows the variants as `model` items.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <format>
 
 #include "assets_internal.h"
@@ -61,7 +63,8 @@ std::string label_of(const ModelKnobValues& values) {
 }
 
 Json model_variants_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "", {"path", "count", "vary", "ranges", "seed", "out", "preview", "dryRun", "overwrite"});
+    check_arg_keys(kCommand, a, "",
+                   {"path", "count", "vary", "ranges", "seed", "out", "preview", "dryRun", "overwrite"});
     const std::string rel = document_arg(a);
     ModelVariantRequest request;
     long long n = 0;
@@ -79,10 +82,12 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
     }
     if (a.contains("vary") && !a["vary"].is_null()) {
         if (!a["vary"].is_array())
-            bad("/vary", "expected a list of knob names.", "Example: [\"width\", \"palette\"]. Leave it out to vary them all.");
+            bad("/vary", "expected a list of knob names.",
+                "Example: [\"width\", \"palette\"]. Leave it out to vary them all.");
         for (std::size_t i = 0; i < a["vary"].size(); ++i) {
             if (!a["vary"][i].is_string())
-                bad("/vary/" + std::to_string(i), "expected a knob name (text).", "model.info {\"path\":\"" + rel + "\"} lists them.");
+                bad("/vary/" + std::to_string(i), "expected a knob name (text).",
+                    "model.info {\"path\":\"" + rel + "\"} lists them.");
             request.vary.push_back(a["vary"][i].get<std::string>());
         }
     }
@@ -96,14 +101,18 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
             request.ranges[it.key()] = {r[0].get<double>(), r[1].get<double>()};
         }
     }
-    const bool dryRun = tooling_detail::arg_bool(a, "dryRun", false), preview = tooling_detail::arg_bool(a, "preview", true),
+    const bool dryRun = tooling_detail::arg_bool(a, "dryRun", false),
+               preview = tooling_detail::arg_bool(a, "preview", true),
                overwrite = tooling_detail::arg_bool(a, "overwrite", false);
-    const std::string name = rel.substr(rel.rfind('/') + 1, rel.size() - rel.rfind('/') - 1 - std::string(kModelDocSuffix).size());
+    const std::string name =
+        rel.substr(rel.rfind('/') + 1, rel.size() - rel.rfind('/') - 1 - std::string(kModelDocSuffix).size());
     std::string folder = rel.substr(0, rel.rfind('/'));
     if (a.contains("out") && !a["out"].is_null()) {
-        auto norm = a["out"].is_string() ? fs::normalize_checked(a["out"].get<std::string>()) : Result<std::string>(Error{"", ""});
+        auto norm = a["out"].is_string() ? fs::normalize_checked(a["out"].get<std::string>())
+                                         : Result<std::string>(Error{"", ""});
         if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-            bad("/out", "expected a folder under assets/.", "Example: \"assets/models/house_variants\". Leave it out to write next to the document.");
+            bad("/out", "expected a folder under assets/.",
+                "Example: \"assets/models/house_variants\". Leave it out to write next to the document.");
         folder = *norm;
     }
 
@@ -124,7 +133,8 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
         for (const ModelIssue& i : issues)
             list.push_back(Json::object({{"pointer", i.pointer}, {"message", i.message}, {"hint", i.hint}}));
         throw CommandError("invalid_document", doc.error().message,
-                           doc.error().hint.empty() ? "model.info {\"path\":\"" + rel + "\"} lists every issue." : doc.error().hint,
+                           doc.error().hint.empty() ? "model.info {\"path\":\"" + rel + "\"} lists every issue."
+                                                    : doc.error().hint,
                            Json::object({{"path", rel}, {"issues", list}}));
     }
 
@@ -132,8 +142,8 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
     auto drawn = draw_model_variants(*doc, request, warnings);
     if (!drawn.ok()) {
         const std::string& message = drawn.error().message;
-        throw CommandError(message.rfind("/", 0) == 0 ? "invalid_argument" : "failed", std::string(kCommand) + ": " + message,
-                           drawn.error().hint);
+        throw CommandError(message.rfind("/", 0) == 0 ? "invalid_argument" : "failed",
+                           std::string(kCommand) + ": " + message, drawn.error().hint);
     }
 
     struct Planned {
@@ -155,16 +165,22 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
         std::vector<ModelIssue> variantIssues;
         auto check = parse_model_doc(p.json, p.document, &variantIssues);
         if (!check.ok())
-            fail("failed", "Variant " + std::to_string(p.k) + " (" + label_of(p.values) + ") is not a valid document: " + check.error().message,
-                 "Narrow the knob's min and max, or `ranges`, so every value the draw can give is one the nodes accept.");
+            fail("failed",
+                 "Variant " + std::to_string(p.k) + " (" + label_of(p.values) +
+                     ") is not a valid document: " + check.error().message,
+                 "Narrow the knob's min and max, or `ranges`, so every value the draw can give is one the nodes "
+                 "accept.");
         std::error_code ec;
-        for (const std::string& file : {p.document, p.picture})
-            if (std::filesystem::exists(project_file(projectDir, file), ec)) existing.push_back(file);
+        // only the documents count: a preview left by a discarded variant is drawn again over (it is a picture of the document)
+        if (std::filesystem::exists(project_file(projectDir, p.document), ec)) existing.push_back(p.document);
         planned.push_back(std::move(p));
     }
     if (!existing.empty() && !overwrite && !dryRun)
-        fail("exists", std::to_string(existing.size()) + " file(s) of an earlier run are there: " + join(existing, ", ") + ".",
-             "Pass overwrite: true to replace them, or `out` for another folder (a variant you kept may have been edited).");
+        fail("exists",
+             std::to_string(existing.size()) +
+                 " variant document(s) of an earlier run are there: " + join(existing, ", ") + ".",
+             "Pass overwrite: true to replace them, or `out` for another folder (a variant you kept may have been "
+             "edited).");
 
     Json items = Json::array(), sheetItems = Json::array();
     std::vector<std::string> failedPreviews;
@@ -178,10 +194,10 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
             if (preview) {
                 try {
                     Json shown = model_preview_json(projectDir, Json::object({{"path", p.document},
-                                                                               {"out", p.picture},
-                                                                               {"overwrite", true},
-                                                                               {"views", 4},
-                                                                               {"cell", 192}}));
+                                                                              {"out", p.picture},
+                                                                              {"overwrite", true},
+                                                                              {"views", 4},
+                                                                              {"cell", 192}}));
                     item["stats"] = shown["stats"];
                 } catch (const CommandError& e) {
                     item.erase("preview");
@@ -191,10 +207,14 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
             }
         }
         items.push_back(item);
-        sheetItems.push_back(Json::object({{"model", p.document}, {"label", "v" + std::to_string(p.k) + ": " + label_of(p.values)}, {"candidate", true}, {"knobs", knob_values_json(p.values)}}));
+        sheetItems.push_back(Json::object({{"model", p.document},
+                                           {"label", "v" + std::to_string(p.k) + ": " + label_of(p.values)},
+                                           {"candidate", true},
+                                           {"knobs", knob_values_json(p.values)}}));
     }
     if (!failedPreviews.empty())
-        warnings.push_back("No preview could be drawn for " + join(failedPreviews, ", ") + " (see `previewError`); the documents were written.");
+        warnings.push_back("No preview could be drawn for " + join(failedPreviews, ", ") +
+                           " (see `previewError`); the documents were written.");
 
     Json varied = Json::array();
     if (!planned.empty())
@@ -209,13 +229,18 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
     if (!warnings.empty()) result["warnings"] = warnings;
     Json steps = Json::array();
     if (dryRun)
-        steps.push_back("Call again without dryRun to write the documents" + std::string(preview ? " and their previews." : "."));
+        steps.push_back("Call again without dryRun to write the documents" +
+                        std::string(preview ? " and their previews." : "."));
     else {
-        steps.push_back("Look at them side by side: review.sheet with the `reviewSheet` of this result (model items, each a candidate), "
-                        "then review.pick {\"n\": N} keeps one: it is baked as an asset (the knob values go into its recipe) and the "
+        steps.push_back("Look at them side by side: review.sheet with the `reviewSheet` of this result (model items, "
+                        "each a candidate), "
+                        "then review.pick {\"n\": N} keeps one: it is baked as an asset (the knob values go into its "
+                        "recipe) and the "
                         "other variant documents move to the review drop folder.");
-        steps.push_back("Or bake one yourself: model.bake {\"path\":\"" + (planned.empty() ? rel : planned.front().document) +
-                        "\"}. The variant documents are ordinary *.model.json files: factoria export bakes every one that is left, so "
+        steps.push_back("Or bake one yourself: model.bake {\"path\":\"" +
+                        (planned.empty() ? rel : planned.front().document) +
+                        "\"}. The variant documents are ordinary *.model.json files: factoria export bakes every one "
+                        "that is left, so "
                         "delete the ones you do not want.");
     }
     result["nextSteps"] = steps;
@@ -229,8 +254,9 @@ void register_model_variants_command(CommandRegistry& registry, const std::strin
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Draw `count` variants of a model kit from a seed: each is its own small model document with the knob "
-                   "values set, plus a preview picture.";
+    info.summary =
+        "Draw `count` variants of a model kit from a seed: each is its own small model document with the knob "
+        "values set, plus a preview picture.";
     info.description =
         "A model document with `knobs` (docs/MODELING.md, \"Knobs\") is a kit. This draws `count` sets of knob values "
         "from `seed` (the same seed gives the same variants) and writes each as <name>.v<k>.model.json next to the "
@@ -239,7 +265,8 @@ void register_model_variants_command(CommandRegistry& registry, const std::strin
         "a hue and brightness jitter of its default; a switch only varies when it is in `vary`. Duplicates are "
         "skipped. The result lists each variant's knob values and a ready `reviewSheet` for review.sheet. "
         "Example: {\"path\":\"assets/models/house.model.json\",\"count\":6,\"seed\":3}" FA_COMMAND_DETAILS
-        "`vary` (knob names) limits what changes; `ranges` ({knob: [min, max]}) narrows a number knob inside its declared "
+        "`vary` (knob names) limits what changes; `ranges` ({knob: [min, max]}) narrows a number knob inside its "
+        "declared "
         "range. A number knob whose default, min and max are whole numbers and has no `step` steps by 1. At most 24 "
         "variants a call; files of an earlier run are replaced only with overwrite true; dryRun writes nothing. The "
         "variant documents are ordinary model documents, so `factoria export` bakes the ones you leave: review.sheet "
@@ -251,9 +278,10 @@ void register_model_variants_command(CommandRegistry& registry, const std::strin
          {"required", Json::array({"path"})},
          {"properties",
           Json::object(
-              {{"path", Json::object({{"type", "string"},
-                                      {"description", "The model document (with knobs), project-relative, under assets/, "
-                                                      "ending in .model.json."}})},
+              {{"path",
+                Json::object({{"type", "string"},
+                              {"description", "The model document (with knobs), project-relative, under assets/, "
+                                              "ending in .model.json."}})},
                {"count", Json::object({{"type", "integer"},
                                        {"minimum", 1},
                                        {"maximum", kModelVariantsMax},
@@ -266,11 +294,12 @@ void register_model_variants_command(CommandRegistry& registry, const std::strin
                {"ranges", Json::object({{"type", "object"},
                                         {"description", "{knob: [min, max]}: narrows a number knob inside its declared "
                                                         "range for this draw."}})},
-               {"seed", Json::object({{"type", "integer"},
-                                      {"minimum", 0},
-                                      {"maximum", 4294967295.0},
-                                      {"default", 1},
-                                      {"description", "The seed of the draw: the same seed gives the same variants."}})},
+               {"seed",
+                Json::object({{"type", "integer"},
+                              {"minimum", 0},
+                              {"maximum", 4294967295.0},
+                              {"default", 1},
+                              {"description", "The seed of the draw: the same seed gives the same variants."}})},
                {"out", Json::object({{"type", "string"},
                                      {"x-fa-path", "write"},
                                      {"description", "Folder under assets/ for the variant files. Left out: the "

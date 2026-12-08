@@ -213,11 +213,15 @@ std::string ext_of(std::string_view path) {
     return to_lower(path.substr(dot));
 }
 
-// "assets\Hero.png" and "assets/hero.PNG" are one file on Windows and macOS: compare the way the disk does.
+// "assets\Hero.png", "assets/hero.PNG", "assets//hero.png", "assets/./hero.png" and "assets/x/../hero.png" are one file on Windows and
+// macOS: compare the normalized path, lower case.
 std::string same_file_key(std::string_view p) {
-    std::string out = to_lower(p);
-    for (char& c : out)
+    std::string text(p);
+    for (char& c : text)
         if (c == '\\') c = '/';
+    std::string out = fs::normalize(text);
+    if (out.empty()) out = text;  // a path that escapes the project: compared as written
+    out = to_lower(out);
     while (out.rfind("./", 0) == 0) out.erase(0, 2);
     return out;
 }
@@ -396,7 +400,7 @@ std::string browser_action_next_step(const Json& result) {
     return {};
 }
 
-std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r) {
+std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, const Json& args) {
     std::vector<std::string> lines;
     if (!r.is_object()) return lines;
     long long w = 0, h = 0;
@@ -442,7 +446,12 @@ std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r) 
         long long sw = 0, sh = 0;
         const bool haveCell = json_pair(r, "cell", w, h);
         const bool haveOld = json_pair(r, "sourceCell", sw, sh);
-        if (!changed)
+        const bool speedGiven = args.is_object() && args.contains("fps");  // a new speed alone rewrites the sheet entry
+        if (!changed && speedGiven)
+            lines.push_back("The picture needs no change (pivot " + pivot +
+                            "): it is not rewritten, and the new speed is saved in the sheet entry of " +
+                            (json_string(r, "path", text) ? text : std::string("the sheet")) + ".");
+        else if (!changed)
             lines.push_back("The sheet needs no change (pivot " + pivot + "): nothing would be written.");
         else if (json_string(r, "path", text))
             lines.push_back("Would write " + text + " (pivot " + pivot + ").");

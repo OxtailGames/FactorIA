@@ -37,6 +37,13 @@ struct ModelBakeStatus {
 };
 
 ModelBakeStatus model_bake_status(const std::string& projectDir, const std::string& rel);
+// Every project file a bake of the document may create, rewrite or remove, project-relative, the .glb first: the .glb, the extras
+// the gameReady settings are sure to make, the ones the last bake recorded, and with `texturing` the layer pictures, the image document,
+// its picture and the paint layer. A caller that must put a bake back (review.pick) keeps these files' bytes before it bakes. The files
+// of a collider decomposition that were not recorded yet are not in it. `knobs` are the values the bake would use. Fails like the bake
+// does when the document cannot be read.
+Result<std::vector<std::string>> model_bake_footprint(const std::string& projectDir, const std::string& rel,
+                                                      const ModelKnobValues& knobs = {});
 const char* model_bake_state_name(ModelBakeState state);
 
 struct ModelBakeOptions {

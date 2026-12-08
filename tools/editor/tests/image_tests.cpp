@@ -912,6 +912,40 @@ TEST_CASE("Clean edges and Remove background write a new layer above, hide the o
     }
 }
 
+TEST_CASE("Clean edges and Remove background: the new layer keeps the opacity, blend and clip of the original") {
+    Project p;
+    make_art_doc(p, haloed_square(), false);
+    // a clipped layer needs a layer below it: the first cut makes one, the second cut starts from that
+    REQUIRE(p.model->set_layer("0", Json::object({{"opacity", 0.5}, {"blend", "multiply"}})).ok);
+    const ImageEditOutcome first = p.model->clean_layer_edges();
+    REQUIRE_MESSAGE(first.ok, first.error);
+    std::vector<ImageLayerRow> rows = p.model->layer_rows();
+    REQUIRE(rows.size() == 2);
+    const ImageLayer* added = p.model->layer(rows[0].path);
+    REQUIRE(added);
+    CHECK(added->opacity == doctest::Approx(0.5f));
+    CHECK(added->blend == ImageBlend::Multiply);
+    // the original keeps its own, hidden
+    const ImageLayer* original = p.model->layer(rows[1].path);
+    REQUIRE(original);
+    CHECK(original->opacity == doctest::Approx(0.5f));
+    CHECK_FALSE(original->visible);
+
+    const std::string topPath = rows[0].path;
+    const ImageEditOutcome clipped = p.model->set_layer(topPath, Json::object({{"clip", true}}));
+    REQUIRE_MESSAGE(clipped.ok, clipped.error);
+    p.model->select_layer(topPath);
+    const ImageEditOutcome second = p.model->clean_layer_edges();
+    REQUIRE_MESSAGE(second.ok, second.error);
+    rows = p.model->layer_rows();
+    REQUIRE(rows.size() == 3);
+    const ImageLayer* again = p.model->layer(rows[0].path);
+    REQUIRE(again);
+    CHECK(again->opacity == doctest::Approx(0.5f));
+    CHECK(again->blend == ImageBlend::Multiply);
+    CHECK(again->clip);
+}
+
 TEST_CASE("Clean edges and Remove background refuse a group, an animated document and no selection") {
     Project p;
     make_art_doc(p, haloed_square(), false);

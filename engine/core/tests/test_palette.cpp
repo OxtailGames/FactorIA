@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -436,6 +437,48 @@ TEST_CASE(
     CHECK(a.size() == 16);
     CHECK(a.colors == b.colors);
     for (const PaletteColor& k : a.colors) CHECK(k.a == 255);
+}
+
+TEST_CASE(
+    "quantize_colours: a picture over the histogram cap is cut to the fewest bits that fit, and says nothing else") {
+    // The cut is the same as quantizing a picture whose channels were cut that way first (the low bits set to the middle of the step).
+    const auto cut = [](const Image& src, int shift) {
+        Image out = src;
+        for (std::size_t i = 0; i < out.rgba.size(); i += 4)
+            for (int k = 0; k < 3; ++k)
+                out.rgba[i + k] = std::uint8_t(std::min(255, ((out.rgba[i + k] >> shift) << shift) + (1 << shift) / 2));
+        return out;
+    };
+    const auto distinct = [](const Image& img) {
+        std::set<std::uint32_t> colours;
+        for (std::size_t i = 0; i < img.rgba.size(); i += 4)
+            colours.insert(std::uint32_t(img.rgba[i]) << 16 | std::uint32_t(img.rgba[i + 1]) << 8 | img.rgba[i + 2]);
+        return colours.size();
+    };
+    // 262144 distinct colours at 8 bits, 32768 at 7 bits: the 7-bit cut is enough
+    Image seven = strip(512, 512);
+    for (int i = 0; i < 512 * 512; ++i)
+        put(seven, i % 512, i / 512,
+            col(std::uint8_t(i & 63), std::uint8_t((i >> 6) & 63), std::uint8_t((i >> 12) & 63)));
+    REQUIRE(distinct(seven) == 262144);
+    REQUIRE(distinct(cut(seven, 1)) == 32768);
+    const Palette a = quantize_colours(seven, 16);
+    REQUIRE(a.size() == 16);
+    CHECK(a.colors == quantize_colours(cut(seven, 1), 16).colors);
+    CHECK(a.colors != quantize_colours(cut(seven, 2), 16).colors);  // not the 6-bit cut
+
+    // 262144 distinct colours at 7 bits (all even values at 8): the 7-bit cut is still over the cap, so 6 bits
+    Image six = strip(512, 512);
+    for (int i = 0; i < 512 * 512; ++i)
+        put(six, i % 512, i / 512,
+            col(std::uint8_t((i & 127) << 1), std::uint8_t(((i >> 7) & 127) << 1),
+                std::uint8_t(((i >> 14) & 127) << 1)));
+    REQUIRE(distinct(six) == 262144);
+    REQUIRE(distinct(cut(six, 1)) == 262144);
+    REQUIRE(distinct(cut(six, 2)) < 200000);
+    const Palette b = quantize_colours(six, 16);
+    REQUIRE(b.size() == 16);
+    CHECK(b.colors == quantize_colours(cut(six, 2), 16).colors);
 }
 
 TEST_CASE("quantize_colours: the weight of the pixels decides, and the limit is clamped") {

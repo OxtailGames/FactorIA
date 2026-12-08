@@ -453,3 +453,29 @@ TEST_CASE(
     REQUIRE_FALSE(frac.ok);
     CHECK(message(frac).find("/holdFrames/1") != std::string::npos);
 }
+
+TEST_CASE("image.sheet_fix: a fixed copy of a sheet with no provenance says it got none; with one it keeps it") {
+    AssetsProject p;
+    put_sheet(p, "assets/hero.png", jittery_walk());
+    REQUIRE_FALSE(p.manifest()["assets"]["assets/hero.png"].contains("provenance"));
+    const Json bare = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}});  // out is hero_fixed.png: a new file
+    CHECK(bare["written"] == true);
+    CHECK(has_warning(bare, "has no provenance record"));
+    CHECK(has_warning(bare, "assets.set_provenance"));
+    CHECK_FALSE(p.manifest()["assets"]["assets/hero_fixed.png"].contains("provenance"));
+
+    // replacing the source in place leaves the entry as it is: nothing to warn about
+    const Json inPlace = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"out", "assets/hero.png"}});
+    CHECK_FALSE(has_warning(inPlace, "has no provenance record"));
+
+    put_sheet(p, "assets/ally.png", jittery_walk());
+    Json manifest = p.manifest();
+    manifest["assets"]["assets/ally.png"]["provenance"] =
+        Json::object({{"origin", "original"}, {"author", "Ana"}, {"license", "CC0-1.0"}});
+    write_all(p.file("assets.json"), manifest.dump(2));
+    const Json known = p.ok("image.sheet_fix", {{"path", "assets/ally.png"}});
+    CHECK_FALSE(has_warning(known, "has no provenance record"));
+    const Json copy = p.manifest()["assets"]["assets/ally_fixed.png"]["provenance"];
+    CHECK(copy["author"] == "Ana");
+    CHECK(copy["notes"].get<std::string>().find("Fixed from assets/ally.png") != std::string::npos);
+}
