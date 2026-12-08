@@ -29,7 +29,7 @@ again by itself when it changes on disk and no gesture is running; the undo step
   (the same live copy as a parameter slider); letting go makes ONE `model.edit knob` that writes the knob's `default` and one undo step. The value of one asset is not a
   document edit: `model.bake` with `knobs` records it. **remove** runs `remove_knob`, which refuses a knob a node still uses and says where. **+ Knob** opens a form (name, type, default,
   range for a number, and the required doc sentence) whose **Add knob** runs `model.edit knob`.
-- **Bound parameters.** A parameter taken from a knob (`{"$knob": ...}`) is not a slider: it shows the value the knob gives now, `<param> <- knob <name>` (with the scale and offset when it
+- **Bound parameters.** A field with any entry taken from a knob (`{"$knob": ...}`, e.g. `size: [{"$knob":"width"}, 0.2, 1]`) is read-only as a whole until Unbind, and is not a slider: it shows the value the knob gives now, `<param> <- knob <name>` (with the scale and offset when it
   has them) and **Unbind**, which writes that value into the field as a plain value (one undo step, the model does not change). **bind**, next to **reset** on a number, vector, switch,
   choice, text or colour field, lists the knobs of a fitting type; for a vector that is already in the document it asks which entry (x, y, z) and takes a scale and an offset for
   number knobs. It runs `model.edit bind` (one undo step).

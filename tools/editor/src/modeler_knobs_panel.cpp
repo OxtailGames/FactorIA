@@ -90,9 +90,13 @@ bool knob_fits(const std::string& fieldType, const std::string& knobType) {
 
 std::string knob_tip(const ModelKnob& k) {
     std::string tip = k.doc;
-    if (!k.uses.empty()) tip += "\nUsed by " + std::to_string(k.uses.size()) + " reference(s): " + k.uses.front() + (k.uses.size() > 1 ? ", ..." : "");
-    else tip += "\nNothing refers to it yet: bind a parameter to it (the \"bind\" button next to a parameter).";
-    tip += "\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value of one "
+    if (!k.uses.empty())
+        tip += "\nUsed by " + std::to_string(k.uses.size()) + " reference(s): " + k.uses.front() +
+               (k.uses.size() > 1 ? ", ..." : "");
+    else
+        tip += "\nNothing refers to it yet: bind a parameter to it (the \"bind\" button next to a parameter).";
+    tip += "\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value "
+           "of one "
            "asset is what model.bake {knobs} records.";
     return tip;
 }
@@ -111,7 +115,8 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
         const bool open = ImGui::CollapsingHeader(title.c_str());
         at_track("mod:knobs:header");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Named values the nodes can use (docs/MODELING.md, \"Knobs\"): one document, a whole family of models.");
+            ImGui::SetTooltip("Named values the nodes can use (docs/MODELING.md, \"Knobs\"): one document, a whole "
+                              "family of models.");
         if (!open) return;
     } else {
         ImGui::TextUnformatted("Knobs");
@@ -120,8 +125,9 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
     }
     ImGui::BeginDisabled(!canEdit);
     if (list.empty())
-        ImGui::TextDisabled("No knobs yet. A knob is a named value (a width, a roof slope, a material) that nodes use, so one "
-                            "document makes a family of models.");
+        ImGui::TextDisabled(
+            "No knobs yet. A knob is a named value (a width, a roof slope, a material) that nodes use, so one "
+            "document makes a family of models.");
 
     for (const ModelKnob& k : list) {
         ImGui::PushID(k.name.c_str());
@@ -132,8 +138,9 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
         const bool removeNow = ImGui::SmallButton("remove");
         at_track("mod:knob:remove:" + k.name, canEdit);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Removes the knob (model.edit remove_knob). Refused while a node uses it: unbind its parameters "
-                              "first. Undo brings it back.");
+            ImGui::SetTooltip(
+                "Removes the knob (model.edit remove_knob). Refused while a node uses it: unbind its parameters "
+                "first. Undo brings it back.");
         const Json cur = m.shown_knob_default(k.name);
         const std::string path = "/knobs/" + k.name;
         auto live = [&](const Json& v) { m.set_live(path, Json::object({{"default", v}})); };
@@ -195,15 +202,17 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                     ImGui::EndCombo();
                 }
             } else {
-                if (u.knobTextKey != k.name) {
+                // One buffer, for the knob being typed in: the other free-text knobs show the document's value.
+                const bool mine = u.knobTextKey == k.name;
+                std::string shownText = mine ? u.knobText : text;
+                if (ImGui::InputText("##v", &shownText)) {
                     u.knobTextKey = k.name;
-                    u.knobText = text;
+                    u.knobText = shownText;
                 }
-                ImGui::InputText("##v", &u.knobText);
                 if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    if (!u.knobText.empty()) commit(Json(u.knobText));
+                    if (!shownText.empty()) commit(Json(shownText));
                     u.knobTextKey.clear();
-                } else if (!ImGui::IsItemActive() && u.knobTextKey == k.name) {
+                } else if (!ImGui::IsItemActive() && mine) {
                     u.knobTextKey.clear();  // read it from the document again next frame
                 }
             }
@@ -233,7 +242,8 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
             at_track("mod:knob:" + k.name, canEdit);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", knob_tip(k).c_str());
             // A colour is picked in a popup where nothing reports "let go": the mouse button up with nothing held writes it.
-            if (u.knobPendingName == k.name && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) {
+            if (u.knobPendingName == k.name && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                !ImGui::IsAnyItemActive()) {
                 const Json value = u.knobPending;
                 u.knobPendingName.clear();
                 u.knobPending = Json();
@@ -252,10 +262,11 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
     // ---- + Knob
     ImGui::SetNextItemOpen(u.knobNewOpen, ImGuiCond_Always);
     u.knobNewOpen = ImGui::CollapsingHeader("+ Knob");
-    at_track("mod:knob:new");
+    at_track("mod:knob:newform");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Adds a knob to the document (model.edit knob): a name, a type, its default and a sentence that says "
-                          "what it changes.");
+        ImGui::SetTooltip(
+            "Adds a knob to the document (model.edit knob): a name, a type, its default and a sentence that says "
+            "what it changes.");
     if (u.knobNewOpen) {
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##knob_name", "name (letters, digits, _)", &u.knobNewName);
@@ -287,7 +298,8 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
         at_track("mod:knob:new:doc", canEdit);
         if (ImGui::Button("Add knob")) {
             if (u.knobNewName.empty() || u.knobNewDoc.empty()) {
-                u.knobFormError = "A knob needs a name and a doc: the sentence people and AIs read to know what it changes.";
+                u.knobFormError =
+                    "A knob needs a name and a doc: the sentence people and AIs read to know what it changes.";
             } else {
                 Json values = Json::object({{"doc", u.knobNewDoc}});
                 if (u.knobNewType == 0) {
@@ -324,7 +336,8 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
     u.variantsOpen = ImGui::CollapsingHeader("Variants...");
     at_track("mod:variants");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draws several members of the kit from a seed (model.variants): each is its own small document with the knob "
+        ImGui::SetTooltip("Draws several members of the kit from a seed (model.variants): each is its own small "
+                          "document with the knob "
                           "values set, and they open as a review sheet to pick one.");
     if (u.variantsOpen) {
         if (list.empty()) {
@@ -351,21 +364,23 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                 at_track("mod:variants:vary:" + k.name, canEdit);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", (k.type == "boolean" ? "A switch varies only when ticked."
-                                             : unvaried         ? "A text knob with no choices cannot be drawn."
-                                                                : "Drawn between its min and max, or among its choices.") );
+                                             : unvaried ? "A text knob with no choices cannot be drawn."
+                                                        : "Drawn between its min and max, or among its choices."));
                 if (on) vary.push_back(k.name);
             }
             ImGui::Checkbox("Replace the files of an earlier run", &u.variantsOverwrite);
             at_track("mod:variants:overwrite", canEdit);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Off: a second run stops with a message when <name>.v1.model.json... exist. On: they are written "
-                                  "again (a variant you edited is lost).");
+                ImGui::SetTooltip(
+                    "Off: a second run stops with a message when <name>.v1.model.json... exist. On: they are written "
+                    "again (a variant you edited is lost).");
             const bool running = u.variantsStage != 0;
             if (running) {
                 if (ImGui::Button("Cancel##variants")) modelerVariantsJob_.cancel();
                 at_track("mod:variants:cancel");
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s %.0f s", u.variantsStage == 1 ? "drawing the variants..." : "making the sheet...",
+                ImGui::TextDisabled("%s %.0f s",
+                                    u.variantsStage == 1 ? "drawing the variants..." : "making the sheet...",
                                     modelerVariantsJob_.elapsed_seconds());
                 at_track("mod:variants:running");
             } else {
@@ -375,10 +390,12 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                 ImGui::EndDisabled();
                 at_track("mod:variants:run", can);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("Runs model.variants on the document as it is on disk (every edit is already written), then "
-                                      "opens the variants in the Review window: 1-9 or the arrows, Enter bakes the pick and moves "
-                                      "the other variants away.%s",
-                                      vary.empty() ? "\nTick at least one knob." : "");
+                    ImGui::SetTooltip(
+                        "Runs model.variants on the document as it is on disk (every edit is already written), then "
+                        "opens the variants in the Review window. Picking one there bakes it as an asset (its knob "
+                        "values go into the recipe) and, unless \"Keep the other files where they are\" is ticked, "
+                        "moves the other variant documents to the review drop folder.%s",
+                        vary.empty() ? "\nTick at least one knob." : "");
             }
             if (!u.variantsMessage.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, u.variantsBad ? kBad : kGood);
@@ -395,7 +412,8 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
 void Editor::modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary) {
     ModelerUi& u = modeler_;
     if (!engine_ || modelerVariantsJob_.running() || u.variantsStage != 0 || !m.is_open() || !m.valid()) return;
-    const Json args = m.variants_args(u.variantsCount, std::uint64_t(std::max(u.variantsSeed, 0)), vary, u.variantsOverwrite);
+    const Json args =
+        m.variants_args(u.variantsCount, std::uint64_t(std::max(u.variantsSeed, 0)), vary, u.variantsOverwrite);
     u.variantsDoc = m.path();
     u.variantsLabel = std::format("Variants of {} (seed {})", m.title(), u.variantsSeed);
     u.variantsBad = false;
@@ -444,16 +462,19 @@ void Editor::modeler_poll_variants() {
                                 : Json::array();
         if (!items.is_array() || items.empty()) {
             std::string why = "No variant could be drawn.";
-            if (done->value.contains("warnings") && done->value["warnings"].is_array() && !done->value["warnings"].empty() &&
-                done->value["warnings"][0].is_string())
+            if (done->value.contains("warnings") && done->value["warnings"].is_array() &&
+                !done->value["warnings"].empty() && done->value["warnings"][0].is_string())
                 why += " " + done->value["warnings"][0].get<std::string>();
             fail_with(why);
             return;
         }
         u.variantsMessage = std::format("Made {} variant documents. Making the sheet...", items.size());
         u.variantsStage = 2;
-        modelerVariantsJob_.start(stdfs::path(projectDir_), "review.sheet",
-                                  Json::object({{"label", u.variantsLabel}, {"items", items}}), kVariantsTimeoutSeconds);
+        if (!modelerVariantsJob_.start(stdfs::path(projectDir_), "review.sheet",
+                                       Json::object({{"label", u.variantsLabel}, {"items", items}}),
+                                       kVariantsTimeoutSeconds))
+            fail_with("The variant documents are written, but the sheet could not start (another command was still "
+                      "running).");
         return;
     }
     // stage 2: the sheet exists
@@ -461,10 +482,12 @@ void Editor::modeler_poll_variants() {
     const auto s = done->value.find("sheet");
     const std::string id = s != done->value.end() && s->is_string() ? s->get<std::string>() : std::string();
     u.variantsBad = false;
-    u.variantsMessage = id.empty() ? "The sheet was made."
-                                   : "Made " + id +
-                                         ": pick the variant you like in the Review window (1-9 or the arrows, then Enter); it is "
-                                         "baked and the other variant documents move away.";
+    u.variantsMessage =
+        id.empty() ? "The sheet was made."
+                   : "Made " + id +
+                         ": pick the variant you like in the Review window (1-9 or the arrows, then Enter). The "
+                         "pick bakes it and, unless you keep the other files, moves the other variant documents to "
+                         "the review drop folder.";
     project_files_changed();
     if (!id.empty()) open_review(id);
 }
@@ -477,16 +500,19 @@ void Editor::draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, c
     if (text.size() > 80) text = text.substr(0, 80) + "...";
     ImGui::TextDisabled("= %s", text.c_str());
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The value the knobs give now, as the viewport shows it. Change it with the knob (Knobs section), or "
-                          "Unbind to write this value in the field.");
+        ImGui::SetTooltip(
+            "The value the knobs give now, as the viewport shows it. Change it with the knob (Knobs section), or "
+            "Unbind to write this value in the field.");
     for (const ModelerBinding& b : bound) {
         ImGui::PushID(b.param.c_str());
-        ImGui::TextColored(ImVec4(0.6f, 0.75f, 0.95f, 1), "%s <- knob %s", b.param.c_str(), modeler_binding_text(b).c_str());
+        ImGui::TextColored(ImVec4(0.6f, 0.75f, 0.95f, 1), "%s <- knob %s", b.param.c_str(),
+                           modeler_binding_text(b).c_str());
         ImGui::SameLine();
         const bool unbind = ImGui::SmallButton("Unbind");
         at_track("mod:unbind:" + b.param, play_ == PlayState::Edit);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Writes the value the knob gives now in the field: it is a plain value again (one undo step).");
+            ImGui::SetTooltip(
+                "Writes the value the knob gives now in the field: it is a plain value again (one undo step).");
         ImGui::PopID();
         if (unbind) {
             modeler_edited(m.unbind_param(ptr, b.param));
@@ -508,7 +534,8 @@ void Editor::draw_modeler_bind_button(ModelerModel& m, const std::string& ptr, c
     if (ImGui::SmallButton("bind")) ImGui::OpenPopup("##bind");
     at_track("mod:bind:" + key, play_ == PlayState::Edit);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Points this field at a knob (model.edit bind): it then takes the knob's value, and a knob drag moves it.");
+        ImGui::SetTooltip(
+            "Points this field at a knob (model.edit bind): it then takes the knob's value, and a knob drag moves it.");
     if (!ImGui::BeginPopup("##bind")) return;
     const std::vector<ModelKnob> list = *declared;  // a copy: the bind below reads the document again
     const bool entries = shown.contains(key) && shown[key].is_array() && !shown[key].empty();

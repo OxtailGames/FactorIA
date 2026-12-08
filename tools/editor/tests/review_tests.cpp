@@ -578,3 +578,27 @@ TEST_CASE("child_command_outcome and ChildCommandJob: a result, a command error,
     std::error_code ec;
     stdfs::remove_all(dir, ec);
 }
+
+TEST_CASE("ChildCommandJob: a command started straight after take_result is accepted (stage after stage)") {
+    const stdfs::path dir = fs::make_temp_dir("fa_child_chain").value();
+    {
+        std::ofstream(dir / "not_a_program")
+            << "plain text";  // exists, so factoria_executable() names it, and starting it fails
+    }
+    set_env("FA_FACTORIA_EXE", (dir / "not_a_program").string().c_str());
+    ChildCommandJob job;
+    for (int stage = 0; stage < 25; ++stage) {  // the result and running_ were published in two steps: poll many times
+        REQUIRE_MESSAGE(job.start(dir, "model.variants", Json::object(), 60), "start refused at stage " << stage);
+        std::optional<ChildCommandOutcome> out;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!(out = job.take_result()) && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(out.has_value());
+        CHECK_FALSE(out->ok);
+        CHECK_FALSE(job.running());  // a result is never handed over while the job still says it runs
+    }
+    job.wait();
+    set_env("FA_FACTORIA_EXE", nullptr);
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}

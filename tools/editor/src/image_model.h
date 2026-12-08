@@ -178,6 +178,25 @@ public:
     void set_onion_settings(const OnionSettings& s);
     // Change the canvas (image.resize), ONE undo step; `anchor` is one of the nine names (top-left ... bottom-right), `fill` a colour or "".
     ImageEditOutcome resize_canvas(int width, int height, const std::string& anchor, const std::string& fill);
+
+    // ---- art actions (the commands of "Cleaner art from rough sources"; they work on the selected layer) -------------------------
+    // Looks for the pixel grid of the selected layer (image.detect_pixel_grid, read only: no undo step). `options` may hold minCell,
+    // maxCell and minConfidence. `found` is false with `error` (the command's message and hint) when the layer has no grid.
+    struct PixelGridInfo {
+        bool found = false;
+        double cellWidth = 0, cellHeight = 0, offsetX = 0, offsetY = 0, confidence = 0;
+        int columns = 0, rows = 0;
+        std::string method, error;
+    };
+    PixelGridInfo detect_pixel_grid(const Json& options);
+    // image.to_pixel_art with pixelSize "auto" on the selected layer into the indexed layer "pixel art" (made or replaced; another
+    // name when the selected layer is that one); selects it. `options`: minCell, maxCell, minConfidence.
+    ImageEditOutcome to_pixel_art_auto(const Json& options);
+    // image.clean_edges / image.remove_background on the selected layer, drawn alone, written as a new pixels layer above it ("<name>
+    // clean" / "<name> keyed") that is selected, and the selected layer hidden: one undo step. The layer's own effect list is the
+    // non-destructive way. Not for animated documents (the commands take no frame).
+    ImageEditOutcome clean_layer_edges();
+    ImageEditOutcome remove_layer_background();
     // Frame edits (image.frame.*), each ONE undo step; they select the frame the edit leaves the user on.
     ImageEditOutcome add_frame(bool duplicate);  // after the current frame: a copy of it, or an empty one
     ImageEditOutcome remove_frame(int frame);
@@ -372,6 +391,7 @@ private:
     using Prepare = std::function<bool(std::string& error, Calls& calls)>;
     ImageEditOutcome run(const std::string& label, Calls calls, const Prepare& prepare = {});
     ImageEditOutcome run_select(Json args, const std::string& label);
+    ImageEditOutcome cut_out_layer(const char* command, const char* suffix, const char* label);
     void update_live();
     bool apply_preview_json(ImageDocument& out) const;
     CommandResult call_image(const std::string& name, Json args, bool frameAware);

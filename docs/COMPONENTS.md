@@ -2934,6 +2934,43 @@ Reads the WAV at `path` (8, 16, 24 or 32-bit PCM or float, mono or stereo) and w
 | `quality` | number | no | 0 to 1. Higher is bigger and closer to the WAV; 0.6 suits ambience, 0.8 music. Default 0.6. |
 | `overwrite` | boolean | no | Replace the Ogg when it already exists. Default false. |
 
+### `assets.directions_from_image` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Make walk sheets for every direction from ONE illustration, cleaned and checked against it.
+
+Capabilities: read, writeProject, network, process, spend
+
+Asks the image provider (ai.json assets.image; it must take reference images) for one sprite sheet per direction (default down, left, right, up) of `clip` (default walk), with the illustration `image` as reference. Each sheet is cleaned (background, fringe, one pivot and cell, facing; pixel art stays on the illustration's pixel grid and palette) and written with a clip <clip>_<direction> in assets.json. Result: per direction its palette and proportion drift from the illustration and `ok`; `redo` has the exact call that remakes only the drifted ones. dryRun plans and prices it without a call. Example: {"image":"assets/hero.png","directions":["down","left"],"frames":6} COST: the result carries estimatedCostUsd (an estimate, not an invoice). A call estimated above limits.askAboveUsd returns {needsApproval:true, plan:{...}}: tell the user what, how many, which provider and the estimate, and ask; only when the user says yes, call again with approved:true. An AI must never set approved:true on its own.
+
+`directions` takes names (down, down-left, left, up-left, up, up-right, right, down-right) or 4 or 8. One request per direction, costed and approved together like candidates; with mirrorMissing a direction whose opposite is also listed is that sheet flipped, with no call. Files: <out>/<clip>_<direction>.png (default out: <image>_directions); combine also writes <out>/<clip>_sheet.png, one row per direction. Drift: paletteDrift is the OKLab distance between the 16 main colours of the illustration and of the sheet, aspectDrift the change of width/height, heightSpread the change of height inside the sheet; over maxPaletteDrift or maxProportionDrift the direction is in `redo`. Opposite directions that face the same way are flagged too. COST: the result carries estimatedCostUsd (an ESTIMATE from the provider's assetPricing, not an invoice; null when the price is unknown; 0 for the fake provider and local programs). Before the provider is called the call is checked against the project's limits.maxAssetCostUsd (per run, per day) and refused with a teaching error when it would pass one. A call estimated above limits.askAboveUsd (default $0.50), or small calls that add up above it since the user last said yes, is NOT made: it returns {needsApproval:true, plan:{...}}. Tell the user what will be made, how many, with which provider and the estimate, and ask. Only when the user says yes, call again with the same arguments and approved:true. An AI must never set approved:true on its own, and never raise a limit itself. In the editor the user answers a card (Approve, Approve all for this run, Cancel) and the call just continues; there the approved argument is ignored.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The illustration of the character: a project-relative PNG, for example "assets/hero.png". Sent to the provider as the reference of every direction. |
+| `directions` | any | no | Which directions to make: a list of names (down, down-left, left, up-left, up, up-right, right, down-right), or 4 (down, left, right, up) or 8 (all). Default: 4. A redo call lists only the directions that drifted. |
+| `clip` | string | no | The animation of every sheet: walk, idle, run, or any action word (letters, digits, underscore). Names the clip <clip>_<direction>. Default "walk". |
+| `frames` | integer | no | Animation frames per direction. Default 6. |
+| `frameWidth` | integer | no | Width in pixels of one frame asked from the provider (the cleaned sheet's cell can differ: it is cropped to the character). Default 64. |
+| `frameHeight` | integer | no | Height in pixels of one frame asked from the provider. Default 64. |
+| `fps` | number | no | Frames per second of each clip. Default 8. |
+| `prompt` | string | no | Extra description of the character or the action, added to what is asked for every direction. |
+| `out` | string | no | Folder for the sheets, project-relative under assets/. Default: the illustration's name plus _directions, next to it. |
+| `combine` | boolean | no | Also write one sheet with a row per direction, next to the single sheets. Default false. |
+| `mirrorMissing` | boolean | no | Make a direction by flipping its opposite (right from left, down-right from down-left) instead of asking the provider: no cost, but only right for symmetric characters. Reported in the result. Default false. |
+| `maxPaletteDrift` | number | no | The most the sheet's colours may differ from the illustration's, as an OKLab distance (0 = the same, about 0.4 = red against blue). Default 0.1. |
+| `maxProportionDrift` | number | no | The most the frames' width/height may change from the illustration's, or their height inside the sheet, as a fraction (0.5 = 50%). Default 0.5. |
+| `dryRun` | boolean | no | Return the plan (one request per direction, its prompt and seed, the estimated cost) and call no provider. Default false. |
+| `references` | array | no | Project-relative images the result should follow (a character to keep consistent, a style). Sent to providers that accept reference images, in addition to style.references of assets.json. |
+| `style` | boolean | no | Apply the house style of assets.json (style.prompt, style.references, style.palette). false skips all of it for this call. Default true. |
+| `provider` | string | no | Asset provider to use instead of the one ai.json assigns to this kind of asset (a name from ai.providers, for example "fake" to try the flow offline). |
+| `model` | string | no | Model to use instead of the one in ai.json. Empty: the provider's default. |
+| `seed` | integer | no | Seed, for providers that take one (fake, asset-command with {seed}). Others ignore it with a warning. |
+| `overwrite` | boolean | no | Replace the file when it already exists. The old file is not kept. Default false. |
+| `approved` | boolean | no | The USER said yes to this paid call, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this call in this conversation; with the fake provider and local programs it is not needed. Default false. |
+| `author` | string | no | Who gets the credit in the provenance record. Default: "factoria". |
+
 ### `assets.disclosure`
 
 Since 0.1.6.

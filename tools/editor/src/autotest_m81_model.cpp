@@ -83,7 +83,7 @@ void Editor::at_section_M6(AtScript& at) {
         showModeler_ = true;
         open_model_document(doc);
     });
-    wait_until([this, settled] { return at_visible("mod:knob:width") && at_visible("mod:knob:new") && settled(); });
+    wait_until([this, settled] { return at_visible("mod:knob:width") && at_visible("mod:knob:newform") && settled(); });
     step(3, [this, ks, extent_x] {
         at_check(modeler_.model->valid(), "the kit document opened");
         at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 1, "...with its one knob");
@@ -104,9 +104,7 @@ void Editor::at_section_M6(AtScript& at) {
     });
     step(2, [this, ks] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, ks->start); });
     step(2, [this, ks] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{ks->start.x + 12.0f, ks->start.y}); });
-    wait_until([this, ks, extent_x] {
-        return modeler_.model->has_live() && extent_x() > ks->extent + 0.2;
-    });
+    wait_until([this, ks, extent_x] { return modeler_.model->has_live() && extent_x() > ks->extent + 0.2; });
     step(3, [this, ks, extent_x] {
         at_check(modeler_.model->has_live(), "dragging the knob's slider shows its value only in the view");
         at_check(extent_x() > ks->extent + 0.2, "...the base got wider while the mouse is down");
@@ -120,7 +118,8 @@ void Editor::at_section_M6(AtScript& at) {
     wait_until(settled);
     step(3, [this, ks, extent_x, file_json, doc] {
         const Json f = file_json(doc);
-        const double written = f.contains("knobs") && f["knobs"].contains("width") ? f["knobs"]["width"].value("default", 0.0) : 0.0;
+        const double written =
+            f.contains("knobs") && f["knobs"].contains("width") ? f["knobs"]["width"].value("default", 0.0) : 0.0;
         at_check(written > 2.2 && written <= 5.0, "letting go wrote the knob's default in the document");
         at_check(std::fabs(extent_x() - written) < 1e-3, "...and the view shows exactly that width");
         at_check(undo_depth() == ks->undo + 1, "...as one undo step");
@@ -140,9 +139,8 @@ void Editor::at_section_M6(AtScript& at) {
 
     // ---- a node picked: its bound parameter shows the knob, and Unbind makes it a plain value
     click_widget("mod:node:0");
-    wait_until([this, settled] {
-        return modeler_.selected == "/nodes/0" && at_visible("mod:unbind:size/0") && settled();
-    });
+    wait_until(
+        [this, settled] { return modeler_.selected == "/nodes/0" && at_visible("mod:unbind:size/0") && settled(); });
     step(3, [this, ks] {
         at_check(at_visible("mod:param:position") && !at_visible("mod:param:size"),
                  "the box's bound size is not a slider: it shows the knob that drives it");
@@ -155,9 +153,10 @@ void Editor::at_section_M6(AtScript& at) {
     wait_until(settled);
     step(3, [this, ks, extent_x, file_json, doc] {
         const Json f = file_json(doc);
-        const Json size = f.contains("nodes") && f["nodes"].is_array() && !f["nodes"].empty() && f["nodes"][0].contains("size")
-                              ? f["nodes"][0]["size"]
-                              : Json();
+        const Json size =
+            f.contains("nodes") && f["nodes"].is_array() && !f["nodes"].empty() && f["nodes"][0].contains("size")
+                ? f["nodes"][0]["size"]
+                : Json();
         at_check(size.is_array() && size.size() == 3 && size[0].is_number(),
                  "Unbind wrote the knob's value into the size as a plain number");
         at_check(std::fabs(extent_x() - 2.0) < 1e-3, "...and the model did not change");
@@ -183,7 +182,8 @@ void Editor::at_section_M6(AtScript& at) {
     click_widget("mod:knob:new:add");
     wait_until([this, settled] { return at_visible("mod:knob:height") && settled(); });
     step(3, [this, ks] {
-        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 2, "Add knob put a second knob in the document");
+        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 2,
+                 "Add knob put a second knob in the document");
         at_check(undo_depth() == ks->undo + 1, "...as one undo step");
     });
     click_widget("mod:knob:remove:height");
@@ -224,8 +224,9 @@ void Editor::at_section_M6(AtScript& at) {
         } else {
             at_check(modeler_.variantsBad && !modeler_.variantsMessage.empty(),
                      "with no factoria executable the form says so: " + modeler_.variantsMessage);
-            atLog_.push_back("NOTE M6: no factoria next to the editor and no FA_FACTORIA_EXE: the variants run was checked "
-                             "for its error message only");
+            atLog_.push_back(
+                "NOTE M6: no factoria next to the editor and no FA_FACTORIA_EXE: the variants run was checked "
+                "for its error message only");
         }
     });
 
@@ -233,6 +234,7 @@ void Editor::at_section_M6(AtScript& at) {
     step(2, [this, dir] {
         modeler_cancel_variants();
         review_.show = false;
+        reset_review_state();  // the Review reader may hold the previews open (Windows cannot delete them then)
         modeler_.variantsOpen = false;
         showModeler_ = false;
         modeler_close_document();
