@@ -3158,6 +3158,14 @@
       {
        "sig": "blend?: boolean",
        "doc": "Alpha-blended with the color's alpha and the texture's; drawn far to near with the other transparent meshes. Default false."
+      },
+      {
+       "sig": "alphaMode?: \"opaque\" | \"blend\" | \"clip\"",
+       "doc": "\"clip\" cuts the pixels whose alpha (color x texture x vertex colors) is below alphaCutoff, in the picture, the shadows and the depth prepass (glTF alphaMode MASK); drawn with the opaque meshes, the edge dithered without MSAA and alpha-to-coverage with it. \"blend\" is blend: true; saying blend: true with another mode is an error. Default \"opaque\"."
+      },
+      {
+       "sig": "alphaCutoff?: number",
+       "doc": "0 to 1: the alpha a clip material keeps (glTF alphaCutoff). Only with alphaMode \"clip\". Default 0.5."
       }
      ]
     },
@@ -3207,7 +3215,7 @@
       },
       {
        "sig": "colors?: number[] | Float32Array | number[][]",
-       "doc": "Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update."
+       "doc": "Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update."
       },
       {
        "sig": "submeshes?: MeshSubmeshOptions[]",

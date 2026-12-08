@@ -2252,7 +2252,9 @@ void register_builtin_components(TypeRegistry& r) {
             "map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface "
             "(an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without "
             "the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the "
-            "fields here that are not at their default.")
+            "fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair "
+            "when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's "
+            "material.")
         .range(0, 1)
         .field("hairShift", &MeshRenderer::hairShift,
                "Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted "

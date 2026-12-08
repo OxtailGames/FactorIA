@@ -7,6 +7,7 @@
 #include <string>
 
 #include "fa/core/fs.h"
+#include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/world.h"
@@ -392,6 +393,78 @@ TEST_CASE("mesh glb: a saved mesh loads back with its geometry, submesh material
     CHECK((*geo)->positions[5].z == doctest::Approx(1));
     CHECK((*geo)->indices[11] == 8 + 7);
     CHECK((*geo)->bmax.y == doctest::Approx(1));
+}
+
+TEST_CASE("mesh glb: alphaMode clip is glTF MASK with its alphaCutoff, and loads back") {
+    MeshInput in = quad();
+    MeshMaterial leaf;
+    leaf.name = "leaf";
+    leaf.clip = true;
+    leaf.alphaCutoff = 0.3f;
+    leaf.doubleSided = true;
+    in.submeshes = {{leaf, 0, 6}};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    auto glb = mesh_to_glb(*data, "assets/models/leaf.glb");
+    REQUIRE(glb.ok());
+    const std::string raw(glb->begin(), glb->end());
+    CHECK(has(raw, "\"alphaMode\":\"MASK\""));
+    CHECK(has(raw, "\"alphaCutoff\":0.3"));
+    CHECK_FALSE(has(raw, "\"alphaMode\":\"BLEND\""));
+
+    auto back = read_gltf_mesh_bytes(*glb, "assets/models/leaf.glb");
+    REQUIRE(back.ok());
+    REQUIRE(back->materials.size() == 1);
+    CHECK(back->materials[0].clip);
+    CHECK_FALSE(back->materials[0].blend);
+    CHECK(back->materials[0].alphaCutoff == doctest::Approx(0.3f));
+
+    // An opaque or blended material has no alphaMode MASK, and the cutoff is not kept for it.
+    MeshMaterial plain;
+    plain.name = "plain";
+    plain.alphaCutoff = 0.9f;
+    in.submeshes = {{plain, 0, 6}};
+    auto data2 = build_mesh_data(in);
+    REQUIRE(data2.ok());
+    auto glb2 = mesh_to_glb(*data2, "assets/models/plain.glb");
+    REQUIRE(glb2.ok());
+    CHECK_FALSE(has(std::string(glb2->begin(), glb2->end()), "MASK"));
+    auto back2 = read_gltf_mesh_bytes(*glb2, "assets/models/plain.glb");
+    REQUIRE(back2.ok());
+    CHECK_FALSE(back2->materials[0].clip);
+}
+
+TEST_CASE("mesh material json: alphaMode and alphaCutoff") {
+    auto clip = mesh_material_from_json(Json::parse(R"({"alphaMode":"clip","alphaCutoff":0.25})"), "/materials/leaf");
+    REQUIRE(clip.ok());
+    CHECK(clip->clip);
+    CHECK_FALSE(clip->blend);
+    CHECK(clip->alphaCutoff == doctest::Approx(0.25f));
+    auto dflt = mesh_material_from_json(Json::parse(R"({"alphaMode":"clip"})"), "/materials/leaf");
+    REQUIRE(dflt.ok());
+    CHECK(dflt->alphaCutoff == doctest::Approx(0.5f));
+    auto blend = mesh_material_from_json(Json::parse(R"({"alphaMode":"blend"})"), "/materials/glass");
+    REQUIRE(blend.ok());
+    CHECK(blend->blend);
+    CHECK_FALSE(blend->clip);
+    auto opaque = mesh_material_from_json(Json::parse(R"({"alphaMode":"opaque"})"), "/materials/a");
+    REQUIRE(opaque.ok());
+    CHECK_FALSE(opaque->blend);
+    CHECK_FALSE(opaque->clip);
+
+    auto typo = mesh_material_from_json(Json::parse(R"({"alphaMode":"clipp"})"), "/materials/leaf");
+    REQUIRE_FALSE(typo.ok());
+    CHECK(has(typo.error().message, "/materials/leaf"));
+    CHECK(has(typo.error().hint, "clip"));
+    auto clash = mesh_material_from_json(Json::parse(R"({"alphaMode":"clip","blend":true})"), "/materials/leaf");
+    REQUIRE_FALSE(clash.ok());
+    CHECK(has(clash.error().message, "blend"));
+    auto range = mesh_material_from_json(Json::parse(R"({"alphaMode":"clip","alphaCutoff":1.5})"), "/materials/leaf");
+    REQUIRE_FALSE(range.ok());
+    CHECK(has(range.error().message, "alphaCutoff"));
+    auto lonely = mesh_material_from_json(Json::parse(R"({"alphaCutoff":0.2})"), "/materials/leaf");
+    REQUIRE_FALSE(lonely.ok());
+    CHECK(has(lonely.error().message, "alphaCutoff"));
 }
 
 TEST_CASE("mesh glb: a run-time texture cannot be saved, and the error says what to use instead") {

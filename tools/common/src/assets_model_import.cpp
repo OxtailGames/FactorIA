@@ -100,6 +100,10 @@ Json material_json(const MeshMaterial& m) {
     if (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0) j["emissive"] = color_json(m.emissive);
     if (m.doubleSided) j["doubleSided"] = true;
     if (m.blend) j["blend"] = true;
+    if (m.clip) {
+        j["alphaMode"] = "clip";
+        if (m.alphaCutoff != 0.5f) j["alphaCutoff"] = round_to(m.alphaCutoff, 4);
+    }
     return j;
 }
 

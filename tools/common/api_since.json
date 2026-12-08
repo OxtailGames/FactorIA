@@ -2321,6 +2321,8 @@
     "MeshInfo.version": "0.9.0",
     "MeshInfo.vertices": "0.9.0",
     "MeshMaterialOptions": "0.9.0",
+    "MeshMaterialOptions.alphaCutoff": "unreleased",
+    "MeshMaterialOptions.alphaMode": "unreleased",
     "MeshMaterialOptions.blend": "0.9.0",
     "MeshMaterialOptions.color": "0.9.0",
     "MeshMaterialOptions.doubleSided": "0.9.0",

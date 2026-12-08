@@ -359,6 +359,10 @@ struct SubMesh {
     Color emissiveFactor{0, 0, 0, 1};
     bool doubleSided = false;
     bool blended = false;
+    // glTF alphaMode MASK / MeshMaterial::clip: the fragments whose alpha is below `alphaCutoff` are cut (the engine's clip programs,
+    // mesh_clip.glsl); the part sorts with the opaque ones.
+    bool alphaClip = false;
+    float alphaCutoff = 0.5f;
 };
 
 // What a mesh is drawn with when it is lit by a lightmap (made on first use by Assets::lightmap_use, M73.4a): its parts with the lightmap
@@ -1764,12 +1768,17 @@ public:
     // `glass` = a blended mesh with transmission: it culls its back faces unless `doubleSided` (a blended mesh draws both faces otherwise).
     // `lod` = the built-in program (no `shader`) of a draw that cross-fades between two levels of detail: mesh_lod / mesh_skin_lod, the
     // programs with the dither's discard (mesh_common.glsl fa_lod_dither). A custom material dithers inside its own alphaMode "clip".
+    // `a2c` = the alpha of the fragment is the coverage of the pixel (alpha to coverage, the engine's clip programs of mesh_clip.glsl): on
+    // when `format` has more than one sample and the draw is not blended; the draw tells the shader through fa_layers_c.w.
     gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
-                                gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false);
+                                gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
+                                bool a2c = false);
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
-                                MeshExtras extras = {}, bool glass = false, bool lod = false) {
-        return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod);
+                                MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false) {
+        return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c);
     }
+    // Whether mesh_pipeline turns alpha to coverage on for a draw in the scene's own target (the one the main pass draws into).
+    bool scene_a2c(bool blended) const { return !blended && scene_target_format().samples > 1; }
     // One pass of a full-shader material: the vertex layout of mesh_pipeline with the pass's own cull, depth and blend
     // state.
     gpu::Pipeline full_pipeline(const TargetFormat& format, const MaterialPassState& state, bool skinned,

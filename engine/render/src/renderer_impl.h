@@ -35,6 +35,7 @@
 #include "renderer_env.h"
 #include "renderer_lod.h"
 #include "renderer_foliage.h"
+#include "renderer_clip.h"
 #include "renderer_impostor.h"
 #include "renderer_terrain.h"
 #include "renderer_probes.h"
@@ -179,6 +180,7 @@ struct Renderer::Impl {
         nullptr;  // the renderer's Compute (set at init): the buffers a mesh material with "buffers" reads
     std::unique_ptr<Fonts> fonts;
     ImpostorRenderer impostors;  // the impostor atlases, card and program (renderer_impostor.h)
+    ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
     FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
     GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)

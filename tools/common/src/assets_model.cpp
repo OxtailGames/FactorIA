@@ -1279,7 +1279,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         info.description =
             "Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; "
             "model.info {} lists the operations and fields; left out: one box named box_1 to start from), "
-            "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), "
+            "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, "
+            "alphaMode, alphaCutoff}}), "
             "`knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with "
             "{\"$knob\": \"name\"}), "
             "`output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, "
@@ -1303,8 +1304,10 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                            {"items", Json::object({{"type", "object"}})},
                                            {"description", "The tree, in order. Each node is {\"op\": ..., fields}; "
                                                            "groups and modifiers hold `children`."}})},
-                   {"materials", object_arg("Named materials the nodes refer to with `material`: {name: {color, "
-                                            "texture, metallic, roughness, emissive, doubleSided, blend}}.")},
+                   {"materials",
+                    object_arg(
+                        "Named materials the nodes refer to with `material`: {name: {color, "
+                        "texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}.")},
                    {"knobs",
                     object_arg("Named settings of the model: {name: {default, doc, min?, max?, step?, "
                                "choices?}}. A node param written {\"$knob\": \"name\"} (numbers also "

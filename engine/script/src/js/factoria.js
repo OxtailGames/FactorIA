@@ -4258,12 +4258,12 @@
         throw new Error(`${label}: indices[${i}] is ${inspect(flat[i])}, but an index is a whole number from 0 up (the position of a vertex in positions)`);
     return Uint32Array.from(flat);
   }
-  const MESH_MATERIAL_KEYS = ["name", "color", "texture", "metallic", "roughness", "emissive", "doubleSided", "blend"];
+  const MESH_MATERIAL_KEYS = ["name", "color", "texture", "metallic", "roughness", "emissive", "doubleSided", "blend", "alphaMode", "alphaCutoff"];
   function meshMaterial(label, m) {
     if (m === undefined || m === null) return {};
     if (typeof m === "string") return { name: m };
     if (!isObj(m) || Array.isArray(m))
-      throw new Error(`${label}: material must be a name or an object { name, color, texture, metallic, roughness, emissive, doubleSided, blend }, but got ${inspect(m)}`);
+      throw new Error(`${label}: material must be a name or an object { name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }, but got ${inspect(m)}`);
     for (const k of Object.keys(m))
       if (!MESH_MATERIAL_KEYS.includes(k)) {
         const sug = closest(k, MESH_MATERIAL_KEYS);

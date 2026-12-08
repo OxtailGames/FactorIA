@@ -490,7 +490,7 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `sheenRoughness` | float | `0.5` | Roughness 0..1 of the sheen layer (the engine keeps it at 0.1 or more). The default 0.5 leaves the model's own value. Range 0.0..1.0. (since 0.33.0) |
 | `anisotropy` | float | `0.0` | Stretch -1..1 of the highlight along the tangent direction (brushed metal, hair; glTF KHR_materials_anisotropy); 0 = round highlights; negative stretches across the tangent. A value here replaces the model's own. Range -1.0..1.0. (since 0.33.0) |
 | `anisotropyRotation` | float | `0.0` | Degrees that turn the direction of the anisotropic stretch around the normal. 0 leaves the model's own rotation. Range -360.0..360.0. (since 0.33.0) |
-| `hair` | float | `0.0` | Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default. Range 0.0..1.0. (not released yet, on main after 0.47.0) |
+| `hair` | float | `0.0` | Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Range 0.0..1.0. (not released yet, on main after 0.47.0) |
 | `hairShift` | float | `-0.1` | Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (not released yet, on main after 0.47.0) |
 | `hairSecondaryShift` | float | `0.2` | Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (not released yet, on main after 0.47.0) |
 | `hairSecondaryColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0. (not released yet, on main after 0.47.0) |
@@ -6790,8 +6790,8 @@ Builds geometry at run time, without writing a file: `positions` (three numbers 
 | `normals` | any | no | Three numbers per vertex, normalized for you. Left out = computed (smooth, weighted by triangle area). Never kept from an earlier call. |
 | `uvs` | any | no | Two numbers per vertex ((0,0) is the top-left of the image). Left out = zeros (create) or kept (update). |
 | `tangents` | any | no | Four (xyz + handedness +1/-1) or three numbers per vertex, for normal maps. Left out = computed from the uvs. |
-| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
-| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
+| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
+| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
 
 ### `mesh.destroy` (modifies state)
 
@@ -6863,8 +6863,8 @@ Takes the same arrays as mesh.create. `positions`, `uvs`, `colors`, `indices` an
 | `normals` | any | no | Three numbers per vertex, normalized for you. Left out = computed (smooth, weighted by triangle area). Never kept from an earlier call. |
 | `uvs` | any | no | Two numbers per vertex ((0,0) is the top-left of the image). Left out = zeros (create) or kept (update). |
 | `tangents` | any | no | Four (xyz + handedness +1/-1) or three numbers per vertex, for normal maps. Left out = computed from the uvs. |
-| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
-| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
+| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
+| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
 | `id` | string | yes | The mesh to change ("mesh:N"). |
 
 ## assets
@@ -6960,13 +6960,13 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
-| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}. |
+| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}. |
 | `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
@@ -15314,6 +15314,16 @@ declare module "factoria" {
      * @since 0.9.0
      */
     blend?: boolean;
+    /**
+     * "clip" cuts the pixels whose alpha (color x texture x vertex colors) is below alphaCutoff, in the picture, the shadows and the depth prepass (glTF alphaMode MASK); drawn with the opaque meshes, the edge dithered without MSAA and alpha-to-coverage with it. "blend" is blend: true; saying blend: true with another mode is an error. Default "opaque".
+     * @since unreleased
+     */
+    alphaMode?: "opaque" | "blend" | "clip";
+    /**
+     * 0 to 1: the alpha a clip material keeps (glTF alphaCutoff). Only with alphaMode "clip". Default 0.5.
+     * @since unreleased
+     */
+    alphaCutoff?: number;
   }
 
   /**
@@ -15369,7 +15379,7 @@ declare module "factoria" {
      */
     tangents?: number[] | Float32Array | number[][];
     /**
-     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
+     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
      * @since 0.9.0
      */
     colors?: number[] | Float32Array | number[][];
@@ -20242,7 +20252,7 @@ declare module "factoria" {
      */
     anisotropyRotation: number;
     /**
-     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default.
+     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material.
      * @since unreleased
      */
     hair: number;

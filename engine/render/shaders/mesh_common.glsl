@@ -506,8 +506,10 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_layers_b;           // rgb sheen colour, w sheen roughness
     vec4 fa_layers_c;           // x specular, y ior, z = the layer data packed in the maps: 1 = the occlusion map holds the clear coat
                                 // in g, its roughness in b and the sheen roughness in a; 2 = the metallic-roughness map holds the
-                                // anisotropy strength in r and the specular in a (the importer packs them, see brdf_layers.glsl)
-    vec4 fa_layers_d;           // rgb specular colour (KHR_materials_specular)
+                                // anisotropy strength in r and the specular in a (the importer packs them, see brdf_layers.glsl);
+                                // w = 1 when the pipeline has alpha to coverage on (mesh_clip.glsl, fa_alpha_clip), else 0
+    vec4 fa_layers_d;           // rgb specular colour (KHR_materials_specular), w = alphaCutoff (mesh_clip.glsl: the alpha below which a
+                                // fragment of a material with alphaMode "clip" is cut away)
     // Contact shadows (M73.2c; light_loop.glsl, block fa_contact). A draw that takes none has fa_ct_a.x = 0 and the rest is not read.
     vec4 fa_ct_a;               // x = 1 when this draw takes contact shadows (an opaque mesh that receives shadows, view 28 holds the prepass),
                                 // y = 1 when images are bottom-up (OpenGL), zw = the prepass's size in pixels
@@ -581,10 +583,16 @@ in vec4 fa_vertex_color;
 // others (every draw that does not fade) have no discard at all, so a tile-based GPU keeps its early depth test and hidden surface
 // removal for them.
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
+// The ordered pattern (interleaved gradient noise of the pixel, 0..1): stable in screen space, so a temporal resolve keeps it.
+float fa_dither_noise() {
+    highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return n;
+}
+
 void fa_lod_dither() {
     float a = fa_gi.w;
     if (a != 0.0) {
-        highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float n = fa_dither_noise();
         if (a > 0.0 ? n >= a : n < -a) { discard; }
     }
 }
@@ -592,6 +600,32 @@ void fa_lod_dither() {
 @end
 
 @block fa_fs_rest
+#ifdef FA_ALPHA_CLIP
+// The cutout of the main and the prepass fragment stages (the shadow stage cuts at alphaCutoff alone, so its holes do not shimmer).
+// A material of its own and the impostors cut hard: a fragment below alphaCutoff is discarded. The engine's clip program
+// (FA_CLIP_BAND, mesh_clip.glsl: a MeshRenderer whose material has alphaMode "clip") also softens the edge: where the camera has
+// multisampling (fa_layers_c.w = 1) the coverage of the pixel is the sharpened alpha (the pipeline has alpha to coverage on, and
+// reads the returned value); otherwise the band of alpha just above alphaCutoff (as wide as the alpha changes over one pixel, at
+// least 0.02) keeps a share of its pixels, picked by the ordered pattern of fa_lod_dither. Returns the alpha to write.
+float fa_alpha_clip(float alpha) {
+#ifdef FA_CLIP_BAND
+    float w = fwidth(alpha);  // before any discard: it takes a derivative
+    if (fa_layers_c.w > 0.5) {
+        float cover = clamp((alpha - alphaCutoff) / max(w, 1e-3) + 0.5, 0.0, 1.0);
+        if (cover <= 0.0) { discard; }
+        return cover;
+    }
+    if (alpha < alphaCutoff) { discard; }
+    float band = (alpha - alphaCutoff) / clamp(w, 0.02, 0.25);
+    if (band < 1.0 && fa_dither_noise() >= band) { discard; }
+    return alpha;
+#else
+    if (alpha < alphaCutoff) { discard; }
+    return alpha;
+#endif
+}
+#endif
+
 // Loads the instanced params the vertex stage passed on into the globals the generator declared (surface() reads them).
 void fa_inst_load() {
 #if FA_NINST == 1
@@ -1260,7 +1294,7 @@ void main() {
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
 #ifdef FA_ALPHA_CLIP
-    if (s.alpha < alphaCutoff) { discard; }
+    s.alpha = fa_alpha_clip(s.alpha);
 #endif
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
     fa_lod_dither();
@@ -1748,7 +1782,7 @@ void main() {
     Surface s = fa_standard_surface(i);
     surface(i, s);
 #ifdef FA_ALPHA_CLIP
-    if (s.alpha < alphaCutoff) { discard; }
+    s.alpha = fa_alpha_clip(s.alpha);
 #endif
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
     fa_lod_dither();

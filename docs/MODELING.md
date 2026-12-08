@@ -41,7 +41,7 @@ returns the same catalog this page describes, with every field, range and defaul
 | `doc` | A sentence for people and AIs; unused by the evaluation. |
 | `output` | `{"path": "assets/..../name.glb"}`: where to bake. Default: the document's name with `.model.json` replaced by `.glb`. `model.bake` refuses a path outside `assets/`. |
 | `knobs` | `{name: {default, min?, max?, step?, choices?, doc}}`: named values that nodes and materials refer to with `{"$knob": name}`, so one document is a kit of models (below, "Knobs"). Left out: no knobs, and the document reads as it always did. |
-| `materials` | `{name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}`, the materials nodes refer to by name. The fields are those of a `mesh.save` material (docs/SCRIPTING.md, "Procedural meshes"); `texture` is a project file. |
+| `materials` | `{name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}`, the materials nodes refer to by name. The fields are those of a `mesh.save` material (docs/SCRIPTING.md, "Procedural meshes"); `texture` is a project file. |
 | `uv` | How the model gets its UVs (below, "UVs"). Left out: every primitive keeps its own UVs (the list in "UV coordinates"). |
 | `nodes` | The tree, in order. Required, at least one node that makes a triangle. At most 2048 nodes (groups and modifiers included) and 16 levels of nested groups and modifiers. |
 

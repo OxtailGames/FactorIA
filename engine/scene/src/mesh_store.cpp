@@ -502,16 +502,16 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     if (!j.is_object())
         return make_error(where +
                               ": material must be a name (a string) or an object { name, color, texture, metallic, "
-                              "roughness, emissive, doubleSided, blend }, but got " +
+                              "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }, but got " +
                               describe_json_value(j),
                           "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
-    static const std::vector<std::string> known = {"name",      "color",    "texture",     "metallic",
-                                                   "roughness", "emissive", "doubleSided", "blend"};
+    static const std::vector<std::string> known = {"name",     "color",       "texture", "metallic",  "roughness",
+                                                   "emissive", "doubleSided", "blend",   "alphaMode", "alphaCutoff"};
     for (auto it = j.begin(); it != j.end(); ++it)
         if (std::find(known.begin(), known.end(), it.key()) == known.end())
             return make_error(std::format("{}: unknown material field '{}'", where, it.key()),
-                              did_you_mean(it.key(), known) +
-                                  " Fields: name, color, texture, metallic, roughness, emissive, doubleSided, blend.");
+                              did_you_mean(it.key(), known) + " Fields: name, color, texture, metallic, roughness, "
+                                                              "emissive, doubleSided, blend, alphaMode, alphaCutoff.");
     std::string err;
     auto get = [&](const char* k, auto& out) -> std::optional<Error> {
         auto it = j.find(k);
@@ -536,6 +536,38 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     if (auto e = get("emissive", m.emissive)) return *e;
     if (auto e = get("doubleSided", m.doubleSided)) return *e;
     if (auto e = get("blend", m.blend)) return *e;
+    // alphaMode: "opaque" (the default), "blend" (the same as blend: true) or "clip" (glTF MASK: cut the pixels whose alpha is below
+    // alphaCutoff). A contradiction with `blend` is an error before anything is built.
+    std::string alphaMode;
+    if (auto e = get("alphaMode", alphaMode)) return *e;
+    if (j.contains("alphaMode") && !j["alphaMode"].is_null()) {
+        static const std::vector<std::string> modes = {"opaque", "blend", "clip"};
+        if (std::find(modes.begin(), modes.end(), alphaMode) == modes.end())
+            return make_error(
+                std::format("{}: material `alphaMode` must be \"opaque\", \"blend\" or \"clip\", got \"{}\"", where,
+                            alphaMode),
+                did_you_mean(alphaMode, modes) + " \"clip\" cuts the pixels whose alpha is below "
+                                                 "alphaCutoff (leaves, hair cards, fences).");
+        if (m.blend && alphaMode != "blend")
+            return make_error(
+                std::format("{}: material has `blend: true` and `alphaMode: \"{}\"`, which contradict each other",
+                            where, alphaMode),
+                "Keep only `alphaMode`: \"blend\", \"clip\" or \"opaque\".");
+        m.blend = alphaMode == "blend";
+        m.clip = alphaMode == "clip";
+    }
+    if (j.contains("alphaCutoff") && !j["alphaCutoff"].is_null()) {
+        float cutoff = 0.5f;
+        if (auto e = get("alphaCutoff", cutoff)) return *e;
+        if (!std::isfinite(cutoff) || cutoff < 0.0f || cutoff > 1.0f)
+            return make_error(
+                std::format("{}: material `alphaCutoff` must be from 0 to 1, got {}", where, j["alphaCutoff"].dump()),
+                "0 keeps every pixel, 1 keeps only fully opaque ones; 0.5 is the usual cutoff.");
+        if (!m.clip)
+            return make_error(std::format("{}: material has `alphaCutoff` but its alphaMode is not \"clip\"", where),
+                              "Add `alphaMode: \"clip\"`, or remove `alphaCutoff` (only a clip material has one).");
+        m.alphaCutoff = cutoff;
+    }
     return m;
 }
 
@@ -638,6 +670,10 @@ Json mesh_info_json(const MeshStore::Entry& e) {
             m["emissive"] = to_json(s.material.emissive);
         if (s.material.doubleSided) m["doubleSided"] = true;
         if (s.material.blend) m["blend"] = true;
+        if (s.material.clip) {
+            m["alphaMode"] = "clip";
+            m["alphaCutoff"] = s.material.alphaCutoff;
+        }
         Json sub = Json::object({{"material", m}, {"start", s.start}, {"count", s.count}});
         if (!s.part.empty()) sub["part"] = s.part;
         subs.push_back(sub);
@@ -689,7 +725,7 @@ std::string relative_uri(const std::string& fromDir, const std::string& target) 
 bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
     return a.name == b.name && a.color == b.color && a.texture == b.texture && a.metallic == b.metallic &&
            a.roughness == b.roughness && a.emissive == b.emissive && a.doubleSided == b.doubleSided &&
-           a.blend == b.blend && a.layers == b.layers;
+           a.blend == b.blend && a.clip == b.clip && a.alphaCutoff == b.alphaCutoff && a.layers == b.layers;
 }
 
 }  // namespace
@@ -778,6 +814,10 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
             if (m.emissive.r != 0 || m.emissive.g != 0 || m.emissive.b != 0)
                 jm["emissiveFactor"] = Json::array({m.emissive.r, m.emissive.g, m.emissive.b});
             if (m.blend) jm["alphaMode"] = "BLEND";
+            if (m.clip) {
+                jm["alphaMode"] = "MASK";
+                jm["alphaCutoff"] = m.alphaCutoff;
+            }
             if (m.doubleSided) jm["doubleSided"] = true;
             // The layer extensions (M73.6), only those the material uses.
             const MaterialLayers& L = m.layers;

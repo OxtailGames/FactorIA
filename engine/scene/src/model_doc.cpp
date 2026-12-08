@@ -1928,7 +1928,8 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                 if (!m->is_object()) {
                     r.err(at,
                           "a material must be an object like {\"color\": [r, g, b, a]}, got " + describe_json_value(*m),
-                          "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend.");
+                          "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, "
+                          "alphaCutoff.");
                     continue;
                 }
                 if (m->contains("name")) {
@@ -2299,7 +2300,20 @@ Json model_doc_schema() {
                               {"description", "Draw back faces too (flat leaves, cloth). Default false."}})},
                {"blend", Json::object({{"type", "boolean"},
                                        {"description", "Alpha-blended (glass); the alpha of `color` and of vertex "
-                                                       "colours shows. Default false."}})}})}});
+                                                       "colours shows. Default false."}})},
+               {"alphaMode",
+                Json::object({{"type", "string"},
+                              {"enum", Json::array({"opaque", "blend", "clip"})},
+                              {"description", "How alpha is used: \"opaque\" (default), \"blend\" (glass; the same "
+                                              "as `blend: true`) or \"clip\" (leaves, hair cards, fences: the "
+                                              "pixels whose alpha is below `alphaCutoff` are not drawn, and they "
+                                              "cast no shadow; glTF alphaMode MASK)."}})},
+               {"alphaCutoff",
+                Json::object({{"type", "number"},
+                              {"minimum", 0},
+                              {"maximum", 1},
+                              {"description", "With alphaMode \"clip\": the alpha below which a pixel is cut "
+                                              "away, 0..1. Default 0.5."}})}})}});
     const Json texturingProps = model_material_texturing_schema_properties();
     for (auto it = texturingProps.begin(); it != texturingProps.end(); ++it)
         material["properties"][it.key()] = it.value();

@@ -1,5 +1,6 @@
 // Texture + mesh caches, procedural primitives and glTF loading.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -465,6 +466,9 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
     if (mat->name) sm.materialName = mat->name;
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
+    sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;
+    if (sm.alphaClip)  // glTF: 0.5 when absent; a value outside 0..1 or not finite is the file's mistake
+        sm.alphaCutoff = std::isfinite(mat->alpha_cutoff) ? std::clamp(mat->alpha_cutoff, 0.0f, 1.0f) : 0.5f;
     if (mat->has_pbr_metallic_roughness) {
         const auto& pbr = mat->pbr_metallic_roughness;
         sm.baseColor = Color{pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2],
@@ -492,7 +496,9 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
     float strength = mat->has_emissive_strength ? mat->emissive_strength.emissive_strength : 1.0f;
     sm.emissiveFactor = Color{mat->emissive_factor[0] * strength, mat->emissive_factor[1] * strength,
                               mat->emissive_factor[2] * strength, 1.0f};
-    if (mat->has_clearcoat || mat->has_sheen || mat->has_anisotropy || mat->has_specular || mat->has_ior)
+    // The hair factors are no extension: they travel in the material's extras (factoriaHair), so a material with extras reads them too.
+    if (mat->has_clearcoat || mat->has_sheen || mat->has_anisotropy || mat->has_specular || mat->has_ior ||
+        mat->extras.start_offset != mat->extras.end_offset)
         prepare_layers(mat, data, path, dir, part, cache, warnings, limits);
 }
 
@@ -650,6 +656,8 @@ public:
             sm.emissiveFactor = m.emissiveFactor;
             sm.doubleSided = m.doubleSided;
             sm.blended = m.blended;
+            sm.alphaClip = m.alphaClip;
+            sm.alphaCutoff = m.alphaCutoff;
             // The order a load on first use looks them up in: base color, metallic-roughness, normal, occlusion, emissive.
             sm.texture = texture(part.base);
             sm.mrTex = texture(part.metalRough);
@@ -2210,6 +2218,8 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshStore::Entry& e) {
         sm.emissiveFactor = Color{m.emissive.r, m.emissive.g, m.emissive.b, 1.0f};
         sm.doubleSided = m.doubleSided;
         sm.blended = m.blend;
+        sm.alphaClip = m.clip;
+        sm.alphaCutoff = m.alphaCutoff;
         a.parts.push_back(sm);
         pm.partTextures.push_back(m.texture);
     }

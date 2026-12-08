@@ -484,7 +484,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             const MaterialAsset* mat = mi.material;
             const bool matOk = mat && mat->ok;
             const bool matError = mat && !mat->ok;
-            const bool cutout = matOk && mat->alphaMode == "clip";
+            const bool cutoutMat = matOk && mat->alphaMode == "clip";
             const bool unlit = mr.unlit || matError || (matOk && mat->lighting == "unlit");
             const float strength = mr.emissiveStrength > 0.0f ? std::min(mr.emissiveStrength, 1000.0f) : 0.0f;
             const Color emissive = to_scene(mr.emissive, linear);
@@ -493,6 +493,9 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 const SubMesh& part = mesh.parts[p];
                 // A part the Animator's palette deforms (the draw's own test): traced from its own BLAS, made after the cap (prepare_skinned).
                 const bool skinnedPart = mi.anim && part.skinVb.id;
+                // Alpha-tested: a custom material with alphaMode "clip", or a part of a standard material with alphaMode "clip" (glTF
+                // MASK, drawn with the engine's clip programs when the MeshRenderer has no material of its own).
+                const bool cutout = cutoutMat || (!mat && part.alphaClip);
                 if (!traceable_part(part)) {
                     ++stats_.skippedUntraceable;
                     if (casts) ++stats_.untracedCasters;
