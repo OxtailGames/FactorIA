@@ -360,9 +360,8 @@ query on the merged children; the cards grow only on those faces.
   that point to the normal at the card's root. `clump` pulls the card towards the nearest guide alone (more at the tip),
   `jitter` varies its length (up to 25 %), lean and twist.
 - **Strip.** `segments` quads from the root to the tip, `width` to `widthTip` wide, facing away from the surface (a strand
-  that leaves the surface straight up takes a seeded facing). uv u runs across the card and v from the root (0) to the tip (1),
-  . The tangent the mesh computes from the uvs runs
-  across the card, not along the strand: use `hairFlowMap` with the generated texture, or `anisotropyRotation` 90 without a flow
+  that leaves the surface straight up takes a seeded facing). uv u runs across the card and v from the root (0) to the tip (1).
+  The tangent the mesh computes from the uvs runs across the card, not along the strand: use `hairFlowMap` with the generated texture, or `anisotropyRotation` 90 without a flow
   map. A card has one side, so its material needs `doubleSided: true`.
 - **Texture.** `make_hair_strand_texture` (fa/scene/hair_strand_texture.h) draws a matching picture: A = strand alpha (strands
   thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d` in the shader's frame (x = along the mesh tangent, across the card; y = along the
