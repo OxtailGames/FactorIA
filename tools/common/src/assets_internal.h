@@ -24,6 +24,7 @@
 #include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
 
@@ -173,6 +174,11 @@ void register_model_eyes_commands(
     CommandRegistry& registry, const std::string& projectDir);  // model.preview, model.check (assets_model_preview.cpp)
 void register_model_import_clean_command(
     CommandRegistry& registry, const std::string& projectDir);  // model.import_clean (assets_model_import.cpp)
+// The `knobs` argument of model.bake, model.preview and model.info ({name: value}, replaces the defaults of the document's knobs); empty when
+// absent. Fails with invalid_argument when it is not an object.
+ModelKnobValues model_knobs_arg(const char* command, const Json& a);
+// The document's knobs as JSON for the model.* results: name, type, default, value, range, choices, doc and where each is used.
+Json model_knobs_json(const ModelDoc& doc);
 void register_model_impostor_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.bake_impostor (model_impostor.cpp)
 Json model_uv_report_json(

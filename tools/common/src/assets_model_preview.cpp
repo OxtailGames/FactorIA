@@ -129,7 +129,8 @@ Subject load_subject(const char* command, const std::string& projectDir, const J
         s.label = "document";
     }
     std::vector<ModelIssue> issues;
-    auto doc = parse_model_doc(json, s.label, &issues);
+    const ModelKnobValues knobValues = model_knobs_arg(command, a);
+    auto doc = parse_model_doc(json, s.label, &issues, knobValues.empty() ? nullptr : &knobValues);
     if (!doc.ok()) invalid_doc(hasPath ? s.label : std::string(), doc.error(), issues);
     s.doc = std::move(*doc);
     {
@@ -293,9 +294,9 @@ std::string with_commas(std::size_t n) {
 }
 
 Json model_preview_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(
-        "model.preview", a, "",
-        {"path", "document", "views", "yaw", "pitch", "cell", "mode", "figure", "ground", "part", "out", "overwrite"});
+    check_arg_keys("model.preview", a, "",
+                   {"path", "document", "views", "yaw", "pitch", "cell", "mode", "figure", "ground", "part", "out",
+                    "overwrite", "knobs"});
     if (!a.contains("path") && !a.contains("document"))
         fail("invalid_argument", "model.preview: give `path` (a .model.json file) or `document` (the JSON itself).",
              "Example: {\"path\":\"assets/models/door.model.json\"}.");
@@ -430,6 +431,7 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
     if (!highlight.empty()) canvas.text("orange: " + highlight, width - kPad - 2, 28, 13, {255, 160, 30}, 2);
 
     Json result = obj({{"path", s.label}});
+    if (!s.doc.knobs.empty()) result["knobs"] = model_knobs_json(s.doc);  // the values this picture was drawn with
     result["stats"] = obj({{"triangles", s.mesh.triangle_count()},
                            {"vertices", s.mesh.vertex_count()},
                            {"submeshes", s.mesh.submeshes.size()},
@@ -497,8 +499,11 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are "
             "applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to "
             "keep it. "
-            "Nothing in the project changes otherwise (a caller that may not write the project cannot use `out`). "
-            "Example: {\"path\":\"assets/models/crate.model.json\",\"views\":4,\"mode\":\"shaded_wireframe\"}";
+            "Nothing in the project changes otherwise. "
+            "Example: "
+            "{\"path\":\"assets/models/crate.model.json\",\"views\":4,\"mode\":\"shaded_wireframe\"}" FA_COMMAND_DETAILS
+            "`knobs` ({name: value}) draws the document with other values of its knobs; the result lists the knobs "
+            "with the values used (docs/MODELING.md, \"Knobs\").";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -529,7 +534,11 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
                                   {"description", "Keep the picture as a PNG at this project-relative path (ending in "
                                                   ".png; needs the writeProject capability, never inside .git or "
                                                   ".factoria). Left out, it is a temporary file."}})},
-                   {"overwrite", bool_prop("Replace the file at `out` if it exists.", false)}})}});
+                   {"overwrite", bool_prop("Replace the file at `out` if it exists.", false)},
+                   {"knobs",
+                    Json::object({{"type", "object"},
+                                  {"description", "Values for the document's knobs, {name: value}, replacing "
+                                                  "their defaults for this picture. Nothing is written."}})}})}});
         mark_paths(info.inputSchema, "read", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return model_preview_command(projectDir, args.is_null() ? Json::object() : args);
