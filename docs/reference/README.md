@@ -220,6 +220,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.render`](commands/assets.md#audiorender-modifies-state): Render an audio document in memory: measurements, what each step did, and a waveform/spectrogram picture. Writes no sound. _Since 0.16.0._
 - [`image.bake`](commands/assets.md#imagebake-modifies-state): Draw a layered image document (*.image.json) into its PNG and return the picture. _Since 0.16.0._
 - [`image.create`](commands/assets.md#imagecreate-modifies-state): Make a new layered image document (*.image.json) with a canvas size, a background and optional first layers, and bake its PNG. _Since 0.16.0._
+- [`image.detect_pixel_grid`](commands/assets.md#imagedetect_pixel_grid): Find the pixel grid of art that was scaled up or generated at a high resolution (cell size, offset, confidence), or say there is none. _Not released yet._
 - [`image.draw`](commands/assets.md#imagedraw-modifies-state): Draw pixel-exact shapes (lines, rectangles, ellipses, polygons, flood fills) onto an indexed pixel-art layer by palette colour. _Since 0.16.0._
 - [`image.edit`](commands/assets.md#imageedit-modifies-state): Change the selected pixels of one layer of an image document: fill, recolor, move, transform (scale, rotate, flip), delete, copy or cut to a new layer. _Since 0.16.0._
 - [`image.export`](commands/assets.md#imageexport-modifies-state): Write the flattened picture of a document, or one layer or group of it, to a PNG, optionally scaled or trimmed. _Since 0.16.0._

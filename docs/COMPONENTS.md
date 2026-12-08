@@ -5254,6 +5254,28 @@ Writes a new image document at `path` (project-relative, ends in .image.json) wi
 | `overwrite` | boolean | no | Replace the document when it already exists. Default false. |
 | `bake` | boolean | no | Also draw the PNG. Default true. |
 
+### `image.detect_pixel_grid`
+
+Not released yet (on main after 0.46.0).
+
+Find the pixel grid of art that was scaled up or generated at a high resolution (cell size, offset, confidence), or say there is none.
+
+Capabilities: read
+
+Reads a picture (`png`: a PNG, JPG, BMP or TGA of the project; or `source`: a layer of the image document `path`, drawn alone) and looks for the grid of cells it was drawn on: pixel art scaled up by 3 or 4.5, or a generator's "pixel art" at 1024 px. Result: `cellWidth`, `cellHeight` (may be fractional), `offsetX`, `offsetY`, `columns`, `rows` (the size of the art), `confidence` 0..1, `method`, `sourceSize`, `artSize` and `nextSteps`. A photo, a painting or a smooth gradient gives the error "no pixel grid found" with a hint, never a made-up grid. Nothing is written. image.to_pixel_art with `pixelSize: "auto"` snaps the picture to the grid. Example: {"png":"assets/art/render.png"}. More: docs.read IMAGES_PIXEL_ART, "Commands".
+
+Two detectors run on each axis: `edges` (the colour changes line up on a comb of the cell size, also for fractional sizes) and `frequency` (blurred or JPEG-ringed edges: the spectrum of the colour change along the axis); the better one wins per axis, and one size is used when both axes agree within 2%. `offsetX` / `offsetY` are where the first full cell starts. `confidence` is how well the colour changes line up, lowered by the chance that a random picture lines up too. A picture that already has one pixel per art pixel also gives "no pixel grid found"; `minConfidence` (default 0.5) moves the line. Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame to analyse (a layer of an animated document): the picture of that frame is written.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `png` | string | no | A picture of the project (PNG, JPG, BMP or TGA) to analyse. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document, project-relative, ending in .image.json. Needed with `source`. Path the command reads. |
+| `source` | any | no | The layer of `path` to analyse: its name or an index path. Give this or `png`. |
+| `minCell` | integer | no | The smallest cell to look for, in picture pixels (1 would match every picture). Default 2. |
+| `maxCell` | integer | no | The largest cell to look for, in picture pixels; also at most a quarter of the picture. Default 64. |
+| `minConfidence` | number | no | A grid below this confidence is reported as not found. Default 0.5. |
+| `frame` | integer | no | Which frame of an animated document to analyse (a layer of an animated document) (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
+
 ### `image.draw` (modifies state)
 
 Since 0.16.0.
@@ -6190,7 +6212,7 @@ Then `orphans` (default true, but false with a `dither`, whose pixels would look
 | `into` | string | yes | The name of the indexed layer that receives the pixel art: created at the top when it does not exist, replaced when it does. |
 | `width` | integer | no | Width of the pixel art in pixels (alone: the height follows the proportions). |
 | `height` | integer | no | Height of the pixel art in pixels. |
-| `pixelSize` | integer | no | Source pixels per art pixel (4 turns 128 x 128 into 32 x 32). Instead of width / height. |
+| `pixelSize` | any | no | Source pixels per art pixel (4 turns 128 x 128 into 32 x 32), or "auto": find the pixel grid of the source (image.detect_pixel_grid: cell size, offset, fractional sizes, blur and JPEG noise), snap the source to it and go on from there; a source with no grid fails with the confidence measured. Instead of width / height. |
 | `method` | string ["dominant","average"] | no | dominant: palette colour first, then the commonest in each area. average: area average, then quantize (with an optional dither). Default "dominant". |
 | `palette` | any | no | The palette when the document has none (a list of colours, a built-in palette name such as "pc16", or "style"); it is written into the document. |
 | `dither` | string ["none","bayer2","bayer4","bayer8","bayer16","clusteredDot","blueNoise","floydSteinberg","atkinson","sierra","sierraLite","burkes","jarvis","stucki"] | no | method average: how colours between palette colours are mixed. Default "none". |

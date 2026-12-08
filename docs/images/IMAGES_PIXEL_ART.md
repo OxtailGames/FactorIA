@@ -256,6 +256,19 @@ painted one into pixel art with `image.to_pixel_art`.
   false with a `dither`, which is made of single pixels) and can add an outer outline (`outline`: a colour, or `darkest`). The
   palette is the document's, else `palette`, else `style.palette`. The art lands where the source's pixels were (a PNG at 0, 0);
   the result has `sourceSize`, `size`, `at`, `colorsUsed`, `orphansFixed`, `outlinePixels`.
+  `pixelSize: "auto"` finds the grid of an upscaled or blurred picture first (as `image.detect_pixel_grid` does), snaps it to
+  one pixel per cell (offset and fractional cells honoured, colours denoised in OKLab, `alphaThreshold` decides which cells are
+  transparent) and then runs the palette, orphan and outline steps on the snapped picture. The result adds `grid` (the detected
+  grid); `sourceSize` stays the size of the picture you gave. When no grid is found, or its confidence is below 0.5, the command
+  fails at `/pixelSize` with the measured confidence: give `pixelSize` (a whole number) or `width` / `height` by hand.
+- `image.detect_pixel_grid {source | png, path?, frame?, minCell?, maxCell?, minConfidence?}`: reads (never writes) a picture
+  that was drawn on a pixel grid and then scaled, blurred or saved as JPEG, and reports `cellWidth`, `cellHeight` (fractional
+  sizes such as 4.5 are found), `offsetX`, `offsetY` (where the first full cell starts), `columns`, `rows` (the art size),
+  `method` (`edges` for sharp edges, `frequency` for blurred ones), `confidence` (0..1, how well the colour changes line up with
+  the grid), `sourceSize`, `artSize` and `nextSteps`. When both axes agree within 2% one size is used. `minCell` (default 2)
+  and `maxCell` (default 64; at most a quarter of the picture) bound the search; `minConfidence` (default 0.5) is the least
+  confidence accepted. A photo, a painting or a smooth gradient is answered with "no pixel grid found" and a hint, never a guess.
+  A `source` layer needs `path` (the document).
 
 **Frames.** `frame` (default 0) changes one cel; `frames` changes several in one call: `"all"`, a list `[0, 2]` or
 `{"from": 1, "to": 3}`. The same change is made on each frame's cel, `perFrame` lists the counts per frame, and the picture and

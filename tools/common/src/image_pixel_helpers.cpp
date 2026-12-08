@@ -14,6 +14,7 @@
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/image_clean.h"
 #include "fa/tooling/pixel_art.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
@@ -939,7 +940,14 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
             cmd, "/width",
             "give the size of the pixel art: `width` and/or `height` (one keeps the proportions), or `pixelSize`.",
             "Example: \"width\":32, or \"pixelSize\":4.");
-    if (hasPs) {
+    const bool autoGrid = hasPs && a["pixelSize"].is_string();
+    if (autoGrid && a["pixelSize"].get<std::string>() != "auto")
+        arg_error(cmd, "/pixelSize", "`pixelSize` is the string " + a["pixelSize"].dump() + ".",
+                  "Give a whole number of source pixels per art pixel, or \"auto\" to find the pixel grid of the "
+                  "source (image.detect_pixel_grid).");
+    if (autoGrid) {
+        // the size follows from the grid, found below once `alphaThreshold` is known
+    } else if (hasPs) {
         const int ps = int_arg(cmd, a, "pixelSize", 1, 1, 4096, "How many source pixels make one art pixel.");
         tw = (src.width + ps - 1) / ps;
         th = (src.height + ps - 1) / ps;
@@ -949,7 +957,7 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
         if (!tw) tw = std::max(1, int(std::lround(double(src.width) * th / src.height)));
         if (!th) th = std::max(1, int(std::lround(double(src.height) * tw / src.width)));
     }
-    if (tw > src.width || th > src.height)
+    if (!autoGrid && (tw > src.width || th > src.height))
         warnings.push_back(std::format(
             "The pixel art ({} x {}) is larger than the source ({} x {}): nothing is downscaled, pixels are repeated.",
             tw, th, src.width, src.height));
@@ -965,6 +973,23 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
     const double strength = number_arg(cmd, a, "strength", 1.0, 0.0, 1.0, "How strong the dither is.");
     const double threshold = number_arg(cmd, a, "alphaThreshold", 0.5, 1e-6, 1.0,
                                         "Pixels at least this opaque become palette colours, the rest transparent.");
+
+    // "auto": find the grid of the source and snap it to one pixel per cell, then go on with that picture
+    const int sourceW = src.width, sourceH = src.height;
+    if (autoGrid) {
+        auto grid = detect_pixel_grid(src);
+        if (!grid.ok())
+            arg_error(cmd, "/pixelSize", grid.error().message,
+                      grid.error().hint + " Or give `pixelSize` (a whole number) or `width` / `height` by hand.");
+        SnapOptions snapOptions;
+        snapOptions.alphaThreshold = float(threshold);
+        auto snapped = snap_to_pixel_grid(src, *grid, snapOptions);
+        if (!snapped.ok()) arg_error(cmd, "/pixelSize", snapped.error().message, snapped.error().hint);
+        src = std::move(*snapped);
+        tw = src.width;
+        th = src.height;
+        extra["grid"] = grid->to_json();
+    }
 
     // the palette
     if (a.contains("palette") && !a["palette"].is_null() && !d.json.contains("palette"))
@@ -1072,7 +1097,7 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
     store_grid(t);
     extra["layer"] = layer_summary(t.ref);
     extra["replacedLayer"] = replaced;
-    extra["sourceSize"] = Json::object({{"width", src.width}, {"height", src.height}});
+    extra["sourceSize"] = Json::object({{"width", sourceW}, {"height", sourceH}});
     extra["size"] = Json::object({{"width", grid.w}, {"height", grid.h}});
     extra["at"] = Json::object({{"x", px}, {"y", py}});
     extra["method"] = method;
@@ -1374,8 +1399,12 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
             "in pixels (alone: the height follows the proportions).\"},"
             "\"height\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":2048,\"description\":\"Height of the pixel art "
             "in pixels.\"},"
-            "\"pixelSize\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Source pixels per art pixel (4 turns "
-            "128 x 128 into 32 x 32). Instead of width / height.\"},"
+            "\"pixelSize\":{\"oneOf\":[{\"type\":\"integer\",\"minimum\":1},{\"type\":\"string\",\"enum\":[\"auto\"]}],"
+            "\"description\":\"Source pixels per art "
+            "pixel (4 turns 128 x 128 into 32 x 32), or \\\"auto\\\": find the pixel grid of the source "
+            "(image.detect_pixel_grid: cell size, offset, fractional sizes, blur and JPEG noise), snap the source to "
+            "it and go on from there; a source with no grid fails with the confidence measured. Instead of width / "
+            "height.\"},"
             "\"method\":{\"type\":\"string\",\"enum\":[\"dominant\",\"average\"],\"default\":\"dominant\","
             "\"description\":\"dominant: palette colour first, then the commonest in each area. average: area average, "
             "then quantize (with an optional dither).\"},"
