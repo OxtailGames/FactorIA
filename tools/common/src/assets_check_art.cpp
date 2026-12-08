@@ -404,6 +404,16 @@ void readability_rules(Asset& a, bool nearest) {
     }
 }
 
+// The fix of the fringe rules: image.clean_edges on this asset's picture, written next to it as <name>.clean.png (the original is
+// never replaced). trimRim is false: a deliberate dark outline is not a fringe, so only the partly transparent pixels change.
+ArtFix clean_edges_fix(const Asset& a, const char* label) {
+    ArtFix fix;
+    fix.command = "image.clean_edges";
+    fix.args = Json::object({{"png", a.path}, {"trimRim", false}});
+    fix.label = label;
+    return fix;
+}
+
 void fringe_rules(Asset& a, bool nearest) {
     const Fringe f = measure_fringe(a.image);
     if (f.partial >= 12) {
@@ -415,10 +425,12 @@ void fringe_rules(Asset& a, bool nearest) {
                                   "touch ({} {}, {} {}): a {} around the shape.",
                                   num(share * 100) + "%", f.partial, darkOnes ? "darker" : "lighter", f.dark, "dark",
                                   f.light, "light", darkOnes ? "dark fringe" : "halo"),
-                      "Repaint the edge pixels in the colour of the shape, or export the picture again without a matte "
+                      "Run image.clean_edges on this picture (it takes the matte colour out of the edge and gives the "
+                      "pixels that stay off the colour of the shape), or export the picture again without a matte "
                       "colour (straight alpha, edge colour bled outward); "
                       "assets.rasterize_svg and assets.draw_icon draw clean edges.",
                       Json::object({{"partialPixels", f.partial}, {"darkFringe", f.dark}, {"halo", f.light}})));
+        a.rules.back().fix = clean_edges_fix(a, darkOnes ? "Remove the dark fringe" : "Remove the light halo");
     }
     if (!nearest && f.transparentEdge >= 12) {
         const double share = double(f.bleeding) / double(f.transparentEdge);
@@ -427,8 +439,10 @@ void fringe_rules(Asset& a, bool nearest) {
             std::format("{} of the {} transparent pixels next to the shape hold a colour far from the shape's own "
                         "(often black): a smooth (bilinear) filter blends it into the edge as a dark line.",
                         num(share * 100) + "%", f.transparentEdge),
-            "Fill the colour of the transparent pixels next to the shape with the shape's edge colour when you export, "
+            "Run image.clean_edges on this picture (transparent pixels next to the shape take the shape's edge "
+            "colour), "
             "or draw the sprite with the nearest filter (Sprite.pixelArt true)."));
+        a.rules.back().fix = clean_edges_fix(a, "Fill the edge colour outward");
     }
 }
 

@@ -338,7 +338,7 @@
         },
         "effects": {
           "type": "array",
-          "description": "Operations applied after the masks, in order; they may change the layer's footprint. Types: colorOverlay, outline, stroke, dropShadow, outerGlow, innerGlow, blur, sharpen, noise, shade.",
+          "description": "Operations applied after the masks, in order; they may change the layer's footprint. Types: colorOverlay, outline, stroke, dropShadow, outerGlow, innerGlow, blur, sharpen, noise, shade, cleanEdges, removeBackground.",
           "items": {
             "$ref": "#/$defs/operation"
           }
@@ -996,14 +996,14 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "adjustments: invert, brightness, levels, curves, hsv, posterize, quantize, dither, gradientMap, colorBalance, threshold, normalMap, normalFlip, normalSmooth, normalStrength, normalize. effects: colorOverlay, outline, stroke, dropShadow, outerGlow, innerGlow, blur, sharpen, noise, shade. The keys of each are in docs/IMAGES.md; the error for a wrong key lists them."
+          "description": "adjustments: invert, brightness, levels, curves, hsv, posterize, quantize, dither, gradientMap, colorBalance, threshold, normalMap, normalFlip, normalSmooth, normalStrength, normalize. effects: colorOverlay, outline, stroke, dropShadow, outerGlow, innerGlow, blur, sharpen, noise, shade, cleanEdges, removeBackground. The keys of each are in docs/IMAGES.md; the error for a wrong key lists them."
         },
         "amount": {
           "type": "number",
           "description": "brightness: -1..1 added to red, green and blue. colorOverlay: 0..1, how far towards `color`. sharpen: 0..10. noise: 0..1. shade: 0..1, how much of the lighting is mixed in. normalStrength: 0..8, multiplies the slopes of a normal map (default 1)."
         },
         "color": {
-          "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a name such as \"white\", or [r, g, b(, a)] with components in 0..1 (bytes if any is above 1). Used as stored: no conversion to linear light.",
+          "description": "A colour: \"#rrggbb\", \"#rrggbbaa\", a name such as \"white\", or [r, g, b(, a)] with components in 0..1 (bytes if any is above 1). Used as stored: no conversion to linear light. removeBackground: the background colour (default: the most common colour of the border).",
           "anyOf": [
             {
               "type": "string"
@@ -1164,7 +1164,7 @@
         },
         "strength": {
           "type": "number",
-          "description": "quantize, dither: 0..1 scale of the dither. shade: 0..32 slope of the alpha height map. outerGlow, innerGlow: 0..8. normalMap: 0..32, the relief (default 1)."
+          "description": "quantize, dither: 0..1 scale of the dither. shade: 0..32 slope of the alpha height map. outerGlow, innerGlow: 0..8. normalMap: 0..32, the relief (default 1). cleanEdges: 0..1, how much of the matte is taken out of the edge (default 1)."
         },
         "stops": {
           "type": "array",
@@ -1273,7 +1273,7 @@
         },
         "radius": {
           "type": "number",
-          "description": "blur: sigma (gaussian, 0..64) or half-width (box). sharpen: sigma 0.1..32. normalSmooth: sigma 0..16, default 1."
+          "description": "blur: sigma (gaussian, 0..64) or half-width (box). sharpen: sigma 0.1..32. normalSmooth: sigma 0..16, default 1. cleanEdges: 1..8, how many pixels away to look for the solid colour next to an edge pixel (default 1)."
         },
         "from": {
           "type": "string",
@@ -1320,6 +1320,32 @@
         "intensity": {
           "type": "number",
           "description": "shade: 0..4, default 1."
+        },
+        "matte": {
+          "description": "cleanEdges: the colour the layer was cut out against (\"#rrggbb\" or a name); default estimated from the half-transparent edge pixels.",
+          "type": "string"
+        },
+        "trimRim": {
+          "type": "boolean",
+          "default": true,
+          "description": "cleanEdges: also thin a 1 px opaque rim of the matte colour that sits against another colour inside (needs a known matte). False keeps a deliberate outline in that colour."
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "removeBackground: how far from `color` (distance in OKLab, 0 the same, 1 black against white) a pixel may be and still be background (default 0.1)."
+        },
+        "softness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "removeBackground: the width of the band beyond `tolerance` where alpha goes from 0 to 1 (default 0.05)."
+        },
+        "contiguous": {
+          "type": "boolean",
+          "default": true,
+          "description": "removeBackground: only background that touches the border is removed; false removes the colour everywhere."
         },
         "threshold": {
           "type": "number",

@@ -220,7 +220,8 @@ The rules (default thresholds; `style` rules override only what they set):
 
 Anything beyond the `warn` limit is `fail`. Style rules need the rule to be set in `style` (and `style.ignore` removes the
 file); a rule the picture cannot answer is left out of the result (no silhouette, a light with no clear lean,
-`texelsPerUnit` of a texture no scene draws). `fringe.bleed` does not mean the file is wrong:
+`texelsPerUnit` of a texture no scene draws). The two fringe rules carry a `fix` (`{"command":"image.clean_edges","args":{"png":<the asset>},"label"}`) that writes
+`<asset>.clean.png` next to the picture, and their hint names the command; run it, then check again. `fringe.bleed` does not mean the file is wrong:
 a picture with black transparent pixels is normal, and it only shows as a dark line when the sprite is drawn with the smooth filter (set
 `Sprite.pixelArt` true for pixel art). The edge pixels of a picture are those with alpha of at least 128 next to a pixel under 128. A sprite
 sheet is measured in its cells, so the light does not mix frames.
