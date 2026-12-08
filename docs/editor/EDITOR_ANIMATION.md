@@ -23,6 +23,20 @@ again by itself when it changes on disk and no gesture is running; the undo step
   for a vector, a combo for a choice, a text box for a string, and a reset button per field that removes it (back to its default). Fields with no widget
   (lists of points, nested documents) are listed read-only with the `model.edit` call that changes them. Dragging a slider changes a copy the viewport follows;
   letting go makes ONE `model.edit set`.
+- **Knobs.** A document with `knobs` ([MODELING.md](../MODELING.md), "Knobs") lists them: with nothing picked the **Knobs** section is open in the right-hand panel,
+  with a node picked it is a folded **Knobs (N)** header above the tree. Each knob has the widget its type asks for (a slider when it has `min` and `max`, else a drag field; a combo for
+  `choices`; a check box for a switch; a text box or combo for text; a colour editor), and its doc string plus the first reference that uses it as the tooltip. Dragging changes only the view
+  (the same live copy as a parameter slider); letting go makes ONE `model.edit knob` that writes the knob's `default` and one undo step. The value of one asset is not a
+  document edit: `model.bake` with `knobs` records it. **remove** runs `remove_knob`, which refuses a knob a node still uses and says where. **+ Knob** opens a form (name, type, default,
+  range for a number, and the required doc sentence) whose **Add knob** runs `model.edit knob`.
+- **Bound parameters.** A parameter taken from a knob (`{"$knob": ...}`) is not a slider: it shows the value the knob gives now, `<param> <- knob <name>` (with the scale and offset when it
+  has them) and **Unbind**, which writes that value into the field as a plain value (one undo step, the model does not change). **bind**, next to **reset** on a number, vector, switch,
+  choice, text or colour field, lists the knobs of a fitting type; for a vector that is already in the document it asks which entry (x, y, z) and takes a scale and an offset for
+  number knobs. It runs `model.edit bind` (one undo step).
+- **Variants.** **Variants...** opens a form: how many (1 to 24), the seed, which knobs vary (a number knob is drawn in its range, a text knob among its choices, a switch only when ticked)
+  and whether to replace the files of an earlier run. **Make variants** runs `model.variants` on the document as it is on disk (every edit is already written), then `review.sheet` on the
+  result, each in a child `factoria` process so the editor never waits (the project switch and Cancel stop it), and opens the sheet in the Review window; picking a variant there bakes it.
+  Without a `factoria` executable next to the editor (or `FA_FACTORIA_EXE`) the form says so instead of running.
 - **Check.** Runs `model.check` on the file and lists the findings with their severity; hovering one shows how to fix it and picking one highlights its first part.
 
 A change a command refuses (a value out of range, an unknown field) is shown in the panel's status line with the command's hint and the file stays as it was.
@@ -30,6 +44,10 @@ A change a command refuses (a value out of range, an unknown field) is shown in 
 **Autotest.** Section N3 of `fa_editor_autotest` opens a model document and checks that the viewport drew its mesh, picks a node (its part is highlighted), clicks a
 slider (one `model.edit`, one undo step) and walks Undo and Redo through the editor's stack, picks a part in the list, adds a node, switches it off and removes it,
 orbits the view with the mouse, shows the figure and runs Check, and saves (the `.glb` exists). It is in the shortest shard.
+
+Section M6 covers the knobs and variants: a kit document with a `width` knob, its slider dragged (the view follows, one undo step when it is let go, Undo and Redo), a bound
+parameter shown with the knob and Unbind as one undo step, a knob added with the form and removed (refused while a node uses it), and Make variants running in a child
+`factoria` into the Review window (without a `factoria` executable it checks the form's message).
 
 ## Particles panel
 

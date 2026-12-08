@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
@@ -139,6 +141,7 @@ void ModelerModel::close() {
     builtFor_ = failedFor_ = 0;
     livePointer_.clear();
     liveJson_ = Json();
+    liveDoc_.reset();
     wait_ = 0;
 }
 
@@ -146,6 +149,7 @@ bool ModelerModel::load_from_disk() {
     doc_.reset();
     livePointer_.clear();
     liveJson_ = Json();
+    liveDoc_.reset();
     auto abs = resolve_project_path(projectDir_, rel_);
     if (!abs.ok()) {
         valid_ = false;
@@ -454,6 +458,162 @@ ModelerEditOutcome ModelerModel::set_document_field(const std::string& key, cons
     });
 }
 
+// ---- knobs -------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+bool is_knob_ref(const Json& v) { return v.is_object() && v.contains("$knob") && v["$knob"].is_string(); }
+
+ModelerBinding binding_of(const Json& ref, const std::string& param) {
+    ModelerBinding b;
+    b.param = param;
+    b.knob = ref["$knob"].get<std::string>();
+    if (ref.contains("scale") && ref["scale"].is_number()) b.scale = ref["scale"].get<double>();
+    if (ref.contains("offset") && ref["offset"].is_number()) b.offset = ref["offset"].get<double>();
+    return b;
+}
+
+double round6(double v) {
+    return std::round(v * 1e6) / 1e6;
+}  // a float widened to a double is not a number anyone wrote
+
+Json vec_json(double x, double y, double z) { return Json::array({round6(x), round6(y), round6(z)}); }
+
+const ModelNode* find_model_node_at(const std::vector<ModelNode>& nodes, const std::string& pointer) {
+    for (const ModelNode& n : nodes) {
+        if (n.pointer == pointer) return &n;
+        if (const ModelNode* c = find_model_node_at(n.children, pointer)) return c;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+std::vector<ModelerBinding> modeler_bindings(const Json& fieldValue, const std::string& key) {
+    std::vector<ModelerBinding> out;
+    if (is_knob_ref(fieldValue)) {
+        out.push_back(binding_of(fieldValue, key));
+    } else if (fieldValue.is_array()) {
+        for (std::size_t i = 0; i < fieldValue.size(); ++i)
+            if (is_knob_ref(fieldValue[i])) out.push_back(binding_of(fieldValue[i], key + "/" + std::to_string(i)));
+    }
+    return out;
+}
+
+std::string modeler_binding_text(const ModelerBinding& b) {
+    std::string s = b.knob;
+    char buf[48];
+    if (b.scale != 1.0) {
+        std::snprintf(buf, sizeof buf, " x %.4g", b.scale);
+        s += buf;
+    }
+    if (b.offset != 0.0) {
+        std::snprintf(buf, sizeof buf, " %c %.4g", b.offset < 0 ? '-' : '+', std::fabs(b.offset));
+        s += buf;
+    }
+    return s;
+}
+
+const std::vector<ModelKnob>* ModelerModel::knobs() const { return doc_ ? &doc_->knobs : nullptr; }
+
+Json ModelerModel::shown_knob_default(const std::string& name) const {
+    if (!valid_ || json_.is_null()) return Json();
+    const Json& source = livePointer_.empty() ? json_ : liveJson_;
+    if (const Json* d = walk(source, "/knobs/" + name + "/default")) return *d;
+    return Json();
+}
+
+Json ModelerModel::resolved_field(const std::string& pointer, const std::string& key) const {
+    const ModelDoc* d = shown_doc();
+    if (!d) return Json();
+    const ModelNode* n = find_model_node_at(d->nodes, pointer);
+    if (!n) return Json();
+    if (key == "position") return vec_json(double(n->position.x), double(n->position.y), double(n->position.z));
+    if (key == "rotation") return vec_json(double(n->rotation.x), double(n->rotation.y), double(n->rotation.z));
+    if (key == "scale") return vec_json(double(n->scale.x), double(n->scale.y), double(n->scale.z));
+    if (key == "part") return n->part ? Json(*n->part) : Json();
+    if (key == "material") return n->material ? Json(*n->material) : Json();
+    if (key == "align") return Json(n->align);
+    if (key == "color")
+        return n->color ? Json::array({round6(double(n->color->x)), round6(double(n->color->y)),
+                                       round6(double(n->color->z)), round6(double(n->color->w))})
+                        : Json();
+    if (n->params.is_object() && n->params.contains(key)) return n->params[key];
+    return Json();
+}
+
+ModelerEditOutcome ModelerModel::set_knob(const std::string& name, const Json& values, const std::string& label) {
+    return run(label.empty() ? "Edit knob " + name : label, [&] {
+        Json a = edit_args("knob");
+        a["knob"] = name;
+        a["values"] = values;
+        return call_("model.edit", a);
+    });
+}
+
+ModelerEditOutcome ModelerModel::remove_knob(const std::string& name) {
+    return run("Remove knob " + name, [&] {
+        Json a = edit_args("remove_knob");
+        a["knob"] = name;
+        return call_("model.edit", a);
+    });
+}
+
+ModelerEditOutcome ModelerModel::bind_param(const std::string& target, const std::string& param,
+                                            const std::string& knob, std::optional<double> scale,
+                                            std::optional<double> offset) {
+    return run("Bind " + target + " " + param + " to " + knob, [&] {
+        Json a = edit_args("bind");
+        a["target"] = target;
+        a["param"] = param;
+        a["knob"] = knob;
+        if (scale) a["scale"] = *scale;
+        if (offset) a["offset"] = *offset;
+        return call_("model.edit", a);
+    });
+}
+
+ModelerEditOutcome ModelerModel::unbind_param(const std::string& pointer, const std::string& param) {
+    ModelerEditOutcome out;
+    const Json* n = node(pointer);
+    const std::size_t slash = param.find('/');
+    const std::string field = param.substr(0, slash);
+    if (!n || !n->contains(field))
+        return fail(out, "Unbind " + param + ": the node or its field is gone. Pick the node again.");
+    const Json resolved = resolved_field(pointer, field);
+    if (resolved.is_null())
+        return fail(out, "Unbind " + param +
+                             ": the panel cannot read the value the knob gives. Write the value with model.edit set "
+                             "{\"target\":\"" +
+                             pointer + "\",\"values\":{\"" + field + "\": ...}}.");
+    Json value = (*n)[field];
+    if (slash == std::string::npos) {
+        value = resolved;
+    } else {
+        const std::string index = param.substr(slash + 1);
+        const bool digits =
+            !index.empty() && index.size() < 6 && index.find_first_not_of("0123456789") == std::string::npos;
+        const std::size_t i = digits ? std::stoul(index) : 0;
+        if (!digits || !value.is_array() || !resolved.is_array() || i >= value.size() || i >= resolved.size())
+            return fail(out, "Unbind " + param + ": that is not an entry of a list the node has.");
+        value[i] = resolved[i];
+    }
+    const std::string what = n->contains("id") && (*n)["id"].is_string() ? (*n)["id"].get<std::string>()
+                                                                         : n->value("op", std::string("node"));
+    return set_values(pointer, Json::object({{field, value}}), "Unbind " + what + " " + param);
+}
+
+Json ModelerModel::variants_args(int count, std::uint64_t seed, const std::vector<std::string>& vary,
+                                 bool overwrite) const {
+    Json a = Json::object({{"path", rel_}, {"count", count}, {"seed", seed}, {"overwrite", overwrite}});
+    if (!vary.empty()) {
+        Json names = Json::array();
+        for (const std::string& v : vary) names.push_back(v);
+        a["vary"] = names;
+    }
+    return a;
+}
+
 // ---- the live overlay --------------------------------------------------------------------------------------------------------------
 
 void ModelerModel::set_live(const std::string& pointer, const Json& values) {
@@ -469,6 +629,8 @@ void ModelerModel::set_live(const std::string& pointer, const Json& values) {
     }
     livePointer_ = pointer;
     liveJson_ = std::move(copy);
+    liveDoc_.reset();
+    if (auto d = parse_model_doc(liveJson_, rel_); d.ok()) liveDoc_ = std::move(*d);
     ++rev_;
     request_eval();
 }
@@ -477,6 +639,7 @@ void ModelerModel::clear_live() {
     if (livePointer_.empty()) return;
     livePointer_.clear();
     liveJson_ = Json();
+    liveDoc_.reset();
     ++rev_;
     request_eval();
 }

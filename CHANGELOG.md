@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.45](chang
 
 ## Unreleased
 
+- **Model panel knobs and variants (M81).** The Model panel lists the document's knobs (a slider, drag field, switch, combo or colour per knob, with its doc string as the tooltip): dragging a slider moves the viewport and letting go writes the knob's default as one `model.edit` (op `knob`) and one undo step; **+ Knob** adds one and **remove** takes an unused one out (`remove_knob`). A parameter that a knob drives shows the knob's value with **Unbind** (writes the value as a plain number, one undo step), and **bind** on a parameter points it (or one entry of a vector) at a knob with an optional scale and offset (op `bind`). **Variants...** runs `model.variants` then `review.sheet` in a child process and opens the variants in the Review window. Autotest section M6.
+
 ## 0.46.0
 
 Retro looks done right (M80): a game can draw at a fixed console-like resolution scaled by whole pixels (`render.lowRes`), limit the finished picture to a palette with ordered dithering, show it through a CRT, LCD, composite, VHS or text screen (`render.screen`), and give 3D scenes the vertex snapping, affine textures, low colour depth and linear fog of early consoles. Everything is off by default and costs nothing when off. Two templates (`retro-2d`, `retro-3d`) start from these looks, the menu kit has a Retro display page for players, the editor's Graphics window and `project.graphics` set them, and the image tools gained more dither methods, palette files and indexed PNG export.

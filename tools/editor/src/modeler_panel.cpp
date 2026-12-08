@@ -278,6 +278,7 @@ void Editor::draw_modeler_toolbar(ModelerModel& m) {
 // ------------------------------------------------------------------------------------------------------------------ tree --
 void Editor::draw_modeler_tree(ModelerModel& m) {
     ModelerUi& u = modeler_;
+    if (!u.selected.empty()) draw_modeler_knobs(m, true);  // nothing selected: the right panel shows them open
     ImGui::TextDisabled("Operations");
     const std::vector<ModelerRow> rows = m.rows();
     (void)m.catalog();  // the kinds are looked up once the catalog is loaded
@@ -540,6 +541,9 @@ void Editor::draw_modeler_params(ModelerModel& m) {
         ImGui::Spacing();
         ImGui::TextDisabled("Every change is a model.edit call and one undo step; a slider shows its value in the view "
                             "while you drag and writes it when you let go.");
+        ImGui::Spacing();
+        draw_modeler_knobs(
+            m, false);  // with a node selected the knobs are a folded header above the tree (draw_modeler_tree)
         return;
     }
     const Json* shownPtr = m.shown_node(u.selected);
@@ -568,6 +572,7 @@ void Editor::draw_modeler_params(ModelerModel& m) {
         const Json fallback = f.contains("default") ? f["default"] : Json();
         const Json& value = present ? shown[key] : fallback;
         const double lo = f.value("min", -1000.0), hi = f.value("max", 1000.0);
+        const std::vector<ModelerBinding> bound = modeler_bindings(present ? shown[key] : Json(), key);
         ImGui::PushID(key.c_str());
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(key.c_str());
@@ -579,6 +584,13 @@ void Editor::draw_modeler_params(ModelerModel& m) {
             at_track("mod:reset:" + key, canEdit);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Takes the field out of the document: back to its default.");
         }
+        if (!bound
+                 .empty()) {  // a knob drives (part of) this field: its value is read-only here, Unbind makes it a plain value
+            draw_modeler_bound_field(m, ptr, key, bound);
+            ImGui::PopID();
+            continue;
+        }
+        draw_modeler_bind_button(m, ptr, f, shown);
         auto range = [&](double current, double def) {
             // A slider over [min, max]; a very wide range is cut around the value so the slider stays usable (ctrl+click types any number).
             double a = lo, b = hi;

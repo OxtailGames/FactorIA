@@ -343,6 +343,7 @@ void Editor::at_build_tools_script() {
             music_.preview.reset();
             music_.model.reset();
             music_ = MusicUi{};
+            modeler_cancel_variants();
             modeler_close_document();  // section N3: the Model panel and its document are not carried over
             modeler_release_textures();
             modeler_.model.reset();
@@ -466,6 +467,8 @@ void Editor::at_build_tools_script() {
     at_section_M3(at);
     section("N3");
     at_section_N3(at);
+    section("M6");
+    at_section_M6(at);
     section("P3");
     at_section_P3(at);
     section("G3");

@@ -868,6 +868,17 @@ public:
     void draw_modeler_tree(ModelerModel& m);
     void draw_modeler_viewport(ModelerModel& m);
     void draw_modeler_params(ModelerModel& m);
+    // Knobs (modeler_knobs_panel.cpp): one widget per knob (the drag shows in the view, letting go writes the knob's default), "+ Knob",
+    // and Variants (model.variants and a review sheet of them, in child factorias so the window never waits). `folded`: the section
+    // sits in a collapsing header above the tree (a node is picked); else it is the whole panel on the right (nothing is picked).
+    void draw_modeler_knobs(ModelerModel& m, bool folded);
+    // The "bind to a knob" button and popup of the parameter `key` (field description `f`), and what a bound parameter shows.
+    void draw_modeler_bind_button(ModelerModel& m, const std::string& ptr, const Json& f, const Json& shown);
+    void draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, const std::string& key,
+                                  const std::vector<ModelerBinding>& bound);
+    void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
+    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the Review window
+    void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
     bool open_model_document(const std::string& rel);    // *.model.json; false and a toast on failure
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
@@ -878,6 +889,7 @@ public:
     Vec2 modeler_screen_pos(float fx,
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     bool showModeler_ = false;
     // Bone tools (bone_tools.cpp; View > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
@@ -2071,6 +2083,7 @@ public:
     void at_section_K3(AtScript& at);
     void at_section_M3(AtScript& at);  // autotest_sound_music.cpp
     void at_section_N3(AtScript& at);
+    void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_G3(AtScript& at);  // autotest_graph.cpp
