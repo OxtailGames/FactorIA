@@ -203,7 +203,8 @@ TEST_CASE("anim3d_gen actions A: attack variants strike at the event with the fe
     check_planted(p, chop, 0.03f);
     // The right hand is overhead before the strike and lower after it.
     CHECK(head_at(p, chop, "hand_r", chop.duration * 0.25f).y > p.rig.rest_head(p.node("head")).y);
-    CHECK(head_at(p, chop, "hand_r", chop.duration * 0.5f).y < head_at(p, chop, "hand_r", chop.duration * 0.25f).y - 0.3f);
+    CHECK(head_at(p, chop, "hand_r", chop.duration * 0.5f).y <
+          head_at(p, chop, "hand_r", chop.duration * 0.25f).y - 0.3f);
     CHECK(std::fabs(head_at(p, chop, "hand_r", chop.duration).y - head_at(p, chop, "hand_r", 0.0f).y) < 0.03f);
 
     const Anim3DClip thrust = generate(p, "attack", R"({"variant":"lunge","side":"l","event":"thrust","speed":2})");
@@ -299,7 +300,8 @@ TEST_CASE("anim3d_gen actions A: a fall is a loop that closes, the arms go up") 
     Pose a = p.rig.rest, z = p.rig.rest;
     sample_anim3d(clip, bind, *p.sk, 0.0f, a);
     sample_anim3d(clip, bind, *p.sk, clip.duration, z);
-    for (std::size_t i = 0; i < a.rotation.size(); ++i) CHECK(rotation_angle_deg(a.rotation[i] * z.rotation[i].conjugate()) < 0.01f);
+    for (std::size_t i = 0; i < a.rotation.size(); ++i)
+        CHECK(rotation_angle_deg(a.rotation[i] * z.rotation[i].conjugate()) < 0.01f);
     // The limbs move over the loop.
     CHECK(length(head_at(p, clip, "foot_l", 0.0f) - head_at(p, clip, "foot_l", 0.2f)) > 0.03f);
 }

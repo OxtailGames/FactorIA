@@ -69,7 +69,8 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK_FALSE(g["doc"].get<std::string>().empty());
         CHECK(g["params"].size() >= 2);
     }
-    CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit"});
+    CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
+                                         "crouch", "death", "fall"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
@@ -97,9 +98,12 @@ TEST_CASE("anim3d.generate writes the whole-body action kinds: jump, attack, cro
     const Json jump = p.clip("anim/hero_jump.anim.json");
     CHECK(jump["events"].size() == 2);
     CHECK(jump["contacts"].size() >= 4);
-    CHECK(contains(
-        p.error_text("anim3d.generate", {{"rig", kHero}, {"kind", "death"}, {"params", {{"direction", "sideways"}}}}),
-        "left"));
+    const std::string badDir = p.error_text("anim3d.generate", {{"rig", kHero},
+                                                                {"kind", "death"},
+                                                                {"overwrite", true},
+                                                                {"params", Json::object({{"direction", "sideways"}})}});
+    INFO(badDir);
+    CHECK(contains(badDir, "direction"));
 }
 
 TEST_CASE("anim3d.generate writes a walk clip that anim3d.info reads back, the same call writes the same bytes, and "
