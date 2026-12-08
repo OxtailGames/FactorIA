@@ -261,6 +261,8 @@ painted one into pixel art with `image.to_pixel_art`.
   transparent) and then runs the palette, orphan and outline steps on the snapped picture. The result adds `grid` (the detected
   grid); `sourceSize` stays the size of the picture you gave. When no grid is found, or its confidence is below 0.5, the command
   fails at `/pixelSize` with the measured confidence: give `pixelSize` (a whole number) or `width` / `height` by hand.
+  With `auto`, `minCell` (default 2), `maxCell` (default 64, at most a quarter of the picture) and `minConfidence` (default 0.5)
+  work as in `image.detect_pixel_grid`; raise `maxCell` for a large picture with few art pixels.
 - `image.detect_pixel_grid {source | png, path?, frame?, minCell?, maxCell?, minConfidence?}`: reads (never writes) a picture
   that was drawn on a pixel grid and then scaled, blurred or saved as JPEG, and reports `cellWidth`, `cellHeight` (fractional
   sizes such as 4.5 are found), `offsetX`, `offsetY` (where the first full cell starts), `columns`, `rows` (the art size),

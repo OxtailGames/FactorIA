@@ -24,6 +24,7 @@
 #include "fa/core/image.h"
 #include "fa/core/palette.h"
 #include "fa/core/json.h"
+#include "fa/tooling/image_clean.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/image_paint.h"
 
@@ -221,6 +222,8 @@ void register_normal_command(CommandRegistry& registry,
 void register_resize_command(CommandRegistry& registry,
                              const std::string& projectDir);  // image_resize_command.cpp (image.resize)
 // M81: the commands of the packages that fill them (no command is registered until then).
+// minCell, maxCell and minConfidence of a command that looks for a pixel grid (image_pixel_grid.cpp); errors name the JSON pointer.
+PixelGridOptions grid_options_from_args(const char* cmd, const Json& a);
 void register_pixel_grid_commands(CommandRegistry& registry, const std::string& projectDir);   // image_pixel_grid.cpp
 void register_clean_commands(CommandRegistry& registry, const std::string& projectDir);        // image_clean.cpp
 void register_sheet_video_commands(CommandRegistry& registry, const std::string& projectDir);  // image_sheet_video.cpp

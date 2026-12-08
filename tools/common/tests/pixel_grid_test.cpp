@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 
 #include "asset_test_helpers.h"
@@ -162,7 +163,7 @@ TEST_CASE("pixel grid: a box blur and JPEG noise still give the grid and at leas
         check_grid(*jg, c, 0.02);
         auto js = snap_to_pixel_grid(*noisy, *jg);
         REQUIRE(js.ok());
-        CHECK(match(*js, sprite, 70) >= 0.95);
+        CHECK(match(*js, sprite, 50) >= 0.95);
     }
 }
 
@@ -231,7 +232,10 @@ TEST_CASE("pixel grid: snapping drops colours seen in a few samples and keeps tr
         for (int x = 0; x < 32; ++x) {
             std::uint8_t* p = &img.rgba[(std::size_t(y) * 32 + x) * 4];
             const int cell = x / 8;
-            const Rgba c = cell == 0 ? kColours[1] : cell == 1 ? kColours[4] : cell == 2 ? kColours[5] : Rgba{0, 0, 0, 0};
+            const Rgba c = cell == 0   ? kColours[1]
+                           : cell == 1 ? kColours[4]
+                           : cell == 2 ? kColours[5]
+                                       : Rgba{0, 0, 0, 0};
             p[0] = c.r, p[1] = c.g, p[2] = c.b, p[3] = c.a;
         }
     auto put = [&](int x, int y, Rgba c) {
@@ -251,6 +255,72 @@ TEST_CASE("pixel grid: snapping drops colours seen in a few samples and keeps tr
     CHECK(get(*snapped, 2, 0) == kColours[5]);
     CHECK(get(*snapped, 3, 0).a == 0);
     CHECK(get(*snapped, 3, 1).a == 0);
+}
+
+TEST_CASE("pixel grid: the dominant colour of a cell wins even when the first sample is the stray one") {
+    Image img = make_image(16, 8);
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 16; ++x) {
+            const Rgba c = kColours[x < 8 ? 1 : 4];
+            std::uint8_t* q = &img.rgba[(std::size_t(y) * 16 + x) * 4];
+            q[0] = c.r, q[1] = c.g, q[2] = c.b, q[3] = c.a;
+        }
+    // cells of 8 sample x, y in 2..5 row by row: (2, 2) is the first sample of the cell
+    auto put = [&](int x, int y, Rgba c) {
+        std::uint8_t* q = &img.rgba[(std::size_t(y) * 16 + x) * 4];
+        q[0] = c.r, q[1] = c.g, q[2] = c.b, q[3] = c.a;
+    };
+    put(2, 2, kColours[0]);
+    put(10, 2, kColours[0]);
+    PixelGrid grid;
+    grid.cellWidth = grid.cellHeight = 8;
+    auto snapped = snap_to_pixel_grid(img, grid);
+    REQUIRE(snapped.ok());
+    REQUIRE(snapped->width == 2);
+    CHECK(get(*snapped, 0, 0) == kColours[1]);
+    CHECK(get(*snapped, 1, 0) == kColours[4]);
+}
+
+TEST_CASE("pixel grid: a silhouette on a transparent background, a wide maxCell and a big noisy picture") {
+    const std::vector<int> sprite = make_sprite();
+    Image img = scaled(sprite, 4, 2, 1);
+    for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4)
+        if (img.rgba[i] == kColours[5].r && img.rgba[i + 1] == kColours[5].g && img.rgba[i + 2] == kColours[5].b)
+            img.rgba[i + 3] = 0;
+    auto grid = detect_pixel_grid(img);
+    REQUIRE_MESSAGE(grid.ok(), grid.error().message);
+    CHECK(std::abs(grid->cellWidth - 4.0) < 0.05);
+    auto snapped = snap_to_pixel_grid(img, *grid);
+    REQUIRE(snapped.ok());
+    REQUIRE((snapped->width == 16 || snapped->width == 17));
+    const int dx = 17 - snapped->width, dy = 17 - snapped->height;
+    int same = 0, total = 0;
+    for (int y = 0; y < snapped->height; ++y)
+        for (int x = 0; x < snapped->width; ++x) {
+            const int idx = sprite[std::size_t(y + dy) * 17 + x + dx];
+            const Rgba got = get(*snapped, x, y);
+            ++total;
+            if (idx == 5 ? got.a == 0 : got == kColours[idx]) ++same;
+        }
+    CHECK(same == total);
+
+    // maxCell far above a quarter of the picture is clamped, not an error
+    auto wide = detect_pixel_grid(scaled(sprite, 4.5, 2, 1), PixelGridOptions{.minCell = 2, .maxCell = 4096});
+    REQUIRE_MESSAGE(wide.ok(), wide.error().message);
+    CHECK(std::abs(wide->cellWidth - 4.5) < 0.05);
+
+    // a large noisy picture with a wide search ends (the work is bounded by a count of candidate periods)
+    Image noise = make_image(3000, 600);
+    std::uint32_t state = 5;
+    for (std::size_t i = 0; i + 3 < noise.rgba.size(); i += 4) {
+        state = state * 1664525u + 1013904223u;
+        noise.rgba[i] = std::uint8_t(state >> 24);
+        noise.rgba[i + 1] = std::uint8_t(state >> 16);
+        noise.rgba[i + 2] = std::uint8_t(state >> 8);
+        noise.rgba[i + 3] = 255;
+    }
+    auto big = detect_pixel_grid(noise, PixelGridOptions{.minCell = 2, .maxCell = 1024});
+    CHECK_FALSE(big.ok());
 }
 
 TEST_CASE("image.detect_pixel_grid and image.to_pixel_art pixelSize auto") {
@@ -278,6 +348,22 @@ TEST_CASE("image.detect_pixel_grid and image.to_pixel_art pixelSize auto") {
     CHECK(r["nextSteps"].is_array());
     CHECK(r["artSize"]["width"].get<int>() >= 16);
 
+    // a layer of a document, and a frame of it
+    p.ok("image.create", {{"path", "assets/art/doc.image.json"}, {"width", 74}, {"height", 73}});
+    p.ok("image.layer.add", {{"path", "assets/art/doc.image.json"},
+                             {"layer", {{"kind", "pixels"}, {"name", "art"}, {"source", "assets/art/up.png"}}}});
+    Json fromLayer = p.ok("image.detect_pixel_grid", {{"path", "assets/art/doc.image.json"}, {"source", "art"}});
+    CHECK(std::abs(fromLayer["cellWidth"].get<double>() - 4.5) < 0.05);
+    p.ok("image.frame.add", {{"path", "assets/art/doc.image.json"}, {"count", 1}});
+    Json fromFrame =
+        p.ok("image.detect_pixel_grid", {{"path", "assets/art/doc.image.json"}, {"source", "art"}, {"frame", 1}});
+    CHECK(std::abs(fromFrame["cellWidth"].get<double>() - 4.5) < 0.05);
+    auto noFrame =
+        p.call("image.detect_pixel_grid", {{"path", "assets/art/doc.image.json"}, {"source", "art"}, {"frame", 9}});
+    CHECK_FALSE(noFrame.ok);
+    auto noPath = p.call("image.detect_pixel_grid", {{"source", "art"}});
+    CHECK_FALSE(noPath.ok);
+
     auto noGrid = p.call("image.detect_pixel_grid", {{"png", "assets/art/photo.png"}});
     REQUIRE_FALSE(noGrid.ok);
     CHECK(error_of(noGrid).find("no pixel grid found") != std::string::npos);
@@ -295,7 +381,8 @@ TEST_CASE("image.detect_pixel_grid and image.to_pixel_art pixelSize auto") {
     }());
     auto noisy = p.call("image.detect_pixel_grid", {{"png", "assets/art/noise.png"}});
     REQUIRE_FALSE(noisy.ok);
-    CHECK(error_of(noisy).find("no pixel grid found") != std::string::npos);
+    CHECK((error_of(noisy).find("no pixel grid found") != std::string::npos ||
+           error_of(noisy).find("confidence") != std::string::npos));
     auto both = p.call("image.detect_pixel_grid", {{"png", "assets/art/up.png"}, {"source", "x"}});
     REQUIRE_FALSE(both.ok);
     CHECK(error_of(both).find("not both") != std::string::npos);
@@ -326,23 +413,23 @@ TEST_CASE("image.detect_pixel_grid and image.to_pixel_art pixelSize auto") {
     CHECK(art["colorsUsed"].get<int>() <= 6);
 
     auto badSize = p.call("image.to_pixel_art", {{"path", "assets/art/hero.image.json"},
-                                                {"png", "assets/art/up.png"},
-                                                {"into", "sprite2"},
-                                                {"pixelSize", "automatic"}});
+                                                 {"png", "assets/art/up.png"},
+                                                 {"into", "sprite2"},
+                                                 {"pixelSize", "automatic"}});
     REQUIRE_FALSE(badSize.ok);
     CHECK(error_of(badSize).find("auto") != std::string::npos);
     auto photoArt = p.call("image.to_pixel_art", {{"path", "assets/art/hero.image.json"},
-                                                 {"png", "assets/art/photo.png"},
-                                                 {"into", "sprite2"},
-                                                 {"pixelSize", "auto"}});
+                                                  {"png", "assets/art/photo.png"},
+                                                  {"into", "sprite2"},
+                                                  {"pixelSize", "auto"}});
     REQUIRE_FALSE(photoArt.ok);
     CHECK(error_of(photoArt).find("/pixelSize") != std::string::npos);
     CHECK(error_of(photoArt).find("no pixel grid found") != std::string::npos);
     CHECK(error_of(photoArt).find("by hand") != std::string::npos);
     auto noiseArt = p.call("image.to_pixel_art", {{"path", "assets/art/hero.image.json"},
-                                                 {"png", "assets/art/noise.png"},
-                                                 {"into", "sprite2"},
-                                                 {"pixelSize", "auto"}});
+                                                  {"png", "assets/art/noise.png"},
+                                                  {"into", "sprite2"},
+                                                  {"pixelSize", "auto"}});
     REQUIRE_FALSE(noiseArt.ok);
     CHECK(error_of(noiseArt).find("confidence") != std::string::npos);
     CHECK(error_of(noiseArt).find("by hand") != std::string::npos);

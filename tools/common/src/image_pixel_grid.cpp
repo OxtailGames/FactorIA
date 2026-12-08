@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "assets_internal.h"
+#include "fa/core/det_math.h"
 #include "fa/tooling/image_clean.h"
 #include "image_edit.h"
 #include "image_frames.h"
@@ -42,6 +43,7 @@ namespace {
 constexpr double kStrongEdge = 0.05;      // OKLab distance between neighbours that counts as a colour change
 constexpr int kMaxProfileSamples = 2048;  // rows (columns) read per axis: more is skipped by a fixed stride
 constexpr int kWindow = 1024;             // boundaries of the coarse search (the refinement uses the whole axis)
+constexpr int kMaxPeriods = 12000;        // candidate periods of the coarse search at most (a work count, not a time)
 constexpr double kCoarseStep = 0.25;      // the coarse grid drifts at most this many picture pixels over the window
 constexpr double kFineStep = 0.2;         // the same for the refinement, over the whole axis
 constexpr double kChanceZ = 2.5;          // how many standard deviations of luck the confidence subtracts
@@ -281,8 +283,8 @@ struct Spectrum {
 // sum of g[i] * exp(-2 pi i k / period) for i in [lo, hi); a rotation recurrence, no trigonometry per element.
 Spectrum dft_at(const std::vector<double>& g, int lo, int hi, double period) {
     const double w = 2.0 * kPi / period;
-    const double c = std::cos(w), s = std::sin(w);
-    double cr = std::cos(w * lo), ci = -std::sin(w * lo);
+    const double c = det::f64::cos(w), s = det::f64::sin(w);
+    double cr = det::f64::cos(std::fmod(w * lo, 2.0 * kPi)), ci = -det::f64::sin(std::fmod(w * lo, 2.0 * kPi));
     Spectrum m;
     for (int i = lo; i < hi; ++i) {
         const double v = g[std::size_t(i)];
@@ -297,7 +299,7 @@ Spectrum dft_at(const std::vector<double>& g, int lo, int hi, double period) {
 
 // Where the boundaries of a signal with the spectrum `m` sit modulo `period`.
 double spectral_phase(const Spectrum& m, double period) {
-    const double ph = -std::atan2(m.im, m.re) * period / (2.0 * kPi);
+    const double ph = -det::f64::atan2(m.im, m.re) * period / (2.0 * kPi);
     return std::fmod(std::fmod(ph, period) + period, period);
 }
 
@@ -357,7 +359,8 @@ AxisFit fit_axis(const Profile& prof, int n, double minCell, double maxCell, con
         return out;
     }
     const int nw = std::min(n, kWindow);
-    const double coarseRel = kCoarseStep / double(nw);
+    const double coarseRel =
+        std::max(kCoarseStep / double(nw), det::f64::log(std::max(1.0, maxP / minCell)) / double(kMaxPeriods));
     const std::vector<double> periods = period_grid(minCell, maxP, coarseRel);
 
     AxisFit edgesFit;  // detector 1: edges
@@ -563,16 +566,18 @@ Sample cell_colour(const std::vector<Sample>& samples, bool denoise) {
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const Sample& s = samples[i];
         Cluster* home = nullptr;
+        bool matched = false;  // the sample is within kRadius of a cluster
         double nearest = std::numeric_limits<double>::max();
         for (Cluster& c : clusters) {
             const double dl = c.l - s.l, da = c.a - s.ka, db = c.b - s.kb, d = std::sqrt(dl * dl + da * da + db * db);
             if (d <= kRadius) {
                 home = &c;
+                matched = true;
                 break;
             }
             if (d < nearest) nearest = d, home = &c;
         }
-        if (!home || (nearest > kRadius && clusters.size() < kMaxClusters)) {
+        if (!home || (!matched && clusters.size() < kMaxClusters)) {
             clusters.push_back({s.l, s.ka, s.kb, {}});
             home = &clusters.back();
         }
@@ -710,21 +715,7 @@ Json image_detect_pixel_grid(const std::string& projectDir, const Json& a) {
             "give `source` (a layer of the document `path`) or `png` (a PNG of the project), not both and not neither.",
             "Example: {\"png\":\"assets/art/render.png\"} or "
             "{\"path\":\"assets/art/hero.image.json\",\"source\":\"painting\"}.");
-    PixelGridOptions options;
-    options.minCell = small_int(a, cmd, "minCell", options.minCell, 2, 4096);
-    options.maxCell = small_int(a, cmd, "maxCell", options.maxCell, 2, 4096);
-    if (options.maxCell < options.minCell)
-        arg_error(cmd, "/maxCell",
-                  "`maxCell` " + std::to_string(options.maxCell) + " is below `minCell` " +
-                      std::to_string(options.minCell) + ".",
-                  "Use minCell <= maxCell, e.g. minCell 2 and maxCell 64.");
-    if (a.contains("minConfidence") && !a["minConfidence"].is_null()) {
-        const Json& mc = a["minConfidence"];
-        if (!mc.is_number() || mc.get<double>() < 0.0 || mc.get<double>() > 1.0)
-            arg_error(cmd, "/minConfidence", "`minConfidence` is " + mc.dump() + ".",
-                      "A number from 0 to 1 (default 0.5).");
-        options.minConfidence = float(mc.get<double>());
-    }
+    const PixelGridOptions options = grid_options_from_args(cmd, a);
 
     Image src;
     if (hasLayer) {
@@ -787,6 +778,25 @@ Json image_detect_pixel_grid(const std::string& projectDir, const Json& a) {
 
 }  // namespace
 
+PixelGridOptions grid_options_from_args(const char* cmd, const Json& a) {
+    PixelGridOptions options;
+    options.minCell = small_int(a, cmd, "minCell", options.minCell, 2, 4096);
+    options.maxCell = small_int(a, cmd, "maxCell", options.maxCell, 2, 4096);
+    if (options.maxCell < options.minCell)
+        arg_error(cmd, "/maxCell",
+                  "`maxCell` " + std::to_string(options.maxCell) + " is below `minCell` " +
+                      std::to_string(options.minCell) + ".",
+                  "Use minCell <= maxCell, e.g. minCell 2 and maxCell 64.");
+    if (a.contains("minConfidence") && !a["minConfidence"].is_null()) {
+        const Json& mc = a["minConfidence"];
+        if (!mc.is_number() || mc.get<double>() < 0.0 || mc.get<double>() > 1.0)
+            arg_error(cmd, "/minConfidence", "`minConfidence` is " + mc.dump() + ".",
+                      "A number from 0 to 1 (default 0.5).");
+        options.minConfidence = float(mc.get<double>());
+    }
+    return options;
+}
+
 void register_pixel_grid_commands(CommandRegistry& registry, const std::string& projectDir) {
     CommandInfo info;
     info.name = "image.detect_pixel_grid";
@@ -817,7 +827,11 @@ void register_pixel_grid_commands(CommandRegistry& registry, const std::string& 
       "minCell":{"type":"integer","minimum":2,"maximum":4096,"default":2,"description":"The smallest cell to look for, in picture pixels (1 would match every picture)."},
       "maxCell":{"type":"integer","minimum":2,"maximum":4096,"default":64,"description":"The largest cell to look for, in picture pixels; also at most a quarter of the picture."},
       "minConfidence":{"type":"number","minimum":0,"maximum":1,"default":0.5,"description":"A grid below this confidence is reported as not found."}}})");
-    add_frame_support(info, "to analyse (a layer of an animated document)", false);
+    add_frame_support(info, "to analyse (a layer of an animated document)", false,
+                      "that picture is analysed; nothing is written");
+    info.inputSchema["properties"]["frame"]["description"] =
+        "Which frame of an animated document to analyse (0 = the first; default 0). Only with `source`: a `png` is one "
+        "picture.";
     add_image_command(
         registry, info, [projectDir](const Json& args) { return image_detect_pixel_grid(projectDir, args); }, false);
 }

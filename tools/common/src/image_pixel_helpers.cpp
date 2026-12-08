@@ -856,9 +856,10 @@ Json image_pixel_scale(const std::string& projectDir, const Json& a) {
 
 Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
     const char* cmd = "image.to_pixel_art";
-    check_arg_keys(cmd, a, "", {"path",    "source",  "png",    "into",     "width", "height",         "pixelSize",
-                                "method",  "palette", "dither", "strength", "space", "alphaThreshold", "orphans",
-                                "outline", "x",       "y",      "scale",    "bake",  "frame",          "onion"});
+    check_arg_keys(cmd, a, "", {"path",           "source",  "png",     "into",    "width",    "height",
+                                "pixelSize",      "method",  "palette", "dither",  "strength", "space",
+                                "alphaThreshold", "orphans", "outline", "x",       "y",        "scale",
+                                "bake",           "frame",   "onion",   "minCell", "maxCell",  "minConfidence"});
     DocFile d = open_doc(projectDir, arg_string(a, "path", true), cmd);
     const bool hasLayer = a.contains("source") && !a["source"].is_null(),
                hasPng = a.contains("png") && !a["png"].is_null();
@@ -977,7 +978,7 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
     // "auto": find the grid of the source and snap it to one pixel per cell, then go on with that picture
     const int sourceW = src.width, sourceH = src.height;
     if (autoGrid) {
-        auto grid = detect_pixel_grid(src);
+        auto grid = detect_pixel_grid(src, grid_options_from_args(cmd, a));
         if (!grid.ok())
             arg_error(cmd, "/pixelSize", grid.error().message,
                       grid.error().hint + " Or give `pixelSize` (a whole number) or `width` / `height` by hand.");
@@ -1405,6 +1406,13 @@ void register_pixel_helper_commands(CommandRegistry& registry, const std::string
             "(image.detect_pixel_grid: cell size, offset, fractional sizes, blur and JPEG noise), snap the source to "
             "it and go on from there; a source with no grid fails with the confidence measured. Instead of width / "
             "height.\"},"
+            "\"minCell\":{\"type\":\"integer\",\"minimum\":2,\"maximum\":4096,\"default\":2,\"description\":\"With "
+            "pixelSize auto: the smallest cell to look for, in source pixels.\"},"
+            "\"maxCell\":{\"type\":\"integer\",\"minimum\":2,\"maximum\":4096,\"default\":64,\"description\":\"With "
+            "pixelSize auto: the largest cell to look for, in source pixels (also at most a quarter of the picture). "
+            "Raise it for a large picture with few art pixels.\"},"
+            "\"minConfidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1,\"default\":0.5,\"description\":\"With "
+            "pixelSize auto: a grid below this confidence fails.\"},"
             "\"method\":{\"type\":\"string\",\"enum\":[\"dominant\",\"average\"],\"default\":\"dominant\","
             "\"description\":\"dominant: palette colour first, then the commonest in each area. average: area average, "
             "then quantize (with an optional dither).\"},"
