@@ -1789,6 +1789,34 @@ PERSISTENCE: the selection is saved as a grey PNG of the canvas at .factoria/sel
 | `points` | array | no | polygon: the corners [[x,y],...], at least three. |
 | `frame` | integer | no | Which frame of an animated document the color, alpha and layer selections read (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
 
+## `image.sheet_fix` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Fix a rough sprite sheet: feet on one baseline with no jitter, one uniform cell, retimed, wrong-facing frames flipped.
+
+Capabilities: read, writeProject
+
+Cuts the sheet into frames (the `sheet` entry of the asset, or `columns` and `rows` for a plain PNG), then: (1) pivot: "feet" (default) puts the lowest row with real ink on one baseline and the body on one column, so the character does not wobble; "center" lines up the middle of each ink box; "keep" moves nothing. (2) one uniform cell: the biggest ink after lining up, plus `padding`. (3) timing: `fps` for every clip, `durations` (ms per frame) or `holdFrames` (repeat counts); repeated frames move the clips' ranges. (4) facing: mirror "auto" (default) flips a frame that is much closer to its neighbours mirrored (clips of 3 frames or more). A clean sheet is not rewritten. The result lists the offset of each frame, the frames flipped, the new cell and the new `sheet` entry; clip names are kept. Check it with assets.preview_sheet. Example: {"path":"assets/hero_walk.png","pivot":"feet","fps":10}.
+
+keepMotion true keeps a real walk across the cell and removes only one-frame jitter. Two wrong frames side by side are not found. The fixed sheet is `out` (default <name>_fixed.png next to the image; the source is kept; `out` equal to `path` replaces it); dryRun reports the same result, with the destination as `path`, and writes nothing. Neighbours and keepMotion windows stay inside one clip. Docs: docs/images/IMAGES_FRAMES_TILES.md, "Fixing a rough sheet".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative sheet image with a `sheet` entry in assets.json (assets.slice_sheet makes one), or a plain PNG with columns and rows. Path the command reads. |
+| `pivot` | string ["feet","center","keep"] | no | What every frame is lined up on: feet (default: the lowest real ink row on one baseline, the body on one column), center (the middle of the ink box) or keep (nothing moves; only the cell is unified). |
+| `keepMotion` | boolean | no | false (default): the character stands on one column. true: it keeps its real path across the cell and only one-frame jitter is removed. |
+| `padding` | integer | no | Transparent pixels added on every side of the biggest ink to make the cell (default 0). |
+| `mirror` | string ["auto","off"] | no | auto (default): flip frames that face the other way than their neighbours. off: never flip. |
+| `fps` | number | no | New playback speed of every clip, in frames per second. With durations it is also the speed the durations are measured against (default: the first clip's fps, or 10). |
+| `durations` | array | no | Milliseconds each frame shows, one per frame: a frame is repeated round(ms * fps / 1000) times, at least once. Not with holdFrames. |
+| `holdFrames` | array | no | How many times each frame is repeated, one per frame. Not with durations. |
+| `columns` | integer | no | For a PNG without a sheet entry: frames per row. Given, it replaces the sheet entry: its clips and pivot are dropped (a warning says so). |
+| `rows` | integer | no | For a PNG without a sheet entry: number of rows. |
+| `frames` | integer | no | With columns / rows: how many cells are used, row by row (default all). |
+| `out` | string | no | PNG to write (default <name>_fixed.png next to the image). Not written when the sheet needed no change. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Report what would change and write nothing (default false). |
+
 ## `image.tag.remove` (modifies state)
 
 Since 0.16.0.
