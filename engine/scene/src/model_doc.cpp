@@ -1577,7 +1577,8 @@ void read_knobs(Reader& r, const Json& section, ModelDoc& doc) {
         }
         for (auto f = def.begin(); f != def.end(); ++f)
             if (std::find(keys.begin(), keys.end(), f.key()) == keys.end())
-                r.err(at + "/" + pointer_token(f.key()), "\"" + f.key() + "\" is not a field of a knob", did_you_mean(f.key(), keys));
+                r.err(at + "/" + pointer_token(f.key()), "\"" + f.key() + "\" is not a field of a knob",
+                      did_you_mean(f.key(), keys));
         ModelKnob k;
         k.name = it.key();
         if (auto d = def.find("doc"); d == def.end() || !d->is_string() || d->get<std::string>().empty())
@@ -1715,7 +1716,8 @@ struct KnobPass {
         for (auto it = v.begin(); it != v.end(); ++it)
             if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
                 return fail(v, at,
-                            "\"" + it.key() + "\" is not a field of a knob reference (" + at + "/" + pointer_token(it.key()) + ")",
+                            "\"" + it.key() + "\" is not a field of a knob reference (" + at + "/" +
+                                pointer_token(it.key()) + ")",
                             did_you_mean(it.key(), keys) + " A reference is {\"$knob\": \"name\"}, with `scale` and "
                                                            "`offset` for a number: value * scale + offset.");
         if (!v["$knob"].is_string())
@@ -1831,7 +1833,8 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
             for (ModelKnob& k : doc.knobs)
                 if (k.name == name) knob = &k;
             if (!knob) {
-                r.err("/knobs/" + pointer_token(name), "the knobs given include \"" + name + "\", which the document does not declare",
+                r.err("/knobs/" + pointer_token(name),
+                      "the knobs given include \"" + name + "\", which the document does not declare",
                       doc.knobs.empty() ? "The document declares no knobs (a top-level \"knobs\" object)."
                                         : did_you_mean(name, knob_names(doc)));
                 continue;

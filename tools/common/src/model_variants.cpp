@@ -121,15 +121,16 @@ Json draw_number(const Plan& p, Rng& rng) {
 Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, const ModelVariantRequest& request,
                                                          std::vector<std::string>& warnings) {
     if (request.count < 1 || request.count > kModelVariantsMax)
-        return make_error(std::format("/count: {} variants asked for; a call draws 1 to {}.", request.count,
-                                      kModelVariantsMax),
-                          "Draw fewer, or call again with another seed.");
-    if (doc.knobs.empty())
         return make_error(
-            "The document declares no knobs, so there is nothing to vary.",
-            "Add a knob and bind a field to it: model.edit {\"op\":\"knob\",\"knob\":\"width\",\"values\":{\"default\":2,"
-            "\"min\":1,\"max\":4,\"doc\":\"Width in metres.\"}} then model.edit {\"op\":\"bind\",\"target\":\"<node id>\","
-            "\"param\":\"size/0\",\"knob\":\"width\"}.");
+            std::format("/count: {} variants asked for; a call draws 1 to {}.", request.count, kModelVariantsMax),
+            "Draw fewer, or call again with another seed.");
+    if (doc.knobs.empty())
+        return make_error("The document declares no knobs, so there is nothing to vary.",
+                          "Add a knob and bind a field to it: model.edit "
+                          "{\"op\":\"knob\",\"knob\":\"width\",\"values\":{\"default\":2,"
+                          "\"min\":1,\"max\":4,\"doc\":\"Width in metres.\"}} then model.edit "
+                          "{\"op\":\"bind\",\"target\":\"<node id>\","
+                          "\"param\":\"size/0\",\"knob\":\"width\"}.");
     std::vector<std::string> names;
     for (const ModelKnob& k : doc.knobs) names.push_back(k.name);
 
@@ -146,8 +147,10 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
                 !why.empty() && !(k->type == "number" && request.ranges.count(name)))
                 return make_error(std::format("/vary/{}: knob \"{}\" cannot be varied: {}.", i, name, why),
                                   k->type == "number"
-                                      ? "Give `ranges` {\"" + name + "\": [min, max]}, or declare min and max (model.edit "
-                                        "{\"op\":\"knob\",\"knob\":\"" + name + "\",\"values\":{\"min\":..,\"max\":..}})."
+                                      ? "Give `ranges` {\"" + name +
+                                            "\": [min, max]}, or declare min and max (model.edit "
+                                            "{\"op\":\"knob\",\"knob\":\"" +
+                                            name + "\",\"values\":{\"min\":..,\"max\":..}})."
                                       : "Give the knob `choices` (model.edit {\"op\":\"knob\",\"knob\":\"" + name +
                                             "\",\"values\":{\"choices\":[..]}}), or leave it out of `vary`.");
             chosen.insert(name);
@@ -164,24 +167,26 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
             chosen.insert(k.name);
         }
         if (chosen.empty())
-            return make_error("None of the document's knobs can be varied (" + join(names, ", ") + ").",
-                              "Numbers need min and max, text needs `choices`; model.edit {\"op\":\"knob\",...} changes a "
-                              "knob. Name a switch in `vary` to flip it.");
+            return make_error(
+                "None of the document's knobs can be varied (" + join(names, ", ") + ").",
+                "Numbers need min and max, text needs `choices`; model.edit {\"op\":\"knob\",...} changes a "
+                "knob. Name a switch in `vary` to flip it.");
     }
     for (const auto& [name, range] : request.ranges)
         if (const ModelKnob* k = doc.knob(name); k && chosen.count(name) && k->type != "number")
-            return make_error("/ranges/" + name + ": knob \"" + name + "\" is " + (k->type == "boolean" ? "a switch" : "a " + k->type) +
-                                  ", and a range narrows a number.",
-                              "Remove the range" +
-                                  std::string(k->choices.empty() ? "." : ", or narrow the knob's `choices` with model.edit."));
+            return make_error(
+                "/ranges/" + name + ": knob \"" + name + "\" is " +
+                    (k->type == "boolean" ? "a switch" : "a " + k->type) + ", and a range narrows a number.",
+                "Remove the range" +
+                    std::string(k->choices.empty() ? "." : ", or narrow the knob's `choices` with model.edit."));
     for (const auto& [name, range] : request.ranges)
         if (!chosen.count(name)) {
             const ModelKnob* k = doc.knob(name);
-            return make_error(
-                "/ranges/" + name + (k ? ": knob \"" + name + "\" is not varied, so a range does nothing."
-                                       : ": the document has no knob \"" + name + "\"."),
-                k ? "Add it to `vary`, or remove the range."
-                  : did_you_mean(name, names) + " Knobs: " + join(names, ", ") + ".");
+            return make_error("/ranges/" + name +
+                                  (k ? ": knob \"" + name + "\" is not varied, so a range does nothing."
+                                     : ": the document has no knob \"" + name + "\"."),
+                              k ? "Add it to `vary`, or remove the range."
+                                : did_you_mean(name, names) + " Knobs: " + join(names, ", ") + ".");
         }
 
     // what each draws from
@@ -198,10 +203,11 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
                     return make_error("/ranges/" + k.name + ": [" + num(a) + ", " + num(b) + "] is not a range.",
                                       "Give [min, max] with min not above max.");
                 if ((k.min && a < *k.min) || (k.max && b > *k.max))
-                    return make_error("/ranges/" + k.name + ": [" + num(a) + ", " + num(b) + "] is outside what the knob allows (" +
-                                          (k.min ? num(*k.min) : "-inf") + " to " + (k.max ? num(*k.max) : "inf") + ").",
-                                      "A range narrows the declared one: stay inside it, or change the knob's min and max "
-                                      "with model.edit.");
+                    return make_error(
+                        "/ranges/" + k.name + ": [" + num(a) + ", " + num(b) + "] is outside what the knob allows (" +
+                            (k.min ? num(*k.min) : "-inf") + " to " + (k.max ? num(*k.max) : "inf") + ").",
+                        "A range narrows the declared one: stay inside it, or change the knob's min and max "
+                        "with model.edit.");
                 lo = a, hi = b;
             }
             p.lo = *lo, p.hi = *hi;
@@ -212,8 +218,8 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
                 p.first = std::ceil((p.lo - p.anchor) / p.step - 1e-9);
                 p.last = std::floor((p.hi - p.anchor) / p.step + 1e-9);
                 if (p.first > p.last)
-                    return make_error("/ranges/" + k.name + ": no step of " + num(p.step) + " falls in [" + num(p.lo) + ", " +
-                                          num(p.hi) + "].",
+                    return make_error("/ranges/" + k.name + ": no step of " + num(p.step) + " falls in [" + num(p.lo) +
+                                          ", " + num(p.hi) + "].",
                                       "Widen the range, or change the knob's step.");
             }
         } else if (k.type == "number") {
@@ -221,7 +227,8 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
             if (const auto r = request.ranges.find(k.name); r != request.ranges.end()) {
                 bool any = false;
                 for (const Json& c : k.choices)
-                    any = any || (c.is_number() && c.get<double>() >= r->second.first && c.get<double>() <= r->second.second);
+                    any = any ||
+                          (c.is_number() && c.get<double>() >= r->second.first && c.get<double>() <= r->second.second);
                 if (!any)
                     return make_error("/ranges/" + k.name + ": none of the choices of \"" + k.name + "\" is inside [" +
                                           num(r->second.first) + ", " + num(r->second.second) + "].",

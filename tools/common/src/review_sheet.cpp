@@ -1602,8 +1602,8 @@ Json pick_command(const std::string& projectDir, const Json& a) {
             undo = BakeUndo{};
             auto footprint = model_bake_footprint(projectDir, source, knobs);
             if (!footprint.ok())
-                return refuse("review.pick: the kept model '" + source + "' could not be baked: " +
-                                  footprint.error().message,
+                return refuse("review.pick: the kept model '" + source +
+                                  "' could not be baked: " + footprint.error().message,
                               footprint.error().hint.empty() ? "Nothing was changed." : footprint.error().hint);
             constexpr std::size_t kKeepLimit = 256ull * 1024 * 1024;  // bytes kept for the undo
             std::size_t kept = 0;
@@ -1626,9 +1626,10 @@ Json pick_command(const std::string& projectDir, const Json& a) {
             bool tooBig = false;
             for (const std::string& rel : *footprint)
                 if (!keep(rel, tooBig) || tooBig)
-                    return refuse(tooBig ? "review.pick: the files the bake of '" + source +
-                                               "' would replace are larger than 256 MB, too much to keep for an undo."
-                                         : "review.pick: '" + rel + "' cannot be read, so the bake could not be undone.",
+                    return refuse(tooBig
+                                      ? "review.pick: the files the bake of '" + source +
+                                            "' would replace are larger than 256 MB, too much to keep for an undo."
+                                      : "review.pick: '" + rel + "' cannot be read, so the bake could not be undone.",
                                   "Nothing was changed. Close the program that has the file open, or bake the document "
                                   "with model.bake and pick again.");
             if (const auto assetsFile = project_file(projectDir, "assets.json"); stdfs::exists(assetsFile)) {
@@ -1647,7 +1648,8 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                 // the bake may have written some of its files before it failed: the pick must leave nothing of its own behind
                 const std::string stuck = undo.restore(projectDir);
                 undo = BakeUndo{};
-                return refuse("review.pick: the kept model '" + source + "' could not be baked: " + baked.error().message,
+                return refuse("review.pick: the kept model '" + source +
+                                  "' could not be baked: " + baked.error().message,
                               stuck.empty() ? (baked.error().hint.empty() ? "Nothing was changed." : baked.error().hint)
                                             : "Could not put back: " + stuck + ". Check these files.");
             }
@@ -1659,7 +1661,8 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                     if (baked->texture.value(key, Json()).is_string())
                         made.push_back(baked->texture[key].get<std::string>());
             for (const std::string& rel : made)
-                if (std::none_of(undo.files.begin(), undo.files.end(), [&](const SavedFile& f) { return f.rel == rel; })) {
+                if (std::none_of(undo.files.begin(), undo.files.end(),
+                                 [&](const SavedFile& f) { return f.rel == rel; })) {
                     SavedFile f;
                     f.rel = rel;
                     undo.files.push_back(std::move(f));

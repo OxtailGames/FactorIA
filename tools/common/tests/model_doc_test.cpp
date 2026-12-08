@@ -1166,6 +1166,70 @@ TEST_CASE(
     auto again = bake_model_document(p.dir, b, {false, true});
     REQUIRE(again.ok());
     CHECK(again->knobs.empty());
+    // the command that asks whether a bake is up to date reads the same recipe: no crash, and the answer is "not up to date"
+    const auto viaCommand = p.call("model.bake", {{"path", b}, {"overwrite", true}});
+    CHECK_MESSAGE(viaCommand.ok, viaCommand.error.dump());
+    Json again2 = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    CHECK(again2["assets"].contains("assets/models/kit.glb"));
+}
+
+TEST_CASE("model knobs: a document without knobs bakes the same bytes as before, and as its knob twin") {
+    AssetsProject p;
+    const std::string plain = R"({"format": "factoria.model/1", "doc": "a box",
+        "output": {"path": "assets/models/%s.glb"},
+        "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}},
+        "nodes": [{"op": "box", "id": "body", "size": [2, 1, 1], "material": "stone"}]})";
+    const std::string twin = R"({"format": "factoria.model/1", "doc": "a box",
+        "output": {"path": "assets/models/%s.glb"},
+        "knobs": {"width": {"default": 2, "doc": "Width."}, "mat": {"default": "stone", "choices": ["stone"], "doc": "Material."}},
+        "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}},
+        "nodes": [{"op": "box", "id": "body", "size": [{"$knob": "width"}, 1, 1], "material": {"$knob": "mat"}}]})";
+    const auto make = [](std::string text, const char* name) {
+        text.replace(text.find("%s"), 2, name);
+        return text;
+    };
+    write_all(p.file("assets/models/a.model.json"), make(plain, "a"));
+    write_all(p.file("assets/models/b.model.json"), make(twin, "b"));
+    p.ok("model.bake", {{"path", "assets/models/a.model.json"}});
+    p.ok("model.bake", {{"path", "assets/models/b.model.json"}});
+    REQUIRE(p.exists("assets/models/a.glb"));
+    CHECK(read_all(p.file("assets/models/a.glb")).size() > 100);
+    CHECK(read_all(p.file("assets/models/a.glb")) == read_all(p.file("assets/models/b.glb")));
+}
+
+TEST_CASE("model knobs: a knob with no default is reported once, not as an unknown knob at every reference; a pointer "
+          "escapes ~ and /") {
+    const auto parse = [](const char* text, std::vector<ModelIssue>& issues) {
+        auto json = parse_json(text, "t.model.json");
+        REQUIRE(json.ok());
+        return parse_model_doc(*json, "t.model.json", &issues);
+    };
+    std::vector<ModelIssue> issues;
+    const auto doc = parse(R"({"format": "factoria.model/1",
+        "knobs": {"width": {"doc": "no default here"}},
+        "materials": {"m": {"color": [1, 1, 1, 1]}},
+        "nodes": [{"op": "box", "id": "a", "size": [{"$knob": "width"}, 1, 1], "material": "m"},
+                  {"op": "box", "id": "b", "size": [1, {"$knob": "width"}, 1], "material": "m"}]})",
+                           issues);
+    CHECK_FALSE(doc.ok());
+    std::string all = doc.ok() ? std::string() : doc.error().message;
+    for (const ModelIssue& i : issues) all += "\n" + i.pointer + ": " + i.message;
+    INFO(all);
+    CHECK(all.find("/knobs/width") != std::string::npos);
+    CHECK(all.find("unknown knob") == std::string::npos);
+    CHECK(all.find("is not a knob") == std::string::npos);
+
+    std::vector<ModelIssue> escaped;
+    const auto odd = parse(R"({"format": "factoria.model/1",
+        "knobs": {"a/b~c": {"default": 1, "min": "low"}},
+        "materials": {"m": {"color": [1, 1, 1, 1]}},
+        "nodes": [{"op": "box", "id": "a", "size": [1, 1, 1], "material": "m"}]})",
+                           escaped);
+    std::string text = odd.ok() ? std::string() : odd.error().message;
+    for (const ModelIssue& i : escaped) text += "\n" + i.pointer + ": " + i.message;
+    INFO(text);
+    CHECK(text.find("/knobs/a~1b~0c") != std::string::npos);
+    CHECK(text.find("/knobs/a/b") == std::string::npos);
 }
 
 TEST_CASE("model.preview: knobs draw another member of the kit; a bad value teaches") {

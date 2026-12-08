@@ -150,11 +150,12 @@ distinct sets of knob values from `seed` and writes each as its own small docume
 
 - **What varies.** By default every number, choice and colour knob; name knobs in `vary` to vary only those (a boolean varies only when
   named). A number is drawn between `min` and `max` and snapped to the knob's `step` (a knob with whole-number default, min and max and no
-  `step` moves by 1); `ranges: {knob: [min, max]}` narrows the declared range, never widens it. A choice is drawn among its `choices`, a
+  `step` moves by 1); `ranges: {knob: [min, max]}` narrows the declared range of a number knob, never widens it (a range on a knob whose values are not numbers, such as a text choice, a colour or a boolean, is an error that says so). A choice is drawn among its `choices`, a
   colour among its choices, or as a small hue, saturation and value change of its default.
 - **Duplicates.** A set that was already drawn is skipped. When the knobs allow fewer distinct sets than `count`, fewer come back and
   `warnings` says so.
-- **Files.** Nothing is overwritten unless `overwrite: true` (a variant you kept may have been edited); `dryRun` returns the knob values
+- **Files.** Nothing is overwritten unless `overwrite: true` (a variant you kept may have been edited; a preview picture left by a run that
+  stopped before its document is drawn again, it does not count as a file in the way); `dryRun` returns the knob values
   and paths and writes nothing. A document with no knobs is refused, and the error says how to add one with `model.edit` (`op: "knob"`).
 - **Choosing.** The result carries `reviewSheet`, the `items` of a `review.sheet` call: one `model` item per variant, marked
   `candidate: true`, drawn through the model.preview code with its knob values in the label. The person answers with one number;
