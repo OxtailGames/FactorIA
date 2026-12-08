@@ -410,6 +410,11 @@ TEST_CASE("a knob slider changes the view while it is dragged and writes the def
     CHECK(shown[0].get<double>() == doctest::Approx(4.0));
     p.model->settle();
     CHECK(extent_x(p) == doctest::Approx(4.0));
+    // A slider held still sends the same value every frame: it changes nothing, so the debounce does not start again
+    // and the picture built for it stays current.
+    REQUIRE(p.model->build_is_fresh());
+    p.model->set_live("/knobs/width", Json::object({{"default", 4.0}}));
+    CHECK(p.model->build_is_fresh());
     CHECK(p.text() == original);
     CHECK((*p.model->json()["knobs"].find("width"))["default"] == 2.0);
     // A value the knob refuses (above max) shows the problem and keeps the last mesh.

@@ -618,6 +618,18 @@ Json ModelerModel::variants_args(int count, std::uint64_t seed, const std::vecto
 
 void ModelerModel::set_live(const std::string& pointer, const Json& values) {
     if (!valid_ || json_.is_null()) return;
+    // A slider held still reports a change every frame when its value is rounded to a step: the same values again change
+    // nothing, so the debounce is not restarted and the live picture gets built while the mouse is down.
+    if (pointer == livePointer_ && values.is_object()) {
+        if (const Json* shown = walk(liveJson_, pointer); shown && shown->is_object()) {
+            bool same = true;
+            for (auto it = values.begin(); it != values.end() && same; ++it) {
+                const auto f = shown->find(it.key());
+                same = it.value().is_null() ? f == shown->end() : f != shown->end() && *f == it.value();
+            }
+            if (same) return;
+        }
+    }
     Json copy = json_;
     Json* n = walk_mut(copy, pointer);
     if (!n || !n->is_object()) return;
