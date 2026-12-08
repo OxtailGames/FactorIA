@@ -260,7 +260,8 @@ const std::vector<OpDef>& effect_defs() {
         {"removeBackground",
          "Makes the flat background of the layer transparent: pixels within `tolerance` (0..1, default 0.1, perceptual "
          "distance, OKLab of the colours lifted a little towards grey: "
-         "0 the same colour, about 1 black against white) of `color` are keyed out, with an alpha ramp over `softness` "
+         "0 the same colour, about 0.9 black against white) of `color` are keyed out, with an alpha ramp over "
+         "`softness` "
          "(0..1, "
          "default 0.05) beyond it, and the edge gets the shape's colour instead of the background's. `color` defaults "
          "to "

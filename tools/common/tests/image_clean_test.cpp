@@ -64,6 +64,20 @@ TEST_CASE("clean_edges: a dark half-transparent halo is removed and the fringe m
     CHECK(get(r->image, 10, 10) == Rgba{250, 240, 150, 255});
 }
 
+TEST_CASE("clean_edges: a wide soft edge that check_art reports is clean after the fix check_art proposes") {
+    AssetsProject p;
+    // a nearly solid mid-tone ring (alpha 230: a neighbour for check_art, not "solid" at 250) and a soft one (alpha 100) outside it
+    Image img = haloed({250, 240, 150, 255}, {120, 115, 70, 230});
+    fill_rect(img, 3, 3, 18, 1, {0, 0, 0, 100});
+    fill_rect(img, 3, 20, 18, 1, {0, 0, 0, 100});
+    fill_rect(img, 3, 3, 1, 18, {0, 0, 0, 100});
+    fill_rect(img, 20, 3, 1, 18, {0, 0, 0, 100});
+    write_png(p.file("assets/soft.png"), img);
+    CHECK(fringe_value(p, img) > 0.1);
+    p.ok("image.clean_edges", Json{{"png", "assets/soft.png"}, {"trimRim", false}, {"out", "assets/soft.clean.png"}});
+    CHECK(fringe_value(p, read_png(p.file("assets/soft.clean.png"))) < 0.1);
+}
+
 TEST_CASE("clean_edges: a contaminated dark halo (the shape colour mixed with black) takes the shape's colour back") {
     AssetsProject p;
     // a = 128 of the shape mixed with black: colour is half the shape's

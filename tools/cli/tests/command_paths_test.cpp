@@ -200,6 +200,8 @@ Json extra_arguments(const std::string& name) {
     static const std::map<std::string, Json> extra = {
         {"assets.draw_icon", Json::parse(R"({"background":{"color":"#ffffff"}})")},
         {"assets.pack_atlas", Json::parse(R"({"out":"atlas.png"})")},
+        {"image.clean_edges", Json::parse(R"({"png":"assets/art/hero.png"})")},
+        {"image.remove_background", Json::parse(R"({"png":"assets/art/hero.png"})")},
         {"image.pixel.dither", Json::parse(R"({"gradient":null,"level":0.5,"colors":["#000000","#ffffff"]})")},
         {"image.pixel.scale", Json::parse(R"({"size":null,"factor":2})")},
         {"image.pixel.shade", Json::parse(R"({"light":45})")},

@@ -424,6 +424,20 @@ TEST_CASE("quantize_colours: a gradient to 8 colours is the same every run and e
     CHECK(a.colors == pinned);
 }
 
+TEST_CASE(
+    "quantize_colours: a noisy picture with over 200000 distinct colours still gives k colours, the same every run") {
+    Image img = strip(512, 512);
+    for (int i = 0; i < 512 * 512; ++i) {
+        const std::uint32_t v =
+            (std::uint32_t(i) * 2654435u + 12345u) & 0xFFFFFFu;  // odd multiplier: every i is a distinct colour
+        put(img, i % 512, i / 512, col(std::uint8_t(v >> 16), std::uint8_t(v >> 8), std::uint8_t(v)));
+    }
+    const Palette a = quantize_colours(img, 16), b = quantize_colours(img, 16, 99);
+    CHECK(a.size() == 16);
+    CHECK(a.colors == b.colors);
+    for (const PaletteColor& k : a.colors) CHECK(k.a == 255);
+}
+
 TEST_CASE("quantize_colours: the weight of the pixels decides, and the limit is clamped") {
     // 1000 near-black pixels and 4 different bright ones: two colours keep the black apart from the brights
     Image img = strip(1004, 1);

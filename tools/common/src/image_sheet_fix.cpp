@@ -642,6 +642,10 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
     if (!dryRun && entryChanged) {
         assets_detail::ProjectRootGuard root(projectDir);
         const Json provenance = target == *rel ? Json() : assets::entry(*rel).value("provenance", Json());
+        if (target != *rel && !provenance.is_object())
+            warnings.push_back("'" + *rel + "' has no provenance record, so '" + target +
+                               "' got none and no recipe. Record where it came from with assets.set_provenance and "
+                               "fix the sheet again.");
         auto r = assets::update_entry(target, [&](Json& e) {
             e["sheet"] = sheet;
             if (target != *rel && provenance.is_object()) {

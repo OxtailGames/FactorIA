@@ -2,6 +2,7 @@
 // keeps its corners, speckles, an alpha background, the same SVG every run, the shared edges of touching colours and the errors.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -79,9 +80,9 @@ TEST_CASE("vector.trace: a two-colour shape with a hole is one filled outline wi
 
 TEST_CASE("vector.trace: pixel art keeps its corners and the node count stays low") {
     Image img = make_image(32, 32, kClear);
-    fill_rect(img, 4, 14, 24, 14, kBlue);   // body
-    fill_rect(img, 10, 4, 12, 10, kRed);    // head
-    fill_rect(img, 13, 7, 2, 2, kYellow);   // eye
+    fill_rect(img, 4, 14, 24, 14, kBlue);  // body
+    fill_rect(img, 10, 4, 12, 10, kRed);   // head
+    fill_rect(img, 13, 7, 2, 2, kYellow);  // eye
     fill_rect(img, 17, 7, 2, 2, kYellow);
     // a staircase roof on the head: one pixel more per row
     for (int i = 0; i < 4; ++i) fill_rect(img, 10 + i, 3 - i + 3, 1, 1, kClear);
@@ -106,7 +107,8 @@ TEST_CASE("vector.trace: pixel art keeps its corners and the node count stays lo
         const TraceResult s = traced(sprite, o);
         REQUIRE(s.layers.size() == 1);
         CHECK(s.nodes == 4);
-        CHECK((contains(s.svg, "M4 5") || contains(s.svg, "M16 5") || contains(s.svg, "M16 12") || contains(s.svg, "M4 12")));
+        CHECK((contains(s.svg, "M4 5") || contains(s.svg, "M16 5") || contains(s.svg, "M16 12") ||
+               contains(s.svg, "M4 12")));
     }
     // a diagonal edge: smoothed it is a line, unsmoothed it keeps its steps
     Image tri = make_image(24, 24, kClear);
@@ -234,9 +236,11 @@ TEST_CASE("vector.trace: writes next to the picture, refuses to replace without 
     REQUIRE(!again.ok);
     CHECK(contains(error_of(again), "already exists"));
     CHECK(contains(error_of(again), "overwrite"));
-    CHECK(p.ok("vector.trace", Json{{"image", "assets/art/logo.png"}, {"overwrite", true}, {"preview", false}}).contains("written"));
+    CHECK(p.ok("vector.trace", Json{{"image", "assets/art/logo.png"}, {"overwrite", true}, {"preview", false}})
+              .contains("written"));
     // out, and a dry run that writes nothing
-    const Json dry = p.ok("vector.trace", Json{{"source", "assets/art/logo.png"}, {"out", "assets/art/other.svg"}, {"dryRun", true}});
+    const Json dry = p.ok("vector.trace",
+                          Json{{"source", "assets/art/logo.png"}, {"out", "assets/art/other.svg"}, {"dryRun", true}});
     CHECK(dry["dryRun"] == true);
     CHECK(contains(dry["svg"].get<std::string>(), "<svg"));
     CHECK(!p.exists("assets/art/other.svg"));
@@ -261,12 +265,14 @@ TEST_CASE("vector.trace: errors name the argument and say what to do") {
     REQUIRE(!r.ok);
     CHECK(contains(error_of(r), "more than one"));
 
-    r = p.call("vector.trace", Json{{"image", "assets/art/a.png"}, {"colours", Json::array({"#ff0000", "ff00zz"})}, {"dryRun", true}});
+    r = p.call("vector.trace",
+               Json{{"image", "assets/art/a.png"}, {"colours", Json::array({"#ff0000", "ff00zz"})}, {"dryRun", true}});
     REQUIRE(!r.ok);
     CHECK(contains(error_of(r), "/colours/1"));
     CHECK(contains(error_of(r), "#rrggbb"));
 
-    r = p.call("vector.trace", Json{{"image", "assets/art/a.png"}, {"colours", Json::array({"#ff0000", "abcdef"})}, {"dryRun", true}});
+    r = p.call("vector.trace",
+               Json{{"image", "assets/art/a.png"}, {"colours", Json::array({"#ff0000", "abcdef"})}, {"dryRun", true}});
     REQUIRE(!r.ok);
     CHECK(contains(error_of(r), "/colours/1"));
     CHECK(contains(error_of(r), "Did you mean \"#abcdef\""));
