@@ -361,6 +361,10 @@ query on the merged children; the cards grow only on those faces.
   `jitter` varies its length (up to 25 %), lean and twist.
 - **Strip.** `segments` quads from the root to the tip, `width` to `widthTip` wide, facing away from the surface (a strand
   that leaves the surface straight up takes a seeded facing). uv u runs across the card and v from the root (0) to the tip (1),
-  so the tangent the mesh computes from the uvs runs along the strand.
+  . The tangent the mesh computes from the uvs runs
+  across the card, not along the strand: use `hairFlowMap` with the generated texture, or `anisotropyRotation` 90 without a flow
+  map. A card has one side, so its material needs `doubleSided: true`.
 - **Texture.** `make_hair_strand_texture` (fa/scene/hair_strand_texture.h) draws a matching picture: A = strand alpha (strands
-  thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d`, B = a tone per strand and per clump.
+  thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d` in the shader's frame (x = along the mesh tangent, across the card; y = along the
+  bitangent, which points to the root, so towards the tip is y < 0), B = a tone per strand and per clump. Use it as the normal map with
+  `hairFlowMap`; `make_hair_strand_color_texture` gives the base colour (grey tone, same alpha), since the strand picture itself would tint the hair.

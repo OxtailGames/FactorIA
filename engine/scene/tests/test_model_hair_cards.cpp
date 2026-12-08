@@ -36,9 +36,10 @@ ModelHairCardsParams one_guide(float density) {
     return p;
 }
 
-const std::string kDoc = R"({"format":"factoria.model/1","nodes":[{"op":"hair_cards","id":"hair","region":{"by":"normal","direction":"top"},)"
-                         R"("guides":[[[0,0.5,0],[0,0.9,0],[0.2,1.2,0]]],"density":100,"segments":4,"jitter":0.2,"seed":3,)"
-                         R"("children":[{"op":"box","size":[1,1,1],"part":"scalp"}]}]})";
+const std::string kDoc =
+    R"({"format":"factoria.model/1","nodes":[{"op":"hair_cards","id":"hair","region":{"by":"normal","direction":"top"},)"
+    R"("guides":[[[0,0.5,0],[0,0.9,0],[0.2,1.2,0]]],"density":100,"segments":4,"jitter":0.2,"seed":3,)"
+    R"("children":[{"op":"box","size":[1,1,1],"part":"scalp"}]}]})";
 
 ModelBuild build_of(const std::string& text) {
     auto doc = parse_model_doc(J(text), "t.model.json");
@@ -93,7 +94,8 @@ TEST_CASE("hair cards: a card follows its guide, root to tip, and faces out of t
     for (std::size_t t = 0; t < m.triangle_count(); ++t) {
         const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]],
                    c = m.positions[m.indices[t * 3 + 2]];
-        CHECK_MESSAGE(dot(cross(b - a, c - a), m.normals[m.indices[t * 3]]) > 0, t << " " << dot(cross(b - a, c - a), m.normals[m.indices[t * 3]]));
+        CHECK_MESSAGE(dot(cross(b - a, c - a), m.normals[m.indices[t * 3]]) > 0,
+                      t << " " << dot(cross(b - a, c - a), m.normals[m.indices[t * 3]]));
     }
 }
 
@@ -200,7 +202,7 @@ TEST_CASE("hair strand texture: same seed same bytes, alpha falls off to the tip
         if (a->rgba[px + 3] < 128) continue;
         const float dx = a->rgba[px] / 255.0f * 2 - 1, dy = a->rgba[px + 1] / 255.0f * 2 - 1;
         CHECK(std::sqrt(dx * dx + dy * dy) == doctest::Approx(1.0f).epsilon(0.03));
-        CHECK(dy > 0);  // towards the tip
+        CHECK(dy < 0);  // towards the tip is y < 0: the shader's bitangent points to the root
         ++checked;
     }
     CHECK(checked > 100);
@@ -221,4 +223,47 @@ TEST_CASE("hair strand texture: options out of range are refused with the fix") 
     o = {};
     o.tipAlpha = 2;
     CHECK_FALSE(make_hair_strand_texture(o).ok());
+}
+
+TEST_CASE("hair strand texture: the flow decoded in the mesh's tangent frame points from the root to the tip") {
+    HairTextureOptions o;
+    o.wobble = 0;
+    auto tex = make_hair_strand_texture(o);
+    REQUIRE(tex.ok());
+    std::size_t opaque = 0;
+    for (std::size_t px = 0; px < tex->rgba.size(); px += 4)
+        if (tex->rgba[px + 3] > 200) {
+            opaque = px;
+            break;
+        }
+    const float fx = tex->rgba[opaque] / 255.0f * 2 - 1, fy = tex->rgba[opaque + 1] / 255.0f * 2 - 1;
+
+    const ModelBuild build = build_of(kDoc);
+    const MeshData& d = build.data;
+    // A vertex of the second ring of the first card (cards are the `hair` submesh, after the box): the frame is the renderer's own
+    // (mesh tangent, bitangent = cross(n, t) * w), the strand direction is the card's own root -> tip.
+    const std::size_t vertexCount = d.positions.size() / 3;
+    REQUIRE(vertexCount > 24 + 10);
+    const std::size_t v0 =
+        vertexCount - 100 * 10;  // the first card's first vertex (cards are the last triangles' vertices, in order)
+    auto P = [&](std::size_t v) { return Vec3{d.positions[v * 3], d.positions[v * 3 + 1], d.positions[v * 3 + 2]}; };
+    const Vec3 toTip = normalize((P(v0 + 8) + P(v0 + 9)) * 0.5f - (P(v0) + P(v0 + 1)) * 0.5f);
+    const std::size_t v = v0 + 2;  // ring 1
+    const Vec3 n{d.normals[v * 3], d.normals[v * 3 + 1], d.normals[v * 3 + 2]};
+    const Vec3 t{d.tangents[v * 4], d.tangents[v * 4 + 1], d.tangents[v * 4 + 2]};
+    const Vec3 b = cross(n, t) * (d.tangents[v * 4 + 3] < 0 ? -1.0f : 1.0f);
+    const Vec3 flow = normalize(t * fx + b * fy);
+    CHECK(dot(flow, toTip) > 0.8f);
+}
+
+TEST_CASE("hair strand texture: the colour picture is the tone as grey with the strand alpha") {
+    auto tex = make_hair_strand_texture({});
+    REQUIRE(tex.ok());
+    const Image colour = make_hair_strand_color_texture(*tex);
+    REQUIRE(colour.rgba.size() == tex->rgba.size());
+    for (std::size_t px = 0; px < tex->rgba.size(); px += 4) {
+        CHECK(colour.rgba[px] == tex->rgba[px + 2]);
+        CHECK(colour.rgba[px + 1] == tex->rgba[px + 2]);
+        CHECK(colour.rgba[px + 3] == tex->rgba[px + 3]);
+    }
 }

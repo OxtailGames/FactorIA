@@ -10924,7 +10924,7 @@
     },
     "hair_cards": {
       "type": "object",
-      "description": "Grows hair cards (flat strips that carry a strand texture) over the faces `region` chooses and keeps the children as they are: the scalp stays, the cards are added as their own part. Cards lie along the surface normal at their root and follow the guide curves; u runs across a card and v from the root (0) to the tip (1). Pair it with a material that uses hair_strand_texture's picture and `hair` shading, and weight the part to a rig chain (rig.add_chain) for hair that moves.",
+      "description": "Grows hair cards (flat strips that carry a strand texture) over the faces `region` chooses and keeps the children as they are: the scalp stays, the cards are added as their own part. Cards lie along the surface normal at their root and follow the guide curves; u runs across a card and v from the root (0) to the tip (1). Pair it with a material that uses hair_strand_texture's picture and `hair` shading (cards have one side: the material needs `doubleSided: true`), and weight the part to a rig chain (rig.add_chain) for hair that moves.",
       "required": [
         "op",
         "region",

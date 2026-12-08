@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <string>
+#include <vector>
 
 #include "fa/core/det_math.h"
 #include "fa/core/math.h"
@@ -46,7 +48,8 @@ void bend_of(const Strand& s, float v, float& offset, float& slope) {
     det::sin_cos(kTwoPi * (s.clumpFreq * v + s.clumpPhase), sb, cb);
     // The bend grows from the root (v = 0), where the strand starts straight.
     offset = (s.amp * sa + s.clumpAmp * sb) * v;
-    slope = (s.amp * ca * kTwoPi * s.freq + s.clumpAmp * cb * kTwoPi * s.clumpFreq) * v + (s.amp * sa + s.clumpAmp * sb);
+    slope =
+        (s.amp * ca * kTwoPi * s.freq + s.clumpAmp * cb * kTwoPi * s.clumpFreq) * v + (s.amp * sa + s.clumpAmp * sb);
 }
 
 std::uint8_t to_byte(float v) { return std::uint8_t(saturate(v) * 255.0f + 0.5f); }
@@ -60,9 +63,10 @@ Result<Image> make_hair_strand_texture(const HairTextureOptions& o) {
                                       kHairTextureMinSize, kHairTextureMaxSize),
                           "Use a width and height from 8 to 4096 (256 x 256 is a good card).");
     if (o.strands < 1 || o.strands > kHairTextureMaxStrands || o.strands > o.width / 2)
-        return make_error(std::format("{} strands do not fit a texture {} pixels wide (1..{}, and at least 2 pixels each)",
-                                      o.strands, o.width, std::min(kHairTextureMaxStrands, o.width / 2)),
-                          "Lower `strands` or make the texture wider.");
+        return make_error(
+            std::format("{} strands do not fit a texture {} pixels wide (1..{}, and at least 2 pixels each)", o.strands,
+                        o.width, std::min(kHairTextureMaxStrands, o.width / 2)),
+            "Lower `strands` or make the texture wider.");
     if (o.clumps < 1 || o.clumps > o.strands)
         return make_error(std::format("clumps is {} but there are {} strands", o.clumps, o.strands),
                           "`clumps` groups neighbouring strands: use 1.." + std::to_string(o.strands) + ".");
@@ -119,11 +123,12 @@ Result<Image> make_hair_strand_texture(const HairTextureOptions& o) {
                 }
             }
             std::uint8_t* px = &img.rgba[(std::size_t(y) * std::size_t(o.width) + std::size_t(x)) * 4];
-            float dx = 0, dy = 1, tone = 0.5f;
+            float dx = 0, dy = -1, tone = 0.5f;
             if (best >= 0) {
-                // The flow runs along the strand: across the card by the slope du/dv, towards the tip by 1 (in card units).
+                // The flow runs along the strand towards the tip: across the card by the slope du/dv.
                 const float ratio = float(o.width) / float(o.height);
-                const float fx = bestSlope * ratio, fy = 1.0f;
+                // The shader's frame is (mesh tangent = growing u, bitangent = growing v with v up = towards the ROOT), so towards the tip is -y.
+                const float fx = bestSlope * ratio, fy = -1.0f;
                 const float len = std::sqrt(fx * fx + fy * fy);
                 dx = fx / len;
                 dy = fy / len;
@@ -136,6 +141,19 @@ Result<Image> make_hair_strand_texture(const HairTextureOptions& o) {
         }
     }
     return img;
+}
+
+Image make_hair_strand_color_texture(const Image& strand) {
+    Image out;
+    out.width = strand.width;
+    out.height = strand.height;
+    out.rgba.resize(strand.rgba.size());
+    for (std::size_t px = 0; px + 3 < strand.rgba.size(); px += 4) {
+        const std::uint8_t tone = strand.rgba[px + 2];
+        out.rgba[px] = out.rgba[px + 1] = out.rgba[px + 2] = tone;
+        out.rgba[px + 3] = strand.rgba[px + 3];
+    }
+    return out;
 }
 
 }  // namespace fa

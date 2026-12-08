@@ -44,9 +44,7 @@ Vec3 perpendicular(Vec3 n, float angle) {
 struct Turn {
     Vec3 axis{0, 0, 1};
     float c = 1, s = 0;
-    Vec3 apply(Vec3 v) const {
-        return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
-    }
+    Vec3 apply(Vec3 v) const { return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c)); }
 };
 Turn turn_between(Vec3 from, Vec3 to) {
     Turn t;
@@ -102,8 +100,9 @@ std::vector<Vec3> resample(const std::vector<Vec3>& guide, int count, double& to
 Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std::vector<char>& region,
                                               const ModelHairCardsParams& p) {
     if (p.guides.empty() || p.guides.size() > std::size_t(kModelHairMaxGuides))
-        return make_error(std::format("hair_cards needs 1 to {} guides, got {}", kModelHairMaxGuides, p.guides.size()),
-                          "Give `guides` one curve per lock of hair, each a list of [x, y, z] points from the root to the tip.");
+        return make_error(
+            std::format("hair_cards needs 1 to {} guides, got {}", kModelHairMaxGuides, p.guides.size()),
+            "Give `guides` one curve per lock of hair, each a list of [x, y, z] points from the root to the tip.");
     for (std::size_t g = 0; g < p.guides.size(); ++g) {
         const auto& guide = p.guides[g];
         if (guide.size() < 2 || guide.size() > std::size_t(kModelHairMaxGuidePoints))
@@ -137,8 +136,8 @@ Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std:
     }
     result.regionArea = area;
     if (tris.empty()) {
-        result.warnings.push_back(
-            "the region has no faces with an area, so no hair cards were made: check the `region` query with model.select");
+        result.warnings.push_back("the region has no faces with an area, so no hair cards were made: check the "
+                                  "`region` query with model.select");
         return result;
     }
 
@@ -150,16 +149,17 @@ Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std:
     const double maxCards = std::max(0.0, std::min(roomTris / trisPerCard, roomVerts / vertsPerCard));
     if (wanted > maxCards) {
         const double maxDensity = std::floor(maxCards / area);
-        return make_error(std::format("density {:g} over {:.4g} m2 would make {:.0f} cards of {} segments ({:.0f} triangles), "
-                                      "but the model has room for {:.0f} cards",
-                                      p.density, area, wanted, p.segments, wanted * trisPerCard, maxCards),
-                          std::format("Lower `density` to at most {:.0f}, use fewer `segments`, or choose a smaller `region`.",
-                                      maxDensity));
+        return make_error(
+            std::format("density {:g} over {:.4g} m2 would make {:.0f} cards of {} segments ({:.0f} triangles), "
+                        "but the model has room for {:.0f} cards",
+                        p.density, area, wanted, p.segments, wanted * trisPerCard, maxCards),
+            std::format("Lower `density` to at most {:.0f}, use fewer `segments`, or choose a smaller `region`.",
+                        maxDensity));
     }
     const std::size_t cards = std::size_t(wanted);
     if (cards == 0) {
-        result.warnings.push_back(std::format("density {:g} over {:.4g} m2 gives less than one card: raise `density`",
-                                              p.density, area));
+        result.warnings.push_back(
+            std::format("density {:g} over {:.4g} m2 gives less than one card: raise `density`", p.density, area));
         return result;
     }
 
@@ -197,14 +197,16 @@ Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std:
     for (std::size_t c = 0; c < cards; ++c) {
         // The root: stratified along the cumulative area, then a uniform point of the triangle.
         const double target = (double(c) + double(rnd(p.seed, c, 1))) / double(cards) * area;
-        std::size_t k = std::size_t(std::lower_bound(cumulative.begin(), cumulative.end(), target) - cumulative.begin());
+        std::size_t k =
+            std::size_t(std::lower_bound(cumulative.begin(), cumulative.end(), target) - cumulative.begin());
         k = std::min(k, tris.size() - 1);
         const std::size_t t = tris[k];
         const float r1 = std::sqrt(rnd(p.seed, c, 2)), r2 = rnd(p.seed, c, 3);
         const float b0 = 1 - r1, b1 = r1 * (1 - r2), b2 = r1 * r2;
         const std::uint32_t i0 = scalp.indices[t * 3], i1 = scalp.indices[t * 3 + 1], i2 = scalp.indices[t * 3 + 2];
         const Vec3 root = scalp.positions[i0] * b0 + scalp.positions[i1] * b1 + scalp.positions[i2] * b2;
-        const Vec3 n = safe_normalize(scalp.normals[i0] * b0 + scalp.normals[i1] * b1 + scalp.normals[i2] * b2, faceNormals[k]);
+        const Vec3 n =
+            safe_normalize(scalp.normals[i0] * b0 + scalp.normals[i1] * b1 + scalp.normals[i2] * b2, faceNormals[k]);
 
         // The three nearest guides (by root), their inverse-distance weights.
         std::size_t nearIdx[3] = {0, 0, 0};

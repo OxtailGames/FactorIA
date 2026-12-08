@@ -672,7 +672,8 @@ std::vector<ModelOpInfo> build_ops() {
                 "the children as they are: the scalp stays, the cards are added as their own part. Cards lie along "
                 "the surface normal at their root and follow the guide curves; u runs across a card and v from the "
                 "root (0) to the tip (1). Pair it with a material that uses hair_strand_texture's picture and `hair` "
-                "shading, and weight the part to a rig chain (rig.add_chain) for hair that moves.",
+                "shading (cards have one side: the material needs `doubleSided: true`), and weight the part to a rig "
+                "chain (rig.add_chain) for hair that moves.",
                 std::move(hair), "The scalp: the nodes the region is chosen on and the cards grow from."));
         }
     }

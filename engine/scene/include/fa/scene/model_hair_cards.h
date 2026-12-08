@@ -8,7 +8,9 @@
 // guides; `clump` pulls it towards the nearest one (more and more towards the tip), `jitter` makes every card a little longer or shorter,
 // leans it aside and turns it round its strand. The strip has `segments` quads from root to tip, it faces away from the surface along the
 // normal at its root, its width goes from `width` at the root to `widthTip` at the tip, uv u runs across it and v from the root (0) to the tip
-// (1) so the tangent the mesh computes from the uvs runs along the strand.
+// (1). The tangent the mesh computes from the uvs therefore runs ACROSS the card, not along the strand: to
+// highlight along the strand use a material with `hairFlowMap` and the generated strand texture, or `anisotropyRotation` 90 without a flow
+// map. The strip has one side: the cards' material needs `doubleSided: true`.
 #pragma once
 
 #include <cstdint>
@@ -26,13 +28,14 @@ inline constexpr int kModelHairMaxGuidePoints = 64;
 inline constexpr int kModelHairMaxSegments = 16;
 
 struct ModelHairCardsParams {
-    std::vector<std::vector<Vec3>> guides;  // each from root to tip, in the scalp mesh's space; at least one, two points each
-    float density = 200;                    // cards per square metre of the region
-    float width = 0.02f;                    // metres at the root
-    float widthTip = 0.005f;                // metres at the tip
-    int segments = 4;                       // quads from root to tip
-    float clump = 0.3f;                     // 0..1: towards the nearest guide
-    float jitter = 0.3f;                    // 0..1: per-card variation
+    std::vector<std::vector<Vec3>>
+        guides;               // each from root to tip, in the scalp mesh's space; at least one, two points each
+    float density = 200;      // cards per square metre of the region
+    float width = 0.02f;      // metres at the root
+    float widthTip = 0.005f;  // metres at the tip
+    int segments = 4;         // quads from root to tip
+    float clump = 0.3f;       // 0..1: towards the nearest guide
+    float jitter = 0.3f;      // 0..1: per-card variation
     std::uint32_t seed = 0;
 };
 
