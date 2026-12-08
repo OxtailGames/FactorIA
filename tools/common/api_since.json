@@ -1327,6 +1327,7 @@
     "assets.check_art": "0.16.0",
     "assets.check_mix": "0.16.0",
     "assets.convert_audio": "0.3.0",
+    "assets.directions_from_image": "unreleased",
     "assets.disclosure": "0.1.6",
     "assets.draw_capsules": "0.2.0",
     "assets.draw_icon": "0.2.0",

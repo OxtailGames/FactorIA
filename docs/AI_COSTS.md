@@ -257,7 +257,7 @@ Asset providers have their own limits and their own question (below); `maxCostUs
 
 ### Asset generation
 
-An asset call (`assets.generate_image`, `_sprite_sheet`, `_sound`, `_music`, `_voice`, `_model`, `image.inpaint`,
+An asset call (`assets.generate_image`, `_sprite_sheet`, `assets.directions_from_image`, `_sound`, `_music`, `_voice`, `_model`, `image.inpaint`,
 `image.generate_layer`, the Image panel's Inpaint selection and Generate layer) can cost real money. Before the provider is
 called FactorIA does three things, in this order, and the call is made only if all three allow it:
 
@@ -278,6 +278,10 @@ call for these three steps: the estimate is the price of all the candidates (`pl
 limits are checked against that total and there is one question for the batch, all before the first picture is asked for. When the
 provider fails part way, what was made is counted, the estimate of the rest is given back, and the error names the candidate files
 that were written.
+
+`assets.directions_from_image` is ONE call for these steps too: one request per direction, the estimate is their total, and there is
+one question for all of them. A direction made by mirroring (`mirrorMissing`) costs nothing; `dryRun` shows the estimate and calls no
+provider. When the provider fails for some directions, the ones that were made are counted and the rest of the estimate is given back.
 
 ```json
 { "limits": { "askAboveUsd": 0.5, "maxAssetCostUsd": { "perRun": 5, "perDay": 20 } } }

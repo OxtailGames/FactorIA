@@ -175,7 +175,7 @@ the review queue, or write the manifest by hand; they belong to `factoria call`,
 keeps this list true.
 
 <!-- fa-call-not-in-tests -->
-- Not available: `ai.*`, `skills.*`, `assets.generate_image`, `assets.generate_sprite_sheet`, `assets.generate_sound`, `assets.generate_music`,
+- Not available: `ai.*`, `skills.*`, `assets.generate_image`, `assets.generate_sprite_sheet`, `assets.directions_from_image`, `assets.generate_sound`, `assets.generate_music`,
   `assets.generate_voice`, `assets.generate_model`, `assets.pick`, `assets.review`, `assets.set_provenance`,
   `image.generate_layer`, `image.inpaint`, `vfx.review`
 <!-- end -->
