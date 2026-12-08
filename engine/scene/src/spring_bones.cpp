@@ -5,17 +5,7 @@
 
 namespace fa {
 
-// The pure step and the systems are implemented by the packages that own them (milestone M82: C1c for the 3D runtime and the
-// step, C1d for SpringBones2D). Until then they leave the pose as the animation and the solvers made it.
-void step_spring_chain(SpringChainState& state, const SpringChainInput& in, float /*dt*/) {
-    if (!state.started) {
-        state.position = in.rest;
-        state.previous = in.rest;
-        state.started = true;
-    }
-}
-
-void update_spring_bones(World& /*world*/, float /*dt*/) {}
+// The pure step and update_spring_bones are in spring_bones_3d.cpp (C1c); update_spring_bones2d is implemented by C1d.
 void update_spring_bones2d(World& /*world*/, float /*dt*/) {}
 
 void register_spring_bones_components(TypeRegistry& r) {

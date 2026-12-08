@@ -16,6 +16,8 @@
 // own them (their bodies are empty until then and a scene with these components runs and draws as without them).
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -24,6 +26,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
 
 namespace fa {
@@ -74,14 +77,64 @@ struct SpringChainInput {
 // Moves the particles of one chain one fixed step of `dt` seconds. A state that is not `started` is put on `in.rest` first.
 void step_spring_chain(SpringChainState& state, const SpringChainInput& in, float dt);
 
+// True when no particle of the chain moved more than `epsilon` (world units) in its last step: the chain hangs still.
+bool spring_chain_settled(const SpringChainState& state, float epsilon = 1e-5f);
+
+// One bone path of a chain that springs (a "strand": a chain of count 3 has three), found in the skeleton when the component first
+// runs and again when its settings or the model change.
+struct SpringStrand {
+    std::string chain;  // the chain's name (SkelNode::chain) or the root the component names
+    std::vector<int>
+        nodes;  // skeleton nodes of the bones, first bone first; each is the only chain child of the one before
+    std::vector<Vec3> localDir;  // each bone's rest direction head -> tail, in the bone's own frame
+    float tipLength = 0.0f;      // the last bone's length, model units
+    float stiffness = 0.5f;      // resolved from the component and the `chains` entry
+    float damping = 0.2f;
+    Vec3 gravity{0.0f, -9.8f, 0.0f};
+    float radius = 0.0f;
+    SpringChainInput input;  // scratch, refilled every step
+};
+
+// A collider of the component bound to a node of the skeleton.
+struct SpringColliderBinding {
+    int node = -1;
+    Vec3 offset{0, 0, 0};
+    float radius = 0.05f;
+};
+
 // What update_spring_bones keeps per SpringBones between steps. Never serialized; copying a component copies it.
 struct SpringBonesRuntime {
-    std::vector<SpringChainState> chains;  // one per simulated chain, in the order of `chainNames`
-    std::vector<std::string> chainNames;   // the chains found the last time the skeleton was read
+    std::vector<SpringChainState> chains;  // one per strand, in the order of `strands`
+    std::vector<std::string> chainNames;   // the chain name of each strand
     Vec3 lastOrigin{};                     // the entity's world position at the last step (frameMotion)
-    bool started = false;                  // the first step ran
+    bool started = false;                  // the first step ran (the palettes were written by the springs)
     bool warned = false;                   // a problem was already logged (once per component)
+
+    std::shared_ptr<const SkeletonAsset> skeleton;  // the model the layout below was made for
+    std::vector<SpringStrand> strands;
+    std::vector<SpringColliderBinding> colliderBindings;
+    bool layoutBuilt = false;
+    float keyStiffness = 0, keyDamping = 0;  // the component's values the layout was made with
+    Vec3 keyGravity{};
+    Json keyChains, keyColliders;
+    Pose pose;                                           // scratch: the solved pose with the chains turned
+    PoseFrame frame;                                     // scratch: global frames of `pose`
+    std::vector<std::pair<Vec3, float>> worldColliders;  // scratch
+    bool asleep =
+        false;  // every chain hung still and nothing moved: the next step does nothing until something changes
+    std::uint64_t serial = 0;  // AnimatorRuntime::poseSerial after this system's own write (another write wakes it)
+    Mat4 world;                // the entity's world matrix at the last step
 };
+
+// A problem found in the `chains` or `colliders` of a SpringBones: a JSON pointer under the field ("/chains/0/root"), what is wrong
+// and how to fix it.
+struct SpringIssue {
+    std::string pointer, message, hint;
+};
+
+// Checks `chains` and `colliders` the way the system reads them: their shape, ranges and, when `skeleton` is given, that every
+// `root` is a chain or a bone of the model and every collider bone exists (with "did you mean").
+std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& colliders, const SkeletonAsset* skeleton);
 
 // What update_spring_bones2d keeps per SpringBones2D. Never serialized.
 struct SpringBones2DRuntime {

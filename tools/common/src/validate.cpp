@@ -1552,6 +1552,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             const Json& j = parsed.value();
             validate_detail::check_animator_clips(rel, world, j, namedClips, c.report, c.importLimits);
             validate_detail::check_ik3d(rel, world, j, c.report, c.importLimits);
+            validate_detail::check_spring_bones(rel, world, j, c.report, c.importLimits);
             if (j.is_object() && j.contains("settings"))
                 check_component_assets(c, rel, "/settings", "SceneSettings", j["settings"]);
             // Entries and roots are matched by position: a scene where an entry is not an object, or whose entries and roots
@@ -1599,6 +1600,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                 validate_detail::check_animator_clips(rel, prefabWorld, parsed.value(), namedClips, c.report,
                                                       c.importLimits);
                 validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
+                validate_detail::check_spring_bones(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
                 if (!prefabShapes.empty() && !prefabRoot.is_null() && pj.is_object() && pj.contains("entity") &&
