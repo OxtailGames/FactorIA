@@ -22,6 +22,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/model_doc.h"
@@ -177,6 +178,20 @@ void register_model_texture_commands(
         projectDir);  // model.texture, model.decal, model.palette, model.bake_maps (assets_model_texture.cpp)
 void register_model_eyes_commands(
     CommandRegistry& registry, const std::string& projectDir);  // model.preview, model.check (assets_model_preview.cpp)
+// model.preview itself (a sheet of views of `a.path` or `a.document`), for a command that draws previews as part of its work.
+Json model_preview_json(const std::string& projectDir, const Json& a);
+// One shaded view (side x side px) of the model document `rel` with knob values `knobs` ({name: value}, may be empty), for the
+// review sheet. A CommandError when the document cannot be built (invalid_document, failed, not_found).
+struct ModelThumbnail {
+    Image picture;
+    std::size_t triangles = 0;
+    Vec3 size{};
+    Json knobs;  // {name: value} of every knob of the document, as drawn
+};
+ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
+                                      int side);
+void register_model_variants_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // model.variants (assets_model_variants.cpp)
 void register_model_import_clean_command(
     CommandRegistry& registry, const std::string& projectDir);  // model.import_clean (assets_model_import.cpp)
 // The `knobs` argument of model.bake, model.preview and model.info ({name: value}, replaces the defaults of the document's knobs); empty when

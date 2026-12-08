@@ -599,4 +599,40 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
     declare_command_capabilities(registry, {{"model.preview", changes_state()}, {"model.check", reads()}});
 }
 
+Json model_preview_json(const std::string& projectDir, const Json& a) { return model_preview_command(projectDir, a); }
+
+ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
+                                      int side) {
+    Json a = Json::object({{"path", rel}});
+    if (knobs.is_object() && !knobs.empty()) a["knobs"] = knobs;
+    Subject s = load_subject("review.sheet", projectDir, a, false);
+    ModelViewItem item;
+    item.mesh = &s.mesh;
+    Vec3 lo{}, hi{};
+    if (s.mesh.positions.size() >= 3) {
+        lo = hi = {s.mesh.positions[0], s.mesh.positions[1], s.mesh.positions[2]};
+        for (std::size_t i = 0; i + 2 < s.mesh.positions.size(); i += 3) {
+            const Vec3 p{s.mesh.positions[i], s.mesh.positions[i + 1], s.mesh.positions[i + 2]};
+            lo = min(lo, p);
+            hi = max(hi, p);
+        }
+    }
+    const std::vector<ModelViewItem> items = {item};
+    const ModelViewFrame frame = frame_model_items(items);
+    ModelViewOptions vo;
+    vo.width = vo.height = std::max(32, side);
+    vo.yawDeg = 30;
+    vo.pitchDeg = 20;
+    vo.center = frame.center;
+    vo.radius = frame.radius;
+    vo.supersample = 2;
+    ModelThumbnail t;
+    t.picture = render_model_view(items, vo);
+    t.triangles = s.mesh.triangle_count();
+    t.size = hi - lo;
+    t.knobs = Json::object();
+    for (const ModelKnob& k : s.doc.knobs) t.knobs[k.name] = k.value;
+    return t;
+}
+
 }  // namespace fa::assets_detail

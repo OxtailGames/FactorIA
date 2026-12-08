@@ -142,6 +142,9 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
         before[rel] = snapshot(projectDir, rel, manifest_entry(projectDir, rel), limits);
 
     Json args = g.args;
+    // a model bake repeats the knob values it recorded; when the document no longer allows them it bakes the defaults and warns
+    // (the same as bake_model_documents_if_needed), instead of failing with invalid_document
+    if (g.command == "model.bake" && args.is_object()) args.erase("knobs");
     if (const CommandInfo* info = registry.info(g.command))
         if (info->inputSchema.contains("properties") && info->inputSchema["properties"].contains("overwrite"))
             args["overwrite"] = true;
@@ -157,6 +160,14 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
         return item;
     }
     if (r.result.is_object() && r.result.contains("warnings")) item["warnings"] = r.result["warnings"];
+    if (g.command == "model.bake" && r.result.is_object() && r.result.contains("baked") &&
+        r.result["baked"].is_array()) {
+        Json bakeWarnings = Json::array();
+        for (const Json& b : r.result["baked"])
+            if (b.is_object() && b.contains("warnings") && b["warnings"].is_array())
+                for (const Json& w : b["warnings"]) bakeWarnings.push_back(w);
+        if (!bakeWarnings.empty()) item["warnings"] = std::move(bakeWarnings);
+    }
 
     Json changes = Json::object();
     bool any = false;

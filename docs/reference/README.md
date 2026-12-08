@@ -287,6 +287,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`model.select`](commands/assets.md#modelselect): Try a selection of faces or edges chosen by meaning (normal direction, part, region, top/bottom, border, sharp, seam) on the mesh a node receives, and report what it matched. _Since 0.16.0._
 - [`model.texture`](commands/assets.md#modeltexture-modifies-state): Texture a model document: materials with tiling textures projected triplanar into the UV atlas, vertex colours, baked ambient occlusion and wear (worn edges, dirt in cavities) built from baked curvature and thickness, and decals; the result is a layered image document you can paint on. Returns the texture picture. _Since 0.16.0._
 - [`model.uv`](commands/assets.md#modeluv-modifies-state): Give a model document UVs (automatic unwrap, or box, cylinder, sphere and planar projections per part, packed into one texture at the style's texel density) and measure them; returns the UV layout picture. _Since 0.16.0._
+- [`model.variants`](commands/assets.md#modelvariants-modifies-state): Draw `count` variants of a model kit from a seed: each is its own small model document with the knob values set, plus a preview picture. _Not released yet._
 - [`music.arpeggio`](commands/assets.md#musicarpeggio-modifies-state): Make an arpeggio over a chord progression as note text, and optionally put it in a song. _Since 0.16.0._
 - [`music.bassline`](commands/assets.md#musicbassline-modifies-state): Make a bassline over a chord progression as note text, and optionally put it in a song. _Since 0.16.0._
 - [`music.check`](commands/assets.md#musiccheck-modifies-state): Find what is wrong in a song before listening: notes outside the key or the instrument's range, clashes, mud, silent tracks, loudness. _Since 0.16.0._
@@ -598,7 +599,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`review.info`](commands/review.md#reviewinfo): The manifest of one review sheet (items, facts, the choice) and its picture. _Since 0.18.0._
 - [`review.list`](commands/review.md#reviewlist): List the review sheets of the project, newest first, with what was picked. _Since 0.18.0._
 - [`review.pick`](commands/review.md#reviewpick-modifies-state): Record which numbered thumbnail of a review sheet the person chose, and move the other candidates' files away (the pick itself deletes nothing; review.cleanup deletes the dropped files after 7 days, or never with droppedDays 0). _Since 0.18.0._
-- [`review.sheet`](commands/review.md#reviewsheet-modifies-state): Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects) so a person can answer with one number. _Since 0.18.0._
+- [`review.sheet`](commands/review.md#reviewsheet-modifies-state): Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects, model variants) so a person can answer with one number. _Since 0.18.0._
 
 ### [scene](commands/scene.md)
 

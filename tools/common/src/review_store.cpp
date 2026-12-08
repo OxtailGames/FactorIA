@@ -452,6 +452,8 @@ std::string review_candidate_problem(const std::string& projectDir, const std::s
         if (!ends_with_text(key, ".prefab.json")) return "'" + *norm + "' is not a prefab (.prefab.json)";
     } else if (type == "vfx") {
         if (!ends_with_text(key, ".vfx.json")) return "'" + *norm + "' is not an effect (.vfx.json)";
+    } else if (type == "model") {
+        if (!ends_with_text(key, ".model.json")) return "'" + *norm + "' is not a model document (.model.json)";
     } else if (type == "vector") {
         if (!ends_with_text(key, ".svg")) return "'" + *norm + "' is not an SVG";
     } else if (type == "image") {

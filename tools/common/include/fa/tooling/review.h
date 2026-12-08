@@ -10,7 +10,7 @@
 //
 // manifest.json: { format, id, label, createdAt ("2026-11-06T12:00:00.000Z", from the engine's clock), createdUnix (seconds),
 //   engineVersion, columns, rows, thumbSize, picture: {path, width, height}, dropDir, items: [{n (1-based, the number printed
-//   on the sheet), type (image|scene|prefab|level|vector|vfx), label, source (the project file, "" for a level), candidate
+//   on the sheet), type (image|scene|prefab|level|vector|vfx|model), label, source (the project file, "" for a level), candidate
 //   (true: review.pick moves `source` away when another item is picked), ok, error?, info (the line under the thumbnail),
 //   numbers {...} (the same facts as numbers), thumb (path inside the sheet folder), cell {x,y,w,h}, picture {x,y,w,h} (pixels
 //   of sheet.png), spec (the item as it was asked, a level with its seed filled in)}], picked: null | {n, at, atUnix, who, note,
@@ -130,8 +130,8 @@ ReviewOutcome review_pick(const std::string& projectDir, const std::string& shee
 ReviewOutcome review_sheet(const std::string& projectDir, const Json& args);
 
 // Why review.pick may never move `rel` (a project-relative path) as a candidate of an item of type `type` (image, vector, scene,
-// prefab, vfx), or "" when it may: outside the project (absolute, "..", a link that leads out), not the kind of file the type
-// needs (.scene.json, .prefab.json, .vfx.json, .svg, a picture), factoria.json, assets.json, anything under .factoria/ or a
+// prefab, vfx, model), or "" when it may: outside the project (absolute, "..", a link that leads out), not the kind of file the type
+// needs (.scene.json, .prefab.json, .vfx.json, .model.json, .svg, a picture), factoria.json, assets.json, anything under .factoria/ or a
 // version-control folder, or the project's main scene. The paths are compared after normalizing (./, backslashes, case, a trailing dot
 // or space on Windows) and again by the file they really are (a link to a folder inside the project cannot dodge a rule). review.sheet asks it up front and review_pick asks it again for every file it is about to move, so a
 // hand-edited manifest cannot make a pick move a file it could not have been asked for.

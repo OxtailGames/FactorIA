@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,6 +22,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "assets_internal.h"
 #include "assets_shots.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/strings.h"
@@ -29,6 +31,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/tooling/model_bake.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/review.h"
 #include "headless_run.h"
@@ -90,13 +93,13 @@ double round2(double v) { return std::round(v * 100.0) / 100.0; }
 
 // ---- the request ---------------------------------------------------------------------------------------------------------------
 
-const std::vector<std::string> kTypeKeys = {"image", "scene", "prefab", "level", "vector", "vfx"};
-const std::vector<std::string> kItemKeys = {"image", "scene",     "prefab", "level", "vector", "vfx",
-                                            "label", "candidate", "steps",  "stage", "seeds",  "sampleScene"};
+const std::vector<std::string> kTypeKeys = {"image", "scene", "prefab", "level", "vector", "vfx", "model"};
+const std::vector<std::string> kItemKeys = {"image", "scene",     "prefab", "level", "vector", "vfx",         "model",
+                                            "label", "candidate", "steps",  "stage", "seeds",  "sampleScene", "knobs"};
 
 struct Item {
     int n = 0;           // 1-based number on the sheet (after a level's seeds are expanded)
-    std::string type;    // image | scene | prefab | level | vector | vfx
+    std::string type;    // image | scene | prefab | level | vector | vfx | model
     std::string source;  // the project file ("" for a level)
     std::string label;
     bool candidate = false;  // review.pick moves `source` away when another item is picked
@@ -104,8 +107,10 @@ struct Item {
     Json levelArgs;          // level: the arguments of tilemap.generate
     std::string
         levelScene;  // level: the scene the engine starts from when `sample` names an entity ("" = a stage with only a camera)
-    int steps = 2;        // scene: frames to run before the picture
-    std::string stage;    // vfx: the scene to play the effect in ("" = a plain dark stage)
+    int steps = 2;      // scene: frames to run before the picture
+    std::string stage;  // vfx: the scene to play the effect in ("" = a plain dark stage)
+    Json
+        knobs;  // model: the knob values drawn over the document's defaults ({name: value}; null = the document as it is)
     std::string pointer;  // "/items/3" in the request
     bool gpu() const { return type == "scene" || type == "prefab" || type == "vfx"; }
 };
@@ -185,7 +190,7 @@ std::string path_member(const std::string& projectDir, const Json& item, const s
 
 std::string base_label(const std::string& rel) {
     std::string name = fs::filename(rel);
-    for (const char* tail : {".scene.json", ".prefab.json", ".vfx.json"}) {
+    for (const char* tail : {".scene.json", ".prefab.json", ".vfx.json", ".model.json"}) {
         const std::string t = tail;
         if (name.size() > t.size() && to_lower(name).compare(name.size() - t.size(), t.size(), t) == 0)
             return name.substr(0, name.size() - t.size());
@@ -308,6 +313,9 @@ Request parse_request(const std::string& projectDir, const Json& a) {
                 "It is the number of frames the scene runs before the picture.");
         if (item.contains("stage") && type != "vfx")
             bad(pointer + "/stage", "`stage` belongs to a vfx item.", "It is the scene the effect plays in.");
+        if (item.contains("knobs") && type != "model")
+            bad(pointer + "/knobs", "`knobs` belongs to a model item.",
+                "It gives the document's knobs other values than their defaults: {\"width\": 4}.");
         if (item.contains("seeds") && type != "level")
             bad(pointer + "/seeds", "`seeds` belongs to a level item.",
                 "It makes one thumbnail per seed from the same arguments.");
@@ -444,10 +452,22 @@ Request parse_request(const std::string& projectDir, const Json& a) {
                                       {".prefab.json"});
         else if (type == "vector")
             base.source = path_member(projectDir, item, pointer, "vector", "an SVG", "assets/art/logo.svg", {".svg"});
+        else if (type == "model")
+            base.source = path_member(projectDir, item, pointer, "model", "a model document",
+                                      "assets/models/house.v1.model.json", {".model.json"});
         else
             base.source =
                 path_member(projectDir, item, pointer, "vfx", "an effect", "assets/vfx/hit.vfx.json", {".vfx.json"});
         base.spec = Json::object({{type, base.source}});
+        if (type == "model" && item.contains("knobs") && !item["knobs"].is_null()) {
+            if (!item["knobs"].is_object())
+                bad(pointer + "/knobs", "expected an object {knob: value}.",
+                    "Example: {\"width\": 4, \"palette\": \"timber\"}.");
+            if (!item["knobs"].empty()) {
+                base.knobs = item["knobs"];
+                base.spec["knobs"] = item["knobs"];
+            }
+        }
         if (type == "scene" && item.contains("steps")) {
             long steps = 0;
             if (!whole_number(item["steps"], 0, 600, steps))
@@ -757,6 +777,31 @@ Rendered render_image(const stdfs::path& file, const ImportLimits& limits) {
                               {"colorsCapped", capped},
                               {"transparentPercent", percent}});
     r.picture = std::move(*loaded);  // moved, not copied: the decoded picture can be 256 MB
+    return r;
+}
+
+// A model document drawn by the software view of model.preview, with its knob values (the document's, or the item's over them).
+Rendered render_model(const std::string& projectDir, const Item& item, int side) {
+    Rendered r;
+    try {
+        ModelThumbnail t = render_model_thumbnail(projectDir, item.source, item.knobs, side);
+        r.picture = std::move(t.picture);
+        std::string values;
+        for (auto it = t.knobs.begin(); it != t.knobs.end(); ++it) {
+            std::string text = it->is_string() ? it->get<std::string>() : it->dump();
+            if (it->is_number() && !it->is_number_integer()) text = std::format("{:.3g}", it->get<double>());
+            values += (values.empty() ? "" : ", ") + it.key() + " " + text;
+        }
+        r.info = values.empty() ? std::format("{} triangles", t.triangles)
+                                : std::format("{}; {} triangles", values, t.triangles);
+        r.numbers = Json::object({{"triangles", t.triangles},
+                                  {"sizeX", round2(t.size.x)},
+                                  {"sizeY", round2(t.size.y)},
+                                  {"sizeZ", round2(t.size.z)},
+                                  {"knobs", t.knobs}});
+    } catch (const CommandError& e) {
+        return failed_tile(e.what(), e.hint);
+    }
     return r;
 }
 
@@ -1266,6 +1311,8 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
             rendered[i] = render_image(project_file(projectDir, item.source), importLimits);
         else if (item.type == "vector")
             rendered[i] = render_vector(project_file(projectDir, item.source), layout.thumb, importLimits);
+        else if (item.type == "model")
+            rendered[i] = render_model(projectDir, item, layout.thumb);
         else
             continue;
         shrink(rendered[i]);
@@ -1474,6 +1521,84 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                       "Why this one was chosen, in the person's words.");
         options.note = a["note"].get<std::string>();
     }
+    // A model variant that is kept is baked in the same all-or-nothing change: the .glb and the recipe (with the knob values) are
+    // written after the other candidates moved, and put back when the manifest cannot be written.
+    struct BakeUndo {
+        std::string assetsText;
+        bool hadAssets = false;
+        std::string output;
+        bool hadOutput = false;
+    };
+    auto undoState = std::make_shared<BakeUndo>();
+    bool chosenIsModel = false;  // read before the pick; review_pick reads it again under the lock
+    if (ReviewOutcome peek = review_load(projectDir, sheet); peek.ok && peek.value.is_object()) {
+        const auto items = peek.value.find("items");
+        const auto meta = peek.value.find("meta");
+        const bool assetSheet = meta != peek.value.end() && meta->is_object() &&
+                                meta->value("kind", std::string()) == kReviewAssetCandidatesKind;
+        if (!assetSheet && items != peek.value.end() && items->is_array() && n >= 1 && n <= long(items->size()))
+            chosenIsModel = (*items)[std::size_t(n - 1)].value("type", std::string()) == "model";
+    }
+    if (chosenIsModel)
+        options.step.apply = [&projectDir, undoState](const Json&, const Json& chosen,
+                                                      const std::string&) -> ReviewOutcome {
+            ReviewOutcome out;
+            if (chosen.value("type", std::string()) != "model") return out;
+            const std::string source = chosen.value("source", std::string());
+            ModelKnobValues knobs;
+            if (const auto spec = chosen.find("spec"); spec != chosen.end() && spec->is_object())
+                if (const auto k = spec->find("knobs"); k != spec->end() && k->is_object()) {
+                    auto parsed = model_knob_values_from_json(*k, "/spec/knobs");
+                    if (parsed.ok()) knobs = *parsed;
+                }
+            const auto assetsFile = project_file(projectDir, "assets.json");
+            {
+                std::error_code ec;
+                if (stdfs::is_regular_file(assetsFile, ec)) {
+                    std::ifstream in(assetsFile, std::ios::binary);
+                    undoState->assetsText.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                    undoState->hadAssets = true;
+                }
+            }
+            ProjectRootGuard root(projectDir);
+            ModelBakeOptions bo;
+            bo.knobs = knobs;
+            bo.keepRecordedKnobs = false;
+            if (auto st = model_bake_status(projectDir, source); !st.output.empty()) {
+                undoState->output = st.output;
+                std::error_code ec;
+                undoState->hadOutput = stdfs::exists(project_file(projectDir, st.output), ec);
+            }
+            auto baked = bake_model_document(projectDir, source, bo);
+            if (!baked.ok()) {
+                out.ok = false;
+                out.code = "failed";
+                out.message =
+                    "review.pick: the kept model '" + source + "' could not be baked: " + baked.error().message;
+                out.hint = baked.error().hint.empty() ? "Nothing was changed." : baked.error().hint;
+                return out;
+            }
+            Json knobJson = Json::object();
+            for (const auto& [name, value] : baked->knobs) knobJson[name] = value;
+            out.value = Json::object({{"baked", Json::object({{"document", baked->document},
+                                                              {"output", baked->output},
+                                                              {"knobs", knobJson},
+                                                              {"bytes", baked->bytes}})}});
+            return out;
+        };
+    if (chosenIsModel)
+        options.step.undo = [&projectDir, undoState]() -> std::string {
+            std::string stuck;
+            std::error_code ec;
+            if (undoState->hadAssets) {
+                std::ofstream outFile(project_file(projectDir, "assets.json"), std::ios::binary | std::ios::trunc);
+                outFile << undoState->assetsText;
+                if (!outFile) stuck += "assets.json ";
+            }
+            if (!undoState->output.empty() && !undoState->hadOutput)
+                stdfs::remove(project_file(projectDir, undoState->output), ec);
+            return stuck.empty() ? std::string() : "Could not restore: " + stuck;
+        };
     ReviewOutcome o = review_pick(projectDir, sheet, n, options);
     if (!o.ok) throw_outcome(o);
     Json result = o.value;
@@ -1496,6 +1621,11 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                         "' (scene.spawn {prefab}); the other prefabs are in the dropped folder.");
     else if (type == "vfx")
         steps.push_back("Play '" + source + "' (vfx.play); vfx.review judges it with numbers.");
+    else if (type == "model")
+        steps.push_back("'" + source +
+                        "' was baked with the knob values of the sheet (`step.baked`: the .glb, and the "
+                        "recipe in assets.json records the knobs). Spawn it from that .glb; the other variants are in "
+                        "the dropped folder.");
     if (!result["dropped"].empty())
         steps.push_back("To bring a dropped candidate back, move the file from its `to` path to its `from` path (both "
                         "are listed in `dropped`).");
@@ -1568,24 +1698,27 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
         info.category = "review";
         info.readOnly = false;
         info.summary = "Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, "
-                       "vector art, effects) so a person can answer with one number.";
+                       "vector art, effects, model variants) so a person can answer with one number.";
         info.description =
             "Make the candidates, call review.sheet, show the picture to the person, ask for ONE number, "
             "then review.pick. Do not choose for them and do not show candidates one by one. Each item is an "
             "object with exactly one of image (a PNG/JPG/BMP/TGA), scene, prefab, level (the arguments of "
-            "tilemap.generate, with `seeds` next to it for one thumbnail per seed), vector (an .svg) or vfx "
-            "(a .vfx.json), plus an optional label and candidate. Every thumbnail carries its number (1..N, "
+            "tilemap.generate, with `seeds` next to it for one thumbnail per seed), vector (an .svg), vfx "
+            "(a .vfx.json) or model (a .model.json, with optional `knobs` over its defaults), plus an optional label "
+            "and candidate. Every thumbnail carries its number (1..N, "
             "in the item order), its label and one line of facts: an image its size, colors and how much is "
             "clear; a scene its entity count; a prefab its entities and size; a level its size, seed and "
             "tries; vector art its size, shapes and colors (counted from the file's text); an effect its "
-            "peak particles and length. Only files marked `candidate: true` are ever moved by review.pick; "
+            "peak particles and length; a model its knob values, triangles and size. Only files marked `candidate: "
+            "true` are ever moved by review.pick; "
             "a file not marked is never touched." FA_COMMAND_DETAILS
             "How each is drawn: images and vector art on the CPU as they are; a level on the CPU, one square "
             "per cell (letters on the squares when they are big enough); a scene is started and captured by "
             "the engine's renderer (`steps` frames in); a prefab is spawned on a plain stage and framed (2D "
             "from its visuals, 3D turned three quarters under a studio light); an effect is the MIDDLE "
             "picture of vfx.filmstrip (the label in its corner is its time), over a dark stage or your "
-            "`stage` scene. Scenes, prefabs and effects need a graphics device like assets.preview_in_scene; "
+            "`stage` scene; a model is drawn like model.preview (software, no GPU) with its knobs. Scenes, prefabs and "
+            "effects need a graphics device like assets.preview_in_scene; "
             "without one the whole command fails with no_gpu before anything is written (images, vector art "
             "and levels need none). An item that cannot be drawn (a corrupt image, a level the solver could "
             "not make) is a red tile that review.pick refuses; if none can be drawn nothing is written; a "
@@ -1640,8 +1773,9 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
         const Json itemSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
-             {"description", "One thing to show. Exactly one of image, scene, prefab, level, vector, vfx; label, "
-                             "candidate, steps, stage and seeds are the options."},
+             {"description",
+              "One thing to show. Exactly one of image, scene, prefab, level, vector, vfx, model; label, "
+              "candidate, steps, stage and seeds are the options."},
              {"properties",
               Json::object(
                   {{"image", prop("string", "Project path of a picture (PNG, JPG, BMP, TGA), drawn as it is.")},
@@ -1665,6 +1799,10 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
                    {"vfx",
                     prop("string",
                          "Project path of an effect (.vfx.json): the middle picture of vfx.filmstrip. Needs a GPU.")},
+                   {"model", prop("string", "Project path of a model document (.model.json), drawn like model.preview "
+                                            "(no GPU). model.variants makes such candidates.")},
+                   {"knobs", prop("object", "Model items: knob values over the document's defaults, {name: value}; "
+                                            "review.pick bakes the kept model with them.")},
                    {"label", prop("string", "Text printed next to the number (at most 80 characters). Default: the "
                                             "file name, or \"level seed N\".")},
                    {"candidate",
@@ -1754,8 +1892,11 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
             std::to_string(kReviewDroppedDays) +
             " days; droppedDays 0 keeps them), the result and the manifest list each move (from, to) and moving the "
             "file back undoes it. "
-            "What dropping means per item type: image, vector, scene, prefab and vfx items marked candidate: their "
-            "file moves; items not marked candidate and level items (no file): only recorded. The picked item's file "
+            "What dropping means per item type: image, vector, scene, prefab, vfx and model items marked candidate: "
+            "their "
+            "file moves; the picked model item is baked (model.bake with its knobs, so the recipe records them; "
+            "`step.baked`) in the same all-or-nothing change; items not marked candidate and level items (no file): "
+            "only recorded. The picked item's file "
             "stays where it is. A candidate that shares its file with the picked item, or was already gone, is left "
             "alone and reported in `warnings`; assets.json is not edited (it warns when it still lists a moved file). "
             "Every file is checked again before the first one moves (the manifest is a file anyone can edit): it must "

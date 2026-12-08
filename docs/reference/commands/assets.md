@@ -2093,7 +2093,7 @@ Build model documents into .glb files next to them (only the missing or stale on
 
 Capabilities: read, writeProject
 
-Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale document use them again, and a bake with no `knobs` goes back to the defaults. Example: {} or {"path":"assets/models/door.model.json"}
+Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale document use them again. A bake with no `knobs` keeps the values the last bake recorded; `knobs: {}` goes back to the defaults. Example: {} or {"path":"assets/models/door.model.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2101,7 +2101,7 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 | `force` | boolean | no | Bake documents that are fresh too. Default false. |
 | `dryRun` | boolean | no | List what would be baked and why, and write nothing. Default false. |
 | `overwrite` | boolean | no | Replace a file at the output that no model document baked. Default false. |
-| `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. model.info lists the knobs with their ranges. |
+| `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. Left out: the values the last bake recorded; {} bakes the defaults. model.info lists the knobs with their ranges. |
 
 ## `model.bake_impostor` (modifies state)
 
@@ -2466,6 +2466,30 @@ The same spec works on sdf organic shapes, whose default box uvs it replaces. Wi
 | `bake` | boolean | no | Bake the .glb again after a change. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
 | `picture` | boolean | no | Return the UV layout picture ($image). Default true. |
+
+## `model.variants` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Draw `count` variants of a model kit from a seed: each is its own small model document with the knob values set, plus a preview picture.
+
+Capabilities: read, writeProject
+
+A model document with `knobs` (docs/MODELING.md, "Knobs") is a kit. This draws `count` sets of knob values from `seed` (the same seed gives the same variants) and writes each as <name>.v<k>.model.json next to the document (or in `out`), with <name>.v<k>.preview.png: a document a game can bake as it is. Numbers are drawn between min and max (or `ranges`) and snapped to the step, choices uniformly, a colour from its choices or as a hue and brightness jitter of its default; a switch only varies when it is in `vary`. Duplicates are skipped. The result lists each variant's knob values and a ready `reviewSheet` for review.sheet. Example: {"path":"assets/models/house.model.json","count":6,"seed":3}
+
+`vary` (knob names) limits what changes; `ranges` ({knob: [min, max]}) narrows a number knob inside its declared range. A number knob whose default, min and max are whole numbers and has no `step` steps by 1. At most 24 variants a call; files of an earlier run are replaced only with overwrite true; dryRun writes nothing. The variant documents are ordinary model documents, so `factoria export` bakes the ones you leave: review.sheet with `candidate` items and review.pick keep one (baked, its knobs recorded in the recipe) and move the rest away.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document (with knobs), project-relative, under assets/, ending in .model.json. Path the command reads. |
+| `count` | integer | no | How many variants to draw. Default 4. |
+| `vary` | array | no | Names of the knobs to vary. Left out: every number, choice and colour knob (switches only when named). |
+| `ranges` | object | no | {knob: [min, max]}: narrows a number knob inside its declared range for this draw. |
+| `seed` | integer | no | The seed of the draw: the same seed gives the same variants. Default 1. |
+| `out` | string | no | Folder under assets/ for the variant files. Left out: the document's own folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preview` | boolean | no | Draw a preview picture (model.preview, 4 views) next to each variant. Default true. |
+| `dryRun` | boolean | no | Only list the variants that would be written. Default false. |
+| `overwrite` | boolean | no | Replace the files of an earlier run. Default false. |
 
 ## `music.arpeggio` (modifies state)
 
