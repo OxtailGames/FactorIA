@@ -313,9 +313,9 @@ out); `rig.info` lists the chains with their bones and length.
 - The skin of a part with chains does not use `heat`: its report says `method: "chain"`. Each vertex of the part follows only that
   part's chain bones and the `from` bone, never a limb or any other bone. It picks the strand (one chain of `count`) whose segments are
   nearest, and blends along that strand: each bone has full weight in the middle of its segment and fades into the next one over
-  one segment, and the `from` bone fades out over the first segment, so the roots of the hair stay with the head. No other part ever
+  one segment, and the `from` bone fades out over the first segment, so the root of the chain is all `from` and the hair stays with the head. No other part ever
   follows a chain bone. `parts.<part>.bone` still binds the part to the bone you name instead, and `skin3d.*` edits (set, add,
-  smooth, normalize, limit, mirror, which pairs `_l` and `_r` chain bones) work on chain bones like any other.
+  smooth, normalize, limit, mirror, which pairs `_l` and `_r` chain bones and maps a strand with no side, such as one of a skirt, to the strand of the same chain and segment on the other side of the symmetry plane). A `method` asked for such a part is not used, and the skin report's warnings say so work on chain bones like any other.
 
 The result of `rig.add_chain` ends with the SpringBones component to add to the entity.
 

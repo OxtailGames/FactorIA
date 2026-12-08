@@ -639,7 +639,9 @@ Json rig_add_chain_command(const std::string& projectDir, const Json& a) {
         for (int k = 2; k < 100 && c.name.empty(); ++k) {
             const std::string suffix = "_" + std::to_string(k);
             const std::string candidate = base.substr(0, kRigChainNameMax - suffix.size()) + suffix;
-            if (!templateChains.count(candidate)) c.name = candidate;
+            bool used = templateChains.count(candidate) > 0;
+            for (const RigChain& o : before.chains) used = used || rig_chain_name(o) == candidate;
+            if (!used) c.name = candidate;
         }
     }
     const std::string name = rig_chain_name(c);

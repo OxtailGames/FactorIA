@@ -120,6 +120,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
                               did_you_mean(part, namedParts) + " The parts of the model: " + join(namedParts, ", ") +
                                   ".");
     std::vector<PartPlan> plans;
+    std::vector<std::string> chainWarnings;
     for (const std::string& p : partNames) {
         PartPlan plan;
         plan.name = p;
@@ -152,7 +153,16 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
                 if (par >= 0 && !fit.bones[std::size_t(par)].secondary) chainMask.set(std::size_t(par));
             }
         const bool chainPart = chainMask.any() && plan.forced < 0;
-        if (chainPart) plan.method = "chain";
+        if (chainPart) {
+            if (requested != "auto" && requested != "chain")
+                chainWarnings.push_back(
+                    std::format("the part '{}' has chain bones, so it is weighted along its chains and the method "
+                                "\"{}\" asked for it is "
+                                "not used. Leave the method at \"auto\" for this part, or bind it to one bone with "
+                                "skin.parts.{}.bone.",
+                                p, requested, p));
+            plan.method = "chain";
+        }
         if (p.empty() && plan.method == "rigid" && plan.forced < 0 && plan.own.empty()) plan.method = "heat";
         RigBoneSet m;
         auto add_with_neighbours = [&](int b) {
@@ -190,6 +200,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
     RigSkinResult result;
     RigSkinReport& rep = result.report;
     rep.vertices = nv;
+    rep.warnings = chainWarnings;
     std::vector<Infl> W(nv);
     std::vector<char> fallbackUsed(nv, 0);  // the method gave nothing: the nearest bone was used
     Vec3 lo{}, hi{};
@@ -300,7 +311,9 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             if (from >= 0 && !fit.bones[std::size_t(from)].secondary && u < 1.0f)
                 w.push_back({std::uint16_t(from), 1.0f - u});
             for (int k = 0; k < n; ++k) {
-                const float h = 1.0f - std::fabs(uh - (float(k) + 0.5f));
+                float h = 1.0f - std::fabs(uh - (float(k) + 0.5f));
+                if (k == 0)
+                    h *= std::clamp(u, 0.0f, 1.0f);  // the first bone rises from 0 at the root: it is all `from` there
                 if (h > 1e-4f) w.push_back({std::uint16_t(row[std::size_t(k)]), h});
             }
             normalize_infl(w, 0.0f);

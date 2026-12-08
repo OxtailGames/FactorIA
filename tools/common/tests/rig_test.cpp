@@ -439,6 +439,9 @@ TEST_CASE("rig.add_chain: a part called like the template's own chain gets anoth
     p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "quadruped"}, {"bake", false}});
     const Json r = p.ok("rig.add_chain", {{"path", kRig}, {"part", "tail"}, {"from", "root"}, {"bake", false}});
     CHECK(r["chain"]["name"] == "tail_2");
+    // a second chain of the same part skips the name the document already uses
+    const Json r3 = p.ok("rig.add_chain", {{"path", kRig}, {"part", "tail"}, {"from", "root"}, {"bake", false}});
+    CHECK(r3["chain"]["name"] == "tail_3");
     const CommandResult named =
         p.call("rig.add_chain", {{"path", kRig}, {"part", "body"}, {"name", "tail"}, {"bake", false}});
     REQUIRE_FALSE(named.ok);
