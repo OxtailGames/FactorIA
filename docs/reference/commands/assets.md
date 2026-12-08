@@ -174,7 +174,7 @@ Reads the WAV at `path` (8, 16, 24 or 32-bit PCM or float, mono or stereo) and w
 
 ## `assets.directions_from_image` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Make walk sheets for every direction from ONE illustration, cleaned and checked against it.
 
@@ -999,7 +999,7 @@ Composites the layers of the image document at `path` (project-relative, ending 
 
 ## `image.clean_edges` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Remove the light or dark fringe along the edge of a cut-out sprite.
 
@@ -1046,7 +1046,7 @@ Writes a new image document at `path` (project-relative, ends in .image.json) wi
 
 ## `image.detect_pixel_grid`
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Find the pixel grid of art that was scaled up or generated at a high resolution (cell size, offset, confidence), or say there is none.
 
@@ -1759,7 +1759,7 @@ Shades the shape (the non-transparent pixels of the layer, or of the `selection`
 
 ## `image.remove_background` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Make the flat background of a picture transparent.
 
@@ -1850,7 +1850,7 @@ PERSISTENCE: the selection is saved as a grey PNG of the canvas at .factoria/sel
 
 ## `image.sheet_fix` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Fix a rough sprite sheet: feet on one baseline with no jitter, one uniform cell, retimed, wrong-facing frames flipped.
 
@@ -1878,7 +1878,7 @@ keepMotion true keeps a real walk across the cell and removes only one-frame jit
 
 ## `image.sheet_from_video` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Turn an imported video into a looping sprite sheet: sample frames, key the background, pick the loop.
 
@@ -2587,7 +2587,7 @@ The same spec works on sdf organic shapes, whose default box uvs it replaces. Wi
 
 ## `model.variants` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Draw `count` variants of a model kit from a seed: each is its own small model document with the knob values set, plus a preview picture.
 
@@ -4284,7 +4284,7 @@ JOINTS: a shape with the id <part>-pivot (or <part>_pivot) anywhere in the SVG m
 
 ## `vector.trace` (modifies state)
 
-Not released yet (on main after 0.46.0).
+Since 0.47.0.
 
 Trace a picture into an SVG: one filled group per colour, curves fitted to the outlines.
 
