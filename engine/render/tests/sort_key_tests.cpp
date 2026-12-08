@@ -418,6 +418,15 @@ TEST_CASE(
             r.subsurface = 0.5f;
             r.subsurfaceColor = Color{1.0f, 1.0f, 1.0f, 1.0f};
         },
+        // M82: the hair model's strength, shifts, secondary colour, wrap and flow-map switch.
+        [](MeshRenderer& r) { r.hair = 0.5f; },
+        [](MeshRenderer& r) { r.hairShift = 0.1f; },
+        [](MeshRenderer& r) { r.hairSecondaryShift = -0.3f; },
+        [](MeshRenderer& r) { r.hairSecondaryColor = Color{0.5f, 1.0f, 1.0f, 1.0f}; },
+        [](MeshRenderer& r) { r.hairSecondaryColor = Color{1.0f, 0.5f, 1.0f, 1.0f}; },
+        [](MeshRenderer& r) { r.hairSecondaryColor = Color{1.0f, 1.0f, 0.5f, 1.0f}; },
+        [](MeshRenderer& r) { r.hairWrap = 0.8f; },
+        [](MeshRenderer& r) { r.hairFlowMap = true; },
     };
     for (Setter set : setters) {
         for (bool keyed : {false, true}) {

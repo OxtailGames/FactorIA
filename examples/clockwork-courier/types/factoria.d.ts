@@ -8136,6 +8136,37 @@ declare module "factoria" {
      */
     anisotropyRotation: number;
     /**
+     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default.
+     * @since unreleased
+     */
+    hair: number;
+    /**
+     * Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since unreleased
+     */
+    hairShift: number;
+    /**
+     * Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since unreleased
+     */
+    hairSecondaryShift: number;
+    /**
+     * Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0.
+     * @since unreleased
+     */
+    get hairSecondaryColor(): Color;
+    set hairSecondaryColor(value: ColorLike);
+    /**
+     * How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since unreleased
+     */
+    hairWrap: number;
+    /**
+     * true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0.
+     * @since unreleased
+     */
+    hairFlowMap: boolean;
+    /**
      * Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own.
      * @since 0.33.0
      */
@@ -13121,7 +13152,7 @@ declare module "factoria" {
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -13174,6 +13205,11 @@ declare module "factoria" {
    * The native plugins of this game (factoria.json "plugins"): plugins.<plugin>.<function>(...args).
    */
   export interface PluginsAPI {
+    /**
+     * Native plugin 'apple' (not loaded when these typings were generated, so its functions are not listed: build it, then run `factoria api --dts` again; `factoria validate` says why it did not load).
+     */
+    readonly apple: {
+    };
     readonly [plugin: string]: Record<string, (...args: any[]) => any> | undefined;
   }
 }

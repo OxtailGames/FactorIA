@@ -194,6 +194,21 @@ the roughness and the strength, the tangent turned by the rotation. Specular: `f
 a dielectric. Defaults are bit-identical because the branches compare the exact defaults (`specular != 1 || ior != 1.5 || ...`),
 and ior 1.5 with specular 1 is F0 0.04 exactly.
 
+**Hair (M82).** The same machinery with one more lobe set. `Surface` gained `hair`, `hair_shift`, `hair_secondary_shift`,
+`hair_secondary_color`, `hair_wrap` and `hair_flow`; two more vec4 follow `fa_retro_b` in `fa_mesh_fs_params` (and its copy):
+`fa_layers_e` = hair, shift, secondary shift, wrap; `fa_layers_f` = secondary colour rgb, flow-map flag. `fill_layers` writes them (a
+MeshRenderer value not at its default replaces the model's, `MaterialLayers::hair*`, read from the material's `extras.factoriaHair` by
+`read_material_layers`, which takes the `cgltf_data` for it). `fa_layers_setup` turns on `L.on` and computes `L.ht`, the strand tangent
+made orthogonal to the normal, from `s.hair_flow` (the normal map's RG; with the flag on the normal map does not bend the normal) or from
+the mesh tangent turned by the rotation. `fa_hair_spec` is the lobe pair: for each of the two tangents `T' = normalize(T + N * shift)`
+the Kajiya-Kay term `sin = sqrt(1 - (T'.H)^2)` raised to an exponent from the roughness (`2/a2 - 2`, secondary a quarter of it, so
+broader), times Fresnel; the secondary is multiplied by `hair_secondary_color`. `fa_layers_light` mixes it with the GGX lobe by `hair`
+and wraps `n.l` by `hair_wrap * hair`; with `hair` 0 the expression of the other layers is untouched, so a mesh without hair is
+bit-identical. The sky reflection is bent along `L.ht` like the anisotropy. No new texture unit and no new shader variant: the flow map
+is read from the normal map, because the standard mesh has no free unit (GLES3 and D3D11 budgets). Tests: `material_layers_tests.cpp`
+("hair": off is bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material_layers.cpp` (the extras round trip),
+`sort_key_tests.cpp` (the fields are part of the batch and sort keys).
+
 **Image-based light (approximations).** Coat: the environment along the geometric normal at the coat's roughness, with F0 0.04 and
 `fa_env_brdf`. Sheen: the environment along the normal at the sheen roughness times `sheenColor` times `E`. Anisotropy: the reflection
 vector is bent toward the stretch direction (the bent normal of McAuley 2015) before the lookup, by `smoothstep(0, 0.25, roughness)`, so it follows the stretch only as the roughness grows. `occlusion` multiplies the base layer and the sheen, not the coat. None of them is energy-conserving beyond what the formulas

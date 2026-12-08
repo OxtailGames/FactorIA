@@ -3193,6 +3193,11 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     float coat = 0, coatRough = 0, sheenRough = 0, aniso = 0, rotation = 0, spec = 1, ior = 1.5f;
     float sheen[3] = {0, 0, 0}, specColor[3] = {1, 1, 1};
     float transmission = 0, thickness = 0, attDistance = 0, attColor[3] = {1, 1, 1};
+    // The hair shading (M82): its factors, clamped like the shader does; off (hair 0) on a material in error.
+    float hair = 0, hairShift = defaults.hairShift, hairShift2 = defaults.hairSecondaryShift,
+          hairWrap = defaults.hairWrap;
+    float hairColor[3] = {1, 1, 1};
+    bool hairFlow = false;
     if (!error) {
         auto pick = [&](float m, float def, float fromModel) { return (num(m, def) != def) ? num(m, def) : fromModel; };
         coat = std::clamp(pick(mr.clearcoat, defaults.clearcoat, g.clearcoat), 0.0f, 1.0f);
@@ -3214,6 +3219,20 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
         spec = std::clamp(pick(mr.specular, 1.0f, g.specular), 0.0f, 1.0f);
         for (int i = 0; i < 3; ++i) specColor[i] = g.specularColor[std::size_t(i)];
         // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
+        hair = std::clamp(pick(mr.hair, defaults.hair, g.hair), 0.0f, 1.0f);
+        hairShift = std::clamp(pick(mr.hairShift, defaults.hairShift, g.hairShift), -1.0f, 1.0f);
+        hairShift2 =
+            std::clamp(pick(mr.hairSecondaryShift, defaults.hairSecondaryShift, g.hairSecondaryShift), -1.0f, 1.0f);
+        hairWrap = std::clamp(pick(mr.hairWrap, defaults.hairWrap, g.hairWrap), 0.0f, 1.0f);
+        const bool mrHairColor = mr.hairSecondaryColor.r != defaults.hairSecondaryColor.r ||
+                                 mr.hairSecondaryColor.g != defaults.hairSecondaryColor.g ||
+                                 mr.hairSecondaryColor.b != defaults.hairSecondaryColor.b;
+        const Color hc = to_scene(mr.hairSecondaryColor, linear);
+        hairColor[0] = mrHairColor ? hc.r : g.hairSecondaryColor[0];
+        hairColor[1] = mrHairColor ? hc.g : g.hairSecondaryColor[1];
+        hairColor[2] = mrHairColor ? hc.b : g.hairSecondaryColor[2];
+        for (float& c : hairColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
+        hairFlow = mr.hairFlowMap || g.hairFlowMap;
         const PartTransmission pt = resolve_part_transmission(mr, part, linear);
         ior = pt.ior;
         transmission = pt.transmission;
@@ -3239,6 +3258,12 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     fu.fa_tr_a[1] = thickness;
     fu.fa_tr_a[2] = attDistance;
     for (int i = 0; i < 3; ++i) fu.fa_tr_b[i] = attColor[i];
+    fu.fa_layers_e[0] = hair;
+    fu.fa_layers_e[1] = hairShift;
+    fu.fa_layers_e[2] = hairShift2;
+    fu.fa_layers_e[3] = hairWrap;
+    for (int i = 0; i < 3; ++i) fu.fa_layers_f[i] = hairColor[i];
+    fu.fa_layers_f[3] = hairFlow ? 1.0f : 0.0f;
 }
 
 // The reflection part of the fragment parameters (mesh_common.glsl fa_atlas, fa_rpa_*, fa_rpb_*; docs/design/ARCHITECTURE_PROBES.md,

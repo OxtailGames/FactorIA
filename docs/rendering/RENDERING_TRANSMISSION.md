@@ -91,7 +91,7 @@ same code that plans the frame answers, so the view cannot disagree with what is
 (Shortened: the real answer lists every feature below.)
 
 - `features` lists every feature the material can use: `transmission` (the copy and its reductions, shared by every glass mesh of the frame, so the number is
-  what the first glass costs), `blended` (the phase, no pass), `multiPass` (a full shader's extra passes), `clearCoat`, `sheen`, `anisotropy` (a longer shader, no
+  what the first glass costs), `blended` (the phase, no pass), `multiPass` (a full shader's extra passes), `clearCoat`, `sheen`, `anisotropy`, `hair` (a longer shader, no
   pass) and `subsurface` (the sss draw, two blurs and the add: [Subsurface scattering](RENDERING_LIGHTING.md)). `cost` is `extraPass`, `phase` or `shader`;
   `active` says whether this entity uses it; `note` says why, in a sentence.
 - `extraPasses` sums the active ones. `summary` is one line the editor shows as it is: each active feature (with its passes), then the total.

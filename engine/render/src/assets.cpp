@@ -413,7 +413,7 @@ void prepare_layers(const cgltf_material* mat, const cgltf_data* data, const std
         LayerCache::Entry e;
         const std::string what = std::format(
             "{}: material '{}'", path, mat->name && *mat->name ? mat->name : std::format("#{}", mat - data->materials));
-        read_material_layers(*mat, what, e.layers, warnings);
+        read_material_layers(*mat, what, e.layers, warnings, data);
         LayerTextureRefs refs;
         auto ref = [&](const cgltf_texture_view& v, PreparedTextureRef& out) {
             if (v.texture && v.texture->image) out = image_ref(*v.texture->image, dir, limits);
