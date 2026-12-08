@@ -736,6 +736,7 @@ void Renderer::shutdown() {
         im.ramps.destroy();
         im.terrains.destroy();
         im.impostors.destroy();
+        im.clipMaterial.destroy();
         im.foliage.destroy();
         im.assets.reset();
         destroy_target(

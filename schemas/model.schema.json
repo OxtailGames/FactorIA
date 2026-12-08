@@ -415,6 +415,37 @@
             ],
             "description": "Alpha-blended (glass); the alpha of `color` and of vertex colours shows. Default false."
           },
+          "alphaMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "opaque",
+                  "blend",
+                  "clip"
+                ],
+                "description": "How alpha is used: \"opaque\" (default), \"blend\" (glass; the same as `blend: true`) or \"clip\" (leaves, hair cards, fences: the pixels whose alpha is below `alphaCutoff` are not drawn, and they cast no shadow; glTF alphaMode MASK)."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "How alpha is used: \"opaque\" (default), \"blend\" (glass; the same as `blend: true`) or \"clip\" (leaves, hair cards, fences: the pixels whose alpha is below `alphaCutoff` are not drawn, and they cast no shadow; glTF alphaMode MASK)."
+          },
+          "alphaCutoff": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "With alphaMode \"clip\": the alpha below which a pixel is cut away, 0..1. Default 0.5."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "With alphaMode \"clip\": the alpha below which a pixel is cut away, 0..1. Default 0.5."
+          },
           "mapping": {
             "anyOf": [
               {

@@ -685,10 +685,11 @@ gpu::Pipeline Gpu::quad_pipeline(const TargetFormat& format, bool depthTest, boo
 }
 
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
-                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod) {
+                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c) {
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
+    a2c = a2c && shader.id && !blended && format.samples > 1;
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
-                        (lod ? 0x10u : 0u),
+                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     if (shader.id)
@@ -729,6 +730,7 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
     // look at the camera unless it is double sided, because its back faces would refract the picture again over the front ones.
     d.cullMode = (doubleSided || (blended && !glass)) ? gpu::CullMode::None : gpu::CullMode::Back;
     d.faceWinding = gpu::FaceWinding::Ccw;
+    d.alphaToCoverageEnabled = a2c;
     d.label = "mesh";
     return find_or_make(key, format, d);
 }

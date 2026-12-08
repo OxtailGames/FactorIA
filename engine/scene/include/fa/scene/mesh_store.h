@@ -37,7 +37,10 @@ struct MeshMaterial {
     Color emissive{0, 0, 0, 1};      // emissive factor (rgb)
     bool doubleSided = false;        // draw back faces too
     bool blend = false;              // alpha-blended (drawn far to near with the other transparent meshes)
-    MaterialLayers layers;           // clear coat, sheen, anisotropy, specular, ior factors (KHR_materials_*; M73.6)
+    bool clip =
+        false;  // alphaMode "clip" (glTF MASK): pixels with alpha below `alphaCutoff` are not drawn; drawn with the opaque meshes
+    float alphaCutoff = 0.5f;  // 0..1: the alpha a clip material keeps (glTF alphaCutoff); meaningful when `clip`
+    MaterialLayers layers;     // clear coat, sheen, anisotropy, specular, ior factors (KHR_materials_*; M73.6)
 };
 
 // A run of the index list drawn with one material.
@@ -145,7 +148,7 @@ bool ray_hits_mesh(const MeshGeometry& g, Vec3 origin, Vec3 dir, float& t);
 // Reads the JSON form of a mesh (the arguments of the mesh.create / mesh.update commands): `positions`, `normals`, `uvs`,
 // `tangents`, `colors` each a flat list of numbers or a list of [x, y, z] (or {x, y, z}) entries; `indices` a flat list or
 // a list of [a, b, c] triangles; `submeshes` a list of { material, start?, count? } (material: a name or an object
-// { name, color, texture, metallic, roughness, emissive, doubleSided, blend }; start defaults to where the previous submesh
+// { name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }; start defaults to where the previous submesh
 // ends, count to the rest of the index list). Errors name the field and the entry.
 Result<MeshInput> mesh_input_from_json(const Json& args);
 // A material from its JSON form (a name, or the object above); `where` names it in errors.

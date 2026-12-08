@@ -336,7 +336,7 @@ anisotropic one.
 |---|---|
 | `hair` | 0..1 how much the hair model replaces the GGX highlight. 0 = off. |
 | `hairShift` | -1..1 where the primary, white highlight sits along the strand (negative toward the root, positive toward the tip). |
-| `hairSecondaryShift`, `hairSecondaryColor` | The same for the second highlight, which is sharper and tinted (a warm or coloured highlight is what makes dyed or dark hair read as hair). `hairSecondaryColor` is a linear colour, 0..4 per channel. |
+| `hairSecondaryShift`, `hairSecondaryColor` | The same for the second highlight, which is broader and tinted (a warm or coloured highlight is what makes dyed or dark hair read as hair). `hairSecondaryColor` is a linear colour, 0..4 per channel. |
 | `hairWrap` | 0..1 how far the diffuse light wraps past the terminator; it is scaled by `hair`, so a strength of 0 wraps nothing. |
 | `hairFlowMap` | The strand direction is read per pixel from the RG of the normal map (red along the tangent, green along the bitangent) instead of the mesh tangent, and the normal map no longer bends the normal. A flow map needs the normal map slot, so a part uses one or the other. A pixel of (0.5, 0.5) has no direction and keeps the mesh tangent turned by `anisotropyRotation`; where the map has a direction, the rotation does not turn it. |
 
@@ -345,6 +345,31 @@ A custom material's `surface()` writes `s.hair`, `s.hair_shift`, `s.hair_seconda
 From a glTF model the factors travel in the material's `extras`, `{"factoriaHair": {"strength", "shift", "secondaryShift",
 "secondaryColor": [r, g, b], "wrap", "flowMap"}}`; `mesh.save` writes them back when `strength` is above 0. A `MeshRenderer` hair field
 that is not at its default replaces the model's, like the other layers.
+
+### Cutouts: alphaMode clip (M82)
+
+A material of a model (glTF `alphaMode` `MASK`, a `mesh.save` or `*.model.json` material with `"alphaMode": "clip"`) can cut its holes by alpha:
+a pixel whose alpha (base colour x texture x vertex colour) is below `alphaCutoff` (0..1, default 0.5, glTF's own) is not drawn, in the
+colour image, in the shadow maps of the lights and in the depth and normal prepass, so a leaf card, a fence or a hair card throws the
+shadow of what is left of it. `alphaMode` is `opaque` (the default), `blend` (the same as `"blend": true`) or `clip`; a material that says
+`blend: true` and `alphaMode: "clip"` is refused, and `alphaCutoff` without `clip` is refused. A clip material is sorted and drawn with the opaque
+meshes (it writes depth), not with the blended ones.
+
+The edge is not a hard staircase:
+
+- Without MSAA, the band of alpha just above the cutoff (as wide as the alpha changes over one pixel, at least 0.02 of alpha) keeps a share of its
+  pixels, picked by the same ordered pattern the LOD fade uses (`fa_lod_dither`), so it is fixed in screen space and the temporal anti-aliasing
+  smooths it.
+- With MSAA (the camera's `sampleCount` above 1) the pipeline has alpha to coverage on and the pixel's coverage is the alpha measured against the
+  cutoff in screen space, so the edge is anti-aliased by the samples.
+- The shadow maps cut at `alphaCutoff` alone (no band), so the holes of a shadow do not shimmer. The depth prepass has no MSAA of its own: it
+  uses the dither band.
+
+The parts of a clip material that the `MeshRenderer` draws with the engine's own shading use a second compiled set of the standard programs
+(`mesh_clip.glsl`, with the cut), so an opaque or blended material keeps its early depth test and its pixels do not change. A material of
+its own (`MeshRenderer.material`) takes precedence: it cuts at its own `alphaMode "clip"` and `alphaCutoff` and keeps its hard cutoff. Limits: a clip part is not lightmapped (a baked
+lightmap does not know its holes), it is skipped by the subsurface pass, and when a blended mesh draws a clip part the part is cut but has no
+alpha to coverage. The ray traced shadows and reflections treat a clip part as a cutout instance, which they do not test per pixel.
 
 ### Layers from a glTF model
 

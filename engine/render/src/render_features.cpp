@@ -206,6 +206,10 @@ std::vector<FeatureDef> build_table() {
     t.push_back({"anisotropy", FeatureKind::Engine, kEveryGpu, "", nullptr,
                  "Anisotropic highlights: brushed metal, hair (MeshRenderer.anisotropy, glTF "
                  "KHR_materials_anisotropy), stretched along the mesh's tangent."});
+    t.push_back({"hair", FeatureKind::Engine, kEveryGpu, "", nullptr,
+                 "The hair shading model of the standard material (MeshRenderer.hair, glTF extras.factoriaHair): two "
+                 "shifted highlights along the strands, a tinted second one and a wrap of the diffuse light "
+                 "(docs/rendering/RENDERING_LIGHTING.md, \"Hair\")."});
     t.push_back({"transmission", FeatureKind::Engine, kEveryGpu, "", nullptr,
                  "Transmission and volume: glass and liquids that refract what is behind them "
                  "(MeshRenderer.transmission, thickness, "

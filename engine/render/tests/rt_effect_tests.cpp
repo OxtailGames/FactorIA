@@ -850,7 +850,12 @@ TEST_CASE("rt effect: only the sun's shadow factor of the lit shader takes the c
     const std::string beginBody = loopText.substr(begin, beginEnd - begin);
     CHECK(beginBody.find("fwidth(") != std::string::npos);
     CHECK(beginBody.find("fa_rt_slope =") != std::string::npos);
-    CHECK(glsl.find("fwidth(") == std::string::npos);  // no other derivative of the shadow code in this file
+    // No other derivative of the shadow code in this file: the cutout of the clip programs (fa_alpha_clip, M82) measures the alpha's
+    // change over a pixel, which has nothing to do with the shadows.
+    std::string withoutClip = glsl;
+    if (const std::size_t clip = withoutClip.find("float fa_alpha_clip("); clip != std::string::npos)
+        withoutClip.erase(clip, withoutClip.find("\n}\n", clip) - clip);
+    CHECK(withoutClip.find("fwidth(") == std::string::npos);
     // fa_ct_b.z is read in that function and in the local lights' fa_shadow_local_rt (M79-P2a-3) and nowhere else: the
     // maps' factor of a local light (fa_shadow_local) and the full shaders never see the mask or the min.
     const std::size_t local = glsl.find("float fa_shadow_local_rt(");

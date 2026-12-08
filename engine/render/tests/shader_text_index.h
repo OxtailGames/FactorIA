@@ -25,6 +25,7 @@
 #include "shaders/impostor.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
+#include "shaders/mesh_clip.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
 #include "shaders/post.glsl.h"
@@ -77,6 +78,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &light_glsl430_pack_texts,
     &mesh_glsl300es_pack_texts,
     &mesh_glsl430_pack_texts,
+    &mesh_clip_glsl300es_pack_texts,
+    &mesh_clip_glsl430_pack_texts,
     &motion_blur_glsl300es_pack_texts,
     &motion_blur_glsl430_pack_texts,
     &motion_object_glsl300es_pack_texts,
@@ -173,6 +176,12 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_prepass_skin_lod_shader_desc,
     &mesh_shadow_shader_desc,
     &mesh_shadow_skin_shader_desc,
+    &mesh_clip_mesh_shader_desc,
+    &mesh_clip_mesh_skin_shader_desc,
+    &mesh_clip_prepass_shader_desc,
+    &mesh_clip_prepass_skin_shader_desc,
+    &mesh_clip_shadow_shader_desc,
+    &mesh_clip_shadow_skin_shader_desc,
     &motion_blur_motion_shader_desc,
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,

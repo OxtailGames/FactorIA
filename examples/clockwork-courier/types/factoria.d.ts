@@ -3208,6 +3208,16 @@ declare module "factoria" {
      * @since 0.9.0
      */
     blend?: boolean;
+    /**
+     * "clip" cuts the pixels whose alpha (color x texture x vertex colors) is below alphaCutoff, in the picture, the shadows and the depth prepass (glTF alphaMode MASK); drawn with the opaque meshes, the edge dithered without MSAA and alpha-to-coverage with it. "blend" is blend: true; saying blend: true with another mode is an error. Default "opaque".
+     * @since unreleased
+     */
+    alphaMode?: "opaque" | "blend" | "clip";
+    /**
+     * 0 to 1: the alpha a clip material keeps (glTF alphaCutoff). Only with alphaMode "clip". Default 0.5.
+     * @since unreleased
+     */
+    alphaCutoff?: number;
   }
 
   /**
@@ -3263,7 +3273,7 @@ declare module "factoria" {
      */
     tangents?: number[] | Float32Array | number[][];
     /**
-     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
+     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
      * @since 0.9.0
      */
     colors?: number[] | Float32Array | number[][];
@@ -8136,7 +8146,7 @@ declare module "factoria" {
      */
     anisotropyRotation: number;
     /**
-     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default.
+     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material.
      * @since unreleased
      */
     hair: number;

@@ -49,6 +49,7 @@ struct Renderer::Impl::PartDraw {
     gpu::View
         lightmap{};  // the lightmap page of the entity (view 26 of the engine's program); id 0 = none, a white texel is bound
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
+    bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -3138,6 +3139,12 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     if (lacks) note_missing_channel(mi, part, lacks);
     d.error = mi.material && (!mi.material->ok || lacks);
     d.mat = mi.material && mi.material->ok && !lacks ? mi.material : nullptr;
+    // A part whose standard material has alphaMode "clip" (glTF MASK) is drawn with the engine's clip programs; a material of the
+    // MeshRenderer takes precedence (its own alphaMode decides). null when the GPU rejected them: the part is drawn opaque.
+    if (!d.mat && !d.error && part.alphaClip) {
+        d.mat = clipMaterial.get(gpu.device());
+        d.clip = d.mat != nullptr;
+    }
     d.tex = d.error ? white : mi.tex ? mi.tex : (part.texture ? part.texture : white);
     d.normal = d.error ? nullptr : (mi.normalTex ? mi.normalTex : part.normalTex);
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
@@ -3218,7 +3225,6 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
                                                             : g.anisotropyRotation;
         spec = std::clamp(pick(mr.specular, 1.0f, g.specular), 0.0f, 1.0f);
         for (int i = 0; i < 3; ++i) specColor[i] = g.specularColor[std::size_t(i)];
-        // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
         hair = std::clamp(pick(mr.hair, defaults.hair, g.hair), 0.0f, 1.0f);
         hairShift = std::clamp(pick(mr.hairShift, defaults.hairShift, g.hairShift), -1.0f, 1.0f);
         hairShift2 =
@@ -3233,6 +3239,7 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
         hairColor[2] = mrHairColor ? hc.b : g.hairSecondaryColor[2];
         for (float& c : hairColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
         hairFlow = mr.hairFlowMap || g.hairFlowMap;
+        // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
         const PartTransmission pt = resolve_part_transmission(mr, part, linear);
         ior = pt.ior;
         transmission = pt.transmission;
@@ -3251,9 +3258,11 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     fu.fa_layers_c[0] = spec;
     fu.fa_layers_c[1] = ior;
     fu.fa_layers_c[2] = error ? 0.0f : float(part.layersPacked);
-    fu.fa_layers_c[3] = 0.0f;
+    fu.fa_layers_c[3] = 0.0f;  // 1 = alpha to coverage on (the main pass sets it, see draw_meshes)
     for (int i = 0; i < 3; ++i) fu.fa_layers_d[i] = specColor[i];
-    fu.fa_layers_d[3] = 0.0f;
+    // The alphaCutoff of a part with alphaMode "clip" (read by the clip programs of mesh_clip.glsl only).
+    fu.fa_layers_d[3] =
+        !error && part.alphaClip && std::isfinite(part.alphaCutoff) ? std::clamp(part.alphaCutoff, 0.0f, 1.0f) : 0.0f;
     fu.fa_tr_a[0] = transmission;
     fu.fa_tr_a[1] = thickness;
     fu.fa_tr_a[2] = attDistance;
@@ -3930,18 +3939,18 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     const bool skinned = rep.anim && p.skinVb.id;
                     const PartDraw pd = part_draw(ctx, rep, p);
                     const MaterialProgram* prog =
-                        pd.mat ? &mat->programs[skinned ? kProgShadowSkin : kProgShadow] : nullptr;
+                        pd.mat ? &pd.mat->programs[skinned ? kProgShadowSkin : kProgShadow] : nullptr;
                     if (prog && !prog->shader.id) prog = nullptr;
                     if (mbu.active && !prog)
                         continue;  // the engine's shadow program cannot place what the buffers place
-                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, mat->extras())
+                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
                                          : gpu.shadow_pipeline(skinned));
                     gpu::Bindings b;
                     b.vertexBuffers[0] = p.vb;
                     b.vertexBuffers[1] = shadowInst;
                     b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
                     if (skinned) b.vertexBuffers[2] = p.skinVb;
-                    if (prog) bind_extras(b, *mat, p, ctx.shadowExtra, run.extra);
+                    if (prog) bind_extras(b, *pd.mat, p, ctx.shadowExtra, run.extra);
                     b.indexBuffer = p.ib;
                     b.indexBufferOffset = p.ibOffset;
                     if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
@@ -4320,24 +4329,24 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // such a part is off, gi_pixel_receiver_for asks the same question).
             if (!prepass_draws_part(mi, part, pd0, mbu)) continue;
             const MaterialProgram* custom =
-                pd0.mat ? &mat->programs[skinned ? kProgPrepassSkin : kProgPrepass] : nullptr;
+                pd0.mat ? &pd0.mat->programs[skinned ? kProgPrepassSkin : kProgPrepass] : nullptr;
             if (custom && !custom->shader.id) custom = nullptr;  // a twin made before the prepass: the engine's program
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
             cl.set_pipeline(gpu.prepass_pipeline(
                 pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
-                custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{}, backFaces,
+                custom ? custom->shader : gpu::Shader{}, custom ? pd0.mat->extras() : MeshExtras{}, backFaces,
                 mi.lodFade != 0.0f));  // the engine's program of a fading draw: with the dither
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
             b.vertexBuffers[1] = ctx.mainInst;
             b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
-            if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
+            if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
             // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
             // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
-            if (prepass_prev_attr(skinned, custom != nullptr, custom ? mat->extras() : MeshExtras{}) >= 0) {
+            if (prepass_prev_attr(skinned, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
                 b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
                 b.vertexBufferOffsets[kPrevModelBuffer] =
                     int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
@@ -4361,7 +4370,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // program has the previous model and the palette got a place in the image; otherwise its fragments write the sentinel.
             int palBase = -1;
             if (skinned && vel &&
-                prepass_prev_attr(true, custom != nullptr, custom ? mat->extras() : MeshExtras{}) >= 0) {
+                prepass_prev_attr(true, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
                 const auto at = ctx.prevPalBase.find(prev_palette_key(batch.rep, part.skin));
                 if (at != ctx.prevPalBase.end()) palBase = at->second;
             }
@@ -5245,8 +5254,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             cl.set_pipeline(gpu.mesh_pipeline(
                                 isBlend, part.doubleSided || (pd.mat && pd.mat->doubleSided), skinned,
                                 prog ? prog->shader : gpu::Shader{}, pd.mat ? pd.mat->extras() : MeshExtras{},
-                                isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material),
-                                mi.lodFade != 0.0f));  // the engine's program of a fading draw: the one with the dither
+                                isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
+                                // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
+                                // multisampled target
+                                pd.clip && gpu.scene_a2c(isBlend)));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;
@@ -5277,6 +5288,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (declares(prog, UB_mesh_fa_mesh_fs_params)) {
                             if (!fragmentMade) {
                                 fragmentParams = fill_fs(ctx, mi, part, pd, mbu, isBlend);
+                                // The clip programs read it: the pipeline has alpha to coverage on (mesh_pipeline), they write the coverage.
+                                if (pd.clip && gpu.scene_a2c(isBlend)) fragmentParams.fa_layers_c[3] = 1.0f;
                                 fragmentMade = true;
                             }
                             apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fragmentParams);
