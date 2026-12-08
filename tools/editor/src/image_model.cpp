@@ -1354,6 +1354,12 @@ ImageEditOutcome ImageModel::cut_out_layer(const char* command, const char* suff
     Json add = Json::object(
         {{"layer", Json::object({{"kind", "pixels"}, {"name", name}, {"source", file}})}, {"index", index}});
     if (!parent.empty()) add["parent"] = parent;
+    // The command draws the layer alone (opacity, blend and clip cleared), so the added layer takes them from the original:
+    // the result looks the same in the stack as the layer it replaces.
+    if (const Json* original = layer_json(selected_)) {
+        for (const char* key : {"opacity", "blend", "clip"})
+            if (original->is_object() && original->contains(key)) add["layer"][key] = (*original)[key];
+    }
     ImageEditOutcome out =
         run(label,
             {{command, Json::object({{"source", selected_}, {"out", file}})},

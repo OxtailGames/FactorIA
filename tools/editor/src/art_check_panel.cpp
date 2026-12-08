@@ -35,7 +35,9 @@ void Editor::draw_image_art_actions(ImageModel& m) {
     const bool haveLayer = m.layer(m.selected_layer()) != nullptr;
     const Json options = Json::object(
         {{"minCell", u.gridMinCell}, {"maxCell", u.gridMaxCell}, {"minConfidence", double(u.gridMinConfidence)}});
-    const std::string key = m.path() + "|" + m.selected_layer() + "|" + std::to_string(m.doc_revision());
+    // The shown grid belongs to the options it was found with: "Snap to grid" runs the search again with the current ones.
+    const std::string key =
+        m.path() + "|" + m.selected_layer() + "|" + std::to_string(m.doc_revision()) + "|" + options.dump();
     ImGui::PushID("artactions");
     ImGui::TextDisabled("On the selected layer:");
     ImGui::BeginDisabled(!editable || !haveLayer);
@@ -136,17 +138,21 @@ void Editor::draw_image_art_actions(ImageModel& m) {
                 "Grid: cells of %.4g x %.4g px, offset %.4g, %.4g, %d x %d art pixels, confidence %.2f (%s).",
                 g.cellWidth, g.cellHeight, g.offsetX, g.offsetY, g.columns, g.rows, g.confidence, g.method.c_str());
             at_track("img:art:grid");
-            ImGui::BeginDisabled(!editable);
+            const bool havePalette = !m.palette().entries.empty();
+            ImGui::BeginDisabled(!editable || !havePalette);
             if (ImGui::Button("Snap to grid")) {
                 const ImageEditOutcome out = m.to_pixel_art_auto(options);
                 image_edited(out);
                 u.artError = out.ok ? std::string() : out.error;
             }
-            at_track("img:art:snap", editable);
+            at_track("img:art:snap", editable && havePalette);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip(
-                    "Snaps the layer to this grid and makes the pixel art from it (the same as To pixel art (auto)).");
+                ImGui::SetTooltip(havePalette
+                                      ? "Snaps the layer to this grid and makes the pixel art from it (the same as To "
+                                        "pixel art (auto))."
+                                      : "The document has no palette to snap to: give it one first (the palette of "
+                                        "the document, or the project's style palette).");
         } else {
             ImGui::TextColored(kStatusWarn, "No pixel grid found.");
             at_track("img:art:nogrid");

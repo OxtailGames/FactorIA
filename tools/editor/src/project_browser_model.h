@@ -126,7 +126,7 @@ std::string trace_problem(std::string_view path, const TraceForm& f);
 
 // The lines a command's result shows in the popup (Preview) and the one-line summary after a real run. Read without trusting the
 // shape: a missing or mistyped key is skipped.
-std::vector<std::string> browser_action_preview(BrowserAction a, const Json& result);
+std::vector<std::string> browser_action_preview(BrowserAction a, const Json& result, const Json& args = Json());
 // What a real run wrote: "Wrote assets/walk_sheet.png (8 frames, 64 x 64 each)." The file written is `file` ("" when nothing was).
 std::string browser_action_done(BrowserAction a, const Json& result, std::string& file);
 // The first of the result's nextSteps ("" when it has none).

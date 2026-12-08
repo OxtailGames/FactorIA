@@ -35,7 +35,7 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   - a `.png`: **Fix sheet...** (`image.sheet_fix`: pivot at the feet, centre or kept, keep the walk's own motion, mirrored
     frames found automatically or off, the new speed, the grid when the picture has no `sheet` entry; it writes
     `<name>_fixed.png` and keeps the original. Saving over the picture itself needs the **Replace the original** box);
-  - a `.png`, `.jpg`, `.bmp` or `.tga`: **Trace to vector...** (`vector.trace`: colours, the smallest area kept, a **Pixel
+  - a `.png`, `.jpg`, `.jpeg`, `.bmp` or `.tga`: **Trace to vector...** (`vector.trace`: colours, the smallest area kept, a **Pixel
     art** button; it writes the SVG next to the picture and opens it in the Vector panel. A second trace of the same picture
     stops with the command's own "already exists" message until **Replace it if it exists** is ticked).
 

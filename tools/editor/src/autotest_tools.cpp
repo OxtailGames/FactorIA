@@ -351,6 +351,7 @@ void Editor::at_build_tools_script() {
             vector_ = VectorUi{};      // section J2: the Vector panel, its drawing and its tools are not carried over
             image_release_textures();  // section I2: the Image panel, its document and its tools are not carried over
             image_ = ImageUi{};
+            artCheck_ = ArtCheckUi{};  // the Art check window is not carried over either
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};
             projBrowser_.query = BrowserQuery{};
