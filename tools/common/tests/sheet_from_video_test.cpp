@@ -1,8 +1,10 @@
 // image.sheet_from_video and the functions under it (best_loop, key_clip_background; fa/tooling/sheet_tools.h, M81).
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <vector>
 
 #include "asset_test_helpers.h"
 #include "fa/tooling/sheet_tools.h"
@@ -64,6 +66,33 @@ TEST_CASE("best_loop: a cycle of 6 frames repeated twice gives one cycle with a 
     CHECK(loop->start == 0);
     CHECK(loop->end == 5);
     CHECK(loop->seamError == doctest::Approx(0.0));
+}
+
+TEST_CASE("best_loop: three exact cycles still give one cycle") {
+    std::vector<Image> frames;
+    for (int round = 0; round < 3; ++round)
+        for (int i = 0; i < 6; ++i) frames.push_back(bar_frame(i));
+    auto loop = best_loop(frames, 3);
+    REQUIRE(loop.ok());
+    CHECK(loop->end - loop->start + 1 == 6);
+    CHECK(loop->start == 0);
+    CHECK(loop->seamError == doctest::Approx(0.0));
+}
+
+TEST_CASE("best_loop: cycles seen through small noise still give one cycle") {
+    std::vector<Image> frames;
+    std::uint32_t state = 7u;
+    for (int round = 0; round < 3; ++round)
+        for (int i = 0; i < 6; ++i) {
+            Image f = bar_frame(i);
+            for (std::size_t k = 0; k < f.rgba.size(); k += 4)
+                for (std::size_t c = 0; c < 3; ++c) f.rgba[k + c] = noisy(f.rgba[k + c], state, 3);
+            frames.push_back(f);
+        }
+    auto loop = best_loop(frames, 3);
+    REQUIRE(loop.ok());
+    CHECK(loop->end - loop->start + 1 == 6);
+    CHECK(loop->seamError < 0.05);
 }
 
 TEST_CASE("best_loop: starts where the cycle comes round, and honours minLength") {
@@ -139,7 +168,7 @@ TEST_CASE("image.sheet_from_video: samples the fixture, bakes a sheet and record
     CHECK(r["written"] == true);
     CHECK(r["out"] == "assets/video/intro_sheet.png");
     CHECK(r["video"]["width"] == 64);
-    CHECK(r["sampled"]["frames"].get<int>() + 0 >= r["sampled"]["kept"].get<int>());
+    CHECK(r["sampled"]["frames"].get<int>() >= r["sampled"]["kept"].get<int>());
     CHECK(r["sampled"]["fps"].get<double>() == doctest::Approx(10.0));
     CHECK(r["sampled"]["frames"].get<int>() <= 13);
     const int frames = r["loop"]["frames"].get<int>();
@@ -198,18 +227,46 @@ TEST_CASE("image.sheet_from_video: frames sampled faster than the video repeat a
     CHECK(r["sheet"]["clips"][0]["fps"].get<double>() < 40.0);
 }
 
-TEST_CASE("image.sheet_from_video: background keying and the unflat border error, through the command") {
+TEST_CASE("image.sheet_from_video: background auto on a border that is not flat teaches, a given colour is used") {
     VideoProject p;
-    // the fixture's border is not one flat colour (or is): either way the answer teaches
+    // colors.mpg is colour bars: no colour covers half of the border
     CommandResult r = p.sheet({{"background", "auto"}, {"fps", 5}, {"dryRun", true}});
-    if (!r.ok) {
-        CHECK(p.message(r).find("background") != std::string::npos);
-    } else {
-        CHECK(r.result.contains("background"));
-        CHECK(r.result["background"]["measured"] == true);
-    }
-    CommandResult given = p.sheet({{"background", "#00ff00"}, {"fps", 5}, {"dryRun", true}});
-    if (given.ok) CHECK(given.result["background"]["colour"] == "#00ff00");
+    REQUIRE_FALSE(r.ok);
+    CHECK(p.message(r).find("/background") != std::string::npos);
+    CHECK(p.message(r).find("not one flat colour") != std::string::npos);
+    Json given = p.ok_sheet({{"background", "#00ff00"}, {"fps", 5}, {"dryRun", true}});
+    CHECK(given["background"]["colour"] == "#00ff00");
+    CHECK(given["background"]["measured"] == false);
+}
+
+TEST_CASE("image.sheet_from_video: fewer frames than minLoopFrames is the whole run, one frame is one frame") {
+    VideoProject p;
+    Json few = p.ok_sheet({{"fps", 1}, {"dryRun", true}});  // 2 frames, minLoopFrames 4
+    CHECK(few["loop"]["frames"] == 2);
+    CHECK(has_text(few["warnings"], "not more than `minLoopFrames`"));
+    CHECK_FALSE(has_text(few["warnings"], "No loop shorter"));
+
+    Json one = p.ok_sheet({{"fps", 5}, {"from", 0}, {"to", 0.1}, {"dryRun", true}});
+    CHECK(one["sampled"]["kept"] == 1);
+    CHECK(one["loop"]["frames"] == 1);
+    CHECK(one["sheet"]["frames"] == 1);
+    CHECK(one["sheet"]["clips"][0]["lastFrame"] == 0);
+}
+
+TEST_CASE("image.sheet_from_video: replacing a sheet that has an entry keeps the entry's other fields and drops its "
+          "analysis") {
+    VideoProject p;
+    p.ok_sheet({{"fps", 5}});
+    Json manifest = p.manifest();
+    manifest["assets"]["assets/video/intro_sheet.png"]["analysis"] = Json::object({{"opaque", true}});
+    manifest["assets"]["assets/video/intro_sheet.png"]["note"] = "keep";
+    write_all(p.file("assets.json"), manifest.dump(2));
+    Json again = p.ok_sheet({{"fps", 5}});
+    CHECK(again["written"] == true);
+    const Json entry = p.manifest()["assets"]["assets/video/intro_sheet.png"];
+    CHECK_FALSE(entry.contains("analysis"));
+    CHECK(entry.value("note", std::string()) == "keep");
+    CHECK(entry["sheet"] == again["sheet"]);
 }
 
 TEST_CASE("image.sheet_from_video: errors name the argument, the video's size and the fix") {

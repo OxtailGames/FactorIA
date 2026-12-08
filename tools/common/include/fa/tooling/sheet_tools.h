@@ -27,8 +27,9 @@ struct LoopChoice {
 };
 
 // The loop of at least `minLength` frames (1 or more) whose seam is the least visible: start..end where the frame after `end`
-// looks like `start` (the source went round once between them), so a clip that repeats its cycle gives one cycle. Among equal seams
-// (within 1e-6) the longest loop wins, then the earliest. The last frame of the run is never a loop's end (nothing follows it to
+// looks like `start` (the source went round once between them), so a clip that repeats its cycle gives one cycle. Among the loops
+// whose seam is within max(1e-4, 10% of the lowest seam) of the lowest one (the same cycle, repeated or seen through noise)
+// the SHORTEST wins, then the earliest; its own seam is reported. The last frame of the run is never a loop's end (nothing follows it to
 // compare), unless the whole run has fewer than `minLength` frames: then it is returned whole. Costs frames^2 frame_difference
 // calls, so reduce big pictures first. Fails (with the fix) when the frames are not all one size, or there are none.
 Result<LoopChoice> best_loop(std::span<const Image> frames, int minLength);

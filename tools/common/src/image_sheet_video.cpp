@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <iterator>
 #include <memory>
@@ -52,15 +53,25 @@ Result<LoopChoice> best_loop(std::span<const Image> frames, int minLength) {
                           "It is the fewest frames a loop may have, 1 or more.");
     const int n = int(frames.size());
     if (n <= minLength) return LoopChoice{0, n - 1, frame_difference(frames[std::size_t(n - 1)], frames[0])};
-    constexpr double kTie = 1e-6;
-    LoopChoice best;
-    bool have = false;
+    // Every candidate's seam first; the loops within `eps` of the lowest one are the same cycle (a clip that repeats it, or
+    // the same cycle seen through noise), and of those the SHORTEST wins: one step, not two.
+    std::vector<double> errors;
+    double lowest = 0;
     for (int start = 0; start < n; ++start)
         for (int end = start + minLength - 1; end + 1 < n; ++end) {
             const double err = frame_difference(frames[std::size_t(end + 1)], frames[std::size_t(start)]);
-            const bool better = !have || err < best.seamError - kTie ||
-                                (err <= best.seamError + kTie && end - start > best.end - best.start);
-            if (better) {
+            lowest = errors.empty() ? err : std::min(lowest, err);
+            errors.push_back(err);
+        }
+    const double eps = std::max(1e-4, 0.1 * lowest);
+    LoopChoice best;
+    bool have = false;
+    std::size_t k = 0;
+    for (int start = 0; start < n; ++start)
+        for (int end = start + minLength - 1; end + 1 < n; ++end) {
+            const double err = errors[k++];
+            if (err > lowest + eps) continue;
+            if (!have || end - start < best.end - best.start) {
                 best = LoopChoice{start, end, err};
                 have = true;
             }
@@ -159,8 +170,9 @@ using assets_detail::ink_box;
 using assets_detail::InkBox;
 using tooling_detail::arg_bool;
 
-constexpr int kMaxSampledFrames = 256;                // frames decoded from one video (a deterministic work cap)
-constexpr std::uint64_t kMaxWorkPixels = 1ull << 26;  // pixels held while sampling: frames x cropped picture (256 MB)
+constexpr int kMaxSampledFrames = 256;  // frames decoded from one video (a deterministic work cap)
+constexpr std::uint64_t kMaxWorkPixels =
+    1ull << 25;  // pixels held while sampling: frames x cropped picture (128 MB; keying holds a second copy)
 constexpr int kMaxSheetSide = 8192;
 constexpr std::uint64_t kMaxSheetPixels = 1ull << 25;
 constexpr double kDuplicate = 1e-4;  // frame_difference under which a frame is the same picture as the last kept one
@@ -427,7 +439,7 @@ Json image_sheet_from_video(const std::string& projectDir, const Json& a) {
         bo.colour = background;
         bo.tolerance = float(tolerance);
         auto keyed = key_clip_background(frames, bo);
-        if (!keyed.ok()) fail("invalid_argument", keyed.error().message, keyed.error().hint);
+        if (!keyed.ok()) arg_error(cmd, "/background", keyed.error().message, keyed.error().hint);
         backgroundInfo = Json::object({{"colour", hex_of(keyed->colour)},
                                        {"measured", !background.has_value()},
                                        {"coverage", round_to(double(keyed->coverage), 1000)}});
@@ -459,7 +471,12 @@ Json image_sheet_from_video(const std::string& projectDir, const Json& a) {
     const int length = end - start + 1;
     std::vector<Image> clip(std::make_move_iterator(frames.begin() + start),
                             std::make_move_iterator(frames.begin() + end + 1));
-    if (loopWanted && kept > 1 && length >= kept)
+    if (loopWanted && kept > 1 && kept <= minLoop)
+        warnings.push_back(
+            std::format("Only {} frames were kept, not more than `minLoopFrames` ({}), so the whole run is the "
+                        "clip and no loop was looked for. Sample a longer range (`from`/`to`) or a higher `fps`.",
+                        kept, minLoop));
+    else if (loopWanted && kept > 1 && length >= kept)
         warnings.push_back(std::format(
             "No loop shorter than the whole {}-frame run was found: the clip may not repeat. Look at the sheet with "
             "assets.preview_sheet, sample a longer range (`from`/`to`) or lower `minLoopFrames`.",
@@ -517,7 +534,7 @@ Json image_sheet_from_video(const std::string& projectDir, const Json& a) {
     }
 
     // The clip plays at the speed of the video: dropped duplicates were held frames, so the rate falls with them.
-    const double clipFps = std::clamp(round_to(fps * double(kept) / double(visited), 100), 1.0, 1000.0);
+    const double clipFps = std::clamp(round_to(fps * double(kept) / double(visited), 100), 0.01, 1000.0);
     assets_detail::SheetClip sc;
     sc.name = clipName;
     sc.firstFrame = 0;
@@ -541,7 +558,10 @@ Json image_sheet_from_video(const std::string& projectDir, const Json& a) {
         write_png_file(projectDir, outRel, sheetImage);
         {
             assets_detail::ProjectRootGuard root(projectDir);
-            auto r = assets::update_entry(outRel, [&](Json& e) { e["sheet"] = sheet; });
+            auto r = assets::update_entry(outRel, [&](Json& e) {
+                e.erase("analysis");  // the numbers of the old picture
+                e["sheet"] = sheet;
+            });
             if (!r.ok()) fail("failed", r.error().message, r.error().hint);
         }
         result["written"] = true;
@@ -599,22 +619,25 @@ void register_sheet_video_commands(CommandRegistry& registry, const std::string&
     info.summary =
         "Turn an imported video into a looping sprite sheet: sample frames, key the background, pick the loop.";
     info.description =
-        "Decodes an imported video (the MPEG-1 .mpg that assets.import makes; no ffmpeg is needed here) with the "
-        "engine's own decoder, so the same frames come out on every platform. It samples frames at `fps` between "
-        "`from` and `to`, crops them (`crop`), drops frames that repeat the last kept one, makes one background colour "
-        "transparent in all of them (`background`: \"auto\" measures it from the borders of every frame, or a colour "
-        "like \"#00ff00\"; the default \"none\" keeps the picture opaque), and picks the loop: the start..end whose "
-        "following frame looks most like its first, so a walk filmed for several steps gives one step (`minLoopFrames` "
-        "is the shortest allowed; `loop: false` keeps the whole run). The frames are trimmed to the box all of them "
-        "share, laid out in a grid and written as a PNG (`out`, default <video name>_sheet.png next to the video; an "
-        "existing file is replaced) with a `sheet` entry and one clip (`clip`, default the video's name) in "
-        "assets.json. The clip's fps is the sampling rate scaled by the share of frames kept, so it plays at the "
-        "video's speed. Result: the video, what was sampled and how many duplicates were dropped, the loop (start, "
-        "end, times, seam error, 0 is perfect) with a warning when the seam is poor, the background colour used, the "
-        "sheet, `$image` and nextSteps (assets.preview_sheet to look at it, image.sheet_fix to steady it). Limits: " +
-        std::to_string(kMaxSampledFrames) + " sampled frames and a sheet up to " + std::to_string(kMaxSheetSide) +
-        " px a side; the errors say which argument to lower. Example: "
-        "{\"path\":\"assets/video/walk.mpg\",\"fps\":12,\"background\":\"auto\",\"clip\":\"walk\"}.";
+        "Decodes an imported video (the .mpg that assets.import makes; no ffmpeg here) with the engine's own decoder: "
+        "samples frames at `fps` between `from` and `to`, crops (`crop`), drops repeated frames, keys one background "
+        "colour "
+        "out of all of them (`background`: \"auto\" measures it from the borders, or \"#00ff00\"; default \"none\"), "
+        "picks "
+        "the shortest loop that repeats best (`minLoopFrames`; `loop: false` keeps the whole run), trims to the common "
+        "box "
+        "and writes a PNG (`out`, default <video>_sheet.png) with a `sheet` entry and one clip (`clip`) in "
+        "assets.json. "
+        "The clip plays at the video's speed. Example: "
+        "{\"path\":\"assets/video/walk.mpg\",\"fps\":12,\"background\":\"auto\",\"clip\":\"walk\"}." FA_COMMAND_DETAILS
+        " Result: the video, what was sampled and how many duplicates were dropped, the loop (start, end, times, seam "
+        "error, 0 is perfect) with a warning when the seam is poor, the background colour used, the sheet, `$image` "
+        "and "
+        "nextSteps (assets.preview_sheet to look at it, image.sheet_fix to steady it). An existing `out` is replaced. "
+        "Limits: " +
+        std::to_string(kMaxSampledFrames) + " sampled frames, " + std::to_string(kMaxWorkPixels / 1000000) +
+        " million pixels held while sampling and a sheet up to " + std::to_string(kMaxSheetSide) +
+        " px a side; the errors say which argument to lower.";
     info.inputSchema = Json::parse(R"({
       "type":"object","required":["path"],
       "properties":{

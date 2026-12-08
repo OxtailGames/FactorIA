@@ -441,7 +441,8 @@ platform. `{"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"
    tolerant of MPEG block noise (`tolerance`, as in `image.remove_background`). The default `"none"` keeps the picture
    opaque.
 3. `loop` (default true) picks the part of the run that repeats best: the `start..end` (at least `minLoopFrames`) whose
-   following frame looks most like frame `start`, so a walk filmed for four steps gives one step. The result reports
+   following frame looks most like frame `start`. Among the loops whose seam is about as good as the best one (within
+   10% of it, or 0.0001), the shortest wins, so a walk filmed for four steps gives one step, with or without noise. The result reports
    `loop.start`, `end`, their times in the video and `seamError` (0 is a perfect seam), and warns when the seam is poor.
    `loop: false` keeps the whole run as a clip that does not repeat.
 4. The frames are trimmed to the box they all share, laid out in a grid (`columns`, default near-square) and written as
@@ -449,7 +450,7 @@ platform. `{"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"
    and one clip (`clip`, default the video's name) in `assets.json`.
 
 Limits, so a long or huge video fails at once and says what to lower: 256 sampled frames (`fps`, `from`, `to`), about
-64 million pixels held while sampling (`crop`), and a sheet of at most 8192 px a side. `dryRun` returns the sheet as
+about 33 million pixels held while sampling (keying holds a second copy for a moment) (`crop`), and a sheet of at most 8192 px a side. `dryRun` returns the sheet as
 `$image` and writes nothing. Look at the result with `assets.preview_sheet`; `image.sheet_fix` steadies a sheet whose
 feet jitter or whose timing is off.
 
