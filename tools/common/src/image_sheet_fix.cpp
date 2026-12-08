@@ -144,6 +144,20 @@ Result<SheetFixResult> fix_sheet(std::span<const Image> frames, const SheetFixOp
             hold[i] = o.holdFrames[i];
         }
     }
+    // The clip of every frame: the first range that holds it; frames in no range share one clip of their own.
+    std::vector<int> group(n, -1);
+    for (std::size_t c = 0; c < o.clips.size(); ++c) {
+        const auto [first, last] = o.clips[c];
+        if (first < 0 || last < first || std::size_t(last) >= n)
+            return bad("/clips/" + std::to_string(c),
+                       std::format("the range {}..{} is outside the {} frames.", first, last, n),
+                       "A clip is {first, last} with 0 <= first <= last < the number of frames.");
+        for (int i = first; i <= last; ++i)
+            if (group[std::size_t(i)] < 0) group[std::size_t(i)] = int(c);
+    }
+    std::vector<int> groupSize(o.clips.size() + 1, 0);  // the last slot is the frames of no clip
+    auto slot = [&](std::size_t i) { return std::size_t(group[i] < 0 ? int(o.clips.size()) : group[i]); };
+    for (std::size_t i = 0; i < n; ++i) ++groupSize[slot(i)];
     std::size_t outFrames = 0;
     for (int h : hold) outFrames += std::size_t(h);
     if (outFrames > kMaxFrames)
@@ -193,7 +207,7 @@ Result<SheetFixResult> fix_sheet(std::span<const Image> frames, const SheetFixOp
         for (std::size_t k = 0; k < live.size(); ++k) {
             std::vector<double> w;
             for (std::size_t j = (k ? k - 1 : 0); j <= std::min(live.size() - 1, k + 1); ++j)
-                w.push_back(m[live[j]].anchorX);
+                if (slot(live[j]) == slot(live[k])) w.push_back(m[live[j]].anchorX);  // never across a clip border
             target[live[k]] = median(w);
         }
     }
@@ -276,13 +290,15 @@ Result<SheetFixResult> fix_sheet(std::span<const Image> frames, const SheetFixOp
     }
 
     // The facing: a frame much closer to its neighbours when flipped faces the wrong way.
+    bool facingChecked = false;
     if (o.mirrorAuto && n >= 3) {
         std::vector<bool> flip(n, false);
         for (std::size_t i = 0; i < n; ++i) {
-            if (m[i].empty) continue;
+            if (m[i].empty || groupSize[slot(i)] < 3) continue;  // a clip of under 3 frames has nothing to compare with
+            facingChecked = true;
             std::vector<std::size_t> nb;
-            if (i > 0 && !m[i - 1].empty) nb.push_back(i - 1);
-            if (i + 1 < n && !m[i + 1].empty) nb.push_back(i + 1);
+            if (i > 0 && !m[i - 1].empty && slot(i - 1) == slot(i)) nb.push_back(i - 1);
+            if (i + 1 < n && !m[i + 1].empty && slot(i + 1) == slot(i)) nb.push_back(i + 1);
             if (nb.empty()) continue;
             const Image mirror = flipped(cells[i]);
             double d = 0, dm = 0;
@@ -328,9 +344,10 @@ Result<SheetFixResult> fix_sheet(std::span<const Image> frames, const SheetFixOp
     for (const Measure& e : m) empties += e.empty ? 1 : 0;
     if (empties > 0)
         rep.notes.push_back(std::format("{} frame(s) have no visible pixel and were left empty.", empties));
-    if (n < 3 && o.mirrorAuto)
+    if (!facingChecked && o.mirrorAuto)
         rep.notes.push_back(
-            "Facing was not checked: it compares each frame with its neighbours and needs 3 frames or more.");
+            "Facing was not checked: it compares each frame with its neighbours in its clip and needs a "
+            "clip of 3 frames or more.");
     for (std::size_t i = 0; i < n; ++i) {
         rep.firstOutput.push_back(int(res.frames.size()));
         for (int h = 0; h < hold[i]; ++h) res.frames.push_back(cells[i]);
@@ -351,7 +368,8 @@ struct SheetSource {
     Image image;
     int columns = 1, rows = 1, frameW = 0, frameH = 0, frames = 0, padding = 0;
     Json clips = Json::array();
-    Json pivot;  // the sheet's pivot, or null
+    Json pivot;                   // the sheet's pivot, or null
+    bool discardedEntry = false;  // columns / rows were passed and replaced an existing sheet entry
 };
 
 std::vector<Image> cut_frames(const SheetSource& s) {
@@ -399,12 +417,26 @@ SheetSource read_source(const std::string& projectDir, const Json& a, const std:
     const bool givenGrid = a.contains("columns") || a.contains("rows");
     if (entry.is_object() && entry.contains("sheet") && entry["sheet"].is_object() && !givenGrid) {
         const Json& sh = entry["sheet"];
-        s.columns = std::max(1, sh.value("columns", 1));
-        s.rows = std::max(1, sh.value("rows", 1));
-        s.frameW = sh.value("frameWidth", 0);
-        s.frameH = sh.value("frameHeight", 0);
-        s.padding = std::max(0, sh.value("padding", 0));
-        s.frames = sh.value("frames", s.columns * s.rows);
+        // Read the numbers bounded, so the products below cannot overflow.
+        auto bounded = [&](const char* key, long long def, long long lo, long long hi) -> int {
+            auto it = sh.find(key);
+            if (it == sh.end() || !it->is_number()) return int(def);
+            const double v = it->get<double>();
+            if (!(v >= double(lo) && v <= double(hi)))
+                fail("invalid_argument",
+                     std::format("/path: the sheet entry of '{}' has {} = {}, outside {} to {}.", rel, key, v, lo, hi),
+                     "Fix the entry with assets.slice_sheet, or pass columns and rows to this command.");
+            return int(v);
+        };
+        s.columns = std::max(1, bounded("columns", 1, 0, 16384));
+        s.rows = std::max(1, bounded("rows", 1, 0, 16384));
+        s.frameW = bounded("frameWidth", 0, 0, 16384);
+        s.frameH = bounded("frameHeight", 0, 0, 16384);
+        s.padding = bounded("padding", 0, 0, 4096);
+        s.frames = bounded("frames", (long long)s.columns * s.rows, 0, (long long)s.columns * s.rows);
+        // frameWidth / frameHeight 0 means: the cell is the image divided by the grid.
+        if (s.frameW == 0) s.frameW = s.image.width / s.columns - 2 * s.padding;
+        if (s.frameH == 0) s.frameH = s.image.height / s.rows - 2 * s.padding;
         if (sh.contains("clips") && sh["clips"].is_array()) s.clips = sh["clips"];
         if (sh.contains("pivot")) s.pivot = sh["pivot"];
     } else {
@@ -418,6 +450,7 @@ SheetSource read_source(const std::string& projectDir, const Json& a, const std:
                      "command.");
         s.columns = int_arg(a, "columns", 1, 1, 1024);
         s.rows = int_arg(a, "rows", 1, 1, 1024);
+        s.discardedEntry = entry.is_object() && entry.contains("sheet") && entry["sheet"].is_object();
         if (s.image.width % s.columns != 0)
             fail("invalid_argument",
                  std::format("/columns: {} does not divide the image width ({} px).", s.columns, s.image.width),
@@ -433,8 +466,8 @@ SheetSource read_source(const std::string& projectDir, const Json& a, const std:
     }
     const long long needW = (long long)s.columns * (s.frameW + 2 * s.padding);
     const long long needH = (long long)s.rows * (s.frameH + 2 * s.padding);
-    if (s.frameW < 1 || s.frameH < 1 || s.frames < 1 || s.frames > s.columns * s.rows || needW > s.image.width ||
-        needH > s.image.height)
+    if (s.frameW < 1 || s.frameH < 1 || s.frames < 1 || s.frames > (long long)s.columns * s.rows ||
+        needW > s.image.width || needH > s.image.height)
         fail("invalid_argument",
              std::format(
                  "/path: the sheet entry of '{}' ({} x {} cells of {}x{}, {} frames, padding {}) does not fit the "
@@ -480,19 +513,46 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
         if (!a[key].is_array())
             fail("invalid_argument", std::string("/") + key + ": must be an array with one number per frame.",
                  "For example [100,100,200,100].");
-        for (const Json& v : a[key]) {
+        for (std::size_t i = 0; i < a[key].size(); ++i) {
+            const Json& v = a[key][i];
             if (!v.is_number())
-                fail("invalid_argument", std::string("/") + key + ": every value must be a number.",
+                fail("invalid_argument", std::format("/{}/{}: must be a number.", key, i),
                      "For example [100,100,200,100].");
-            if (isMs)
+            if (isMs) {
                 o.durations.push_back(v.get<double>());
-            else
+            } else {
+                if (!v.is_number_integer())
+                    fail("invalid_argument",
+                         std::format("/{}/{}: must be an integer (a repeat count), got {}.", key, i, v.dump()),
+                         "Use whole numbers from 1 to 64, such as [1,1,3,1]; for times in milliseconds use "
+                         "`durations`.");
                 o.holdFrames.push_back(int(std::clamp(v.get<double>(), -1.0, 100000.0)));
+            }
         }
     }
 
     const SheetSource src = read_source(projectDir, a, *rel);
     if (!src.clips.empty() && src.clips[0].is_object()) o.baseFps = src.clips[0].value("fps", 10.0);
+    for (const Json& c : src.clips) {
+        if (!c.is_object()) continue;
+        const int first = std::clamp(c.value("firstFrame", 0), 0, src.frames - 1);
+        const int last = std::clamp(c.value("lastFrame", src.frames - 1), first, src.frames - 1);
+        o.clips.emplace_back(first, last);
+    }
+    Json warnings = Json::array();
+    if (!o.durations.empty() && o.fps <= 0) {
+        bool differ = false;
+        for (const Json& c : src.clips)
+            if (c.is_object() && std::fabs(c.value("fps", 10.0) - o.baseFps) > 1e-9) differ = true;
+        if (differ)
+            warnings.push_back(
+                std::format("The clips have different fps; `durations` were measured against the first clip's fps "
+                            "({}). Pass `fps` to measure them against one speed for every clip.",
+                            o.baseFps));
+    }
+    if (src.discardedEntry)
+        warnings.push_back("columns / rows were passed, so the clips and pivot of the sheet entry were not used and "
+                           "are not kept. Leave columns and rows out to keep them.");
     const std::vector<Image> frames = cut_frames(src);
     auto fixed = fix_sheet(frames, o);
     if (!fixed.ok()) fail("invalid_argument", fixed.error().message, fixed.error().hint);
@@ -511,7 +571,6 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
                          sheetH),
              "Lower padding, hold fewer frames, or fix the clips as separate sheets.");
 
-    Json warnings = Json::array();
     for (const std::string& note : rep.notes) warnings.push_back(note);
     // Clips keep their names; their ranges follow the frames when some were repeated.
     std::vector<assets_detail::SheetClip> clips;
@@ -548,7 +607,7 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
 
     std::string target = *rel;
     bool written = false;
-    if (!dryRun && rep.changed) {
+    if (rep.changed || a.contains("out")) {
         const stdfs::path sheetPath = fs::path_from_utf8(*rel);
         const std::string defaultOut = fs::path_to_utf8(
             sheetPath.parent_path() / fs::path_from_utf8(fs::path_to_utf8(sheetPath.stem()) + "_fixed.png"));
@@ -557,6 +616,9 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
             fail("invalid_argument", "/out: must be a project-relative .png path.",
                  "For example \"assets/hero_walk_fixed.png\".");
         check_write_target(projectDir, *outPath, kCommand, "out");
+        if (rep.changed) target = *outPath;
+    }
+    if (!dryRun && rep.changed) {
         Image packed;
         packed.width = int(sheetW);
         packed.height = int(sheetH);
@@ -570,10 +632,9 @@ Json fix_sheet_command(const std::string& projectDir, const Json& a) {
         }
         const auto png = encode_png(packed);
         std::string err;
-        if (!tooling_detail::write_file(assets_detail::project_write_file(projectDir, *outPath),
+        if (!tooling_detail::write_file(assets_detail::project_write_file(projectDir, target),
                                         std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
             fail("failed", err);
-        target = *outPath;
         written = true;
     }
     // The entry follows the pixels; a speed change alone rewrites only the entry (clip fps).
@@ -652,31 +713,22 @@ void register_sheet_fix_commands(CommandRegistry& registry, const std::string& p
     info.readOnly = false;
     info.summary = "Fix a rough sprite sheet: feet on one baseline with no jitter, one uniform cell, retimed, "
                    "wrong-facing frames flipped.";
-    info.description = "Cuts the sheet into its frames (the `sheet` entry of the asset in assets.json, or `columns` "
-                       "and `rows` for a plain PNG), "
-                       "then: (1) lines every frame up on one pivot: pivot \"feet\" (default) puts the lowest row with "
-                       "real ink (a stray pixel "
-                       "below the character does not count) on one baseline and the centre of the body near the feet "
-                       "on one column, using the "
-                       "median of the clip so the character does not wobble (keepMotion true keeps a real walk across "
-                       "the cell and only removes "
-                       "one-frame jitter); \"center\" lines up the middle of each ink box; \"keep\" moves nothing. (2) "
-                       "makes one uniform cell: "
-                       "the biggest ink after lining up, plus `padding`. (3) timing: `fps` for every clip, `durations` "
-                       "(milliseconds per frame) "
-                       "or `holdFrames` (repeat counts), which repeat frames in the sheet and move the clips' ranges "
-                       "with them. (4) facing: with "
-                       "mirror \"auto\" (default) each frame is compared with its neighbours and flipped when it is "
-                       "much closer to them "
-                       "mirrored (needs 3 frames or more; two wrong frames side by side are not found). A sheet that "
-                       "is already clean is not "
-                       "rewritten. The result lists, per frame, the offset it moved, the frames flipped, the new cell "
-                       "and the new `sheet` entry; "
-                       "clip names are kept. The fixed sheet is `out` (default <name>_fixed.png next to the image; the "
-                       "source is kept; `out` "
-                       "equal to `path` replaces it). dryRun reports without writing. Check the result with "
-                       "assets.preview_sheet. Example: "
-                       "{\"path\":\"assets/hero_walk.png\",\"pivot\":\"feet\",\"fps\":10}.";
+    info.description =
+        "Cuts the sheet into frames (the `sheet` entry of the asset, or `columns` and `rows` for a plain PNG), then: "
+        "(1) pivot: \"feet\" (default) puts the lowest row with real ink on one baseline and the body on one column, "
+        "so the character does not wobble; \"center\" lines up the middle of each ink box; \"keep\" moves nothing. "
+        "(2) one uniform cell: the biggest ink after lining up, plus `padding`. (3) timing: `fps` for every clip, "
+        "`durations` (ms per frame) or `holdFrames` (repeat counts); repeated frames move the clips' ranges. "
+        "(4) facing: mirror \"auto\" (default) flips a frame that is much closer to its neighbours mirrored "
+        "(clips of 3 frames or more). A clean sheet is not rewritten. The result lists the offset of each frame, "
+        "the frames flipped, the new cell and the new `sheet` entry; clip names are kept. Check it with "
+        "assets.preview_sheet. Example: "
+        "{\"path\":\"assets/hero_walk.png\",\"pivot\":\"feet\",\"fps\":10}." FA_COMMAND_DETAILS
+        "keepMotion true keeps a real walk across the cell and removes only one-frame jitter. Two wrong frames side "
+        "by side are not found. The fixed sheet is `out` (default <name>_fixed.png next to the image; the source is "
+        "kept; `out` equal to `path` replaces it); dryRun reports the same result, with the destination as `path`, "
+        "and writes nothing. Neighbours and keepMotion windows stay inside one clip. Docs: "
+        "docs/images/IMAGES_FRAMES_TILES.md, \"Fixing a rough sheet\".";
     info.inputSchema = Json::parse(R"({
       "type":"object","required":["path"],
       "properties":{
@@ -688,7 +740,7 @@ void register_sheet_fix_commands(CommandRegistry& registry, const std::string& p
         "fps":{"type":"number","exclusiveMinimum":0,"maximum":1000,"description":"New playback speed of every clip, in frames per second. With durations it is also the speed the durations are measured against (default: the first clip's fps, or 10)."},
         "durations":{"type":"array","items":{"type":"number","exclusiveMinimum":0,"maximum":60000},"description":"Milliseconds each frame shows, one per frame: a frame is repeated round(ms * fps / 1000) times, at least once. Not with holdFrames."},
         "holdFrames":{"type":"array","items":{"type":"integer","minimum":1,"maximum":64},"description":"How many times each frame is repeated, one per frame. Not with durations."},
-        "columns":{"type":"integer","minimum":1,"description":"For a PNG without a sheet entry: frames per row. Given, it replaces the sheet entry."},
+        "columns":{"type":"integer","minimum":1,"description":"For a PNG without a sheet entry: frames per row. Given, it replaces the sheet entry: its clips and pivot are dropped (a warning says so)."},
         "rows":{"type":"integer","minimum":1,"description":"For a PNG without a sheet entry: number of rows."},
         "frames":{"type":"integer","minimum":1,"description":"With columns / rows: how many cells are used, row by row (default all)."},
         "out":{"type":"string","x-fa-path":"write","description":"PNG to write (default <name>_fixed.png next to the image). Not written when the sheet needed no change."},

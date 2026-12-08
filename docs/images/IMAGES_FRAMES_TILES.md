@@ -249,7 +249,7 @@ than variations repeats an earlier one, and the result warns with the tiles affe
 Tile `s * variations + v` of the sheet is variation `v` of slot `s`, row by row, left to right: the numbering of the `Tilemap`
 autotile rules (docs/AI_GUIDE.md, section 9.8).
 
-### Fixing a rough sheet: `image.sheet_fix`
+### Fixing a rough sheet
 
 A sheet that came from an AI image, a video or a hand-cut grid usually plays with a wobble: the feet sit on a different row
 in every frame, the body drifts sideways, the cells are uneven, one frame faces the other way. `image.sheet_fix {path}` fixes
@@ -258,7 +258,7 @@ those four things in one call and keeps the clip names. `path` is an image with 
 
 - **One pivot.** `pivot: "feet"` (default) measures each frame's ink (pixels with alpha above 8): the baseline is the lowest row
   that has enough ink to be the ground (a stray pixel below the character is ignored) and the anchor is the centre of the ink
-  in the bottom quarter of the body. Every frame moves so its baseline and anchor are the same: the median of the clip, so a
+  in the bottom quarter of the body. Every frame moves so its baseline and anchor are the same: the median of the sheet, so a
   character that wobbles stands still. `keepMotion: true` follows a 3-frame median of the real positions instead, so a
   character that walks across the cell keeps walking and only the one-frame jitter goes. `pivot: "center"` lines up the
   middle of each ink box; `"keep"` moves nothing and only unifies the cell.
@@ -273,10 +273,12 @@ those four things in one call and keeps the clip names. `path` is an image with 
 - **Facing.** With `mirror: "auto"` (default) each frame is compared with its neighbours, as it is and flipped, on the
   aligned pictures; a frame that is much closer to them flipped (under 60% of the difference) is flipped, and the report lists
   the indices and the gain. It needs 3 frames or more, never flips a pose that is symmetric, and does not find two wrong
-  frames next to each other. `mirror: "off"` flips nothing.
+  frames next to each other. Neighbours (and the `keepMotion` window) stay inside one clip of the sheet entry, so a one-frame
+  clip is never judged against another clip. `mirror: "off"` flips nothing.
 
 The result lists, for every frame, the offset it moved (`offset: [x, y]`), `mirrored`, `hold`; the new `cell`, the `anchor`
-(column and baseline row of the new cell), the new `sheet` entry and `nextSteps`. `dryRun: true` reports and writes nothing.
+(column and baseline row of the new cell), the new `sheet` entry and `nextSteps`. `dryRun: true` reports the same result (with the `out` path it would write) and writes nothing. Passing `columns` or `rows`
+replaces the sheet entry for this call: its clips and pivot are not used, and a warning says so.
 Then look at it with `assets.preview_sheet`. Example:
 `{"path":"assets/hero_walk.png","pivot":"feet","fps":10,"holdFrames":[1,1,2,1,1,1]}`. In code, the same work is
 `fa::fix_sheet` (fa/tooling/sheet_tools.h).

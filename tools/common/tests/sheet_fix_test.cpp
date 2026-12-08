@@ -19,10 +19,10 @@ const Rgba kRed{255, 0, 0, 255}, kYellow{255, 255, 0, 255}, kBlue{0, 0, 255, 255
 Image walker(int ox, int oy, int phase, bool left = false, int w = 20, int h = 22) {
     Image im = make_image(w, h, kClear);
     const int bx = 3 + ox, by = 2 + oy;
-    fill_rect(im, bx + 7, by, 4, 4, kRed);                         // head, columns 7..10
+    fill_rect(im, bx + 7, by, 4, 4, kRed);                          // head, columns 7..10
     fill_rect(im, left ? bx + 4 : bx + 11, by + 1, 3, 3, kYellow);  // nose: 11..13 or the mirror 4..6
-    fill_rect(im, bx + 6, by + 4, 6, 8, kRed);                     // body 6..11
-    fill_rect(im, bx + 6, by + 12, 2, 4, kBlue);                   // legs 6..7 and 10..11, rows 12..15
+    fill_rect(im, bx + 6, by + 4, 6, 8, kRed);                      // body 6..11
+    fill_rect(im, bx + 6, by + 12, 2, 4, kBlue);                    // legs 6..7 and 10..11, rows 12..15
     fill_rect(im, bx + 10, by + 12, 2, 4, kBlue);
     if (phase == 0) fill_rect(im, bx + 4, by + 6, 2, 2, kYellow);  // an arm
     return im;
@@ -61,7 +61,8 @@ int ink_count(const Image& im) {
 int nose_side(const Image& im, int anchorX, int baselineY) {
     for (int y = 0; y < im.height; ++y)
         for (int x = 0; x < im.width; ++x)
-            if (get(im, x, y).g == 255 && get(im, x, y).r == 255 && get(im, x, y).b == 0 && y < baselineY - 10) return x - anchorX;
+            if (get(im, x, y).g == 255 && get(im, x, y).r == 255 && get(im, x, y).b == 0 && y < baselineY - 10)
+                return x - anchorX;
     return 0;
 }
 
@@ -111,7 +112,7 @@ TEST_CASE("fix_sheet: keepMotion keeps a real walk across the cell and removes t
     auto b = fix_sheet(frames, moving);
     REQUIRE(a.ok());
     REQUIRE(b.ok());
-    CHECK(feet_of(a->frames[0]).second == feet_of(a->frames[5]).second);  // stands still
+    CHECK(feet_of(a->frames[0]).second == feet_of(a->frames[5]).second);           // stands still
     CHECK(feet_of(b->frames[5]).second - feet_of(b->frames[0]).second >= 2 * 10);  // keeps walking
     CHECK(b->report.cellWidth > a->report.cellWidth);
 }
@@ -135,7 +136,8 @@ TEST_CASE("fix_sheet: frames of uneven sizes become one uniform cell, with paddi
     CHECK(r->report.sourceCellWidth == 14);
     CHECK(r->report.sourceCellHeight == 16);
     // The tallest ink is 13 rows (frame 2): the cell holds it, a gutter above and below, and every ink pixel is kept.
-    CHECK(r->report.cellHeight == 13 + 2);  // the feet are on one row; the tallest ink is 13 rows, plus a pixel above and below
+    CHECK(r->report.cellHeight ==
+          13 + 2);  // the feet are on one row; the tallest ink is 13 rows, plus a pixel above and below
     for (std::size_t i = 0; i < 3; ++i) CHECK(ink_count(r->frames[i]) == ink_count(frames[i]));
     CHECK(feet_of(r->frames[0]).first == feet_of(r->frames[2]).first);
 }
@@ -147,7 +149,8 @@ TEST_CASE("fix_sheet: one frame that faces the other way is found and flipped") 
     CHECK(r->report.mirrored == std::vector<int>{3});
     CHECK(r->report.frames[3].mirrored);
     CHECK(r->report.frames[3].mirrorGain > 0);
-    for (std::size_t i = 0; i < 6; ++i) CHECK(nose_side(r->frames[i], r->report.anchorX, r->report.baselineY) > 0);  // all face right now
+    for (std::size_t i = 0; i < 6; ++i)
+        CHECK(nose_side(r->frames[i], r->report.anchorX, r->report.baselineY) > 0);  // all face right now
 
     SheetFixOptions off;
     off.mirrorAuto = false;
@@ -236,21 +239,24 @@ TEST_CASE("image.sheet_fix: fixes a sheet with a sheet entry, keeps the clip nam
     Image sheet = make_image(20 * 6, 22, kClear);
     for (int i = 0; i < 6; ++i)
         for (int y = 0; y < 22; ++y)
-            std::copy_n(&frames[std::size_t(i)].rgba[std::size_t(y) * 20 * 4], 20 * 4, &sheet.rgba[(std::size_t(y) * 120 + i * 20) * 4]);
+            std::copy_n(&frames[std::size_t(i)].rgba[std::size_t(y) * 20 * 4], 20 * 4,
+                        &sheet.rgba[(std::size_t(y) * 120 + i * 20) * 4]);
     write_png(p.file("assets/hero.png"), sheet);
     p.ok("assets.slice_sheet", {{"path", "assets/hero.png"}, {"columns", 6}, {"rows", 1}});
     Json manifest = p.manifest();
-    manifest["assets"]["assets/hero.png"]["sheet"]["clips"] =
-        Json::array({Json::object({{"name", "walk"}, {"firstFrame", 0}, {"lastFrame", 5}, {"fps", 8}, {"loop", true}})});
+    manifest["assets"]["assets/hero.png"]["sheet"]["clips"] = Json::array(
+        {Json::object({{"name", "walk"}, {"firstFrame", 0}, {"lastFrame", 5}, {"fps", 8}, {"loop", true}})});
     write_all(p.file("assets.json"), manifest.dump(2));
 
-    const Json dry = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 2, 1, 1, 1, 1}}, {"dryRun", true}});
+    const Json dry =
+        p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 2, 1, 1, 1, 1}}, {"dryRun", true}});
     CHECK(dry["dryRun"] == true);
     CHECK(dry["written"] == false);
     CHECK_FALSE(p.exists("assets/hero_fixed.png"));
     CHECK(p.manifest()["assets"]["assets/hero.png"]["sheet"]["frames"] == 6);
 
-    const Json r = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 2, 1, 1, 1, 1}}, {"fps", 12}});
+    const Json r =
+        p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 2, 1, 1, 1, 1}}, {"fps", 12}});
     CHECK(r["changed"] == true);
     CHECK(r["written"] == true);
     CHECK(r["path"] == "assets/hero_fixed.png");
@@ -272,7 +278,8 @@ TEST_CASE("image.sheet_fix: a clean sheet is not rewritten; a plain PNG takes co
     Image sheet = make_image(20 * 4, 22, kClear);
     for (int i = 0; i < 4; ++i) {
         const Image f = walker(0, 0, i % 2);
-        for (int y = 0; y < 22; ++y) std::copy_n(&f.rgba[std::size_t(y) * 20 * 4], 20 * 4, &sheet.rgba[(std::size_t(y) * 80 + i * 20) * 4]);
+        for (int y = 0; y < 22; ++y)
+            std::copy_n(&f.rgba[std::size_t(y) * 20 * 4], 20 * 4, &sheet.rgba[(std::size_t(y) * 80 + i * 20) * 4]);
     }
     write_png(p.file("assets/clean.png"), sheet);
     const Json r = p.ok("image.sheet_fix", {{"path", "assets/clean.png"}, {"columns", 4}, {"rows", 1}});
@@ -305,6 +312,144 @@ TEST_CASE("image.sheet_fix: errors teach") {
     REQUIRE_FALSE(key.ok);
     CHECK(hint(key).find("fps") != std::string::npos);
 
-    auto both = p.call("image.sheet_fix", {{"path", "assets/plain.png"}, {"columns", 4}, {"durations", {1, 2, 3, 4}}, {"holdFrames", {1, 1, 1, 1}}});
+    auto both = p.call(
+        "image.sheet_fix",
+        {{"path", "assets/plain.png"}, {"columns", 4}, {"durations", {1, 2, 3, 4}}, {"holdFrames", {1, 1, 1, 1}}});
     REQUIRE_FALSE(both.ok);
+}
+
+namespace {
+
+// Writes `frames` side by side (each cell `cw` x `ch`, a transparent gutter of `pad` around every cell) and slices it.
+void put_sheet(AssetsProject& p, const std::string& rel, const std::vector<Image>& frames, int pad = 0,
+               bool zeroCell = false) {
+    const int cw = frames[0].width, ch = frames[0].height, n = int(frames.size());
+    const int sw = n * (cw + 2 * pad), sh = ch + 2 * pad;
+    Image sheet = make_image(sw, sh, kClear);
+    for (int i = 0; i < n; ++i)
+        for (int y = 0; y < ch; ++y)
+            std::copy_n(&frames[std::size_t(i)].rgba[std::size_t(y) * cw * 4], std::size_t(cw) * 4,
+                        &sheet.rgba[(std::size_t(y + pad) * sw + i * (cw + 2 * pad) + pad) * 4]);
+    write_png(p.file(rel), sheet);
+    p.ok("assets.slice_sheet", {{"path", rel}, {"columns", n}, {"rows", 1}});
+    if (zeroCell || pad > 0) {
+        Json m = p.manifest();
+        Json& e = m["assets"][rel]["sheet"];
+        e["padding"] = pad;
+        e["frameWidth"] = zeroCell ? 0 : cw;
+        e["frameHeight"] = zeroCell ? 0 : ch;
+        write_all(p.file("assets.json"), m.dump(2));
+    }
+}
+
+void set_clips(AssetsProject& p, const std::string& rel, const Json& clips) {
+    Json m = p.manifest();
+    m["assets"][rel]["sheet"]["clips"] = clips;
+    write_all(p.file("assets.json"), m.dump(2));
+}
+
+Json clip(const char* name, int a, int b, double fps) {
+    return Json::object({{"name", name}, {"firstFrame", a}, {"lastFrame", b}, {"fps", fps}, {"loop", true}});
+}
+
+}  // namespace
+
+TEST_CASE("fix_sheet: clips bound the facing check") {
+    std::vector<Image> frames;
+    for (int i = 0; i < 5; ++i) frames.push_back(walker(0, 0, i % 2, i == 2));
+    SheetFixOptions whole;
+    auto r0 = fix_sheet(frames, whole);
+    REQUIRE(r0.ok());
+    CHECK(r0->report.mirrored == std::vector<int>{2});
+    SheetFixOptions byClip;
+    byClip.clips = {{0, 1}, {2, 2}, {3, 4}};
+    auto r1 = fix_sheet(frames, byClip);
+    REQUIRE(r1.ok());
+    CHECK(r1->report.mirrored.empty());
+    SheetFixOptions bad;
+    bad.clips = {{0, 9}};
+    auto r2 = fix_sheet(frames, bad);
+    REQUIRE_FALSE(r2.ok());
+    CHECK(r2.error().message.find("/clips/0") != std::string::npos);
+}
+
+TEST_CASE("image.sheet_fix: dryRun resolves out; out equal to path replaces the source") {
+    AssetsProject p;
+    put_sheet(p, "assets/hero.png", jittery_walk());
+    const Json dry =
+        p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"out", "assets/custom.png"}, {"dryRun", true}});
+    CHECK(dry["path"] == "assets/custom.png");
+    CHECK_FALSE(p.exists("assets/custom.png"));
+    CHECK(p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"dryRun", true}})["path"] == "assets/hero_fixed.png");
+    auto bad = p.call("image.sheet_fix", {{"path", "assets/hero.png"}, {"out", "assets/x.jpg"}, {"dryRun", true}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(message(bad).find("/out") != std::string::npos);
+    auto escape = p.call("image.sheet_fix", {{"path", "assets/hero.png"}, {"out", "../x.png"}, {"dryRun", true}});
+    CHECK_FALSE(escape.ok);
+
+    const Json same = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"out", "assets/hero.png"}});
+    CHECK(same["path"] == "assets/hero.png");
+    CHECK(same["written"] == true);
+    CHECK_FALSE(p.exists("assets/hero_fixed.png"));
+    CHECK(p.manifest()["assets"]["assets/hero.png"]["sheet"] == same["sheet"]);
+}
+
+TEST_CASE("image.sheet_fix: clips, holds in a later clip, a gutter and a cell of 0 in the entry") {
+    AssetsProject p;
+    std::vector<Image> frames = jittery_walk();
+    frames[4] = make_image(20, 22, kClear);  // an empty frame
+    put_sheet(p, "assets/hero.png", frames, 2, true);
+    set_clips(p, "assets/hero.png", Json::array({clip("idle", 0, 1, 4), clip("walk", 2, 5, 8)}));
+    const Json r = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 1, 1, 3, 1, 1}}});
+    CHECK(r["changed"] == true);
+    CHECK(r["sheet"]["padding"] == 2);
+    CHECK(r["frames"][4]["empty"] == true);
+    const Json clips = r["sheet"]["clips"];
+    CHECK(clips[0]["name"] == "idle");
+    CHECK(clips[0]["lastFrame"] == 1);
+    CHECK(clips[1]["firstFrame"] == 2);
+    CHECK(clips[1]["lastFrame"] == 7);
+    CHECK(r["sheet"]["frames"] == 8);
+    const Image written = read_png(p.file("assets/hero_fixed.png"));
+    const int stride = r["sheet"]["frameWidth"].get<int>() + 4;
+    CHECK(written.width == r["sheet"]["columns"].get<int>() * stride);
+    // The gutter stays transparent.
+    for (int y = 0; y < written.height; ++y) CHECK(get(written, 0, y).a == 0);
+}
+
+TEST_CASE("image.sheet_fix: padding in the call and the sheet bounds") {
+    AssetsProject p;
+    put_sheet(p, "assets/hero.png", jittery_walk());
+    const Json r = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"padding", 3}, {"dryRun", true}});
+    const Json r0 = p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"dryRun", true}});
+    CHECK(r["cell"][0].get<int>() == r0["cell"][0].get<int>() + 6);
+    CHECK(r["cell"][1].get<int>() == r0["cell"][1].get<int>() + 6);
+    Json m = p.manifest();
+    m["assets"]["assets/hero.png"]["sheet"]["columns"] = 2000000000;
+    m["assets"]["assets/hero.png"]["sheet"]["frameWidth"] = 2000000000;
+    write_all(p.file("assets.json"), m.dump(2));
+    auto big = p.call("image.sheet_fix", {{"path", "assets/hero.png"}});
+    REQUIRE_FALSE(big.ok);
+    CHECK(message(big).find("outside") != std::string::npos);
+    CHECK(hint(big).find("slice_sheet") != std::string::npos);
+}
+
+TEST_CASE(
+    "image.sheet_fix: warnings for different fps and for columns that replace the entry; holdFrames must be whole") {
+    AssetsProject p;
+    put_sheet(p, "assets/hero.png", jittery_walk());
+    set_clips(p, "assets/hero.png", Json::array({clip("a", 0, 2, 8), clip("b", 3, 5, 12)}));
+    const Json d = p.ok("image.sheet_fix",
+                        {{"path", "assets/hero.png"}, {"durations", {100, 100, 100, 100, 100, 100}}, {"dryRun", true}});
+    CHECK(has_warning(d, "different fps"));
+    const Json d2 = p.ok(
+        "image.sheet_fix",
+        {{"path", "assets/hero.png"}, {"durations", {100, 100, 100, 100, 100, 100}}, {"fps", 10}, {"dryRun", true}});
+    CHECK_FALSE(has_warning(d2, "different fps"));
+    const Json g =
+        p.ok("image.sheet_fix", {{"path", "assets/hero.png"}, {"columns", 6}, {"rows", 1}, {"dryRun", true}});
+    CHECK(has_warning(g, "clips and pivot"));
+    auto frac = p.call("image.sheet_fix", {{"path", "assets/hero.png"}, {"holdFrames", {1, 1.5, 1, 1, 1, 1}}});
+    REQUIRE_FALSE(frac.ok);
+    CHECK(message(frac).find("/holdFrames/1") != std::string::npos);
 }

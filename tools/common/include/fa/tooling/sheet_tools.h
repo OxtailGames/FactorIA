@@ -4,6 +4,7 @@
 
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/image.h"
@@ -41,6 +42,11 @@ struct SheetFixOptions {
     int padding = 0;
     // Look for frames that face the other way and flip them ("auto"), or leave them ("off").
     bool mirrorAuto = true;
+    // The clips of the sheet as input frame ranges {first, last} (inclusive). The one-frame jitter smoothing of keepMotion and
+    // the facing check look at neighbours inside one clip only, never across a clip border (a frame in two clips belongs
+    // to the first; frames in none form one clip of their own). Empty: the whole sheet is one clip. The alignment itself
+    // puts every frame of every clip on the same baseline and column, so the cell is shared.
+    std::vector<std::pair<int, int>> clips;
     // The speed the sheet plays at after the fix, in frames per second; 0 keeps `baseFps`. Needed by `durations`.
     double fps = 0;
     // The speed the clips had (what `durations` are measured against when `fps` is 0).
