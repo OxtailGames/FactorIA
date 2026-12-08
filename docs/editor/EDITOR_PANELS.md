@@ -28,7 +28,22 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   `SpriteAnimator` plays it (same code: padding and a non-looping clip's last frame included), with the frame number and
   range. A picture without a `sheet` entry shows no strip.
 - **Right-click** a file: **Show in Finder** (Explorer, file manager), **Copy path**, **Delete...** (asks first, then `fs.delete`;
-  it is not an Undo step, the file is gone from disk).
+  it is not an Undo step, the file is gone from disk), and the art actions of its type, each a popup with the main options of
+  the command, **Preview** (the command's `dryRun`: it lists what it would do and writes nothing) and a button that runs it:
+  - a video (`.mpg`, `.mpeg`): **Make sprite sheet...** (`image.sheet_from_video`: frames per second, the best looping part,
+    the background to remove, where to save; the default is `<video>_sheet.png` next to the video);
+  - a `.png`: **Fix sheet...** (`image.sheet_fix`: pivot at the feet, centre or kept, keep the walk's own motion, mirrored
+    frames found automatically or off, the new speed, the grid when the picture has no `sheet` entry; it writes
+    `<name>_fixed.png` and keeps the original. Saving over the picture itself needs the **Replace the original** box);
+  - a `.png`, `.jpg`, `.bmp` or `.tga`: **Trace to vector...** (`vector.trace`: colours, the smallest area kept, a **Pixel
+    art** button; it writes the SVG next to the picture and opens it in the Vector panel. A second trace of the same picture
+    stops with the command's own "already exists" message until **Replace it if it exists** is ticked).
+
+  The command runs in a child `factoria` process (the same way as the Level generator's seed sheet), so the editor stays
+  responsive; the popup shows the time it has taken and a **Cancel**. When it finishes a notice says what was written and
+  the next step, the Project panel lists the new file, and a failure shows the command's own message and hint in the popup.
+  A result that arrives after you changed project is dropped. Without the `factoria` tool next to the editor the popup says
+  so and runs nothing.
 
 ## Image panel
 

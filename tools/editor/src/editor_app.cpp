@@ -668,10 +668,11 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
-        reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
-        sound_.player.reset();     // before the engine: it owns a voice of the mixer
-        music_.preview.reset();    // ...and so does the Music panel's preview
-        music_.model.reset();      // (its render worker is joined here)
+        reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
+        reset_review_state();    // the Review window's reader and its sheet of seeds stop; its pictures are freed
+        sound_.player.reset();   // before the engine: it owns a voice of the mixer
+        music_.preview.reset();  // ...and so does the Music panel's preview
+        music_.model.reset();    // (its render worker is joined here)
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -1139,6 +1140,7 @@ void Editor::on_frame(double dt) {
     time_ += dt;
     poll_disk_update();
     poll_recipe_sources();
+    poll_browser_action();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if (!pendingOpen_.empty() || pendingWelcome_) {
         std::string dir = std::move(pendingOpen_);

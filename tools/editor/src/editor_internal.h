@@ -926,7 +926,14 @@ public:
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
     void poll_recipe_sources();           // every frame (project_browser_panel.cpp): a recipe input saved on disk?
-    void draw_recipe_notice();            // "N assets out of date  [Regenerate] [Not now]"
+    // The right-click menu's art actions on a file (project_browser_actions.cpp): a popup with the command's options, Preview
+    // (dryRun) and Run, the command in a child process so the UI never waits for it.
+    void open_browser_action(BrowserAction a, const std::string& path);
+    void draw_browser_action_popup();
+    void start_browser_action(bool dryRun);
+    void poll_browser_action();   // every frame: the child's result
+    void reset_browser_action();  // project switch: stops the child, drops the popup and its result
+    void draw_recipe_notice();    // "N assets out of date  [Regenerate] [Not now]"
     void draw_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
     // Project panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
     std::string sheetPreviewPath_, sheetPreviewChoice_;
@@ -1405,6 +1412,8 @@ public:
     bool levelGenSampleStale_ =
         true;  // read the selection and the sample's Tilemap again (selection change, a command, an undo, a sample change)
     ProjectBrowser projBrowser_;
+    BrowserActionUi browserAct_;
+    ChildCommandJob browserJob_;
     bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
@@ -2088,6 +2097,7 @@ public:
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
+    void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);

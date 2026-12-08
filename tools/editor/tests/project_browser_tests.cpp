@@ -222,3 +222,184 @@ TEST_CASE("sheet preview: plays a clip like a SpriteAnimator (fps, loop, padding
     f = editor::sheet_preview_frame(*sheet, "nope", 0.15, 30, 10);  // an unknown name shows every frame
     CHECK(f.frame == 1);
 }
+
+TEST_CASE("project browser: a file gets the art actions of its type") {
+    using A = BrowserAction;
+    CHECK(browser_actions("assets/video/walk.mpg") == std::vector<A>{A::SheetFromVideo});
+    CHECK(browser_actions("assets/video/WALK.MPEG") == std::vector<A>{A::SheetFromVideo});
+    CHECK(browser_actions("assets/hero.png") == std::vector<A>{A::FixSheet, A::TraceToVector});
+    CHECK(browser_actions("assets/Hero.PNG") == std::vector<A>{A::FixSheet, A::TraceToVector});
+    CHECK(browser_actions("assets/art.jpg") == std::vector<A>{A::TraceToVector});
+    CHECK(browser_actions("assets/art.bmp") == std::vector<A>{A::TraceToVector});
+    CHECK(browser_actions("assets/blip.wav").empty());
+    CHECK(browser_actions("assets/hero.png.json").empty());
+    CHECK(browser_actions("assets.v2/hero").empty());  // a dot in a folder is not an extension
+    CHECK(browser_actions("scenes/main.scene.json").empty());
+    CHECK(std::string(browser_action_command(A::SheetFromVideo)) == "image.sheet_from_video");
+    CHECK(std::string(browser_action_command(A::FixSheet)) == "image.sheet_fix");
+    CHECK(std::string(browser_action_command(A::TraceToVector)) == "vector.trace");
+    CHECK(std::string(browser_action_label(A::FixSheet)) == "Fix sheet...");
+}
+
+TEST_CASE("project browser: the video popup builds image.sheet_from_video arguments") {
+    VideoSheetForm f;
+    Json a = video_sheet_args("assets/video/walk.mpg", f, false);
+    CHECK(a["path"] == "assets/video/walk.mpg");
+    CHECK(a["loop"] == true);
+    CHECK(a["minLoopFrames"] == 4);
+    CHECK(!a.contains("fps"));  // the video's own rate
+    CHECK(!a.contains("background"));
+    CHECK(!a.contains("out"));
+    CHECK(!a.contains("dryRun"));
+    f.fps = 12;
+    f.background = "auto";
+    f.out = "  assets/walk_sheet.png ";
+    f.minLoopFrames = 9999;  // clamped to the command's range
+    a = video_sheet_args("assets/video/walk.mpg", f, true);
+    CHECK(a["fps"] == 12.0);
+    CHECK(a["background"] == "auto");
+    CHECK(a["out"] == "assets/walk_sheet.png");
+    CHECK(a["minLoopFrames"] == 256);
+    CHECK(a["dryRun"] == true);
+    f.background = "colour";
+    f.colour = "#00FF00";
+    f.fps = 500;
+    a = video_sheet_args("v.mpg", f, false);
+    CHECK(a["background"] == "#00FF00");
+    CHECK(a["fps"] == 60.0);
+    CHECK(video_sheet_problem("v.mpg", f).empty());
+    f.colour = "green";
+    CHECK(video_sheet_problem("v.mpg", f).find("/background") == 0);
+    f.background = "none";
+    f.out = "walk.gif";
+    CHECK(video_sheet_problem("v.mpg", f).find("/out") == 0);
+}
+
+TEST_CASE("project browser: the sheet popup builds image.sheet_fix arguments and refuses to replace the picture by "
+          "accident") {
+    SheetFixForm f;
+    Json a = sheet_fix_args("assets/hero_walk.png", f, false);
+    CHECK(a["path"] == "assets/hero_walk.png");
+    CHECK(a["pivot"] == "feet");
+    CHECK(!a.contains("mirror"));  // auto is the command's default
+    CHECK(!a.contains("keepMotion"));
+    CHECK(!a.contains("out"));
+    CHECK(!a.contains("columns"));
+    f.pivot = "center";
+    f.mirror = false;
+    f.keepMotion = true;
+    f.fps = 10;
+    f.columns = 6;
+    f.rows = 1;
+    a = sheet_fix_args("assets/hero_walk.png", f, true);
+    CHECK(a["pivot"] == "center");
+    CHECK(a["mirror"] == "off");
+    CHECK(a["keepMotion"] == true);
+    CHECK(a["fps"] == 10.0);
+    CHECK(a["columns"] == 6);
+    CHECK(a["rows"] == 1);
+    CHECK(a["dryRun"] == true);
+    f.pivot = "sideways";  // anything else is the default
+    CHECK(sheet_fix_args("a.png", f, false)["pivot"] == "feet");
+
+    SheetFixForm g;
+    CHECK(sheet_fix_problem("assets/hero.png", g).empty());
+    g.out = "assets/hero.png";
+    CHECK(sheet_fix_problem("assets/hero.png", g).find("/out") == 0);  // the picture itself
+    g.out = "Assets\\HERO.PNG";                                        // the same file on Windows and macOS
+    CHECK(!sheet_fix_problem("assets/hero.png", g).empty());
+    g.replaceSource = true;
+    CHECK(sheet_fix_problem("assets/hero.png", g).empty());
+    g.replaceSource = false;
+    g.out = "assets/hero_fixed.png";
+    CHECK(sheet_fix_problem("assets/hero.png", g).empty());
+    g.out = "assets/hero_fixed.jpg";
+    CHECK(!sheet_fix_problem("assets/hero.png", g).empty());
+    g.out.clear();
+    g.columns = 4;  // rows missing
+    CHECK(sheet_fix_problem("assets/hero.png", g).find("/columns") == 0);
+    CHECK(!sheet_fix_args("assets/hero.png", g, false).contains("columns"));
+}
+
+TEST_CASE("project browser: the trace popup builds vector.trace arguments") {
+    TraceForm f;
+    Json a = trace_args("assets/art/hero.png", f, false);
+    CHECK(a["image"] == "assets/art/hero.png");
+    CHECK(a["colours"] == 8);
+    CHECK(a["minArea"] == 4);
+    CHECK(a["preview"] == false);
+    CHECK(!a.contains("out"));
+    CHECK(!a.contains("overwrite"));
+    CHECK(!a.contains("dryRun"));
+    f.colours = 500;
+    f.minArea = 1;
+    f.out = "assets/art/hero_trace.svg";
+    f.overwrite = true;
+    a = trace_args("assets/art/hero.png", f, true);
+    CHECK(a["colours"] == 64);
+    CHECK(a["minArea"] == 1);
+    CHECK(a["out"] == "assets/art/hero_trace.svg");
+    CHECK(a["overwrite"] == true);
+    CHECK(a["dryRun"] == true);
+    CHECK(trace_problem("a.png", f).empty());
+    f.out = "hero.png";
+    CHECK(trace_problem("a.png", f).find("/out") == 0);
+}
+
+TEST_CASE("project browser: results of the art commands become popup lines and a toast") {
+    const Json fix =
+        Json::parse(R"({"path":"assets/hero_fixed.png","changed":true,"written":false,"dryRun":true,"pivot":"feet",
+        "cell":[20,24],"sourceCell":[16,16],"mirrored":[3],
+        "frames":[{"index":0,"offset":[1,-2]},{"index":3,"offset":[0,0],"mirrored":true}],
+        "warnings":["a warning"],"nextSteps":["Nothing was written (dryRun)."]})");
+    const std::vector<std::string> lines = browser_action_preview(BrowserAction::FixSheet, fix);
+    REQUIRE(lines.size() >= 5);
+    CHECK(lines[0] == "Would write assets/hero_fixed.png (pivot feet).");
+    CHECK(lines[1] == "New cell 20 x 24 px (was 16 x 16).");
+    CHECK(lines[2] == "Mirrored frames: 3.");
+    CHECK(lines[3] == "Frame offsets (frame: dx,dy): 0: 1,-2; 3: 0,0.");
+    CHECK(lines[4] == "Warning: a warning");
+    CHECK(lines.back() == "Next: Nothing was written (dryRun).");
+
+    const Json clean = Json::parse(R"({"path":"a.png","changed":false,"pivot":"feet","mirrored":[]})");
+    CHECK(browser_action_preview(BrowserAction::FixSheet, clean).front().find("needs no change") != std::string::npos);
+
+    const Json video =
+        Json::parse(R"({"wouldWrite":"assets/walk_sheet.png","sampled":{"fps":12,"kept":20,"duplicatesDropped":2},
+        "loop":{"enabled":true,"start":3,"end":10,"frames":8,"startTime":0.25,"endTime":0.833,"seamError":0.0123},
+        "frameSize":[32,48],"imageSize":[128,96],"background":{"colour":"#00ff00"}})");
+    const std::vector<std::string> v = browser_action_preview(BrowserAction::SheetFromVideo, video);
+    REQUIRE(v.size() == 5);
+    CHECK(v[0] == "Would write assets/walk_sheet.png and its sheet entry.");
+    CHECK(v[1] == "Sampled at 12.00 fps: 20 frames kept, 2 repeated ones dropped.");
+    CHECK(v[2].find("Loop found: 8 frames (3 to 10") == 0);
+    CHECK(v[3] == "Each frame is 32 x 48 px; the sheet is 128 x 96 px.");
+
+    const Json trace =
+        Json::parse(R"({"width":16,"height":16,"colours":3,"paths":5,"nodes":40,"colourMatch":0.987,"path":"a.svg"})");
+    const std::vector<std::string> t = browser_action_preview(BrowserAction::TraceToVector, trace);
+    CHECK(t[1] == "3 colours, 5 paths, 40 nodes.");
+    CHECK(t[2] == "Colour match 98.7% of the pixels.");
+
+    // A result of the wrong shape never throws and says nothing.
+    CHECK(browser_action_preview(BrowserAction::FixSheet, Json::array()).empty());
+    CHECK(browser_action_preview(BrowserAction::SheetFromVideo, Json::parse(R"({"sampled":5,"loop":"x"})")).size() <=
+          2);
+
+    std::string file;
+    CHECK(browser_action_done(BrowserAction::TraceToVector, Json::parse(R"({"written":"a.svg","paths":5,"nodes":40})"),
+                              file) == "Wrote a.svg (5 paths, 40 nodes).");
+    CHECK(file == "a.svg");
+    CHECK(browser_action_done(BrowserAction::FixSheet,
+                              Json::parse(R"({"path":"b.png","written":true,"mirrored":[1,2]})"),
+                              file) == "Wrote b.png (2 frames mirrored).");
+    CHECK(file == "b.png");
+    browser_action_done(BrowserAction::FixSheet, Json::parse(R"({"path":"b.png","written":false,"changed":false})"),
+                        file);
+    CHECK(file.empty());
+    CHECK(browser_action_done(BrowserAction::SheetFromVideo,
+                              Json::parse(R"({"out":"w.png","loop":{"frames":8},"frameSize":[4,5]})"),
+                              file) == "Wrote w.png (8 frames, 4 x 5 px each).");
+    CHECK(browser_action_next_step(Json::parse(R"({"nextSteps":[1,"Look at it."]})")) == "Look at it.");
+    CHECK(browser_action_next_step(Json::array()).empty());
+}
