@@ -518,6 +518,7 @@ void build_palette(Animator& a) {
         }
     }
     rt.pose = pose;
+    rt.solvedPose = pose;  // IK3D replaces it when it solves; SpringBones starts from it
     animator_apply_pose(a, pose);
 }
 
@@ -536,6 +537,7 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
             out.push_back(globals[std::size_t(s.joints[j])] * s.inverseBind[j]);
     }
     a.palette = a.skinPalettes.empty() ? std::vector<Mat4>{} : a.skinPalettes[0];
+    ++rt.poseSerial;
 }
 
 namespace {

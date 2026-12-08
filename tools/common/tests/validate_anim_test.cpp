@@ -112,16 +112,16 @@ const char* kBox = R"({"format":"factoria.model/1","nodes":[
   {"op":"box","size":[0.14,0.9,0.14],"position":[-0.11,0.45,0],"part":"leg_r"}]})";
 
 // A project with a baked humanoid (assets/models/hero.rig.glb) and a "hero" entity that shows it with an Animator and optionally an IK3D.
-stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const char* ik3d = nullptr) {
+stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const char* ik3d = nullptr,
+                             const char* spring = nullptr, const char* model = kBox, const char* tmpl = "humanoid") {
     REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
     const stdfs::path dir = tmp.path / "game";
     CommandRegistry registry;
     register_asset_commands(registry, dir.string());
-    testing::write_all(dir / "assets/models/hero.model.json", kBox);
-    const CommandResult made = registry.call(
-        "rig.create",
-        Json::parse(
-            R"({"path":"assets/models/hero.rig.json","model":"assets/models/hero.model.json","template":"humanoid"})"));
+    testing::write_all(dir / "assets/models/hero.model.json", model);
+    Json createArgs = Json::parse(R"({"path":"assets/models/hero.rig.json","model":"assets/models/hero.model.json"})");
+    createArgs["template"] = tmpl;
+    const CommandResult made = registry.call("rig.create", createArgs);
     REQUIRE_MESSAGE(made.ok, made.error.dump());
     auto scene = load_json_file((dir / "scenes/main.scene.json").string());
     REQUIRE(scene.ok());
@@ -129,6 +129,7 @@ stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const cha
         R"({"id":"hero","name":"hero","components":{"MeshRenderer":{"mesh":"assets/models/hero.rig.glb"},"Animator":{"model":"assets/models/hero.rig.glb"}}})");
     hero["components"]["Animator"]["clips"] = Json::parse(clips);
     if (ik3d) hero["components"]["IK3D"] = Json::parse(ik3d);
+    if (spring) hero["components"]["SpringBones"] = Json::parse(spring);
     (*scene)["entities"].push_back(hero);
     REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
     return dir;
@@ -136,6 +137,10 @@ stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const cha
 
 const char* kGoodClip3D = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
   {"bone":"spine_1","keys":[{"t":0,"value":[0,0,0]},{"t":0.5,"value":[10,0,0]},{"t":1,"value":[0,0,0]}]}]})";
+
+const char* kTailBox = R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.2,0.2,0.4],"position":[0,0.5,0.2],"part":"body"},
+  {"op":"box","size":[0.1,0.1,2.0],"position":[0,0.5,-1.0],"part":"tail"}]})";
 
 }  // namespace
 
@@ -308,4 +313,49 @@ TEST_CASE("validate: a sound that exists only as its .qoa twin is not reported m
     }
     CHECK_FALSE(step);
     CHECK(gone);
+}
+
+TEST_CASE(
+    "validate: SpringBones needs a model with chains, and its chains and colliders are checked against its bones") {
+    {  // a tail model: the chain and its collider bone exist
+        testing::TempDir tmp;
+        const stdfs::path dir = make_rig_project(
+            tmp, R"({})", nullptr,
+            R"({"stiffness":0.4,"chains":[{"root":"tail","damping":0.3}],"colliders":[{"bone":"root","radius":0.2}]})",
+            kTailBox, "tail");
+        const ValidationReport r = validate_project(dir.string());
+        for (const auto& e : r.errors) MESSAGE(e.to_string());
+        CHECK(r.ok);
+    }
+    testing::TempDir tmp;
+    const stdfs::path dir =
+        make_rig_project(tmp, R"({})", nullptr,
+                         R"({"chains":[{"root":"tial"}],"colliders":[{"bone":"hed","radius":0.1}]})", kTailBox, "tail");
+    ValidationReport r = validate_project(dir.string());
+    CHECK_FALSE(r.ok);
+    const ValidationIssue* root = find_in(r.errors, "scenes/main.scene.json", "tial");
+    REQUIRE(root);
+    CHECK(root->pointer.find("/components/SpringBones/chains/0/root") != std::string::npos);
+    CHECK(root->hint.find("tail") != std::string::npos);
+    const ValidationIssue* bone = find_in(r.errors, "scenes/main.scene.json", "hed");
+    REQUIRE(bone);
+    CHECK(bone->pointer.find("/components/SpringBones/colliders/0/bone") != std::string::npos);
+
+    // a humanoid marks no chain: with `chains` empty there is nothing to spring, and the message says how to make a chain
+    testing::TempDir tmp2;
+    const stdfs::path dir2 = make_rig_project(tmp2, R"({})", nullptr, R"({})");
+    r = validate_project(dir2.string());
+    const ValidationIssue* none = find_in(r.errors, "scenes/main.scene.json", "no chain bones");
+    REQUIRE(none);
+    CHECK(none->hint.find("rig.add_chain") != std::string::npos);
+
+    // a SpringBones whose entity has no Animator
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"lonely","name":"lonely","components":{"SpringBones":{}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    r = validate_project(dir.string());
+    const ValidationIssue* lonely = find_in(r.errors, "scenes/main.scene.json", "needs an Animator");
+    REQUIRE(lonely);
+    CHECK(lonely->message.find("lonely") != std::string::npos);
 }

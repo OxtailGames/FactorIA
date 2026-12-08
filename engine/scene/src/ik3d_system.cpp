@@ -382,6 +382,7 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         const bool wanted = ik->enabled && ik->weight > 0.0f && ik->solvers.is_array() && !ik->solvers.empty();
         if (!wanted) {
             if (ik->rt.started) {  // the last step drew a solved pose: draw the animated one again
+                an->rt.solvedPose = an->rt.pose;
                 animator_apply_pose(*an, an->rt.pose);
                 ik->rt = {};
                 ik->status = Json::array();
@@ -553,6 +554,7 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         }
         ik->rt.started = true;
         ik->status = status;
+        an->rt.solvedPose = pose;
         animator_apply_pose(*an, pose);
     }
 }

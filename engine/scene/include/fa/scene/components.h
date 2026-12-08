@@ -1364,6 +1364,9 @@ struct AnimatorRuntime {
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;
+    // How many times animator_apply_pose wrote the palettes. A system that rewrites them every step (SpringBones) sees that another
+    // writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
+    std::uint64_t poseSerial = 0;
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).

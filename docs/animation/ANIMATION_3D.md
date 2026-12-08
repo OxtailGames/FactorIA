@@ -123,6 +123,57 @@ ik.solvers = [{ type: "lookAt", bone: "head", target: "player" }];   // look at 
 this.after(2, () => { ik.weight = 0; });                              // two seconds later, stop
 ```
 
+## Spring bones
+
+`SpringBones` makes the chains of a skinned model swing after the body without a clip: hair, a tail, a cape, a skirt, ears, a scarf.
+It goes on the entity that has the `Animator`. The model marks its chains itself: the bones that `rig.add_chain` makes, and the bones
+of the whole-model `tail` and `chain` templates of `rig.create`, carry the chain's name in the glTF node extras (`"chain"`). With
+`chains` empty every chain the model marks springs; a model that marks none gives a warning (and `validate` an error) that says how
+to add one.
+
+```json
+"SpringBones": { "stiffness": 0.5, "damping": 0.2,
+  "chains": [ { "root": "hair", "stiffness": 0.3, "gravity": [0, -9.8, 0], "radius": 0.02 }, { "root": "tail" } ],
+  "colliders": [ { "bone": "head", "offset": [0, 0.05, 0], "radius": 0.11 } ] }
+```
+
+| Field | What it does |
+|---|---|
+| `enabled` | `false` draws the animated pose untouched (the very next step). |
+| `stiffness`, `damping` | 0 to 1, the defaults of every chain. Stiffness: how hard a chain returns to the pose the clip gives it (0 hangs loose, 1 follows the clip exactly). Damping: the share of its speed a bone loses in 1/60 s (0 swings for a long time, 1 stops). |
+| `gravity` | World acceleration, units per second squared; (0, 0, 0) = chains that do not sag. |
+| `chains` | `[{root, stiffness?, damping?, gravity?, radius?}]`. `root` is a chain name (all its strands spring: `rig.add_chain` with `count` makes one strand per copy) or the name of a bone: the path from that bone down, while each bone has exactly one child, springs. An entry leaves out what it does not set. A chain not listed does not spring when the array has entries. `radius` (model units) keeps the bones' tails that far from a collider. |
+| `colliders` | `[{bone, offset, radius}]`: a sphere fixed to `bone`, centred `offset` from the bone's head in its own frame, in model units. The chains stay out of it. |
+| `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |
+
+**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, spring bones, drawing), each
+strand starts from the pose the animation and IK3D solved (the Animator keeps it as `rt.solvedPose`, so the springs never change what
+the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
+
+1. the particle keeps its speed minus `damping`, falls with `gravity`, and is pulled back to where the animated pose puts it (the
+   `stiffness` spring; at 1 it is placed there);
+2. every bone's length is kept, from the root of the chain down, and the particles are pushed out of the colliders (twice, ending
+   with the colliders);
+3. each bone is turned the shortest way from where the animated pose points it to where its tail went, so the twist the animation
+   gave it stays; the palettes are written from the result.
+
+The chain lags behind the entity because the particles keep their place in the world while the entity moves; when the entity jumps
+further than ten chain lengths in one step (a teleport) the chain is put back on the animated pose instead of whipping. The
+parameters are per second, so a different fixed step gives the same hang. The palettes are rewritten every step also while the clip
+is still; a chain that hangs still while nothing moves and nobody else rewrites the palettes (a clip playing, IK3D) goes to sleep
+and costs only a look at the entity's matrix. The same inputs give the same bits (fixed step, no random numbers).
+
+**Picking values.** Start from the defaults. A hair strand that should bounce: `stiffness` 0.2 to 0.35, `damping` 0.1 to 0.2. A heavy
+tail or cape that hangs and follows slowly: `stiffness` 0.1, `damping` 0.3. A stiff antenna: `stiffness` 0.7 and more. Put a collider
+on the head and the shoulders (`radius` about the size of the part) so hair and capes do not go through them, and give the chain a
+`radius` of its own thickness. Models are in their own units: a collider's `radius` and `offset` are model units, the sphere is scaled
+with the entity.
+
+**Cost.** A strand costs a few multiplications per bone and collider per step, plus rebuilding the skeleton's frames and palettes
+(proportional to the number of bones of the model, like an animator that plays a clip). Nothing is allocated per step after the first
+one. An entity whose chains are asleep costs a comparison of its matrix. Limits: a branch of the chain (a bone with two children
+that are both of the chain) starts a strand of its own, which follows the animated pose of its parent bone, not the swinging one. Give every strand of a cape or skirt its own root bone on the body.
+
 ## Generators
 
 `anim3d.generate {rig, kind, params}` makes a clip from the rig's proportions and a few numbers instead of keys typed by hand.
