@@ -92,8 +92,9 @@ Result<Image> clean_edges(const Image& image, const CleanEdgesOptions& options =
 
 struct BackgroundKeyOptions {
     std::optional<Rgba8> colour;  // the background colour; taken from the border of the picture when empty
-    // How far from `colour` a pixel may be and still be background, as a distance in OKLab (0 = the same colour,
-    // 1 = black against white; a flat colour with JPEG noise stays under 0.05).
+    // How far from `colour` a pixel may be and still be background, as a perceptual distance: OKLab of the
+    // colours lifted 5% towards mid grey, so noise in the darks counts like noise in the lights (0 = the same colour,
+    // about 0.9 = black against white; noise of +-8 levels on a flat colour stays under 0.05, near black too).
     float tolerance = 0.1f;
     float softness =
         0.05f;  // the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting
@@ -107,7 +108,7 @@ struct BackgroundKeyResult {
     float borderShare = 0;  // with a colour found from the border: the share of the border pixels it covers; else 0
 };
 
-// Makes the flat background of `image` transparent: keys it out by distance in OKLab, then takes the background colour out of
+// Makes the flat background of `image` transparent: keys it out by that distance, then takes the background colour out of
 // the new edge (the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix, and the colour
 // of the shape). Without `colour` the border must be near-flat (half of its pixels within 0.08 of its most common colour),
 // else the error says so and asks for `colour`.

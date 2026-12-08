@@ -192,6 +192,8 @@ void register_vector_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // vector.* (vector_commands.cpp, docs/VECTOR.md)
 void register_vector_rig_command(CommandRegistry& registry,
                                  const std::string& projectDir);  // vector.to_rig (vector_rig.cpp)
+void register_vector_trace_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // vector.trace (vector_trace.cpp)
 void register_vector_edit_commands(
     CommandRegistry& registry, const std::string& projectDir);  // vector.add, nodes, set... (vector_edit_commands.cpp)
 

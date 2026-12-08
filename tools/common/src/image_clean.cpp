@@ -27,14 +27,22 @@ constexpr double kFringeStep = 0.2;
 constexpr double kFringeShareToClean =
     0.05;                         // fewer off edge pixels than this share of the edge: no fringe, nothing to un-mix
 constexpr int kSolidAlpha = 250;  // alpha from which a pixel counts as solid
-constexpr float kBorderTolerance = 0.08f;  // OKLab distance within which border pixels count as the same colour
-constexpr float kBorderShareMin = 0.5f;    // the border colour must cover this share of the border
-constexpr float kRimResidual = 0.12f;      // how far (RGB 0..1) a rim pixel may be from the line shape-background
+constexpr float kBorderTolerance =
+    0.08f;  // key distance (key_lab_of) within which border pixels count as the same colour
+constexpr float kBorderShareMin = 0.5f;  // the border colour must cover this share of the border
+constexpr float kRimResidual = 0.12f;    // how far (RGB 0..1) a rim pixel may be from the line shape-background
 
 using Lab = std::array<float, 3>;
 
 Lab lab_of(const std::uint8_t* p) {
     const float c[3] = {p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f};
+    return oklab_from_srgb(c);
+}
+// The colour for keying and border detection: OKLab of the colour lifted 5% towards mid grey in sRGB. Plain OKLab distances
+// explode near black (a noisy black 8 levels away is 0.13 from black, while 8 levels away from white is 0.02); the lift
+// keeps them in proportion everywhere, and the 0.9 scale is the same for every pair.
+Lab key_lab_of(const std::uint8_t* p) {
+    const float c[3] = {0.9f * p[0] / 255.0f + 0.05f, 0.9f * p[1] / 255.0f + 0.05f, 0.9f * p[2] / 255.0f + 0.05f};
     return oklab_from_srgb(c);
 }
 float lab_dist(const Lab& a, const Lab& b) {
@@ -322,11 +330,11 @@ Result<BorderColour> border_colour(const Image& im) {
     }
     std::uint8_t sc[3];
     for (int k = 0; k < 3; ++k) sc[k] = std::uint8_t(std::lround(seed[k] / best));
-    const Lab seedLab = lab_of(sc);
+    const Lab seedLab = key_lab_of(sc);
     double mean[3] = {0, 0, 0};
     std::size_t within = 0;
     for (const std::uint8_t* p : ring) {
-        if (p[3] < 128 || lab_dist(lab_of(p), seedLab) > kBorderTolerance) continue;
+        if (p[3] < 128 || lab_dist(key_lab_of(p), seedLab) > kBorderTolerance) continue;
         for (int k = 0; k < 3; ++k) mean[k] += p[k];
         ++within;
     }
@@ -371,13 +379,13 @@ Result<BackgroundKeyResult> remove_background(const Image& image, const Backgrou
     const int W = image.width, H = image.height;
     const std::size_t total = std::size_t(W) * std::size_t(H);
     const float tol = options.tolerance, soft = options.softness;
-    const Lab bgLab = lab_of(&res.colour.r);
+    const Lab bgLab = key_lab_of(&res.colour.r);
     const float bg[3] = {res.colour.r / 255.0f, res.colour.g / 255.0f, res.colour.b / 255.0f};
 
     // 1. the keying alpha of every pixel: 0 = background, 1 = shape, between = the soft band
     std::vector<float> dist(total);
     for (std::size_t i = 0; i < total; ++i)
-        dist[i] = image.rgba[i * 4 + 3] == 0 ? 0.0f : lab_dist(lab_of(&image.rgba[i * 4]), bgLab);
+        dist[i] = image.rgba[i * 4 + 3] == 0 ? 0.0f : lab_dist(key_lab_of(&image.rgba[i * 4]), bgLab);
     auto ramp = [&](float d) {
         if (d <= tol) return 0.0f;
         if (soft <= 0 || d >= tol + soft) return 1.0f;
@@ -687,7 +695,7 @@ Json image_clean_edges(const std::string& projectDir, const Json& a) {
     if (r->changedPixels == 0 && r->bledPixels == 0) {
         extra["note"] = o.matte ? "The matte colour you gave found nothing to change."
                                 : "No fringe found: fewer than 5% of the partly transparent edge pixels are darker or "
-                                  "lighter than the solid pixels they touch, so the picture is unchanged.";
+                                  "lighter than the solid pixels they touch, so the visible pixels are unchanged.";
         steps.push_back("If the edge still looks wrong, pass `matte` (the colour the picture was cut against, like "
                         "\"#ffffff\") and a larger `radius`.");
     } else {
@@ -707,7 +715,8 @@ Json image_remove_background(const std::string& projectDir, const Json& a) {
     BackgroundKeyOptions o;
     o.colour = colour_arg(cmd, a, "colour");
     o.tolerance = float(number_arg(cmd, a, "tolerance", 0.1, 0.0, 1.0,
-                                   "How far from the colour (OKLab distance, 0..1) a pixel still is background."));
+                                   "How far from the colour (distance 0..1, OKLab of the colours lifted a little "
+                                   "towards grey so dark noise counts like light noise) a pixel still is background."));
     o.softness =
         float(number_arg(cmd, a, "softness", 0.05, 0.0, 1.0, "The width of the alpha ramp beyond the tolerance."));
     o.contiguous = arg_bool(a, "contiguous", true);
@@ -775,7 +784,8 @@ void register_clean_commands(CommandRegistry& registry, const std::string& proje
         "colour of the nearest solid pixel; transparent pixels next to the shape take the shape's colour so a smooth "
         "filter does not blend a dark line in. The alpha is kept. The matte is found from the edge itself unless you "
         "give "
-        "`matte`; a picture whose edge has no fringe comes back unchanged. Works on a PNG of the project or on a layer "
+        "`matte`; a picture whose edge has no fringe comes back unchanged (the colour of transparent pixels next to "
+        "the shape that hold a far colour is still filled outward). Works on a PNG of the project or on a layer "
         "of "
         "an image document and writes a PNG (`out`), never the document. Result: the matte colour used, the edge and "
         "fringe pixel counts, the pixels changed, `$image` and nextSteps. assets.check_art offers it as the fix of "
@@ -803,7 +813,7 @@ void register_clean_commands(CommandRegistry& registry, const std::string& proje
         "the border it covers, the share of the picture made transparent, `$image` and nextSteps.",
         Json::parse(R"({
             "colour":{"type":"string","description":"The background colour, like \"#00ff00\". Default: the most common colour of the picture's border."},
-            "tolerance":{"type":"number","minimum":0,"maximum":1,"default":0.1,"description":"How far from the colour (distance in OKLab: 0 the same, 1 black against white) a pixel may be and still be background."},
+            "tolerance":{"type":"number","minimum":0,"maximum":1,"default":0.1,"description":"How far from the colour (a perceptual distance: 0 the same, 1 black against white; OKLab of the colours lifted a little towards grey, so noise in the darks counts like noise in the lights) a pixel may be and still be background."},
             "softness":{"type":"number","minimum":0,"maximum":1,"default":0.05,"description":"The width of the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting."},
             "contiguous":{"type":"boolean","default":true,"description":"Only the background that touches the border is removed. False removes the colour everywhere (also holes inside the shape)."}
         })"),

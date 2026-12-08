@@ -214,7 +214,7 @@ const std::map<std::string, std::vector<Field>>& effect_fields() {
          {colour("matte", "#ffffff", true), num("strength", 0, 1, 1), integer("radius", 1, 8, 1),
           flag("trimRim", true)}},
         {"removeBackground",
-         {colour("color", "#ffffff"), num("tolerance", 0, 1, 0.1), num("softness", 0, 1, 0.05),
+         {colour("color", "#ffffff", true), num("tolerance", 0, 1, 0.1), num("softness", 0, 1, 0.05),
           flag("contiguous", true)}},
     };
     return m;

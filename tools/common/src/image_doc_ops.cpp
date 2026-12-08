@@ -248,7 +248,8 @@ const std::vector<OpDef>& effect_defs() {
          "the "
          "solid pixel nearest to them; alpha stays. `matte` is the colour the layer was cut against (default: "
          "estimated "
-         "from the edge; a layer without a fringe is left as it is), `strength` (0..1, default 1) how much of it is "
+         "from the edge; a layer without a fringe is left as it is, apart from the colour of transparent pixels next "
+         "to the shape that hold a far colour), `strength` (0..1, default 1) how much of it is "
          "taken "
          "out, `radius` (1..8, default 1) how far to look for the solid colour, `trimRim` (default true) also thins a "
          "1 px "
@@ -257,9 +258,9 @@ const std::vector<OpDef>& effect_defs() {
          "image.clean_edges.",
          {"matte", "strength", "radius", "trimRim"}},
         {"removeBackground",
-         "Makes the flat background of the layer transparent: pixels within `tolerance` (0..1, default 0.1, distance "
-         "in OKLab: "
-         "0 the same colour, 1 black against white) of `color` are keyed out, with an alpha ramp over `softness` "
+         "Makes the flat background of the layer transparent: pixels within `tolerance` (0..1, default 0.1, perceptual "
+         "distance, OKLab of the colours lifted a little towards grey: "
+         "0 the same colour, about 1 black against white) of `color` are keyed out, with an alpha ramp over `softness` "
          "(0..1, "
          "default 0.05) beyond it, and the edge gets the shape's colour instead of the background's. `color` defaults "
          "to "

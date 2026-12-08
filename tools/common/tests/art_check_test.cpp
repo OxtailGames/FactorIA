@@ -637,5 +637,7 @@ TEST_CASE("assets.check_art: the fringe rules carry the image.clean_edges fix fo
     REQUIRE(fringe->contains("fix"));
     CHECK((*fringe)["fix"]["command"] == "image.clean_edges");
     CHECK((*fringe)["fix"]["args"]["png"] == "assets/halo.png");
+    CHECK_FALSE((*fringe)["fix"]["args"].contains("out"));  // the original is never overwritten
+    CHECK((*fringe)["fix"]["args"]["trimRim"] == false);    // a deliberate outline stays
     CHECK((*fringe)["hint"].get<std::string>().find("image.clean_edges") != std::string::npos);
 }

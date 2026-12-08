@@ -404,13 +404,12 @@ void readability_rules(Asset& a, bool nearest) {
     }
 }
 
-// The fix of the fringe rules: image.clean_edges on this asset's picture, written over it when it is a PNG (the button replaces
-// the file, so a client asks first), else next to it as a .clean.png.
+// The fix of the fringe rules: image.clean_edges on this asset's picture, written next to it as <name>.clean.png (the original is
+// never replaced). trimRim is false: a deliberate dark outline is not a fringe, so only the partly transparent pixels change.
 ArtFix clean_edges_fix(const Asset& a, const char* label) {
     ArtFix fix;
     fix.command = "image.clean_edges";
-    fix.args = Json::object({{"png", a.path}});
-    if (ends_with(to_lower(a.path), ".png")) fix.args["out"] = a.path;
+    fix.args = Json::object({{"png", a.path}, {"trimRim", false}});
     fix.label = label;
     return fix;
 }

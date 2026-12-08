@@ -360,3 +360,83 @@ TEST_CASE("encode_png_indexed: tRNS stops at the last entry that is not opaque; 
     CHECK(encode_png_indexed(1, 1, std::vector<std::uint8_t>{0}, ramp(1, false)).size() >
           8);  // one colour is fine (depth 1)
 }
+
+// ---- quantize_colours ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+Image strip(int w, int h) {
+    Image img;
+    img.width = w;
+    img.height = h;
+    img.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 255);
+    return img;
+}
+
+void put(Image& img, int x, int y, PaletteColor c) {
+    std::uint8_t* p = &img.rgba[(std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4];
+    p[0] = c.r, p[1] = c.g, p[2] = c.b, p[3] = c.a;
+}
+
+bool has_colour(const Palette& p, PaletteColor c) {
+    return std::find(p.colors.begin(), p.colors.end(), c) != p.colors.end();
+}
+
+}  // namespace
+
+TEST_CASE("quantize_colours: a picture with few colours gets exactly those colours, most used first") {
+    Image img = strip(10, 10);
+    for (int y = 0; y < 10; ++y)
+        for (int x = 0; x < 10; ++x)
+            put(img, x, y, x < 6 ? col(200, 30, 30) : y < 5 ? col(20, 90, 220) : col(250, 240, 20));
+    put(img, 0, 0, col(1, 2, 3, 0));  // transparent: not a colour
+    const Palette p = quantize_colours(img, 3);
+    REQUIRE(p.size() == 3);
+    CHECK(p.colors[0] == col(200, 30, 30));
+    CHECK(has_colour(p, col(20, 90, 220)));
+    CHECK(has_colour(p, col(250, 240, 20)));
+    // more colours allowed than the picture has: still those three
+    CHECK(quantize_colours(img, 40).colors == p.colors);
+    // fewer: two colours (cluster means, so not necessarily colours of the picture)
+    CHECK(quantize_colours(img, 2).size() == 2);
+    // nothing opaque, or an empty picture: an empty palette
+    Image clear = strip(2, 2);
+    for (std::size_t i = 3; i < clear.rgba.size(); i += 4) clear.rgba[i] = 0;
+    CHECK(quantize_colours(clear, 4).empty());
+    CHECK(quantize_colours(Image{}, 4).empty());
+}
+
+TEST_CASE("quantize_colours: a gradient to 8 colours is the same every run and every seed, and pinned") {
+    Image img = strip(256, 1);
+    for (int x = 0; x < 256; ++x)
+        put(img, x, 0, col(std::uint8_t(x), std::uint8_t(255 - x), std::uint8_t((x * 3) & 255)));
+    const Palette a = quantize_colours(img, 8), b = quantize_colours(img, 8), c = quantize_colours(img, 8, 12345);
+    REQUIRE(a.size() == 8);
+    CHECK(a.colors == b.colors);
+    CHECK(a.colors == c.colors);
+    for (const PaletteColor& k : a.colors) CHECK(k.a == 255);
+    // distinct colours and each one near some pixel of the gradient (the mean of a slice of it)
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t j = i + 1; j < a.size(); ++j) CHECK(!(a.colors[i] == a.colors[j]));
+    const std::vector<PaletteColor> pinned = {col(109, 148, 76), col(150, 107, 194), col(20, 237, 64),
+                                              col(185, 71, 48),  col(241, 18, 211),  col(213, 44, 127),
+                                              col(50, 206, 150), col(74, 181, 222)};
+    CHECK(a.colors == pinned);
+}
+
+TEST_CASE("quantize_colours: the weight of the pixels decides, and the limit is clamped") {
+    // 1000 near-black pixels and 4 different bright ones: two colours keep the black apart from the brights
+    Image img = strip(1004, 1);
+    for (int x = 0; x < 1000; ++x) put(img, x, 0, col(std::uint8_t(x % 4), 0, 0));
+    put(img, 1000, 0, col(255, 255, 0));
+    put(img, 1001, 0, col(250, 250, 10));
+    put(img, 1002, 0, col(255, 250, 0));
+    put(img, 1003, 0, col(240, 255, 20));
+    const Palette two = quantize_colours(img, 2);
+    REQUIRE(two.size() == 2);
+    CHECK(two.colors[0].r < 10);
+    CHECK(two.colors[1].r > 230);
+    CHECK(two.colors[1].g > 230);
+    CHECK(quantize_colours(img, 0).size() == 1);       // clamped up to one colour
+    CHECK(quantize_colours(img, 100000).size() == 8);  // clamped to 256, the picture has 8 distinct colours
+}

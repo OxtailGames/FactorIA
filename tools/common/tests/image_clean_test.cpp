@@ -107,7 +107,7 @@ TEST_CASE("clean_edges: a given matte is used and reported") {
 }
 
 TEST_CASE("clean_edges: a picture without a fringe comes back unchanged") {
-    Image img = make_image(24, 24, kClearPx);
+    Image img = make_image(24, 24, {200, 80, 60, 0});  // transparent pixels of the shape's own colour: nothing bleeds
     fill_rect(img, 5, 5, 14, 14, {200, 80, 60, 255});
     // a clean anti-aliased edge: partial alpha of the shape's own colour
     fill_rect(img, 4, 5, 1, 14, {200, 80, 60, 100});
@@ -115,13 +115,9 @@ TEST_CASE("clean_edges: a picture without a fringe comes back unchanged") {
     auto r = clean_edges_detailed(img);
     REQUIRE(r.ok());
     CHECK(r->changedPixels == 0);
+    CHECK(r->bledPixels == 0);
     CHECK_FALSE(r->matte.has_value());
-    for (int y = 0; y < 24; ++y)
-        for (int x = 0; x < 24; ++x) {
-            const Rgba a = get(img, x, y), b = get(r->image, x, y);
-            CHECK(a.a == b.a);
-            if (a.a > 0) CHECK(a == b);
-        }
+    CHECK(r->image.rgba == img.rgba);  // every byte, transparent pixels included
 }
 
 TEST_CASE("clean_edges: the opaque rim of the matte colour is trimmed, and trimRim:false keeps it") {
@@ -285,4 +281,29 @@ TEST_CASE("remove_background: a transparent border is an error that says so") {
     auto r = remove_background(img);
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("transparent") != std::string::npos);
+}
+
+TEST_CASE("remove_background: a noisy black background keys out as cleanly as a light one") {
+    Image img = make_image(40, 40, {0, 0, 0, 255});
+    for (int y = 0; y < 40; ++y)
+        for (int x = 0; x < 40; ++x) {
+            std::uint8_t* px = &img.rgba[(std::size_t(y) * 40 + x) * 4];
+            const bool inside = x >= 10 && x < 30 && y >= 10 && y < 30;
+            for (int c = 0; c < 3; ++c) {
+                const int base = inside ? 180 - c * 40 : 0;
+                px[c] = clamp8(base + (inside ? noise(x + c * 7, y) : std::abs(noise(x + c * 7, y))));
+            }
+        }
+    auto r = remove_background(img);
+    REQUIRE(r.ok());
+    CHECK(r->colour.r < 12);
+    CHECK(r->borderShare > 0.9f);
+    int opaqueInside = 0, clearOutside = 0;
+    for (int y = 0; y < 40; ++y)
+        for (int x = 0; x < 40; ++x) {
+            if (x >= 11 && x < 29 && y >= 11 && y < 29 && get(r->image, x, y).a == 255) ++opaqueInside;
+            if ((x < 8 || x >= 32 || y < 8 || y >= 32) && get(r->image, x, y).a == 0) ++clearOutside;
+        }
+    CHECK(opaqueInside == 18 * 18);
+    CHECK(clearOutside == 1600 - 24 * 24);
 }
