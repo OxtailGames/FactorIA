@@ -41,9 +41,9 @@ Image blank(int w, int h, std::uint8_t r = 0, std::uint8_t g = 0, std::uint8_t b
 
 // A character in a 64x64 cell at (ox, oy): head, body (`extra` pixels wider each side), legs. `recolour` gives it other colours.
 void character(Image& img, int ox, int oy, int extra = 0, bool recolour = false, int bob = 0) {
-    const auto skin = recolour ? std::array<int, 3>{40, 220, 220} : std::array<int, 3>{230, 190, 150};
-    const auto body = recolour ? std::array<int, 3>{40, 200, 40} : std::array<int, 3>{200, 40, 40};
-    const auto legs = recolour ? std::array<int, 3>{230, 230, 40} : std::array<int, 3>{40, 60, 200};
+    const auto skin = recolour ? std::array<std::uint8_t, 3>{40, 220, 220} : std::array<std::uint8_t, 3>{230, 190, 150};
+    const auto body = recolour ? std::array<std::uint8_t, 3>{40, 200, 40} : std::array<std::uint8_t, 3>{200, 40, 40};
+    const auto legs = recolour ? std::array<std::uint8_t, 3>{230, 230, 40} : std::array<std::uint8_t, 3>{40, 60, 200};
     rect(img, ox + 26, oy + 4 + bob, ox + 37, oy + 15 + bob, skin[0], skin[1], skin[2]);
     rect(img, ox + 22 - extra, oy + 16 + bob, ox + 41 + extra, oy + 47 + bob, body[0], body[1], body[2]);
     rect(img, ox + 26, oy + 48 + bob, ox + 37, oy + 59, legs[0], legs[1], legs[2]);

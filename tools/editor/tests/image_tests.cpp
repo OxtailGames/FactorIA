@@ -906,9 +906,9 @@ TEST_CASE("Clean edges and Remove background write a new layer above, hide the o
     const ImageEditOutcome second = q.model->remove_layer_background();
     CHECK_MESSAGE(second.ok, second.error);
     if (second.ok) {
-        const std::vector<ImageLayerRow> rows = q.model->layer_rows();
-        REQUIRE(rows.size() == 3);
-        CHECK(rows[0].name != rows[1].name);
+        const std::vector<ImageLayerRow> keyedRows = q.model->layer_rows();
+        REQUIRE(keyedRows.size() == 3);
+        CHECK(keyedRows[0].name != keyedRows[1].name);
     }
 }
 
