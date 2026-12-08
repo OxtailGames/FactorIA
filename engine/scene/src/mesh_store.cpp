@@ -810,6 +810,16 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                 for (auto it = ext.begin(); it != ext.end(); ++it) extensionsUsed.insert(it.key());
                 jm["extensions"] = ext;
             }
+            // The hair shading (M82) is not a glTF extension: its factors go in the material's extras, only when the hair is on.
+            if (L.hair > 0.0f)
+                jm["extras"] = {{"factoriaHair",
+                                 {{"strength", L.hair},
+                                  {"shift", L.hairShift},
+                                  {"secondaryShift", L.hairSecondaryShift},
+                                  {"secondaryColor", Json::array({L.hairSecondaryColor[0], L.hairSecondaryColor[1],
+                                                                  L.hairSecondaryColor[2]})},
+                                  {"wrap", L.hairWrap},
+                                  {"flowMap", L.hairFlowMap}}}};
             materials.push_back(jm);
             mat = int(materials.size() - 1);
             seen.push_back(&sm.material);

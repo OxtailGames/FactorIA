@@ -151,6 +151,51 @@ TEST_CASE("material layers: values outside their range are clamped and reported,
     CHECK(any_warning_has(mesh->warnings, "ior 0.5 is outside 1..3, clamped to 1"));
 }
 
+TEST_CASE("material layers: the hair model travels in the material's extras, clamped with a report, and mesh.save "
+          "writes it back") {
+    Json mat = {{"name", "fur"},
+                {"extras",
+                 {{"factoriaHair",
+                   {{"strength", 0.8},
+                    {"shift", -0.2},
+                    {"secondaryShift", 0.35},
+                    {"secondaryColor", Json::array({1.0, 0.5, 0.25})},
+                    {"wrap", 0.6},
+                    {"flowMap", true}}}}}};
+    auto mesh = read_gltf_mesh_bytes(triangle_glb(mat, false), "assets/fur.glb");
+    REQUIRE(mesh.ok());
+    const MaterialLayers& L = mesh->materials[0].layers;
+    CHECK(L.hair == doctest::Approx(0.8f));
+    CHECK(L.hairShift == doctest::Approx(-0.2f));
+    CHECK(L.hairSecondaryShift == doctest::Approx(0.35f));
+    CHECK(L.hairSecondaryColor[1] == doctest::Approx(0.5f));
+    CHECK(L.hairWrap == doctest::Approx(0.6f));
+    CHECK(L.hairFlowMap);
+    CHECK(L.any());
+
+    auto saved = mesh_to_glb(mesh->data, "assets/models/out.glb");
+    REQUIRE(saved.ok());
+    auto again = read_gltf_mesh_bytes(*saved, "assets/models/out.glb");
+    REQUIRE(again.ok());
+    REQUIRE(again->materials.size() == 1);
+    CHECK(again->materials[0].layers == L);
+
+    // A material with no extras has no hair.
+    auto none = read_gltf_mesh_bytes(triangle_glb(Json{{"name", "plain"}}, false), "plain.glb");
+    REQUIRE(none.ok());
+    CHECK(none->materials[0].layers == MaterialLayers{});
+
+    // A value out of range is clamped with a report.
+    Json bad = {{"name", "wild"}, {"extras", {{"factoriaHair", {{"strength", 7.0}, {"wrap", -2.0}, {"shift", 5.0}}}}}};
+    auto clamped = read_gltf_mesh_bytes(triangle_glb(bad, false), "wild.glb");
+    REQUIRE(clamped.ok());
+    const MaterialLayers& C = clamped->materials[0].layers;
+    CHECK(C.hair == 1.0f);
+    CHECK(C.hairWrap == 0.0f);
+    CHECK(C.hairShift == 1.0f);
+    CHECK(any_warning_has(clamped->warnings, "factoriaHair.strength 7 is outside 0..1, clamped to 1"));
+}
+
 TEST_CASE("material layers: transmission, volume and ior are read, an infinite distance is 0, and mesh.save writes "
           "them back") {
     // attenuationDistance is left out: glTF's default is infinity ("no tint"), which the engine keeps as 0.

@@ -1169,8 +1169,15 @@ struct MeshRenderer {
     float sheenRoughness = 0.5f;
     float anisotropy = 0.0f;          // M73.6: stretch of the highlight along the tangent (KHR_materials_anisotropy)
     float anisotropyRotation = 0.0f;  // degrees, turns the stretch direction around the normal
-    float specular = 1.0f;            // M73.6: strength of the dielectric specular (KHR_materials_specular)
-    float ior = 1.5f;                 // M73.6: index of refraction (KHR_materials_ior)
+    float hair =
+        0.0f;  // M82: how much the hair shading (two shifted highlights along the strand, a wrapped diffuse) replaces the GGX specular; 0 = off
+    float hairShift = -0.1f;  // M82: where the primary highlight sits along the strand (negative toward the root)
+    float hairSecondaryShift = 0.2f;       // M82: where the coloured secondary highlight sits (positive toward the tip)
+    Color hairSecondaryColor{1, 1, 1, 1};  // M82: the colour of the secondary highlight
+    float hairWrap = 0.3f;                 // M82: how far the diffuse light wraps past the terminator
+    bool hairFlowMap = false;              // M82: the RG of the normal map is the strand direction instead of a bump
+    float specular = 1.0f;                 // M73.6: strength of the dielectric specular (KHR_materials_specular)
+    float ior = 1.5f;                      // M73.6: index of refraction (KHR_materials_ior)
     float transmission =
         0.0f;                // M73.6: how much light passes through instead of reflecting (KHR_materials_transmission)
     float thickness = 0.0f;  // M73.6: metres the light travels inside (KHR_materials_volume)

@@ -216,6 +216,7 @@ The retro 3D fields (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDithe
 | `clearcoat`, `clearcoatRoughness` | 0..1 | 0, 0.03 | drawn (M73.6a), see "The material layers" |
 | `sheenColor`, `sheenRoughness` | colour; 0..1 | black, 0.5 | drawn (M73.6a) |
 | `anisotropy`, `anisotropyRotation` | -1..1; degrees | 0, 0 | drawn (M73.6a) |
+| `hair`, `hairShift`, `hairSecondaryShift`, `hairSecondaryColor`, `hairWrap`, `hairFlowMap` | 0..1; -1..1; -1..1; colour; 0..1; bool | 0, -0.1, 0.2, white, 0.3, false | drawn (M82), see "Hair" |
 | `specular`, `ior` | 0..1; 1..3 | 1, 1.5 | drawn (M73.6a) |
 | `transmission`, `thickness`, `attenuationColor`, `attenuationDistance` | 0..1; m; colour; m | 0, 0, white, 0 | drawn (M73.6b): [page](RENDERING_TRANSMISSION.md) |
 | `subsurface`, `subsurfaceRadius`, `subsurfaceColor` | 0..1; 0..0.5 m; colour | 0, 0.01, (1, 0.4, 0.25) | drawn (M73.5), see "Subsurface scattering" |
@@ -315,12 +316,35 @@ defaults draws exactly the picture it drew before, and costs at most one uniform
 | Clear coat | `clearcoat`, `clearcoatRoughness` | A second, glossy dielectric layer over the surface (car paint, lacquer, wet clay): its own GGX highlight on the geometric normal (a normal map does not bend it), and the base underneath is dimmed by what the coat reflects (Fresnel of F0 0.04), so the paint is a little darker where the coat shines. |
 | Sheen | `sheenColor`, `sheenRoughness` | A soft glow at grazing angles (velvet, satin, cloth): a Charlie distribution lobe tinted by `sheenColor`; the base underneath is scaled by `1 - max(sheenColor) * E`, the energy the sheen takes, so the surface never gains light. Black (the default) is off. |
 | Anisotropy | `anisotropy`, `anisotropyRotation` | The highlight stretches along the tangent (brushed metal, hair, vinyl records): a negative value stretches it across. `anisotropyRotation` turns the direction, in degrees, around the normal. Needs tangents (a model without a TANGENT attribute gets them generated from its UVs). |
+| Hair | `hair`, `hairShift`, `hairSecondaryShift`, `hairSecondaryColor`, `hairWrap`, `hairFlowMap` | The shading of strands (M82), see "Hair" below. `hair` 0 (the default) is off: every other hair field is ignored and the pixels are those of a material without it. |
 | Specular | `specular`, `ior` | The reflectance at normal incidence of a non-metal, `F0 = ((ior - 1) / (ior + 1))^2 * specular`: the default ior 1.5 and specular 1 give 0.04 exactly, so nothing changes; water is 1.33 (0.02), diamond 2.4 (0.17), `specular` 0 switches the dielectric reflection off. A metal's reflectance is its colour; the specular does not change it. |
 
 Image-based light (the sky or the `environmentMap`) gets the layers too, by approximation: the coat reflects the environment along the
 geometric normal with F0 0.04 (the mip of `clearcoatRoughness`); the sheen adds it at `sheenRoughness`, tinted by `sheenColor` and a table
 of the sheen's directional albedo (7 x 9, worst error 0.06; `tools/shaders/sheen_albedo.py` makes it); the anisotropic reflection bends
 the reflected direction toward the stretch (McAuley 2015), by how rough the surface is: a mirror-smooth one has no stretched highlight to bend toward. A layer reflects its sky and never adds energy. The occlusion map darkens the base layer's sky light and the sheen's, which lie in the crevices; the clear coat is a smooth film over the whole surface and keeps its reflection.
+
+### Hair
+
+`hair` (0..1) replaces the surface's GGX highlight with the two highlights of a strand (Kajiya-Kay with shifted tangents, Scheuermann
+2004) and lets the diffuse light wrap past the terminator. The strand direction is the mesh tangent (so the UVs of a hair card or a
+hair mesh should run along the strands; for a card whose strands run along the V of its UVs, set `anisotropyRotation` to 90), turned by the same `anisotropyRotation` the anisotropy layer uses. Lights and
+the sky or `environmentMap` reach it through the same code as the other layers; the sky reflection bends along the strand like the
+anisotropic one.
+
+| Field | What it does |
+|---|---|
+| `hair` | 0..1 how much the hair model replaces the GGX highlight. 0 = off. |
+| `hairShift` | -1..1 where the primary, white highlight sits along the strand (negative toward the root, positive toward the tip). |
+| `hairSecondaryShift`, `hairSecondaryColor` | The same for the second highlight, which is sharper and tinted (a warm or coloured highlight is what makes dyed or dark hair read as hair). `hairSecondaryColor` is a linear colour, 0..4 per channel. |
+| `hairWrap` | 0..1 how far the diffuse light wraps past the terminator; it is scaled by `hair`, so a strength of 0 wraps nothing. |
+| `hairFlowMap` | The strand direction is read per pixel from the RG of the normal map (red along the tangent, green along the bitangent) instead of the mesh tangent, and the normal map no longer bends the normal. A flow map needs the normal map slot, so a part uses one or the other. A pixel of (0.5, 0.5) has no direction and keeps the mesh tangent turned by `anisotropyRotation`; where the map has a direction, the rotation does not turn it. |
+
+A custom material's `surface()` writes `s.hair`, `s.hair_shift`, `s.hair_secondary_shift`, `s.hair_secondary_color`, `s.hair_wrap` and
+`s.hair_flow` (a direction in the tangent frame, `vec2(0)` = the mesh tangent), see [SHADERS_LIGHTING.md](../shaders/SHADERS_LIGHTING.md#material-layers).
+From a glTF model the factors travel in the material's `extras`, `{"factoriaHair": {"strength", "shift", "secondaryShift",
+"secondaryColor": [r, g, b], "wrap", "flowMap"}}`; `mesh.save` writes them back when `strength` is above 0. A `MeshRenderer` hair field
+that is not at its default replaces the model's, like the other layers.
 
 ### Layers from a glTF model
 

@@ -81,6 +81,8 @@ Json material_cost_report(const MeshRenderer& mr, const MeshAsset* mesh, const M
                                  }));
     const bool aniso = !full && ((std::isfinite(mr.anisotropy) && mr.anisotropy != 0.0f) ||
                                  any_part(mesh, [](const MaterialLayers& l) { return l.anisotropy != 0.0f; }));
+    const bool hair = !full && ((std::isfinite(mr.hair) && mr.hair > 0.0f) ||
+                                any_part(mesh, [](const MaterialLayers& l) { return l.hair > 0.0f; }));
     features.push_back(
         feature("clearCoat", "clearcoat", coat, "shader", 0,
                 coat ? "A second specular lobe in the fragment shader: more work per pixel, no extra pass."
@@ -92,6 +94,11 @@ Json material_cost_report(const MeshRenderer& mr, const MeshAsset* mesh, const M
                                aniso
                                    ? "A stretched highlight in the fragment shader: more work per pixel, no extra pass."
                                    : "Off (anisotropy 0)."));
+    features.push_back(
+        feature("hair", "hair", hair, "shader", 0,
+                hair ? "Two shifted hair highlights and a wrapped diffuse in the fragment shader: more work per "
+                       "pixel, no extra pass."
+                     : "Off (hair 0)."));
 
     // The subsurface scattering (M73.5, renderer_subsurface.h): the same test as the renderer (mesh_scatters: an opaque mesh with the engine's own
     // lighting, lit, with a strength above 0). It draws the mesh again (sss-draw) and blurs its light (sss-blur-h, sss-blur-v, sss-add), once per

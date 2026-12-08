@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.46](chang
 ## Unreleased
 
 - **Chain and spring types (M82).** The shared base of the secondary motion packages: `RigChain` and `RigDoc::chains` (the types of `rig.add_chain`), `RigBoneFit::chain`, the glTF node extras `"chain"` read into `SkelNode::chain` and written by `rig.bake` (the bones of the whole-model `tail` and `chain` templates carry their template's name), the skin's bone sets as `RigBoneSet` (a 128-bit set instead of 64 bits, the same weights), and the components `SpringBones` and `SpringBones2D` with their fields, defaults and doc strings. They are registered and saved, but nothing simulates them yet: a scene that has them draws as before.
+- Hair shading in the standard material (M82): `MeshRenderer.hair` (with `hairShift`, `hairSecondaryShift`, `hairSecondaryColor`, `hairWrap`, `hairFlowMap`) draws strands with two shifted highlights along the tangent, the second one tinted, and a soft wrap of the diffuse light; a glTF material carries it in `extras.factoriaHair`, custom materials set `Surface.hair*`, and with `hair` 0 the pixels do not change.
 
 ## 0.47.0
 

@@ -3,6 +3,8 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/json.h"
+
 namespace fa {
 namespace {
 
@@ -21,10 +23,51 @@ float clamp_reported(float value, float lo, float hi, float fallback, const char
     return value;
 }
 
+// The JSON of an `extras` block, null when there is none or it is not valid.
+Json extras_of(const cgltf_data* data, const cgltf_extras& extras) {
+    if (!data || extras.start_offset == extras.end_offset) return Json();
+    cgltf_size size = 0;
+    if (cgltf_copy_extras_json(data, &extras, nullptr, &size) != cgltf_result_success || size == 0) return Json();
+    std::string text(size, '\0');
+    if (cgltf_copy_extras_json(data, &extras, text.data(), &size) != cgltf_result_success) return Json();
+    Json out = parse_json_lenient(text);
+    return out.is_discarded() ? Json() : out;
+}
+
+// One number of the hair block, clamped to lo..hi with a report; a missing key or a non-number keeps `current`.
+float hair_number(const Json& h, const char* key, float lo, float hi, float current, const std::string& what,
+                  std::vector<std::string>& warnings) {
+    if (!h.contains(key) || !h[key].is_number()) return current;
+    const double d = h[key].get<double>();
+    // A JSON number is a double: a value beyond float range is clamped like any other value outside lo..hi.
+    const float v = d > 1e30 ? 1e30f : (d < -1e30 ? -1e30f : float(d));
+    return clamp_reported(v, lo, hi, current, (std::string("factoriaHair.") + key).c_str(), what, warnings);
+}
+
+void read_hair(const Json& extras, const std::string& what, MaterialLayers& out, std::vector<std::string>& warnings) {
+    if (!extras.is_object() || !extras.contains("factoriaHair") || !extras["factoriaHair"].is_object()) return;
+    const Json& h = extras["factoriaHair"];
+    out.hair = hair_number(h, "strength", 0.0f, 1.0f, out.hair, what, warnings);
+    out.hairShift = hair_number(h, "shift", -1.0f, 1.0f, out.hairShift, what, warnings);
+    out.hairSecondaryShift = hair_number(h, "secondaryShift", -1.0f, 1.0f, out.hairSecondaryShift, what, warnings);
+    out.hairWrap = hair_number(h, "wrap", 0.0f, 1.0f, out.hairWrap, what, warnings);
+    if (h.contains("secondaryColor") && h["secondaryColor"].is_array() && h["secondaryColor"].size() >= 3) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            const Json& c = h["secondaryColor"][i];
+            if (!c.is_number()) continue;
+            const double d = c.get<double>();
+            const float v = d > 1e30 ? 1e30f : (d < -1e30 ? -1e30f : float(d));
+            out.hairSecondaryColor[i] =
+                clamp_reported(v, 0.0f, 4.0f, 1.0f, "factoriaHair.secondaryColor", what, warnings);
+        }
+    }
+    if (h.contains("flowMap") && h["flowMap"].is_boolean()) out.hairFlowMap = h["flowMap"].get<bool>();
+}
+
 }  // namespace
 
 void read_material_layers(const cgltf_material& m, const std::string& what, MaterialLayers& out,
-                          std::vector<std::string>& warnings) {
+                          std::vector<std::string>& warnings, const cgltf_data* data) {
     out = MaterialLayers{};
     if (m.has_clearcoat) {
         out.clearcoat =
@@ -69,6 +112,7 @@ void read_material_layers(const cgltf_material& m, const std::string& what, Mate
                                       : clamp_reported(d, 0.0f, 100000.0f, 0.0f, "attenuationDistance", what, warnings);
     }
     if (m.has_ior) out.ior = clamp_reported(m.ior.ior, 1.0f, 3.0f, 1.5f, "ior", what, warnings);
+    read_hair(extras_of(data, m.extras), what, out, warnings);
 }
 
 }  // namespace fa
