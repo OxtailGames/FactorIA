@@ -112,7 +112,7 @@ and one column in one uniform cell, frames that face the other way than their ne
 pixel art (a pixel grid found with confidence of at least 0.55) every frame is snapped to the same art-pixel size, taken from the
 height of the character in the illustration, and to the illustration's colours (unless `assets.json` style has a palette, which wins).
 
-**What it writes.** `<out>/<clip>_<direction>.png` for each direction (`out` defaults to the illustration's name plus `_directions`)
+**What it writes.** `<out>/<clip>_<direction>.png` for each direction (`out` defaults to the illustration's name plus `_directions`, next to it, or in `assets/` when the illustration is not under `assets/`)
 with a `sheet` entry whose clip is `<clip>_<direction>` (a SpriteAnimator plays it with `"clip"`), and provenance that names the
 illustration (`source` and `references`). With `combine: true` it also writes `<out>/<clip>_sheet.png`, one row per direction. The
 sheets are always written, also the drifted ones, so you can look at them.
@@ -130,7 +130,7 @@ sheets are always written, also the drifted ones, so you can look at them.
 The result lists every direction with its numbers and `ok`. A direction that failed or drifted is in `redo`: the reason in words and
 `call`, the exact call that makes only that direction again with a new seed (the old seed + 1000, `overwrite: true`); `redoCall` makes
 all of them in one call. Redo is the same command with a shorter `directions` list, so it is approved and costed like the first call;
-the good sheets are not touched. A redo does not rebuild the `combine` sheet: call again with every direction for that.
+the good sheets are not touched. `requestsMade` and `requestsFailed` count the paid requests that returned and those that did not, and `estimatedCostUsd` is the cost of the ones that returned (a failed request is refunded to the budget). A redo does not rebuild the `combine` sheet: call again with every direction for that.
 
 ### Sounds, music, voice, models
 

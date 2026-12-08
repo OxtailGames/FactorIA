@@ -936,7 +936,10 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
 
     std::string out = str(args, "out");
     if (out.empty()) {
-        out = fs::parent(imagePath) + "/" + fs::stem(imagePath) + "_directions";
+        // next to the illustration when it is under assets/, else in a folder of assets/ named after it
+        const std::string parent = fs::parent(imagePath);
+        const bool underAssets = parent == "assets" || parent.rfind("assets/", 0) == 0;
+        out = (underAssets ? parent : std::string("assets")) + "/" + fs::stem(imagePath) + "_directions";
     } else {
         auto o = fs::normalize_checked(out);
         if (!o) throw CommandError("invalid_path", cmd + " /out: " + o.error().message, o.error().hint);
@@ -1159,7 +1162,7 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
             r.error = std::string("the sheet could not be written: ") + e.what();
         }
     }
-    guard.commit_part(made, paidCount);
+    const double keptUsd = guard.commit_part(made, paidCount);
     if (made == 0) {
         std::string why;
         for (const DirectionRun& r : runs)
@@ -1352,6 +1355,11 @@ Json directions_from_image(const Ctx& ctx, const Json& args) {
                        "approval and cost path is the same). The sheets of the good directions are kept.");
     result["nextSteps"] = next;
     add_cost(result, guard, warnings);
+    // The guard's estimate is for paidCount requests; only `made` were charged, and the rest of the estimate was given back.
+    result["requestsMade"] = made;
+    result["requestsFailed"] = paidCount - made;
+    if (made < paidCount && result.contains("estimatedCostUsd") && result["estimatedCostUsd"].is_number())
+        result["estimatedCostUsd"] = keptUsd;
     if (!warnings.empty()) result["warnings"] = warnings;
     return result;
 }
@@ -2156,7 +2164,8 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
         "request per direction, "
         "costed and approved together like candidates; with mirrorMissing a direction whose opposite is also listed is "
         "that sheet "
-        "flipped, with no call. Files: <out>/<clip>_<direction>.png (default out: <image>_directions); combine also "
+        "flipped, with no call. Files: <out>/<clip>_<direction>.png (default out: <image>_directions, under assets/); "
+        "combine also "
         "writes <out>/<clip>_sheet.png, "
         "one row per direction. Drift: paletteDrift is the OKLab distance between the 16 main colours of the "
         "illustration and of the "
@@ -2172,7 +2181,7 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
     "frameHeight":{"type":"integer","minimum":8,"maximum":512,"default":64,"description":"Height in pixels of one frame asked from the provider."},
     "fps":{"type":"number","minimum":0,"maximum":120,"default":8,"description":"Frames per second of each clip."},
     "prompt":{"type":"string","description":"Extra description of the character or the action, added to what is asked for every direction."},
-    "out":{"type":"string","description":"Folder for the sheets, project-relative under assets/. Default: the illustration's name plus _directions, next to it."},
+    "out":{"type":"string","description":"Folder for the sheets, project-relative under assets/. Default: the illustration's name plus _directions, next to it (assets/<name>_directions when the illustration is not under assets/)."},
     "combine":{"type":"boolean","default":false,"description":"Also write one sheet with a row per direction, next to the single sheets."},
     "mirrorMissing":{"type":"boolean","default":false,"description":"Make a direction by flipping its opposite (right from left, down-right from down-left) instead of asking the provider: no cost, but only right for symmetric characters. Reported in the result."},
     "maxPaletteDrift":{"type":"number","minimum":0,"maximum":2,"default":0.1,"description":"The most the sheet's colours may differ from the illustration's, as an OKLab distance (0 = the same, about 0.4 = red against blue)."},
