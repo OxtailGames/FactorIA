@@ -1543,6 +1543,7 @@
     "model.select": "0.16.0",
     "model.texture": "0.16.0",
     "model.uv": "0.16.0",
+    "model.variants": "unreleased",
     "music.arpeggio": "0.16.0",
     "music.bassline": "0.16.0",
     "music.check": "0.16.0",

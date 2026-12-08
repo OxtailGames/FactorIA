@@ -45,7 +45,8 @@ struct ModelBakeOptions {
     ModelKnobValues knobs =
         {};  // knob values that replace the document's defaults (model.bake `knobs`); recorded in the recipe
     // With no `knobs`: bake with the values the last bake recorded in the recipe (a stale rebake, an edit of the document), so a
-    // member of a kit stays that member. False bakes the defaults (what `model.bake {path}` and a variants run want).
+    // member of a kit stays that member. False bakes the defaults (`model.bake {path, knobs: {}}`). It only applies to the recipe of
+    // this same document (recipe args.path).
     bool keepRecordedKnobs = true;
 };
 struct ModelBakeResult {

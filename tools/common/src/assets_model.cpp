@@ -485,9 +485,10 @@ Json model_bake_command(const std::string& projectDir, const Json& a) {
             continue;
         }
         // `overwrite` is for one named document: a project-wide bake never replaces a file nothing made.
-        // one document with no `knobs` bakes the defaults (that is how a kit goes back to them); a project-wide bake of stale
-        // documents keeps the member each was baked as
-        auto b = bake_model_document(projectDir, rel, {false, overwrite, knobValues, !single});
+        // `knobs` absent keeps the values the last bake recorded (a stale bake stays the member it was); `knobs: {}` goes back to
+        // the defaults. A project-wide bake always keeps them.
+        const bool keepRecorded = !single || !a.contains("knobs") || a["knobs"].is_null();
+        auto b = bake_model_document(projectDir, rel, {false, overwrite, knobValues, keepRecorded});
         if (!b.ok()) {
             if (single) fail("failed", b.error().message, b.error().hint);
             failed.push_back(
@@ -1246,7 +1247,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale "
             "documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for "
             "this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale "
-            "document use them again, and a bake with no `knobs` goes back to the defaults. "
+            "document use them again. A bake with no `knobs` keeps the values the last bake recorded; `knobs: {}` goes "
+            "back to the defaults. "
             "Example: {} or {\"path\":\"assets/models/door.model.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
@@ -1257,9 +1259,11 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                    {"force", boolean("Bake documents that are fresh too.", false)},
                    {"dryRun", boolean("List what would be baked and why, and write nothing.", false)},
                    {"overwrite", boolean("Replace a file at the output that no model document baked.", false)},
-                   {"knobs", object_arg("Needs `path`. Values for the document's knobs, {name: value}, replacing their "
-                                        "defaults for this bake and recorded in the recipe. model.info lists the knobs "
-                                        "with their ranges.")}})}});
+                   {"knobs",
+                    object_arg("Needs `path`. Values for the document's knobs, {name: value}, replacing their "
+                               "defaults for this bake and recorded in the recipe. Left out: the values the last "
+                               "bake recorded; {} bakes the defaults. model.info lists the knobs with their "
+                               "ranges.")}})}});
         mark_paths(info.inputSchema, "write", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return model_bake_command(projectDir, args.is_null() ? Json::object() : args);
@@ -1476,6 +1480,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_uv_command(registry, projectDir);
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
+    register_model_variants_command(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
     {

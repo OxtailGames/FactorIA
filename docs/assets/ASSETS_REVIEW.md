@@ -82,7 +82,13 @@ Each item has exactly one of these keys, plus `label` (default: the file name) a
 | `scene` | the scene started and run for `steps` frames (default 2), then captured | entities, picture size | yes |
 | `prefab` | spawned on a plain stage and framed: 2D from its visuals, 3D turned three quarters under a studio light | entities, size | yes |
 | `vfx` | the middle picture of `vfx.filmstrip`, over a dark stage or the scene given as `stage` | peak particles, length | yes |
+| `model` | a `.model.json` drawn like `model.preview` (software, with the item's `knobs` over the document's defaults) | its knob values, triangles, size | no |
 
+- A `model` item is what `model.variants` makes (its result holds the items to pass): `{"model": "assets/models/house.v2.model.json",
+  "knobs": {"width": 3}, "candidate": true}`. `review.pick` of a model item does one more thing than the other types, in the same
+  all-or-nothing change as the moves: it bakes the kept document (`model.bake` with the item's `knobs`, so the recipe in `assets.json`
+  records them) and returns `step.baked` ({document, output, knobs, bytes}); if the bake fails the moved files are put back. The
+  other variant documents move to the drop folder like any candidate.
 - A level's `sample` takes the forms of `tilemap.generate`: ASCII rows as an array of strings (with `legend` next to it), an object
   `{rows, legend?}`, one string with line breaks, the project path of a `.json` rows file, or the id or name of an ENTITY WITH A TILEMAP.
   Only the entity form needs a scene to look the entity up in: the project's main scene (`mainScene` in `factoria.json`), or the scene
@@ -99,7 +105,7 @@ Each item has exactly one of these keys, plus `label` (default: the file name) a
   its thumbnail as soon as it is drawn and the original is dropped, a picture whose header announces more than 64 million pixels
   (PNG, JPG, BMP or TGA) is refused before it is decoded, so a sheet of 48 big pictures stays small.
 - `candidate: true` is for files you made for the choice: it needs the right kind of file (`.png/.jpg/.bmp/.tga`, `.svg`,
-  `.scene.json`, `.prefab.json` or `.vfx.json`, so `factoria.json` and `assets.json` can never be one), never the main scene, anything under
+  `.scene.json`, `.prefab.json`, `.vfx.json` or `.model.json`, so `factoria.json` and `assets.json` can never be one), never the main scene, anything under
   `.factoria/` or `.git`, nor a file that another item shows or plays in as the `stage` of an effect. The request is refused with the
   pointer of the item, and `review.pick` checks every file again before it moves it (the manifest is a file anyone can edit), through
   the same project-path rules as the other commands (no absolute path, no `..`, no link that leads out of the project).

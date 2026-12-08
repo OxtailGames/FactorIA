@@ -1068,9 +1068,13 @@ TEST_CASE("model.bake: knobs bake one member of the kit, the recipe records them
     // the same values, the same bytes
     p.ok("model.bake", {{"path", path}, {"knobs", {{"wall", "wood"}, {"width", 3}}}});
     CHECK(read_all(p.file("assets/models/kit.glb")) == member);
-    // the bake is fresh (the document did not change), and a bake with no knobs goes back to the defaults
+    // the bake is fresh (the document did not change); a bake with no `knobs` keeps the recorded member, `knobs: {}` goes back
+    // to the defaults
     CHECK(model_bake_status(p.dir, path).state == ModelBakeState::Fresh);
     p.ok("model.bake", {{"path", path}});
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    CHECK(recipe_of_entry(p, "assets/models/kit.glb")["args"]["knobs"]["width"] == 3);
+    p.ok("model.bake", {{"path", path}, {"knobs", Json::object()}});
     CHECK(read_all(p.file("assets/models/kit.glb")) == defaults);
     CHECK_FALSE(recipe_of_entry(p, "assets/models/kit.glb")["args"].contains("knobs"));
 
@@ -1128,6 +1132,40 @@ TEST_CASE("model.bake: a stale document is baked again with the knob values of i
     REQUIRE((*again)[0].warnings.size() == 1);
     CHECK((*again)[0].warnings[0].find("no longer fit") != std::string::npos);
     CHECK((*again)[0].knobs.empty());
+
+    // assets.regenerate does the same: the defaults and a warning, not invalid_document
+    write_all(p.file(path), changed);
+    p.ok("model.bake", {{"path", path}, {"knobs", {{"width", 3}}}});
+    write_all(p.file(path), narrow + " ");
+    const Json regen = p.ok("assets.regenerate", {{"stale", true}});
+    CHECK(regen["count"] == 1);
+    CHECK(regen["regenerated"][0]["warnings"][0].get<std::string>().find("no longer fit") != std::string::npos);
+}
+
+TEST_CASE(
+    "model.bake: recorded knobs are only taken from this document's recipe, and a recipe without args is no crash") {
+    AssetsProject p;
+    const std::string a = "assets/models/kit.model.json", b = "assets/models/other.model.json";
+    write_all(p.file(a), kKit);
+    p.ok("model.bake", {{"path", a}, {"knobs", {{"width", 3}}}});
+    // another document that bakes onto A's .glb (overwrite) must not inherit A's knobs
+    std::string other = kKit;
+    other.replace(other.find("\"doc\": \"a kit\""), 14,
+                  "\"doc\": \"b kit\", \"output\": {\"path\": \"assets/models/kit.glb\"}");
+    write_all(p.file(b), other);
+    auto baked = bake_model_document(p.dir, b, {false, true});
+    REQUIRE(baked.ok());
+    CHECK(baked->knobs.empty());
+    CHECK(baked->warnings.empty());
+    // a hand-edited recipe with no args is read without indexing a missing key
+    Json manifest = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    for (auto& [name, entry] : manifest["assets"].items())
+        if (entry.contains("provenance") && entry["provenance"].contains("recipe"))
+            entry["provenance"]["recipe"].erase("args");
+    write_all(p.file("assets.json"), manifest.dump(2));
+    auto again = bake_model_document(p.dir, b, {false, true});
+    REQUIRE(again.ok());
+    CHECK(again->knobs.empty());
 }
 
 TEST_CASE("model.preview: knobs draw another member of the kit; a bad value teaches") {

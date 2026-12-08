@@ -196,18 +196,25 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty()) {
         // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
         const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
-        if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand &&
-            recipe["args"].is_object() && recipe["args"].contains("knobs")) {
+        // (only the recipe of THIS document: another document baked with overwrite onto the same .glb has other knobs)
+        const Json* args = nullptr;
+        if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand) {
+            const auto it = recipe.find("args");
+            if (it != recipe.end() && it->is_object()) args = &*it;
+        }
+        const auto knobsIt = args ? args->find("knobs") : Json::const_iterator();
+        if (args && knobsIt != args->end() && args->value("path", std::string()) == rel) {
+            const Json& recordedKnobs = *knobsIt;
             ModelDoc withKnobs;
             ModelBakeStatus withStatus;
-            auto recorded = model_knob_values_from_json(recipe["args"]["knobs"]);
+            auto recorded = model_knob_values_from_json(recordedKnobs);
             if (recorded.ok() && !recorded->empty() &&
                 load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
                 knobs = std::move(*recorded);
                 doc = std::move(withKnobs);
                 status = std::move(withStatus);
             } else if (!recorded.ok() || !recorded->empty()) {
-                droppedKnobs = recipe["args"]["knobs"].dump();
+                droppedKnobs = recordedKnobs.dump();
             }
         }
     }

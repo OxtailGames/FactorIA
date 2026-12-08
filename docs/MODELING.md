@@ -131,13 +131,36 @@ giving other values for the knobs. A document with no `knobs` section reads, bak
 - **Baking.** `model.bake {path, knobs}` writes the `.glb` of that member of the kit and records the overrides in the
   recipe in `assets.json`, so `assets.regenerate` and `factoria export` rebuild the same member when the document
   changes (if the recorded values no longer fit the document, the bake uses the defaults and says so in a warning).
-  `knobs` needs a `path`: it belongs to one document. Staleness compares the document, not the knob values.
+  `knobs` needs a `path`: it belongs to one document. `model.bake {path}` with no `knobs` keeps the values the last
+  bake of that document recorded; `knobs: {}` goes back to the defaults. Staleness compares the document, not the
+  knob values.
 - **Editing.** `model.edit` has three more ops. `knob` adds the knob named by `knob` (with `values`: its fields) or
   merges `values` into an existing one (a null value removes a field). `remove_knob` removes `knob`; it is refused, and
   nothing is written, while a node still refers to it. `bind` points a field of the node `target` at a knob:
   `{path, op: "bind", target: "roofLeft", param: "rotation/2", knob: "roofPitch", scale?, offset?}`, where `param` is
   a field name, or a field name and an index of a list the node already has (`size/0`). The whole document is checked
   before anything is written.
+
+## Variants
+
+`model.variants {path, count?, vary?, ranges?, seed?, out?, preview?, dryRun?, overwrite?}` draws `count` (1 to 24, default 4)
+distinct sets of knob values from `seed` and writes each as its own small document, `<name>.v<k>.model.json` next to the source (or in
+`out`), with its knob defaults set to the drawn values, plus a preview picture `<name>.v<k>.preview.png` (the model.preview turntable;
+`preview: false` skips it). The same document and seed give the same variants on every machine.
+
+- **What varies.** By default every number, choice and colour knob; name knobs in `vary` to vary only those (a boolean varies only when
+  named). A number is drawn between `min` and `max` and snapped to the knob's `step` (a knob with whole-number default, min and max and no
+  `step` moves by 1); `ranges: {knob: [min, max]}` narrows the declared range, never widens it. A choice is drawn among its `choices`, a
+  colour among its choices, or as a small hue, saturation and value change of its default.
+- **Duplicates.** A set that was already drawn is skipped. When the knobs allow fewer distinct sets than `count`, fewer come back and
+  `warnings` says so.
+- **Files.** Nothing is overwritten unless `overwrite: true` (a variant you kept may have been edited); `dryRun` returns the knob values
+  and paths and writes nothing. A document with no knobs is refused, and the error says how to add one with `model.edit` (`op: "knob"`).
+- **Choosing.** The result carries `reviewSheet`, the `items` of a `review.sheet` call: one `model` item per variant, marked
+  `candidate: true`, drawn through the model.preview code with its knob values in the label. The person answers with one number;
+  `review.pick` bakes the kept variant (`model.bake` with its knobs, so the recipe in `assets.json` records them) and moves the
+  other variant documents to the review drop folder. The variant documents are ordinary `*.model.json` files: `factoria export` bakes
+  every one still in the project, so delete the ones you do not want.
 
 ## Determinism
 
@@ -163,6 +186,7 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.game_ready {path, origin?, merge?, lods?, lodChain?, collider?, platforms?, clear?, bake?}` | Sets the game-ready settings of a document (each value given replaces that setting; null removes it; `clear` removes all), then bakes the `.glb`, LODs, collider and prefab. With no setting it only reports the budget check. See Game-ready models. |
 | `model.generate_lods {model, levels?, ratios?, errors?, maxError?, screenSizes?, minTriangles?, lockBorder?, normalWeight?, uvWeight?, dryRun?, bake?, overwrite?}` | Turns on `gameReady.lodChain`, an automatic chain of simplified LODs drawn by screen size, bakes it and reports triangles, error and screen size per level. See docs/BIG_WORLDS_LOD.md, "Automatic LOD chain". |
 | `model.bake {path?, knobs?, force?, dryRun?, overwrite?}` | Builds the documents whose `.glb` is missing or stale (one with `path`; `force` also the fresh ones). `knobs: {name: value}` (needs `path`) bakes that member of a kit and records the values in the recipe. Writes the `.glb` the way `mesh.save` writes a mesh, with provenance and a recipe in `assets.json`. |
+| `model.variants {path, count?, vary?, ranges?, seed?, out?, preview?, dryRun?, overwrite?}` | Draws `count` distinct knob sets from `seed` and writes each as `<name>.v<k>.model.json` with a preview picture; the result carries the `review.sheet` items to choose one. See "Variants". |
 | `model.preview {path \| document, knobs?, views?, yaw?, pitch?, cell?, mode?, figure?, ground?, part?, out?, overwrite?}` | A turntable sheet PNG (4 to 8 views, shaded and/or wireframe) beside a 1.8 m figure, with the triangle count and size; returns the picture and `stats`. Read-only. See "Looking at a model". |
 | `model.check {path \| document, expectedHeight?, tolerance?, platforms?, ignore?, samples?}` | Scale, origin, flipped and inconsistent triangles, open and non-manifold edges, degenerate triangles and the platform budgets, each finding with where, what and how to fix. Read-only; with no document it returns the catalog. |
 
