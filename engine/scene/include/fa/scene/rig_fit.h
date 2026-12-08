@@ -37,6 +37,10 @@ struct RigBoneFit {
     Vec3 head{};           // the joint, in the model's space
     Vec3 tail{};           // where the bone ends: its main child's head, or for a leaf the landmark "<name>.tail"
     bool leaf = true;
+    std::string
+        chain;  // the name of the chain this bone belongs to (RigChain::name, or the template's own `tail` / `chain`); "" = a body bone
+    int chainIndex = 0;  // which of the chain's `count` strands (0-based), 0 for a bone with no chain
+    int segment = 0;     // 1-based position along its chain, 0 for a bone with no chain
     RigSource headSource = RigSource::Proportion;
     RigSource tailSource = RigSource::Proportion;
     std::vector<std::string>

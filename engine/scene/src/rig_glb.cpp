@@ -100,6 +100,8 @@ Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit
         Json extras = {{"role", b.role}};
         if (b.index) extras["index"] = b.index;
         if (!b.side.empty()) extras["side"] = b.side;
+        if (!b.chain.empty())
+            extras["chain"] = b.chain;  // the chain of a swinging bone (SpringBones finds it by this name)
         // Where the bone points at rest (head to tail), for the 3D clips and IK (anim3d.h): a leaf has no child to read it from.
         const Vec3 d = b.tail - b.head;
         const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);

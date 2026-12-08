@@ -12758,6 +12758,89 @@ declare module "factoria" {
     set terrain(value: EntityLike);
   }
   /**
+   * Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls (gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the model is drawn with the result, also while the clip is still. The entity's own motion makes the chains lag and swing. Deterministic; the animated pose is never changed, the springs start from it every step.
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface SpringBonesComponent {
+    /**
+     * false: the animated pose is drawn untouched.
+     * @since unreleased
+     */
+    enabled: boolean;
+    /**
+     * 0 to 1. How hard a chain returns to the pose the animation gives it: 0 hangs loose, 1 is rigid. A chain of `chains` can set its own.
+     * @since unreleased
+     */
+    stiffness: number;
+    /**
+     * 0 to 1. The share of its speed a bone loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. A chain of `chains` can set its own.
+     * @since unreleased
+     */
+    damping: number;
+    /**
+     * World acceleration of the chains, units per second squared. The default is the pull of the earth (0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not sag. A chain of `chains` can set its own.
+     * @since unreleased
+     */
+    get gravity(): Vec3;
+    set gravity(value: Vec3Like);
+    /**
+     * Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    chains: any;
+    /**
+     * Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    colliders: any;
+    /**
+     * Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned model or the skeleton marks no chain. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    readonly status: any;
+  }
+  /**
+   * Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. Put it on the entity of the chain's first bone; the bones below it (the first Bone2D child of each) follow the same rules as SpringBones: pulled back to the pose the clips and IK2D gave them (stiffness), losing speed (damping), falling (gravity), keeping their length. The result is written to each bone's Transform.rotation.z within its Bone2D minAngle and maxAngle, every fixed step after IK2D. The editor's bone tools do not run it. Deterministic.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface SpringBones2DComponent {
+    /**
+     * false: the bones keep the pose the clips and IK2D gave them.
+     * @since unreleased
+     */
+    enabled: boolean;
+    /**
+     * The first bone of the chain: the name or id of a Bone2D entity. Empty = the entity this component is on.
+     * @since unreleased
+     */
+    root: string;
+    /**
+     * 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid.
+     * @since unreleased
+     */
+    stiffness: number;
+    /**
+     * 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once.
+     * @since unreleased
+     */
+    damping: number;
+    /**
+     * World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag.
+     * @since unreleased
+     */
+    get gravity(): Vec2;
+    set gravity(value: Vec2Like);
+    /**
+     * Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    readonly status: any;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -13097,6 +13180,8 @@ declare module "factoria" {
     Terrain: TerrainComponent;
     Foliage: FoliageComponent;
     ScatterRule: ScatterRuleComponent;
+    SpringBones: SpringBonesComponent;
+    SpringBones2D: SpringBones2DComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -13168,6 +13253,8 @@ declare module "factoria" {
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean };
     Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
+    SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
+    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

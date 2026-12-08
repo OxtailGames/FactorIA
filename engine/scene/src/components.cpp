@@ -8,6 +8,7 @@
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/postprocess.h"
+#include "fa/scene/spring_bones.h"
 
 namespace fa {
 
@@ -4596,8 +4597,9 @@ void register_builtin_components(TypeRegistry& r) {
                "Lets one script serve many entities with different settings.")
         .field("enabled", &Script::enabled, "false = the script receives no callbacks.");
 
-    register_postprocess_component(r);  // fa/scene/postprocess.h (M71)
-    register_world_components(r);       // fa/scene/components_world.h (M75)
+    register_postprocess_component(r);    // fa/scene/postprocess.h (M71)
+    register_world_components(r);         // fa/scene/components_world.h (M75)
+    register_spring_bones_components(r);  // fa/scene/spring_bones.h (M82)
 
     // ------------------------------------------------------------ Scene ---
     r.add<SceneSettings>("SceneSettings",

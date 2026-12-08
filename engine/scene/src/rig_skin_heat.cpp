@@ -11,8 +11,8 @@
 
 namespace fa::rig_skin_detail {
 
-void solve_heat(const Weld& weld, const std::vector<std::uint64_t>& mask, const std::vector<Seg>& bones,
-                double locality, std::vector<Infl>& out, HeatStats& stats) {
+void solve_heat(const Weld& weld, const std::vector<RigBoneSet>& mask, const std::vector<Seg>& bones, double locality,
+                std::vector<Infl>& out, HeatStats& stats) {
     const std::size_t nn = weld.nodes();
     out.assign(nn, {});
     if (nn == 0 || bones.empty()) return;
@@ -26,16 +26,17 @@ void solve_heat(const Weld& weld, const std::vector<std::uint64_t>& mask, const 
 
     // the heat of every node: H, the bones it is nearest to, the bones it may follow
     std::vector<double> heat(nn, 0.0);
-    std::vector<std::uint64_t> nearest(nn, 0);
+    const RigBoneSet allBones = all_bones(bones.size());
+    std::vector<RigBoneSet> nearest(nn);
     for (std::size_t j = 0; j < nn; ++j) {
-        std::uint64_t m = mask[j];
-        if (!m) m = ~std::uint64_t(0) >> (64 - std::min<std::size_t>(64, bones.size()));
+        RigBoneSet m = mask[j];
+        if (m.none()) m = allBones;
         float best = 1e30f;
         for (std::size_t b = 0; b < bones.size(); ++b)
-            if (m >> b & 1) best = std::min(best, seg_dist2(weld.pos[j], bones[b]));
+            if (m.test(b)) best = std::min(best, seg_dist2(weld.pos[j], bones[b]));
         const float limit = best * 1.1025f + 1e-12f;
         for (std::size_t b = 0; b < bones.size(); ++b)
-            if ((m >> b & 1) && seg_dist2(weld.pos[j], bones[b]) <= limit) nearest[j] |= std::uint64_t(1) << b;
+            if (m.test(b) && seg_dist2(weld.pos[j], bones[b]) <= limit) nearest[j].set(b);
         const double d = std::max(std::sqrt(double(best)), dFloor);
         heat[j] = locality * weld.mass[j] / (d * d);
     }
@@ -54,25 +55,25 @@ void solve_heat(const Weld& weld, const std::vector<std::uint64_t>& mask, const 
     std::vector<double> x(nn), r(nn), z(nn), p(nn), q(nn), b(nn);
     for (std::uint32_t c = 0; c < weld.components; ++c) {
         const std::vector<std::uint32_t>& all = members[c];
-        std::uint64_t bonesHere = 0;
-        for (std::uint32_t j : all) bonesHere |= mask[j] ? mask[j] : ~std::uint64_t(0);
+        RigBoneSet bonesHere;
+        for (std::uint32_t j : all) bonesHere |= mask[j].any() ? mask[j] : allBones;
         bool failed = false;
         for (std::size_t bone = 0; bone < bones.size() && !failed; ++bone) {
-            if (!(bonesHere >> bone & 1)) continue;
+            if (!bonesHere.test(bone)) continue;
             std::vector<std::uint32_t> list;
             bool any = false;
             for (std::uint32_t j : all) {
-                const std::uint64_t m = mask[j] ? mask[j] : ~std::uint64_t(0);
-                if (m >> bone & 1) {
+                const RigBoneSet& m = mask[j].any() ? mask[j] : allBones;
+                if (m.test(bone)) {
                     active[j] = 1;
                     list.push_back(j);
-                    if (nearest[j] >> bone & 1) any = true;
+                    if (nearest[j].test(bone)) any = true;
                 }
             }
             if (any) {
                 double bnorm = 0;
                 for (std::uint32_t j : list) {
-                    b[j] = (nearest[j] >> bone & 1) ? heat[j] : 0.0;
+                    b[j] = nearest[j].test(bone) ? heat[j] : 0.0;
                     bnorm += b[j] * b[j];
                     x[j] = b[j] / dg[j];
                 }
@@ -139,7 +140,7 @@ void solve_heat(const Weld& weld, const std::vector<std::uint64_t>& mask, const 
             if (out[j].empty()) {
                 // nothing diffused here (a node every nearest bone of which had no heat): follow the nearest bone
                 for (std::size_t bone = 0; bone < bones.size(); ++bone)
-                    if (nearest[j] >> bone & 1) {
+                    if (nearest[j].test(bone)) {
                         out[j].push_back({std::uint16_t(bone), 1.0f});
                         break;
                     }

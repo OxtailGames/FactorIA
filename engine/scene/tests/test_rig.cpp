@@ -488,3 +488,46 @@ TEST_CASE(
     if (d.ok()) refused = !rig_check_doc(*d).empty();
     CHECK(refused);
 }
+
+TEST_CASE("rig chains: a bone of a whole-model tail or chain carries its chain name through the .glb extras") {
+    static_assert(kRigBoneCapacity >= 2 * kRigMaxBones,
+                  "the skin's bone sets must be able to hold the renderer's next limit");
+    const RigChain defaults;
+    CHECK(defaults.segments == 4);
+    CHECK(defaults.count == 1);
+    CHECK_FALSE(defaults.mirror);
+    CHECK(defaults.name.empty());
+
+    ModelBuild b = build(kTail);
+    auto fit =
+        fit_rig(rig(R"({"format":"factoria.rig/1","model":"p.model.json","template":"tail","options":{"segments":3}})"),
+                b.data);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    REQUIRE(fit->bones.size() == 4);
+    CHECK(fit->bones[0].chain.empty());  // the root is a body bone
+    CHECK(fit->bones[0].segment == 0);
+    for (std::size_t i = 1; i < fit->bones.size(); ++i) {
+        CHECK(fit->bones[i].chain == "tail");
+        CHECK(fit->bones[i].segment == int(i));
+        CHECK(fit->bones[i].chainIndex == 0);
+    }
+    auto bytes = rig_to_glb(b.data, *fit, "tail.rig.glb");
+    REQUIRE_MESSAGE(bytes.ok(), (bytes.ok() ? std::string() : bytes.error().to_string()));
+    auto sk = parse_skeleton(*bytes, "tail.rig.glb");
+    REQUIRE_MESSAGE(sk.ok(), (sk.ok() ? std::string() : sk.error().to_string()));
+    REQUIRE(sk->skins.size() == 1);
+    REQUIRE(sk->skins[0].joints.size() == fit->bones.size());
+    for (std::size_t i = 0; i < fit->bones.size(); ++i)
+        CHECK(sk->nodes[std::size_t(sk->skins[0].joints[i])].chain == fit->bones[i].chain);
+    CHECK(sk->nodes[std::size_t(sk->skins[0].joints[2])].chain == "tail");
+
+    // a humanoid has no whole-model chain: no bone is marked
+    ModelBuild p = build(kPerson);
+    auto human = fit_rig(rig(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid"})"), p.data);
+    REQUIRE(human.ok());
+    auto hbytes = rig_to_glb(p.data, *human, "person.rig.glb");
+    REQUIRE(hbytes.ok());
+    auto hs = parse_skeleton(*hbytes, "person.rig.glb");
+    REQUIRE(hs.ok());
+    for (const SkelNode& n : hs->nodes) CHECK(n.chain.empty());
+}

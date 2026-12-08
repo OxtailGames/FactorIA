@@ -77,17 +77,15 @@ namespace {
 
 struct PartPlan {
     std::string name;
-    std::string method;      // heat, voxel, rigid
-    std::string requested;   // what the document said (auto, ...)
-    std::string used;        // what bound the vertices in the end (heat can fall back to voxel)
-    std::uint64_t mask = 0;  // the bones a vertex of the part may follow
-    int forced = -1;         // skin.parts[part].bone
-    std::vector<int> own;    // the bones that claim the part
+    std::string method;     // heat, voxel, rigid
+    std::string requested;  // what the document said (auto, ...)
+    std::string used;       // what bound the vertices in the end (heat can fall back to voxel)
+    RigBoneSet mask;        // the bones a vertex of the part may follow (none = not decided yet)
+    int forced = -1;        // skin.parts[part].bone
+    std::vector<int> own;   // the bones that claim the part
     std::size_t vertices = 0;
     std::string note;
 };
-
-std::uint64_t all_bits(std::size_t n) { return n >= 64 ? ~std::uint64_t(0) : ((std::uint64_t(1) << n) - 1); }
 
 Seg bone_seg(const RigBoneFit& b) { return {b.head, b.tail}; }
 
@@ -103,7 +101,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
     const std::vector<std::uint8_t> hops = bone_hops(fit);
     std::vector<Seg> segs;
     for (const RigBoneFit& b : fit.bones) segs.push_back(bone_seg(b));
-    const std::uint64_t everyone = all_bits(nb);
+    const RigBoneSet everyone = all_bones(nb);
 
     // ---- the plan of every part
     std::vector<std::string> partNames;  // distinct, in submesh order
@@ -142,22 +140,21 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         plan.requested = requested;
         plan.method = requested == "auto" ? (fit.templateName == "generic" ? "rigid" : "heat") : requested;
         if (p.empty() && plan.method == "rigid" && plan.forced < 0 && plan.own.empty()) plan.method = "heat";
-        std::uint64_t m = 0;
+        RigBoneSet m;
         auto add_with_neighbours = [&](int b) {
-            m |= std::uint64_t(1) << b;
-            if (fit.bones[std::size_t(b)].parentIndex >= 0)
-                m |= std::uint64_t(1) << fit.bones[std::size_t(b)].parentIndex;
+            m.set(std::size_t(b));
+            if (fit.bones[std::size_t(b)].parentIndex >= 0) m.set(std::size_t(fit.bones[std::size_t(b)].parentIndex));
             for (std::size_t c = 0; c < nb; ++c)
-                if (fit.bones[c].parentIndex == b) m |= std::uint64_t(1) << c;
+                if (fit.bones[c].parentIndex == b) m.set(c);
         };
         if (plan.forced >= 0) {
             if (plan.method == "rigid")
-                m = std::uint64_t(1) << plan.forced;
+                m = RigBoneSet().set(std::size_t(plan.forced));
             else
                 add_with_neighbours(plan.forced);
         } else if (!plan.own.empty()) {
             if (plan.method == "rigid") {
-                for (int b : plan.own) m |= std::uint64_t(1) << b;
+                for (int b : plan.own) m.set(std::size_t(b));
             } else {
                 for (int b : plan.own) add_with_neighbours(b);
             }
@@ -193,12 +190,12 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         return Vec3{mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]};
     };
     // the nearest bone of the bones in `mask`, measured to the bone's segment
-    auto nearest_bone = [&](Vec3 p, std::uint64_t mask) {
-        if (!mask) mask = everyone;
+    auto nearest_bone = [&](Vec3 p, RigBoneSet mask) {
+        if (mask.none()) mask = everyone;
         float best = 1e30f;
         int bone = 0;
         for (std::size_t b = 0; b < nb; ++b)
-            if (mask >> b & 1) {
+            if (mask.test(b)) {
                 const float d = seg_dist2(p, segs[b]);
                 if (d < best) {
                     best = d;
@@ -262,10 +259,10 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             }
         if (!any) continue;
         const Weld weld = build_weld(mesh, triOn, weldEps);
-        std::vector<std::uint64_t> nodeMask(weld.nodes(), 0);
+        std::vector<RigBoneSet> nodeMask(weld.nodes());
         for (std::size_t t = 0; t < tris; ++t)
             if (triOn[t]) {
-                const std::uint64_t m = plan_of_sub(model.triSub[t]).mask;
+                const RigBoneSet m = plan_of_sub(model.triSub[t]).mask;
                 for (int k = 0; k < 3; ++k) {
                     const std::uint32_t v = mesh.indices[t * 3 + std::size_t(k)];
                     if (v < nv && weld.nodeOf[v] != kNone) nodeMask[weld.nodeOf[v]] |= m;
@@ -319,9 +316,9 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
                     if (!nodeW[weld.col[k]].empty()) count += 1.0f;
                 for (std::uint32_t k = b; k < e; ++k)
                     if (!nodeW[weld.col[k]].empty()) accumulate(nodeW[weld.col[k]], 0.5f / count, acc);
-                const std::uint64_t m = nodeMask[j] ? nodeMask[j] : everyone;
+                const RigBoneSet m = nodeMask[j].any() ? nodeMask[j] : everyone;
                 for (std::size_t bone = 0; bone < nb; ++bone)
-                    if (!(m >> bone & 1)) acc[bone] = 0;
+                    if (!m.test(bone)) acc[bone] = 0;
                 next[j] = from_dense(acc, 1e-4f);
                 hop_filter(next[j]);
                 if (next[j].empty()) next[j] = nodeW[j];
@@ -333,10 +330,10 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             const PartPlan& plan = plan_of_sub(model.vertSub[v]);
             if (plan.method != method) continue;
             Infl w = nodeW[weld.nodeOf[v]];
-            const std::uint64_t m = plan.mask ? plan.mask : everyone;
+            const RigBoneSet m = plan.mask.any() ? plan.mask : everyone;
             Infl kept;
             for (const auto& e : w)
-                if (m >> e.first & 1) kept.push_back(e);
+                if (m.test(e.first)) kept.push_back(e);
             w = std::move(kept);
             normalize_infl(w, 0.0f);
             W[v] = std::move(w);
@@ -358,7 +355,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
     // vertices the methods left empty follow the nearest bone of their part
     for (std::size_t v = 0; v < nv; ++v) {
         if (!W[v].empty()) continue;
-        const std::uint64_t m = model.vertSub[v] != kNone ? plan_of_sub(model.vertSub[v]).mask : everyone;
+        const RigBoneSet m = model.vertSub[v] != kNone ? plan_of_sub(model.vertSub[v]).mask : everyone;
         W[v] = {{std::uint16_t(nearest_bone(position(v), m)), 1.0f}};
         if (model.vertSub[v] != kNone) {
             fallbackUsed[v] = 1;
@@ -419,7 +416,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         pr.vertices = plan.vertices;
         pr.note = plan.note;
         for (std::size_t b = 0; b < nb; ++b)
-            if (plan.mask >> b & 1) pr.bones.push_back(fit.bones[b].name);
+            if (plan.mask.test(b)) pr.bones.push_back(fit.bones[b].name);
         rep.parts.push_back(pr);
     }
     return result;
