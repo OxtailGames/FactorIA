@@ -1,0 +1,247 @@
+// Autotest section M6: the Model panel's knobs and variants.
+// Each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script, called by at_build_tools_script in the order of
+// the full run (autotest_sections.h).
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+
+#include "autotest_common.h"
+#include "editor_internal.h"
+#include "fa/tooling/play_auto.h"  // factoria_executable
+#include "sokol_app.h"
+
+namespace fa::editor {
+
+using namespace at_support;
+
+namespace {
+
+namespace stdfs = std::filesystem;
+
+}  // namespace
+
+void Editor::at_section_M6(AtScript& at) {
+    AT_SCRIPT_LOCALS(at)
+    // The Model panel's knobs (docs/editor/EDITOR_ANIMATION.md, "Model panel"): a document with a `width` knob that the base's size takes; the
+    // knob's slider is dragged (the view follows while the mouse is down, one model.edit and one undo step when it is let go), Undo and Redo
+    // walk it through the editor's stack, a node's bound parameter shows the knob and Unbind writes a plain value (one undo step), and the
+    // Variants form draws three variants (model.variants in a child factoria, then review.sheet) that open in the Review window. The child
+    // runs only when a factoria executable is next to the editor or FA_FACTORIA_EXE names one; without it the panel's message says so, and
+    // that is what is checked. Every wait is a condition, not a frame count.
+    struct Ks {
+        std::size_t undo = 0;
+        double extent = 0;
+        std::uint64_t renders = 0;
+        Vec2 start{};
+        bool exe = false;
+    };
+    auto ks = std::make_shared<Ks>();
+    const std::string dir = "assets/at-knobs";
+    const std::string doc = dir + "/kit.model.json";
+    auto wait_until = [this, &step](std::function<bool()> cond, int waits = 1) {
+        for (int i = 0; i < waits; ++i)
+            step(1, [this, cond] {
+                atWaitCount_ = 0;
+                atWaitUntil_ = cond;
+            });
+    };
+    auto click_widget = [this, &step](const std::string& name) {
+        step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+        step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
+        step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
+    };
+    auto settled = [this] {
+        const ModelerModel* m = modeler_.model.get();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
+               !m->has_live();
+    };
+    auto extent_x = [this]() -> double {
+        const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
+        return b ? double(b->stats.bmax.x - b->stats.bmin.x) : 0.0;
+    };
+    auto file_json = [this](const std::string& rel) {
+        Json j = Json::parse(read_file(projectDir_ + "/" + rel), nullptr, false);
+        return j.is_discarded() ? Json::object() : j;
+    };
+
+    // ---- a kit document: one knob, taken by the first number of the base's size
+    step(2, [this, ks, dir, doc] {
+        std::error_code ec;
+        stdfs::remove_all(projectDir_ + "/" + dir, ec);  // a leftover of an earlier run
+        write_file(projectDir_ + "/" + doc, R"({
+  "format": "factoria.model/1",
+  "doc": "A base whose width is a knob.",
+  "knobs": {"width": {"default": 2, "min": 1, "max": 5, "step": 0.5, "doc": "Width of the base in metres."}},
+  "nodes": [{"op": "box", "id": "base", "size": [{"$knob": "width"}, 0.2, 1], "part": "base", "align": "bottom"}]
+}
+)");
+        ks->exe = !factoria_executable().empty();
+        modeler_.variantsOpen = false;
+        modeler_.knobNewOpen = false;
+        showModeler_ = true;
+        open_model_document(doc);
+    });
+    wait_until([this, settled] { return at_visible("mod:knob:width") && at_visible("mod:knob:newform") && settled(); });
+    step(3, [this, ks, extent_x] {
+        at_check(modeler_.model->valid(), "the kit document opened");
+        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 1, "...with its one knob");
+        at_check(at_visible("mod:knob:remove:width") && at_visible("mod:variants"),
+                 "...the Knobs section lists the knob with its Remove button, and the Variants form is there");
+        at_check(std::fabs(extent_x() - 2.0) < 1e-3, "...the base is as wide as the knob's default");
+        ks->undo = undo_depth();
+        ks->extent = extent_x();
+        ks->renders = modeler_.renderCount;
+    });
+    snap("editor_model_knobs.png");
+
+    // ---- the slider: the view follows while the mouse is down, the default is written when it is let go
+    step(2, [this, ks] {
+        const Vec2 c = at_widget("mod:knob:width");
+        ks->start = Vec2{c.x, c.y};
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, ks->start);
+    });
+    step(2, [this, ks] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, ks->start); });
+    step(2, [this, ks] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{ks->start.x + 12.0f, ks->start.y}); });
+    wait_until([this, ks, extent_x] { return modeler_.model->has_live() && extent_x() > ks->extent + 0.2; });
+    step(3, [this, ks, extent_x] {
+        at_check(modeler_.model->has_live(), "dragging the knob's slider shows its value only in the view");
+        at_check(extent_x() > ks->extent + 0.2, "...the base got wider while the mouse is down");
+        at_check(undo_depth() == ks->undo, "...and no undo step exists yet");
+        const Json onDisk = Json::parse(read_file(projectDir_ + "/assets/at-knobs/kit.model.json"), nullptr, false);
+        at_check(!onDisk.is_discarded() && onDisk.contains("knobs") && onDisk["knobs"].contains("width") &&
+                     onDisk["knobs"]["width"].value("default", 0.0) == 2.0,
+                 "...the file still says the old default");
+    });
+    step(4, [this, ks] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{ks->start.x + 12.0f, ks->start.y}); });
+    wait_until(settled);
+    step(3, [this, ks, extent_x, file_json, doc] {
+        const Json f = file_json(doc);
+        const double written =
+            f.contains("knobs") && f["knobs"].contains("width") ? f["knobs"]["width"].value("default", 0.0) : 0.0;
+        at_check(written > 2.2 && written <= 5.0, "letting go wrote the knob's default in the document");
+        at_check(std::fabs(extent_x() - written) < 1e-3, "...and the view shows exactly that width");
+        at_check(undo_depth() == ks->undo + 1, "...as one undo step");
+    });
+    step(2, [this] { undo(); });
+    wait_until(settled);
+    step(3, [this, ks, extent_x] {
+        at_check(std::fabs(extent_x() - ks->extent) < 1e-3 && undo_depth() == ks->undo, "Undo brought the width back");
+    });
+    step(2, [this] { redo(); });
+    wait_until(settled);
+    step(3, [this, ks, extent_x] {
+        at_check(extent_x() > ks->extent + 0.2 && undo_depth() == ks->undo + 1, "Redo made it wider again");
+    });
+    step(2, [this] { undo(); });
+    wait_until(settled);
+
+    // ---- a node picked: its bound parameter shows the knob, and Unbind makes it a plain value
+    click_widget("mod:node:0");
+    wait_until(
+        [this, settled] { return modeler_.selected == "/nodes/0" && at_visible("mod:unbind:size/0") && settled(); });
+    step(3, [this, ks] {
+        at_check(at_visible("mod:param:position") && !at_visible("mod:param:size"),
+                 "the box's bound size is not a slider: it shows the knob that drives it");
+        at_check(at_visible("mod:knobs:header"), "...and the Knobs section is a folded header above the tree");
+        ks->undo = undo_depth();
+        ks->extent = 2.0;
+    });
+    snap("editor_model_bound.png");
+    click_widget("mod:unbind:size/0");
+    wait_until(settled);
+    step(3, [this, ks, extent_x, file_json, doc] {
+        const Json f = file_json(doc);
+        const Json size =
+            f.contains("nodes") && f["nodes"].is_array() && !f["nodes"].empty() && f["nodes"][0].contains("size")
+                ? f["nodes"][0]["size"]
+                : Json();
+        at_check(size.is_array() && size.size() == 3 && size[0].is_number(),
+                 "Unbind wrote the knob's value into the size as a plain number");
+        at_check(std::fabs(extent_x() - 2.0) < 1e-3, "...and the model did not change");
+        at_check(undo_depth() == ks->undo + 1, "...as one undo step");
+        at_check(!at_visible("mod:unbind:size/0") && at_visible("mod:param:size"), "...the size is a slider again");
+    });
+    step(2, [this] { undo(); });
+    wait_until([this, settled] { return at_visible("mod:unbind:size/0") && settled(); });
+    step(3, [this, ks] { at_check(undo_depth() == ks->undo, "Undo bound it to the knob again"); });
+
+    // ---- a knob added with the form, refused while a node uses it, removed when nothing does
+    step(2, [this, ks] {
+        ks->undo = undo_depth();
+        modeler_.selected.clear();
+        modeler_.knobNewOpen = true;
+        modeler_.knobNewName = "height";
+        modeler_.knobNewDoc = "Height of the base in metres.";
+        modeler_.knobNewType = 0;
+        modeler_.knobNewDefault = 0.5;
+        modeler_.knobNewRange = false;
+    });
+    wait_until([this] { return at_visible("mod:knob:new:add") && at_visible("mod:knob:width"); });
+    click_widget("mod:knob:new:add");
+    wait_until([this, settled] { return at_visible("mod:knob:height") && settled(); });
+    step(3, [this, ks] {
+        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 2,
+                 "Add knob put a second knob in the document");
+        at_check(undo_depth() == ks->undo + 1, "...as one undo step");
+    });
+    click_widget("mod:knob:remove:height");
+    wait_until([this, settled] { return !at_visible("mod:knob:height") && settled(); });
+    step(3, [this, ks] {
+        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 1 && undo_depth() == ks->undo + 2,
+                 "Remove took the unused knob out again as one undo step");
+    });
+    click_widget("mod:knob:remove:width");
+    step(6, [this, ks] {
+        at_check(modeler_.model->knobs() && modeler_.model->knobs()->size() == 1 && undo_depth() == ks->undo + 2,
+                 "Remove on a knob a node still uses changed nothing");
+    });
+    step(2, [this] { modeler_.knobNewOpen = false; });
+
+    // ---- Variants: three variants drawn in a child factoria, then the sheet
+    step(2, [this, ks] {
+        ks->undo = undo_depth();
+        modeler_.variantsOpen = true;
+        modeler_.variantsCount = 3;
+        modeler_.variantsSeed = 7;
+        modeler_.variantsVary.clear();
+        modeler_.variantsOverwrite = true;
+        modeler_.variantsMessage.clear();
+    });
+    wait_until([this] { return at_visible("mod:variants:run") && at_visible("mod:variants:count"); });
+    snap("editor_model_variants.png");
+    click_widget("mod:variants:run");
+    wait_until([this] { return modeler_.variantsStage == 0 && !modeler_.variantsMessage.empty(); }, 2);
+    step(3, [this, ks, dir] {
+        at_check(undo_depth() == ks->undo, "Make variants is not an edit of the open document: no undo step");
+        if (ks->exe) {
+            at_check(!modeler_.variantsBad, "model.variants and review.sheet ran: " + modeler_.variantsMessage);
+            for (int i = 1; i <= 3; ++i)
+                at_check(stdfs::exists(projectDir_ + "/" + dir + "/kit.v" + std::to_string(i) + ".model.json"),
+                         "...variant " + std::to_string(i) + " is a document of its own");
+            at_check(review_.show && !review_.sheetId.empty(), "...and the sheet opened in the Review window");
+        } else {
+            at_check(modeler_.variantsBad && !modeler_.variantsMessage.empty(),
+                     "with no factoria executable the form says so: " + modeler_.variantsMessage);
+            atLog_.push_back(
+                "NOTE M6: no factoria next to the editor and no FA_FACTORIA_EXE: the variants run was checked "
+                "for its error message only");
+        }
+    });
+
+    // ---- clean up
+    step(2, [this, dir] {
+        modeler_cancel_variants();
+        review_.show = false;
+        reset_review_state();  // the Review reader may hold the previews open (Windows cannot delete them then)
+        modeler_.variantsOpen = false;
+        showModeler_ = false;
+        modeler_close_document();
+        std::error_code ec;
+        stdfs::remove_all(projectDir_ + "/" + dir, ec);
+        project_files_changed();
+    });
+}
+
+}  // namespace fa::editor

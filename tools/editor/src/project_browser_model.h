@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/asset_recipes.h"
 
@@ -72,6 +73,87 @@ std::string type_badge(std::string_view path, std::string_view type);
 // Where a prefab dropped on a 3D viewport lands: the point where the mouse ray meets the ground plane (y = 0) in front of the
 // camera; when the ray misses it (parallel, pointing up, or farther than `maxDistance`) the point `fallbackDistance` along it.
 Vec3 drop_point_3d(Vec3 rayOrigin, Vec3 rayDir, float fallbackDistance = 10.0f, float maxDistance = 1000.0f);
+
+// ------------------------------------------------------------------------------------------------ file actions (right-click menu)
+// The art commands the right-click menu runs on one file: a video becomes a sprite sheet, a picture's sheet is fixed, a picture is
+// traced to a vector. Which of them a file gets, the arguments each popup builds and the lines its result shows are decided here (no
+// ImGui, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; project_browser_actions.cpp draws the popup and
+// runs the command in a child process.
+enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector };
+// The actions of a file, by its extension (any case): .mpg/.mpeg -> SheetFromVideo; .png -> FixSheet and TraceToVector; the other
+// pictures vector.trace reads (.jpg, .jpeg, .bmp, .tga) -> TraceToVector. Empty for every other file.
+std::vector<BrowserAction> browser_actions(std::string_view path);
+const char* browser_action_label(BrowserAction a);    // "Make sprite sheet...", "Fix sheet...", "Trace to vector..."
+const char* browser_action_command(BrowserAction a);  // "image.sheet_from_video", "image.sheet_fix", "vector.trace"
+const char* browser_action_track(BrowserAction a);    // the autotest name after "proj:ctx:"
+
+struct VideoSheetForm {
+    double fps = 0;                   // 0: the video's own rate
+    bool loop = true;                 // pick the best looping part
+    int minLoopFrames = 4;            // the fewest frames the loop may have
+    std::string background = "none";  // "none", "auto" or "colour"
+    std::string colour = "#00ff00";   // the background colour when background == "colour"
+    std::string out;                  // "" = <video>_sheet.png next to the video
+};
+struct SheetFixForm {
+    std::string pivot = "feet";  // "feet", "center" or "keep"
+    bool keepMotion = false;
+    double fps = 0;              // 0: the sheet's own
+    bool mirror = true;          // mirror "auto" (true) or "off"
+    int columns = 0, rows = 0;   // for a PNG with no sheet entry (0 = use the entry)
+    std::string out;             // "" = <name>_fixed.png next to the picture (the source is kept)
+    bool replaceSource = false;  // `out` may be the picture itself: only when this is set
+};
+struct TraceForm {
+    int colours = 8;
+    int minArea = 4;  // pixel art: 1
+    std::string out;  // "" = the picture's path with .svg
+    bool overwrite = false;
+};
+
+// The arguments of the command for one file. dryRun true adds "dryRun" (the Preview button); every number is clamped to what the
+// command accepts, so the popup never sends a value it would refuse by range.
+Json video_sheet_args(std::string_view path, const VideoSheetForm& f, bool dryRun);
+Json sheet_fix_args(std::string_view path, const SheetFixForm& f, bool dryRun);
+Json trace_args(std::string_view path, const TraceForm& f, bool dryRun);
+// True when two project-relative paths name one file the way the disk does (case-insensitive, either slash).
+bool browser_same_file(std::string_view a, std::string_view b);
+// What is wrong with a form before the command runs (empty when nothing is): a contradiction the command would refuse after reading
+// the file, or one that would replace a file the user did not ask to replace.
+std::string video_sheet_problem(std::string_view path, const VideoSheetForm& f);
+std::string sheet_fix_problem(std::string_view path, const SheetFixForm& f);
+std::string trace_problem(std::string_view path, const TraceForm& f);
+
+// The lines a command's result shows in the popup (Preview) and the one-line summary after a real run. Read without trusting the
+// shape: a missing or mistyped key is skipped.
+std::vector<std::string> browser_action_preview(BrowserAction a, const Json& result, const Json& args = Json());
+// What a real run wrote: "Wrote assets/walk_sheet.png (8 frames, 64 x 64 each)." The file written is `file` ("" when nothing was).
+std::string browser_action_done(BrowserAction a, const Json& result, std::string& file);
+// The first of the result's nextSteps ("" when it has none).
+std::string browser_action_next_step(const Json& result);
+
+// The popup's state (kept by the editor; reset when the project changes).
+struct BrowserActionUi {
+    bool open = false;  // the popup is shown (or about to be)
+    BrowserAction action = BrowserAction::FixSheet;
+    std::string path;  // the file it works on
+    VideoSheetForm video;
+    SheetFixForm fix;
+    TraceForm trace;
+    // The command in flight (a child process, child_command_job.h): what it was started for, so a result that arrives after the
+    // project, the file or the popup changed is judged against this and not against what is on screen now.
+    bool running = false;
+    bool runDry = false;
+    BrowserAction runAction = BrowserAction::FixSheet;
+    std::string runPath, runProject, runCommand;
+    Json runArgs;
+    // The last Preview: its lines and the arguments it was made for (the lines are marked out of date when the form changed).
+    std::vector<std::string> previewLines;
+    std::string previewKey;
+    bool previewBad = false;
+    std::string message;  // what the last run said when it failed or was cancelled
+    bool messageBad = false;
+};
 
 // The panel's state (kept by the editor for the whole run).
 struct ProjectBrowser {

@@ -2934,6 +2934,43 @@ Reads the WAV at `path` (8, 16, 24 or 32-bit PCM or float, mono or stereo) and w
 | `quality` | number | no | 0 to 1. Higher is bigger and closer to the WAV; 0.6 suits ambience, 0.8 music. Default 0.6. |
 | `overwrite` | boolean | no | Replace the Ogg when it already exists. Default false. |
 
+### `assets.directions_from_image` (modifies state)
+
+Since 0.47.0.
+
+Make walk sheets for every direction from ONE illustration, cleaned and checked against it.
+
+Capabilities: read, writeProject, network, process, spend
+
+Asks the image provider (ai.json assets.image; it must take reference images) for one sprite sheet per direction (default down, left, right, up) of `clip` (default walk), with the illustration `image` as reference. Each sheet is cleaned (background, fringe, one pivot and cell, facing; pixel art stays on the illustration's pixel grid and palette) and written with a clip <clip>_<direction> in assets.json. Result: per direction its palette and proportion drift from the illustration and `ok`; `redo` has the exact call that remakes only the drifted ones. dryRun plans and prices it without a call. Example: {"image":"assets/hero.png","directions":["down","left"],"frames":6} COST: the result carries estimatedCostUsd (an estimate, not an invoice). A call estimated above limits.askAboveUsd returns {needsApproval:true, plan:{...}}: tell the user what, how many, which provider and the estimate, and ask; only when the user says yes, call again with approved:true. An AI must never set approved:true on its own.
+
+`directions` takes names (down, down-left, left, up-left, up, up-right, right, down-right) or 4 or 8. One request per direction, costed and approved together like candidates; with mirrorMissing a direction whose opposite is also listed is that sheet flipped, with no call. Files: <out>/<clip>_<direction>.png (default out: <image>_directions, under assets/); combine also writes <out>/<clip>_sheet.png, one row per direction. Drift: paletteDrift is the OKLab distance between the 16 main colours of the illustration and of the sheet, aspectDrift the change of width/height, heightSpread the change of height inside the sheet; over maxPaletteDrift or maxProportionDrift the direction is in `redo`. Opposite directions that face the same way are flagged too. COST: the result carries estimatedCostUsd (an ESTIMATE from the provider's assetPricing, not an invoice; null when the price is unknown; 0 for the fake provider and local programs). Before the provider is called the call is checked against the project's limits.maxAssetCostUsd (per run, per day) and refused with a teaching error when it would pass one. A call estimated above limits.askAboveUsd (default $0.50), or small calls that add up above it since the user last said yes, is NOT made: it returns {needsApproval:true, plan:{...}}. Tell the user what will be made, how many, with which provider and the estimate, and ask. Only when the user says yes, call again with the same arguments and approved:true. An AI must never set approved:true on its own, and never raise a limit itself. In the editor the user answers a card (Approve, Approve all for this run, Cancel) and the call just continues; there the approved argument is ignored.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The illustration of the character: a project-relative PNG, for example "assets/hero.png". Sent to the provider as the reference of every direction. |
+| `directions` | any | no | Which directions to make: a list of names (down, down-left, left, up-left, up, up-right, right, down-right), or 4 (down, left, right, up) or 8 (all). Default: 4. A redo call lists only the directions that drifted. |
+| `clip` | string | no | The animation of every sheet: walk, idle, run, or any action word (letters, digits, underscore). Names the clip <clip>_<direction>. Default "walk". |
+| `frames` | integer | no | Animation frames per direction. Default 6. |
+| `frameWidth` | integer | no | Width in pixels of one frame asked from the provider (the cleaned sheet's cell can differ: it is cropped to the character). Default 64. |
+| `frameHeight` | integer | no | Height in pixels of one frame asked from the provider. Default 64. |
+| `fps` | number | no | Frames per second of each clip. Default 8. |
+| `prompt` | string | no | Extra description of the character or the action, added to what is asked for every direction. |
+| `out` | string | no | Folder for the sheets, project-relative under assets/. Default: the illustration's name plus _directions, next to it (assets/<name>_directions when the illustration is not under assets/). |
+| `combine` | boolean | no | Also write one sheet with a row per direction, next to the single sheets. Default false. |
+| `mirrorMissing` | boolean | no | Make a direction by flipping its opposite (right from left, down-right from down-left) instead of asking the provider: no cost, but only right for symmetric characters. Reported in the result. Default false. |
+| `maxPaletteDrift` | number | no | The most the sheet's colours may differ from the illustration's, as an OKLab distance (0 = the same, about 0.4 = red against blue). Default 0.1. |
+| `maxProportionDrift` | number | no | The most the frames' width/height may change from the illustration's, or their height inside the sheet, as a fraction (0.5 = 50%). Default 0.5. |
+| `dryRun` | boolean | no | Return the plan (one request per direction, its prompt and seed, the estimated cost) and call no provider. Default false. |
+| `references` | array | no | Project-relative images the result should follow (a character to keep consistent, a style). Sent to providers that accept reference images, in addition to style.references of assets.json. |
+| `style` | boolean | no | Apply the house style of assets.json (style.prompt, style.references, style.palette). false skips all of it for this call. Default true. |
+| `provider` | string | no | Asset provider to use instead of the one ai.json assigns to this kind of asset (a name from ai.providers, for example "fake" to try the flow offline). |
+| `model` | string | no | Model to use instead of the one in ai.json. Empty: the provider's default. |
+| `seed` | integer | no | Seed, for providers that take one (fake, asset-command with {seed}). Others ignore it with a warning. |
+| `overwrite` | boolean | no | Replace the file when it already exists. The old file is not kept. Default false. |
+| `approved` | boolean | no | The USER said yes to this paid call, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this call in this conversation; with the fake provider and local programs it is not needed. Default false. |
+| `author` | string | no | Who gets the credit in the provenance record. Default: "factoria". |
+
 ### `assets.disclosure`
 
 Since 0.1.6.
@@ -5230,6 +5267,29 @@ Composites the layers of the image document at `path` (project-relative, ending 
 | `path` | string | yes | The image document, project-relative, ending in .image.json, e.g. "assets/art/hero.image.json". Path the command reads. |
 | `onlyIfNeeded` | boolean | no | Skip the drawing when the PNG already matches the document and every file it reads (what the export does). Default false. |
 
+### `image.clean_edges` (modifies state)
+
+Since 0.47.0.
+
+Remove the light or dark fringe along the edge of a cut-out sprite.
+
+Capabilities: read, writeProject
+
+Takes the matte colour out of the partly transparent pixels along the edge of a picture (the white halo of a sprite cut from a white background, the dark line of one cut from black) and gives the pixels that stay off the colour of the nearest solid pixel; transparent pixels next to the shape take the shape's colour so a smooth filter does not blend a dark line in. The alpha is kept. The matte is found from the edge itself unless you give `matte`; a picture whose edge has no fringe comes back unchanged (the colour of transparent pixels next to the shape that hold a far colour is still filled outward). Works on a PNG of the project or on a layer of an image document and writes a PNG (`out`), never the document. Result: the matte colour used, the edge and fringe pixel counts, the pixels changed, `$image` and nextSteps. assets.check_art offers it as the fix of fringe.partial and fringe.bleed.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `matte` | string | no | The colour the picture was cut out against, like "#ffffff". Default: estimated from the partly transparent edge pixels. |
+| `strength` | number | no | How much of the matte is taken out of the edge colours, and how far the rim moves: 1 all, 0 nothing. Default 1. |
+| `radius` | integer | no | How many pixels away to look for the solid colour next to an edge pixel; a wide soft edge needs 2 or 3. Default 1. |
+| `trimRim` | boolean | no | Also thin the 1 px opaque rim of the matte colour that sits against another colour (only when a matte is known). A deliberate outline in the matte colour is such a rim: pass false to keep it. Default true. |
+| `png` | string | no | A picture of the project to clean (PNG, JPG, BMP, TGA), project-relative. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document (ending in .image.json) that holds the layer `source`. Only read: the result goes to `out`. Path the command reads. |
+| `source` | any | no | A layer of the document `path`, by name or index path like "1/0": the layer is drawn alone and cleaned. Give this or `png`. |
+| `out` | string | no | The project-relative .png to write. Default with `png`: the same name with .clean.png (the source is not touched; pass the source's own path to replace it). Required with `source` unless `dryRun`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it exists and is not the source picture itself. Default false. |
+| `dryRun` | boolean | no | Work out the result and return it as $image (a temporary file) without writing anything. Default false. |
+
 ### `image.create` (modifies state)
 
 Since 0.16.0.
@@ -5253,6 +5313,28 @@ Writes a new image document at `path` (project-relative, ends in .image.json) wi
 | `output` | string | no | The PNG the document bakes to, project-relative, ending in .png (e.g. "assets/art/enemy.png" to replace an existing picture). Default: next to the document, its name with .image.json replaced by .png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the document when it already exists. Default false. |
 | `bake` | boolean | no | Also draw the PNG. Default true. |
+
+### `image.detect_pixel_grid`
+
+Since 0.47.0.
+
+Find the pixel grid of art that was scaled up or generated at a high resolution (cell size, offset, confidence), or say there is none.
+
+Capabilities: read
+
+Reads a picture (`png`: a PNG, JPG, BMP or TGA of the project; or `source`: a layer of the image document `path`, drawn alone) and looks for the grid of cells it was drawn on: pixel art scaled up by 3 or 4.5, or a generator's "pixel art" at 1024 px. Result: `cellWidth`, `cellHeight` (may be fractional), `offsetX`, `offsetY`, `columns`, `rows` (the size of the art), `confidence` 0..1, `method`, `sourceSize`, `artSize` and `nextSteps`. A photo, a painting or a smooth gradient gives the error "no pixel grid found" with a hint, never a made-up grid. Nothing is written. image.to_pixel_art with `pixelSize: "auto"` snaps the picture to the grid. Example: {"png":"assets/art/render.png"}. More: docs.read IMAGES_PIXEL_ART, "Commands".
+
+Two detectors run on each axis: `edges` (the colour changes line up on a comb of the cell size, also for fractional sizes) and `frequency` (blurred or JPEG-ringed edges: the spectrum of the colour change along the axis); the better one wins per axis, and one size is used when both axes agree within 2%. `offsetX` / `offsetY` are where the first full cell starts. `confidence` is how well the colour changes line up, lowered by the chance that a random picture lines up too. A picture that already has one pixel per art pixel also gives "no pixel grid found"; `minConfidence` (default 0.5) moves the line. Frames: in an animated document (docs.read IMAGES, "Frames and tags") `frame` (default 0) is the frame to analyse (a layer of an animated document): that picture is analysed; nothing is written.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `png` | string | no | A picture of the project (PNG, JPG, BMP or TGA) to analyse. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document, project-relative, ending in .image.json. Needed with `source`. Path the command reads. |
+| `source` | any | no | The layer of `path` to analyse: its name or an index path. Give this or `png`. |
+| `minCell` | integer | no | The smallest cell to look for, in picture pixels (1 would match every picture). Default 2. |
+| `maxCell` | integer | no | The largest cell to look for, in picture pixels; also at most a quarter of the picture. Default 64. |
+| `minConfidence` | number | no | A grid below this confidence is reported as not found. Default 0.5. |
+| `frame` | integer | no | Which frame of an animated document to analyse (0 = the first; default 0). Only with `source`: a `png` is one picture. |
 
 ### `image.draw` (modifies state)
 
@@ -5945,6 +6027,29 @@ Shades the shape (the non-transparent pixels of the layer, or of the `selection`
 | `frame` | integer | no | Which frame of an animated document to change (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
 | `onion` | any | no | Preview only: ghost the neighbouring frames, tinted, under the frame in the returned picture. true, or {"before":1,"after":1,"opacity":0.4,"beforeColor":"#ff4040","afterColor":"#4080ff","loop":false}. Frames before are tinted red, frames after blue; the second frame away is half as strong, the third a third. Does not change the document or the bake. |
 
+### `image.remove_background` (modifies state)
+
+Since 0.47.0.
+
+Make the flat background of a picture transparent.
+
+Capabilities: read, writeProject
+
+Keys out the background colour: pixels within `tolerance` (a perceptual distance, 0 the same colour, about 0.9 black against white) of it become transparent, with an alpha ramp over `softness` beyond it, and the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix and the shape's colour. Without `colour` it is the most common colour of the border, and the border must be near-flat (the error says so otherwise). With `contiguous` (default) only background that touches the border goes, so an eye of the same colour stays. A noisy or JPEG-blurred flat colour keys cleanly. Works on a PNG of the project or a layer of an image document and writes a PNG (`out`). Result: the colour used, the share of the border it covers, the share of the picture made transparent, `$image` and nextSteps.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `colour` | string | no | The background colour, like "#00ff00". Default: the most common colour of the picture's border. |
+| `tolerance` | number | no | How far from the colour (a perceptual distance: 0 the same, about 0.9 black against white; OKLab of the colours lifted a little towards grey, so noise in the darks counts like noise in the lights) a pixel may be and still be background. Default 0.1. |
+| `softness` | number | no | The width of the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting. Default 0.05. |
+| `contiguous` | boolean | no | Only the background that touches the border is removed. False removes the colour everywhere (also holes inside the shape). Default true. |
+| `png` | string | no | A picture of the project to clean (PNG, JPG, BMP, TGA), project-relative. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document (ending in .image.json) that holds the layer `source`. Only read: the result goes to `out`. Path the command reads. |
+| `source` | any | no | A layer of the document `path`, by name or index path like "1/0": the layer is drawn alone and cleaned. Give this or `png`. |
+| `out` | string | no | The project-relative .png to write. Default with `png`: the same name with .clean.png (the source is not touched; pass the source's own path to replace it). Required with `source` unless `dryRun`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it exists and is not the source picture itself. Default false. |
+| `dryRun` | boolean | no | Work out the result and return it as $image (a temporary file) without writing anything. Default false. |
+
 ### `image.resize` (modifies state)
 
 Since 0.23.0.
@@ -6012,6 +6117,62 @@ PERSISTENCE: the selection is saved as a grey PNG of the canvas at .factoria/sel
 | `height` | number | no | rect / ellipse: height of the box. |
 | `points` | array | no | polygon: the corners [[x,y],...], at least three. |
 | `frame` | integer | no | Which frame of an animated document the color, alpha and layer selections read (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
+
+### `image.sheet_fix` (modifies state)
+
+Since 0.47.0.
+
+Fix a rough sprite sheet: feet on one baseline with no jitter, one uniform cell, retimed, wrong-facing frames flipped.
+
+Capabilities: read, writeProject
+
+Cuts the sheet into frames (the `sheet` entry of the asset, or `columns` and `rows` for a plain PNG), then: (1) pivot: "feet" (default) puts the lowest row with real ink on one baseline and the body on one column, so the character does not wobble; "center" lines up the middle of each ink box; "keep" moves nothing. (2) one uniform cell: the biggest ink after lining up, plus `padding`. (3) timing: `fps` for every clip, `durations` (ms per frame) or `holdFrames` (repeat counts); repeated frames move the clips' ranges. (4) facing: mirror "auto" (default) flips a frame that is much closer to its neighbours mirrored (clips of 3 frames or more). A clean sheet is not rewritten. The result lists the offset of each frame, the frames flipped, the new cell and the new `sheet` entry; clip names are kept. Check it with assets.preview_sheet. Example: {"path":"assets/hero_walk.png","pivot":"feet","fps":10}.
+
+keepMotion true keeps a real walk across the cell and removes only one-frame jitter. Two wrong frames side by side are not found. The fixed sheet is `out` (default <name>_fixed.png next to the image; the source is kept; `out` equal to `path` replaces it); dryRun reports the same result, with the destination as `path`, and writes nothing. Neighbours and keepMotion windows stay inside one clip. Docs: docs/images/IMAGES_FRAMES_TILES.md, "Fixing a rough sheet".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative sheet image with a `sheet` entry in assets.json (assets.slice_sheet makes one), or a plain PNG with columns and rows. Path the command reads. |
+| `pivot` | string ["feet","center","keep"] | no | What every frame is lined up on: feet (default: the lowest real ink row on one baseline, the body on one column), center (the middle of the ink box) or keep (nothing moves; only the cell is unified). |
+| `keepMotion` | boolean | no | false (default): the character stands on one column. true: it keeps its real path across the cell and only one-frame jitter is removed. |
+| `padding` | integer | no | Transparent pixels added on every side of the biggest ink to make the cell (default 0). |
+| `mirror` | string ["auto","off"] | no | auto (default): flip frames that face the other way than their neighbours. off: never flip. |
+| `fps` | number | no | New playback speed of every clip, in frames per second. With durations it is also the speed the durations are measured against (default: the first clip's fps, or 10). |
+| `durations` | array | no | Milliseconds each frame shows, one per frame: a frame is repeated round(ms * fps / 1000) times, at least once. Not with holdFrames. |
+| `holdFrames` | array | no | How many times each frame is repeated, one per frame. Not with durations. |
+| `columns` | integer | no | For a PNG without a sheet entry: frames per row. Given, it replaces the sheet entry: its clips and pivot are dropped (a warning says so). |
+| `rows` | integer | no | For a PNG without a sheet entry: number of rows. |
+| `frames` | integer | no | With columns / rows: how many cells are used, row by row (default all). |
+| `out` | string | no | PNG to write (default <name>_fixed.png next to the image). Not written when the sheet needed no change. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Report what would change and write nothing (default false). |
+
+### `image.sheet_from_video` (modifies state)
+
+Since 0.47.0.
+
+Turn an imported video into a looping sprite sheet: sample frames, key the background, pick the loop.
+
+Capabilities: read, writeProject
+
+Decodes an imported video (the .mpg that assets.import makes; no ffmpeg here) with the engine's own decoder: samples frames at `fps` between `from` and `to`, crops (`crop`), drops repeated frames, keys one background colour out of all of them (`background`: "auto" measures it from the borders, or "#00ff00"; default "none"), picks the shortest loop that repeats best (`minLoopFrames`; `loop: false` keeps the whole run), trims to the common box and writes a PNG (`out`, default <video>_sheet.png) with a `sheet` entry and one clip (`clip`) in assets.json. The clip plays at the video's speed. Example: {"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"walk"}.
+
+ Result: the video, what was sampled and how many duplicates were dropped, the loop (start, end, times, seam error, 0 is perfect) with a warning when the seam is poor, the background colour used, the sheet, `$image` and nextSteps (assets.preview_sheet to look at it, image.sheet_fix to steady it). An existing `out` is replaced. Limits: 256 sampled frames, 33 million pixels held while sampling and a sheet up to 8192 px a side; the errors say which argument to lower.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The imported video: a project-relative .mpg (assets.import converts an mp4, mov or webm to one), e.g. "assets/video/walk.mpg". Path the command reads. |
+| `fps` | number | no | Frames sampled per second of video, up to 60. Default: the video's own rate. |
+| `from` | number | no | Seconds into the video where sampling starts. Default 0. |
+| `to` | number | no | Seconds into the video where sampling stops. Default: the end. |
+| `crop` | object | no | The part of the video to keep, in video pixels. Default: the whole picture. |
+| `background` | string | no | The flat background to make transparent: "auto" (measured from the borders of all the frames, one colour for the clip), a colour like "#00ff00", or "none" (default) to keep the picture opaque. |
+| `tolerance` | number | no | How far from the background colour a pixel may be and still be background (perceptual distance, as image.remove_background). Raise it for noisy video. Default 0.1. |
+| `loop` | boolean | no | Pick the best looping part of the run (true), or keep every frame and play it once (false). Default true. |
+| `minLoopFrames` | integer | no | The fewest frames the chosen loop may have. Default 4. |
+| `columns` | integer | no | Frames per row of the sheet. Default: a near-square grid. |
+| `out` | string | no | The project-relative .png to write. Default: <video name>_sheet.png next to the video. An existing file is replaced. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `clip` | string | no | The name of the clip in the sheet entry. Default: the video's file name without extension. |
+| `dryRun` | boolean | no | Work out the sheet and return it as $image (a temporary file) without writing the PNG or assets.json. Default false. |
 
 ### `image.tag.remove` (modifies state)
 
@@ -6190,7 +6351,10 @@ Then `orphans` (default true, but false with a `dither`, whose pixels would look
 | `into` | string | yes | The name of the indexed layer that receives the pixel art: created at the top when it does not exist, replaced when it does. |
 | `width` | integer | no | Width of the pixel art in pixels (alone: the height follows the proportions). |
 | `height` | integer | no | Height of the pixel art in pixels. |
-| `pixelSize` | integer | no | Source pixels per art pixel (4 turns 128 x 128 into 32 x 32). Instead of width / height. |
+| `pixelSize` | any | no | Source pixels per art pixel (4 turns 128 x 128 into 32 x 32), or "auto": find the pixel grid of the source (image.detect_pixel_grid: cell size, offset, fractional sizes, blur and JPEG noise), snap the source to it and go on from there; a source with no grid fails with the confidence measured. Instead of width / height. |
+| `minCell` | integer | no | With pixelSize auto: the smallest cell to look for, in source pixels. Default 2. |
+| `maxCell` | integer | no | With pixelSize auto: the largest cell to look for, in source pixels (also at most a quarter of the picture). Raise it for a large picture with few art pixels. Default 64. |
+| `minConfidence` | number | no | With pixelSize auto: a grid below this confidence fails. Default 0.5. |
 | `method` | string ["dominant","average"] | no | dominant: palette colour first, then the commonest in each area. average: area average, then quantize (with an optional dither). Default "dominant". |
 | `palette` | any | no | The palette when the document has none (a list of colours, a built-in palette name such as "pc16", or "style"); it is written into the document. |
 | `dither` | string ["none","bayer2","bayer4","bayer8","bayer16","clusteredDot","blueNoise","floydSteinberg","atkinson","sierra","sierraLite","burkes","jarvis","stucki"] | no | method average: how colours between palette colours are mixed. Default "none". |
@@ -6674,7 +6838,7 @@ Build model documents into .glb files next to them (only the missing or stale on
 
 Capabilities: read, writeProject
 
-Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. Example: {} or {"path":"assets/models/door.model.json"}
+Without `path` this bakes every *.model.json of the project whose .glb is missing or out of date (its document or a file it reads changed: the recipe's hashes), like audio.bake. With `path` it bakes that document. The .glb goes to `output.path` of the document, else next to it as <name>.glb, written the way mesh.save writes a mesh (one primitive per part and material, the part name in the primitive's extras, vertex colours as COLOR_0); the same document gives the same bytes. assets.json records provenance (a CC0 license, or the licenses of the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale document use them again. A bake with no `knobs` keeps the values the last bake recorded; `knobs: {}` goes back to the defaults. Example: {} or {"path":"assets/models/door.model.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6682,6 +6846,7 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 | `force` | boolean | no | Bake documents that are fresh too. Default false. |
 | `dryRun` | boolean | no | List what would be baked and why, and write nothing. Default false. |
 | `overwrite` | boolean | no | Replace a file at the output that no model document baked. Default false. |
+| `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. Left out: the values the last bake recorded; {} bakes the defaults. model.info lists the knobs with their ranges. |
 
 ### `model.bake_impostor` (modifies state)
 
@@ -6756,13 +6921,14 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
 | `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}. |
+| `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
 | `vertexColors` | object | no | The vertexColors section: low-poly colour without a texture ({palette, parts, flat, variation, ...}; docs/MODELING.md, "Texturing"). model.palette changes it. |
@@ -6801,17 +6967,24 @@ Add, change, remove or move one node of a model document by its id (or JSON poin
 
 Capabilities: read, writeProject
 
-`op` is one of: add (insert `node`, an object, into the group or modifier `parent` at `index`, default the end of the top level; a node without an id gets one), set (change the fields of `target` with `values`; a null value removes a field, back to its default), remove (delete `target` and everything below it), move (take `target` to the group or modifier `parent`, or the top level, at `index`), document (change `materials`, `output`, `gameReady` or `doc`; `materials` replaces the whole table). `target` and `parent` are a node id (stable when the tree changes) or a JSON pointer such as /nodes/1/children/0. The result document is checked as a whole before anything is written, so a bad value returns every issue with its JSON pointer and writes nothing; the file keeps the other nodes as written. Then the .glb is baked again (unless bake is false) and the measurements tell what the edit did. Example: {"path":"assets/models/door.model.json","op":"set","target":"knob","values":{"radius":0.07}}
+`op` is one of: add (insert `node`, an object, into the group or modifier `parent` at `index`, default the end of the top level; a node without an id gets one), set (change the fields of `target` with `values`; a null value removes a field, back to its default), remove (delete `target` and everything below it), move (take `target` to the group or modifier `parent`, or the top level, at `index`), document (change `materials`, `knobs`, `output`, `gameReady` or `doc`; `materials` and `knobs` replace the whole table), knob, remove_knob and bind (the knobs of a kit, below). `target` and `parent` are a node id (stable when the tree changes) or a JSON pointer such as /nodes/1/children/0. The result document is checked as a whole before anything is written, so a bad value returns every issue with its JSON pointer and writes nothing; the file keeps the other nodes as written. Then the .glb is baked again (unless bake is false) and the measurements tell what the edit did. Example: {"path":"assets/models/door.model.json","op":"set","target":"knob","values":{"radius":0.07}}
+
+Knobs (docs/MODELING.md, "Knobs"): knob adds the knob named `knob`, or changes its fields, with `values`: {default, doc, min, max, step, choices} (a new knob needs `default` and `doc`); remove_knob deletes it (refused, and nothing written, while a param still refers to it); bind points the field `param` of `target` at the knob `knob`, with optional `scale` and `offset`: the param is knob * scale + offset, and "size/0" is one entry of a list.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `op` | string ["add","set","remove","move","document"] | yes | What to do. |
+| `op` | string ["add","set","remove","move","document","knob","remove_knob","bind"] | yes | What to do. |
 | `target` | string | no | set, remove, move: the node to act on, by id or JSON pointer. |
 | `node` | object | no | add: the new node, {"op": ..., fields}. |
 | `parent` | string | no | add, move: the group or modifier to put the node in, by id or JSON pointer. Left out: the top level. |
 | `index` | integer | no | add, move: the position in the list the node goes into. Left out: the end. |
-| `values` | object | no | set: fields to change; null removes a field. |
+| `values` | object | no | set: fields to change; null removes a field. knob: the knob's fields ({default, doc, min, max, step, choices}); null removes one. |
+| `knob` | string | no | knob, remove_knob, bind: the name of the knob (letters, digits, _). |
+| `param` | string | no | bind: the field of `target` to point at the knob, e.g. "size", or "size/0" for the first entry of a list the node already gives. |
+| `scale` | number | no | bind: the param is knob * scale + offset (default 1). |
+| `offset` | number | no | bind: the param is knob * scale + offset (default 0). |
+| `knobs` | object | no | document: the whole knobs table; null removes it. |
 | `doc` | string | no | document: the new note. |
 | `output` | object | no | document: the new output settings ({path}); null removes them. |
 | `materials` | object | no | document: the new materials table; null removes it. |
@@ -6916,13 +7089,16 @@ Check a model document and measure what it builds; with no arguments, list the o
 
 Capabilities: read
 
-A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, radial_array, bevel, subdivide, solidify, bend, twist, taper, noise, smooth, weld, shade), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: see model.select and the "selections" of the catalog), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it in memory: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog of operations with every field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend, twist and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+
+A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
 | `document` | object | no | The document itself, as JSON, to check before writing it to a file (format is filled in). |
 | `evaluate` | boolean | no | Build the mesh in memory for the measurements. Turn it off to only check the document. Default true. |
+| `knobs` | object | no | Knob values that replace the document's defaults, {name: value}; a name the document does not declare, or a value its knob does not allow, is an issue. |
 
 ### `model.palette` (modifies state)
 
@@ -6954,7 +7130,9 @@ Draw a model document from 4 to 8 sides (a turntable sheet, shaded and/or wirefr
 
 Capabilities: read, state
 
-The way to SEE a model. It builds the document in memory and draws it with a software renderer (no graphics device, the same pixels on every machine): one picture with `views` sides evenly spaced around the model, starting at `yaw`, seen from `pitch` degrees above the horizon, each framed the same way so sizes compare across the sheet. A blue 1.8 m figure stands beside the model on the ground (turn it off with figure false) and a grid lies on y = 0 with the origin's axes brighter, so scale, how it stands and where its origin is can be read at once. The header gives the triangle count, the size in metres and the number of parts. A dark red surface is one seen from inside (a flipped triangle). `mode` is "shaded", "wireframe" (the triangle edges; hidden ones stay hidden) or "shaded_wireframe"; `part` draws one part in orange. It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to keep it. Nothing in the project changes otherwise (a caller that may not write the project cannot use `out`). Example: {"path":"assets/models/crate.model.json","views":4,"mode":"shaded_wireframe"}
+The way to SEE a model. It builds the document in memory and draws it with a software renderer (no graphics device, the same pixels on every machine): one picture with `views` sides evenly spaced around the model, starting at `yaw`, seen from `pitch` degrees above the horizon, each framed the same way so sizes compare across the sheet. A blue 1.8 m figure stands beside the model on the ground (turn it off with figure false) and a grid lies on y = 0 with the origin's axes brighter, so scale, how it stands and where its origin is can be read at once. The header gives the triangle count, the size in metres and the number of parts. A dark red surface is one seen from inside (a flipped triangle). `mode` is "shaded", "wireframe" (the triangle edges; hidden ones stay hidden) or "shaded_wireframe"; `part` draws one part in orange. It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to keep it. Nothing in the project changes otherwise. Example: {"path":"assets/models/crate.model.json","views":4,"mode":"shaded_wireframe"}
+
+`knobs` ({name: value}) draws the document with other values of its knobs; the result lists the knobs with the values used (docs/MODELING.md, "Knobs").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6970,6 +7148,7 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `part` | string | no | A part of the model to draw in orange. |
 | `out` | string | no | Keep the picture as a PNG at this project-relative path (ending in .png; needs the writeProject capability, never inside .git or .factoria). Left out, it is a temporary file. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
+| `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this picture. Nothing is written. |
 
 ### `model.select`
 
@@ -7032,6 +7211,30 @@ The same spec works on sdf organic shapes, whose default box uvs it replaces. Wi
 | `bake` | boolean | no | Bake the .glb again after a change. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
 | `picture` | boolean | no | Return the UV layout picture ($image). Default true. |
+
+### `model.variants` (modifies state)
+
+Since 0.47.0.
+
+Draw `count` variants of a model kit from a seed: each is its own small model document with the knob values set, plus a preview picture.
+
+Capabilities: read, writeProject
+
+A model document with `knobs` (docs/MODELING.md, "Knobs") is a kit. This draws `count` sets of knob values from `seed` (the same seed gives the same variants) and writes each as <name>.v<k>.model.json next to the document (or in `out`), with <name>.v<k>.preview.png: a document a game can bake as it is. Numbers are drawn between min and max (or `ranges`) and snapped to the step, choices uniformly, a colour from its choices or as a hue and brightness jitter of its default; a switch only varies when it is in `vary`. Duplicates are skipped. The result lists each variant's knob values and a ready `reviewSheet` for review.sheet. Example: {"path":"assets/models/house.model.json","count":6,"seed":3}
+
+`vary` (knob names) limits what changes; `ranges` ({knob: [min, max]}) narrows a number knob inside its declared range. A number knob whose default, min and max are whole numbers and has no `step` steps by 1. At most 24 variants a call; files of an earlier run are replaced only with overwrite true; dryRun writes nothing. The variant documents are ordinary model documents, so `factoria export` bakes the ones you leave: review.sheet with `candidate` items and review.pick keep one (baked, its knobs recorded in the recipe) and move the rest away.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document (with knobs), project-relative, under assets/, ending in .model.json. Path the command reads. |
+| `count` | integer | no | How many variants to draw. Default 4. |
+| `vary` | array | no | Names of the knobs to vary. Left out: every number, choice and colour knob (switches only when named). |
+| `ranges` | object | no | {knob: [min, max]}: narrows a number knob inside its declared range for this draw. |
+| `seed` | integer | no | The seed of the draw: the same seed gives the same variants. Default 1. |
+| `out` | string | no | Folder under assets/ for the variant files. Left out: the document's own folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `preview` | boolean | no | Draw a preview picture (model.preview, 4 views) next to each variant. Default true. |
+| `dryRun` | boolean | no | Only list the variants that would be written. Default false. |
+| `overwrite` | boolean | no | Replace the files of an earlier run. Default false. |
 
 ### `music.arpeggio` (modifies state)
 
@@ -8905,7 +9108,7 @@ Capabilities: read, writeProject
 
 Call it with the number THE PERSON gave you for a sheet that review.sheet made; never pick for them (over MCP and the CLI nothing asks them, so the number must be theirs: show the sheet, ask, wait). The choice is written into the sheet's manifest (who, when, the note and the exact spec of the item: a level's seed and arguments) and is final: a sheet is picked once. With `drop` (default true) the files of every OTHER item marked `candidate` are MOVED to <dropDir>/<sheet id>/<NN>_<file name> (default .factoria/review/dropped/): the pick deletes nothing (review.cleanup deletes the dropped files after
 
-7 days; droppedDays 0 keeps them), the result and the manifest list each move (from, to) and moving the file back undoes it. What dropping means per item type: image, vector, scene, prefab and vfx items marked candidate: their file moves; items not marked candidate and level items (no file): only recorded. The picked item's file stays where it is. A candidate that shares its file with the picked item, or was already gone, is left alone and reported in `warnings`; assets.json is not edited (it warns when it still lists a moved file). Every file is checked again before the first one moves (the manifest is a file anyone can edit): it must be inside the project and of the kind its type needs, never factoria.json, assets.json, anything under .factoria/, a version-control folder, the main scene or a scene another item plays an effect in; the drop folder must be one review.sheet would accept; otherwise nothing is moved and the error says why. All or nothing: if a move fails (a file open in another program) the moves already made are put back and the manifest is not changed. The manifest is changed under the project's review lock, so the editor, the CLI and an agent may use sheets at once. A crash between the moves and the manifest write (a power cut) leaves the moved files in the drop folder with the sheet still unanswered: pick again (the files that are gone are reported, not an error), or move them back by hand from <dropDir>/<id>/. Errors: not_found (no such sheet), invalid_argument (a number not on the sheet, the item failed to render, or a sheet of asset candidates, which assets.pick answers), already_picked, exists (a leftover in the drop folder), busy (another process holds the lock, or a file to move is open in another program). Result: {sheet, n, label, type, source, spec, drop, dropped: [{n, label, from, to, status}], who, at, meta (the object review.sheet was given), warnings, nextSteps}. Example: review.pick {"sheet":"latest","n":3}.
+7 days; droppedDays 0 keeps them), the result and the manifest list each move (from, to) and moving the file back undoes it. What dropping means per item type: image, vector, scene, prefab, vfx and model items marked candidate: their file moves; the picked model item is baked (model.bake with its knobs, so the recipe records them; `step.baked`) in the same all-or-nothing change; items not marked candidate and level items (no file): only recorded. The picked item's file stays where it is. A candidate that shares its file with the picked item, or was already gone, is left alone and reported in `warnings`; assets.json is not edited (it warns when it still lists a moved file). Every file is checked again before the first one moves (the manifest is a file anyone can edit): it must be inside the project and of the kind its type needs, never factoria.json, assets.json, anything under .factoria/, a version-control folder, the main scene or a scene another item plays an effect in; the drop folder must be one review.sheet would accept; otherwise nothing is moved and the error says why. All or nothing: if a move fails (a file open in another program) the moves already made are put back and the manifest is not changed. The manifest is changed under the project's review lock, so the editor, the CLI and an agent may use sheets at once. A crash between the moves and the manifest write (a power cut) leaves the moved files in the drop folder with the sheet still unanswered: pick again (the files that are gone are reported, not an error), or move them back by hand from <dropDir>/<id>/. Errors: not_found (no such sheet), invalid_argument (a number not on the sheet, the item failed to render, or a sheet of asset candidates, which assets.pick answers), already_picked, exists (a leftover in the drop folder), busy (another process holds the lock, or a file to move is open in another program). Result: {sheet, n, label, type, source, spec, drop, dropped: [{n, label, from, to, status}], who, at, meta (the object review.sheet was given), warnings, nextSteps}. Example: review.pick {"sheet":"latest","n":3}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8918,13 +9121,13 @@ Call it with the number THE PERSON gave you for a sheet that review.sheet made; 
 
 Since 0.18.0.
 
-Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects) so a person can answer with one number.
+Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects, model variants) so a person can answer with one number.
 
 Capabilities: read, writeProject
 
-Make the candidates, call review.sheet, show the picture to the person, ask for ONE number, then review.pick. Do not choose for them and do not show candidates one by one. Each item is an object with exactly one of image (a PNG/JPG/BMP/TGA), scene, prefab, level (the arguments of tilemap.generate, with `seeds` next to it for one thumbnail per seed), vector (an .svg) or vfx (a .vfx.json), plus an optional label and candidate. Every thumbnail carries its number (1..N, in the item order), its label and one line of facts: an image its size, colors and how much is clear; a scene its entity count; a prefab its entities and size; a level its size, seed and tries; vector art its size, shapes and colors (counted from the file's text); an effect its peak particles and length. Only files marked `candidate: true` are ever moved by review.pick; a file not marked is never touched.
+Make the candidates, call review.sheet, show the picture to the person, ask for ONE number, then review.pick. Do not choose for them and do not show candidates one by one. Each item is an object with exactly one of image (a PNG/JPG/BMP/TGA), scene, prefab, level (the arguments of tilemap.generate, with `seeds` next to it for one thumbnail per seed), vector (an .svg), vfx (a .vfx.json) or model (a .model.json, with optional `knobs` over its defaults), plus an optional label and candidate. Every thumbnail carries its number (1..N, in the item order), its label and one line of facts: an image its size, colors and how much is clear; a scene its entity count; a prefab its entities and size; a level its size, seed and tries; vector art its size, shapes and colors (counted from the file's text); an effect its peak particles and length; a model its knob values, triangles and size. Only files marked `candidate: true` are ever moved by review.pick; a file not marked is never touched.
 
-How each is drawn: images and vector art on the CPU as they are; a level on the CPU, one square per cell (letters on the squares when they are big enough); a scene is started and captured by the engine's renderer (`steps` frames in); a prefab is spawned on a plain stage and framed (2D from its visuals, 3D turned three quarters under a studio light); an effect is the MIDDLE picture of vfx.filmstrip (the label in its corner is its time), over a dark stage or your `stage` scene. Scenes, prefabs and effects need a graphics device like assets.preview_in_scene; without one the whole command fails with no_gpu before anything is written (images, vector art and levels need none). An item that cannot be drawn (a corrupt image, a level the solver could not make) is a red tile that review.pick refuses; if none can be drawn nothing is written; a wrong argument of a level fails the command with its JSON pointer. A level is generated with the project's engine (graphics off), at most 1024 cells a side, with `maxWork`20000000 unless you set it, so the same arguments and seed give the same thumbnail on every machine; tilemap.generate's `maxSeconds` is NOT fixed here (its default of 1800 CPU seconds is only a safety net far above what a thumbnail takes), so the work cap decides, never the speed of the machine. The level's `sample` takes the forms of tilemap.generate: ASCII rows as an array of strings (with `legend` next to it), an object {rows, legend?}, one string with line breaks, a project path of a .json rows file, or the id or name of an ENTITY WITH A TILEMAP. Only the entity form needs a scene to look the entity up in: it is the project's main scene (factoria.json mainScene), or the scene you name with `sampleScene` on the item; the thumbnails never change that scene. Without a main scene and without `sampleScene` an entity sample is an error with its JSON pointer. At most 48 items (after `seeds` are expanded; 4 to 9 is what a person judges well) and a sheet of at most 8192 px a side; the thumbnail size and the columns are chosen from the item count unless you give them. The sheet is stored under .factoria/review/<id>/ (sheet.png, manifest.json, thumbs/NN.png): the manifest records the items with their labels, facts and the exact arguments of each (a level's seed), when it was made, and later who picked what. The picture comes back as `$image` (a file in the project, not a temporary one). Mark `candidate: true` on the items whose FILES you made only for this choice (variants of an image, scene, prefab, vector art or effect): review.pick then MOVES the ones that were not chosen to .factoria/review/dropped/<id>/ (or `dropDir`); the pick never deletes them (review.cleanup does, 7 days later; `droppedDays` 0 keeps them). A file that is not marked is never touched. Levels are not files: picking one only records its seed. A candidate must be a file of the project of the kind its type needs (.scene.json, .prefab.json, .vfx.json, .svg, a picture), never factoria.json, assets.json, anything under .factoria/ or a version-control folder, the main scene, or a scene another item uses as its `stage`; no other item may show a candidate's file; paths are compared after normalizing (./, backslashes, upper case), and review.pick checks all of it again before it moves anything. `meta` is your own small object (e.g. {"slot":"hero"}, at most 4096 bytes as JSON), stored with the sheet and returned untouched by review.pick, review.info and review.list. After the sheet is made, files review.pick dropped more than 7 days ago and sheet folders abandoned (no manifest) for more than 60 minutes are cleaned up (review.cleanup says what; the sheets that were not answered and the chosen files are never touched). Result: {sheet, dir, manifest, picture: {path, width, height}, columns, rows, thumbSize, count, items: [{n, type, label, info, ok, source, candidate}], meta, warnings, housekeeping?, nextSteps, $image}. Example: review.sheet {"label":"Which hero?","items":[{"image":"assets/hero_a.png","candidate":true},{"image":"assets/hero_b.png","candidate":true}]} or {"items":[{"level":{"sample":["#..#","#..#"],"legend":{"#":0,".":1},"size":[40,24]},"seeds":[1,2,3,4]}]}.
+How each is drawn: images and vector art on the CPU as they are; a level on the CPU, one square per cell (letters on the squares when they are big enough); a scene is started and captured by the engine's renderer (`steps` frames in); a prefab is spawned on a plain stage and framed (2D from its visuals, 3D turned three quarters under a studio light); an effect is the MIDDLE picture of vfx.filmstrip (the label in its corner is its time), over a dark stage or your `stage` scene; a model is drawn like model.preview (software, no GPU) with its knobs. Scenes, prefabs and effects need a graphics device like assets.preview_in_scene; without one the whole command fails with no_gpu before anything is written (images, vector art and levels need none). An item that cannot be drawn (a corrupt image, a level the solver could not make) is a red tile that review.pick refuses; if none can be drawn nothing is written; a wrong argument of a level fails the command with its JSON pointer. A level is generated with the project's engine (graphics off), at most 1024 cells a side, with `maxWork`20000000 unless you set it, so the same arguments and seed give the same thumbnail on every machine; tilemap.generate's `maxSeconds` is NOT fixed here (its default of 1800 CPU seconds is only a safety net far above what a thumbnail takes), so the work cap decides, never the speed of the machine. The level's `sample` takes the forms of tilemap.generate: ASCII rows as an array of strings (with `legend` next to it), an object {rows, legend?}, one string with line breaks, a project path of a .json rows file, or the id or name of an ENTITY WITH A TILEMAP. Only the entity form needs a scene to look the entity up in: it is the project's main scene (factoria.json mainScene), or the scene you name with `sampleScene` on the item; the thumbnails never change that scene. Without a main scene and without `sampleScene` an entity sample is an error with its JSON pointer. At most 48 items (after `seeds` are expanded; 4 to 9 is what a person judges well) and a sheet of at most 8192 px a side; the thumbnail size and the columns are chosen from the item count unless you give them. The sheet is stored under .factoria/review/<id>/ (sheet.png, manifest.json, thumbs/NN.png): the manifest records the items with their labels, facts and the exact arguments of each (a level's seed), when it was made, and later who picked what. The picture comes back as `$image` (a file in the project, not a temporary one). Mark `candidate: true` on the items whose FILES you made only for this choice (variants of an image, scene, prefab, vector art or effect): review.pick then MOVES the ones that were not chosen to .factoria/review/dropped/<id>/ (or `dropDir`); the pick never deletes them (review.cleanup does, 7 days later; `droppedDays` 0 keeps them). A file that is not marked is never touched. Levels are not files: picking one only records its seed. A candidate must be a file of the project of the kind its type needs (.scene.json, .prefab.json, .vfx.json, .svg, a picture), never factoria.json, assets.json, anything under .factoria/ or a version-control folder, the main scene, or a scene another item uses as its `stage`; no other item may show a candidate's file; paths are compared after normalizing (./, backslashes, upper case), and review.pick checks all of it again before it moves anything. `meta` is your own small object (e.g. {"slot":"hero"}, at most 4096 bytes as JSON), stored with the sheet and returned untouched by review.pick, review.info and review.list. After the sheet is made, files review.pick dropped more than 7 days ago and sheet folders abandoned (no manifest) for more than 60 minutes are cleaned up (review.cleanup says what; the sheets that were not answered and the chosen files are never touched). Result: {sheet, dir, manifest, picture: {path, width, height}, columns, rows, thumbSize, count, items: [{n, type, label, info, ok, source, candidate}], meta, warnings, housekeeping?, nextSteps, $image}. Example: review.sheet {"label":"Which hero?","items":[{"image":"assets/hero_a.png","candidate":true},{"image":"assets/hero_b.png","candidate":true}]} or {"items":[{"level":{"sample":["#..#","#..#"],"legend":{"#":0,".":1},"size":[40,24]},"seeds":[1,2,3,4]}]}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -11419,6 +11622,36 @@ JOINTS: a shape with the id <part>-pivot (or <part>_pivot) anywhere in the SVG m
 | `ai` | boolean | no | Whether the SVG was written by an AI (the default); false for one a person drew, for the provenance. Default true. |
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the pictures for the provenance record. Default CC0-1.0. |
+
+### `vector.trace` (modifies state)
+
+Since 0.47.0.
+
+Trace a picture into an SVG: one filled group per colour, curves fitted to the outlines.
+
+Capabilities: read, writeProject
+
+Turns a raster picture (a rough illustration, a generated image, a sprite) into an SVG you can edit with the vector.* commands. The colours are reduced to `colours` (a count picked in OKLab, or your own list of #rrggbb), regions smaller than `minArea` pixels are merged into the neighbour they touch most, and every outline (holes included) is fitted with lines and cubic Beziers within `tolerance` pixels. The SVG has one <g id="colour-<n>" fill="#rrggbb"> per colour, largest area first; one SVG unit is one pixel. Writes `out` (default: the picture's name with .svg; an existing file needs overwrite: true), or with dryRun: true only returns `svg`. Result: `layers`, `paths`, `nodes`, `colourMatch`, a preview as `$image` and `nextSteps`. Example: {"image": "assets/art/hero.png", "colours": 6, "tolerance": 0.6}. Docs: docs.read VECTOR (Trace an image).
+
+A picture with fewer colours than `colours` keeps its own. The stairs of slanted or curved edges are smoothed (`smooth: false` keeps every pixel corner, for hard pixel art); corners turning more than `cornerAngle` degrees stay sharp; pixels with alpha below `alphaThreshold` stay empty. Each layer also covers the colours painted after it, so touching colours share one edge and no hairline gap shows. Each connected piece is a <path id="colour-<n>-<m>"> with its holes (fill-rule evenodd). The result also has `speckles` merged, `tolerance`, and `colourMatch` (the share of pixels that have their colour when the SVG is drawn back at the picture's size). Pictures up to 2048 x 2048 pixels, at most 64 colours and 500000 nodes: past that the call fails and says what to change.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | no | The project-relative picture to trace (PNG, JPG, BMP or TGA), e.g. "assets/art/hero.png". Give exactly one of `image`, `source` (the same) and `document`. Path the command reads. |
+| `source` | string | no | The same as `image`. Path the command reads. |
+| `document` | string | no | A project-relative *.image.json document: its flattened picture is traced. Path the command reads. |
+| `colours` | any | no | How many colours to keep (1 to 64), or the list of colours to use: ["#102a43", "#f0b429"]. Default 8. With a count, a picture with fewer colours keeps its own; with a list, every opaque pixel takes the nearest listed colour. |
+| `tolerance` | number | no | The largest distance, in pixels of the picture (one SVG unit), between the fitted curves and the smoothed pixel outline: 0.05 to 20. Default 0.5; a larger one gives fewer nodes. |
+| `minArea` | integer | no | Regions of fewer pixels than this are merged into the neighbour they share the longest border with (0 or 1 keeps them all). Default 4, which merges details of 1 to 3 pixels; pixel art: 1. |
+| `cornerAngle` | number | no | Degrees of direction change (1 to 89) above which a vertex stays a sharp corner instead of being smoothed into a curve. Default 28. |
+| `alphaThreshold` | integer | no | Pixels with alpha below this are "no colour" and stay empty. Default 128. |
+| `smooth` | boolean | no | Smooth the stairs of slanted and curved pixel edges before fitting. false keeps every pixel corner (hard pixel art) and gives more nodes. Default true. |
+| `measure` | boolean | no | Draw the SVG back at the picture's size and report `colourMatch`. Default true. |
+| `out` | string | no | The .svg file to write, project-relative. Default: the picture's path with .svg. An existing file needs overwrite: true. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it already exists. Default false. |
+| `dryRun` | boolean | no | Trace and preview without writing anything; the SVG comes back in `svg`. Default false. |
+| `preview` | boolean | no | false skips the preview picture (`$image`). Default true. |
+| `previewSize` | integer | no | The longer side of the preview picture returned as `$image`, in pixels. Default 512. |
 
 ### `vector.transform` (modifies state)
 

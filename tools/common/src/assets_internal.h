@@ -22,8 +22,10 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
 
@@ -67,6 +69,11 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
                                      const std::string* mtlText);
 Result<ImportOutput> import_fbx(const ImportRequest& request);
 Result<ImportOutput> import_video(const ImportRequest& request);
+// Converts the video `source` (mp4, mov, webm, ... anything ffmpeg reads) to the MPEG-1 video + MP2 audio program stream the engine
+// plays, written to `dest` (assets_video.cpp; the same call import_video makes). Needs ffmpeg (`set_video_ffmpeg` overrides the
+// lookup in tests): without it the error says how to install it or convert by hand. A frame rate MPEG-1 lacks gets a second try at
+// 30 fps; the picture is at most 1280 wide; the run is cut after 10 minutes. On failure `dest` is not left behind.
+Result<void> convert_video_to_mpg(const stdfs::path& source, const stdfs::path& dest);
 
 // ---- sprite sheets ---------------------------------------------------------------------------------------
 
@@ -171,8 +178,27 @@ void register_model_texture_commands(
         projectDir);  // model.texture, model.decal, model.palette, model.bake_maps (assets_model_texture.cpp)
 void register_model_eyes_commands(
     CommandRegistry& registry, const std::string& projectDir);  // model.preview, model.check (assets_model_preview.cpp)
+// model.preview itself (a sheet of views of `a.path` or `a.document`), for a command that draws previews as part of its work.
+Json model_preview_json(const std::string& projectDir, const Json& a);
+// One shaded view (side x side px) of the model document `rel` with knob values `knobs` ({name: value}, may be empty), for the
+// review sheet. A CommandError when the document cannot be built (invalid_document, failed, not_found).
+struct ModelThumbnail {
+    Image picture;
+    std::size_t triangles = 0;
+    Vec3 size{};
+    Json knobs;  // {name: value} of every knob of the document, as drawn
+};
+ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
+                                      int side);
+void register_model_variants_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // model.variants (assets_model_variants.cpp)
 void register_model_import_clean_command(
     CommandRegistry& registry, const std::string& projectDir);  // model.import_clean (assets_model_import.cpp)
+// The `knobs` argument of model.bake, model.preview and model.info ({name: value}, replaces the defaults of the document's knobs); empty when
+// absent. Fails with invalid_argument when it is not an object.
+ModelKnobValues model_knobs_arg(const char* command, const Json& a);
+// The document's knobs as JSON for the model.* results: name, type, default, value, range, choices, doc and where each is used.
+Json model_knobs_json(const ModelDoc& doc);
 void register_model_impostor_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.bake_impostor (model_impostor.cpp)
 Json model_uv_report_json(
@@ -187,6 +213,8 @@ void register_vector_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // vector.* (vector_commands.cpp, docs/VECTOR.md)
 void register_vector_rig_command(CommandRegistry& registry,
                                  const std::string& projectDir);  // vector.to_rig (vector_rig.cpp)
+void register_vector_trace_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // vector.trace (vector_trace.cpp)
 void register_vector_edit_commands(
     CommandRegistry& registry, const std::string& projectDir);  // vector.add, nodes, set... (vector_edit_commands.cpp)
 

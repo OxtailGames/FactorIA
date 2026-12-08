@@ -664,11 +664,14 @@ bool Editor::boot(const std::string& dirIn) {
         sound_release_textures();
         anim3d_release_textures();
         anim3d_.model.reset();
+        modeler_cancel_variants();  // the child factoria of a Variants run is killed
         modeler_release_textures();
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
+        reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
+        artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
         sound_.player.reset();     // before the engine: it owns a voice of the mixer
         music_.preview.reset();    // ...and so does the Music panel's preview
         music_.model.reset();      // (its render worker is joined here)
@@ -1139,6 +1142,7 @@ void Editor::on_frame(double dt) {
     time_ += dt;
     poll_disk_update();
     poll_recipe_sources();
+    poll_browser_action();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if (!pendingOpen_.empty() || pendingWelcome_) {
         std::string dir = std::move(pendingOpen_);
@@ -1914,6 +1918,7 @@ void Editor::build_ui() {
     poll_phone();
     poll_auto_play();
     poll_review();
+    modeler_poll_variants();  // section M6: the Model panel's Variants run (model.variants, then review.sheet)
     poll_platform_settings();
     poll_setup();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
@@ -2047,6 +2052,7 @@ void Editor::build_ui() {
             anim_unpose();  // the panel was closed: the entity goes back to its rest values
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showImage_) draw_image_panel();
+        if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
         if (showSound_)
             draw_sound_panel();

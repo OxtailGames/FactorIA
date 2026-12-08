@@ -83,19 +83,20 @@ Json read_json_file(const std::string& projectDir, const std::string& rel) {
     return std::move(*json);
 }
 
-Loaded load_document(const std::string& projectDir, const std::string& rel) {
+Loaded load_document(const std::string& projectDir, const std::string& rel, const ModelKnobValues* knobs = nullptr) {
     Loaded out;
     out.rel = rel;
     out.json = read_json_file(projectDir, rel);
     std::vector<ModelIssue> issues;
-    auto doc = parse_model_doc(out.json, rel, &issues);
+    auto doc = parse_model_doc(out.json, rel, &issues, knobs);
     if (!doc.ok()) invalid_document(rel, doc.error(), issues);
     out.doc = std::move(*doc);
     return out;
 }
 
 // The document as the arguments give it: a file (`path`) or an inline `document` to check before writing.
-Loaded document_arg(const char* command, const std::string& projectDir, const Json& a, bool& inlineDoc) {
+Loaded document_arg(const char* command, const std::string& projectDir, const Json& a, bool& inlineDoc,
+                    const ModelKnobValues* knobs = nullptr) {
     inlineDoc = false;
     const bool hasPath = a.contains("path"), hasDoc = a.contains("document");
     if (hasPath == hasDoc)
@@ -103,7 +104,7 @@ Loaded document_arg(const char* command, const std::string& projectDir, const Js
              std::string(command) + (hasPath ? ": give `path` or `document`, not both."
                                              : ": give `path` (a .model.json file) or `document` (the JSON itself)."),
              "Example: {\"path\":\"assets/models/door.model.json\"}.");
-    if (hasPath) return load_document(projectDir, doc_path(tooling_detail::arg_string(a, "path", true)));
+    if (hasPath) return load_document(projectDir, doc_path(tooling_detail::arg_string(a, "path", true)), knobs);
     Loaded out;
     if (!a["document"].is_object())
         fail("invalid_argument", std::string(command) + ": `document` must be an object.",
@@ -111,7 +112,7 @@ Loaded document_arg(const char* command, const std::string& projectDir, const Js
     out.json = a["document"];
     if (!out.json.contains("format")) out.json["format"] = kModelDocFormat;
     std::vector<ModelIssue> issues;
-    auto doc = parse_model_doc(out.json, "document", &issues);
+    auto doc = parse_model_doc(out.json, "document", &issues, knobs);
     if (!doc.ok()) invalid_document("", doc.error(), issues);
     out.doc = std::move(*doc);
     inlineDoc = true;
@@ -264,7 +265,7 @@ ModelBuild evaluate_or_fail(const std::string& projectDir, const ModelDoc& doc, 
 // ---- model.info ----
 
 Json model_info_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("model.info", a, "", {"path", "document", "evaluate"});
+    check_arg_keys("model.info", a, "", {"path", "document", "evaluate", "knobs"});
     if (!a.contains("path") && !a.contains("document")) {
         return Json::object(
             {{"operations", op_catalog()},
@@ -277,9 +278,10 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
                            "tries one and reports what it matched."},
                    {"queries", query_catalog()}})},
              {"document", Json::object({{"format", kModelDocFormat},
-                                        {"fields", Json::array({"format", "doc", "output", "materials", "uv",
+                                        {"fields", Json::array({"format", "doc", "output", "knobs", "materials", "uv",
                                                                 "texturing", "vertexColors", "gameReady", "nodes"})},
                                         {"maxNodes", kModelDocMaxNodes},
+                                        {"maxKnobs", kModelDocMaxKnobs},
                                         {"maxDepth", kModelDocMaxDepth}})},
              {"nextSteps",
               Json::array({"model.create "
@@ -290,8 +292,9 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
     }
     bool inlineDoc = false;
     Loaded loaded;
+    const ModelKnobValues knobValues = model_knobs_arg("model.info", a);
     try {
-        loaded = document_arg("model.info", projectDir, a, inlineDoc);
+        loaded = document_arg("model.info", projectDir, a, inlineDoc, knobValues.empty() ? nullptr : &knobValues);
     } catch (const CommandError& e) {
         if (e.code != "invalid_document") throw;
         Json r = Json::object({{"valid", false}, {"issues", e.data.value("issues", Json::array())}});
@@ -308,6 +311,8 @@ Json model_info_command(const std::string& projectDir, const Json& a) {
     Json materials = Json::array();
     for (const auto& [name, m] : loaded.doc.materials) materials.push_back(name);
     result["materials"] = materials;
+    if (!loaded.doc.knobs.empty()) result["knobs"] = model_knobs_json(loaded.doc);
+    if (!loaded.doc.warnings.empty()) result["knobWarnings"] = issues_json(loaded.doc.warnings);
     if (!inlineDoc) result["bake"] = bake_json(model_bake_status(projectDir, loaded.rel));
     if (!loaded.doc.gameReady.is_null()) result["gameReady"] = loaded.doc.gameReady;
     if (loaded.doc.texturing)
@@ -416,16 +421,27 @@ Json baked_item(const ModelBakeResult& b, const std::string& reason) {
     if (!b.gameReady.is_null()) item["gameReady"] = b.gameReady;
     if (!b.texture.is_null()) item["texture"] = b.texture;
     if (!b.warnings.empty()) item["warnings"] = b.warnings;
+    if (!b.knobs.empty()) {
+        Json used = Json::object();
+        for (const auto& [name, value] : b.knobs) used[name] = value;
+        item["knobs"] = used;
+    }
     return item;
 }
 
 Json model_bake_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("model.bake", a, "", {"path", "force", "dryRun", "overwrite"});
+    check_arg_keys("model.bake", a, "", {"path", "force", "dryRun", "overwrite", "knobs"});
     const bool force = tooling_detail::arg_bool(a, "force", false),
                dryRun = tooling_detail::arg_bool(a, "dryRun", false),
                overwrite = tooling_detail::arg_bool(a, "overwrite", false);
     std::vector<std::string> docs;
     const bool single = a.contains("path");
+    const ModelKnobValues knobValues = model_knobs_arg("model.bake", a);
+    if (!knobValues.empty() && !single)
+        fail("invalid_argument",
+             "model.bake: `knobs` set the values of one document's knobs, so it needs `path` (every document has its "
+             "own knobs).",
+             "Example: {\"path\":\"assets/models/house.model.json\",\"knobs\":{\"width\":6}}.");
     if (single)
         docs.push_back(doc_path(tooling_detail::arg_string(a, "path", true)));
     else
@@ -455,12 +471,24 @@ Json model_bake_command(const std::string& projectDir, const Json& a) {
                 {{"document", rel}, {"error", Json::object({{"message", status.reason}, {"hint", status.hint}})}}));
             continue;
         }
+        if (!knobValues.empty()) {
+            // a value the knobs do not allow is reported with its pointer before anything is built
+            std::vector<ModelIssue> issues;
+            Result<ModelDoc> withKnobs = [&] {
+                ProjectRootGuard root(projectDir);
+                return load_model_doc(rel, &issues, &knobValues);
+            }();
+            if (!withKnobs.ok()) invalid_document(rel, withKnobs.error(), issues);
+        }
         if (dryRun) {
             baked.push_back(Json::object({{"document", rel}, {"out", status.output}, {"reason", reason}}));
             continue;
         }
         // `overwrite` is for one named document: a project-wide bake never replaces a file nothing made.
-        auto b = bake_model_document(projectDir, rel, {false, overwrite});
+        // `knobs` absent keeps the values the last bake recorded (a stale bake stays the member it was); `knobs: {}` goes back to
+        // the defaults. A project-wide bake always keeps them.
+        const bool keepRecorded = !single || !a.contains("knobs") || a["knobs"].is_null();
+        auto b = bake_model_document(projectDir, rel, {false, overwrite, knobValues, keepRecorded});
         if (!b.ok()) {
             if (single) fail("failed", b.error().message, b.error().hint);
             failed.push_back(
@@ -542,6 +570,8 @@ Json written_result(const std::string& projectDir, const std::string& rel, const
                                 {"output", model_document_output(doc, rel)},
                                 {"nodeCount", count_nodes(doc.nodes)},
                                 {"tree", tree_json(doc.nodes)}});
+    if (!doc.knobs.empty()) result["knobs"] = model_knobs_json(doc);
+    if (!doc.warnings.empty()) result["knobWarnings"] = issues_json(doc.warnings);
     if (bake) {
         auto b = bake_model_document(projectDir, rel, {false, tooling_detail::arg_bool(a, "overwrite", false)});
         if (!b.ok()) {
@@ -568,9 +598,9 @@ Json written_result(const std::string& projectDir, const std::string& rel, const
 }
 
 Json model_create_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(
-        "model.create", a, "",
-        {"path", "nodes", "materials", "uv", "texturing", "vertexColors", "output", "doc", "overwrite", "bake"});
+    check_arg_keys("model.create", a, "",
+                   {"path", "nodes", "materials", "uv", "texturing", "vertexColors", "output", "doc", "overwrite",
+                    "bake", "knobs"});
     const std::string rel = doc_path(tooling_detail::arg_string(a, "path", true));
     (void)project_write_file(projectDir, rel);  // refuse a path outside the project before anything else
     std::error_code ec;
@@ -580,6 +610,7 @@ Json model_create_command(const std::string& projectDir, const Json& a) {
     Json json = Json::object({{"format", kModelDocFormat}});
     if (a.contains("doc")) json["doc"] = a["doc"];
     if (a.contains("output")) json["output"] = a["output"];
+    if (a.contains("knobs")) json["knobs"] = a["knobs"];
     if (a.contains("materials")) json["materials"] = a["materials"];
     if (a.contains("uv")) json["uv"] = a["uv"];
     if (a.contains("texturing")) json["texturing"] = a["texturing"];
@@ -640,12 +671,13 @@ bool erase_tagged(Json& nodes, const char* tag) {
 
 Json model_edit_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("model.edit", a, "",
-                   {"path", "op", "target", "node", "parent", "index", "values", "bake", "overwrite", "doc", "output",
-                    "materials", "uv", "texturing", "vertexColors", "gameReady"});
+                   {"path",         "op",        "target", "node",   "parent",    "index", "values",
+                    "bake",         "overwrite", "doc",    "output", "materials", "uv",    "texturing",
+                    "vertexColors", "gameReady", "knobs",  "knob",   "param",     "scale", "offset"});
     const std::string rel = doc_path(tooling_detail::arg_string(a, "path", true));
     (void)project_write_file(projectDir, rel);
     const std::string op = tooling_detail::arg_string(a, "op", false, "");
-    const std::vector<std::string> ops = {"add", "set", "remove", "move", "document"};
+    const std::vector<std::string> ops = {"add", "set", "remove", "move", "document", "knob", "remove_knob", "bind"};
     if (std::find(ops.begin(), ops.end(), op) == ops.end())
         fail("invalid_argument",
              "model.edit: `op` must be one of " + join(ops, ", ") +
@@ -653,7 +685,8 @@ Json model_edit_command(const std::string& projectDir, const Json& a) {
              "add inserts `node` into `parent` (a group or modifier id or pointer; default the top level) at `index` "
              "(default the end); set changes fields of `target` with `values` (a null value removes a field); remove "
              "deletes `target`; move takes `target` to `parent` at `index`; document changes `doc`, `output` or "
-             "`materials`. A node is named by its id or a JSON pointer.");
+             "`materials`; knob adds or changes the knob `knob` with `values`; remove_knob deletes it; bind points the "
+             "`param` of `target` at the knob `knob`. A node is named by its id or a JSON pointer.");
     Json json = read_json_file(projectDir, rel);
     if (!json.is_object())
         fail("invalid_document", rel + ": the document is not an object.",
@@ -749,9 +782,85 @@ Json model_edit_command(const std::string& projectDir, const Json& a) {
         erase_tagged(json["nodes"], tag);
         what["target"] = target;
         what["parent"] = parent;
+    } else if (op == "knob" || op == "remove_knob" || op == "bind") {
+        const std::string name = tooling_detail::arg_string(a, "knob", false, "");
+        if (name.empty())
+            fail("invalid_argument", "model.edit " + op + ": `knob` (the knob's name) is required.",
+                 "model.info {\"path\":\"" + rel + "\"} lists the document's knobs.");
+        if (json.contains("knobs") && !json["knobs"].is_object())
+            fail("invalid_document", rel + ": `knobs` is not an object.",
+                 "Fix it by hand (it is {name: {default, doc, ...}}), or replace it with model.edit document.");
+        std::vector<std::string> declared;
+        if (json.contains("knobs"))
+            for (auto it = json["knobs"].begin(); it != json["knobs"].end(); ++it) declared.push_back(it.key());
+        const bool exists = std::find(declared.begin(), declared.end(), name) != declared.end();
+        what["knob"] = name;
+        if (op == "knob") {
+            if (!a.contains("values") || !a["values"].is_object() || a["values"].empty())
+                fail(
+                    "invalid_argument",
+                    "model.edit knob: `values` must give the knob's fields, e.g. {\"default\": 4, \"min\": 2, "
+                    "\"max\": 8, \"doc\": \"House width in metres\"}.",
+                    "A new knob needs `default` and `doc`; for an existing one only the fields to change (a null value "
+                    "removes a field).");
+            if (!exists) {
+                if (!json.contains("knobs")) json["knobs"] = Json::object();
+                json["knobs"][name] = Json::object();
+            }
+            Json& knob = json["knobs"][name];
+            if (!knob.is_object()) knob = Json::object();
+            for (auto it = a["values"].begin(); it != a["values"].end(); ++it) {
+                if (it.value().is_null())
+                    knob.erase(it.key());
+                else
+                    knob[it.key()] = it.value();
+            }
+            what["created"] = !exists;
+        } else if (op == "remove_knob") {
+            if (!exists)
+                fail("not_found", "model.edit remove_knob: the document has no knob '" + name + "'.",
+                     declared.empty() ? "The document declares no knobs."
+                                      : did_you_mean(name, declared) + " Knobs: " + join(declared, ", ") + ".");
+            json["knobs"].erase(name);
+            if (json["knobs"].empty()) json.erase("knobs");
+        } else {
+            Json& node = need_target();
+            const std::string param = tooling_detail::arg_string(a, "param", false, "");
+            if (param.empty())
+                fail("invalid_argument",
+                     "model.edit bind: `param` (the field of the node to point at the knob) is required.",
+                     "Example: {\"op\":\"bind\",\"target\":\"wall\",\"param\":\"size\",\"knob\":\"width\"}; \"size/0\" "
+                     "binds only the first number of a list.");
+            Json reference = Json::object({{"$knob", name}});
+            for (const char* key : {"scale", "offset"}) {
+                if (!a.contains(key)) continue;
+                if (!a[key].is_number())
+                    fail("invalid_argument", std::string("model.edit bind: `") + key + "` must be a number.",
+                         "The param gets knob * scale + offset.");
+                reference[key] = a[key];
+            }
+            const std::size_t slash = param.find('/');
+            if (slash == std::string::npos) {
+                node[param] = reference;
+            } else {
+                const std::string field = param.substr(0, slash), index = param.substr(slash + 1);
+                const bool digits =
+                    !index.empty() && index.size() < 6 &&
+                    std::all_of(index.begin(), index.end(), [](char c) { return c >= '0' && c <= '9'; });
+                if (!digits || !node.contains(field) || !node[field].is_array() ||
+                    std::stoul(index) >= node[field].size())
+                    fail("invalid_argument",
+                         "model.edit bind: `param` '" + param + "' is not an entry of a list the node has.",
+                         "Write the field alone (\"size\") to bind the whole value, or field/index for one entry of a "
+                         "list the node already gives, e.g. \"size/0\".");
+                node[field][std::stoul(index)] = reference;
+            }
+            what["target"] = target;
+            what["param"] = param;
+        }
     } else {
         bool any = false;
-        for (const char* key : {"doc", "output", "materials", "uv", "texturing", "vertexColors", "gameReady"})
+        for (const char* key : {"doc", "output", "materials", "uv", "texturing", "vertexColors", "gameReady", "knobs"})
             if (a.contains(key)) {
                 if (a[key].is_null())
                     json.erase(key);
@@ -760,12 +869,13 @@ Json model_edit_command(const std::string& projectDir, const Json& a) {
                 any = true;
             }
         if (!any)
-            fail("invalid_argument",
-                 "model.edit document: give `doc`, `output`, `materials`, `uv`, `texturing`, `vertexColors` or "
-                 "`gameReady`.",
-                 "Example: {\"op\":\"document\",\"materials\":{\"wood\":{\"color\":[0.6,0.4,0.2,1]}}}. `materials` "
-                 "replaces the whole table; send the ones to keep too. `uv` replaces the whole uv section (null "
-                 "removes it); model.uv merges single fields.");
+            fail(
+                "invalid_argument",
+                "model.edit document: give `doc`, `output`, `materials`, `knobs`, `uv`, `texturing`, `vertexColors` or "
+                "`gameReady`.",
+                "Example: {\"op\":\"document\",\"materials\":{\"wood\":{\"color\":[0.6,0.4,0.2,1]}}}. `materials` "
+                "replaces the whole table; send the ones to keep too. `uv` replaces the whole uv section (null "
+                "removes it); model.uv merges single fields.");
     }
     checked(json, rel);
     require_usable_manifest(projectDir);
@@ -998,6 +1108,32 @@ Json model_generate_lods_command(const std::string& projectDir, const Json& a) {
 
 }  // namespace
 
+ModelKnobValues model_knobs_arg(const char* command, const Json& a) {
+    if (!a.contains("knobs") || a["knobs"].is_null()) return {};
+    auto values = model_knob_values_from_json(a["knobs"], "/knobs");
+    if (!values.ok())
+        fail("invalid_argument", std::string(command) + ": `knobs` " + values.error().message, values.error().hint);
+    return std::move(*values);
+}
+
+Json model_knobs_json(const ModelDoc& doc) {
+    Json list = Json::array();
+    for (const ModelKnob& k : doc.knobs) {
+        Json knob = Json::object({{"name", k.name}, {"type", k.type}, {"default", k.def}, {"value", k.value}});
+        if (k.overridden) knob["overridden"] = true;
+        if (k.min) knob["min"] = *k.min;
+        if (k.max) knob["max"] = *k.max;
+        if (k.step) knob["step"] = *k.step;
+        if (!k.choices.empty()) knob["choices"] = k.choices;
+        knob["doc"] = k.doc;
+        Json uses = Json::array();
+        for (const std::string& u : k.uses) uses.push_back(u);
+        knob["usedBy"] = uses;
+        list.push_back(knob);
+    }
+    return list;
+}
+
 void register_model_commands(CommandRegistry& registry, const std::string& projectDir) {
     auto pathArg = [] { return str("The model document, project-relative, under assets/, ending in .model.json."); };
     {
@@ -1011,19 +1147,23 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: "
             "primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, "
             "lathe, sweep, loft), groups, "
-            "modifiers that wrap their children and change the mesh they make (boolean, mirror, array, radial_array, "
-            "bevel, subdivide, solidify, bend, twist, taper, noise, smooth, weld, shade), "
+            "modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, "
+            "subdivide, solidify, bend, twist and more: the catalog lists them), "
             "edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, "
-            "assign_faces: see model.select and the \"selections\" of the catalog), "
+            "assign_faces: model.select), "
             "and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline "
             "`document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with "
             "the JSON pointer, "
             "what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where "
-            "it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it in memory: "
+            "it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: "
             "vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles "
-            "and bounds of every part. With no argument it returns the catalog of operations with every field, its "
+            "and bounds of every part. With no argument it returns the catalog: every operation and field, its "
             "range, "
-            "default and doc string. Example: {\"path\":\"assets/models/door.model.json\"}";
+            "default and doc string. Example: {\"path\":\"assets/models/door.model.json\"}" FA_COMMAND_DETAILS
+            "A document with `knobs` (named, documented settings that node params refer to with {\"$knob\": "
+            "\"name\"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and "
+            "the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and "
+            "a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, \"Knobs\").";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -1034,7 +1174,10 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                         "The document itself, as JSON, to check before writing it to a file (format is filled in).")},
                    {"evaluate",
                     boolean("Build the mesh in memory for the measurements. Turn it off to only check the document.",
-                            true)}})}});
+                            true)},
+                   {"knobs",
+                    object_arg("Knob values that replace the document's defaults, {name: value}; a name the "
+                               "document does not declare, or a value its knob does not allow, is an issue.")}})}});
         mark_paths(info.inputSchema, "read", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return model_info_command(projectDir, args.is_null() ? Json::object() : args);
@@ -1102,7 +1245,11 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "the fonts and textures it read) and the recipe, so assets.regenerate and project.validate know when it is "
             "stale. "
             "A file that nothing baked is never replaced unless overwrite is true. `factoria export` bakes the stale "
-            "documents first. Example: {} or {\"path\":\"assets/models/door.model.json\"}";
+            "documents first. With `path`, `knobs` ({name: value}) replaces the defaults of the document's knobs for "
+            "this bake; the values are recorded in the recipe, so assets.regenerate and a later bake of the stale "
+            "document use them again. A bake with no `knobs` keeps the values the last bake recorded; `knobs: {}` goes "
+            "back to the defaults. "
+            "Example: {} or {\"path\":\"assets/models/door.model.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -1111,7 +1258,12 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                 "every document.")},
                    {"force", boolean("Bake documents that are fresh too.", false)},
                    {"dryRun", boolean("List what would be baked and why, and write nothing.", false)},
-                   {"overwrite", boolean("Replace a file at the output that no model document baked.", false)}})}});
+                   {"overwrite", boolean("Replace a file at the output that no model document baked.", false)},
+                   {"knobs",
+                    object_arg("Needs `path`. Values for the document's knobs, {name: value}, replacing their "
+                               "defaults for this bake and recorded in the recipe. Left out: the values the last "
+                               "bake recorded; {} bakes the defaults. model.info lists the knobs with their "
+                               "ranges.")}})}});
         mark_paths(info.inputSchema, "write", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return model_bake_command(projectDir, args.is_null() ? Json::object() : args);
@@ -1128,6 +1280,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; "
             "model.info {} lists the operations and fields; left out: one box named box_1 to start from), "
             "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), "
+            "`knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with "
+            "{\"$knob\": \"name\"}), "
             "`output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, "
             "cylinder_2...), so model.edit "
             "can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what "
@@ -1151,6 +1305,10 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                                            "groups and modifiers hold `children`."}})},
                    {"materials", object_arg("Named materials the nodes refer to with `material`: {name: {color, "
                                             "texture, metallic, roughness, emissive, doubleSided, blend}}.")},
+                   {"knobs",
+                    object_arg("Named settings of the model: {name: {default, doc, min?, max?, step?, "
+                               "choices?}}. A node param written {\"$knob\": \"name\"} (numbers also "
+                               "\"scale\" and \"offset\") takes the knob's value; docs/MODELING.md, \"Knobs\".")},
                    {"uv", object_arg("The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, "
                                      "...}; docs/MODELING.md, \"UVs\"). model.uv changes it field by field.")},
                    {"texturing", object_arg("The texturing section: bake a texture for the model ({size, ao, maps, "
@@ -1181,8 +1339,9 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "the end of the top level; a node without an id gets one), set (change the fields of `target` with "
             "`values`; a null value removes a field, "
             "back to its default), remove (delete `target` and everything below it), move (take `target` to the group "
-            "or modifier `parent`, or the top level, at `index`), document (change `materials`, `output`, `gameReady` "
-            "or `doc`; `materials` replaces the whole table). "
+            "or modifier `parent`, or the top level, at `index`), document (change `materials`, `knobs`, `output`, "
+            "`gameReady` or `doc`; `materials` and `knobs` replace the whole table), knob, remove_knob and bind (the "
+            "knobs of a kit, below). "
             "`target` and `parent` are a node id (stable when the tree changes) or a JSON pointer such as "
             "/nodes/1/children/0. The result document is checked as a whole before anything is written, so a bad value "
             "returns every issue with its "
@@ -1190,7 +1349,12 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "(unless bake is false) and the measurements tell what the edit did. "
             "Example: "
             "{\"path\":\"assets/models/"
-            "door.model.json\",\"op\":\"set\",\"target\":\"knob\",\"values\":{\"radius\":0.07}}";
+            "door.model.json\",\"op\":\"set\",\"target\":\"knob\",\"values\":{\"radius\":0.07}}" FA_COMMAND_DETAILS
+            "Knobs (docs/MODELING.md, \"Knobs\"): knob adds the knob named `knob`, or changes its fields, with "
+            "`values`: {default, doc, min, max, step, choices} (a new knob needs `default` and `doc`); remove_knob "
+            "deletes it (refused, and nothing written, while a param still refers to it); bind points the field "
+            "`param` of `target` at the knob `knob`, with optional `scale` and `offset`: the param is knob * scale + "
+            "offset, and \"size/0\" is one entry of a list.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"path", "op"})},
@@ -1198,7 +1362,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
              {"properties",
               obj({{"path", pathArg()},
                    {"op", Json::object({{"type", "string"},
-                                        {"enum", Json::array({"add", "set", "remove", "move", "document"})},
+                                        {"enum", Json::array({"add", "set", "remove", "move", "document", "knob",
+                                                              "remove_knob", "bind"})},
                                         {"description", "What to do."}})},
                    {"target", str("set, remove, move: the node to act on, by id or JSON pointer.")},
                    {"node", object_arg("add: the new node, {\"op\": ..., fields}.")},
@@ -1209,7 +1374,16 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                   {"minimum", 0},
                                   {"description",
                                    "add, move: the position in the list the node goes into. Left out: the end."}})},
-                   {"values", object_arg("set: fields to change; null removes a field.")},
+                   {"values", object_arg("set: fields to change; null removes a field. knob: the knob's fields "
+                                         "({default, doc, min, max, step, choices}); null removes one.")},
+                   {"knob", str("knob, remove_knob, bind: the name of the knob (letters, digits, _).")},
+                   {"param", str("bind: the field of `target` to point at the knob, e.g. \"size\", or \"size/0\" for "
+                                 "the first entry of a list the node already gives.")},
+                   {"scale", Json::object({{"type", "number"},
+                                           {"description", "bind: the param is knob * scale + offset (default 1)."}})},
+                   {"offset", Json::object({{"type", "number"},
+                                            {"description", "bind: the param is knob * scale + offset (default 0)."}})},
+                   {"knobs", object_arg("document: the whole knobs table; null removes it.")},
                    {"doc", str("document: the new note.")},
                    {"output", object_arg("document: the new output settings ({path}); null removes them.")},
                    {"materials", object_arg("document: the new materials table; null removes it.")},
@@ -1306,6 +1480,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_uv_command(registry, projectDir);
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
+    register_model_variants_command(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
     {

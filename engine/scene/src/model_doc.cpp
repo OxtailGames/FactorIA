@@ -1482,12 +1482,330 @@ ModelNode read_node(Reader& r, const Json& j, const std::string& at, int depth, 
     return n;
 }
 
+// ---- knobs ---------------------------------------------------------------------------------------------------------------------
+
+// A JSON pointer token: '~' and '/' are escaped (RFC 6901), so a key with a slash still points at itself.
+std::string pointer_token(const std::string& key) {
+    std::string out;
+    for (char c : key) {
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
+    }
+    return out;
+}
+
+bool valid_knob_name(const std::string& name) {
+    if (name.empty() || name.size() > 64 || !std::isalpha(static_cast<unsigned char>(name[0]))) return false;
+    for (char c : name)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
+
+// "number", "boolean", "color" or "string": the type a knob with this default has; nullptr when the value cannot be a knob's.
+const char* knob_type_of(const Json& v) {
+    if (v.is_boolean()) return "boolean";
+    if (v.is_number()) return std::isfinite(v.get<double>()) ? "number" : nullptr;
+    if (v.is_string()) return parse_color(v) ? "color" : "string";
+    if (v.is_array()) return parse_color(v) ? "color" : nullptr;
+    return nullptr;
+}
+
+// What is wrong with `v` as a value of knob `k` (its type, its range, its choices); "" when nothing is.
+std::string knob_value_problem(const ModelKnob& k, const Json& v) {
+    if (k.type == "number") {
+        if (!v.is_number() || !std::isfinite(v.get<double>())) return "must be a number, got " + describe_json_value(v);
+        const double d = v.get<double>();
+        if ((k.min && d < *k.min) || (k.max && d > *k.max)) {
+            ModelFieldInfo range;
+            range.min = k.min;
+            range.max = k.max;
+            return "must be " + range_text(range) + ", got " + num_text(d);
+        }
+    } else if (k.type == "boolean") {
+        if (!v.is_boolean()) return "must be true or false, got " + describe_json_value(v);
+    } else if (k.type == "color") {
+        if (!parse_color(v))
+            return "must be a colour ([r, g, b] with numbers from 0 to 1, or \"#rrggbb\"), got " +
+                   describe_json_value(v);
+    } else if (!v.is_string()) {
+        return "must be text, got " + describe_json_value(v);
+    }
+    if (!k.choices.empty() && std::find(k.choices.begin(), k.choices.end(), v) == k.choices.end()) {
+        std::string list;
+        for (const Json& c : k.choices) list += (list.empty() ? "" : ", ") + c.dump();
+        return "must be one of " + list + ", got " + v.dump();
+    }
+    return "";
+}
+
+std::vector<std::string> knob_names(const ModelDoc& doc) {
+    std::vector<std::string> names;
+    for (const ModelKnob& k : doc.knobs) names.push_back(k.name);
+    return names;
+}
+
+// Reads the `knobs` section into doc.knobs (declared order).
+void read_knobs(Reader& r, const Json& section, ModelDoc& doc) {
+    if (!section.is_object()) {
+        r.err("/knobs", "knobs must be an object of named knobs, got " + describe_json_value(section),
+              "Example: {\"width\": {\"default\": 4, \"min\": 2, \"max\": 8, \"doc\": \"House width in metres\"}}.");
+        return;
+    }
+    static const std::vector<std::string> keys = {"default", "min", "max", "step", "choices", "doc"};
+    for (auto it = section.begin(); it != section.end(); ++it) {
+        const std::string at = "/knobs/" + pointer_token(it.key());
+        if (doc.knobs.size() >= kModelDocMaxKnobs) {
+            r.err("/knobs", std::format("the document has more than {} knobs", kModelDocMaxKnobs),
+                  "A kit with that many settings is several kits: split it into documents.");
+            return;
+        }
+        if (!valid_knob_name(it.key())) {
+            r.err(at, "a knob name is 1 to 64 letters, digits or '_', starting with a letter, got \"" + it.key() + "\"",
+                  "Example: \"roofPitch\".");
+            continue;
+        }
+        const Json& def = it.value();
+        if (!def.is_object()) {
+            r.err(at,
+                  "a knob must be an object like {\"default\": 4, \"doc\": \"...\"}, got " + describe_json_value(def),
+                  "Fields: default, doc, and for numbers min, max, step; choices for a fixed list of values.");
+            continue;
+        }
+        for (auto f = def.begin(); f != def.end(); ++f)
+            if (std::find(keys.begin(), keys.end(), f.key()) == keys.end())
+                r.err(at + "/" + pointer_token(f.key()), "\"" + f.key() + "\" is not a field of a knob",
+                      did_you_mean(f.key(), keys));
+        ModelKnob k;
+        k.name = it.key();
+        if (auto d = def.find("doc"); d == def.end() || !d->is_string() || d->get<std::string>().empty())
+            r.err(d == def.end() ? at : at + "/doc",
+                  "knob \"" + k.name + "\" needs a \"doc\": a sentence that says what it changes",
+                  "Example: \"doc\": \"How steep the roof is, in degrees\". The doc is what the person or AI who turns "
+                  "the knob reads.");
+        else
+            k.doc = d->get<std::string>();
+        auto d = def.find("default");
+        if (d == def.end()) {
+            r.err(at, "knob \"" + k.name + "\" needs a \"default\"",
+                  "The value it has when nobody sets it: a number, true or false, a colour or a text.");
+            continue;
+        }
+        const char* type = knob_type_of(*d);
+        if (!type) {
+            r.err(at + "/default",
+                  "default must be a number, true or false, a colour ([r, g, b] or \"#rrggbb\") or text, got " +
+                      describe_json_value(*d),
+                  "Its type decides which params the knob can feed.");
+            continue;
+        }
+        k.type = type;
+        k.def = *d;
+        k.value = *d;
+        for (const char* key : {"min", "max", "step"}) {
+            auto f = def.find(key);
+            if (f == def.end()) continue;
+            if (k.type != "number") {
+                r.err(at + "/" + key, std::string(key) + " is for number knobs, and \"" + k.name + "\" is a " + k.type,
+                      "Remove it" +
+                          std::string(k.type == "string" || k.type == "color" ? ", or use \"choices\"." : "."));
+                continue;
+            }
+            if (!f->is_number() || !std::isfinite(f->get<double>())) {
+                r.err(at + "/" + key, std::string(key) + " must be a number, got " + describe_json_value(*f),
+                      "Example: \"" + std::string(key) + "\": 1.");
+                continue;
+            }
+            const double value = f->get<double>();
+            if (std::string(key) == "step" && value <= 0) {
+                r.err(at + "/step", "step must be above 0, got " + num_text(value),
+                      "It is how far one click of a slider moves the value.");
+                continue;
+            }
+            (std::string(key) == "min" ? k.min : std::string(key) == "max" ? k.max : k.step) = value;
+        }
+        if (k.min && k.max && *k.min > *k.max)
+            r.err(at, "min " + num_text(*k.min) + " is above max " + num_text(*k.max), "Swap them.");
+        if (auto c = def.find("choices"); c != def.end()) {
+            if (k.type == "boolean")
+                r.err(at + "/choices", "a true-or-false knob has no choices", "Remove \"choices\".");
+            else if (!c->is_array() || c->empty())
+                r.err(at + "/choices", "choices must be a list of values, got " + describe_json_value(*c),
+                      "Example: \"choices\": [\"wood\", \"stone\", \"brick\"].");
+            else
+                for (std::size_t i = 0; i < c->size(); ++i) {
+                    ModelKnob plain = k;  // the choice must fit the type and range, not the choices themselves
+                    plain.choices.clear();
+                    if (const std::string problem = knob_value_problem(plain, (*c)[i]); !problem.empty())
+                        r.err(at + "/choices/" + std::to_string(i), "choice " + problem,
+                              "Every choice has the type of the default (" + k.type + ").");
+                    else
+                        k.choices.push_back((*c)[i]);
+                }
+        }
+        if (const std::string problem = knob_value_problem(k, k.def); !problem.empty())
+            r.err(at + "/default", "default " + problem,
+                  "The default is one of the values the knob allows: inside min and max, among the choices.");
+        doc.knobs.push_back(std::move(k));
+    }
+}
+
+// True when `v` holds a {"$knob": ...} reference at any depth the pass walks (no allocation).
+bool has_knob_reference(const Json& v, int depth) {
+    if (depth > 64) return false;  // the pass leaves a tree this deep as it is
+    if (v.is_object()) {
+        if (v.contains("$knob")) return true;
+        for (auto it = v.begin(); it != v.end(); ++it)
+            if (has_knob_reference(it.value(), depth + 1)) return true;
+    } else if (v.is_array()) {
+        for (const Json& e : v)
+            if (has_knob_reference(e, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Where the pass is in the document: a chain on the stack, turned into a JSON pointer only when a reference needs it.
+struct KnobPath {
+    const KnobPath* up = nullptr;
+    const std::string* key = nullptr;  // an object member, or
+    std::size_t index = 0;             // an array element
+
+    std::string text() const {
+        std::string out = up ? up->text() : std::string();
+        return out + "/" + (key ? pointer_token(*key) : std::to_string(index));
+    }
+};
+
+// Replaces every {"$knob": name[, scale, offset]} of the document with the knob's value.
+struct KnobPass {
+    Reader& r;
+    ModelDoc& doc;
+    std::set<std::string> broken;     // knobs the section declares but read_knobs rejected (it has reported why)
+    std::vector<std::string> failed;  // pointers of the references that could not be resolved
+    std::map<std::string, std::pair<std::string, Json>>
+        resolved;  // pointer of a reference -> its knob and the value it got
+
+    // The subtree with its references replaced; one without references is copied as it is.
+    Json walk(const Json& v, const KnobPath& path, int depth) {
+        if (depth > 64 || !has_knob_reference(v, depth)) return v;  // read_node reports a tree this deep
+        if (v.is_object()) {
+            if (v.contains("$knob")) return reference(v, path.text());
+            Json out = Json::object();
+            for (auto it = v.begin(); it != v.end(); ++it) {
+                const std::string& key = it.key();
+                out[key] = walk(it.value(), KnobPath{&path, &key, 0}, depth + 1);
+            }
+            return out;
+        }
+        Json out = Json::array();
+        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(walk(v[i], KnobPath{&path, nullptr, i}, depth + 1));
+        return out;
+    }
+
+    Json fail(const Json& v, const std::string& at, std::string message, std::string hint) {
+        r.err(at, std::move(message), std::move(hint));
+        failed.push_back(at);
+        return v;
+    }
+
+    Json reference(const Json& v, const std::string& at) {
+        static const std::vector<std::string> keys = {"$knob", "scale", "offset"};
+        for (auto it = v.begin(); it != v.end(); ++it)
+            if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+                return fail(v, at,
+                            "\"" + it.key() + "\" is not a field of a knob reference (" + at + "/" +
+                                pointer_token(it.key()) + ")",
+                            did_you_mean(it.key(), keys) + " A reference is {\"$knob\": \"name\"}, with `scale` and "
+                                                           "`offset` for a number: value * scale + offset.");
+        if (!v["$knob"].is_string())
+            return fail(v, at, "$knob must be the name of a knob, got " + describe_json_value(v["$knob"]),
+                        "Example: {\"$knob\": \"roofPitch\"}.");
+        const std::string name = v["$knob"].get<std::string>();
+        const ModelKnob* knob = doc.knob(name);
+        if (!knob && broken.count(name)) {  // the knob's own problem is already in the list
+            failed.push_back(at);
+            return v;
+        }
+        if (!knob)
+            return fail(v, at, "unknown knob \"" + name + "\"",
+                        doc.knobs.empty() ? "The document declares no knobs: add \"knobs\": {\"" + name +
+                                                "\": {\"default\": 1, \"doc\": \"what it changes\"}}."
+                                          : did_you_mean(name, knob_names(doc)));
+        Json value = knob->value;
+        if (v.contains("scale") || v.contains("offset")) {
+            if (knob->type != "number")
+                return fail(v, at, "scale and offset apply to number knobs, and \"" + name + "\" is a " + knob->type,
+                            "Remove them, or use a number knob.");
+            double scale = 1, offset = 0;
+            for (const char* key : {"scale", "offset"}) {
+                if (!v.contains(key)) continue;
+                if (!v[key].is_number() || !std::isfinite(v[key].get<double>()))
+                    return fail(v, at + "/" + key,
+                                std::string(key) + " must be a number, got " + describe_json_value(v[key]),
+                                "The param gets knob * scale + offset.");
+                (std::string(key) == "scale" ? scale : offset) = v[key].get<double>();
+            }
+            const double product =
+                knob->value.get<double>() * scale;  // two steps: the same result with or without fused multiply-add
+            value = product + offset;
+        }
+        doc.knobs[std::size_t(knob - doc.knobs.data())].uses.push_back(at);
+        resolved[at] = {name, value};
+        return value;
+    }
+};
+
 }  // namespace
 
-Result<ModelDoc> parse_model_doc(const Json& json, std::string_view file, std::vector<ModelIssue>* issuesOut) {
+const ModelKnob* ModelDoc::knob(const std::string& name) const {
+    for (const ModelKnob& k : knobs)
+        if (k.name == name) return &k;
+    return nullptr;
+}
+
+Result<ModelKnobValues> model_knob_values_from_json(const Json& json, std::string_view what) {
+    if (!json.is_object())
+        return make_error(
+            std::string(what) + " must be an object {knobName: value}, got " + describe_json_value(json),
+            "Example: {\"width\": 6, \"roofPitch\": 30}. model.info {\"path\": ...} lists a document's knobs.");
+    ModelKnobValues out;
+    for (auto it = json.begin(); it != json.end(); ++it) out[it.key()] = it.value();
+    return out;
+}
+
+Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::vector<ModelIssue>* issuesOut,
+                                 const ModelKnobValues* overrides) {
     Reader r;
     ModelDoc doc;
+    std::size_t knobIssues = 0;  // the issues of the knob pass come first; the rest are the document's own
+    KnobPass pass{r, doc, {}, {}, {}};
     auto finish = [&]() -> Result<ModelDoc> {
+        if (!pass.failed.empty() || !pass.resolved.empty()) {
+            // a reference that failed leaves its value as it was, so the checks below it say nothing useful; one that worked
+            // names its knob in the problems its value caused
+            std::vector<ModelIssue> kept(r.issues.begin(), r.issues.begin() + std::ptrdiff_t(knobIssues));
+            for (std::size_t i = knobIssues; i < r.issues.size(); ++i) {
+                ModelIssue issue = r.issues[i];
+                const auto under = [&](const std::string& at) {
+                    return issue.pointer == at || starts_with(issue.pointer, at + "/");
+                };
+                if (std::any_of(pass.failed.begin(), pass.failed.end(), under)) continue;
+                for (const auto& [at, knob] : pass.resolved)
+                    if (under(at)) {
+                        issue.message +=
+                            " (the value comes from knob \"" + knob.first + "\", " + knob.second.dump() + ")";
+                        issue.hint =
+                            "Change the knob's default, min, max or choices, or the reference's scale and offset. " +
+                            issue.hint;
+                        break;
+                    }
+                kept.push_back(std::move(issue));
+            }
+            r.issues = std::move(kept);
+        }
         if (issuesOut) *issuesOut = r.issues;
         if (r.issues.empty()) return doc;
         const ModelIssue& first = r.issues.front();
@@ -1501,14 +1819,60 @@ Result<ModelDoc> parse_model_doc(const Json& json, std::string_view file, std::v
                               ? "docs/MODELING.md describes the format and schemas/model.schema.json lists every field."
                               : first.hint);
     };
-    if (!json.is_object()) {
+    if (!input.is_object()) {
         r.err(
-            "", "a model document must be a JSON object, got " + describe_json_value(json),
+            "", "a model document must be a JSON object, got " + describe_json_value(input),
             "Start from `model.create`, or write {\"format\": \"factoria.model/1\", \"nodes\": [{\"op\": \"box\"}]}.");
         return finish();
     }
-    static const std::vector<std::string> topKeys = {"$schema", "format",    "doc",          "output",    "materials",
-                                                     "uv",      "texturing", "vertexColors", "gameReady", "nodes"};
+    // knobs: declared, overridden, then every reference replaced by its value, so the rest reads a plain document
+    if (auto it = input.find("knobs"); it != input.end()) read_knobs(r, *it, doc);
+    if (overrides)
+        for (const auto& [name, value] : *overrides) {
+            ModelKnob* knob = nullptr;
+            for (ModelKnob& k : doc.knobs)
+                if (k.name == name) knob = &k;
+            if (!knob) {
+                r.err("/knobs/" + pointer_token(name),
+                      "the knobs given include \"" + name + "\", which the document does not declare",
+                      doc.knobs.empty() ? "The document declares no knobs (a top-level \"knobs\" object)."
+                                        : did_you_mean(name, knob_names(doc)));
+                continue;
+            }
+            if (const std::string problem = knob_value_problem(*knob, value); !problem.empty()) {
+                r.err("/knobs/" + pointer_token(name), "the value given for knob \"" + name + "\" " + problem,
+                      knob->doc.empty() ? "Give a value the knob allows." : knob->doc);
+                continue;
+            }
+            knob->value = value;
+            knob->overridden = true;
+        }
+    if (auto it = input.find("knobs"); it != input.end() && it->is_object())
+        for (auto k = it->begin(); k != it->end(); ++k)
+            if (!doc.knob(k.key())) pass.broken.insert(k.key());
+    // a document with no reference is read as it is; one with references is rebuilt with them replaced
+    Json rebuilt;
+    bool anyReference = false;
+    for (auto it = input.begin(); it != input.end() && !anyReference; ++it)
+        anyReference = it.key() != "knobs" && has_knob_reference(it.value(), 1);
+    if (anyReference) {
+        rebuilt = Json::object();
+        for (auto it = input.begin(); it != input.end(); ++it) {
+            const std::string& key = it.key();
+            rebuilt[key] = key == "knobs" ? it.value() : pass.walk(it.value(), KnobPath{nullptr, &key, 0}, 1);
+        }
+    }
+    const Json& json = anyReference ? rebuilt : input;
+    knobIssues = r.issues.size();
+    for (const ModelKnob& k : doc.knobs)
+        if (k.uses.empty())
+            doc.warnings.push_back({"/knobs/" + pointer_token(k.name),
+                                    "knob \"" + k.name + "\" is not used: nothing in the document refers to it",
+                                    "Point a param at it with {\"$knob\": \"" + k.name +
+                                        "\"} (model.edit op bind), or remove it (model.edit op remove_knob)."});
+    static const std::vector<std::string> topKeys = {"$schema",      "format",    "doc",  "output",
+                                                     "knobs",        "materials", "uv",   "texturing",
+                                                     "vertexColors", "gameReady", "nodes"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             r.err("/" + it.key(), "\"" + it.key() + "\" is not a field of a model document",
@@ -1628,7 +1992,7 @@ Result<ModelDoc> parse_model_doc(const Json& json, std::string_view file, std::v
     return finish();
 }
 
-Result<ModelDoc> load_model_doc(std::string_view path, std::vector<ModelIssue>* issues) {
+Result<ModelDoc> load_model_doc(std::string_view path, std::vector<ModelIssue>* issues, const ModelKnobValues* knobs) {
     auto text = fs::read_text(path);
     if (!text)
         return make_error(std::string(path) + ": cannot read the model document: " + text.error().message,
@@ -1637,7 +2001,7 @@ Result<ModelDoc> load_model_doc(std::string_view path, std::vector<ModelIssue>* 
                               : text.error().hint);
     auto json = parse_json(*text, path);
     if (!json) return json.error();
-    return parse_model_doc(*json, path, issues);
+    return parse_model_doc(*json, path, issues, knobs);
 }
 
 // ---- finding nodes -----------------------------------------------------------------------------------------------------------
@@ -1715,11 +2079,78 @@ Json* find_model_node(Json& doc, std::string_view ref, std::string* pointer, std
 
 namespace {
 
+// Any value may be a reference to a knob of the document: {"$knob": "name"} (numbers also "scale" and "offset").
+Json with_knob(const Json& s) {
+    return Json::object({{"anyOf", Json::array({s, Json::object({{"$ref", "#/$defs/knob_ref"}})})}});
+}
+
 Json number_schema(const ModelFieldInfo& f, bool whole) {
     Json s = Json::object({{"type", whole ? "integer" : "number"}});
     if (f.min) s["minimum"] = whole ? Json(static_cast<long long>(*f.min)) : Json(*f.min);
     if (f.max) s["maximum"] = whole ? Json(static_cast<long long>(*f.max)) : Json(*f.max);
-    return s;
+    return with_knob(s);
+}
+
+Json knob_ref_schema() {
+    return Json::object(
+        {{"type", "object"},
+         {"description", "A reference to a knob of the document's `knobs`: the param takes the knob's value (the "
+                         "default, or the override model.bake / model.preview were given)."},
+         {"required", Json::array({"$knob"})},
+         {"additionalProperties", false},
+         {"properties",
+          Json::object({{"$knob", Json::object({{"type", "string"},
+                                                {"pattern", "^[A-Za-z][A-Za-z0-9_]{0,63}$"},
+                                                {"description", "The name of a knob declared in `knobs`."}})},
+                        {"scale", Json::object({{"type", "number"},
+                                                {"description", "Number knobs: the param is knob * scale + offset. "
+                                                                "Default 1."}})},
+                        {"offset", Json::object({{"type", "number"},
+                                                 {"description", "Number knobs: the param is knob * scale + offset. "
+                                                                 "Default 0."}})}})}});
+}
+
+Json knobs_schema() {
+    const auto value = [](const char* what) {
+        return Json::object(
+            {{"description", what},
+             {"anyOf", Json::array({Json::object({{"type", "number"}}), Json::object({{"type", "boolean"}}),
+                                    Json::object({{"type", "string"}}),
+                                    Json::object({{"type", "array"},
+                                                  {"items", Json::object({{"type", "number"}})},
+                                                  {"minItems", 3},
+                                                  {"maxItems", 4}})})}});
+    };
+    Json knob = Json::object(
+        {{"type", "object"},
+         {"required", Json::array({"default", "doc"})},
+         {"additionalProperties", false},
+         {"description", "One setting of the model."},
+         {"properties",
+          Json::object(
+              {{"default", value("The value when nobody sets it. Its type (a number, true or false, a colour "
+                                 "[r, g, b] or \"#rrggbb\", or text) is the knob's type.")},
+               {"min", Json::object({{"type", "number"}, {"description", "Number knobs: the smallest value."}})},
+               {"max", Json::object({{"type", "number"}, {"description", "Number knobs: the largest value."}})},
+               {"step",
+                Json::object({{"type", "number"},
+                              {"exclusiveMinimum", 0},
+                              {"description", "Number knobs: how far one click of a slider moves the value (a hint; "
+                                              "not checked)."}})},
+               {"choices", Json::object({{"type", "array"},
+                                         {"minItems", 1},
+                                         {"items", value("One allowed value, of the knob's type.")},
+                                         {"description", "The only values the knob takes."}})},
+               {"doc",
+                Json::object({{"type", "string"},
+                              {"minLength", 1},
+                              {"description", "What the knob changes, for the person or AI that turns it."}})}})}});
+    return Json::object({{"type", "object"},
+                         {"description", "Named settings of the model. A node param (or a material value) written "
+                                         "{\"$knob\": \"name\"} takes the knob's value; model.bake and model.preview "
+                                         "take `knobs` to set other values. Names are letters, digits and _ (up to "
+                                         "64), at most 256 knobs."},
+                         {"additionalProperties", knob}});
 }
 
 Json field_schema(const ModelFieldInfo& f) {
@@ -1787,6 +2218,7 @@ Json field_schema(const ModelFieldInfo& f) {
     } else if (t == "nodes") {
         s = Json::object({{"type", "array"}, {"items", Json::object({{"$ref", "#/$defs/node"}})}});
     }
+    if (t != "nodes" && t != "number" && t != "integer") s = with_knob(s);  // numbers carry it already
     s["description"] = f.doc;
     if (f.def) s["default"] = *f.def;
     return s;
@@ -1826,6 +2258,7 @@ Json model_doc_schema() {
                                     {"properties", props}});
         alternatives.push_back(Json::object({{"$ref", "#/$defs/" + op.op}}));
     }
+    defs["knob_ref"] = knob_ref_schema();
     defs["face_selection"] = model_selection_schema(ModelSelectKind::Faces);
     defs["edge_selection"] = model_selection_schema(ModelSelectKind::Edges);
     defs["node"] = Json::object(
@@ -1870,6 +2303,11 @@ Json model_doc_schema() {
     const Json texturingProps = model_material_texturing_schema_properties();
     for (auto it = texturingProps.begin(); it != texturingProps.end(); ++it)
         material["properties"][it.key()] = it.value();
+    for (auto it = material["properties"].begin(); it != material["properties"].end(); ++it) {
+        Json wrapped = with_knob(it.value());  // a material value may be a knob too
+        if (it.value().contains("description")) wrapped["description"] = it.value()["description"];
+        it.value() = wrapped;
+    }
     return Json::object(
         {{"$schema", "https://json-schema.org/draft/2020-12/schema"},
          {"$id", "https://factoria.dev/schemas/model.schema.json"},
@@ -1904,6 +2342,7 @@ Json model_doc_schema() {
                                                    "Project-relative file under assets/ ending in .glb. Left out: next "
                                                    "to the document, with .glb instead of .model.json."}})}})}})},
                {"gameReady", game_ready_schema()},
+               {"knobs", knobs_schema()},
                {"materials", Json::object({{"type", "object"},
                                            {"description", "Named materials the nodes refer to with `material`."},
                                            {"additionalProperties", material}})},

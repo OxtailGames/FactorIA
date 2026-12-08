@@ -129,7 +129,8 @@ Subject load_subject(const char* command, const std::string& projectDir, const J
         s.label = "document";
     }
     std::vector<ModelIssue> issues;
-    auto doc = parse_model_doc(json, s.label, &issues);
+    const ModelKnobValues knobValues = model_knobs_arg(command, a);
+    auto doc = parse_model_doc(json, s.label, &issues, knobValues.empty() ? nullptr : &knobValues);
     if (!doc.ok()) invalid_doc(hasPath ? s.label : std::string(), doc.error(), issues);
     s.doc = std::move(*doc);
     {
@@ -293,9 +294,9 @@ std::string with_commas(std::size_t n) {
 }
 
 Json model_preview_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(
-        "model.preview", a, "",
-        {"path", "document", "views", "yaw", "pitch", "cell", "mode", "figure", "ground", "part", "out", "overwrite"});
+    check_arg_keys("model.preview", a, "",
+                   {"path", "document", "views", "yaw", "pitch", "cell", "mode", "figure", "ground", "part", "out",
+                    "overwrite", "knobs"});
     if (!a.contains("path") && !a.contains("document"))
         fail("invalid_argument", "model.preview: give `path` (a .model.json file) or `document` (the JSON itself).",
              "Example: {\"path\":\"assets/models/door.model.json\"}.");
@@ -430,6 +431,7 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
     if (!highlight.empty()) canvas.text("orange: " + highlight, width - kPad - 2, 28, 13, {255, 160, 30}, 2);
 
     Json result = obj({{"path", s.label}});
+    if (!s.doc.knobs.empty()) result["knobs"] = model_knobs_json(s.doc);  // the values this picture was drawn with
     result["stats"] = obj({{"triangles", s.mesh.triangle_count()},
                            {"vertices", s.mesh.vertex_count()},
                            {"submeshes", s.mesh.submeshes.size()},
@@ -497,8 +499,11 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "It draws the mesh the game gets: with `gameReady` settings in the document, their origin and merge are "
             "applied. The picture is returned as $image in a temporary file; pass `out` (a project-relative .png) to "
             "keep it. "
-            "Nothing in the project changes otherwise (a caller that may not write the project cannot use `out`). "
-            "Example: {\"path\":\"assets/models/crate.model.json\",\"views\":4,\"mode\":\"shaded_wireframe\"}";
+            "Nothing in the project changes otherwise. "
+            "Example: "
+            "{\"path\":\"assets/models/crate.model.json\",\"views\":4,\"mode\":\"shaded_wireframe\"}" FA_COMMAND_DETAILS
+            "`knobs` ({name: value}) draws the document with other values of its knobs; the result lists the knobs "
+            "with the values used (docs/MODELING.md, \"Knobs\").";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -529,7 +534,11 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
                                   {"description", "Keep the picture as a PNG at this project-relative path (ending in "
                                                   ".png; needs the writeProject capability, never inside .git or "
                                                   ".factoria). Left out, it is a temporary file."}})},
-                   {"overwrite", bool_prop("Replace the file at `out` if it exists.", false)}})}});
+                   {"overwrite", bool_prop("Replace the file at `out` if it exists.", false)},
+                   {"knobs",
+                    Json::object({{"type", "object"},
+                                  {"description", "Values for the document's knobs, {name: value}, replacing "
+                                                  "their defaults for this picture. Nothing is written."}})}})}});
         mark_paths(info.inputSchema, "read", {"path"});
         registry.add(info, [projectDir](const Json& args) {
             return model_preview_command(projectDir, args.is_null() ? Json::object() : args);
@@ -588,6 +597,42 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
     // Capabilities (capability.h): model.preview keeps its picture only when asked; model.check writes nothing.
     using namespace capability_sets;
     declare_command_capabilities(registry, {{"model.preview", changes_state()}, {"model.check", reads()}});
+}
+
+Json model_preview_json(const std::string& projectDir, const Json& a) { return model_preview_command(projectDir, a); }
+
+ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
+                                      int side) {
+    Json a = Json::object({{"path", rel}});
+    if (knobs.is_object() && !knobs.empty()) a["knobs"] = knobs;
+    Subject s = load_subject("review.sheet", projectDir, a, false);
+    ModelViewItem item;
+    item.mesh = &s.mesh;
+    Vec3 lo{}, hi{};
+    if (s.mesh.positions.size() >= 3) {
+        lo = hi = {s.mesh.positions[0], s.mesh.positions[1], s.mesh.positions[2]};
+        for (std::size_t i = 0; i + 2 < s.mesh.positions.size(); i += 3) {
+            const Vec3 p{s.mesh.positions[i], s.mesh.positions[i + 1], s.mesh.positions[i + 2]};
+            lo = min(lo, p);
+            hi = max(hi, p);
+        }
+    }
+    const std::vector<ModelViewItem> items = {item};
+    const ModelViewFrame frame = frame_model_items(items);
+    ModelViewOptions vo;
+    vo.width = vo.height = std::max(32, side);
+    vo.yawDeg = 30;
+    vo.pitchDeg = 20;
+    vo.center = frame.center;
+    vo.radius = frame.radius;
+    vo.supersample = 2;
+    ModelThumbnail t;
+    t.picture = render_model_view(items, vo);
+    t.triangles = s.mesh.triangle_count();
+    t.size = hi - lo;
+    t.knobs = Json::object();
+    for (const ModelKnob& k : s.doc.knobs) t.knobs[k.name] = k.value;
+    return t;
 }
 
 }  // namespace fa::assets_detail

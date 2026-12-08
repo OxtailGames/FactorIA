@@ -145,6 +145,14 @@ enum class Verdict { Ok, Warn, Fail };
 const char* verdict_name(Verdict v);
 inline Verdict worse(Verdict a, Verdict b) { return int(a) >= int(b) ? a : b; }
 
+// A fix a rule can apply for you: one command call. A client shows `label` on a button and runs `command` with `args`
+// (an object of that command's arguments; the asset path is already in it when the fix is for one asset).
+struct ArtFix {
+    std::string command;  // a registered command, "image.clean_edges"
+    Json args;            // its arguments (object)
+    std::string label;    // what the button says, "Remove the light fringe"
+};
+
 struct ArtRule {
     std::string rule;                     // "outline.color", "palette.offShare"...
     double value = 0;                     // what was measured
@@ -154,6 +162,9 @@ struct ArtRule {
     std::string message;  // what the number means, for this asset
     std::string hint;     // the fix: a real command or setting
     Json detail;          // more numbers (object), or null
+    // The fix of this rule as a command call, when one exists. `hint` stays the text for the rules without one; to_json writes
+    // "fix": {"command", "args", "label"} only when this is set (and the verdict is not ok, like the hint).
+    std::optional<ArtFix> fix;
 
     Json to_json() const;
 };

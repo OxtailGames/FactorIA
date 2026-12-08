@@ -80,6 +80,7 @@
 #include "review_model.h"
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
+#include "art_check_model.h"
 #include "image_ui.h"
 #include "vector_ui.h"
 #include "sound_ui.h"
@@ -604,6 +605,13 @@ public:
     }  // the autotest drives the canvas
     ImageUi image_;
     bool showImage_ = false;
+    // Art check window (art_check_panel.cpp; the "Check art" button of the Image panel and the Project panel's file menu): the rules of
+    // assets.check_art for one picture, a button for every rule that has a fix. The rules are in art_check_model.h.
+    void open_art_check(const std::string& picture);  // shows the window and checks `picture` (project-relative)
+    void draw_art_check_window();
+    void
+    draw_image_art_actions(ImageModel& m);  // the Image panel's "Art" section: grid, pixel art, clean edges, Check art
+    ArtCheckUi artCheck_;
     // Vector panel (vector_panel.cpp, vector_canvas.cpp; View > Vector, or a double click on a *.svg in the Project panel): an SVG as a
     // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
     // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same
@@ -868,6 +876,17 @@ public:
     void draw_modeler_tree(ModelerModel& m);
     void draw_modeler_viewport(ModelerModel& m);
     void draw_modeler_params(ModelerModel& m);
+    // Knobs (modeler_knobs_panel.cpp): one widget per knob (the drag shows in the view, letting go writes the knob's default), "+ Knob",
+    // and Variants (model.variants and a review sheet of them, in child factorias so the window never waits). `folded`: the section
+    // sits in a collapsing header above the tree (a node is picked); else it is the whole panel on the right (nothing is picked).
+    void draw_modeler_knobs(ModelerModel& m, bool folded);
+    // The "bind to a knob" button and popup of the parameter `key` (field description `f`), and what a bound parameter shows.
+    void draw_modeler_bind_button(ModelerModel& m, const std::string& ptr, const Json& f, const Json& shown);
+    void draw_modeler_bound_field(ModelerModel& m, const std::string& ptr, const std::string& key,
+                                  const std::vector<ModelerBinding>& bound);
+    void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
+    void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the Review window
+    void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
     bool open_model_document(const std::string& rel);    // *.model.json; false and a toast on failure
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
@@ -878,6 +897,7 @@ public:
     Vec2 modeler_screen_pos(float fx,
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     bool showModeler_ = false;
     // Bone tools (bone_tools.cpp; View > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
@@ -926,7 +946,14 @@ public:
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
     void poll_recipe_sources();           // every frame (project_browser_panel.cpp): a recipe input saved on disk?
-    void draw_recipe_notice();            // "N assets out of date  [Regenerate] [Not now]"
+    // The right-click menu's art actions on a file (project_browser_actions.cpp): a popup with the command's options, Preview
+    // (dryRun) and Run, the command in a child process so the UI never waits for it.
+    void open_browser_action(BrowserAction a, const std::string& path);
+    void draw_browser_action_popup();
+    void start_browser_action(bool dryRun);
+    void poll_browser_action();   // every frame: the child's result
+    void reset_browser_action();  // project switch: stops the child, drops the popup and its result
+    void draw_recipe_notice();    // "N assets out of date  [Regenerate] [Not now]"
     void draw_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
     // Project panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
     std::string sheetPreviewPath_, sheetPreviewChoice_;
@@ -1405,6 +1432,8 @@ public:
     bool levelGenSampleStale_ =
         true;  // read the selection and the sample's Tilemap again (selection change, a command, an undo, a sample change)
     ProjectBrowser projBrowser_;
+    BrowserActionUi browserAct_;
+    ChildCommandJob browserJob_;
     bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
@@ -2066,11 +2095,13 @@ public:
     void at_section_E4(AtScript& at);
     void at_section_R2(AtScript& at);  // autotest_feedback.cpp
     void at_section_I2(AtScript& at);
+    void at_section_I4(AtScript& at);  // autotest_m81_image.cpp
     void at_section_L3(AtScript& at);
     void at_section_J2(AtScript& at);  // autotest_image_vector.cpp
     void at_section_K3(AtScript& at);
     void at_section_M3(AtScript& at);  // autotest_sound_music.cpp
     void at_section_N3(AtScript& at);
+    void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_G3(AtScript& at);  // autotest_graph.cpp
@@ -2088,6 +2119,7 @@ public:
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
+    void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);

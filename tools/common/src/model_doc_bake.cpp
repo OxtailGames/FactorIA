@@ -38,9 +38,10 @@ Json manifest_entry(const std::string& projectDir, const std::string& rel) {
     return assets::entry(rel);
 }
 
-bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status) {
+bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status,
+                   const ModelKnobValues* knobs = nullptr) {
     ProjectRootGuard root(projectDir);
-    auto loaded = load_model_doc(rel);
+    auto loaded = load_model_doc(rel, nullptr, knobs);
     if (!loaded.ok()) {
         status.state = ModelBakeState::Broken;
         status.reason = loaded.error().message;
@@ -146,8 +147,9 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
         }
     }
     const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
-    if (recipe.is_null() || recipe.value("command", std::string()) != kBakeCommand ||
-        recipe["args"].value("path", std::string()) != rel) {
+    const auto recipeArgs = recipe.is_object() ? recipe.find("args") : recipe.end();
+    if (recipe.is_null() || recipe.value("command", std::string()) != kBakeCommand || recipeArgs == recipe.end() ||
+        !recipeArgs->is_object() || recipeArgs->value("path", std::string()) != rel) {
         status.state = ModelBakeState::Unrecorded;
         status.reason = "'" + status.output + "' exists, but assets.json does not say it was baked from '" + rel + "'.";
         return status;
@@ -180,6 +182,36 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
     return status;
 }
 
+Result<std::vector<std::string>> model_bake_footprint(const std::string& projectDir, const std::string& relIn,
+                                                      const ModelKnobValues& knobs) {
+    const std::string rel = normalized(relIn);
+    ModelDoc doc;
+    ModelBakeStatus status;
+    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
+        return make_error(status.reason, status.hint);
+    std::vector<std::string> files = {status.output};
+    const auto add = [&files](const std::string& file) {
+        if (!file.empty() && std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
+    };
+    for (const std::string& e : model_expected_extras(doc, status.output)) add(e);
+    for (const std::string& e : model_texture_detail::layer_files(doc, status.output)) add(e);
+    if (doc.texturing) {
+        const std::string texDoc = model_texture_detail::document_path(doc, status.output);
+        add(texDoc);
+        add(model_texture_detail::output_stem(status.output) + ".paint.png");
+        auto loaded = load_image_document(projectDir, texDoc);
+        add(image_document_output(loaded.ok() ? *loaded : ImageDocument{}, texDoc));
+    }
+    const Json recorded = manifest_entry(projectDir, status.output);
+    const Json list = recorded.is_object() && recorded.value("provenance", Json()).is_object()
+                          ? recorded["provenance"].value("extras", Json())
+                          : Json();
+    if (list.is_array())
+        for (const Json& e : list)
+            if (e.is_string()) add(e.get<std::string>());
+    return files;
+}
+
 Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const std::string& relIn,
                                             const ModelBakeOptions& options) {
     const std::string rel = normalized(relIn);
@@ -188,10 +220,42 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
                           "Name it like \"assets/models/door.model.json\".");
     ModelDoc doc;
     ModelBakeStatus status;
-    if (!load_for_bake(projectDir, rel, doc, status)) return make_error(status.reason, status.hint);
+    ModelKnobValues knobs = options.knobs;
+    std::string droppedKnobs;
+    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
+        return make_error(status.reason, status.hint);
+    if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty()) {
+        // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
+        const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
+        // (only the recipe of THIS document: another document baked with overwrite onto the same .glb has other knobs)
+        const Json* args = nullptr;
+        if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand) {
+            const auto it = recipe.find("args");
+            if (it != recipe.end() && it->is_object()) args = &*it;
+        }
+        const auto knobsIt = args ? args->find("knobs") : Json::const_iterator();
+        if (args && knobsIt != args->end() && args->value("path", std::string()) == rel) {
+            const Json& recordedKnobs = *knobsIt;
+            ModelDoc withKnobs;
+            ModelBakeStatus withStatus;
+            auto recorded = model_knob_values_from_json(recordedKnobs);
+            if (recorded.ok() && !recorded->empty() &&
+                load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
+                knobs = std::move(*recorded);
+                doc = std::move(withKnobs);
+                status = std::move(withStatus);
+            } else if (!recorded.ok() || !recorded->empty()) {
+                droppedKnobs = recordedKnobs.dump();
+            }
+        }
+    }
     ModelBakeResult result;
     result.document = rel;
     result.output = status.output;
+    result.knobs = knobs;
+    if (!droppedKnobs.empty())
+        result.warnings.push_back("The knob values the last bake of '" + rel + "' used (" + droppedKnobs +
+                                  ") no longer fit the document, so it was baked with the defaults.");
     if (options.onlyIfNeeded && model_bake_status(projectDir, rel).state == ModelBakeState::Fresh) return result;
     if (!starts_with(result.output, "assets/"))
         return make_error(rel + ": the model would be written to '" + result.output + "', outside assets/.",
@@ -339,7 +403,14 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
                                   {"source", rel},
                                   {"notes", notes},
                                   {"date", assets::today()}});
-        prov["recipe"] = assets_detail::make_recipe(projectDir, kBakeCommand, Json::object({{"path", rel}}), inputs);
+        // the knob values this bake used are part of the recipe: assets.regenerate and a later bake of a stale document repeat them
+        Json recipeArgs = Json::object({{"path", rel}});
+        if (!knobs.empty()) {
+            Json used = Json::object();
+            for (const auto& [name, value] : knobs) used[name] = value;
+            recipeArgs["knobs"] = used;
+        }
+        prov["recipe"] = assets_detail::make_recipe(projectDir, kBakeCommand, recipeArgs, inputs);
         // a `uv` section that leaves the texel density to the style guide depends on it: the bake is stale when the style changes it
         if (doc.uv && !doc.uv->texelsPerUnit)
             assets_detail::add_style_texels_context(prov["recipe"], assets_detail::style_texels_per_unit(projectDir));

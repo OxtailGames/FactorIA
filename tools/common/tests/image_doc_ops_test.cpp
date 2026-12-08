@@ -647,3 +647,47 @@ TEST_CASE("image ops: a 1024 by 1024 layer is processed in reasonable time") {
     CHECK(img.width == 1024);
     CHECK(seconds < 60.0);
 }
+
+TEST_CASE("image ops: cleanEdges and removeBackground work on a pixels layer like the commands") {
+    AssetsProject p;
+    // a dark half-transparent halo around a light shape
+    Image halo = make_image(24, 24, Rgba{});
+    fill_rect(halo, 5, 5, 14, 14, {250, 240, 150, 255});
+    fill_rect(halo, 4, 4, 16, 1, {0, 0, 0, 128});
+    fill_rect(halo, 4, 19, 16, 1, {0, 0, 0, 128});
+    fill_rect(halo, 4, 4, 1, 16, {0, 0, 0, 128});
+    fill_rect(halo, 19, 4, 1, 16, {0, 0, 0, 128});
+    write_png(p.file("art/halo.png"), halo);
+    Image flat = make_image(24, 24, {255, 255, 255, 255});
+    fill_rect(flat, 8, 8, 8, 8, {200, 30, 30, 255});
+    write_png(p.file("art/flat.png"), flat);
+    auto layer = [](const char* file, Json ops) {
+        return doc_of(24, 24, Json::array({Json{{"kind", "pixels"}, {"source", file}, {"effects", std::move(ops)}}}));
+    };
+    const Image before = draw(layer("art/halo.png", Json::array()), p.dir);
+    const Image cleaned = draw(layer("art/halo.png", Json::array({op("cleanEdges")})), p.dir);
+    CHECK(get(cleaned, 10, 10) == Rgba{250, 240, 150, 255});
+    CHECK(get(cleaned, 4, 10).a == 128);
+    CHECK(get(cleaned, 4, 10).r > get(before, 4, 10).r + 100);  // the black is gone from the edge colour
+    const Image keyed = draw(layer("art/flat.png", Json::array({op("removeBackground")})), p.dir);
+    CHECK(get(keyed, 0, 0).a == 0);
+    CHECK(get(keyed, 12, 12) == Rgba{200, 30, 30, 255});
+    // the colour given by `color`, a tolerance too small to reach it keeps the background
+    const Image kept =
+        draw(layer("art/flat.png", Json::array({op("removeBackground", {{"color", "#00ff00"}})})), p.dir);
+    CHECK(get(kept, 0, 0).a == 255);
+}
+
+TEST_CASE("image ops: cleanEdges and removeBackground validate their fields") {
+    auto in_fx = [](Json o) {
+        return doc_of(4, 4, Json::array({fill("#fff", {{"effects", Json::array({std::move(o)})}})}));
+    };
+    CHECK(problems(in_fx(op("cleanEdges", {{"matte", "#fff"}, {"strength", 0.5}, {"radius", 2}}))).empty());
+    CHECK(issue_at(problems(in_fx(op("cleanEdges", {{"strength", 2}}))), "/layers/0/effects/0/strength") != nullptr);
+    CHECK(issue_at(problems(in_fx(op("cleanEdges", {{"radius", 0}}))), "/layers/0/effects/0/radius") != nullptr);
+    CHECK(issue_at(problems(in_fx(op("cleanEdges", {{"mat", "#fff"}}))), "/layers/0/effects/0/mat") != nullptr);
+    CHECK(issue_at(problems(in_fx(op("removeBackground", {{"tolerance", 3}}))), "/layers/0/effects/0/tolerance") !=
+          nullptr);
+    CHECK(issue_at(problems(in_fx(op("removeBackground", {{"color", "nonsense"}}))), "/layers/0/effects/0/color") !=
+          nullptr);
+}

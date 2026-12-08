@@ -995,3 +995,380 @@ TEST_CASE("model.game_ready: settings go into the document, the bake writes LODs
     CHECK_FALSE(p.exists("assets/models/ball.lod1.glb"));
     CHECK_FALSE(p.exists("assets/models/ball.prefab.json"));
 }
+
+// ---- knobs (docs/MODELING.md, "Knobs") ----
+
+namespace {
+
+const char* kKit = R"({"format": "factoria.model/1", "doc": "a kit",
+    "knobs": {
+        "width": {"default": 2, "min": 1, "max": 4, "step": 0.5, "doc": "Width in metres."},
+        "wall": {"default": "stone", "choices": ["stone", "wood"], "doc": "Which material the box uses."},
+        "spare": {"default": 1, "doc": "Nothing uses this one."}},
+    "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}, "wood": {"color": [0.5, 0.3, 0.1, 1]}},
+    "nodes": [{"op": "box", "id": "body", "size": [{"$knob": "width"}, 1, 1], "material": {"$knob": "wall"}}]})";
+
+double width_of(const Json& r) { return r["measurements"]["bounds"]["size"][0].get<double>(); }
+
+}  // namespace
+
+TEST_CASE("model.info: lists the knobs of a document with their values and where they are used, and takes overrides") {
+    AssetsProject p;
+    const std::string path = "assets/models/kit.model.json";
+    write_all(p.file(path), kKit);
+    const Json info = p.ok("model.info", {{"path", path}});
+    CHECK(info["valid"] == true);
+    REQUIRE(info["knobs"].size() == 3);
+    CHECK(info["knobs"][0]["name"] == "width");
+    CHECK(info["knobs"][0]["type"] == "number");
+    CHECK(info["knobs"][0]["default"] == 2);
+    CHECK(info["knobs"][0]["min"] == 1);
+    CHECK(info["knobs"][0]["max"] == 4);
+    CHECK(info["knobs"][0]["doc"] == "Width in metres.");
+    CHECK(info["knobs"][0]["usedBy"][0] == "/nodes/0/size/0");
+    CHECK(info["knobs"][1]["choices"].size() == 2);
+    CHECK(info["knobs"][2]["usedBy"].empty());
+    REQUIRE(info["knobWarnings"].size() == 1);
+    CHECK(info["knobWarnings"][0]["pointer"] == "/knobs/spare");
+    CHECK(width_of(info) == doctest::Approx(2.0).epsilon(0.001));
+    CHECK(info["knobs"][0]["value"] == 2);
+
+    const Json wide = p.ok("model.info", {{"path", path}, {"knobs", {{"width", 3.5}}}});
+    CHECK(width_of(wide) == doctest::Approx(3.5).epsilon(0.001));
+    CHECK(wide["knobs"][0]["value"] == 3.5);
+    CHECK(wide["knobs"][0]["overridden"] == true);
+
+    // the catalogue names the field, a document without knobs has no `knobs` in its answer
+    CHECK(contains(p.ok("model.info", {})["document"], "knobs"));
+    write_all(p.file("assets/models/door.model.json"), kDoor);
+    const Json door = p.ok("model.info", {{"path", "assets/models/door.model.json"}});
+    CHECK_FALSE(door.contains("knobs"));
+    CHECK_FALSE(door.contains("knobWarnings"));
+}
+
+TEST_CASE("model.bake: knobs bake one member of the kit, the recipe records them and every mistake has its pointer") {
+    AssetsProject p;
+    const std::string path = "assets/models/kit.model.json";
+    write_all(p.file(path), kKit);
+    const Json plain = p.ok("model.bake", {{"path", path}});
+    CHECK_FALSE(plain["baked"][0].contains("knobs"));
+    CHECK_FALSE(recipe_of_entry(p, "assets/models/kit.glb")["args"].contains("knobs"));
+    const std::string defaults = read_all(p.file("assets/models/kit.glb"));
+
+    const Json wide = p.ok("model.bake", {{"path", path}, {"knobs", {{"width", 3}, {"wall", "wood"}}}});
+    CHECK(wide["baked"][0]["knobs"]["width"] == 3);
+    CHECK(width_of(wide["baked"][0]) == doctest::Approx(3.0).epsilon(0.001));
+    const std::string member = read_all(p.file("assets/models/kit.glb"));
+    CHECK(member != defaults);
+    CHECK(member.find("wood") != std::string::npos);
+    const Json recipe = recipe_of_entry(p, "assets/models/kit.glb");
+    CHECK(recipe["args"]["path"] == path);
+    CHECK(recipe["args"]["knobs"]["width"] == 3);
+    CHECK(recipe["args"]["knobs"]["wall"] == "wood");
+    // the same values, the same bytes
+    p.ok("model.bake", {{"path", path}, {"knobs", {{"wall", "wood"}, {"width", 3}}}});
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    // the bake is fresh (the document did not change); a bake with no `knobs` keeps the recorded member, `knobs: {}` goes back
+    // to the defaults
+    CHECK(model_bake_status(p.dir, path).state == ModelBakeState::Fresh);
+    p.ok("model.bake", {{"path", path}});
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    CHECK(recipe_of_entry(p, "assets/models/kit.glb")["args"]["knobs"]["width"] == 3);
+    p.ok("model.bake", {{"path", path}, {"knobs", Json::object()}});
+    CHECK(read_all(p.file("assets/models/kit.glb")) == defaults);
+    CHECK_FALSE(recipe_of_entry(p, "assets/models/kit.glb")["args"].contains("knobs"));
+
+    // each mistake names its knob and the pointer, and nothing is written
+    for (const auto& [knobs, pointer] : std::vector<std::pair<Json, std::string>>{{{{"width", 9}}, "/knobs/width"},
+                                                                                  {{{"width", "wide"}}, "/knobs/width"},
+                                                                                  {{{"wall", "glass"}}, "/knobs/wall"},
+                                                                                  {{{"widht", 2}}, "/knobs/widht"}}) {
+        auto bad = p.call("model.bake", {{"path", path}, {"knobs", knobs}});
+        REQUIRE_FALSE(bad.ok);
+        CHECK(bad.error.dump().find("invalid_document") != std::string::npos);
+        CHECK(bad.error.dump().find(pointer) != std::string::npos);
+    }
+    CHECK(contains(p.call("model.bake", {{"path", path}, {"knobs", {{"widht", 2}}}}).error, "width"));  // did you mean
+    CHECK(read_all(p.file("assets/models/kit.glb")) == defaults);
+    // knobs belong to one document; a list is not a map
+    CHECK_FALSE(p.call("model.bake", {{"knobs", {{"width", 2}}}}).ok);
+    CHECK_FALSE(p.call("model.bake", {{"path", path}, {"knobs", Json::array({1})}}).ok);
+}
+
+TEST_CASE("model.bake: a stale document is baked again with the knob values of its last bake") {
+    AssetsProject p;
+    const std::string path = "assets/models/kit.model.json";
+    write_all(p.file(path), kKit);
+    p.ok("model.bake", {{"path", path}, {"knobs", {{"width", 3}}}});
+    const std::string member = read_all(p.file("assets/models/kit.glb"));
+
+    std::string changed = kKit;
+    changed.replace(changed.find("\"doc\": \"a kit\""), 14, "\"doc\": \"a kit.\"");
+    write_all(p.file(path), changed);
+    REQUIRE(model_bake_status(p.dir, path).state == ModelBakeState::Stale);
+    auto baked = bake_model_documents_if_needed(p.dir);
+    REQUIRE(baked.ok());
+    REQUIRE(baked->size() == 1);
+    CHECK((*baked)[0].knobs.at("width") == 3);
+    CHECK((*baked)[0].warnings.empty());
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+
+    // model.bake with no path and assets.regenerate do the same
+    write_all(p.file(path), changed + " ");
+    const Json all = p.ok("model.bake", {});
+    CHECK(all["baked"][0]["knobs"]["width"] == 3);
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+    write_all(p.file(path), changed + "  ");
+    p.ok("assets.regenerate", {{"stale", true}});
+    CHECK(read_all(p.file("assets/models/kit.glb")) == member);
+
+    // values the document no longer allows: the defaults are baked and the result says so
+    std::string narrow = changed;
+    narrow.replace(narrow.find("\"max\": 4"), 8, "\"max\": 2");
+    write_all(p.file(path), narrow);
+    auto again = bake_model_documents_if_needed(p.dir);
+    REQUIRE(again.ok());
+    REQUIRE(again->size() == 1);
+    REQUIRE((*again)[0].warnings.size() == 1);
+    CHECK((*again)[0].warnings[0].find("no longer fit") != std::string::npos);
+    CHECK((*again)[0].knobs.empty());
+
+    // assets.regenerate does the same: the defaults and a warning, not invalid_document
+    write_all(p.file(path), changed);
+    p.ok("model.bake", {{"path", path}, {"knobs", {{"width", 3}}}});
+    write_all(p.file(path), narrow + " ");
+    const Json regen = p.ok("assets.regenerate", {{"stale", true}});
+    CHECK(regen["count"] == 1);
+    CHECK(regen["regenerated"][0]["warnings"][0].get<std::string>().find("no longer fit") != std::string::npos);
+}
+
+TEST_CASE(
+    "model.bake: recorded knobs are only taken from this document's recipe, and a recipe without args is no crash") {
+    AssetsProject p;
+    const std::string a = "assets/models/kit.model.json", b = "assets/models/other.model.json";
+    write_all(p.file(a), kKit);
+    p.ok("model.bake", {{"path", a}, {"knobs", {{"width", 3}}}});
+    // another document that bakes onto A's .glb (overwrite) must not inherit A's knobs
+    std::string other = kKit;
+    other.replace(other.find("\"doc\": \"a kit\""), 14,
+                  "\"doc\": \"b kit\", \"output\": {\"path\": \"assets/models/kit.glb\"}");
+    write_all(p.file(b), other);
+    auto baked = bake_model_document(p.dir, b, {false, true});
+    REQUIRE(baked.ok());
+    CHECK(baked->knobs.empty());
+    CHECK(baked->warnings.empty());
+    // a hand-edited recipe with no args is read without indexing a missing key
+    Json manifest = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    for (auto& [name, entry] : manifest["assets"].items())
+        if (entry.contains("provenance") && entry["provenance"].contains("recipe"))
+            entry["provenance"]["recipe"].erase("args");
+    write_all(p.file("assets.json"), manifest.dump(2));
+    auto again = bake_model_document(p.dir, b, {false, true});
+    REQUIRE(again.ok());
+    CHECK(again->knobs.empty());
+    // the command that asks whether a bake is up to date reads the same recipe: no crash, and the answer is "not up to date"
+    const auto viaCommand = p.call("model.bake", {{"path", b}, {"overwrite", true}});
+    CHECK_MESSAGE(viaCommand.ok, viaCommand.error.dump());
+    Json again2 = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    CHECK(again2["assets"].contains("assets/models/kit.glb"));
+}
+
+TEST_CASE("model knobs: a document without knobs bakes the same bytes as before, and as its knob twin") {
+    AssetsProject p;
+    const std::string plain = R"({"format": "factoria.model/1", "doc": "a box",
+        "output": {"path": "assets/models/%s.glb"},
+        "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}},
+        "nodes": [{"op": "box", "id": "body", "size": [2, 1, 1], "material": "stone"}]})";
+    const std::string twin = R"({"format": "factoria.model/1", "doc": "a box",
+        "output": {"path": "assets/models/%s.glb"},
+        "knobs": {"width": {"default": 2, "doc": "Width."}, "mat": {"default": "stone", "choices": ["stone"], "doc": "Material."}},
+        "materials": {"stone": {"color": [0.5, 0.5, 0.5, 1]}},
+        "nodes": [{"op": "box", "id": "body", "size": [{"$knob": "width"}, 1, 1], "material": {"$knob": "mat"}}]})";
+    const auto make = [](std::string text, const char* name) {
+        text.replace(text.find("%s"), 2, name);
+        return text;
+    };
+    write_all(p.file("assets/models/a.model.json"), make(plain, "a"));
+    write_all(p.file("assets/models/b.model.json"), make(twin, "b"));
+    p.ok("model.bake", {{"path", "assets/models/a.model.json"}});
+    p.ok("model.bake", {{"path", "assets/models/b.model.json"}});
+    REQUIRE(p.exists("assets/models/a.glb"));
+    CHECK(read_all(p.file("assets/models/a.glb")).size() > 100);
+    CHECK(read_all(p.file("assets/models/a.glb")) == read_all(p.file("assets/models/b.glb")));
+}
+
+TEST_CASE("model knobs: a knob with no default is reported once, not as an unknown knob at every reference; a pointer "
+          "escapes ~ and /") {
+    const auto parse = [](const char* text, std::vector<ModelIssue>& issues) {
+        auto json = parse_json(text, "t.model.json");
+        REQUIRE(json.ok());
+        return parse_model_doc(*json, "t.model.json", &issues);
+    };
+    std::vector<ModelIssue> issues;
+    const auto doc = parse(R"({"format": "factoria.model/1",
+        "knobs": {"width": {"doc": "no default here"}},
+        "materials": {"m": {"color": [1, 1, 1, 1]}},
+        "nodes": [{"op": "box", "id": "a", "size": [{"$knob": "width"}, 1, 1], "material": "m"},
+                  {"op": "box", "id": "b", "size": [1, {"$knob": "width"}, 1], "material": "m"}]})",
+                           issues);
+    CHECK_FALSE(doc.ok());
+    std::string all = doc.ok() ? std::string() : doc.error().message;
+    for (const ModelIssue& i : issues) all += "\n" + i.pointer + ": " + i.message;
+    INFO(all);
+    CHECK(all.find("/knobs/width") != std::string::npos);
+    CHECK(all.find("unknown knob") == std::string::npos);
+    CHECK(all.find("is not a knob") == std::string::npos);
+
+    std::vector<ModelIssue> escaped;
+    const auto odd = parse(R"({"format": "factoria.model/1",
+        "knobs": {"a/b~c": {"default": 1, "min": "low"}},
+        "materials": {"m": {"color": [1, 1, 1, 1]}},
+        "nodes": [{"op": "box", "id": "a", "size": [1, 1, 1], "material": "m"}]})",
+                           escaped);
+    std::string text = odd.ok() ? std::string() : odd.error().message;
+    for (const ModelIssue& i : escaped) text += "\n" + i.pointer + ": " + i.message;
+    INFO(text);
+    CHECK(text.find("/knobs/a~1b~0c") != std::string::npos);
+    CHECK(text.find("/knobs/a/b") == std::string::npos);
+}
+
+TEST_CASE("model.preview: knobs draw another member of the kit; a bad value teaches") {
+    AssetsProject p;
+    const std::string path = "assets/models/kit.model.json";
+    write_all(p.file(path), kKit);
+    const Json view = p.ok("model.preview", {{"path", path}, {"knobs", {{"width", 4}}}});
+    CHECK(view["knobs"][0]["value"] == 4);
+    CHECK(view["stats"]["bounds"]["size"][0].get<double>() == doctest::Approx(4.0).epsilon(0.01));
+    auto bad = p.call("model.preview", {{"path", path}, {"knobs", {{"width", 40}}}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("/knobs/width") != std::string::npos);
+    CHECK_FALSE(p.exists("assets/models/kit.glb"));
+}
+
+TEST_CASE("model.create and model.edit: knob, bind and remove_knob change the section, the whole document is checked "
+          "and a bad edit writes nothing") {
+    AssetsProject p;
+    const std::string path = "assets/models/crate.model.json";
+    const Json made = p.ok(
+        "model.create",
+        {{"path", path},
+         {"knobs", {{"size", {{"default", 1}, {"min", 0.5}, {"max", 2}, {"doc", "Edge length."}}}}},
+         {"nodes",
+          Json::array({{{"op", "box"}, {"id", "crate"}, {"size", Json::array({Json({{"$knob", "size"}}), 1, 1})}}})}});
+    CHECK(made["knobs"][0]["name"] == "size");
+    CHECK(made["knobs"][0]["usedBy"][0] == "/nodes/0/size/0");
+    CHECK(width_of(made) == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(parse_json(read_all(p.file(path)), "doc").value()["knobs"]["size"]["doc"] == "Edge length.");
+
+    // knob: a new knob, and the fields of an existing one merged (null removes one)
+    const Json added = p.ok("model.edit", {{"path", path},
+                                           {"op", "knob"},
+                                           {"knob", "height"},
+                                           {"values", {{"default", 3}, {"max", 6}, {"doc", "Height in metres."}}}});
+    CHECK(added["edit"]["created"] == true);
+    CHECK(added["knobWarnings"][0]["pointer"] == "/knobs/height");  // nothing uses it yet
+    p.ok("model.edit",
+         {{"path", path}, {"op", "knob"}, {"knob", "height"}, {"values", {{"max", nullptr}, {"default", 2}}}});
+    Json saved = parse_json(read_all(p.file(path)), "doc").value();
+    CHECK(saved["knobs"]["height"]["default"] == 2);
+    CHECK_FALSE(saved["knobs"]["height"].contains("max"));
+    CHECK(saved["knobs"]["height"]["doc"] == "Height in metres.");
+
+    // bind: a whole field, and one entry of a list
+    p.ok("model.edit", {{"path", path}, {"op", "bind"}, {"target", "crate"}, {"param", "size/1"}, {"knob", "height"}});
+    // the first entry goes through scale and offset
+    p.ok("model.edit", {{"path", path},
+                        {"op", "bind"},
+                        {"target", "crate"},
+                        {"param", "size/0"},
+                        {"knob", "size"},
+                        {"scale", 2},
+                        {"offset", 0.5}});
+    saved = parse_json(read_all(p.file(path)), "doc").value();
+    CHECK(saved["nodes"][0]["size"][1] == Json({{"$knob", "height"}}));
+    CHECK(saved["nodes"][0]["size"][0]["scale"] == 2);
+    const Json bound = p.ok("model.info", {{"path", path}});
+    CHECK_FALSE(bound.contains("knobWarnings"));
+    CHECK(bound["knobs"][1]["usedBy"][0] == "/nodes/0/size/1");
+
+    const std::string before = read_all(p.file(path));
+    // remove_knob while a node still uses it: refused with the pointer of the reference, nothing written
+    auto used = p.call("model.edit", {{"path", path}, {"op", "remove_knob"}, {"knob", "height"}});
+    REQUIRE_FALSE(used.ok);
+    CHECK(used.error.dump().find("/nodes/0/size/1") != std::string::npos);
+    // a bind to a knob that does not exist suggests the ones that do
+    auto unknown = p.call("model.edit",
+                          {{"path", path}, {"op", "bind"}, {"target", "crate"}, {"param", "size"}, {"knob", "hieght"}});
+    REQUIRE_FALSE(unknown.ok);
+    CHECK(unknown.error.dump().find("height") != std::string::npos);
+    // a value outside the knob's range, a knob that is no number given scale, a param that is not a list entry
+    auto range = p.call("model.edit", {{"path", path}, {"op", "knob"}, {"knob", "size"}, {"values", {{"default", 5}}}});
+    CHECK_FALSE(range.ok);
+    auto noName = p.call("model.edit", {{"path", path}, {"op", "knob"}, {"values", {{"default", 5}}}});
+    CHECK_FALSE(noName.ok);
+    auto noDoc =
+        p.call("model.edit", {{"path", path}, {"op", "knob"}, {"knob", "depth"}, {"values", {{"default", 5}}}});
+    REQUIRE_FALSE(noDoc.ok);
+    CHECK(noDoc.error.dump().find("/knobs/depth") != std::string::npos);
+    auto listEntry = p.call(
+        "model.edit", {{"path", path}, {"op", "bind"}, {"target", "crate"}, {"param", "size/7"}, {"knob", "size"}});
+    CHECK_FALSE(listEntry.ok);
+    auto missing = p.call("model.edit", {{"path", path}, {"op", "remove_knob"}, {"knob", "nope"}});
+    CHECK_FALSE(missing.ok);
+    CHECK(read_all(p.file(path)) == before);
+
+    // point the nodes away, then the knob can go; the last knob takes the section with it
+    p.ok("model.edit", {{"path", path}, {"op", "set"}, {"target", "crate"}, {"values", {{"size", {1, 1, 1}}}}});
+    p.ok("model.edit", {{"path", path}, {"op", "remove_knob"}, {"knob", "height"}});
+    p.ok("model.edit", {{"path", path}, {"op", "remove_knob"}, {"knob", "size"}});
+    CHECK_FALSE(parse_json(read_all(p.file(path)), "doc").value().contains("knobs"));
+    // `document` replaces the section as a whole
+    p.ok("model.edit", {{"path", path}, {"op", "document"}, {"knobs", {{"w", {{"default", 1}, {"doc", "x"}}}}}});
+    CHECK(parse_json(read_all(p.file(path)), "doc").value()["knobs"].contains("w"));
+}
+
+TEST_CASE("project.validate: an unused knob is a warning, a reference to a missing knob an error with its pointer") {
+    AssetsProject p;
+    write_all(p.file("assets/models/kit.model.json"), kKit);
+    bool warned = false;
+    const ValidationReport ok = validate_project(p.dir);
+    for (const ValidationIssue& w : ok.warnings)
+        warned = warned || (w.message.find("knob \"spare\" is not used") != std::string::npos);
+    CHECK(warned);
+    for (const ValidationIssue& e : ok.errors) CHECK_MESSAGE(e.file != "assets/models/kit.model.json", e.message);
+
+    std::string broken = kKit;
+    broken.replace(broken.find("{\"$knob\": \"width\"}"), 18, "{\"$knob\": \"widht\"}");
+    write_all(p.file("assets/models/kit.model.json"), broken);
+    bool found = false;
+    for (const ValidationIssue& e : validate_project(p.dir).errors)
+        found = found || (e.message.find("/nodes/0/size/0") != std::string::npos ||
+                          e.message.find("widht") != std::string::npos);
+    CHECK(found);
+}
+
+TEST_CASE(
+    "docs/MODELING.md: the house kit of the Knobs section is a valid document, and its knobs change what it builds") {
+    namespace stdfs = std::filesystem;
+    const std::string text = read_text(stdfs::path(FA_REPO_ROOT) / "docs" / "MODELING.md");
+    const std::size_t section = text.find("## Knobs");
+    REQUIRE(section != std::string::npos);
+    const std::size_t begin = text.find("```json\n", section) + 8, end = text.find("```", begin);
+    REQUIRE(end != std::string::npos);
+    auto json = parse_json(text.substr(begin, end - begin), "MODELING.md");
+    REQUIRE_MESSAGE(json.ok(), (json.ok() ? std::string() : json.error().to_string()));
+    std::vector<ModelIssue> issues;
+    auto doc = parse_model_doc(*json, "MODELING.md", &issues);
+    REQUIRE_MESSAGE(doc.ok(), (doc.ok() ? std::string() : doc.error().to_string()));
+    CHECK(doc->warnings.empty());
+    CHECK(doc->knobs.size() == 4);
+    auto base = evaluate_model(*doc);
+    REQUIRE(base.ok());
+    CHECK(base->warnings.empty());
+    const ModelKnobValues wide = {{"width", 8}, {"roofPitch", 45}, {"wear", 1}, {"palette", "plaster"}};
+    auto other_doc = parse_model_doc(*json, "MODELING.md", &issues, &wide);
+    REQUIRE_MESSAGE(other_doc.ok(), (other_doc.ok() ? std::string() : other_doc.error().to_string()));
+    auto other = evaluate_model(*other_doc);
+    REQUIRE(other.ok());
+    CHECK(other->stats.bmax.x - other->stats.bmin.x > base->stats.bmax.x - base->stats.bmin.x);
+}

@@ -87,6 +87,51 @@ of the file, with one clip `default` over all frames at `fps`. The result shows 
 Providers draw grids unevenly (frames drift, the count is off by one): look at the picture and ask again. To cut a
 sheet that already exists into frames, see "Importing files".
 
+### Directions from one illustration: assets.directions_from_image
+
+One illustration of a character becomes a walk (or idle, or any action) sheet for each direction, cleaned and checked against the
+illustration:
+
+```json
+{"image": "assets/hero.png", "directions": ["down", "left", "right", "up"], "clip": "walk", "frames": 6}
+```
+
+**What it asks.** For each direction ONE request to the image provider (`assets.image` in ai.json, or `provider`; the provider must
+take reference images, so a local `asset-command` program is refused before anything is spent), with the illustration as the
+reference and a prompt that names the view ("side view, facing the LEFT of the picture"), the clip and the grid of `frames` frames
+(`frameWidth` x `frameHeight` each, in `ceil(sqrt(frames))` columns). `directions` takes names (down, down-left, left, up-left, up,
+up-right, right, down-right, in any spelling such as `Down Left`) or `4` or `8`. The cost goes through the same approval and limits as
+every generate command, once for all the directions ([AI_COSTS.md](../AI_COSTS.md), "Asset generation"); `dryRun` returns the plan (the
+requests, their prompts and seeds, the estimate) and calls no provider. `mirrorMissing: true` makes a direction by flipping its
+opposite when both are listed (right from left): no cost, and the result says `mirroredFrom`; leave it off for a character that is not
+symmetric (a sword in one hand).
+
+**What it cleans** (the tools of `image.remove_background`, `image.clean_edges`, `image.sheet_fix`, `image.detect_pixel_grid`): a flat
+background becomes transparent with one colour for every frame, the fringe of the edges is taken out, the frames stand on one baseline
+and one column in one uniform cell, frames that face the other way than their neighbours are flipped, and when the illustration is
+pixel art (a pixel grid found with confidence of at least 0.55) every frame is snapped to the same art-pixel size, taken from the
+height of the character in the illustration, and to the illustration's colours (unless `assets.json` style has a palette, which wins).
+
+**What it writes.** `<out>/<clip>_<direction>.png` for each direction (`out` defaults to the illustration's name plus `_directions`, next to it, or in `assets/` when the illustration is not under `assets/`)
+with a `sheet` entry whose clip is `<clip>_<direction>` (a SpriteAnimator plays it with `"clip"`), and provenance that names the
+illustration (`source` and `references`). With `combine: true` it also writes `<out>/<clip>_sheet.png`, one row per direction. The
+sheets are always written, also the drifted ones, so you can look at them.
+
+**Drift.** Each direction is measured against the illustration, without a provider call:
+- `paletteDrift`: the OKLab distance between the 16 main colours of the illustration and of the sheet, taken both ways (0 = the same
+  colours, about 0.4 = red against blue); `farShare` is the share of the sheet's pixels that are far (over 0.15) from every colour of
+  the illustration. Over `maxPaletteDrift` (default 0.10) the direction drifted.
+- `aspectDrift`: how much the width/height of the frames differs from the illustration's (0.5 = 50% wider or narrower);
+  `heightSpread`: how much the height of the character changes between the frames of the sheet. `proportionDrift` is the larger; over
+  `maxProportionDrift` (default 0.5) the direction drifted. A view from the side is narrower than one from the front, so the default is
+  generous: lower it for a character whose views are alike.
+- Two opposite directions (left and right) that show the character facing the same way are reported on the second one.
+
+The result lists every direction with its numbers and `ok`. A direction that failed or drifted is in `redo`: the reason in words and
+`call`, the exact call that makes only that direction again with a new seed (the old seed + 1000, `overwrite: true`); `redoCall` makes
+all of them in one call. Redo is the same command with a shorter `directions` list, so it is approved and costed like the first call;
+the good sheets are not touched. `requestsMade` and `requestsFailed` count the paid requests that returned and those that did not, and `estimatedCostUsd` is the cost of the ones that returned (a failed request is refunded to the budget). A redo does not rebuild the `combine` sheet: call again with every direction for that.
+
 ### Sounds, music, voice, models
 
 `assets.generate_sound` takes `seconds` (ElevenLabs: 0.5 to 30; leave it out to let the model choose). `assets.generate_music`

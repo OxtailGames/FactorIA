@@ -703,3 +703,264 @@ TEST_CASE("quantize: built-in palette names and maxColors are offered, and each 
     CHECK(p.model->layer("1")->adjustments[0]["palette"] == "pc16");
     CHECK(p.model->valid());
 }
+
+// ---- the art actions (M81): Detect pixel grid, To pixel art (auto), Clean edges, Remove background -----------------------------------
+
+namespace {
+
+void write_png_file(const Project& p, const std::string& rel, const Image& img) {
+    stdfs::create_directories(p.file(rel).parent_path());
+    const auto bytes = encode_png(img);
+    std::ofstream f(p.file(rel), std::ios::binary);
+    f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+}
+
+Image blank_image(int w, int h) {
+    Image img;
+    img.width = w;
+    img.height = h;
+    img.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+    return img;
+}
+
+void put(Image& img, int x, int y, int r, int g, int b, int a) {
+    std::uint8_t* q = &img.rgba[(std::size_t(y) * img.width + x) * 4];
+    q[0] = std::uint8_t(r), q[1] = std::uint8_t(g), q[2] = std::uint8_t(b), q[3] = std::uint8_t(a);
+}
+
+// A 16 x 16 sprite of four colours scaled up by 8 (a pixel-art picture the grid search finds: cells of 8 px, offset 0).
+Image upscaled_sprite() {
+    static const int kColours[4][3] = {{0x1a, 0x1c, 0x2c}, {0xb0, 0x6a, 0x40}, {0xf8, 0xd0, 0xa8}, {0x38, 0xb7, 0x64}};
+    Image img = blank_image(128, 128);
+    std::uint32_t state = 99;
+    int cells[16][16];
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) {
+            state = state * 1664525u + 1013904223u;
+            cells[y][x] = int((state >> 16) % 4);
+        }
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            const int* c = kColours[cells[y / 8][x / 8]];
+            put(img, x, y, c[0], c[1], c[2], 255);
+        }
+    return img;
+}
+
+// A document with one pixels layer "art" (selected) that shows `img`; the palette is the four colours of upscaled_sprite when asked.
+void make_art_doc(Project& p, const Image& img, bool palette) {
+    write_png_file(p, "assets/art/src.png", img);
+    Json args = Json::object({{"path", kDoc}, {"width", img.width}, {"height", img.height}});
+    if (palette) args["palette"] = Json::array({"#1a1c2c", "#b06a40", "#f8d0a8", "#38b764"});
+    p.ok("image.create", args);
+    p.ok("image.layer.add",
+         Json::object(
+             {{"path", kDoc},
+              {"layer", Json::object({{"kind", "pixels"}, {"name", "art"}, {"source", "assets/art/src.png"}})}}));
+    REQUIRE(p.model->open(kDoc));
+    p.model->select_layer("0");
+}
+
+}  // namespace
+
+TEST_CASE("Detect pixel grid reports the cell of a scaled-up picture and changes nothing; a smooth picture has none") {
+    Project p;
+    make_art_doc(p, upscaled_sprite(), true);
+    const std::string before = p.text(kDoc);
+    const ImageModel::PixelGridInfo g = p.model->detect_pixel_grid(Json::object());
+    REQUIRE_MESSAGE(g.found, g.error);
+    CHECK(std::abs(g.cellWidth - 8.0) < 0.1);
+    CHECK(std::abs(g.cellHeight - 8.0) < 0.1);
+    CHECK(g.columns == 16);
+    CHECK(g.rows == 16);
+    CHECK(g.confidence >= 0.5);
+    CHECK(p.text(kDoc) == before);
+    CHECK(p.model->step_count() == 0);
+    // the options reach the command: a largest cell below the real one finds nothing
+    const ImageModel::PixelGridInfo small = p.model->detect_pixel_grid(Json::object({{"minCell", 2}, {"maxCell", 4}}));
+    if (small.found) CHECK(small.cellWidth <= 4.01);  // it finds the half-size grid or nothing, never the 8 px one
+    // an out-of-range option is clamped, not sent as it is
+    const ImageModel::PixelGridInfo wide =
+        p.model->detect_pixel_grid(Json::object({{"minCell", -5}, {"maxCell", 100000}, {"minConfidence", -3}}));
+    CHECK_MESSAGE(wide.found, wide.error);
+
+    // a smooth picture: no grid, and the message says so
+    Image smooth = blank_image(96, 96);
+    for (int y = 0; y < 96; ++y)
+        for (int x = 0; x < 96; ++x)
+            put(smooth, x, y, x * 255 / 95, 128 + int(100 * std::sin(x * 0.05 + y * 0.03)), y * 255 / 95, 255);
+    Project q;
+    make_art_doc(q, smooth, true);
+    const ImageModel::PixelGridInfo none = q.model->detect_pixel_grid(Json::object());
+    CHECK_FALSE(none.found);
+    CHECK(none.error.find("grid") != std::string::npos);
+    // no selected layer: the model says what to do and calls nothing
+    q.model->select_layer("");
+    CHECK(q.model->detect_pixel_grid(Json::object()).error.find("Select a layer") != std::string::npos);
+}
+
+TEST_CASE("To pixel art (auto) makes the indexed layer as one undo step") {
+    Project p;
+    make_art_doc(p, upscaled_sprite(), true);
+    const ImageEditOutcome out = p.model->to_pixel_art_auto(Json::object());
+    REQUIRE_MESSAGE(out.ok, out.error);
+    CHECK(out.step > 0);
+    const ImageLayer* art = nullptr;
+    for (const ImageLayerRow& r : p.model->layer_rows())
+        if (r.name == "pixel art") art = p.model->layer(r.path);
+    REQUIRE(art != nullptr);
+    CHECK(art->kind == ImageLayerKind::Indexed);
+    CHECK(p.model->layer(p.model->selected_layer()) == art);
+    CHECK(out.result.is_object());
+    // Undo takes the layer away, Redo gives it back
+    REQUIRE(p.model->apply_step(out.step, false));
+    CHECK(p.model->layer_rows().size() == 1);
+    REQUIRE(p.model->apply_step(out.step, true));
+    CHECK(p.model->layer_rows().size() == 2);
+
+    // a layer that is itself called "pixel art" gets another name for its result
+    p.model->select_layer(p.model->selected_layer());
+    const ImageEditOutcome again = p.model->to_pixel_art_auto(Json::object());
+    if (again.ok) {
+        int named = 0;
+        for (const ImageLayerRow& r : p.model->layer_rows()) named += r.name.rfind("pixel art", 0) == 0;
+        CHECK(named == 2);
+    } else {
+        CHECK_FALSE(
+            again.error.empty());  // the already-snapped layer has no grid any more: a teaching error, no change
+        CHECK(p.model->layer_rows().size() == 2);
+    }
+
+    // a document with no palette fails with the command's message and changes nothing
+    Project q;
+    make_art_doc(q, upscaled_sprite(), false);
+    const std::string before = q.text(kDoc);
+    const ImageEditOutcome bad = q.model->to_pixel_art_auto(Json::object());
+    CHECK_FALSE(bad.ok);
+    CHECK_FALSE(bad.error.empty());
+    CHECK(q.text(kDoc) == before);
+    CHECK(q.model->layer_rows().size() == 1);
+}
+
+namespace {
+// A 32 x 32 cut-out: a solid red square with a one-pixel ring around it that is half transparent and light (a halo from a white matte).
+Image haloed_square() {
+    Image img = blank_image(32, 32);
+    for (int y = 8; y < 24; ++y)
+        for (int x = 8; x < 24; ++x) put(img, x, y, 200, 30, 30, 255);
+    for (int i = 7; i <= 24; ++i) {
+        put(img, i, 7, 255, 215, 215, 110);
+        put(img, i, 24, 255, 215, 215, 110);
+        put(img, 7, i, 255, 215, 215, 110);
+        put(img, 24, i, 255, 215, 215, 110);
+    }
+    return img;
+}
+}  // namespace
+
+TEST_CASE("Clean edges and Remove background write a new layer above, hide the original and undo as one step") {
+    Project p;
+    make_art_doc(p, haloed_square(), false);
+    const ImageEditOutcome out = p.model->clean_layer_edges();
+    REQUIRE_MESSAGE(out.ok, out.error);
+    CHECK(out.step > 0);
+    REQUIRE(p.model->layer_rows().size() == 2);
+    const std::vector<ImageLayerRow> rows = p.model->layer_rows();
+    CHECK(rows[0].name == "art clean");  // the top of the list first
+    CHECK(rows[1].name == "art");
+    CHECK(rows[1].visible == false);
+    CHECK(rows[0].visible == true);
+    CHECK(p.model->selected_layer() == rows[0].path);
+    // the halo pixel took the red of the square (it is not the light #ffd7d7 any more) and kept its alpha
+    const Image shown = p.model->picture();
+    const Color halo = shown.pixel(7, 15);
+    CHECK(halo.a > 0.3f);
+    CHECK(halo.a < 0.6f);
+    CHECK(halo.g < 0.4f);
+    // Undo: the original is visible and the new layer is gone, the file too
+    REQUIRE(p.model->apply_step(out.step, false));
+    REQUIRE(p.model->layer_rows().size() == 1);
+    CHECK(p.model->layer_rows()[0].visible);
+
+    // Remove background: a green picture with a red square becomes transparent around the square
+    Image green = blank_image(32, 32);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            if (x >= 10 && x < 22 && y >= 10 && y < 22)
+                put(green, x, y, 200, 30, 30, 255);
+            else
+                put(green, x, y, 0, 255, 0, 255);
+        }
+    Project q;
+    make_art_doc(q, green, false);
+    const ImageEditOutcome keyed = q.model->remove_layer_background();
+    REQUIRE_MESSAGE(keyed.ok, keyed.error);
+    CHECK(q.model->layer_rows()[0].name == "art keyed");
+    const Image after = q.model->picture();
+    CHECK(after.pixel(0, 0).a < 0.05f);
+    CHECK(after.pixel(16, 16).a > 0.95f);
+    CHECK(after.pixel(16, 16).r > 0.7f);
+
+    // the same name twice: the second result gets its own name and file
+    q.model->select_layer("0");
+    const ImageEditOutcome second = q.model->remove_layer_background();
+    CHECK_MESSAGE(second.ok, second.error);
+    if (second.ok) {
+        const std::vector<ImageLayerRow> keyedRows = q.model->layer_rows();
+        REQUIRE(keyedRows.size() == 3);
+        CHECK(keyedRows[0].name != keyedRows[1].name);
+    }
+}
+
+TEST_CASE("Clean edges and Remove background: the new layer keeps the opacity, blend and clip of the original") {
+    Project p;
+    make_art_doc(p, haloed_square(), false);
+    // a clipped layer needs a layer below it: the first cut makes one, the second cut starts from that
+    REQUIRE(p.model->set_layer("0", Json::object({{"opacity", 0.5}, {"blend", "multiply"}})).ok);
+    const ImageEditOutcome first = p.model->clean_layer_edges();
+    REQUIRE_MESSAGE(first.ok, first.error);
+    std::vector<ImageLayerRow> rows = p.model->layer_rows();
+    REQUIRE(rows.size() == 2);
+    const ImageLayer* added = p.model->layer(rows[0].path);
+    REQUIRE(added);
+    CHECK(added->opacity == doctest::Approx(0.5f));
+    CHECK(added->blend == ImageBlend::Multiply);
+    // the original keeps its own, hidden
+    const ImageLayer* original = p.model->layer(rows[1].path);
+    REQUIRE(original);
+    CHECK(original->opacity == doctest::Approx(0.5f));
+    CHECK_FALSE(original->visible);
+
+    const std::string topPath = rows[0].path;
+    const ImageEditOutcome clipped = p.model->set_layer(topPath, Json::object({{"clip", true}}));
+    REQUIRE_MESSAGE(clipped.ok, clipped.error);
+    p.model->select_layer(topPath);
+    const ImageEditOutcome second = p.model->clean_layer_edges();
+    REQUIRE_MESSAGE(second.ok, second.error);
+    rows = p.model->layer_rows();
+    REQUIRE(rows.size() == 3);
+    const ImageLayer* again = p.model->layer(rows[0].path);
+    REQUIRE(again);
+    CHECK(again->opacity == doctest::Approx(0.5f));
+    CHECK(again->blend == ImageBlend::Multiply);
+    CHECK(again->clip);
+}
+
+TEST_CASE("Clean edges and Remove background refuse a group, an animated document and no selection") {
+    Project p;
+    make_art_doc(p, haloed_square(), false);
+    p.model->select_layer("");
+    const ImageEditOutcome none = p.model->clean_layer_edges();
+    CHECK_FALSE(none.ok);
+    CHECK(none.error.find("Select") != std::string::npos);
+    p.model->select_layer("0");
+    REQUIRE(p.model->add_layer("group").ok);
+    const ImageEditOutcome group = p.model->remove_layer_background();
+    CHECK_FALSE(group.ok);
+    CHECK(group.error.find("group") != std::string::npos);
+    p.model->select_layer("0");
+    REQUIRE(p.model->add_frame(false).ok);
+    const ImageEditOutcome animated = p.model->clean_layer_edges();
+    CHECK_FALSE(animated.ok);
+    CHECK(animated.error.find("effect") != std::string::npos);
+}

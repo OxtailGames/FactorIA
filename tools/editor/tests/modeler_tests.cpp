@@ -321,3 +321,163 @@ TEST_CASE("the document's own fields are edited like a node and are one undo ste
     REQUIRE(p.model->apply_step(out.step, false));
     CHECK(p.text() == original);
 }
+
+namespace {
+
+double extent_x(const ModelerProject& p) {
+    REQUIRE(p.model->build());
+    return double(p.model->build()->stats.bmax.x - p.model->build()->stats.bmin.x);
+}
+
+// The test document with a `width` knob (default 2, 1 to 5) that the first number of the base's size takes.
+void make_kit(ModelerProject& p) {
+    p.open();
+    const ModelerEditOutcome added = p.model->set_knob(
+        "width", Json::parse(R"({"default":2,"min":1,"max":5,"step":0.5,"doc":"Width of the base in metres."})"));
+    REQUIRE_MESSAGE(added.ok, added.error);
+    const ModelerEditOutcome bound = p.model->bind_param("base", "size/0", "width");
+    REQUIRE_MESSAGE(bound.ok, bound.error);
+    p.model->settle();
+}
+
+}  // namespace
+
+TEST_CASE("adding a knob, binding a param to it and unbinding are one model.edit and one undo step each") {
+    ModelerProject p;
+    p.open();
+    const std::string original = p.text();
+    REQUIRE(p.model->knobs());
+    CHECK(p.model->knobs()->empty());
+    const ModelerEditOutcome added = p.model->set_knob(
+        "width", Json::parse(R"({"default":2,"min":1,"max":5,"step":0.5,"doc":"Width of the base in metres."})"));
+    REQUIRE_MESSAGE(added.ok, added.error);
+    CHECK(added.step > 0);
+    REQUIRE(p.model->knobs());
+    REQUIRE(p.model->knobs()->size() == 1);
+    CHECK((*p.model->knobs())[0].name == "width");
+    CHECK((*p.model->knobs())[0].max.value_or(0) == 5.0);
+    const std::string withKnob = p.text();
+
+    const ModelerEditOutcome bound = p.model->bind_param("base", "size/0", "width", 2.0, 0.5);
+    REQUIRE_MESSAGE(bound.ok, bound.error);
+    CHECK(bound.step > 0);
+    const Json* base = p.model->node("/nodes/0");
+    REQUIRE(base);
+    const std::vector<ModelerBinding> bindings = modeler_bindings((*base)["size"], "size");
+    REQUIRE(bindings.size() == 1);
+    CHECK(bindings[0].param == "size/0");
+    CHECK(bindings[0].knob == "width");
+    CHECK(bindings[0].scale == 2.0);
+    CHECK(bindings[0].offset == 0.5);
+    CHECK(modeler_binding_text(bindings[0]) == "width x 2 + 0.5");
+    // The param shows the knob's value (2 * 2 + 0.5), as the engine resolves it, and the view follows it.
+    const Json shown = p.model->resolved_field("/nodes/0", "size");
+    REQUIRE(shown.is_array());
+    CHECK(shown[0].get<double>() == doctest::Approx(4.5));
+    p.model->settle();
+    CHECK(extent_x(p) == doctest::Approx(4.5));
+    const std::string withBinding = p.text();
+
+    // Unbinding writes the value the reference gives now: the field is a plain number, the model does not change.
+    const ModelerEditOutcome unbound = p.model->unbind_param("/nodes/0", "size/0");
+    REQUIRE_MESSAGE(unbound.ok, unbound.error);
+    CHECK(unbound.step > 0);
+    CHECK(modeler_bindings((*p.model->node("/nodes/0"))["size"], "size").empty());
+    CHECK((*p.model->node("/nodes/0"))["size"][0].get<double>() == doctest::Approx(4.5));
+    p.model->settle();
+    CHECK(extent_x(p) == doctest::Approx(4.5));
+
+    // Each step undoes to the text before it.
+    REQUIRE(p.model->apply_step(unbound.step, false));
+    CHECK(p.text() == withBinding);
+    REQUIRE(p.model->apply_step(bound.step, false));
+    CHECK(p.text() == withKnob);
+    REQUIRE(p.model->apply_step(added.step, false));
+    CHECK(p.text() == original);
+}
+
+TEST_CASE("a knob slider changes the view while it is dragged and writes the default when it is let go") {
+    ModelerProject p;
+    make_kit(p);
+    const std::string original = p.text();
+    CHECK(extent_x(p) == doctest::Approx(2.0));
+    p.model->set_live("/knobs/width", Json::object({{"default", 4.0}}));
+    CHECK(p.model->has_live());
+    CHECK(p.model->shown_knob_default("width") == 4.0);
+    // A bound param shows the dragged value at once; the file still has the old one.
+    const Json shown = p.model->resolved_field("/nodes/0", "size");
+    REQUIRE(shown.is_array());
+    CHECK(shown[0].get<double>() == doctest::Approx(4.0));
+    p.model->settle();
+    CHECK(extent_x(p) == doctest::Approx(4.0));
+    // A slider held still sends the same value every frame: it changes nothing, so the debounce does not start again
+    // and the picture built for it stays current.
+    REQUIRE(p.model->build_is_fresh());
+    p.model->set_live("/knobs/width", Json::object({{"default", 4.0}}));
+    CHECK(p.model->build_is_fresh());
+    CHECK(p.text() == original);
+    CHECK((*p.model->json()["knobs"].find("width"))["default"] == 2.0);
+    // A value the knob refuses (above max) shows the problem and keeps the last mesh.
+    p.model->set_live("/knobs/width", Json::object({{"default", 9.0}}));
+    p.model->settle();
+    CHECK(!p.model->eval_error().empty());
+    CHECK(p.model->build());
+    // Letting go: one model.edit knob.
+    const ModelerEditOutcome out = p.model->set_knob("width", Json::object({{"default", 3.5}}), "Set knob width");
+    REQUIRE_MESSAGE(out.ok, out.error);
+    CHECK(out.step > 0);
+    CHECK(!p.model->has_live());
+    p.model->settle();
+    CHECK(extent_x(p) == doctest::Approx(3.5));
+    CHECK(p.model->shown_knob_default("width") == 3.5);
+    REQUIRE(p.model->apply_step(out.step, false));
+    p.model->settle();
+    CHECK(extent_x(p) == doctest::Approx(2.0));
+}
+
+TEST_CASE("a knob a node still uses is not removed, and one nothing uses is, as one undo step") {
+    ModelerProject p;
+    make_kit(p);
+    const std::string kit = p.text();
+    const ModelerEditOutcome refused = p.model->remove_knob("width");
+    CHECK(!refused.ok);
+    CHECK(refused.step == 0);
+    CHECK(refused.error.find("width") != std::string::npos);
+    CHECK(p.text() == kit);
+    CHECK(p.model->valid());
+    const ModelerEditOutcome unknown = p.model->bind_param("base", "size/0", "widht");
+    CHECK(!unknown.ok);
+    CHECK(unknown.error.find("width") != std::string::npos);  // did you mean
+    CHECK(p.text() == kit);
+    REQUIRE(p.model->unbind_param("/nodes/0", "size/0").ok);
+    const ModelerEditOutcome removed = p.model->remove_knob("width");
+    REQUIRE_MESSAGE(removed.ok, removed.error);
+    CHECK(removed.step > 0);
+    CHECK(p.model->knobs()->empty());
+    REQUIRE(p.model->apply_step(removed.step, false));
+    REQUIRE(p.model->knobs());
+    CHECK(p.model->knobs()->size() == 1);
+}
+
+TEST_CASE("the variants arguments name the open document, and model.variants writes one document per variant") {
+    ModelerProject p;
+    make_kit(p);
+    const Json args = p.model->variants_args(3, 7, {"width"}, false);
+    CHECK(args["path"] == kModel);
+    CHECK(args["count"] == 3);
+    CHECK(args["seed"] == 7);
+    CHECK(args["vary"][0] == "width");
+    CHECK(args["overwrite"] == false);
+    CHECK(!p.model->variants_args(3, 7, {}, true).contains("vary"));
+    CommandResult r = p.registry.call("model.variants", args);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["count"] == 3);
+    CHECK(r.result["reviewSheet"]["items"].size() == 3);
+    for (int k = 1; k <= 3; ++k) {
+        CHECK(stdfs::exists(p.dir / ("assets/models/t.v" + std::to_string(k) + ".model.json")));
+        CHECK(stdfs::exists(p.dir / ("assets/models/t.v" + std::to_string(k) + ".preview.png")));
+    }
+    // A second run does not replace them unless asked to.
+    r = p.registry.call("model.variants", args);
+    CHECK(!r.ok);
+}

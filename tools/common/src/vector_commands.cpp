@@ -1839,6 +1839,7 @@ void register_vector_commands(CommandRegistry& registry, const std::string& proj
         registry.declare_capabilities(name, ro ? capability_sets::reads() : capability_sets::writes_project());
     }
     register_vector_rig_command(registry, projectDir);
+    register_vector_trace_command(registry, projectDir);
     register_vector_edit_commands(registry, projectDir);
 }
 

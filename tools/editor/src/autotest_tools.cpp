@@ -343,6 +343,7 @@ void Editor::at_build_tools_script() {
             music_.preview.reset();
             music_.model.reset();
             music_ = MusicUi{};
+            modeler_cancel_variants();
             modeler_close_document();  // section N3: the Model panel and its document are not carried over
             modeler_release_textures();
             modeler_.model.reset();
@@ -351,6 +352,7 @@ void Editor::at_build_tools_script() {
             vector_ = VectorUi{};      // section J2: the Vector panel, its drawing and its tools are not carried over
             image_release_textures();  // section I2: the Image panel, its document and its tools are not carried over
             image_ = ImageUi{};
+            artCheck_ = ArtCheckUi{};  // the Art check window is not carried over either
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};
             projBrowser_.query = BrowserQuery{};
@@ -456,6 +458,8 @@ void Editor::at_build_tools_script() {
     at_section_F2(at);
     section("I2");
     at_section_I2(at);
+    section("I4");
+    at_section_I4(at);
     section("L3");
     at_section_L3(at);
     section("J2");
@@ -466,6 +470,8 @@ void Editor::at_build_tools_script() {
     at_section_M3(at);
     section("N3");
     at_section_N3(at);
+    section("M6");
+    at_section_M6(at);
     section("P3");
     at_section_P3(at);
     section("G3");
@@ -502,6 +508,8 @@ void Editor::at_build_tools_script() {
     at_section_P4(at);
     section("X2");
     at_section_X2(at);
+    section("P5");
+    at_section_P5(at);
     section("T4");
     at_section_T4(at);
 

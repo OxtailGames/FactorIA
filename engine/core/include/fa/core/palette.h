@@ -77,6 +77,24 @@ std::array<float, 3> oklab_from_srgb(const float* rgb);
 // Index of the palette entry nearest to (r, g, b) in OKLab, in double (the maths of the pixel-art tools); -1 for an empty palette.
 int nearest_index(const Palette& palette, std::uint8_t r, std::uint8_t g, std::uint8_t b);
 
+// ---- N-colour quantization -----------------------------------------------------------------------------------------
+// The `maxColours` (1..256, clamped) colours that best stand for the opaque pixels of a picture: median cut in OKLab weighted by
+// how many pixels have each colour, then up to `refineRounds` rounds of k-means in OKLab starting from the median-cut boxes.
+// Pixels with alpha below `alphaThreshold` are not colours (0..255, 128 like palette_from_image). A picture with at most
+// `maxColours` distinct opaque colours gets exactly those colours; one with none gets an empty palette. Every colour is opaque.
+// Cost: one hash entry (about 56 bytes) per distinct colour plus about N*k work per k-means round for N distinct colours. A picture
+// with more than 200000 distinct colours (a noisy photo) has its channels cut to 7 bits, and to 6 if that is still more, before the
+// histogram (the same for the same picture), so the cost stays bounded; such a picture is never "exactly its colours" anyway.
+// The histogram therefore holds up to 262144 colours (64^3, after the 6-bit cut), never more.
+// The result is ordered by pixel count (most used first, ties by RGB value) and never lists a colour twice, so it can hold fewer
+// than `maxColours` colours.
+// Determinism: the colours are first put on an integer OKLab grid (1/65536), and every comparison, sum, split and assignment after
+// that is integer maths in a fixed order, so two platforms agree unless a pow/cbrt rounding differs on the very edge between two grid
+// cells; the final mean of each cluster is rounded to a byte. No rand: `seed` only picks among equally far candidates when a k-means
+// cluster loses all its colours and is placed again, so the same picture and seed always give the same palette.
+Palette quantize_colours(const Image& image, int maxColours, std::uint64_t seed = 0, int alphaThreshold = 128,
+                         int refineRounds = 8);
+
 // The palette's OKLab values worked out once, for matching many colours.
 class PaletteMatcher {
 public:

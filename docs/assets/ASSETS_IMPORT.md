@@ -333,6 +333,8 @@ the game: shorten it or lower its size). An `.mpg` you made yourself is only che
 {"Video": {"path": "assets/video/logo.mpg", "size": [1280, 720], "anchor": [0.5, 0.5], "pivot": [0.5, 0.5], "fit": "contain"}}
 ```
 
+A video of a character also makes a sprite sheet: see "From a video to a sprite sheet" below (`image.sheet_from_video`).
+
 A `Video` plays by itself (`autoplay`), follows the game clock and sends the game event `video.ended` when a video that
 does not loop reaches its end; a studio intro that any button skips is in [MENUS.md](../MENUS.md).
 
@@ -422,6 +424,38 @@ SpriteAnimator plays a uniform grid of frames. `assets.slice_sheet` makes an ima
 opaque color (JPEG noise is tolerated), the background that touches them is cleared, and the same color inside a sprite
 stays. The result has the SpriteAnimator fields (`spriteAnimator`) and the Sprite `texture` to use. Aseprite files need
 no slicing: `assets.import` reads their frames and tags.
+
+A sheet whose frames wobble (feet on a different row in each frame, a body that drifts, a frame facing the other way, uneven
+speed) is fixed after slicing with `image.sheet_fix` (see [IMAGES_FRAMES_TILES.md](../images/IMAGES_FRAMES_TILES.md), "Fixing a rough sheet").
+
+### From a video to a sprite sheet: image.sheet_from_video
+
+A video of a character walking (filmed, or made by a generator) becomes a looping sprite sheet in one call, with no
+ffmpeg beyond the import: the command reads the `.mpg` that `assets.import` made (a path that is not an `.mpg` is an
+error that says to import it first) and decodes it with the engine's own decoder, so the same frames come out on every
+platform. `{"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"walk"}`:
+
+1. It samples frames at `fps` (default: the video's own, at most 60) between `from` and `to` seconds, and cuts `crop`
+   `{x, y, w, h}` out of each (a crop outside the video is an error that gives the video's size). A frame that is the
+   same picture as the last one kept is dropped (`sampled.duplicatesDropped`), and the clip's fps is scaled by the share
+   kept, so it plays at the video's speed.
+2. `background` keys one flat colour out of every frame: `"auto"` measures it from the borders of all the frames together
+   (so it does not flicker; a border that is not flat is an error asking for the colour), or give `"#00ff00"`. It is
+   tolerant of MPEG block noise (`tolerance`, as in `image.remove_background`). The default `"none"` keeps the picture
+   opaque.
+3. `loop` (default true) picks the part of the run that repeats best: the `start..end` (at least `minLoopFrames`) whose
+   following frame looks most like frame `start`. Among the loops whose seam is about as good as the best one (within
+   10% of it, or 0.0001), the shortest wins, so a walk filmed for four steps gives one step, with or without noise. The result reports
+   `loop.start`, `end`, their times in the video and `seamError` (0 is a perfect seam), and warns when the seam is poor.
+   `loop: false` keeps the whole run as a clip that does not repeat.
+4. The frames are trimmed to the box they all share, laid out in a grid (`columns`, default near-square) and written as
+   a PNG (`out`, default `<video name>_sheet.png` next to the video; an existing file is replaced) with a `sheet` entry
+   and one clip (`clip`, default the video's name) in `assets.json`.
+
+Limits, so a long or huge video fails at once and says what to lower: 256 sampled frames (`fps`, `from`, `to`), about
+33 million pixels held while sampling (keying holds a second copy for a moment) (`crop`), and a sheet of at most 8192 px
+a side. `dryRun` returns the sheet as `$image` and writes nothing. Look at the result with `assets.preview_sheet`;
+`image.sheet_fix` steadies a sheet whose feet jitter or whose timing is off.
 
 ### Import limits
 

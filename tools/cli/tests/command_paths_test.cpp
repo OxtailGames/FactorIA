@@ -200,6 +200,8 @@ Json extra_arguments(const std::string& name) {
     static const std::map<std::string, Json> extra = {
         {"assets.draw_icon", Json::parse(R"({"background":{"color":"#ffffff"}})")},
         {"assets.pack_atlas", Json::parse(R"({"out":"atlas.png"})")},
+        {"image.clean_edges", Json::parse(R"({"png":"assets/art/hero.png"})")},
+        {"image.remove_background", Json::parse(R"({"png":"assets/art/hero.png"})")},
         {"image.pixel.dither", Json::parse(R"({"gradient":null,"level":0.5,"colors":["#000000","#ffffff"]})")},
         {"image.pixel.scale", Json::parse(R"({"size":null,"factor":2})")},
         {"image.pixel.shade", Json::parse(R"({"light":45})")},
@@ -212,9 +214,10 @@ Json extra_arguments(const std::string& name) {
         {"sfx.preset", Json::parse(R"({"name":"coin"})")},
         {"world.bake_hlod", Json::parse(R"({"entity":"block"})")},
         {"vector.to_rig", Json::parse(R"({"source":"assets/art/hero.svg"})")},
+        {"vector.trace", Json::parse(R"({"image":"assets/art/hero.png"})")},
     };
-    if (name.rfind("vector.", 0) == 0 &&
-        name != "vector.to_rig")  // the SVG comes from `svg`: `source`, `document` and `out` are free
+    if (name.rfind("vector.", 0) == 0 && name != "vector.to_rig" &&
+        name != "vector.trace")  // the SVG comes from `svg`: `source`, `document` and `out` are free
         return Json::parse(R"({"svg":"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>"})");
     const auto it = extra.find(name);
     return it == extra.end() ? Json::object() : it->second;

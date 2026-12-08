@@ -37,15 +37,30 @@ struct ModelBakeStatus {
 };
 
 ModelBakeStatus model_bake_status(const std::string& projectDir, const std::string& rel);
+// Every project file a bake of the document may create, rewrite or remove, project-relative, the .glb first: the .glb, the extras
+// the gameReady settings are sure to make, the ones the last bake recorded, and with `texturing` the layer pictures, the image document,
+// its picture and the paint layer. A caller that must put a bake back (review.pick) keeps these files' bytes before it bakes. The files
+// of a collider decomposition that were not recorded yet are not in it. `knobs` are the values the bake would use. Fails like the bake
+// does when the document cannot be read.
+Result<std::vector<std::string>> model_bake_footprint(const std::string& projectDir, const std::string& rel,
+                                                      const ModelKnobValues& knobs = {});
 const char* model_bake_state_name(ModelBakeState state);
 
 struct ModelBakeOptions {
     bool onlyIfNeeded = false;  // do nothing when the status is Fresh
     bool overwrite = false;     // replace a file at the output that this document did not make
+    ModelKnobValues knobs =
+        {};  // knob values that replace the document's defaults (model.bake `knobs`); recorded in the recipe
+    // With no `knobs`: bake with the values the last bake recorded in the recipe (a stale rebake, an edit of the document), so a
+    // member of a kit stays that member. False bakes the defaults (`model.bake {path, knobs: {}}`). It only applies to the recipe of
+    // this same document (recipe args.path).
+    bool keepRecordedKnobs = true;
 };
 struct ModelBakeResult {
     std::string document;  // project-relative
     std::string output;    // the .glb, project-relative
+    ModelKnobValues
+        knobs;             // the knob values this bake used (the given ones, or the recorded ones); empty: the defaults
     bool written = false;  // false: it was Fresh and onlyIfNeeded was set
     std::size_t bytes = 0;
     ModelBuild build;    // what was evaluated (empty when not written)

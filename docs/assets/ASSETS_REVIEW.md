@@ -82,7 +82,18 @@ Each item has exactly one of these keys, plus `label` (default: the file name) a
 | `scene` | the scene started and run for `steps` frames (default 2), then captured | entities, picture size | yes |
 | `prefab` | spawned on a plain stage and framed: 2D from its visuals, 3D turned three quarters under a studio light | entities, size | yes |
 | `vfx` | the middle picture of `vfx.filmstrip`, over a dark stage or the scene given as `stage` | peak particles, length | yes |
+| `model` | a `.model.json` drawn like `model.preview` (software, with the item's `knobs` over the document's defaults) | its knob values, triangles, size | no |
 
+- A `model` item is what `model.variants` makes (its result holds the items to pass): `{"model": "assets/models/house.v2.model.json",
+  "knobs": {"width": 3}, "candidate": true}`. `review.pick` of a model item does one more thing than the other types, in the same
+  all-or-nothing change as the moves: it bakes the kept document (`model.bake` with the item's `knobs`, so the recipe in `assets.json`
+  records them) and returns `step.baked` ({document, output, knobs, bytes}). The kept document is checked first like the file of any
+  other candidate (a document that was moved, deleted or broken since the sheet was made fails the pick and the moved files are put back), and its
+  knob values must be ones the document declares. If the bake fails, what it wrote is removed and `assets.json` is as it was, the moved
+  files are put back and the error says so; the same happens when the sheet's manifest cannot be written after the bake (the bake is
+  undone: the files it made are removed, a `.glb` it replaced comes back, and `assets.json` returns to its bytes, or is removed when the
+  project had none). The files the undo needs are kept in memory while the pick runs: a bake that would replace more than 256 MB is
+  refused before it starts. The other variant documents move to the drop folder like any candidate.
 - A level's `sample` takes the forms of `tilemap.generate`: ASCII rows as an array of strings (with `legend` next to it), an object
   `{rows, legend?}`, one string with line breaks, the project path of a `.json` rows file, or the id or name of an ENTITY WITH A TILEMAP.
   Only the entity form needs a scene to look the entity up in: the project's main scene (`mainScene` in `factoria.json`), or the scene
@@ -99,7 +110,7 @@ Each item has exactly one of these keys, plus `label` (default: the file name) a
   its thumbnail as soon as it is drawn and the original is dropped, a picture whose header announces more than 64 million pixels
   (PNG, JPG, BMP or TGA) is refused before it is decoded, so a sheet of 48 big pictures stays small.
 - `candidate: true` is for files you made for the choice: it needs the right kind of file (`.png/.jpg/.bmp/.tga`, `.svg`,
-  `.scene.json`, `.prefab.json` or `.vfx.json`, so `factoria.json` and `assets.json` can never be one), never the main scene, anything under
+  `.scene.json`, `.prefab.json`, `.vfx.json` or `.model.json`, so `factoria.json` and `assets.json` can never be one), never the main scene, anything under
   `.factoria/` or `.git`, nor a file that another item shows or plays in as the `stage` of an effect. The request is refused with the
   pointer of the item, and `review.pick` checks every file again before it moves it (the manifest is a file anyone can edit), through
   the same project-path rules as the other commands (no absolute path, no `..`, no link that leads out of the project).
@@ -220,7 +231,8 @@ The rules (default thresholds; `style` rules override only what they set):
 
 Anything beyond the `warn` limit is `fail`. Style rules need the rule to be set in `style` (and `style.ignore` removes the
 file); a rule the picture cannot answer is left out of the result (no silhouette, a light with no clear lean,
-`texelsPerUnit` of a texture no scene draws). `fringe.bleed` does not mean the file is wrong:
+`texelsPerUnit` of a texture no scene draws). The two fringe rules carry a `fix` (`{"command":"image.clean_edges","args":{"png":<the asset>},"label"}`) that writes
+`<asset>.clean.png` next to the picture, and their hint names the command; run it, then check again. `fringe.bleed` does not mean the file is wrong:
 a picture with black transparent pixels is normal, and it only shows as a dark line when the sprite is drawn with the smooth filter (set
 `Sprite.pixelArt` true for pixel art). The edge pixels of a picture are those with alpha of at least 128 next to a pixel under 128. A sprite
 sheet is measured in its cells, so the light does not mix frames.
@@ -236,7 +248,9 @@ The picture has one row per asset, with numbered tiles listed in `assets[].tiles
 on-screen size (shrunk, then magnified by whole steps so you see what a player sees). The result has `assets[]` (`palette`
 with the commonest colours, `measure`, `backgrounds`, `onScreen`, `scenes`, `rules`, `tiles`, `notes`), `set`, `style` (whether
 rules were applied, and any `problems` found in `style`), `picture` and `nextSteps`. The rules are the very ones
-`factoria validate` uses for the style, so a fix that clears one clears the other.
+`factoria validate` uses for the style, so a fix that clears one clears the other. A rule that is not `ok` carries a `hint` (the fix
+in words) and, when one command applies it, `fix`: `{command, args, label}`, the call a client can run for you (`label` is what its
+button says). Rules without such a command have only the `hint`.
 
 sky-hopper adopts it as the example: its `assets.json` `style` sets `texelsPerUnit` 1, `saturation` 0.3 to 0.9 and `ignore`s the two sheets that are baked at twice the size (`assets/crawler_sheet.png`,
 `assets/parts_atlas.png`). Its art was not repainted, and `factoria validate` is clean.

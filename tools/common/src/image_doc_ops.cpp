@@ -23,6 +23,7 @@
 #include "fa/core/dither.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/image_clean.h"
 #include "fa/tooling/image_normal.h"
 #include "fa/tooling/project_fs.h"
 #include "image_doc_internal.h"
@@ -240,6 +241,37 @@ const std::vector<OpDef>& effect_defs() {
          "colour), `intensity` "
          "0..4, default 1; `amount` (0..1, default 1) mixes the result in: {\"type\": \"shade\", \"strength\": 4}.",
          {"normalMap", "flipGreen", "smooth", "strength", "lightDirection", "elevation", "intensity", "amount"}},
+        {"cleanEdges",
+         "Takes the matte colour out of the half-transparent pixels along the layer's edge (the white halo of a sprite "
+         "cut from "
+         "a white background, the dark line of one cut from black) and gives the pixels that stay off the colour of "
+         "the "
+         "solid pixel nearest to them; alpha stays. `matte` is the colour the layer was cut against (default: "
+         "estimated "
+         "from the edge; a layer without a fringe is left as it is, apart from the colour of transparent pixels next "
+         "to the shape that hold a far colour), `strength` (0..1, default 1) how much of it is "
+         "taken "
+         "out, `radius` (1..8, default 1) how far to look for the solid colour, `trimRim` (default true) also thins a "
+         "1 px "
+         "opaque rim of the matte colour that sits against another colour (only when a matte is known; false keeps a "
+         "deliberate outline in that colour): {\"type\": \"cleanEdges\", \"matte\": \"#ffffff\"}. Same as "
+         "image.clean_edges.",
+         {"matte", "strength", "radius", "trimRim"}},
+        {"removeBackground",
+         "Makes the flat background of the layer transparent: pixels within `tolerance` (0..1, default 0.1, perceptual "
+         "distance, OKLab of the colours lifted a little towards grey: "
+         "0 the same colour, about 0.9 black against white) of `color` are keyed out, with an alpha ramp over "
+         "`softness` "
+         "(0..1, "
+         "default 0.05) beyond it, and the edge gets the shape's colour instead of the background's. `color` defaults "
+         "to "
+         "the most common colour of the layer's border, which must be near-flat (otherwise the render fails and says "
+         "so: "
+         "give `color`). `contiguous` (default true) removes only background that touches the border, false removes "
+         "the "
+         "colour everywhere: {\"type\": \"removeBackground\", \"color\": \"#00ff00\", \"tolerance\": 0.12}. Same as "
+         "image.remove_background.",
+         {"color", "tolerance", "softness", "contiguous"}},
     };
     return defs;
 }
@@ -601,6 +633,18 @@ void check_op(bool effect, const Json& op, const std::string& pointer, std::vect
     if (kind == "normalSmooth") {
         range("radius", 0, 16);
         boolean("tile");
+    }
+    if (kind == "cleanEdges") {
+        colour("matte", false);
+        range("strength", 0, 1);
+        integer("radius", 1, 8);
+        boolean("trimRim");
+    }
+    if (kind == "removeBackground") {
+        colour("color", false);
+        range("tolerance", 0, 1);
+        range("softness", 0, 1);
+        boolean("contiguous");
     }
     if (kind == "normalStrength") range("amount", 0, 8);
     if (kind == "normalize") boolean("flatten");
@@ -1435,6 +1479,52 @@ void apply_shade(const Json& op, Raster& r, const OpEnv& env) {
         }
 }
 
+// cleanEdges and removeBackground work on the RGBA8 picture of the layer (fa/tooling/image_clean.h): the raster is quantized once
+// to bytes, cleaned, and read back with the same origin.
+void apply_clean(const Json& op, bool background, Raster& r, const OpEnv& env) {
+    auto matte = [&](const char* key) -> std::optional<Rgba8> {
+        Color c;
+        std::string err;
+        auto it = op.find(key);
+        if (it == op.end() || !json_to(*it, c, &err)) return std::nullopt;
+        Rgba8 b;
+        b.r = std::uint8_t(std::lround(std::clamp(c.r, 0.0f, 1.0f) * 255.0f));
+        b.g = std::uint8_t(std::lround(std::clamp(c.g, 0.0f, 1.0f) * 255.0f));
+        b.b = std::uint8_t(std::lround(std::clamp(c.b, 0.0f, 1.0f) * 255.0f));
+        return b;
+    };
+    const Image before = to_image(r);
+    Result<Image> done = Image{};
+    if (background) {
+        BackgroundKeyOptions o;
+        o.colour = matte("color");
+        o.tolerance = number_or(op, "tolerance", o.tolerance);
+        o.softness = number_or(op, "softness", o.softness);
+        o.contiguous = bool_or(op, "contiguous", true);
+        auto keyed = remove_background(before, o);
+        if (!keyed.ok()) {
+            env.fail("removeBackground: " + keyed.error().message, keyed.error().hint);
+            return;
+        }
+        done = std::move(keyed->image);
+    } else {
+        CleanEdgesOptions o;
+        o.matte = matte("matte");
+        o.strength = number_or(op, "strength", o.strength);
+        o.radius = int(number_or(op, "radius", float(o.radius)));
+        o.trimRim = bool_or(op, "trimRim", true);
+        done = clean_edges(before, o);
+        if (!done.ok()) {
+            env.fail("cleanEdges: " + done.error().message, done.error().hint);
+            return;
+        }
+    }
+    Raster out = from_image(*done);
+    out.ox = r.ox;
+    out.oy = r.oy;
+    r = std::move(out);
+}
+
 }  // namespace
 
 void apply_effects(const std::vector<Json>& list, Raster& r, const OpEnv& env) {
@@ -1473,6 +1563,8 @@ void apply_effects(const std::vector<Json>& list, Raster& r, const OpEnv& env) {
             apply_noise(op, r);
         } else if (type == "shade") {
             apply_shade(op, r, env);
+        } else if (type == "cleanEdges" || type == "removeBackground") {
+            apply_clean(op, type == "removeBackground", r, env);
         }
     }
 }

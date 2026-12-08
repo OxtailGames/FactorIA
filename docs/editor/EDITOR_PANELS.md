@@ -28,7 +28,22 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   `SpriteAnimator` plays it (same code: padding and a non-looping clip's last frame included), with the frame number and
   range. A picture without a `sheet` entry shows no strip.
 - **Right-click** a file: **Show in Finder** (Explorer, file manager), **Copy path**, **Delete...** (asks first, then `fs.delete`;
-  it is not an Undo step, the file is gone from disk).
+  it is not an Undo step, the file is gone from disk), and the art actions of its type, each a popup with the main options of
+  the command, **Preview** (the command's `dryRun`: it lists what it would do and writes nothing) and a button that runs it:
+  - a video (`.mpg`, `.mpeg`): **Make sprite sheet...** (`image.sheet_from_video`: frames per second, the best looping part,
+    the background to remove, where to save; the default is `<video>_sheet.png` next to the video);
+  - a `.png`: **Fix sheet...** (`image.sheet_fix`: pivot at the feet, centre or kept, keep the walk's own motion, mirrored
+    frames found automatically or off, the new speed, the grid when the picture has no `sheet` entry; it writes
+    `<name>_fixed.png` and keeps the original. Saving over the picture itself needs the **Replace the original** box);
+  - a `.png`, `.jpg`, `.jpeg`, `.bmp` or `.tga`: **Trace to vector...** (`vector.trace`: colours, the smallest area kept, a **Pixel
+    art** button; it writes the SVG next to the picture and opens it in the Vector panel. A second trace of the same picture
+    stops with the command's own "already exists" message until **Replace it if it exists** is ticked).
+
+  The command runs in a child `factoria` process (the same way as the Level generator's seed sheet), so the editor stays
+  responsive; the popup shows the time it has taken and a **Cancel**. When it finishes a notice says what was written and
+  the next step, the Project panel lists the new file, and a failure shows the command's own message and hint in the popup.
+  A result that arrives after you changed project is dropped. Without the `factoria` tool next to the editor the popup says
+  so and runs nothing.
 
 ## Image panel
 
@@ -121,6 +136,26 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   from memory instead of its PNG on disk, and nothing is written until the gesture ends. The layers under the one being edited are
   composited once and reused for every frame of the gesture (the layers above it, and the whole picture when the edited layer is
   clipped or the onion skin is on, are drawn each time). The status line shows the last composite time in ms.
+- **Art tools.** The **Art tools** header in the side column (folded until opened) holds the actions that turn a rough picture into clean art;
+  every one acts on the selected layer, runs the command an AI would call and is ONE undo step:
+  - **Detect pixel grid** runs `image.detect_pixel_grid` and shows the cell size, the offset, the number of art pixels and the confidence, or
+    why no grid was found. It changes nothing. When it found a grid it offers **Snap to grid**, which makes the same indexed layer as
+    **To pixel art (auto)**.
+  - **To pixel art (auto)** runs `image.to_pixel_art` with `pixelSize` `auto`: it finds the grid, snaps the layer to it and writes the
+    palette-exact result into the indexed layer "pixel art" (the document needs a palette); the layer it came from is left as it was.
+    The **...** button next to it opens the search options (smallest and largest cell, the confidence below which no grid is reported).
+  - **Clean edges** (`image.clean_edges`) and **Remove background** (`image.remove_background`) write their result to a new layer above the
+    selected one (named "<layer> clean" / "<layer> keyed", its PNG in the document's `.layers` folder) and hide the layer they came from. They
+    are for a one-time fix of a finished picture; for a change that stays editable and follows every frame, add the `cleanEdges` or
+    `removeBackground` effect to the layer instead (the tooltips say so). They refuse a group, an adjustment and a document with frames.
+  - **Check art** bakes the document and opens the **Art check** window.
+- **Art check window.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
+  rule that does not pass, its hint. A rule that carries a fix has a button named by the fix (for example "Remove the light halo"); a click
+  runs the fix's own command with its own arguments (`image.clean_edges` writes `<name>.clean.png` next to the picture and leaves the
+  original alone), the window moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
+  the picture. The window also opens from **Check art** in the right-click menu of a texture in the Project panel.
+- **Field help.** The inspector's `cleanEdges` and `removeBackground` effect fields show their doc string (the one of the command's property) as
+  a tooltip.
 
 ## Vector panel
 

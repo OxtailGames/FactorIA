@@ -8,11 +8,13 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <cctype>
 #include <set>
 #include <utility>
 
 #include "fa/ai/asset_cost.h"
 #include "fa/ai/assets.h"
+#include "fa/ai/directions.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -369,8 +371,9 @@ struct WrittenImage {
     std::string sha256;  // of the PNG file written
 };
 
-WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const AssetResult& made, const std::string& path,
-                         const ImportLimits& limits) {
+// The provider's picture decoded, fitted to the job's size and reduced to the style palette; nothing is written.
+WrittenImage fit_image(const ImageJob& job, const ImagePlan& plan, const AssetResult& made,
+                       const ImportLimits& limits) {
     // The provider's bytes come over the network: decoded under the project's importLimits, so a picture that claims a
     // size over them is refused from its header, before its pixels are allocated.
     auto decoded = decode_image(reinterpret_cast<const std::uint8_t*>(made.bytes.data()), made.bytes.size(), limits,
@@ -398,6 +401,12 @@ WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const Asset
         out.notes += std::format("{}Reduced to the {} colours of the style palette.", out.notes.empty() ? "" : " ",
                                  plan.style.palette->size());
     }
+    return out;
+}
+
+WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const AssetResult& made, const std::string& path,
+                         const ImportLimits& limits) {
+    WrittenImage out = fit_image(job, plan, made, limits);
     const std::vector<std::uint8_t> png = encode_png(out.image);
     if (auto w = fs::write_bytes(path, png.data(), png.size()); !w) fail("write_failed", w.error());
     out.bytes = png.size();
@@ -780,6 +789,579 @@ Json generate_sprite_sheet(const Ctx& ctx, const Json& args) {
                   "scene.add_component); the "
                   "frames play from the first to the last. The layout is recorded in assets.json under this path.";
     return out;
+}
+
+// ---- assets.directions_from_image -------------------------------------------------------------------------------------
+
+constexpr const char* kDirectionsCommand = "assets.directions_from_image";
+
+int whole_arg(const Json& args, const char* key, int def, int lo, int hi, const char* meaning) {
+    const Json* v = child(args, key);
+    if (!v || v->is_null()) return def;
+    const double d = v->is_number() ? v->get<double>() : -1e18;
+    if (!(d >= lo && d <= hi) || d != std::floor(d)) {
+        throw CommandError("invalid_argument",
+                           std::format("{} /{}: must be a whole number from {} to {}", kDirectionsCommand, key, lo, hi),
+                           meaning);
+    }
+    return static_cast<int>(d);
+}
+
+double real_arg(const Json& args, const char* key, double def, double lo, double hi, const char* meaning) {
+    const Json* v = child(args, key);
+    if (!v || v->is_null()) return def;
+    const double d = v->is_number() ? v->get<double>() : -1e18;
+    if (!(d >= lo && d <= hi)) {
+        throw CommandError("invalid_argument",
+                           std::format("{} /{}: must be a number from {} to {}", kDirectionsCommand, key, lo, hi),
+                           meaning);
+    }
+    return d;
+}
+
+// What the picture asks the provider to draw for one direction.
+std::string direction_prompt(const std::string& userPrompt, const std::string& direction, const std::string& clip,
+                             int frames, int columns, int rows) {
+    std::string action;
+    if (clip == "walk")
+        action = "a walk cycle that loops (the last frame leads back into the first)";
+    else if (clip == "idle")
+        action = "a gentle idle loop (breathing, a small shift of weight) that loops";
+    else if (clip == "run")
+        action = "a run cycle that loops";
+    else
+        action = "the action \"" + clip + "\" as an animation";
+    std::string text = userPrompt.empty() ? "The same character as in the reference image." : userPrompt;
+    text += std::format("\n\nThe reference image is the illustration of this character. Draw EXACTLY the same "
+                        "character (same design, colours, "
+                        "proportions, outfit and art style) in a sprite sheet of {} animation frames of {}, seen in "
+                        "this view: {}. The sheet is a "
+                        "grid of {} columns by {} rows, read left to right and then top to bottom. Every frame has the "
+                        "same size, the character "
+                        "stands on the same baseline and the same column in each frame, at the same scale. One flat, "
+                        "plain background colour that "
+                        "the character does not use (or transparent). No borders, labels, shadows on the ground or "
+                        "gaps between frames.",
+                        frames, action, direction_prompt_text(direction), columns, rows);
+    return text;
+}
+
+struct DirectionRun {
+    std::string direction, path, clipName, prompt, mirrorOf;
+    i64 seed = 0;
+    std::optional<AssetResult> made;
+    std::optional<CleanedDirection> cleaned;
+    std::optional<DirectionDrift> drift;
+    std::string error, hint;
+    bool written = false;
+    int cellWidth = 0, cellHeight = 0, columns = 0, rows = 0;
+    std::size_t bytes = 0;
+};
+
+Json directions_from_image(const Ctx& ctx, const Json& args) {
+    const std::string cmd = kDirectionsCommand;
+    // ---- the illustration, before anything else
+    const std::string imageArg = str(args, "image");
+    if (imageArg.empty()) {
+        throw CommandError("invalid_argument", cmd + " /image: the illustration is missing",
+                           "Pass the project-relative path of a PNG, for example \"assets/hero.png\".");
+    }
+    auto normalized = fs::normalize_checked(imageArg);
+    if (!normalized) fail("invalid_path", normalized.error());
+    const std::string imagePath = *normalized;
+    if (to_lower(fs::extension(imagePath)) != ".png") {
+        throw CommandError("invalid_reference", std::format("{} /image: '{}' is not a png file", cmd, imageArg),
+                           "The illustration is a PNG in the project. Convert a jpg or webp with image.convert, or "
+                           "save the picture as png.");
+    }
+    if (!fs::exists(imagePath)) {
+        throw CommandError(
+            "not_found", std::format("{} /image: '{}' does not exist in the project", cmd, imagePath),
+            "Give the path of the illustration relative to the project folder, for example \"assets/hero.png\" "
+            "(assets.list shows the files; assets.generate_image can make one).");
+    }
+    const ImportLimits limits = import_limits_of_project(ctx.projectDir());
+    auto bytes = fs::read_bytes(imagePath);
+    if (!bytes) {
+        throw CommandError("not_found",
+                           std::format("{} /image: '{}' cannot be read: {}", cmd, imagePath, bytes.error().message),
+                           bytes.error().hint);
+    }
+    auto illustration = decode_image(bytes->data(), bytes->size(), limits, imagePath);
+    if (!illustration) fail("invalid_reference", illustration.error());
+
+    // ---- the arguments
+    const Json* directionsArg = child(args, "directions");
+    auto parsed = parse_directions(directionsArg ? *directionsArg : Json(nullptr), "/directions");
+    if (!parsed) throw CommandError("invalid_argument", cmd + " " + parsed.error().message, parsed.error().hint);
+    const std::vector<std::string> directions = *parsed;
+
+    std::string clip = str(args, "clip", "walk");
+    bool clipOk = !clip.empty() && clip.size() <= 32;
+    for (const char c : clip) clipOk = clipOk && (std::isalnum(static_cast<unsigned char>(c)) || c == '_');
+    if (!clipOk) {
+        throw CommandError("invalid_argument", std::format("{} /clip: '{}' is not a clip name", cmd, clip),
+                           "Use a word of letters, digits and underscores, up to 32 characters: \"walk\", \"idle\", "
+                           "\"run\", \"attack\".");
+    }
+    const int frames =
+        whole_arg(args, "frames", 6, 1, 32, "frames is how many animation frames each direction gets (default 6).");
+    const int frameWidth =
+        whole_arg(args, "frameWidth", 64, 8, 512, "frameWidth is the width of one frame in pixels (default 64).");
+    const int frameHeight =
+        whole_arg(args, "frameHeight", 64, 8, 512, "frameHeight is the height of one frame in pixels (default 64).");
+    const double fps =
+        real_arg(args, "fps", 8, 0, 120, "fps is the speed of the clip in frames per second (default 8).");
+    DriftLimits driftLimits;
+    driftLimits.maxPaletteDrift =
+        real_arg(args, "maxPaletteDrift", driftLimits.maxPaletteDrift, 0, 2,
+                 "maxPaletteDrift is an OKLab distance: 0.10 lets shading differ and flags another colour.");
+    driftLimits.maxProportionDrift = real_arg(args, "maxProportionDrift", driftLimits.maxProportionDrift, 0, 10,
+                                              "maxProportionDrift is relative: 0.5 flags a sheet 50% wider or narrower "
+                                              "for its height than the illustration.");
+    const int columns = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(frames)))));
+    const int rows = (frames + columns - 1) / columns;
+    if (columns * frameWidth > 4096 || rows * frameHeight > 4096) {
+        throw CommandError("too_large",
+                           std::format("{} /frames: {} frames of {}x{} px in {} columns by {} rows make a {}x{} sheet; "
+                                       "the limit is 4096 px per side",
+                                       cmd, frames, frameWidth, frameHeight, columns, rows, columns * frameWidth,
+                                       rows * frameHeight),
+                           "Use smaller frames or fewer frames.");
+    }
+    const bool dryRun = flag(args, "dryRun");
+    const bool overwrite = flag(args, "overwrite");
+    const bool mirrorMissing = flag(args, "mirrorMissing");
+    const bool combine = flag(args, "combine");
+
+    std::string out = str(args, "out");
+    if (out.empty()) {
+        // next to the illustration when it is under assets/, else in a folder of assets/ named after it
+        const std::string parent = fs::parent(imagePath);
+        const bool underAssets = parent == "assets" || parent.rfind("assets/", 0) == 0;
+        out = (underAssets ? parent : std::string("assets")) + "/" + fs::stem(imagePath) + "_directions";
+    } else {
+        auto o = fs::normalize_checked(out);
+        if (!o) throw CommandError("invalid_path", cmd + " /out: " + o.error().message, o.error().hint);
+        out = *o;
+    }
+    while (!out.empty() && out.back() == '/') out.pop_back();
+    if (out.rfind("assets/", 0) != 0) {
+        throw CommandError("invalid_path", std::format("{} /out: '{}' is not a folder under assets/", cmd, out),
+                           "Sheets are written under assets/, for example \"assets/hero_directions\".");
+    }
+
+    // ---- the plan: one run per direction; a mirrored one is made from its opposite when the user asked
+    std::vector<DirectionRun> runs;
+    const std::string userPrompt = str(args, "prompt");
+    const std::optional<i64> askedSeed = seed_arg(args);
+    const i64 baseSeed =
+        askedSeed ? *askedSeed : prompt_seed(imagePath + "|" + clip + "|" + userPrompt + "|" + join(directions, ","));
+    for (std::size_t i = 0; i < directions.size(); ++i) {
+        DirectionRun r;
+        r.direction = directions[i];
+        r.clipName = clip + "_" + directions[i];
+        std::string fileName = clip + "_" + directions[i];
+        std::replace(fileName.begin(), fileName.end(), '-', '_');
+        r.path = out + "/" + fileName + ".png";
+        r.seed = static_cast<i64>(static_cast<std::uint64_t>(baseSeed) + i);
+        if (mirrorMissing) {
+            const std::string opposite = mirrored_direction(r.direction);
+            const auto at =
+                std::find(directions.begin(), directions.begin() + static_cast<std::ptrdiff_t>(i), opposite);
+            if (!opposite.empty() && at != directions.begin() + static_cast<std::ptrdiff_t>(i)) r.mirrorOf = opposite;
+        }
+        r.prompt = direction_prompt(userPrompt, r.direction, clip, frames, columns, rows);
+        runs.push_back(std::move(r));
+    }
+    int paidCount = 0;
+    for (const DirectionRun& r : runs) paidCount += r.mirrorOf.empty() ? 1 : 0;
+    const std::string combinedPath = out + "/" + clip + "_sheet.png";
+    for (const DirectionRun& r : runs) require_free(r.path, overwrite);
+    if (combine) require_free(combinedPath, overwrite);
+
+    // ---- the provider, the references and the cost: the same path as every generate command
+    ImageJob job;
+    job.path = runs.front().path;
+    job.prompt = runs.front().prompt;
+    job.width = columns * frameWidth;
+    job.height = rows * frameHeight;
+    job.columns = columns;
+    job.rows = rows;
+    job.transparent = true;
+    job.command = kDirectionsCommand;
+    Json planArgs = args;
+    {
+        std::vector<std::string> references = {imagePath};
+        for (const std::string& r : string_list(args, "references")) references.push_back(r);
+        planArgs["references"] = references;
+    }
+    ImagePlan plan = plan_image(ctx, planArgs, job);
+    const AssetTarget& target = plan.target;
+    if (target.provider->kind == ProviderKind::AssetCommand) {
+        throw CommandError(
+            "no_reference_support",
+            std::format("The image provider '{}' runs a local program that cannot take reference images, and the "
+                        "illustration is the reference every direction is drawn from; nothing was spent",
+                        target.provider->name),
+            "Use a provider that takes reference images (openai with gpt-image-1 or newer: ai.json assets.image, or "
+            "pass provider), or draw the directions by hand and clean them with image.sheet_fix.");
+    }
+    const auto request_for = [&](const DirectionRun& r) {
+        AssetRequest request = plan.request;
+        request.prompt = plan.style.prompt.empty() ? r.prompt : r.prompt + "\n\nStyle: " + plan.style.prompt;
+        request.seed = r.seed;
+        return request;
+    };
+    const AssetRequest firstRequest = request_for(runs.front());
+    const AssetEstimate estimate = estimate_asset_cost(*target.provider, firstRequest, paidCount);
+    const auto call_args = [&](const std::vector<std::string>& dirs, i64 seed, bool mirror) {
+        Json a = Json::object({{"image", imagePath},
+                               {"directions", dirs},
+                               {"clip", clip},
+                               {"frames", frames},
+                               {"frameWidth", frameWidth},
+                               {"frameHeight", frameHeight},
+                               {"fps", fps},
+                               {"seed", seed},
+                               {"overwrite", true}});
+        for (const char* key : {"prompt", "out", "provider", "model", "author"})
+            if (!str(args, key).empty()) a[key] = str(args, key);
+        if (child(args, "style") && !flag(args, "style", true)) a["style"] = false;
+        if (const std::vector<std::string> refs = string_list(args, "references"); !refs.empty())
+            a["references"] = refs;
+        if (mirror) a["mirrorMissing"] = true;
+        for (const char* key : {"maxPaletteDrift", "maxProportionDrift"})
+            if (child(args, key)) a[key] = *child(args, key);
+        return Json::object({{"command", kDirectionsCommand}, {"args", a}});
+    };
+
+    if (dryRun) {
+        Json planned = Json::array();
+        for (const DirectionRun& r : runs) {
+            Json p = Json::object({{"direction", r.direction},
+                                   {"path", r.path},
+                                   {"clip", r.clipName},
+                                   {"seed", r.seed},
+                                   {"callsProvider", r.mirrorOf.empty()},
+                                   {"prompt", r.prompt}});
+            if (!r.mirrorOf.empty()) p["mirroredFrom"] = r.mirrorOf;
+            planned.push_back(std::move(p));
+        }
+        Json result = Json::object({{"dryRun", true},
+                                    {"image", imagePath},
+                                    {"provider", target.provider->name},
+                                    {"requests", paidCount},
+                                    {"sheet", Json::object({{"columns", columns},
+                                                            {"rows", rows},
+                                                            {"frameWidth", frameWidth},
+                                                            {"frameHeight", frameHeight},
+                                                            {"frames", frames}})},
+                                    {"plan", planned}});
+        const Json cost = estimate_to_json(estimate);
+        for (const auto& [key, value] : cost.items()) result[key] = value;
+        result["referencesSent"] = plan.referencePaths;
+        result["nextSteps"] =
+            Json::array({"Call again without dryRun to make the sheets" +
+                         std::string(estimate.free ? "." : " (the estimate above is what is asked for approval).")});
+        return result;
+    }
+
+    AssetCostGuard guard = cost_gate(ctx, plan.cfg, args, kDirectionsCommand,
+                                     std::format("{} sprite sheets of {} frames each ({} of {}), drawn from {}",
+                                                 paidCount, frames, join(directions, ", "), clip, imagePath),
+                                     firstRequest.prompt, target, firstRequest, paidCount);
+    if (!guard.go()) return guard.needs_approval();
+
+    // ---- ask the provider, clean, write
+    std::vector<std::string> warnings;
+    const bool paletteLocked = plan.style.palette.has_value();
+    int made = 0;
+    bool askedOnce = false;
+    const auto finish = [&](DirectionRun& r, const std::vector<Image>& frameImages, const AssetResult& result,
+                            const std::string& notes) {
+        const Image packed = pack_grid(frameImages, columns);
+        if (packed.empty())
+            throw CommandError("bad_output", "the cleaned frames do not fit one sheet", "Use smaller frames.");
+        r.cellWidth = frameImages[0].width;
+        r.cellHeight = frameImages[0].height;
+        r.columns = std::min<int>(columns, static_cast<int>(frameImages.size()));
+        r.rows = (static_cast<int>(frameImages.size()) + r.columns - 1) / r.columns;
+        const std::vector<std::uint8_t> png = encode_png(packed);
+        if (auto w = fs::write_bytes(r.path, png.data(), png.size()); !w) fail("write_failed", w.error());
+        r.bytes = png.size();
+        Json provenance =
+            generated_provenance(args, *target.provider, result, MediaKind::Image, request_for(r).prompt,
+                                 result.usedReferences ? plan.referencePaths : std::vector<std::string>(), notes);
+        provenance["source"] = imagePath;
+        const Json sheet =
+            Json::object({{"columns", r.columns},
+                          {"rows", r.rows},
+                          {"frameWidth", r.cellWidth},
+                          {"frameHeight", r.cellHeight},
+                          {"frames", static_cast<int>(frameImages.size())},
+                          {"clips", Json::array({Json::object({{"name", r.clipName},
+                                                               {"firstFrame", 0},
+                                                               {"lastFrame", static_cast<int>(frameImages.size()) - 1},
+                                                               {"fps", fps},
+                                                               {"loop", true}})})}});
+        record(r.path, provenance, sheet);
+        r.written = true;
+    };
+    CleanDirectionOptions cleanOptions;
+    cleanOptions.keepPalette = paletteLocked;
+    for (DirectionRun& r : runs) {
+        if (!r.mirrorOf.empty()) continue;
+        if (is_cancelled(ctx.cancel)) {
+            r.error = "the run was cancelled before this direction";
+            continue;
+        }
+        const AssetRequest request = request_for(r);
+        std::string whyNot, whyNotHint;
+        try {
+            auto asked = generate_asset(*target.provider, request, ctx.runtime, ctx.cancel);
+            if (asked)
+                r.made = std::move(*asked);
+            else {
+                whyNot = asked.error().message;
+                whyNotHint = asked.error().hint;
+            }
+        } catch (const CommandError& e) {
+            whyNot = e.what();
+            whyNotHint = e.hint;
+        } catch (const std::exception& e) {
+            whyNot = e.what();
+        }
+        if (!r.made) {
+            r.error = "the provider failed: " + whyNot;
+            r.hint = whyNotHint;
+            continue;
+        }
+        ++made;  // paid for from here: whatever fails next, the money is spent
+        try {
+            if (!askedOnce) {
+                askedOnce = true;
+                warn_unsent_references(warnings, plan, *r.made);
+                if (askedSeed) warn_ignored_seed(warnings, request, *r.made, *target.provider);
+            }
+            const WrittenImage fitted = fit_image(job, plan, *r.made, limits);
+            auto cleaned = clean_direction_sheet(fitted.image, columns, rows, frames, *illustration, cleanOptions);
+            if (!cleaned) {
+                r.error = "the sheet could not be cleaned: " + cleaned.error().message;
+                r.hint = cleaned.error().hint;
+                continue;
+            }
+            r.cleaned = std::move(*cleaned);
+            finish(r, r.cleaned->frames, *r.made,
+                   join(r.cleaned->notes, " ") + " " + fitted.notes + " Direction " + r.direction + " of " + imagePath +
+                       ".");
+        } catch (const CommandError& e) {
+            r.error = std::string("the sheet could not be written: ") + e.what();
+            r.hint = e.hint;
+        } catch (const std::exception& e) {
+            r.error = std::string("the sheet could not be written: ") + e.what();
+        }
+    }
+    const double keptUsd = guard.commit_part(made, paidCount);
+    if (made == 0) {
+        std::string why;
+        for (const DirectionRun& r : runs)
+            if (r.mirrorOf.empty()) why += std::format("{}{}: {}", why.empty() ? "" : "; ", r.direction, r.error);
+        throw CommandError(
+            "generation_failed",
+            std::format("{}: no direction was made ({}). Nothing was written and nothing was spent.", cmd, why),
+            "Check the provider with ai.providers (action doctor), then call again.");
+    }
+    // a mirrored direction: its opposite's frames flipped, no provider call
+    for (DirectionRun& r : runs) {
+        if (r.mirrorOf.empty()) continue;
+        const auto source =
+            std::find_if(runs.begin(), runs.end(), [&](const DirectionRun& s) { return s.direction == r.mirrorOf; });
+        if (source == runs.end() || !source->cleaned || !source->written) {
+            r.error = "its opposite '" + r.mirrorOf + "' was not made, so there is nothing to mirror";
+            continue;
+        }
+        CleanedDirection flipped = *source->cleaned;
+        for (Image& f : flipped.frames) f = mirror_horizontal(f);
+        for (Image& f : flipped.drawn) f = mirror_horizontal(f);
+        flipped.notes.push_back("Made by mirroring '" + r.mirrorOf + "' (mirrorMissing), no provider call.");
+        r.made = source->made;
+        r.seed = source->seed;
+        try {
+            r.cleaned = std::move(flipped);
+            finish(r, r.cleaned->frames, *r.made,
+                   "Mirrored from " + source->path + " (direction " + r.direction + " of " + imagePath + ").");
+        } catch (const CommandError& e) {
+            r.error = std::string("the sheet could not be written: ") + e.what();
+            r.hint = e.hint;
+        }
+    }
+
+    // ---- the drift of each sheet from the illustration, and the facing of opposite pairs
+    for (DirectionRun& r : runs) {
+        if (!r.cleaned || !r.written) continue;
+        auto d = measure_drift(*illustration, r.cleaned->drawn, driftLimits);
+        if (d)
+            r.drift = std::move(*d);
+        else {
+            r.error = "the drift could not be measured: " + d.error().message;
+            r.hint = d.error().hint;
+        }
+    }
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        DirectionRun& later = runs[i];
+        if (!later.drift || !later.mirrorOf.empty()) continue;
+        const std::string opposite = mirrored_direction(later.direction);
+        for (std::size_t j = 0; j < i; ++j) {
+            const DirectionRun& earlier = runs[j];
+            if (earlier.direction != opposite || !earlier.cleaned || !earlier.mirrorOf.empty()) continue;
+            if (faces_same_way(earlier.cleaned->drawn, later.cleaned->drawn)) {
+                later.drift->ok = false;
+                later.drift->reasons.push_back(std::format(
+                    "the character faces the same way as in '{}': a '{}' sheet must face the {} of the picture",
+                    earlier.direction, later.direction,
+                    later.direction.find("left") != std::string::npos ? "left" : "right"));
+            }
+        }
+    }
+
+    // ---- the combined sheet (rows = directions)
+    Json combinedOut;
+    if (combine) {
+        int cw = 0, ch = 0, count = 0;
+        for (const DirectionRun& r : runs)
+            if (r.cleaned) {
+                cw = std::max(cw, r.cleaned->frames[0].width);
+                ch = std::max(ch, r.cleaned->frames[0].height);
+                ++count;
+            }
+        if (count > 0) {
+            Image big;
+            big.width = cw * frames;
+            big.height = ch * count;
+            if (big.width > kMaxImageSide || big.height > kMaxImageSide) {
+                warnings.push_back(
+                    std::format("The combined sheet would be {}x{} px, over the {} px limit: it was not written. The "
+                                "per-direction sheets are complete.",
+                                big.width, big.height, kMaxImageSide));
+            } else {
+                big.rgba.assign(static_cast<std::size_t>(big.width) * big.height * 4, 0);
+                Json clips = Json::array();
+                int row = 0;
+                for (const DirectionRun& r : runs) {
+                    if (!r.cleaned) continue;
+                    for (std::size_t i = 0; i < r.cleaned->frames.size(); ++i) {
+                        const Image& f = r.cleaned->frames[i];
+                        const int ox = static_cast<int>(i) * cw + (cw - f.width) / 2, oy = row * ch + (ch - f.height);
+                        for (int y = 0; y < f.height; ++y)
+                            std::copy_n(&f.rgba[static_cast<std::size_t>(y) * f.width * 4],
+                                        static_cast<std::size_t>(f.width) * 4,
+                                        &big.rgba[(static_cast<std::size_t>(oy + y) * big.width + ox) * 4]);
+                    }
+                    clips.push_back(
+                        Json::object({{"name", r.clipName},
+                                      {"firstFrame", row * frames},
+                                      {"lastFrame", row * frames + static_cast<int>(r.cleaned->frames.size()) - 1},
+                                      {"fps", fps},
+                                      {"loop", true}}));
+                    ++row;
+                }
+                const std::vector<std::uint8_t> png = encode_png(big);
+                if (auto w = fs::write_bytes(combinedPath, png.data(), png.size()); !w) fail("write_failed", w.error());
+                const Json sheet = Json::object({{"columns", frames},
+                                                 {"rows", count},
+                                                 {"frameWidth", cw},
+                                                 {"frameHeight", ch},
+                                                 {"frames", frames * count},
+                                                 {"clips", clips}});
+                const DirectionRun& first =
+                    *std::find_if(runs.begin(), runs.end(), [](const DirectionRun& r) { return r.made.has_value(); });
+                Json provenance = generated_provenance(
+                    args, *target.provider, *first.made, MediaKind::Image, firstRequest.prompt,
+                    first.made->usedReferences ? plan.referencePaths : std::vector<std::string>(),
+                    "The directions " + join(directions, ", ") + " of " + imagePath + " in one sheet, one row each.");
+                provenance["source"] = imagePath;
+                record(combinedPath, provenance, sheet);
+                combinedOut = Json::object({{"path", combinedPath},
+                                            {"width", big.width},
+                                            {"height", big.height},
+                                            {"columns", frames},
+                                            {"rows", count}});
+            }
+        }
+    }
+
+    // ---- the result: one entry per direction, the redo list and the call that makes only those again
+    Json entries = Json::array(), redo = Json::array();
+    std::vector<std::string> redoDirections;
+    bool redoMirror = false;
+    for (const DirectionRun& r : runs) {
+        Json e = Json::object({{"direction", r.direction}, {"clip", r.clipName}, {"path", r.path}, {"seed", r.seed}});
+        if (!r.mirrorOf.empty()) e["mirroredFrom"] = r.mirrorOf;
+        if (r.written) {
+            e["frames"] = static_cast<int>(r.cleaned->frames.size());
+            e["columns"] = r.columns;
+            e["rows"] = r.rows;
+            e["frameWidth"] = r.cellWidth;
+            e["frameHeight"] = r.cellHeight;
+            e["bytes"] = r.bytes;
+            e["pixelArt"] = r.cleaned->pixelArt;
+            e["cleaned"] = r.cleaned->notes;
+            e["$image"] = Json::object({{"path", image_result_path(r.path)}, {"mimeType", "image/png"}});
+        }
+        if (r.drift) e["drift"] = r.drift->to_json();
+        const bool ok = r.written && r.drift && r.drift->ok && r.error.empty();
+        e["ok"] = ok;
+        if (!r.error.empty()) {
+            e["error"] = r.error;
+            if (!r.hint.empty()) e["hint"] = r.hint;
+        }
+        if (!ok) {
+            std::vector<std::string> why = r.drift ? r.drift->reasons : std::vector<std::string>();
+            if (!r.error.empty()) why.push_back(r.error);
+            // a mirrored sheet is made again with its source
+            const std::string source = r.mirrorOf.empty() ? r.direction : r.mirrorOf;
+            std::vector<std::string> dirs = {source};
+            if (!r.mirrorOf.empty()) dirs.push_back(r.direction);
+            const auto sourceRun =
+                std::find_if(runs.begin(), runs.end(), [&](const DirectionRun& s) { return s.direction == source; });
+            const i64 newSeed = (sourceRun != runs.end() ? sourceRun->seed : r.seed) + 1000;
+            redo.push_back(Json::object({{"direction", r.direction},
+                                         {"why", join(why, "; ")},
+                                         {"call", call_args(dirs, newSeed, !r.mirrorOf.empty())}}));
+            for (const std::string& d : dirs)
+                if (std::find(redoDirections.begin(), redoDirections.end(), d) == redoDirections.end())
+                    redoDirections.push_back(d);
+            redoMirror = redoMirror || !r.mirrorOf.empty();
+        }
+        entries.push_back(std::move(e));
+    }
+    Json result = Json::object({{"image", imagePath},
+                                {"clip", clip},
+                                {"folder", out},
+                                {"provider", target.provider->name},
+                                {"directions", entries},
+                                {"redo", redo}});
+    if (!combinedOut.is_null()) result["combined"] = combinedOut;
+    if (!redoDirections.empty()) result["redoCall"] = call_args(redoDirections, baseSeed + 1000, redoMirror);
+    Json next = Json::array();
+    if (redoDirections.empty())
+        next.push_back("Every direction is within the drift limits. Look at the sheets (the pictures of this result) "
+                       "before using them; the clips are named " +
+                       clip + "_<direction> in assets.json, and a SpriteAnimator plays one with \"clip\".");
+    else
+        next.push_back("Some directions drifted from the illustration or failed: look at them, and make only those "
+                       "again with `redoCall` (new seeds, the "
+                       "approval and cost path is the same). The sheets of the good directions are kept.");
+    result["nextSteps"] = next;
+    add_cost(result, guard, warnings);
+    // The guard's estimate is for paidCount requests; only `made` were charged, and the rest of the estimate was given back.
+    result["requestsMade"] = made;
+    result["requestsFailed"] = paidCount - made;
+    if (made < paidCount && result.contains("estimatedCostUsd") && result["estimatedCostUsd"].is_number())
+        result["estimatedCostUsd"] = keptUsd;
+    if (!warnings.empty()) result["warnings"] = warnings;
+    return result;
 }
 
 // ---- Sounds, music, voice, 3D models ----------------------------------------------------------------------------------
@@ -1563,6 +2145,52 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
             R"(["prompt","path","frames","frameWidth","frameHeight"])"),
         false, generate_sprite_sheet);
 
+    add_command(
+        registry, ctx, "assets.directions_from_image",
+        "Make walk sheets for every direction from ONE illustration, cleaned and checked against it.",
+        "Asks the image provider (ai.json assets.image; it must take reference images) for one sprite sheet per "
+        "direction "
+        "(default down, left, right, up) of `clip` (default walk), with the illustration `image` as reference. Each "
+        "sheet is "
+        "cleaned (background, fringe, one pivot and cell, facing; pixel art stays on the illustration's pixel grid and "
+        "palette) "
+        "and written with a clip <clip>_<direction> in assets.json. Result: per direction its palette and proportion "
+        "drift "
+        "from the illustration and `ok`; `redo` has the exact call that remakes only the drifted ones. dryRun plans "
+        "and prices "
+        "it without a call. Example: "
+        "{\"image\":\"assets/hero.png\",\"directions\":[\"down\",\"left\"],\"frames\":6} " FA_COMMAND_DETAILS
+        "`directions` takes names (down, down-left, left, up-left, up, up-right, right, down-right) or 4 or 8. One "
+        "request per direction, "
+        "costed and approved together like candidates; with mirrorMissing a direction whose opposite is also listed is "
+        "that sheet "
+        "flipped, with no call. Files: <out>/<clip>_<direction>.png (default out: <image>_directions, under assets/); "
+        "combine also "
+        "writes <out>/<clip>_sheet.png, "
+        "one row per direction. Drift: paletteDrift is the OKLab distance between the 16 main colours of the "
+        "illustration and of the "
+        "sheet, aspectDrift the change of width/height, heightSpread the change of height inside the sheet; over "
+        "maxPaletteDrift "
+        "or maxProportionDrift the direction is in `redo`. Opposite directions that face the same way are flagged too.",
+        schema(
+            R"J("image":{"type":"string","description":"The illustration of the character: a project-relative PNG, for example \"assets/hero.png\". Sent to the provider as the reference of every direction."},
+    "directions":{"description":"Which directions to make: a list of names (down, down-left, left, up-left, up, up-right, right, down-right), or 4 (down, left, right, up) or 8 (all). Default: 4. A redo call lists only the directions that drifted.","oneOf":[{"type":"array","items":{"type":"string"},"minItems":1},{"type":"integer","enum":[4,8]},{"type":"string","enum":["4","8"]}]},
+    "clip":{"type":"string","default":"walk","description":"The animation of every sheet: walk, idle, run, or any action word (letters, digits, underscore). Names the clip <clip>_<direction>."},
+    "frames":{"type":"integer","minimum":1,"maximum":32,"default":6,"description":"Animation frames per direction."},
+    "frameWidth":{"type":"integer","minimum":8,"maximum":512,"default":64,"description":"Width in pixels of one frame asked from the provider (the cleaned sheet's cell can differ: it is cropped to the character)."},
+    "frameHeight":{"type":"integer","minimum":8,"maximum":512,"default":64,"description":"Height in pixels of one frame asked from the provider."},
+    "fps":{"type":"number","minimum":0,"maximum":120,"default":8,"description":"Frames per second of each clip."},
+    "prompt":{"type":"string","description":"Extra description of the character or the action, added to what is asked for every direction."},
+    "out":{"type":"string","description":"Folder for the sheets, project-relative under assets/. Default: the illustration's name plus _directions, next to it (assets/<name>_directions when the illustration is not under assets/)."},
+    "combine":{"type":"boolean","default":false,"description":"Also write one sheet with a row per direction, next to the single sheets."},
+    "mirrorMissing":{"type":"boolean","default":false,"description":"Make a direction by flipping its opposite (right from left, down-right from down-left) instead of asking the provider: no cost, but only right for symmetric characters. Reported in the result."},
+    "maxPaletteDrift":{"type":"number","minimum":0,"maximum":2,"default":0.1,"description":"The most the sheet's colours may differ from the illustration's, as an OKLab distance (0 = the same, about 0.4 = red against blue)."},
+    "maxProportionDrift":{"type":"number","minimum":0,"maximum":10,"default":0.5,"description":"The most the frames' width/height may change from the illustration's, or their height inside the sheet, as a fraction (0.5 = 50%)."},
+    "dryRun":{"type":"boolean","default":false,"description":"Return the plan (one request per direction, its prompt and seed, the estimated cost) and call no provider."},)J" +
+                kImageProperties + "," + kCommonProperties,
+            R"(["image"])"),
+        false, directions_from_image);
+
     // sounds, music, voice and 3D models share one handler; only the kind and the properties differ
     const auto file_schema = [&](const std::string& properties, const char* required) {
         return schema(pathProperty + properties + kCommonProperties, required);
@@ -1662,6 +2290,7 @@ void register_asset_commands(CommandRegistry& registry, std::function<Result<AiC
     declare_command_capabilities(registry, {
                                                {"assets.generate_image", generate},
                                                {"assets.generate_sprite_sheet", generate},
+                                               {"assets.directions_from_image", generate},
                                                {"assets.generate_sound", generate},
                                                {"assets.generate_music", generate},
                                                {"assets.generate_voice", generate},

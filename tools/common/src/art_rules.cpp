@@ -185,6 +185,10 @@ Json ArtRule::to_json() const {
     j["verdict"] = verdict_name(verdict);
     j["message"] = message;
     if (verdict != Verdict::Ok) j["hint"] = hint;
+    if (fix && verdict != Verdict::Ok)
+        j["fix"] = Json::object({{"command", fix->command},
+                                 {"args", fix->args.is_object() ? fix->args : Json::object()},
+                                 {"label", fix->label}});
     if (detail.is_object() && !detail.empty()) j["detail"] = detail;
     return j;
 }
