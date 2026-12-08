@@ -169,6 +169,12 @@ Result<std::vector<ModelKnobValues>> draw_model_variants(const ModelDoc& doc, co
                               "knob. Name a switch in `vary` to flip it.");
     }
     for (const auto& [name, range] : request.ranges)
+        if (const ModelKnob* k = doc.knob(name); k && chosen.count(name) && k->type != "number")
+            return make_error("/ranges/" + name + ": knob \"" + name + "\" is " + (k->type == "boolean" ? "a switch" : "a " + k->type) +
+                                  ", and a range narrows a number.",
+                              "Remove the range" +
+                                  std::string(k->choices.empty() ? "." : ", or narrow the knob's `choices` with model.edit."));
+    for (const auto& [name, range] : request.ranges)
         if (!chosen.count(name)) {
             const ModelKnob* k = doc.knob(name);
             return make_error(

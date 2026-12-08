@@ -1521,13 +1521,44 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                       "Why this one was chosen, in the person's words.");
         options.note = a["note"].get<std::string>();
     }
-    // A model variant that is kept is baked in the same all-or-nothing change: the .glb and the recipe (with the knob values) are
-    // written after the other candidates moved, and put back when the manifest cannot be written.
+    // A model variant that is kept is baked in the same all-or-nothing change: the .glb, the files its gameReady and texturing settings
+    // add, and the recipe (with the knob values) are written after the other candidates moved, and put back (a failed bake, or a
+    // manifest that cannot be written): the bytes of every file the bake may touch are kept first and written back atomically; a file
+    // that did not exist is removed.
+    struct SavedFile {
+        std::string rel;
+        bool existed = false;
+        std::string bytes;
+    };
     struct BakeUndo {
-        std::string assetsText;
         bool hadAssets = false;
-        std::string output;
-        bool hadOutput = false;
+        std::string assetsText;
+        std::vector<SavedFile> files;
+
+        // Puts every kept file back; returns the names of those that could not be ("" = all).
+        std::string restore(const std::string& dir) const {
+            std::string stuck;
+            const auto fail_on = [&stuck](const std::string& name) { stuck += (stuck.empty() ? "" : ", ") + name; };
+            for (const SavedFile& f : files) {
+                const auto path = project_file(dir, f.rel);
+                std::error_code ec;
+                if (f.existed) {
+                    if (!tooling_detail::write_file(path, f.bytes)) fail_on(f.rel);
+                } else {
+                    stdfs::remove(path, ec);
+                    if (ec && stdfs::exists(path)) fail_on(f.rel);
+                }
+            }
+            const auto assets = project_file(dir, "assets.json");
+            if (hadAssets) {
+                if (!tooling_detail::write_file(assets, assetsText)) fail_on("assets.json");
+            } else {
+                std::error_code ec;
+                stdfs::remove(assets, ec);
+                if (ec && stdfs::exists(assets)) fail_on("assets.json");
+            }
+            return stuck;
+        }
     };
     auto undoState = std::make_shared<BakeUndo>();
     bool chosenIsModel = false;  // read before the pick; review_pick reads it again under the lock
@@ -1544,40 +1575,95 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                                                       const std::string&) -> ReviewOutcome {
             ReviewOutcome out;
             if (chosen.value("type", std::string()) != "model") return out;
+            const auto refuse = [&out](std::string message, std::string hint) {
+                out.ok = false;
+                out.code = "failed";
+                out.message = std::move(message);
+                out.hint = std::move(hint);
+                return out;
+            };
             const std::string source = chosen.value("source", std::string());
+            if (const std::string why = review_candidate_problem(projectDir, "model", source); !why.empty())
+                return refuse("review.pick: the kept model cannot be baked: " + why + ".",
+                              "Nothing was changed. Make the sheet again with a model document inside the project.");
             ModelKnobValues knobs;
             if (const auto spec = chosen.find("spec"); spec != chosen.end() && spec->is_object())
                 if (const auto k = spec->find("knobs"); k != spec->end() && k->is_object()) {
                     auto parsed = model_knob_values_from_json(*k, "/spec/knobs");
-                    if (parsed.ok()) knobs = *parsed;
+                    if (!parsed.ok())
+                        return refuse("review.pick: the knob values of the kept model are not usable: " +
+                                          parsed.error().message,
+                                      "Nothing was changed. " + parsed.error().hint);
+                    knobs = *parsed;
                 }
-            const auto assetsFile = project_file(projectDir, "assets.json");
-            {
-                std::error_code ec;
-                if (stdfs::is_regular_file(assetsFile, ec)) {
-                    std::ifstream in(assetsFile, std::ios::binary);
-                    undoState->assetsText.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-                    undoState->hadAssets = true;
-                }
-            }
             ProjectRootGuard root(projectDir);
+            // what the bake may write, kept before it starts
+            BakeUndo& undo = *undoState;
+            undo = BakeUndo{};
+            auto footprint = model_bake_footprint(projectDir, source, knobs);
+            if (!footprint.ok())
+                return refuse("review.pick: the kept model '" + source + "' could not be baked: " +
+                                  footprint.error().message,
+                              footprint.error().hint.empty() ? "Nothing was changed." : footprint.error().hint);
+            constexpr std::size_t kKeepLimit = 256ull * 1024 * 1024;  // bytes kept for the undo
+            std::size_t kept = 0;
+            const auto keep = [&](const std::string& rel, bool& tooBig) {
+                SavedFile f;
+                f.rel = rel;
+                std::error_code ec;
+                const auto path = project_file(projectDir, rel);
+                if (stdfs::is_regular_file(path, ec)) {
+                    auto bytes = tooling_detail::read_file(path);
+                    if (!bytes) return false;
+                    f.existed = true;
+                    f.bytes = std::move(*bytes);
+                    kept += f.bytes.size();
+                    tooBig = kept > kKeepLimit;
+                }
+                undo.files.push_back(std::move(f));
+                return true;
+            };
+            bool tooBig = false;
+            for (const std::string& rel : *footprint)
+                if (!keep(rel, tooBig) || tooBig)
+                    return refuse(tooBig ? "review.pick: the files the bake of '" + source +
+                                               "' would replace are larger than 256 MB, too much to keep for an undo."
+                                         : "review.pick: '" + rel + "' cannot be read, so the bake could not be undone.",
+                                  "Nothing was changed. Close the program that has the file open, or bake the document "
+                                  "with model.bake and pick again.");
+            if (const auto assetsFile = project_file(projectDir, "assets.json"); stdfs::exists(assetsFile)) {
+                auto text = tooling_detail::read_file(assetsFile);
+                if (!text)
+                    return refuse("review.pick: assets.json cannot be read.",
+                                  "Nothing was changed. Close the program that has it open and pick again.");
+                undo.hadAssets = true;
+                undo.assetsText = std::move(*text);
+            }
             ModelBakeOptions bo;
             bo.knobs = knobs;
             bo.keepRecordedKnobs = false;
-            if (auto st = model_bake_status(projectDir, source); !st.output.empty()) {
-                undoState->output = st.output;
-                std::error_code ec;
-                undoState->hadOutput = stdfs::exists(project_file(projectDir, st.output), ec);
-            }
             auto baked = bake_model_document(projectDir, source, bo);
             if (!baked.ok()) {
-                out.ok = false;
-                out.code = "failed";
-                out.message =
-                    "review.pick: the kept model '" + source + "' could not be baked: " + baked.error().message;
-                out.hint = baked.error().hint.empty() ? "Nothing was changed." : baked.error().hint;
-                return out;
+                // the bake may have written some of its files before it failed: the pick must leave nothing of its own behind
+                const std::string stuck = undo.restore(projectDir);
+                undo = BakeUndo{};
+                return refuse("review.pick: the kept model '" + source + "' could not be baked: " + baked.error().message,
+                              stuck.empty() ? (baked.error().hint.empty() ? "Nothing was changed." : baked.error().hint)
+                                            : "Could not put back: " + stuck + ". Check these files.");
             }
+            // files the bake made that were not known before (a decomposition's pieces): an undo removes them
+            std::vector<std::string> made = baked->extras;
+            made.push_back(baked->output);
+            if (baked->texture.is_object())
+                for (const char* key : {"document", "image"})
+                    if (baked->texture.value(key, Json()).is_string())
+                        made.push_back(baked->texture[key].get<std::string>());
+            for (const std::string& rel : made)
+                if (std::none_of(undo.files.begin(), undo.files.end(), [&](const SavedFile& f) { return f.rel == rel; })) {
+                    SavedFile f;
+                    f.rel = rel;
+                    undo.files.push_back(std::move(f));
+                }
             Json knobJson = Json::object();
             for (const auto& [name, value] : baked->knobs) knobJson[name] = value;
             out.value = Json::object({{"baked", Json::object({{"document", baked->document},
@@ -1588,15 +1674,7 @@ Json pick_command(const std::string& projectDir, const Json& a) {
         };
     if (chosenIsModel)
         options.step.undo = [&projectDir, undoState]() -> std::string {
-            std::string stuck;
-            std::error_code ec;
-            if (undoState->hadAssets) {
-                std::ofstream outFile(project_file(projectDir, "assets.json"), std::ios::binary | std::ios::trunc);
-                outFile << undoState->assetsText;
-                if (!outFile) stuck += "assets.json ";
-            }
-            if (!undoState->output.empty() && !undoState->hadOutput)
-                stdfs::remove(project_file(projectDir, undoState->output), ec);
+            const std::string stuck = undoState->restore(projectDir);
             return stuck.empty() ? std::string() : "Could not restore: " + stuck;
         };
     ReviewOutcome o = review_pick(projectDir, sheet, n, options);

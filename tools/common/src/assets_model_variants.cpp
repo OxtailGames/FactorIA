@@ -2,6 +2,8 @@
 // picture (docs/MODELING.md, "Variants"). The drawing is fa/tooling/model_variants.h; review.sheet shows the variants as `model` items.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <format>
 
 #include "assets_internal.h"
@@ -158,12 +160,12 @@ Json model_variants_command(const std::string& projectDir, const Json& a) {
             fail("failed", "Variant " + std::to_string(p.k) + " (" + label_of(p.values) + ") is not a valid document: " + check.error().message,
                  "Narrow the knob's min and max, or `ranges`, so every value the draw can give is one the nodes accept.");
         std::error_code ec;
-        for (const std::string& file : {p.document, p.picture})
-            if (std::filesystem::exists(project_file(projectDir, file), ec)) existing.push_back(file);
+        // only the documents count: a preview left by a discarded variant is drawn again over (it is a picture of the document)
+        if (std::filesystem::exists(project_file(projectDir, p.document), ec)) existing.push_back(p.document);
         planned.push_back(std::move(p));
     }
     if (!existing.empty() && !overwrite && !dryRun)
-        fail("exists", std::to_string(existing.size()) + " file(s) of an earlier run are there: " + join(existing, ", ") + ".",
+        fail("exists", std::to_string(existing.size()) + " variant document(s) of an earlier run are there: " + join(existing, ", ") + ".",
              "Pass overwrite: true to replace them, or `out` for another folder (a variant you kept may have been edited).");
 
     Json items = Json::array(), sheetItems = Json::array();
