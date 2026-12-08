@@ -170,6 +170,37 @@ TEST_CASE("skin3d.mirror: the weights of the left arm are copied to the right on
     CHECK(r.peak == doctest::Approx(l.peak));
 }
 
+TEST_CASE("skin3d: a part with chains is weighted to its chain bones, and the edits work on them") {
+    AssetsProject p;
+    std::string model = kPerson;
+    model.insert(model.rfind(']'),
+                 R"(,{"op":"box","size":[0.2,0.6,0.04],"position":[0,1.7,-0.15],"part":"hair","segments":[2,6,2]})");
+    write_all(p.file(kModel), model);
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}});
+    p.ok("rig.add_chain", {{"path", kRig}, {"part", "hair"}, {"from", "head"}, {"segments", 3}});
+    const Json info = p.ok("skin3d.info", {{"path", kRig}});
+    bool sawHair = false;
+    for (const Json& part : info["quality"]["parts"])
+        if (part["part"] == "hair") {
+            sawHair = true;
+            CHECK(part["method"] == "chain");
+        }
+    CHECK(sawHair);
+    SkeletonAsset sk = skeleton_of(read_all(p.file(kGlb)));
+    const int hair1 = joint_named(sk, "hair_0_1"), hair3 = joint_named(sk, "hair_0_3"), head = joint_named(sk, "head");
+    REQUIRE(hair1 >= 0);
+    REQUIRE(hair3 >= 0);
+    CHECK(weight_of(sk, hair1).vertices > 0);
+    CHECK(weight_of(sk, hair3).vertices > 0);
+    const std::size_t headBefore = weight_of(sk, head).vertices;
+    // an edit on a chain bone and a smooth pass keep working on the chain's part
+    p.ok("skin3d.set", {{"path", kRig}, {"bone", "hair_0_1"}, {"weight", 1}, {"part", "hair"}});
+    p.ok("skin3d.smooth", {{"path", kRig}, {"iterations", 1}, {"part", "hair"}});
+    sk = skeleton_of(read_all(p.file(kGlb)));
+    CHECK(weight_of(sk, joint_named(sk, "hair_0_1")).vertices > 0);
+    CHECK(weight_of(sk, joint_named(sk, "head")).vertices >= headBefore);
+}
+
 TEST_CASE("skin3d.auto: a method for the whole rig or one part, the settings, and a bad part fails without writing") {
     Person s;
     const Json r = s.p.ok("skin3d.auto", {{"path", kRig}, {"method", "voxel"}});

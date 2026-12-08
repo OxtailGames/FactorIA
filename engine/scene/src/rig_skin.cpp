@@ -101,7 +101,11 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
     const std::vector<std::uint8_t> hops = bone_hops(fit);
     std::vector<Seg> segs;
     for (const RigBoneFit& b : fit.bones) segs.push_back(bone_seg(b));
-    const RigBoneSet everyone = all_bones(nb);
+    // a part no bone claims may follow every bone of the template; the bones of the document's chains stay on their own part
+    RigBoneSet everyone;
+    for (std::size_t b = 0; b < nb; ++b)
+        if (!fit.bones[b].secondary) everyone.set(b);
+    if (everyone.none()) everyone = all_bones(nb);
 
     // ---- the plan of every part
     std::vector<std::string> partNames;  // distinct, in submesh order
@@ -139,15 +143,27 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             }
         plan.requested = requested;
         plan.method = requested == "auto" ? (fit.templateName == "generic" ? "rigid" : "heat") : requested;
+        // a part with chains follows only its chain bones and the bones they hang from (a bone the user named for the part wins)
+        RigBoneSet chainMask;
+        for (int b : plan.own)
+            if (fit.bones[std::size_t(b)].secondary) {
+                chainMask.set(std::size_t(b));
+                const int par = fit.bones[std::size_t(b)].parentIndex;
+                if (par >= 0 && !fit.bones[std::size_t(par)].secondary) chainMask.set(std::size_t(par));
+            }
+        const bool chainPart = chainMask.any() && plan.forced < 0;
+        if (chainPart) plan.method = "chain";
         if (p.empty() && plan.method == "rigid" && plan.forced < 0 && plan.own.empty()) plan.method = "heat";
         RigBoneSet m;
         auto add_with_neighbours = [&](int b) {
             m.set(std::size_t(b));
             if (fit.bones[std::size_t(b)].parentIndex >= 0) m.set(std::size_t(fit.bones[std::size_t(b)].parentIndex));
             for (std::size_t c = 0; c < nb; ++c)
-                if (fit.bones[c].parentIndex == b) m.set(c);
+                if (fit.bones[c].parentIndex == b && !fit.bones[c].secondary) m.set(c);  // never another part's chain
         };
-        if (plan.forced >= 0) {
+        if (chainPart) {
+            m = chainMask;
+        } else if (plan.forced >= 0) {
             if (plan.method == "rigid")
                 m = RigBoneSet().set(std::size_t(plan.forced));
             else
@@ -228,6 +244,68 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             if (model.vertSub[v] != kNone && &plan_of_sub(model.vertSub[v]) == &plan)
                 W[v] = {{std::uint16_t(bone), 1.0f}};
         plan.note = "follows " + fit.bones[std::size_t(bone)].name;
+    }
+
+    // ---- parts with chains: each vertex follows the chain nearest to it, blended along the chain and into its `from` bone
+    for (PartPlan& plan : plans) {
+        if (plan.method != "chain") continue;
+        // the strands of the part: their bones in segment order
+        std::map<std::pair<std::string, int>, std::vector<int>> strands;
+        for (int b : plan.own)
+            if (fit.bones[std::size_t(b)].secondary)
+                strands[{fit.bones[std::size_t(b)].chain, fit.bones[std::size_t(b)].chainIndex}].push_back(b);
+        std::vector<std::vector<int>> rows;
+        for (auto& [key, bones] : strands) {
+            std::stable_sort(bones.begin(), bones.end(), [&](int x, int y) {
+                return fit.bones[std::size_t(x)].segment < fit.bones[std::size_t(y)].segment;
+            });
+            rows.push_back(bones);
+        }
+        for (std::size_t v = 0; v < nv; ++v) {
+            if (model.vertSub[v] == kNone || &plan_of_sub(model.vertSub[v]) != &plan) continue;
+            const Vec3 p = position(v);
+            const std::vector<int>* best = nullptr;
+            float bestD = 1e30f;
+            for (const std::vector<int>& row : rows) {
+                float d = 1e30f;
+                for (int b : row) d = std::min(d, seg_dist2(p, segs[std::size_t(b)]));
+                if (d < bestD) {
+                    bestD = d;
+                    best = &row;
+                }
+            }
+            if (!best) continue;
+            // u: where along the strand the vertex is, in segments (0 = the head of the first, n = the tail of the last)
+            const std::vector<int>& row = *best;
+            const int n = int(row.size());
+            int seg = 0;
+            float dMin = 1e30f;
+            for (int k = 0; k < n; ++k) {
+                const float d = seg_dist2(p, segs[std::size_t(row[std::size_t(k)])]);
+                if (d < dMin) {
+                    dMin = d;
+                    seg = k;
+                }
+            }
+            const Seg& sg = segs[std::size_t(row[std::size_t(seg)])];
+            const Vec3 ab = sg.b - sg.a;
+            const float len2 = dot(ab, ab);
+            const float t = len2 > 1e-12f ? std::clamp(dot(p - sg.a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+            const float u = float(seg) + t;
+            // the blend: bone k peaks in the middle of its segment and fades over one segment each way; the `from` bone
+            // fades out over the first segment
+            const float uh = std::min(u, float(n) - 0.5f);
+            Infl w;
+            const int from = fit.bones[std::size_t(row[0])].parentIndex;
+            if (from >= 0 && !fit.bones[std::size_t(from)].secondary && u < 1.0f) w.push_back({std::uint16_t(from), 1.0f - u});
+            for (int k = 0; k < n; ++k) {
+                const float h = 1.0f - std::fabs(uh - (float(k) + 0.5f));
+                if (h > 1e-4f) w.push_back({std::uint16_t(row[std::size_t(k)]), h});
+            }
+            normalize_infl(w, 0.0f);
+            W[v] = std::move(w);
+        }
+        plan.note = "follows its chain bones, blended into " + std::string(rows.empty() ? "nothing" : "the bone they hang from");
     }
 
     // ---- heat and voxel parts: one weld per method

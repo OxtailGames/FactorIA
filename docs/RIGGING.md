@@ -202,7 +202,8 @@ follows or is centred on; a part name the model does not have is an error with a
 | `auto` (default) | `heat`, except in a `generic` rig, where the bones were placed on parts and every part is `rigid`. | Most models. |
 
 A vertex may follow only the bones that claim its part in the fit and their neighbours in the hierarchy (a part no bone claims may
-follow all of them). A blend never reaches further than `maxHops` bones from the strongest bone of the vertex. Then the weights are
+follow all of the template's bones; the bones of a document chain, see "Secondary chains", are never anyone's neighbour or choice but
+their own part's). A blend never reaches further than `maxHops` bones from the strongest bone of the vertex. Then the weights are
 smoothed `smooth` passes over the surface, limited to `maxInfluences` and normalised, and the edits are applied in order. `locality`
 (0.05 to 20) shapes the heat solve: higher keeps each bone's weights close to it (short blends at the joints), lower spreads them.
 
@@ -305,6 +306,13 @@ out); `rig.info` lists the chains with their bones and length.
   SpringBones finds them. The part follows only its chain's bones.
 - The skin has at most 64 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
   and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
+
+- The skin of a part with chains does not use `heat`: its report says `method: "chain"`. Each vertex of the part follows only that
+  part's chain bones and the `from` bone, never a limb or any other bone. It picks the strand (one chain of `count`) whose segments are
+  nearest, and blends along that strand: each bone has full weight in the middle of its segment and fades into the next one over
+  one segment, and the `from` bone fades out over the first segment, so the roots of the hair stay with the head. No other part ever
+  follows a chain bone. `parts.<part>.bone` still binds the part to the bone you name instead, and `skin3d.*` edits (set, add,
+  smooth, normalize, limit, mirror, which pairs `_l` and `_r` chain bones) work on chain bones like any other.
 
 The result of `rig.add_chain` ends with the SpringBones component to add to the entity.
 

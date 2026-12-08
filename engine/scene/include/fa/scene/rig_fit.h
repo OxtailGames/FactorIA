@@ -42,6 +42,7 @@ struct RigBoneFit {
     int chainIndex =
         0;  // which strand of the chain this bone is on (0-based, unique among the chain's strands: a mirrored chain numbers the `_r` ones after the `_l`); 0 for a bone with no chain
     int segment = 0;  // 1-based position along its chain, 0 for a bone with no chain
+    bool secondary = false;  // a bone of a chain of the document (rig.add_chain), not of the template: the skin keeps it on its part
     RigSource headSource = RigSource::Proportion;
     RigSource tailSource = RigSource::Proportion;
     std::vector<std::string>

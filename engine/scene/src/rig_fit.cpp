@@ -786,6 +786,7 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
         b.side = w.t.side;
         b.chain = w.t.chain;
         b.chainIndex = w.chainIndex;
+        b.secondary = w.chainBone;
         b.segment = w.chainBone ? w.segment : (w.t.chain.empty() ? 0 : ++chainSegments[w.t.chain]);
         b.parent = w.t.parent;
         b.parentIndex = w.parentIdx;
