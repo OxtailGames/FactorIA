@@ -38,8 +38,9 @@ struct PixelGrid {
 };
 
 struct PixelGridOptions {
-    int minCell = 2;   // the smallest cell to look for, in picture pixels (1 would match every picture)
-    int maxCell = 64;  // the largest cell to look for, in picture pixels
+    int minCell = 2;             // the smallest cell to look for, in picture pixels (1 would match every picture)
+    int maxCell = 64;            // the largest cell to look for, in picture pixels (at most a quarter of the picture)
+    float minConfidence = 0.5f;  // a grid below this confidence is an error ("no pixel grid found"), never a guess
 };
 
 // Finds the grid of `image`, or says why it found none (a smooth photo, a picture that is already one cell per pixel...).
