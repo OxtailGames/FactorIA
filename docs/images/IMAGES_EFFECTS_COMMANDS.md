@@ -65,6 +65,8 @@ the result does not depend on direction tricks). `quantize` with a `dither` equa
 | `sharpen` | `radius` 0.1..32 (1), `amount` 0..10 (1), `threshold` 0..1 (0) | unsharp mask: colour + `amount` x (colour - blurred), where the difference reaches `threshold` |
 | `noise` | `amount` 0..1 (0.1), `seed` (0), `mode` mono, color (mono) | adds uniform noise in -`amount`..`amount` to visible pixels; the value depends only on the seed and the pixel position |
 | `shade` | `normalMap`, `flipGreen`, `smooth` 0..16 (1), `strength` 0..32 (3), `lightDirection`, `elevation` 1..90 (45), `intensity` 0..4 (1), `amount` 0..1 (1) | lights the layer from a normal map, or from its alpha as a height map |
+| `cleanEdges` | `matte` (estimated from the edge), `strength` 0..1 (1), `radius` 1..8 (1), `trimRim` (true) | takes the matte colour (the white halo of a sprite cut from white, the dark line of one cut from black) out of the half-transparent edge pixels, gives the pixels that stay off the colour of the nearest solid pixel, and thins a 1 px opaque rim of the matte colour; alpha stays on the partly transparent pixels. A layer without a fringe is left as it is. Works on the stored 8-bit pixels. Same as `image.clean_edges` |
+| `removeBackground` | `color` (the border's most common colour), `tolerance` 0..1 (0.1), `softness` 0..1 (0.05), `contiguous` (true) | makes the flat background transparent: pixels within `tolerance` (OKLab distance) of `color` are keyed out with an alpha ramp over `softness`, and the new edge gets the shape's colour. Without `color` the layer's border must be near-flat, else the render fails and asks for `color`. Same as `image.remove_background` |
 
 - **Outline and stroke** use the exact Euclidean distance to the shape: a pixel gets the stroke when its centre is within `width`
   of the shape (outside) or of the outside (inside). Width 1 is therefore the 4-connected outline of pixel art (no diagonal
@@ -122,6 +124,16 @@ child of the group at 1. A wrong name or index is an error with "did you mean" a
 - `image.tile.set`, `image.tile.check`, `image.tileset.build`, `image.tileset.info`, `image.tileset.check`,
   `image.tileset.rules`: tile mode, the seam check and the autotile generator (see "Tiles").
 - `image.inpaint`, `image.generate_layer`, `image.layer.add_provider`: pictures from an image provider as layers (see "Pictures from a provider").
+- `image.clean_edges {png | path+source, matte?, strength?, radius?, trimRim?, out?, overwrite?, dryRun?}`: removes the halo of a cut-out
+  picture (see the `cleanEdges` effect). `png` is a picture of the project; `source` (with `path`) is a layer of an image
+  document, rendered alone. `out` defaults to `<png>.clean.png` next to the picture (`out` equal to `png` replaces it); an
+  existing `out` needs `overwrite: true`; `dryRun` writes nothing and returns the picture as `$image`. Returns `{matte,
+  matteGiven, edgePixels, fringePixels, changedPixels, trimmedPixels, bledPixels, written, out, $image, nextSteps}`. A
+  picture whose edge has no fringe comes back unchanged with a `note`.
+- `image.remove_background {png | path+source, colour?, tolerance?, softness?, contiguous?, out?, overwrite?, dryRun?}`: makes the
+  flat background transparent (see the `removeBackground` effect). Returns `{colour, coverage, borderShare, ...}`: the colour
+  used, the share of the picture that became transparent and, for a colour found from the border, the share of the border it
+  covers. A border that is not near-flat is an error that asks for `colour`.
 
 ### Resizing the canvas: `image.resize`
 

@@ -209,6 +209,13 @@ const std::map<std::string, std::vector<Field>>& effect_fields() {
          {text("normalMap"), flag("flipGreen"), num("smooth", 0, 16, 1), num("strength", 0, 32, 3),
           num("lightDirection", -360, 360, 135, true), num("elevation", 1, 90, 45), num("intensity", 0, 4, 1),
           num("amount", 0, 1, 1)}},
+        // M81: the fields only; the inspector's own help for them is part of the editor package of M81
+        {"cleanEdges",
+         {colour("matte", "#ffffff", true), num("strength", 0, 1, 1), integer("radius", 1, 8, 1),
+          flag("trimRim", true)}},
+        {"removeBackground",
+         {colour("color", "#ffffff"), num("tolerance", 0, 1, 0.1), num("softness", 0, 1, 0.05),
+          flag("contiguous", true)}},
     };
     return m;
 }

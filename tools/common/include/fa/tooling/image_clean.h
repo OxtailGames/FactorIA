@@ -61,27 +61,56 @@ struct CleanEdgesOptions {
     std::optional<Rgba8>
         matte;           // the colour the picture was cut out against; found from the semi-transparent edge when empty
     float strength = 1;  // how much of the matte is taken out of the edge colours, 0 (nothing) to 1 (all of it)
-    int radius = 1;      // how many pixels in from the edge are cleaned (1..8)
+    int radius = 1;      // how far from an edge pixel to look for the colour of the solid pixels next to it (1..8)
+    // Also remove the 1 px opaque rim of the matte colour that sits against a different colour inside (the hard-edged
+    // version of the fringe): its alpha is scaled by 1 - strength and its colour moves to the solid colour inside.
+    // Only when a matte colour is known (given, or found from the partly transparent edge). A deliberate outline in the
+    // matte colour is such a rim too: pass false to keep it.
+    bool trimRim = true;
+};
+
+// What clean_edges did.
+struct CleanEdgesResult {
+    Image image;                 // the cleaned picture (same size)
+    std::optional<Rgba8> matte;  // the matte colour used (given, or estimated); empty when none was found
+    int partialPixels = 0;       // partly transparent pixels that touch a solid one (what the fringe measure counts)
+    int fringePixels = 0;        // of those, the ones darker or lighter than every solid pixel they touch
+    int changedPixels = 0;       // visible pixels (alpha above 0 before) whose colour or alpha changed
+    int trimmedPixels = 0;       // opaque rim pixels made transparent or thinner (a subset of changedPixels)
+    int bledPixels = 0;          // transparent pixels next to the shape that took the shape's edge colour
 };
 
 // Takes the matte colour out of the half-transparent pixels along the edge (the light or dark fringe of a sprite that was
-// cut from a white or black background) and the colour of the nearest solid pixel in, keeping the alpha.
+// cut from a white or black background) and the colour of the nearest solid pixel in, keeping the alpha. A picture without a
+// fringe (fewer than 5% of its edge pixels are off) is returned unchanged, apart from the colour of transparent pixels
+// next to the shape (they take the shape's colour so a smooth filter does not blend a dark line in). The matte colour is
+// estimated from the edge pixels themselves: for each off pixel C with alpha a and the mean solid colour F beside it,
+// M = (C - a F) / (1 - a), averaged with weight (1 - a)^2.
+Result<CleanEdgesResult> clean_edges_detailed(const Image& image, const CleanEdgesOptions& options = {});
+// The same, the picture only.
 Result<Image> clean_edges(const Image& image, const CleanEdgesOptions& options = {});
 
 struct BackgroundKeyOptions {
     std::optional<Rgba8> colour;  // the background colour; taken from the border of the picture when empty
-    float tolerance = 0.1f;  // how far from `colour` a pixel may be and still be background (0..1 of the RGB range)
-    float softness = 0.05f;  // the band beyond `tolerance` where alpha goes from 0 to 1 instead of cutting (0..1)
+    // How far from `colour` a pixel may be and still be background, as a distance in OKLab (0 = the same colour,
+    // 1 = black against white; a flat colour with JPEG noise stays under 0.05).
+    float tolerance = 0.1f;
+    float softness =
+        0.05f;  // the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting
     bool contiguous = true;  // only the background that touches the border (an eye of the same colour stays)
 };
 
 struct BackgroundKeyResult {
-    Image image;         // the picture with the background transparent
-    Rgba8 colour;        // the background colour used (the given one, or the one found)
-    float coverage = 0;  // the share of the picture that became transparent (0..1)
+    Image image;            // the picture with the background transparent
+    Rgba8 colour;           // the background colour used (the given one, or the one found)
+    float coverage = 0;     // the share of the picture that became transparent (0..1)
+    float borderShare = 0;  // with a colour found from the border: the share of the border pixels it covers; else 0
 };
 
-// Makes the flat background of `image` transparent.
+// Makes the flat background of `image` transparent: keys it out by distance in OKLab, then takes the background colour out of
+// the new edge (the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix, and the colour
+// of the shape). Without `colour` the border must be near-flat (half of its pixels within 0.08 of its most common colour),
+// else the error says so and asks for `colour`.
 Result<BackgroundKeyResult> remove_background(const Image& image, const BackgroundKeyOptions& options = {});
 
 }  // namespace fa

@@ -960,6 +960,29 @@ Composites the layers of the image document at `path` (project-relative, ending 
 | `path` | string | yes | The image document, project-relative, ending in .image.json, e.g. "assets/art/hero.image.json". Path the command reads. |
 | `onlyIfNeeded` | boolean | no | Skip the drawing when the PNG already matches the document and every file it reads (what the export does). Default false. |
 
+## `image.clean_edges` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Remove the light or dark fringe along the edge of a cut-out sprite.
+
+Capabilities: read, writeProject
+
+Takes the matte colour out of the partly transparent pixels along the edge of a picture (the white halo of a sprite cut from a white background, the dark line of one cut from black) and gives the pixels that stay off the colour of the nearest solid pixel; transparent pixels next to the shape take the shape's colour so a smooth filter does not blend a dark line in. The alpha is kept. The matte is found from the edge itself unless you give `matte`; a picture whose edge has no fringe comes back unchanged. Works on a PNG of the project or on a layer of an image document and writes a PNG (`out`), never the document. Result: the matte colour used, the edge and fringe pixel counts, the pixels changed, `$image` and nextSteps. assets.check_art offers it as the fix of fringe.partial and fringe.bleed.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `matte` | string | no | The colour the picture was cut out against, like "#ffffff". Default: estimated from the partly transparent edge pixels. |
+| `strength` | number | no | How much of the matte is taken out of the edge colours, and how far the rim moves: 1 all, 0 nothing. Default 1. |
+| `radius` | integer | no | How many pixels away to look for the solid colour next to an edge pixel; a wide soft edge needs 2 or 3. Default 1. |
+| `trimRim` | boolean | no | Also thin the 1 px opaque rim of the matte colour that sits against another colour (only when a matte is known). A deliberate outline in the matte colour is such a rim: pass false to keep it. Default true. |
+| `png` | string | no | A picture of the project to clean (PNG, JPG, BMP, TGA), project-relative. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document (ending in .image.json) that holds the layer `source`. Only read: the result goes to `out`. Path the command reads. |
+| `source` | any | no | A layer of the document `path`, by name or index path like "1/0": the layer is drawn alone and cleaned. Give this or `png`. |
+| `out` | string | no | The project-relative .png to write. Default with `png`: the same name with .clean.png (the source is not touched; pass the source's own path to replace it). Required with `source` unless `dryRun`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it exists and is not the source picture itself. Default false. |
+| `dryRun` | boolean | no | Work out the result and return it as $image (a temporary file) without writing anything. Default false. |
+
 ## `image.create` (modifies state)
 
 Since 0.16.0.
@@ -1674,6 +1697,29 @@ Shades the shape (the non-transparent pixels of the layer, or of the `selection`
 | `dither` | integer | no | Pixels of Bayer-dithered transition at the inner edge of each band (at most the band width). 0 or false = hard bands; true = 1. Default 0. |
 | `frame` | integer | no | Which frame of an animated document to change (0 = the first; default 0). A document with one frame has only frame 0. In a frame after the first the layer's cel is copied on write: the other frames keep what they show. |
 | `onion` | any | no | Preview only: ghost the neighbouring frames, tinted, under the frame in the returned picture. true, or {"before":1,"after":1,"opacity":0.4,"beforeColor":"#ff4040","afterColor":"#4080ff","loop":false}. Frames before are tinted red, frames after blue; the second frame away is half as strong, the third a third. Does not change the document or the bake. |
+
+## `image.remove_background` (modifies state)
+
+Not released yet (on main after 0.46.0).
+
+Make the flat background of a picture transparent.
+
+Capabilities: read, writeProject
+
+Keys out the background colour: pixels within `tolerance` (OKLab distance) of it become transparent, with an alpha ramp over `softness` beyond it, and the one-pixel rim that is a mix of the shape and the background gets the alpha of its mix and the shape's colour. Without `colour` it is the most common colour of the border, and the border must be near-flat (the error says so otherwise). With `contiguous` (default) only background that touches the border goes, so an eye of the same colour stays. A noisy or JPEG-blurred flat colour keys cleanly. Works on a PNG of the project or a layer of an image document and writes a PNG (`out`). Result: the colour used, the share of the border it covers, the share of the picture made transparent, `$image` and nextSteps.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `colour` | string | no | The background colour, like "#00ff00". Default: the most common colour of the picture's border. |
+| `tolerance` | number | no | How far from the colour (distance in OKLab: 0 the same, 1 black against white) a pixel may be and still be background. Default 0.1. |
+| `softness` | number | no | The width of the band beyond `tolerance` (same distance) where alpha goes from 0 to 1 instead of cutting. Default 0.05. |
+| `contiguous` | boolean | no | Only the background that touches the border is removed. False removes the colour everywhere (also holes inside the shape). Default true. |
+| `png` | string | no | A picture of the project to clean (PNG, JPG, BMP, TGA), project-relative. Give this or `source`. Path the command reads. |
+| `path` | string | no | The image document (ending in .image.json) that holds the layer `source`. Only read: the result goes to `out`. Path the command reads. |
+| `source` | any | no | A layer of the document `path`, by name or index path like "1/0": the layer is drawn alone and cleaned. Give this or `png`. |
+| `out` | string | no | The project-relative .png to write. Default with `png`: the same name with .clean.png (the source is not touched; pass the source's own path to replace it). Required with `source` unless `dryRun`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace `out` when it exists and is not the source picture itself. Default false. |
+| `dryRun` | boolean | no | Work out the result and return it as $image (a temporary file) without writing anything. Default false. |
 
 ## `image.resize` (modifies state)
 
