@@ -39,8 +39,9 @@ struct RigBoneFit {
     bool leaf = true;
     std::string
         chain;  // the name of the chain this bone belongs to (RigChain::name, or the template's own `tail` / `chain`); "" = a body bone
-    int chainIndex = 0;  // which of the chain's `count` strands (0-based), 0 for a bone with no chain
-    int segment = 0;     // 1-based position along its chain, 0 for a bone with no chain
+    int chainIndex =
+        0;  // which strand of the chain this bone is on (0-based, unique among the chain's strands: a mirrored chain numbers the `_r` ones after the `_l`); 0 for a bone with no chain
+    int segment = 0;  // 1-based position along its chain, 0 for a bone with no chain
     RigSource headSource = RigSource::Proportion;
     RigSource tailSource = RigSource::Proportion;
     std::vector<std::string>

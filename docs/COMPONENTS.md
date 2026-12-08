@@ -9180,6 +9180,28 @@ How each is drawn: images and vector art on the CPU as they are; a level on the 
 
 ## assets
 
+### `rig.add_chain` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. The skin has at most 64 bones: a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `part` | string | yes | The model part the chain hangs from (model.info lists the parts). |
+| `from` | string | no | The bone of the template the chain starts at (head for hair, spine_2 for a cape). Default root. |
+| `segments` | integer | no | Bones along one chain, 1 to 16. Default 4. |
+| `count` | integer | no | Chains spread around the part (a skirt, a cape's width), 1 to 32; per side with mirror. Default 1. |
+| `name` | string | no | What the chain is called: it starts its bones' names and names the SpringBones chain. Default: the part's name. |
+| `mirror` | boolean | no | Make a _l and a _r set mirrored across the symmetry plane (ears). Default false. |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
+
 ### `rig.bake` (modifies state)
 
 Since 0.16.0.
@@ -9264,6 +9286,23 @@ Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL 
 |---|---|---|---|
 | `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command reads. |
 | `fit` | boolean | no | Fit the template to the model for the report (evaluates the model). Default true. |
+
+### `rig.remove_chain` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Remove a chain that rig.add_chain added to a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Takes the chain called `name` out of the document's `chains` (rig.info lists them), fits the rig again and bakes it. A wrong name lists the chains the rig has. Example: {"path":"assets/models/hero.rig.json","name":"hair"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The chain's name (rig.info lists the chains). |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 
 ### `rig.templates`
 
