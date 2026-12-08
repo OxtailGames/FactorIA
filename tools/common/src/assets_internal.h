@@ -67,6 +67,11 @@ Result<ImportOutput> import_obj_text(const std::string& objText, const ImportReq
                                      const std::string* mtlText);
 Result<ImportOutput> import_fbx(const ImportRequest& request);
 Result<ImportOutput> import_video(const ImportRequest& request);
+// Converts the video `source` (mp4, mov, webm, ... anything ffmpeg reads) to the MPEG-1 video + MP2 audio program stream the engine
+// plays, written to `dest` (assets_video.cpp; the same call import_video makes). Needs ffmpeg (`set_video_ffmpeg` overrides the
+// lookup in tests): without it the error says how to install it or convert by hand. A frame rate MPEG-1 lacks gets a second try at
+// 30 fps; the picture is at most 1280 wide; the run is cut after 10 minutes. On failure `dest` is not left behind.
+Result<void> convert_video_to_mpg(const stdfs::path& source, const stdfs::path& dest);
 
 // ---- sprite sheets ---------------------------------------------------------------------------------------
 

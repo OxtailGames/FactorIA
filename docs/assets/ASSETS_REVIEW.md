@@ -236,7 +236,9 @@ The picture has one row per asset, with numbered tiles listed in `assets[].tiles
 on-screen size (shrunk, then magnified by whole steps so you see what a player sees). The result has `assets[]` (`palette`
 with the commonest colours, `measure`, `backgrounds`, `onScreen`, `scenes`, `rules`, `tiles`, `notes`), `set`, `style` (whether
 rules were applied, and any `problems` found in `style`), `picture` and `nextSteps`. The rules are the very ones
-`factoria validate` uses for the style, so a fix that clears one clears the other.
+`factoria validate` uses for the style, so a fix that clears one clears the other. A rule that is not `ok` carries a `hint` (the fix
+in words) and, when one command applies it, `fix`: `{command, args, label}`, the call a client can run for you (`label` is what its
+button says). Rules without such a command have only the `hint`.
 
 sky-hopper adopts it as the example: its `assets.json` `style` sets `texelsPerUnit` 1, `saturation` 0.3 to 0.9 and `ignore`s the two sheets that are baked at twice the size (`assets/crawler_sheet.png`,
 `assets/parts_atlas.png`). Its art was not repainted, and `factoria validate` is clean.

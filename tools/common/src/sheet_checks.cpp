@@ -4,9 +4,11 @@
 #include <cmath>
 #include <format>
 
-namespace fa::assets_detail {
+#include "fa/tooling/sheet_tools.h"
 
-double picture_difference(const Image& a, const Image& b) {
+namespace fa {
+
+double frame_difference(const Image& a, const Image& b) {
     if (a.rgba.size() != b.rgba.size() || a.rgba.empty()) return 0;
     double sum = 0;
     for (std::size_t i = 0; i < a.rgba.size(); i += 4) {
@@ -18,6 +20,10 @@ double picture_difference(const Image& a, const Image& b) {
     }
     return sum / (255.0 * double(a.rgba.size() / 4));
 }
+
+}  // namespace fa
+
+namespace fa::assets_detail {
 
 bool picture_is_empty(const Image& im) {
     for (std::size_t i = 3; i < im.rgba.size(); i += 4)
@@ -61,9 +67,9 @@ InkBox ink_box(const Image& im) {
 std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& frames, const std::string& label) {
     if (frames.size() < 3) return std::nullopt;
     double consecutive = 0;
-    for (std::size_t f = 1; f < frames.size(); ++f) consecutive += picture_difference(*frames[f - 1], *frames[f]);
+    for (std::size_t f = 1; f < frames.size(); ++f) consecutive += frame_difference(*frames[f - 1], *frames[f]);
     consecutive /= double(frames.size() - 1);
-    const double wrap = picture_difference(*frames.back(), *frames.front());
+    const double wrap = frame_difference(*frames.back(), *frames.front());
     if (wrap > 0.004 && wrap > 2.5 * consecutive)
         return std::format("The loop{} jumps: its last frame differs from the first {:.1f} times more than the frames "
                            "differ from each other, so a pop shows when it repeats. "

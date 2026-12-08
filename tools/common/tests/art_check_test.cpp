@@ -591,3 +591,31 @@ TEST_CASE("validate: a mistake in the style section is an error with its pointer
     CHECK(w[0].pointer == "/style/audio/loudnessLufs/musik");
     CHECK(w[0].hint.find("music") != std::string::npos);
 }
+
+TEST_CASE("ArtRule::to_json: the fix is written only when the rule has one and is not ok") {
+    ArtRule rule;
+    rule.rule = "fringe.partial";
+    rule.value = 0.3;
+    rule.threshold = 0.1;
+    rule.verdict = Verdict::Warn;
+    rule.message = "The edge has a light fringe.";
+    rule.hint = "Clean the edge.";
+
+    Json plain = rule.to_json();
+    CHECK(plain["hint"] == "Clean the edge.");
+    CHECK_FALSE(plain.contains("fix"));  // no rule fills it unless it has a command
+
+    rule.fix = ArtFix{"image.clean_edges", Json::object({{"path", "assets/hero.png"}}), "Remove the fringe"};
+    Json withFix = rule.to_json();
+    REQUIRE(withFix.contains("fix"));
+    CHECK(withFix["fix"]["command"] == "image.clean_edges");
+    CHECK(withFix["fix"]["args"]["path"] == "assets/hero.png");
+    CHECK(withFix["fix"]["label"] == "Remove the fringe");
+    CHECK(withFix["hint"] == "Clean the edge.");  // the text stays next to the command
+
+    rule.fix->args = Json();  // an args that is not an object is written as {}
+    CHECK(rule.to_json()["fix"]["args"].is_object());
+
+    rule.verdict = Verdict::Ok;  // like the hint, a rule that is ok shows no fix
+    CHECK_FALSE(rule.to_json().contains("fix"));
+}
