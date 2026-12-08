@@ -407,6 +407,10 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
                 ImGui::SetTooltip("Input '%s' no longer exists: restore it, or run %s again with the new path.",
                                   recipe->missing.front().c_str(), recipe->command.c_str());
         }
+        if (f.type == "texture") {
+            if (ImGui::MenuItem("Check art")) open_art_check(f.path);
+            at_track("proj:ctx:checkart");
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Delete...")) pb.deleteAsk = f.path;
         at_track("proj:ctx:delete");

@@ -121,6 +121,26 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
   from memory instead of its PNG on disk, and nothing is written until the gesture ends. The layers under the one being edited are
   composited once and reused for every frame of the gesture (the layers above it, and the whole picture when the edited layer is
   clipped or the onion skin is on, are drawn each time). The status line shows the last composite time in ms.
+- **Art tools.** The **Art tools** header in the side column (folded until opened) holds the actions that turn a rough picture into clean art;
+  every one acts on the selected layer, runs the command an AI would call and is ONE undo step:
+  - **Detect pixel grid** runs `image.detect_pixel_grid` and shows the cell size, the offset, the number of art pixels and the confidence, or
+    why no grid was found. It changes nothing. When it found a grid it offers **Snap to grid**, which makes the same indexed layer as
+    **To pixel art (auto)**.
+  - **To pixel art (auto)** runs `image.to_pixel_art` with `pixelSize` `auto`: it finds the grid, snaps the layer to it and writes the
+    palette-exact result into the indexed layer "pixel art" (the document needs a palette); the layer it came from is left as it was.
+    The **...** button next to it opens the search options (smallest and largest cell, the confidence below which no grid is reported).
+  - **Clean edges** (`image.clean_edges`) and **Remove background** (`image.remove_background`) write their result to a new layer above the
+    selected one (named "<layer> clean" / "<layer> keyed", its PNG in the document's `.layers` folder) and hide the layer they came from. They
+    are for a one-time fix of a finished picture; for a change that stays editable and follows every frame, add the `cleanEdges` or
+    `removeBackground` effect to the layer instead (the tooltips say so). They refuse a group, an adjustment and a document with frames.
+  - **Check art** bakes the document and opens the **Art check** window.
+- **Art check window.** It runs `assets.check_art` on one picture and lists every rule: error, warning or ok, with its message and, for a
+  rule that does not pass, its hint. A rule that carries a fix has a button named by the fix (for example "Remove the light halo"); a click
+  runs the fix's own command with its own arguments (`image.clean_edges` writes `<name>.clean.png` next to the picture and leaves the
+  original alone), the window moves to the picture the fix wrote, and checks it again. **Check again** repeats the check after you changed
+  the picture. The window also opens from **Check art** in the right-click menu of a texture in the Project panel.
+- **Field help.** The inspector's `cleanEdges` and `removeBackground` effect fields show their doc string (the one of the command's property) as
+  a tooltip.
 
 ## Vector panel
 
