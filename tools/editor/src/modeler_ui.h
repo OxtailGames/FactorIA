@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -46,6 +47,29 @@ struct ModelerUi {
     // ---- parameters
     std::string textKey, text;  // the text field being typed in (its key) and what it holds
     bool overwriteBaked = false;
+    // The "bind to a knob" popup of a parameter (modeler_knobs_panel.cpp).
+    int bindIndex = 0;  // the entry of a list the knob feeds (0 = x, 1 = y, 2 = z)
+    double bindScale = 1, bindOffset = 0;
+
+    // ---- knobs and variants (modeler_knobs_panel.cpp)
+    std::string knobText, knobTextKey;  // the text knob being typed in (its key) and what it holds
+    std::string knobPendingName;  // a colour knob changed and not yet written (written when the mouse is released)
+    Json knobPending;             // ...and the value it will get
+    bool knobNewOpen = false;     // the "+ Knob" form
+    std::string knobNewName, knobNewDoc, knobNewText;
+    int knobNewType = 0;  // 0 number, 1 switch, 2 colour, 3 text
+    double knobNewDefault = 1, knobNewMin = 0, knobNewMax = 10;
+    bool knobNewRange = true, knobNewBool = false;
+    float knobNewColour[3] = {1.0f, 1.0f, 1.0f};
+    std::string knobFormError;  // what the last "Add knob" got refused for
+    bool variantsOpen = false;  // the "Variants..." form
+    int variantsCount = 4, variantsSeed = 1;
+    std::map<std::string, bool> variantsVary;  // knob name -> varies (absent: every knob but a switch)
+    bool variantsOverwrite = false;
+    int variantsStage = 0;                   // 0 idle, 1 model.variants running, 2 review.sheet running
+    std::string variantsDoc, variantsLabel;  // the document the run is for, and what its sheet is called
+    std::string variantsMessage;
+    bool variantsBad = false;
 
     // ---- the last model.check
     Json check;

@@ -116,6 +116,9 @@ double ChildCommandJob::elapsed_seconds() const {
 }
 
 std::optional<ChildCommandOutcome> ChildCommandJob::take_result() {
+    // The thread publishes the result first and clears running_ last: a result is handed over only once running_ is false, so a
+    // start() right after take_result() never finds the job still "running".
+    if (running_.load()) return std::nullopt;
     std::lock_guard<std::mutex> lock(mu_);
     if (!result_) return std::nullopt;
     std::optional<ChildCommandOutcome> out = std::move(result_);

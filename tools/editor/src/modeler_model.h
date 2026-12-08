@@ -60,6 +60,18 @@ struct ModelerRow {
     std::size_t childCount = 0;
 };
 
+// One {"$knob": name, scale?, offset?} reference found in a field of a node (docs/MODELING.md, "Knobs").
+struct ModelerBinding {
+    std::string
+        param;  // "size" (the whole field) or "size/0" (one entry of a list): what model.edit bind and unbind take
+    std::string knob;
+    double scale = 1, offset = 0;
+};
+// Every reference in the value of the node's field `key`: the value itself, or an entry of a list. Empty: the field is a plain value.
+std::vector<ModelerBinding> modeler_bindings(const Json& fieldValue, const std::string& key);
+// "width" / "width x 0.6 + 0.1": the reference in words, for the panel.
+std::string modeler_binding_text(const ModelerBinding& b);
+
 class ModelerModel {
 public:
     ModelerModel(std::string projectDir, ModelerCommandFn call);
@@ -116,6 +128,29 @@ public:
     // The document's own fields: materials, uv, gameReady... (model.edit op document).
     ModelerEditOutcome set_document_field(const std::string& key, const Json& value, const std::string& label = "");
 
+    // ---- knobs (docs/MODELING.md, "Knobs"): each edit is ONE model.edit call and one undo step ---------------------------
+    // The knobs the file declares, in document order (null when no valid document is open).
+    const std::vector<ModelKnob>* knobs() const;
+    // The default of the knob as the viewport shows it: the value being dragged, else the file's (null for a name no knob has).
+    Json shown_knob_default(const std::string& name) const;
+    // The value the field `key` of the node has once the knobs are replaced by their values (what the viewport evaluates, the
+    // live value of a dragged knob included): null when the node or the field is unknown. It is read from the evaluated document
+    // (fa::parse_model_doc), not computed here.
+    Json resolved_field(const std::string& pointer, const std::string& key) const;
+    // model.edit op knob: adds the knob or merges `values` ({default, min, max, step, choices, doc}; a null value removes a field).
+    // The panel's slider writes {default: v}; the per-asset value is what model.bake {knobs} records, not this.
+    ModelerEditOutcome set_knob(const std::string& name, const Json& values, const std::string& label = "");
+    // model.edit op remove_knob: refused (nothing written) while a node still refers to the knob.
+    ModelerEditOutcome remove_knob(const std::string& name);
+    // model.edit op bind: the field `param` ("size" or "size/0") of the node (an id or a pointer) now takes the knob's value.
+    ModelerEditOutcome bind_param(const std::string& target, const std::string& param, const std::string& knob,
+                                  std::optional<double> scale = std::nullopt,
+                                  std::optional<double> offset = std::nullopt);
+    // Writes the value the reference gives now in its place (a model.edit set of the field): the field is a plain value again.
+    ModelerEditOutcome unbind_param(const std::string& pointer, const std::string& param);
+    // The arguments of model.variants for the open document (the panel runs it in a child factoria; tests call it in process).
+    Json variants_args(int count, std::uint64_t seed, const std::vector<std::string>& vary, bool overwrite) const;
+
     // ---- a slider being dragged ----------------------------------------------------------------------------------------
     // Shows `values` on the node in the viewport without writing the file. clear_live() goes back to the file's contents.
     void set_live(const std::string& pointer, const Json& values);
@@ -167,6 +202,7 @@ private:
     // Runs a command as ONE undo step over the document file.
     ModelerEditOutcome run(const std::string& label, const std::function<CommandResult()>& body);
     Json edit_args(const std::string& op) const;
+    const ModelDoc* shown_doc() const { return liveDoc_ ? &*liveDoc_ : doc(); }
     Json eval_source() const;  // the JSON the viewport evaluates: the file's, or the live overlay
     void start_job();
     void collect();
@@ -188,6 +224,8 @@ private:
     // the live overlay
     std::string livePointer_;
     Json liveJson_;
+    std::optional<ModelDoc>
+        liveDoc_;  // liveJson_ read as a document (null when it does not read): what the panel shows of a dragged value
 
     // evaluation
     bool async_ = true;
