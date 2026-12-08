@@ -47,8 +47,10 @@ Result<void> gltf_check(cgltf_data* data, std::string_view path);
 
 // Reads the five extensions of `m` into `out` (a material without them gives the defaults). A value outside its range, or not a
 // number, is clamped (NaN becomes the default) and says so in `warnings`: "<what>: ior 7 is outside 1..3, clamped to 3". `what`
-// names the file and the material, e.g. "assets/car.glb: material 'paint'".
+// names the file and the material, e.g. "assets/car.glb: material 'paint'". With `data` (the file `m` belongs to) it also reads the hair
+// factors of the material's extras ({"factoriaHair": {"strength", "shift", "secondaryShift", "secondaryColor", "wrap", "flowMap"}},
+// the same ranges and the same clamp with a report); without it the hair stays off.
 void read_material_layers(const cgltf_material& m, const std::string& what, MaterialLayers& out,
-                          std::vector<std::string>& warnings);
+                          std::vector<std::string>& warnings, const cgltf_data* data = nullptr);
 
 }  // namespace fa

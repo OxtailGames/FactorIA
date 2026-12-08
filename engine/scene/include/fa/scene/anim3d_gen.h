@@ -1,5 +1,5 @@
 // Clip generators for rig.bake skeletons (docs/ANIMATION.md, "Generators"): a walk or run cycle from stride parameters, the gaits of
-// a quadruped (walk, trot, gallop), idle breathing, swings of tails and chains, and hit reactions. The result is an ordinary
+// a quadruped (walk, trot, gallop), idle breathing, swings of tails and chains, hit reactions, and the whole-body actions (jump, attack, crouch, death, fall). The result is an ordinary
 // Anim3DClip (anim3d.h), written to a `*.anim.json` by `anim3d.generate`, that the user can then edit key by key.
 //
 // HOW A GAIT IS MADE. Every foot follows a path: in stance it stays still on the ground (relative to the ground it moves back at the
@@ -21,7 +21,7 @@
 
 namespace fa {
 
-// The generator kinds: walk, run, trot, gallop, idle, swing, hit.
+// The generator kinds: walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall (plus the later groups).
 const std::vector<std::string>& anim3d_generator_kinds();
 // The catalog for docs and tools: [{kind, doc, templates, params: [{name, doc, default, min, max}]}].
 Json anim3d_generator_catalog();

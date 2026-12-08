@@ -65,7 +65,7 @@ the rotation gizmo and the IK handles in a 3D viewport of the posed model are th
 | Command | What it does |
 |---|---|
 | `anim3d.generators {}` | The catalog of generators with every parameter's doc, default and range. |
-| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing` or `hit`; `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
+| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death` or `fall`; `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
 | `anim3d.create {path, duration, loop?, rotation?, rig?, doc?, overwrite?}` | An empty clip, to fill with `anim3d.set_keys`. |
 | `anim3d.set_keys {path, bone, channel?, keys, duration?, rig?}` | Adds or replaces keys (within 1e-4 s of an existing key replaces it) of one bone's channel; with `rig` the bone must exist. The whole clip is checked before it is written, so a refused edit leaves the file untouched. |
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
@@ -189,6 +189,11 @@ error with "did you mean", and the clip's `generated` records the kind and every
 | `idle` | humanoid, bird, quadruped | Breathing, a slow weight shift and a swaying tail; the feet do not move. |
 | `swing` | any rig with those bones | A tail, tentacle, antenna or chain swinging (`bones`, `period`, `amplitude`, `lag`, `growth`...). |
 | `hit` | humanoid, bird, quadruped | A hit reaction: the torso recoils from `fromAngle`, the head lags, everything settles; plays once and sends `event`. |
+| `jump` | humanoid, bird, quadruped | A jump in place: crouch (`anticipation`, `crouch`), a push, an arc of `height` and a landing with the feet planted by IK. Events `takeoff` and `land`; contacts before the take-off and after the landing. Plays once. |
+| `attack` | humanoid, bird, quadruped | `variant` `chop` (a humanoid arm rises and comes down, an overhead strike) or `lunge` (the body reaches forward and the head snaps down: a wolf's bite, a bird's peck; a humanoid thrusts an arm). `reach`, `speed`, `side`; the `event` (default `hit`) is at the strike frame. Feet planted all the way; plays once. |
+| `crouch` | humanoid, bird, quadruped | Down and hold with the feet planted (`depth`, `lean`, a slow `breath`): a loop of the held pose, or with `lowering` above 0 a descent that plays once and holds. |
+| `death` | humanoid, bird, quadruped | The knees buckle and the body tips over (`direction`: forward, backward, left or right; a quadruped and a bird fall on their side) and ends lying `lieHeight` above the ground plane (y = 0); a bird folds its wings. Plays once; the `event` (default `impact`) is when the body reaches the ground. |
+| `fall` | humanoid, bird, quadruped | An airborne loop: the limbs flail softly (`flail`), the arms go up (`armRaise`, humanoid), the wings open (bird). |
 
 A gait is built from foot paths, not from joint angles: each foot stands still on the ground in stance (relative to the ground it
 moves back at the walking speed), lifts, passes the body and lands one `strideLength` further; the pelvis follows a bounce curve
@@ -198,7 +203,7 @@ move at for the feet to stand still on the floor. Stride, cadence and duty (the 
 feet leave the ground, a run) default to values proportional to the leg length of the rig, so a giant and a dwarf each get a fitting
 stride. The arms swing against the legs (`armSwing`, `elbowBend`), the torso leans and twists (`lean`, `twist`), the hips sway
 (`hipSway`) and the tail follows (`tailSwing`). A `footstep` event (`footstepEvent`, empty = none) is sent when a foot lands, with
-`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it.
+`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it. `jump`, `attack`, `crouch` and `death` plant the feet with the same solver as a gait, so a foot named in `contacts` stays where it rests while the contact lasts; `death` is not planted once the body tips over. These five kinds are made for the humanoid, bird and quadruped templates; any other template gets an error that names them.
 
 Example: `factoria call anim3d.generate '{"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.6}}'`
 writes `anim/hero_walk.anim.json` (the default `out` is `anim/<rig file name without .rig.glb>_<kind>.anim.json`).

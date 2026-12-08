@@ -47,7 +47,12 @@ Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, co
                         while (v - p < -180.0f) v += 360.0f;
                         return v;
                     };
-                    e = {wrap(e.x, prev.x), wrap(e.y, prev.y), wrap(e.z, prev.z)};
+                    // Near a pitch of 90 degrees (x, y, z) and (180 - x, y + 180, z + 180) are the same rotation: take the
+                    // triple closer to the previous key, so linear keys do not swing through the other one.
+                    const Vec3 same{wrap(e.x, prev.x), wrap(e.y, prev.y), wrap(e.z, prev.z)};
+                    const Vec3 other{wrap(180.0f - e.x, prev.x), wrap(e.y + 180.0f, prev.y),
+                                     wrap(e.z + 180.0f, prev.z)};
+                    e = length_sq(other - prev) < length_sq(same - prev) ? other : same;
                 }
                 prev = e;
                 ClipKey key;
