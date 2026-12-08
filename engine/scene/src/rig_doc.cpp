@@ -535,7 +535,12 @@ Result<RigDoc> parse_rig_doc(const Json& json, std::string_view file, std::vecto
                         return;
                     }
                     if (!f->is_string())
-                        r.err(at + "/" + key, std::string(key) + " must be text, got " + describe_json_value(*f), "");
+                        r.err(at + "/" + key, std::string(key) + " must be text, got " + describe_json_value(*f),
+                              std::string("Write it as a string, e.g. \"") + key + "\": \"" +
+                                  (std::string(key) == "from"   ? "head"
+                                   : std::string(key) == "name" ? "ponytail"
+                                                                : "hair") +
+                                  "\".");
                     else
                         out = f->get<std::string>();
                 };

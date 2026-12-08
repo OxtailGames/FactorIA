@@ -210,6 +210,21 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
             for (std::size_t b = 0; b < nb; ++b) {
                 const int m = fit.find(mirror_name(fit.bones[b].name));
                 boneMirror[b] = m >= 0 ? m : int(b);
+                // a strand with no side (a skirt, a cape): the strand of the same chain and segment whose head is its reflection
+                const RigBoneFit& cb = fit.bones[b];
+                if (cb.secondary && cb.side.empty()) {
+                    const Vec3 want{2 * plane - cb.head.x, cb.head.y, cb.head.z};
+                    float bestD = 1e30f;
+                    for (std::size_t c = 0; c < nb; ++c) {
+                        const RigBoneFit& o = fit.bones[c];
+                        if (!o.secondary || o.chain != cb.chain || o.segment != cb.segment) continue;
+                        const float d = length_sq(o.head - want);
+                        if (d < bestD) {
+                            bestD = d;
+                            boneMirror[b] = int(c);
+                        }
+                    }
+                }
             }
             const bool fromLeft = e.from == "l";  // character-left is +X
             const float reach = std::max(diag * 0.02f, tol);

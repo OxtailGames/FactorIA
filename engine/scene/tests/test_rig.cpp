@@ -594,6 +594,20 @@ TEST_CASE("rig chains: the document lists every mistake of a chain with a pointe
     CHECK(dup);
     CHECK(budget);
 
+    // a chain cannot take the name of the template's own chain (`tail` on a quadruped)
+    RigDoc q = rig(R"({"format":"factoria.rig/1","model":"p.model.json","template":"quadruped","chains":[
+        {"part":"tail","from":"root"},{"name":"tail","part":"hair"},{"name":"mane","part":"hair"}]})");
+    bool autoName = false, named = false, mane = false;
+    for (const RigIssue& i : rig_check_doc(q)) {
+        const bool tail = i.message.find("'tail'") != std::string::npos && i.hint.find("Choose another `name`") == 0;
+        autoName = autoName || (i.pointer == "/chains/0/part" && tail);
+        named = named || (i.pointer == "/chains/1/name" && tail);
+        mane = mane || i.pointer == "/chains/2/name";
+    }
+    CHECK(autoName);
+    CHECK(named);
+    CHECK_FALSE(mane);
+
     // it round-trips
     RigDoc ok = rig(
         chains_doc(R"([{"name":"fringe","part":"hair","from":"head","segments":3,"count":2,"mirror":true}])").c_str());
@@ -684,4 +698,23 @@ TEST_CASE("rig chains: hair hangs down from the head, a skirt is a ring, ears mi
     REQUIRE_FALSE(missing.ok());
     CHECK(missing.error().message.find("/chains/0/part") != std::string::npos);
     CHECK(missing.error().hint.find("hair") != std::string::npos);
+}
+
+TEST_CASE("rig chains: chain bones are found by role index and side, and the bone they hang from is no leaf") {
+    const ModelBuild b = build(kStyled);
+    RigDoc d = rig(chains_doc(R"([{"part":"hair","from":"head","segments":3},
+        {"name":"ear","part":"ear","from":"head","segments":2,"mirror":true}])")
+                       .c_str());
+    auto f = fit_rig(d, b.data);
+    REQUIRE_MESSAGE(f.ok(), (f.ok() ? std::string() : f.error().to_string()));
+    const RigBoneFit& h2 = f->bones[std::size_t(f->find("hair_0_2"))];
+    CHECK(h2.role == "chain");
+    CHECK(h2.index == 2);
+    CHECK(h2.segment == 2);
+    const RigBoneFit& e = f->bones[std::size_t(f->find("ear_0_1_r"))];
+    CHECK(e.side == "r");
+    CHECK(f->bones[std::size_t(f->find("ear_0_1_l"))].side == "l");
+    CHECK(e.chainIndex > f->bones[std::size_t(f->find("ear_0_1_l"))].chainIndex);
+    CHECK_FALSE(f->bones[std::size_t(f->find("head"))].leaf);
+    CHECK(f->bones[std::size_t(f->find("hand_l"))].leaf);
 }

@@ -431,6 +431,23 @@ TEST_CASE(
     CHECK(back->skins[0].joints.size() == 22);
 }
 
+TEST_CASE("rig.add_chain: a part called like the template's own chain gets another chain name") {
+    AssetsProject p;
+    write_all(p.file(kModel), R"({"format":"factoria.model/1","nodes":[
+      {"op":"box","size":[0.6,0.4,1.0],"position":[0,0.6,0],"part":"body"},
+      {"op":"box","size":[0.1,0.1,0.6],"position":[0,0.6,-0.8],"part":"tail"}]})");
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "quadruped"}, {"bake", false}});
+    const Json r = p.ok("rig.add_chain", {{"path", kRig}, {"part", "tail"}, {"from", "root"}, {"bake", false}});
+    CHECK(r["chain"]["name"] == "tail_2");
+    // a second chain of the same part skips the name the document already uses
+    const Json r3 = p.ok("rig.add_chain", {{"path", kRig}, {"part", "tail"}, {"from", "root"}, {"bake", false}});
+    CHECK(r3["chain"]["name"] == "tail_3");
+    const CommandResult named =
+        p.call("rig.add_chain", {{"path", kRig}, {"part", "body"}, {"name", "tail"}, {"bake", false}});
+    REQUIRE_FALSE(named.ok);
+    CHECK(named.error.dump().find("Choose another `name`") != std::string::npos);
+}
+
 TEST_CASE("project.validate: a rig document with mistakes is an error per issue; one not baked yet is a warning") {
     AssetsProject p;
     write_all(p.file(kModel), kPerson);
