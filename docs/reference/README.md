@@ -17,6 +17,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [ParticleEmitter](components/2d.md#particleemitter): Emits short-lived particles (smoke, sparks, explosions, fire, trails).
 - [ShadowCaster2D](components/2d.md#shadowcaster2d): Makes this entity block the light of Light2D entities with castShadows, like a solid tile of a Tilemap with occludesLight does, but for a sprite, a moving character, a prop or any shape. _Since 0.34.0._
 - [Shape2D](components/2d.md#shape2d): Untextured 2D primitive for prototypes, UI panels and debug visuals.
+- [SpringBones2D](components/2d.md#springbones2d): Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. _Not released yet._
 - [Sprite](components/2d.md#sprite): Draws a textured (or solid color) quad.
 - [SpriteAnimator](components/2d.md#spriteanimator): Flipbook animation over a grid sprite sheet.
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
@@ -42,6 +43,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [RealtimeGI](components/3d.md#realtimegi): Realtime global illumination: a grid of probes over an axis-aligned box of the world (centred on the entity's world position + `offset`, `size` and `spacing` as LightProbeGroup) that the renderer captures a few at a time while the game runs. _Since 0.33.0._
 - [ReflectionProbe](components/3d.md#reflectionprobe): Captures the scene around this entity into a small map (an octahedral image: the six directions of a cube unfolded onto a square) with its blurry versions for rough surfaces and the diffuse light as nine spherical harmonics, and keeps it in the engine's probe atlas. _Since 0.33.0._
 - [ScatterRule](components/3d.md#scatterrule): The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of the entity named by `terrain`'s) with instances: which meshes, how dense, on which slopes, heights and painted layers. _Since 0.35.0._
+- [SpringBones](components/3d.md#springbones): Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. _Not released yet._
 - [Terrain](components/3d.md#terrain): A large landscape: a heightmap drawn as a mesh that coarsens with distance, painted with up to 8 material layers weighted by splat maps, with holes (caves, wells) and an automatic collider. _Since 0.35.0._
 
 ### [Audio](components/audio.md)

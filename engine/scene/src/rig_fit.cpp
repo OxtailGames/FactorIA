@@ -647,6 +647,8 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
         b.role = w.t.role;
         b.index = w.t.index;
         b.side = w.t.side;
+        b.chain = w.t.chain;
+        b.segment = w.t.chain.empty() ? 0 : w.t.index;
         b.parent = w.t.parent;
         b.parentIndex = w.parentIdx;
         b.head = w.head;

@@ -91,13 +91,14 @@ Json extras_json(const cgltf_data* data, const cgltf_extras& extras) {
     return out.is_discarded() ? Json() : out;
 }
 
-// rig.bake's bone triple and rest direction (rig_glb.cpp): extras {role, index, side, axis, length}.
+// rig.bake's bone triple and rest direction (rig_glb.cpp): extras {role, index, side, chain, axis, length}.
 void read_node_extras(const cgltf_data* data, const cgltf_node& n, SkelNode& out) {
     const Json x = extras_json(data, n.extras);
     if (!x.is_object()) return;
     if (auto it = x.find("role"); it != x.end() && it->is_string()) out.role = it->get<std::string>();
     if (auto it = x.find("index"); it != x.end() && it->is_number_integer()) out.roleIndex = it->get<int>();
     if (auto it = x.find("side"); it != x.end() && it->is_string()) out.side = it->get<std::string>();
+    if (auto it = x.find("chain"); it != x.end() && it->is_string()) out.chain = it->get<std::string>();
     if (auto it = x.find("length"); it != x.end() && it->is_number()) out.length = it->get<float>();
     if (auto it = x.find("axis"); it != x.end() && it->is_array() && it->size() == 3 && (*it)[0].is_number() &&
                                   (*it)[1].is_number() && (*it)[2].is_number())

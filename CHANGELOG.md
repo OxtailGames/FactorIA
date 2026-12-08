@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.46](chang
 
 ## Unreleased
 
+- **Chain and spring types (M82).** The shared base of the secondary motion packages: `RigChain` and `RigDoc::chains` (the types of `rig.add_chain`), `RigBoneFit::chain`, the glTF node extras `"chain"` read into `SkelNode::chain` and written by `rig.bake` (the bones of the whole-model `tail` and `chain` templates carry their template's name), the skin's bone sets as `RigBoneSet` (a 128-bit set instead of 64 bits, the same weights), and the components `SpringBones` and `SpringBones2D` with their fields, defaults and doc strings. They are registered and saved, but nothing simulates them yet: a scene that has them draws as before.
+
 ## 0.47.0
 
 Cleaner art from rough sources (M81): `image.detect_pixel_grid` and `image.to_pixel_art {pixelSize: "auto"}` turn upscaled or blurred pixel art back into clean cells, `image.clean_edges` and `image.remove_background` take the halo and a flat background off a cut-out (and `assets.check_art` offers them as a `fix`), `image.sheet_from_video` and `image.sheet_fix` make an even, looping sprite sheet from a video or a rough sheet, `vector.trace` turns a flat picture into an SVG, model documents get `knobs` and `model.variants` with a review sheet to pick from, and `assets.directions_from_image` draws every facing of a character from one illustration and says how far each one drifted. The editor has buttons for all of it and the AI guide a recipe (9.23.1).

@@ -12,6 +12,7 @@
 #pragma once
 
 #include <optional>
+#include <bitset>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,6 +28,13 @@ inline constexpr const char* kRigDocFormat = "factoria.rig/1";
 inline constexpr const char* kRigDocSuffix = ".rig.json";
 inline constexpr std::size_t kRigMaxBones =
     64;  // joints one glTF skin may have for the renderer (render3d skinning palette)
+// The size of the bone sets the skin computation works with (RigBoneSet, rig_skin.cpp). It is already larger than kRigMaxBones so the
+// renderer's limit can grow (to 128) without touching the skin code again.
+inline constexpr std::size_t kRigBoneCapacity = 128;
+using RigBoneSet = std::bitset<kRigBoneCapacity>;  // a set of bones by index (which bones a part's vertices may follow)
+// What a chain may have: segments per chain and chains per `count` (a skirt, the width of a cape).
+inline constexpr int kRigChainMaxSegments = 16;
+inline constexpr int kRigChainMaxCount = 32;
 
 // One problem of a document: where (a JSON pointer such as "/options/spine"), what is wrong, and how to fix it.
 struct RigIssue {
@@ -69,6 +77,22 @@ struct RigGenericBone {
     std::string pointer;             // "/bones/2"
 };
 
+// A chain of bones that hangs off a model part and swings (hair, a tail, a cape, a skirt, ears): `rig.add_chain` records it in the document's
+// `chains` and `rig.fit` places its bones along the part, from the `from` bone towards the part's far end. The bones are named
+// `<name>_<chain>_<segment>` (`hair_0_2`), have the role `chain`, and carry the chain name in RigBoneFit::chain and in the .glb node extras
+// (SkelNode::chain), so SpringBones (spring_bones.h) can find them.
+struct RigChain {
+    std::string
+        name;  // what the chain is called ("hair", "cape"); "" = the part's name. Names the bones and the SpringBones chain
+    std::string part;  // the model part the chain hangs from; its vertices are weighted to the chain's bones
+    std::string
+        from;  // the bone the chain starts at (the head for hair); the first chain bone is its child. "" = the root
+    int segments = 4;     // bones along one chain, 1 to kRigChainMaxSegments
+    int count = 1;        // chains spread around the part (a skirt, the width of a cape), 1 to kRigChainMaxCount
+    bool mirror = false;  // make `_l` / `_r` pairs mirrored across the symmetry plane (ears); `count` is then per side
+    std::string pointer;  // "/chains/0": where the document says it
+};
+
 struct RigDoc {
     std::string doc;    // what the rig is for
     std::string model;  // the model document it fits, project-relative (*.model.json)
@@ -83,6 +107,8 @@ struct RigDoc {
     RigSkinSettings skin;    // how the .glb binds vertices to bones (rig_skin_doc.h): the method per part and the edits
     std::string outputPath;  // where rig.bake writes the .glb; "" = next to the document
     std::vector<RigGenericBone> bones;  // generic only
+    std::vector<RigChain>
+        chains;  // chains of swinging bones added with rig.add_chain (empty = the template's bones only)
     int optionInt(std::string_view key, int fallback) const;
     std::string optionString(std::string_view key, std::string_view fallback) const;
     bool optionBool(std::string_view key, bool fallback) const;

@@ -10,8 +10,8 @@
 
 namespace fa::rig_skin_detail {
 
-void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const std::vector<Seg>& bones,
-                 double locality, std::vector<Infl>& out, VoxelStats& stats) {
+void solve_voxel(const Weld& weld, const std::vector<RigBoneSet>& mask, const std::vector<Seg>& bones, double locality,
+                 std::vector<Infl>& out, VoxelStats& stats) {
     const std::size_t nn = weld.nodes();
     out.assign(nn, {});
     if (nn == 0 || bones.empty()) return;
@@ -76,18 +76,18 @@ void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const
     for (char c : walk) voxels += c ? 1u : 0u;
     stats.voxels = voxels;
 
-    const std::uint64_t allBones = ~std::uint64_t(0) >> (64 - std::min<std::size_t>(64, bones.size()));
+    const RigBoneSet allBones = all_bones(bones.size());
     std::vector<std::size_t> nodeVoxel(nn);
-    std::vector<std::uint64_t> owner(total, 0);
+    std::vector<RigBoneSet> owner(total);
     for (std::size_t j = 0; j < nn; ++j) {
         int x, y, z;
         cell(weld.pos[j], x, y, z);
         nodeVoxel[j] = index(x, y, z);
-        owner[nodeVoxel[j]] |= mask[j] ? mask[j] : allBones;
+        owner[nodeVoxel[j]] |= mask[j].any() ? mask[j] : allBones;
     }
     std::vector<std::size_t> ownerList;
     for (std::size_t v = 0; v < total; ++v)
-        if (owner[v]) ownerList.push_back(v);
+        if (owner[v].any()) ownerList.push_back(v);
 
     struct Item {
         float d;
@@ -102,7 +102,7 @@ void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const
         float dmin = kInf;
         std::vector<float> seedD;
         for (std::size_t v : ownerList)
-            if (owner[v] >> bone & 1) {
+            if (owner[v].test(bone)) {
                 const float d = std::sqrt(seg_dist2(centre(v), bones[bone]));
                 seeds.push_back(v);
                 seedD.push_back(d);
@@ -140,8 +140,8 @@ void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const
                     }
         }
         for (std::size_t j = 0; j < nn; ++j) {
-            const std::uint64_t m = mask[j] ? mask[j] : allBones;
-            if ((m >> bone & 1) && dist[nodeVoxel[j]] < kInf)
+            const RigBoneSet& m = mask[j].any() ? mask[j] : allBones;
+            if (m.test(bone) && dist[nodeVoxel[j]] < kInf)
                 nodeDist[j].push_back({std::uint16_t(bone), dist[nodeVoxel[j]]});
         }
     }
@@ -150,10 +150,10 @@ void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const
         if (nodeDist[j].empty()) continue;
         float dmin = kInf;
         for (const auto& e : nodeDist[j]) dmin = std::min(dmin, e.second);
-        const std::uint64_t m = mask[j] ? mask[j] : allBones;
+        const RigBoneSet& m = mask[j].any() ? mask[j] : allBones;
         float eu = kInf;
         for (std::size_t bone = 0; bone < bones.size(); ++bone)
-            if (m >> bone & 1) eu = std::min(eu, seg_dist2(weld.pos[j], bones[bone]));
+            if (m.test(bone)) eu = std::min(eu, seg_dist2(weld.pos[j], bones[bone]));
         const float r = std::max(2.5f * h, 1.2f * std::sqrt(eu)) / float(loc);
         for (const auto& e : nodeDist[j]) {
             const float f = std::max(0.0f, 1.0f - (e.second - dmin) / r);

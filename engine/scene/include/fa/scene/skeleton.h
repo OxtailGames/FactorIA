@@ -28,8 +28,10 @@ struct SkelNode {
     // From the node's `extras` (a rig.bake .glb writes them, docs/RIGGING.md): which bone of a template this is, and where
     // it points at rest. `role` is "" for a node that is not a rig bone.
     std::string role;
-    int roleIndex = 0;    // 1-based among the bones of the role and side; 0 = the only one
-    std::string side;     // "", "l" or "r"
+    int roleIndex = 0;  // 1-based among the bones of the role and side; 0 = the only one
+    std::string side;   // "", "l" or "r"
+    std::string
+        chain;  // the chain of swinging bones this node belongs to (hair, tail, cape: extras "chain"); "" = not in a chain
     Vec3 axis{0, 0, 0};   // unit vector from the bone's head to its tail in the model's rest pose; (0,0,0) = not stored
     float length = 0.0f;  // distance from the head to the tail at rest; 0 = not stored
 };

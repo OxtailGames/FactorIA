@@ -33,6 +33,8 @@ struct Hint {
 struct TBone {
     std::string name, role, side, parent;
     int index = 0;
+    std::string
+        chain;  // the chain this bone belongs to (the name of a whole-model `tail` / `chain` template); "" = a body bone
     Vec3
         prop{};  // default head as proportions of the model's bounds: x = signed fraction of the width from the symmetry plane (+ = character-left),
                  // y = fraction of the height, z = fraction of the depth from the back (0) to the front (1)
