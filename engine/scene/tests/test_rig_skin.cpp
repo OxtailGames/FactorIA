@@ -383,8 +383,7 @@ TEST_CASE("rig skin: a skirt's vertices follow their nearest chain and a leg doe
     // four strands are all used
     std::set<int> used;
     for (std::uint32_t v : skirt)
-        if (is_chain_bone(s, s.strongest(v)))
-            used.insert(s.fit.bones[std::size_t(s.strongest(v))].chainIndex);
+        if (is_chain_bone(s, s.strongest(v))) used.insert(s.fit.bones[std::size_t(s.strongest(v))].chainIndex);
     CHECK(used.size() == 4);
 }
 

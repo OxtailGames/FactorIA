@@ -133,6 +133,8 @@ std::vector<RigBoneInfo> rig_template_bones(const RigDoc& doc) {
         i.parent = b.parent;
         i.index = b.index;
         i.leaf = !parents.count(b.name);
+        i.chain =
+            b.chain.empty() && b.role == "tail" ? std::string("tail") : b.chain;  // the tail of a body is a chain too
         out.push_back(std::move(i));
     }
     return out;
@@ -174,7 +176,9 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
         }
     }
     std::size_t chainBones = 0;
-    std::set<std::string> takenNames(names.begin(), names.end()), chainNames;
+    std::set<std::string> takenNames(names.begin(), names.end()), chainNames, templateChains;
+    for (const RigBoneInfo& b : bones)
+        if (!b.chain.empty()) templateChains.insert(b.chain);
     for (const RigChain& c : doc.chains) {
         chainBones += std::size_t(rig_chain_bone_count(c));
         if (!c.from.empty() && std::find(names.begin(), names.end(), c.from) == names.end())
@@ -183,6 +187,15 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
                                   "', which is not a bone of the " + doc.templateName + " rig",
                               did_you_mean(c.from, names)});
         const std::string cname = rig_chain_name(c);
+        if (templateChains.count(cname)) {
+            issues.push_back({c.pointer + (c.name.empty() ? "/part" : "/name"),
+                              "the chain name '" + cname + "' is the name of the " + doc.templateName +
+                                  " template's own chain, so the bones of both would share it",
+                              "Choose another `name` for this chain (taken: " +
+                                  join(std::vector<std::string>(templateChains.begin(), templateChains.end()), ", ") +
+                                  ")."});
+            continue;
+        }
         if (!chainNames.insert(cname).second)
             issues.push_back({c.pointer + (c.name.empty() ? "/part" : "/name"), "two chains are called '" + cname + "'",
                               "Give each chain its own `name` (the second one of a part needs one): it starts its "
@@ -756,6 +769,8 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
                     w.chainBone = true;
                     w.t.name = rig_chain_bone_name(c, i, k, side);
                     w.t.role = "chain";
+                    w.t.index =
+                        k;  // with the side, what Rig3D::find_role looks a bone up by (strands share it: see chainIndex)
                     w.t.side = side ? std::string(1, side) : std::string();
                     w.t.chain = rig_chain_name(c);
                     w.t.parent = parent;
@@ -774,6 +789,10 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
             }
         }
     }
+
+    for (const RigChain& c : doc.chains)  // the bone a chain hangs from has a child now
+        if (const auto it = indexOf.find(c.from.empty() ? std::string("root") : c.from); it != indexOf.end())
+            W[std::size_t(it->second)].leaf = false;
 
     // ---- the result
     std::map<std::string, int> chainSegments;

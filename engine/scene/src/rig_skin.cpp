@@ -297,7 +297,8 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             const float uh = std::min(u, float(n) - 0.5f);
             Infl w;
             const int from = fit.bones[std::size_t(row[0])].parentIndex;
-            if (from >= 0 && !fit.bones[std::size_t(from)].secondary && u < 1.0f) w.push_back({std::uint16_t(from), 1.0f - u});
+            if (from >= 0 && !fit.bones[std::size_t(from)].secondary && u < 1.0f)
+                w.push_back({std::uint16_t(from), 1.0f - u});
             for (int k = 0; k < n; ++k) {
                 const float h = 1.0f - std::fabs(uh - (float(k) + 0.5f));
                 if (h > 1e-4f) w.push_back({std::uint16_t(row[std::size_t(k)]), h});
@@ -305,7 +306,8 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             normalize_infl(w, 0.0f);
             W[v] = std::move(w);
         }
-        plan.note = "follows its chain bones, blended into " + std::string(rows.empty() ? "nothing" : "the bone they hang from");
+        plan.note = "follows its chain bones, blended into " +
+                    std::string(rows.empty() ? "nothing" : "the bone they hang from");
     }
 
     // ---- heat and voxel parts: one weld per method

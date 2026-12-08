@@ -630,6 +630,18 @@ Json rig_add_chain_command(const std::string& projectDir, const Json& a) {
              partNames.empty() ? "The model has no named parts: give the nodes of the model document a `part` "
                                  "(model.info lists them)."
                                : did_you_mean(c.part, partNames));
+    // the name the part gives is not the name of a chain the template has (`tail` on a quadruped): `tail_2`
+    std::set<std::string> templateChains;
+    for (const RigBoneInfo& b : rig_template_bones(before))
+        if (!b.chain.empty()) templateChains.insert(b.chain);
+    if (c.name.empty() && templateChains.count(rig_chain_name(c))) {
+        const std::string base = rig_chain_name(c);
+        for (int k = 2; k < 100 && c.name.empty(); ++k) {
+            const std::string suffix = "_" + std::to_string(k);
+            const std::string candidate = base.substr(0, kRigChainNameMax - suffix.size()) + suffix;
+            if (!templateChains.count(candidate)) c.name = candidate;
+        }
+    }
     const std::string name = rig_chain_name(c);
     for (const RigChain& o : before.chains)
         if (rig_chain_name(o) == name)

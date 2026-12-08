@@ -303,7 +303,10 @@ out); `rig.info` lists the chains with their bones and length.
 - The bones are named `<name>_<strand>_<segment>` (`hair_0_2`, `ear_0_1_l`), `name` being the chain's `name` or the part's name.
   Their role is `chain`, `chain` carries the chain's name and `chainIndex` the strand (unique in the chain: the `_r` strands of a
   mirrored chain follow the `_l` ones), both in `rig.info`'s fit and in the baked `.glb`'s node extras (`chain`, `chainIndex`), where
-  SpringBones finds them. The part follows only its chain's bones.
+  SpringBones finds them. The part follows only its chain's bones (see the skin paragraph below). A chain bone's `index` is its
+  segment and its `side` is `l` or `r` on a mirrored chain, but several strands share them: find a chain bone by `chain` + `chainIndex` +
+  `segment`, not by role. A chain cannot be called like the template's own chain (`tail` on a quadruped, a bird, a generic or a `tail` rig;
+  `chain` on a `chain` rig): `rig.add_chain` names a chain of the part `tail` `tail_2` there, and a `name` that is taken is an error.
 - The skin has at most 64 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
   and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
 

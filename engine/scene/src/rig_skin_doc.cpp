@@ -278,18 +278,25 @@ void parse_rig_skin(const Json& json, RigSkinSettings& out, std::vector<RigIssue
 
 std::vector<RigIssue> rig_check_skin(const RigDoc& doc, const std::vector<std::string>& boneNames) {
     std::vector<RigIssue> issues;
+    // the template's bones and the bones of the document's chains
+    std::vector<std::string> allNames = boneNames;
+    for (const RigChain& c : doc.chains)
+        for (int sd = 0; sd < (c.mirror ? 2 : 1); ++sd)
+            for (int i = 0; i < c.count; ++i)
+                for (int k = 1; k <= c.segments; ++k)
+                    allNames.push_back(rig_chain_bone_name(c, i, k, c.mirror ? (sd == 0 ? 'l' : 'r') : char(0)));
     auto bone_ok = [&](const std::string& b) {
-        return std::find(boneNames.begin(), boneNames.end(), b) != boneNames.end();
+        return std::find(allNames.begin(), allNames.end(), b) != allNames.end();
     };
     for (const auto& [part, sp] : doc.skin.parts)
         if (!sp.bone.empty() && !bone_ok(sp.bone))
             issues.push_back({"/skin/parts/" + part + "/bone",
                               "'" + sp.bone + "' is not a bone of the " + doc.templateName + " rig",
-                              did_you_mean(sp.bone, boneNames)});
+                              did_you_mean(sp.bone, allNames)});
     for (const RigSkinEdit& e : doc.skin.edits)
         if (!e.bone.empty() && !bone_ok(e.bone))
             issues.push_back({e.pointer + "/bone", "'" + e.bone + "' is not a bone of the " + doc.templateName + " rig",
-                              did_you_mean(e.bone, boneNames)});
+                              did_you_mean(e.bone, allNames)});
     return issues;
 }
 
