@@ -2,6 +2,7 @@
 // templates and the fit are fa_scene's (fa/scene/rig_doc.h, rig_fit.h); baking and its recipe are rig_doc_bake.cpp.
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <set>
 
 #include "assets_internal.h"
@@ -29,6 +30,9 @@ Json boolean(const char* what, bool def) {
     return Json::object({{"type", "boolean"}, {"default", def}, {"description", what}});
 }
 // no "default" key: the registry fills schema defaults in, and rig.fit must tell an argument that was not given
+Json integer(const char* what, long lo, long hi) {
+    return Json::object({{"type", "integer"}, {"minimum", lo}, {"maximum", hi}, {"description", what}});
+}
 Json flag(const char* what) { return Json::object({{"type", "boolean"}, {"description", what}}); }
 Json object_arg(const char* what) { return Json::object({{"type", "object"}, {"description", what}}); }
 
@@ -257,6 +261,39 @@ Json rig_info_command(const std::string& projectDir, const Json& a) {
     out["output"] = rig_document_output(*doc, rel);
     out["bake"] = bake_json(rig_bake_status(projectDir, rel));
     if (tooling_detail::arg_bool(a, "fit", true)) out["fit"] = try_fit(projectDir, *doc);
+    if (!doc->chains.empty()) {
+        Json chains = Json::array();
+        for (const RigChain& c : doc->chains) {
+            const std::string name = rig_chain_name(c);
+            Json item = Json::object({{"name", name},
+                                      {"part", c.part},
+                                      {"from", c.from.empty() ? std::string("root") : c.from},
+                                      {"segments", c.segments},
+                                      {"count", c.count},
+                                      {"mirror", c.mirror},
+                                      {"boneCount", rig_chain_bone_count(c)}});
+            if (out.contains("fit") && out["fit"].value("state", std::string()) == "fitted") {
+                Json bones = Json::array();
+                float length = 0;
+                for (const Json& b : out["fit"]["bones"])
+                    if (b.value("chain", std::string()) == name) {
+                        bones.push_back(b["name"]);
+                        if (b.value("chainIndex", 0) == 0) {
+                            const Json& h = b["head"];
+                            const Json& t = b["tail"];
+                            const float dx = t[0].get<float>() - h[0].get<float>(),
+                                        dy = t[1].get<float>() - h[1].get<float>(),
+                                        dz = t[2].get<float>() - h[2].get<float>();
+                            length += std::sqrt(dx * dx + dy * dy + dz * dz);
+                        }
+                    }
+                item["bones"] = bones;
+                item["length"] = std::round(length * 1000.0f) / 1000.0f;
+            }
+            chains.push_back(item);
+        }
+        out["chains"] = chains;
+    }
     out["nextSteps"] = Json::array({"rig.fit changes `parts`, `landmarks` and `options` and shows what the fit "
                                     "matched; rig.bake writes the skinned .glb."});
     return out;
@@ -523,6 +560,145 @@ Json rig_bake_command(const std::string& projectDir, const Json& a) {
     return result;
 }
 
+bool is_valid_chain_name(const std::string& n) {
+    if (n.empty() || n.size() > kRigChainNameMax || !(n[0] >= 'a' && n[0] <= 'z')) return false;
+    return std::all_of(n.begin(), n.end(),
+                       [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; });
+}
+
+// ---- rig.add_chain, rig.remove_chain ----
+
+std::string chain_snippet(const std::string& name) {
+    return "To make it swing, add SpringBones to the entity with the Animator: "
+           "{\"component\":\"SpringBones\",\"chains\":[{\"root\":\"" +
+           name + "\"}]} (empty `chains` moves every chain the skeleton marks).";
+}
+
+Json chain_write_and_bake(const std::string& projectDir, const std::string& rel, const Json& a, const RigDoc& doc,
+                          const char* command, Json& result, Json& steps) {
+    Json fit = fit_or_throw(projectDir, doc, rel, command);
+    require_usable_manifest(projectDir);
+    write_document(projectDir, rel, rig_doc_to_json(doc));
+    result["written"] = true;
+    result["fit"] = fit;
+    const Json bakeFailed = bake_part(projectDir, rel, tooling_detail::arg_bool(a, "bake", true),
+                                      tooling_detail::arg_bool(a, "overwrite", false), result);
+    if (bakeFailed.is_array())
+        for (const Json& s : bakeFailed) steps.push_back(s);
+    return fit;
+}
+
+Json rig_add_chain_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys("rig.add_chain", a, "",
+                   {"path", "part", "from", "segments", "count", "name", "mirror", "bake", "overwrite"});
+    const std::string rel = rig_path(tooling_detail::arg_string(a, "path", true));
+    Json json = read_json_file(projectDir, rel);
+    const RigDoc before = checked(json, rel);
+    RigChain c;
+    c.part = tooling_detail::arg_string(a, "part", true);
+    c.from = tooling_detail::arg_string(a, "from", false);
+    c.name = tooling_detail::arg_string(a, "name", false);
+    for (const char* key : {"segments", "count"})
+        if (a.contains(key) && !a[key].is_number_integer())
+            fail("invalid_argument", std::string("rig.add_chain: `") + key + "` must be a whole number.",
+                 std::string("Example: {\"") + key + "\": 4}.");
+    c.segments = int(std::clamp<long>(tooling_detail::arg_int(a, "segments", 4), -1, 1000));
+    c.count = int(std::clamp<long>(tooling_detail::arg_int(a, "count", 1), -1, 1000));
+    c.mirror = tooling_detail::arg_bool(a, "mirror", false);
+    if (c.segments < 1 || c.segments > kRigChainMaxSegments)
+        fail("invalid_argument",
+             std::format("rig.add_chain: `segments` must be from 1 to {}, got {}.", kRigChainMaxSegments, c.segments),
+             "A chain of 3 to 6 bones swings well; hair that is long needs more.");
+    if (c.count < 1 || c.count > kRigChainMaxCount)
+        fail("invalid_argument",
+             std::format("rig.add_chain: `count` must be from 1 to {}, got {}.", kRigChainMaxCount, c.count),
+             "count is how many chains hang side by side (a skirt, the width of a cape); with mirror it is per side.");
+    if (!c.name.empty() && !is_valid_chain_name(c.name))
+        fail("invalid_argument", "rig.add_chain: `name` '" + c.name + "' is not a valid chain name.",
+             std::format("Use 1 to {} characters: lowercase letters, digits and underscores, starting with a letter.",
+                         kRigChainNameMax));
+    // the names are checked before the model is evaluated
+    std::vector<std::string> boneNames;
+    for (const RigBoneInfo& b : rig_template_bones(before)) boneNames.push_back(b.name);
+    if (!c.from.empty() && std::find(boneNames.begin(), boneNames.end(), c.from) == boneNames.end())
+        fail("invalid_argument",
+             "rig.add_chain: `from` '" + c.from + "' is not a bone of the " + before.templateName + " rig.",
+             did_you_mean(c.from, boneNames));
+    const std::vector<std::string> partNames = model_part_names(projectDir, before.model);
+    if (std::find(partNames.begin(), partNames.end(), c.part) == partNames.end())
+        fail("invalid_argument", "rig.add_chain: the model has no part '" + c.part + "'.",
+             partNames.empty() ? "The model has no named parts: give the nodes of the model document a `part` "
+                                 "(model.info lists them)."
+                               : did_you_mean(c.part, partNames));
+    const std::string name = rig_chain_name(c);
+    for (const RigChain& o : before.chains)
+        if (rig_chain_name(o) == name)
+            fail("invalid_argument", "rig.add_chain: the rig already has a chain called '" + name + "'.",
+                 "Give this one another `name`, or remove the first with rig.remove_chain.");
+    if (!json.contains("chains") || !json["chains"].is_array()) json["chains"] = Json::array();
+    RigDoc scratch;
+    scratch.chains = {c};
+    json["chains"].push_back(rig_doc_to_json(scratch)["chains"][0]);
+    const RigDoc doc = checked(json, rel);  // the bone budget and the names, with their pointers
+    Json result = Json::object({{"path", rel}, {"output", rig_document_output(doc, rel)}});
+    Json steps = Json::array();
+    const Json fit = chain_write_and_bake(projectDir, rel, a, doc, "rig.add_chain", result, steps);
+    Json bones = Json::array();
+    float length = 0;
+    for (const Json& b : fit["bones"])
+        if (b.value("chain", std::string()) == name) {
+            bones.push_back(b["name"]);
+            if (b.value("chainIndex", 0) == 0) {
+                const Json& h = b["head"];
+                const Json& t = b["tail"];
+                const float dx = t[0].get<float>() - h[0].get<float>(), dy = t[1].get<float>() - h[1].get<float>(),
+                            dz = t[2].get<float>() - h[2].get<float>();
+                length += std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
+        }
+    result["chain"] = Json::object({{"name", name},
+                                    {"part", c.part},
+                                    {"from", c.from.empty() ? std::string("root") : c.from},
+                                    {"segments", c.segments},
+                                    {"count", c.count},
+                                    {"mirror", c.mirror},
+                                    {"bones", bones},
+                                    {"length", std::round(length * 1000.0f) / 1000.0f}});
+    result["boneCount"] = fit["boneCount"];
+    steps.push_back(chain_snippet(name));
+    steps.push_back("rig.remove_chain {\"path\":\"" + rel + "\",\"name\":\"" + name + "\"} takes it out again.");
+    result["nextSteps"] = steps;
+    return result;
+}
+
+Json rig_remove_chain_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys("rig.remove_chain", a, "", {"path", "name", "bake", "overwrite"});
+    const std::string rel = rig_path(tooling_detail::arg_string(a, "path", true));
+    Json json = read_json_file(projectDir, rel);
+    const RigDoc before = checked(json, rel);
+    const std::string name = tooling_detail::arg_string(a, "name", true);
+    std::vector<std::string> names;
+    std::size_t at = before.chains.size();
+    for (std::size_t i = 0; i < before.chains.size(); ++i) {
+        names.push_back(rig_chain_name(before.chains[i]));
+        if (names.back() == name) at = i;
+    }
+    if (at == before.chains.size())
+        fail("not_found", "rig.remove_chain: the rig has no chain '" + name + "'.",
+             names.empty() ? "The rig has no chains: rig.add_chain adds one." : did_you_mean(name, names));
+    json["chains"].erase(json["chains"].begin() + std::ptrdiff_t(at));
+    if (json["chains"].empty()) json.erase("chains");
+    const RigDoc doc = checked(json, rel);
+    Json result = Json::object({{"path", rel}, {"output", rig_document_output(doc, rel)}, {"removed", name}});
+    Json steps = Json::array();
+    const Json fit = chain_write_and_bake(projectDir, rel, a, doc, "rig.remove_chain", result, steps);
+    result["boneCount"] = fit["boneCount"];
+    steps.push_back("A SpringBones chain that named '" + name +
+                    "' no longer finds its bones: remove it from the component.");
+    result["nextSteps"] = steps;
+    return result;
+}
+
 }  // namespace
 
 void register_rig_commands(CommandRegistry& registry, const std::string& projectDir) {
@@ -752,12 +928,79 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             return rig_bake_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
+    {
+        CommandInfo info;
+        info.name = "rig.add_chain";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig "
+                       "document, fit and bake again.";
+        info.description =
+            "Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along "
+            "the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far "
+            "end (the part's longest axis, hanging things go down), each child of the one before, the first a child "
+            "of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a "
+            "row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane "
+            "(ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and "
+            "carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the "
+            "part's vertices follow only those bones. The skin has at most 64 bones: a rig whose template bones "
+            "plus chains are over it fails with how many each chain uses. The answer lists the bones made, the "
+            "chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. "
+            "Example: {\"path\":\"assets/models/hero.rig.json\",\"part\":\"hair\",\"from\":\"head\","
+            "\"segments\":4}";
+        info.inputSchema = Json::object(
+            {{"type", "object"},
+             {"required", Json::array({"path", "part"})},
+             {"additionalProperties", false},
+             {"properties",
+              obj({{"path", pathArg()},
+                   {"part", str("The model part the chain hangs from (model.info lists the parts).")},
+                   {"from", str("The bone of the template the chain starts at (head for hair, spine_2 for a cape). "
+                                "Default root.")},
+                   {"segments", integer("Bones along one chain, 1 to 16. Default 4.", 1, kRigChainMaxSegments)},
+                   {"count", integer("Chains spread around the part (a skirt, a cape's width), 1 to 32; per side "
+                                     "with mirror. Default 1.",
+                                     1, kRigChainMaxCount)},
+                   {"name", str("What the chain is called: it starts its bones' names and names the SpringBones "
+                                "chain. Default: the part's name.")},
+                   {"mirror", boolean("Make a _l and a _r set mirrored across the symmetry plane (ears).", false)},
+                   {"bake", boolean("Bake the skinned .glb after writing.", true)},
+                   {"overwrite", boolean("Replace a .glb that no rig document baked.", false)}})}});
+        mark_paths(info.inputSchema, "write", {"path"});
+        registry.add(info, [projectDir](const Json& args) {
+            return rig_add_chain_command(projectDir, args.is_null() ? Json::object() : args);
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "rig.remove_chain";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Remove a chain that rig.add_chain added to a rig document, fit and bake again.";
+        info.description = "Takes the chain called `name` out of the document's `chains` (rig.info lists them), fits "
+                           "the rig again and bakes it. A wrong name lists the chains the rig has. Example: "
+                           "{\"path\":\"assets/models/hero.rig.json\",\"name\":\"hair\"}";
+        info.inputSchema = Json::object(
+            {{"type", "object"},
+             {"required", Json::array({"path", "name"})},
+             {"additionalProperties", false},
+             {"properties", obj({{"path", pathArg()},
+                                 {"name", str("The chain's name (rig.info lists the chains).")},
+                                 {"bake", boolean("Bake the skinned .glb after writing.", true)},
+                                 {"overwrite", boolean("Replace a .glb that no rig document baked.", false)}})}});
+        mark_paths(info.inputSchema, "write", {"path"});
+        registry.add(info, [projectDir](const Json& args) {
+            return rig_remove_chain_command(projectDir, args.is_null() ? Json::object() : args);
+        });
+    }
     // Capabilities (capability.h): the rig documents and the skinned models they bake to are project files.
     using namespace capability_sets;
     declare_command_capabilities(registry, {{"rig.templates", reads()},
                                             {"rig.info", reads()},
                                             {"rig.create", writes_project()},
                                             {"rig.fit", writes_project()},
+                                            {"rig.add_chain", writes_project()},
+                                            {"rig.remove_chain", writes_project()},
                                             {"rig.bake", writes_project()}});
 }
 

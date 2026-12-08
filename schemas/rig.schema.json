@@ -801,6 +801,48 @@
           }
         }
       }
+    },
+    "chains": {
+      "type": "array",
+      "description": "Chains of swinging bones (hair, a cape, a skirt, ears) that hang off a model part; rig.add_chain writes them. The bones are named <name>_<strand>_<segment> (hair_0_2), have the role chain and carry the chain's name, so SpringBones finds them.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "part"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,29}$",
+            "description": "What the chain is called; it starts its bones' names (hair_0_1) and names the SpringBones chain. Left out: the part's name."
+          },
+          "part": {
+            "type": "string",
+            "description": "The model part the chain hangs from: its vertices follow the chain's bones and the bones run along it."
+          },
+          "from": {
+            "type": "string",
+            "description": "The bone of the template the chain starts at (head for hair); the first chain bone is its child. Left out: root."
+          },
+          "segments": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16,
+            "description": "Bones along one chain. Default 4."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "description": "Chains spread around the part (a skirt, the width of a cape); per side with mirror. Default 1."
+          },
+          "mirror": {
+            "type": "boolean",
+            "description": "Make a _l and a _r set of chains mirrored across the symmetry plane (ears). Default false."
+          }
+        }
+      }
     }
   }
 }

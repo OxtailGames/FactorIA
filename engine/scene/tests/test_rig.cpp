@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <format>
+#include <set>
 
 #include "fa/scene/animation.h"
 #include "fa/scene/model_doc.h"
@@ -530,4 +532,156 @@ TEST_CASE("rig chains: a bone of a whole-model tail or chain carries its chain n
     auto hs = parse_skeleton(*hbytes, "person.rig.glb");
     REQUIRE(hs.ok());
     for (const SkelNode& n : hs->nodes) CHECK(n.chain.empty());
+}
+
+namespace {
+
+// kPerson with hair on the head, a skirt, and an ear on the left side
+const char* kStyled = R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.36,0.2,0.2],"position":[0,0.95,0],"part":"pelvis"},
+  {"op":"box","size":[0.4,0.5,0.22],"position":[0,1.3,0],"part":"torso"},
+  {"op":"box","size":[0.1,0.1,0.1],"position":[0,1.6,0],"part":"neck"},
+  {"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head"},
+  {"op":"box","size":[0.26,0.4,0.1],"position":[0,1.85,-0.12],"part":"hair"},
+  {"op":"box","size":[0.3,0.1,0.1],"position":[0.2,1.8,0],"part":"ear"},
+  {"op":"box","size":[0.5,0.4,0.4],"position":[0,0.8,0],"part":"skirt"},
+  {"op":"box","size":[0.7,0.1,0.1],"position":[0.55,1.5,0],"part":"arm_l"},
+  {"op":"box","size":[0.7,0.1,0.1],"position":[-0.55,1.5,0],"part":"arm_r"},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[0.11,0.45,0],"part":"leg_l"},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[-0.11,0.45,0],"part":"leg_r"}]})";
+
+std::string chains_doc(const char* chains) {
+    return std::string(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","chains":)") +
+           chains + "}";
+}
+
+}  // namespace
+
+TEST_CASE("rig chains: the document lists every mistake of a chain with a pointer and the fix") {
+    std::vector<RigIssue> issues;
+    auto bad = parse_rig_doc(J(chains_doc(R"([{"part":"hair","segments":99,"count":0,"colour":1},{"segments":2},
+        {"part":"x","name":"Bad Name","mirror":"yes"},7])")
+                                   .c_str()),
+                             "t.rig.json", &issues);
+    CHECK_FALSE(bad.ok());
+    auto find = [&](const char* ptr) -> const RigIssue* {
+        for (const RigIssue& i : issues)
+            if (i.pointer == ptr) return &i;
+        return nullptr;
+    };
+    REQUIRE(find("/chains/0/segments"));
+    CHECK(find("/chains/0/segments")->message.find("1 to 16") != std::string::npos);
+    CHECK(find("/chains/0/count"));
+    REQUIRE(find("/chains/0/colour"));
+    CHECK(find("/chains/1/part"));
+    CHECK(find("/chains/2/name"));
+    CHECK(find("/chains/2/mirror"));
+    CHECK(find("/chains/3"));
+
+    // what needs the template: the from bone, duplicate names, the bone budget
+    RigDoc d =
+        rig(chains_doc(R"([{"part":"hair","from":"hed"},{"part":"hair"},{"part":"skirt","segments":16,"count":3}])")
+                .c_str());
+    const std::vector<RigIssue> more = rig_check_doc(d);
+    bool from = false, dup = false, budget = false;
+    for (const RigIssue& i : more) {
+        from = from || (i.pointer == "/chains/0/from" && i.hint.find("head") != std::string::npos);
+        dup = dup || (i.pointer == "/chains/1/part" && i.message.find("two chains") != std::string::npos);
+        budget = budget || (i.pointer == "/chains" && i.message.find("'skirt' 48") != std::string::npos &&
+                            i.message.find("at most 64") != std::string::npos);
+    }
+    CHECK(from);
+    CHECK(dup);
+    CHECK(budget);
+
+    // it round-trips
+    RigDoc ok = rig(
+        chains_doc(R"([{"name":"fringe","part":"hair","from":"head","segments":3,"count":2,"mirror":true}])").c_str());
+    const Json out = rig_doc_to_json(ok);
+    CHECK(out["chains"][0]["name"] == "fringe");
+    CHECK(out["chains"][0]["mirror"] == true);
+    CHECK(rig_doc_to_json(rig(out.dump().c_str())) == out);
+}
+
+TEST_CASE("rig chains: hair hangs down from the head, a skirt is a ring, ears mirror, one segment is segment 1") {
+    ModelBuild b = build(kStyled);
+    auto fit = fit_rig(rig(chains_doc(R"([{"part":"hair","from":"head","segments":4},
+        {"part":"skirt","from":"root","segments":2,"count":6},
+        {"part":"ear","from":"head","segments":1,"mirror":true}])")
+                               .c_str()),
+                       b.data);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    CHECK(fit->bones.size() == 22 + 4 + 12 + 2);
+    const RigFit& f = *fit;
+    // hair: from the top of the part (y 2.05) down to its bottom (1.65), a child of the head, each one of the one before
+    joint(f, "hair_0_1", 0, 2.05f, -0.12f);
+    tail_of(f, "hair_0_4", 0, 1.65f, -0.12f);
+    CHECK(f.bones[std::size_t(f.find("hair_0_1"))].parent == "head");
+    CHECK(f.bones[std::size_t(f.find("hair_0_3"))].parent == "hair_0_2");
+    for (int k = 1; k <= 4; ++k) {
+        const RigBoneFit& bone = f.bones[std::size_t(f.find("hair_0_" + std::to_string(k)))];
+        CHECK(bone.chain == "hair");
+        CHECK(bone.role == "chain");
+        CHECK(bone.segment == k);
+        CHECK(bone.leaf == (k == 4));
+        CHECK(bone.parts == std::vector<std::string>{"hair"});
+    }
+    // skirt: six strands around the ring, two bones each, the same height
+    std::set<std::string> where;
+    for (int s = 0; s < 6; ++s) {
+        const int i = f.find("skirt_" + std::to_string(s) + "_1");
+        REQUIRE(i >= 0);
+        const RigBoneFit& bone = f.bones[std::size_t(i)];
+        CHECK(bone.chainIndex == s);
+        CHECK(bone.head.y == doctest::Approx(1.0f).epsilon(0.01));
+        where.insert(std::format("{:.2f},{:.2f}", bone.head.x, bone.head.z));
+        CHECK(f.bones[std::size_t(f.find("skirt_" + std::to_string(s) + "_2"))].tail.y ==
+              doctest::Approx(0.6f).epsilon(0.01));
+    }
+    CHECK(where.size() == 6);
+    // ears: one bone per side, mirrored on the symmetry plane; the strands of the chain are numbered apart
+    REQUIRE(f.find("ear_0_1_l") >= 0);
+    REQUIRE(f.find("ear_0_1_r") >= 0);
+    const RigBoneFit& l = f.bones[std::size_t(f.find("ear_0_1_l"))];
+    const RigBoneFit& r = f.bones[std::size_t(f.find("ear_0_1_r"))];
+    CHECK(l.side == "l");
+    CHECK(r.side == "r");
+    CHECK(l.head.x == doctest::Approx(0.05f).epsilon(0.01));
+    CHECK(r.head.x == doctest::Approx(-l.head.x));
+    CHECK(l.tail.x == doctest::Approx(0.35f).epsilon(0.01));
+    CHECK(l.segment == 1);  // a chain of one bone is still segment 1: 0 means "not in a chain"
+    CHECK(r.segment == 1);
+    CHECK(l.chainIndex == 0);
+    CHECK(r.chainIndex == 1);
+    CHECK(f.bones[std::size_t(f.find("head"))].chain.empty());
+    CHECK(f.unusedParts.empty());
+
+    // the same document gives the same fit; the report names the chain
+    auto again = fit_rig(rig(chains_doc(R"([{"part":"hair","from":"head","segments":4},
+        {"part":"skirt","from":"root","segments":2,"count":6},
+        {"part":"ear","from":"head","segments":1,"mirror":true}])")
+                                 .c_str()),
+                         b.data);
+    REQUIRE(again.ok());
+    CHECK(rig_fit_to_json(*again) == rig_fit_to_json(f));
+    CHECK(rig_fit_to_json(f)["bones"][22]["chain"] == "hair");
+
+    // the .glb carries the chain and the strand
+    auto bytes = rig_to_glb(b.data, f, "styled.rig.glb");
+    REQUIRE(bytes.ok());
+    auto sk = parse_skeleton(*bytes, "styled.rig.glb");
+    REQUIRE(sk.ok());
+    for (std::size_t i = 0; i < f.bones.size(); ++i) {
+        const SkelNode& n = sk->nodes[std::size_t(sk->skins[0].joints[i])];
+        CHECK(n.chain == f.bones[i].chain);
+        CHECK(n.chainIndex == f.bones[i].chainIndex);
+    }
+    CHECK(sk->nodes[std::size_t(sk->skins[0].joints[std::size_t(f.find("ear_0_1_r"))])].chainIndex == 1);
+
+    // a part the model does not have names the pointer and the parts it has
+    ModelBuild p = build(kStyled);
+    auto missing = fit_rig(rig(chains_doc(R"([{"part":"hiar","from":"head"}])").c_str()), p.data);
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find("/chains/0/part") != std::string::npos);
+    CHECK(missing.error().hint.find("hair") != std::string::npos);
 }
