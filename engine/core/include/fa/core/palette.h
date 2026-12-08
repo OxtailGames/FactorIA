@@ -85,6 +85,7 @@ int nearest_index(const Palette& palette, std::uint8_t r, std::uint8_t g, std::u
 // Cost: one hash entry (about 56 bytes) per distinct colour plus about N*k work per k-means round for N distinct colours. A picture
 // with more than 200000 distinct colours (a noisy photo) has its channels cut to 7 bits, and to 6 if that is still more, before the
 // histogram (the same for the same picture), so the cost stays bounded; such a picture is never "exactly its colours" anyway.
+// The histogram therefore holds up to 262144 colours (64^3, after the 6-bit cut), never more.
 // The result is ordered by pixel count (most used first, ties by RGB value) and never lists a colour twice, so it can hold fewer
 // than `maxColours` colours.
 // Determinism: the colours are first put on an integer OKLab grid (1/65536), and every comparison, sum, split and assignment after

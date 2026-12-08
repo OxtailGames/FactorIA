@@ -946,6 +946,15 @@ Json image_to_pixel_art(const std::string& projectDir, const Json& a) {
         arg_error(cmd, "/pixelSize", "`pixelSize` is the string " + a["pixelSize"].dump() + ".",
                   "Give a whole number of source pixels per art pixel, or \"auto\" to find the pixel grid of the "
                   "source (image.detect_pixel_grid).");
+    if (!autoGrid) {
+        // the command's defaults are filled into `a`, so a value that is the default says nothing about what was asked for
+        const std::pair<const char*, double> gridOptions[] = {{"minCell", 2}, {"maxCell", 64}, {"minConfidence", 0.5}};
+        for (const auto& [key, standard] : gridOptions)
+            if (a.contains(key) && a[key].is_number() && a[key].get<double>() != standard)
+                warnings.push_back(std::string("`") + key +
+                                   "` belongs to the grid search and was ignored: it only applies with "
+                                   "\"pixelSize\":\"auto\".");
+    }
     if (autoGrid) {
         // the size follows from the grid, found below once `alphaThreshold` is known
     } else if (hasPs) {

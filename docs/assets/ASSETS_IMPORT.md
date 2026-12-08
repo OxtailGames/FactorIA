@@ -453,9 +453,9 @@ platform. `{"path":"assets/video/walk.mpg","fps":12,"background":"auto","clip":"
    and one clip (`clip`, default the video's name) in `assets.json`.
 
 Limits, so a long or huge video fails at once and says what to lower: 256 sampled frames (`fps`, `from`, `to`), about
-about 33 million pixels held while sampling (keying holds a second copy for a moment) (`crop`), and a sheet of at most 8192 px a side. `dryRun` returns the sheet as
-`$image` and writes nothing. Look at the result with `assets.preview_sheet`; `image.sheet_fix` steadies a sheet whose
-feet jitter or whose timing is off.
+33 million pixels held while sampling (keying holds a second copy for a moment) (`crop`), and a sheet of at most 8192 px
+a side. `dryRun` returns the sheet as `$image` and writes nothing. Look at the result with `assets.preview_sheet`;
+`image.sheet_fix` steadies a sheet whose feet jitter or whose timing is off.
 
 ### Import limits
 

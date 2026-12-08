@@ -232,6 +232,34 @@ TEST_CASE("remove_background: the rim between shape and background gets a partia
     CHECK(std::abs(int(rim.g) - 40) <= 16);
 }
 
+TEST_CASE(
+    "remove_background: with tolerance 0 and softness 0, a shape whose colour is near the background gets no noisy "
+    "alpha") {
+    // a grey shape 13 levels from the grey background, with a rim of the colour between them: the shape colour is too close to
+    // the background to say how much of the rim is background, so the rim is left alone and every alpha is 0 or 255
+    Image img = make_image(30, 30, {200, 200, 200, 255});
+    fill_rect(img, 6, 6, 18, 18, {213, 213, 213, 255});
+    fill_rect(img, 5, 5, 20, 1, {206, 206, 206, 255});
+    fill_rect(img, 5, 24, 20, 1, {206, 206, 206, 255});
+    fill_rect(img, 5, 5, 1, 20, {206, 206, 206, 255});
+    fill_rect(img, 24, 5, 1, 20, {206, 206, 206, 255});
+    BackgroundKeyOptions o;
+    o.colour = Rgba8{200, 200, 200, 255};
+    o.tolerance = 0;
+    o.softness = 0;
+    auto r = remove_background(img, o);
+    REQUIRE(r.ok());
+    int partial = 0;
+    for (int y = 0; y < 30; ++y)
+        for (int x = 0; x < 30; ++x) {
+            const int a = get(r->image, x, y).a;
+            if (a != 0 && a != 255) ++partial;
+        }
+    CHECK(partial == 0);
+    CHECK(get(r->image, 1, 1).a == 0);
+    CHECK(get(r->image, 15, 15).a == 255);
+}
+
 TEST_CASE("remove_background: errors teach") {
     Image gradient = make_image(32, 32, {0, 0, 0, 255});
     for (int y = 0; y < 32; ++y)
