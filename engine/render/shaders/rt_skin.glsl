@@ -2,7 +2,7 @@
 // The skinning of the ray tracing scene (M79 P1k, engine/render/src/rt_scene.cpp, docs/design/ARCHITECTURE_RT_SCENE.md, "Skinned meshes"): one thread
 // per vertex of a skinned part writes the skinned position (x, y, z; model space, the instance's transform is applied by the TLAS) into a
 // per-instance storage buffer, which the acceleration structure build of that instance reads. It is the vertex shader's maths (mesh_common.glsl,
-// fa_skin_matrix and vs_skin): the same 64-joint palette of 3 rows per joint (a 3x4 matrix), the same four influences, the same bytes of
+// fa_skin_matrix and vs_skin): the same 128-joint palette of 3 rows per joint (a 3x4 matrix), the same four influences, the same bytes of
 // joints. rt_skin.h holds the CPU twin the tests compare with. No GLES3 / WebGL2 version exists (compute shaders), like hiz.glsl: the
 // compile script gives this file its own dialect list.
 @module rt_skin
@@ -18,7 +18,7 @@ layout(binding=1) readonly buffer rt_skin_influences_buf { rt_skin_influence dat
 layout(binding=2) readonly buffer rt_skin_palette_buf { rt_skin_row data[]; } rt_skin_palette;
 layout(binding=3) writeonly buffer rt_skin_out_buf { rt_skin_out data[]; } rt_skin_dst;
 layout(binding=0) uniform rt_skin_params {
-    ivec4 dims;     // x = the vertex count of the part, y = the first row of this instance's palette in the palette buffer (192 rows each)
+    ivec4 dims;     // x = the vertex count of the part, y = the first row of this instance's palette in the palette buffer (384 rows each)
 };
 
 void main() {
@@ -28,7 +28,7 @@ void main() {
     uint packed_joints = rt_skin_influences.data[i * 5u].u;
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (uint k = 0u; k < 4u; ++k) {
-        uint j = min((packed_joints >> (8u * k)) & 255u, 63u);   // a byte past the palette: the last joint, never a read out of range
+        uint j = min((packed_joints >> (8u * k)) & 255u, 127u);   // a byte past the palette: the last joint, never a read out of range
         float w = uintBitsToFloat(rt_skin_influences.data[i * 5u + 1u + k].u);
         uint row = uint(dims.y) + j * 3u;
         r0 += rt_skin_palette.data[row].v * w;

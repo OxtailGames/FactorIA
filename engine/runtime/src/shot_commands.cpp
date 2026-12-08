@@ -1863,7 +1863,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "{\"view\":\"depth\"}" FA_COMMAND_DETAILS "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
          "of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the "
-         "sky, blended or additive particles and sprites, a skinned mesh of more than 64 joints); it turns that image "
+         "sky, blended or additive particles and sprites, a skinned mesh of more than 128 joints); it turns that image "
          "on while it is shown. "
          "`albedo` and `material` paint the thin G-buffer (M79) the renderer draws only when something asks for it: "
          "`albedo` the "

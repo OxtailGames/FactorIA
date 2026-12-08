@@ -503,7 +503,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
 }
 
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
-// own skin; a skin with more than kMaxSkinJoints joints is not drawn skinned, so the part stays in bind pose.
+// own skin; a skin with more than kMaxSkinJoints (128) joints is not drawn skinned, so the part stays in bind pose.
 void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>& skeleton, int node, int primitive,
                   PreparedPart& part, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (!skeleton) {
