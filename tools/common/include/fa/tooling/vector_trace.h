@@ -50,20 +50,20 @@ struct TraceOptions {
 };
 
 struct TraceLayer {
-    std::string id;      // "colour-1": the id of the group
-    std::string colour;  // "#rrggbb"
+    std::string id;           // "colour-1": the id of the group
+    std::string colour;       // "#rrggbb"
     std::int64_t pixels = 0;  // pixels of this colour after the speckles were merged (not the area the layer covers)
-    int paths = 0;       // <path> elements in the group
-    int nodes = 0;       // path nodes in the group
+    int paths = 0;            // <path> elements in the group
+    int nodes = 0;            // path nodes in the group
 };
 
 struct TraceResult {
     std::string svg;
-    int width = 0, height = 0;         // the picture's size = the SVG's viewBox
-    std::vector<TraceLayer> layers;    // in painting order (largest area first)
-    int paths = 0, nodes = 0;          // all layers
-    int speckles = 0;                  // regions merged into a neighbour
-    double tolerance = 0;              // what the fit used, in pixels
+    int width = 0, height = 0;       // the picture's size = the SVG's viewBox
+    std::vector<TraceLayer> layers;  // in painting order (largest area first)
+    int paths = 0, nodes = 0;        // all layers
+    int speckles = 0;                // regions merged into a neighbour
+    double tolerance = 0;            // what the fit used, in pixels
     // Share (0..1, rounded to 4 digits) of the picture's pixels whose drawn colour is the colour they were given (or that are empty where
     // they were "no colour"); the edge pixels the renderer anti-aliases count as the colour they are nearest to. -1: not measured.
     double colourMatch = -1;

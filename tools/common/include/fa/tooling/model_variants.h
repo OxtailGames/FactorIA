@@ -17,10 +17,10 @@ namespace fa {
 inline constexpr int kModelVariantsMax = 24;  // variants of one call (a review sheet shows them all)
 
 struct ModelVariantRequest {
-    int count = 4;                                         // how many variants to draw (1 to kModelVariantsMax)
-    std::vector<std::string> vary;                         // knobs to vary; empty: every number, choice and colour knob
+    int count = 4;                  // how many variants to draw (1 to kModelVariantsMax)
+    std::vector<std::string> vary;  // knobs to vary; empty: every number, choice and colour knob
     std::map<std::string, std::pair<double, double>> ranges;  // knob -> [min, max] inside the declared range
-    std::uint64_t seed = 1;                                // the same seed gives the same variants on every machine
+    std::uint64_t seed = 1;                                   // the same seed gives the same variants on every machine
 };
 
 // Draws `request.count` distinct sets of values for the varied knobs of `doc` (only the varied knobs are in each map), in a

@@ -156,7 +156,8 @@ TEST_CASE("model knobs: every mistake of a reference has the pointer of the refe
 
     // keys a reference does not have, scale on a knob that is not a number, a name that is not text
     issues = issues_of(edited(R"({"$knob": "width", "scale": 1.25)", R"({"$knob": "width", "scal": 1.25)"));
-    CHECK_MESSAGE(has_issue(issues, "/nodes/1/size/0", "\"scal\" is not a field", "Did you mean 'scale'"), dump(issues));
+    CHECK_MESSAGE(has_issue(issues, "/nodes/1/size/0", "\"scal\" is not a field", "Did you mean 'scale'"),
+                  dump(issues));
     issues = issues_of(edited(R"("material": {"$knob": "wall"})", R"("material": {"$knob": "wall", "scale": 2})"));
     CHECK_MESSAGE(has_issue(issues, "/nodes/0/material", "apply to number knobs"), dump(issues));
     issues = issues_of(edited(R"({"$knob": "width"}, 2, 3])", R"({"$knob": 3}, 2, 3])"));
@@ -203,7 +204,8 @@ TEST_CASE("model knobs: an override is checked like a default, at /knobs/<name>"
     auto issues = bad({{"widht", 3}});
     CHECK_MESSAGE(has_issue(issues, "/knobs/widht", "does not declare", "Did you mean 'width'"), dump(issues));
     issues = bad({{"width", 9}});
-    CHECK_MESSAGE(has_issue(issues, "/knobs/width", "must be from 2 to 8, got 9", "House width in metres"), dump(issues));
+    CHECK_MESSAGE(has_issue(issues, "/knobs/width", "must be from 2 to 8, got 9", "House width in metres"),
+                  dump(issues));
     issues = bad({{"width", "wide"}});
     CHECK_MESSAGE(has_issue(issues, "/knobs/width", "must be a number"), dump(issues));
     issues = bad({{"wall", "glass"}});
