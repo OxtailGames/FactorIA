@@ -255,6 +255,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`image.resize`](commands/assets.md#imageresize-modifies-state): Change the canvas size of an image document, moving or cropping every layer, frame and cel by an anchor, and bake. _Since 0.23.0._
 - [`image.save`](commands/assets.md#imagesave-modifies-state): Check an image document, write it to a *.image.json file and bake its PNG; nothing is written when the document has a problem. _Since 0.16.0._
 - [`image.select`](commands/assets.md#imageselect-modifies-state): Select part of an image document's canvas (by colour, alpha, rectangle, ellipse, polygon or a layer's shape) and store it by name for image.edit and image.paint. _Since 0.16.0._
+- [`image.sheet_fix`](commands/assets.md#imagesheet_fix-modifies-state): Fix a rough sprite sheet: feet on one baseline with no jitter, one uniform cell, retimed, wrong-facing frames flipped. _Not released yet._
 - [`image.tag.remove`](commands/assets.md#imagetagremove-modifies-state): Remove a tag (and so its clip) from an image document. _Since 0.16.0._
 - [`image.tag.set`](commands/assets.md#imagetagset-modifies-state): Name a run of frames (a tag); the bake makes a SpriteAnimator clip of it. _Since 0.16.0._
 - [`image.tile.check`](commands/assets.md#imagetilecheck): Check that a picture (or each tile of a sheet) repeats without a visible seam, with a preview of 3 x 3 copies. _Since 0.16.0._

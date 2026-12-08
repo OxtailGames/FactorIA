@@ -423,6 +423,9 @@ opaque color (JPEG noise is tolerated), the background that touches them is clea
 stays. The result has the SpriteAnimator fields (`spriteAnimator`) and the Sprite `texture` to use. Aseprite files need
 no slicing: `assets.import` reads their frames and tags.
 
+A sheet whose frames wobble (feet on a different row in each frame, a body that drifts, a frame facing the other way, uneven
+speed) is fixed after slicing with `image.sheet_fix` (see [IMAGES_FRAMES_TILES.md](../images/IMAGES_FRAMES_TILES.md), "Fixing a rough sheet").
+
 ### Import limits
 
 Every importer checks the size a file asks for BEFORE it allocates it: a few bytes of a damaged or hostile file can claim a
