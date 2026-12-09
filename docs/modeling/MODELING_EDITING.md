@@ -367,3 +367,31 @@ query on the merged children; the cards grow only on those faces.
   thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d` in the shader's frame (x = along the mesh tangent, across the card; y = along the
   bitangent, which points to the root, so towards the tip is y < 0), B = a tone per strand and per clump. Use it as the normal map with
   `hairFlowMap`; `make_hair_strand_color_texture` gives the base colour (grey tone, same alpha), since the strand picture itself would tint the hair.
+
+### The command: `model.hair_cards`
+
+`model.hair_cards {path, region, guides, ...}` does the whole recipe in one call, with the same node and fields as above:
+
+On a node that exists, what the call does not give stays as it was: the part, the material name, the material's colour, roughness and
+hair factors.
+
+1. It adds the `hair_cards` node (the `scalp` node's id, or everything in the document, becomes its children) or, when a node
+   with the id `name` (default `hair`) is already there, changes its fields; `region` and `guides` are required for a new one.
+2. It draws the strand pictures with `make_hair_strand_texture` (`strands`, `clumps`, `wobble`, `textureSize`, `seed`) and
+   writes the base-colour one as `<model>.<name>.png`, tinted by `color`. The same arguments give the same bytes. A picture
+   that exists is replaced only when the material `material` already uses it as its texture (an earlier call made it); any
+   other file there, and a `.glb` no model document baked, needs `overwrite: true`.
+3. It adds the material `material` (default `name`) to the document: the texture as base colour and alpha, `alphaMode` clip,
+   `doubleSided`, and `hair: {strength: 1, rotation: 90}` (the strands of a card run along v). With `flowMap: true` it also
+   writes `<model>.<name>_flow.png` and the material says `hair: {flowMap: true}`; the glb carries no normal map, so set the
+   MeshRenderer's `normalMap` to that picture; until then the highlight runs across the strands. A later call without `flowMap` keeps
+   the mode the material has, and with `flowMap: false` it removes the old flow picture. The document is checked and evaluated as
+   a whole (a one-point or degenerate guide, `segments` out of range, a region the evaluator refuses, `chains`, `chainSegments`,
+   a `from` that is not a bone of the rig) before any file is written.
+4. It bakes the model and returns the number of cards, the material and a picture of the cards (`picture: false` skips it).
+5. With `rig` (the rig document of this model) it adds a chain of bones for the part with `rig.add_chain` (`chains`, default one per guide
+   up to 6, `chainSegments` bones each, from the bone `from`, default `head`), so the part is weighted to those bones and
+   the cards follow the guides when a `SpringBones` component runs. A chain of that name the rig already has is kept and baked again.
+
+A material's `hair` object takes `strength`, `shift`, `secondaryShift`, `secondaryColor`, `wrap`, `flowMap` (true: the strand
+direction picture is the MeshRenderer's normal map) and `rotation` (degrees, turns the highlight direction).

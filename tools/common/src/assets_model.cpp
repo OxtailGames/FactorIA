@@ -1280,7 +1280,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; "
             "model.info {} lists the operations and fields; left out: one box named box_1 to start from), "
             "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, "
-            "alphaMode, alphaCutoff}}), "
+            "alphaMode, alphaCutoff, hair}}), "
             "`knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with "
             "{\"$knob\": \"name\"}), "
             "`output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, "
@@ -1307,7 +1307,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                    {"materials",
                     object_arg(
                         "Named materials the nodes refer to with `material`: {name: {color, "
-                        "texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}.")},
+                        "texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}.")},
                    {"knobs",
                     object_arg("Named settings of the model: {name: {default, doc, min?, max?, step?, "
                                "choices?}}. A node param written {\"$knob\": \"name\"} (numbers also "
@@ -1484,6 +1484,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
     register_model_variants_command(registry, projectDir);
+    register_model_hair_commands(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
     {

@@ -492,6 +492,65 @@ Result<std::vector<float>> numbers_from_json(const Json& j, const char* field, s
 
 }  // namespace
 
+// The `hair` object of a material: the hair shading of the standard material (MaterialLayers::hair...). Every number outside its range is an
+// error before anything is built; `rotation` (degrees) turns the strand direction round the normal, so a hair card whose strands run along
+// v gets 90, and writes the anisotropy layer the hair shader reads it from.
+static std::optional<Error> hair_from_json(const Json& h, const std::string& where, MaterialLayers& layers) {
+    static const std::vector<std::string> keys = {"strength", "shift",   "secondaryShift", "secondaryColor",
+                                                  "wrap",     "flowMap", "rotation"};
+    const std::string hint =
+        "hair: {strength 0..1, shift -1..1, secondaryShift -1..1, secondaryColor [r, g, b] 0..4, wrap "
+        "0..1, flowMap, rotation degrees}; strength 0 is off.";
+    if (!h.is_object())
+        return Error{where + ": material `hair` must be an object, got " + describe_json_value(h), hint};
+    for (auto it = h.begin(); it != h.end(); ++it)
+        if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+            return Error{std::format("{}: unknown material field 'hair.{}'", where, it.key()),
+                         did_you_mean(it.key(), keys) + " " + hint};
+    auto number = [&](const char* key, float lo, float hi, float& out) -> std::optional<Error> {
+        auto it = h.find(key);
+        if (it == h.end() || it->is_null()) return std::nullopt;
+        if (!it->is_number())
+            return Error{
+                std::format("{}: material `hair.{}` must be a number, got {}", where, key, describe_json_value(*it)),
+                hint};
+        const double d = it->get<double>();
+        if (!(d >= lo && d <= hi))
+            return Error{std::format("{}: material `hair.{}` must be from {} to {}, got {}", where, key, lo, hi, d),
+                         hint};
+        out = float(d);
+        return std::nullopt;
+    };
+    if (auto e = number("strength", 0.0f, 1.0f, layers.hair)) return e;
+    if (auto e = number("shift", -1.0f, 1.0f, layers.hairShift)) return e;
+    if (auto e = number("secondaryShift", -1.0f, 1.0f, layers.hairSecondaryShift)) return e;
+    if (auto e = number("wrap", 0.0f, 1.0f, layers.hairWrap)) return e;
+    if (auto it = h.find("secondaryColor"); it != h.end() && !it->is_null()) {
+        bool ok = it->is_array() && it->size() == 3;
+        for (std::size_t i = 0; ok && i < 3; ++i)
+            ok = (*it)[i].is_number() && (*it)[i].get<double>() >= 0.0 && (*it)[i].get<double>() <= 4.0;
+        if (!ok)
+            return Error{where +
+                             ": material `hair.secondaryColor` must be [r, g, b] with each number from 0 to 4, got " +
+                             describe_json_value(*it),
+                         hint};
+        for (std::size_t i = 0; i < 3; ++i) layers.hairSecondaryColor[i] = (*it)[i].get<float>();
+    }
+    if (auto it = h.find("flowMap"); it != h.end() && !it->is_null()) {
+        if (!it->is_boolean())
+            return Error{where + ": material `hair.flowMap` must be true or false, got " + describe_json_value(*it),
+                         hint};
+        layers.hairFlowMap = it->get<bool>();
+    }
+    float rotation = 0;
+    if (auto e = number("rotation", -360.0f, 360.0f, rotation)) return e;
+    if (rotation != 0.0f) {
+        layers.anisotropy = 1.0f;
+        layers.anisotropyRotation = rotation * (3.14159265f / 180.0f);
+    }
+    return std::nullopt;
+}
+
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where) {
     MeshMaterial m;
     if (j.is_null()) return m;
@@ -502,16 +561,18 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     if (!j.is_object())
         return make_error(where +
                               ": material must be a name (a string) or an object { name, color, texture, metallic, "
-                              "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }, but got " +
+                              "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair }, but got " +
                               describe_json_value(j),
                           "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
-    static const std::vector<std::string> known = {"name",     "color",       "texture", "metallic",  "roughness",
-                                                   "emissive", "doubleSided", "blend",   "alphaMode", "alphaCutoff"};
+    static const std::vector<std::string> known = {"name",      "color",       "texture",     "metallic",
+                                                   "roughness", "emissive",    "doubleSided", "blend",
+                                                   "alphaMode", "alphaCutoff", "hair"};
     for (auto it = j.begin(); it != j.end(); ++it)
         if (std::find(known.begin(), known.end(), it.key()) == known.end())
             return make_error(std::format("{}: unknown material field '{}'", where, it.key()),
-                              did_you_mean(it.key(), known) + " Fields: name, color, texture, metallic, roughness, "
-                                                              "emissive, doubleSided, blend, alphaMode, alphaCutoff.");
+                              did_you_mean(it.key(), known) +
+                                  " Fields: name, color, texture, metallic, roughness, "
+                                  "emissive, doubleSided, blend, alphaMode, alphaCutoff, hair.");
     std::string err;
     auto get = [&](const char* k, auto& out) -> std::optional<Error> {
         auto it = j.find(k);
@@ -567,6 +628,9 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
             return make_error(std::format("{}: material has `alphaCutoff` but its alphaMode is not \"clip\"", where),
                               "Add `alphaMode: \"clip\"`, or remove `alphaCutoff` (only a clip material has one).");
         m.alphaCutoff = cutoff;
+    }
+    if (j.contains("hair") && !j["hair"].is_null()) {
+        if (auto e = hair_from_json(j["hair"], where, m.layers)) return *e;
     }
     return m;
 }

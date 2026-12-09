@@ -291,6 +291,8 @@ part of the document (`chains`), so `rig.fit` and `rig.bake` place the bones aga
 `rig.add_chain {path, part, from?, segments?, count?, name?, mirror?}` writes one (and `rig.remove_chain {path, name}` takes it
 out); `rig.info` lists the chains with their bones and length.
 
+`model.hair_cards {path, region, guides, rig, ...}` (MODELING_EDITING.md, "Hair cards") grows the hair cards of a model and adds their chain through this command in one call.
+
 - `part` is the model part the chain hangs from; a part the model does not have is an error that lists the parts. `from` is the bone of
   the template the first chain bone hangs from (default `root`; `head` for hair); a bone the template does not have is an error
   with "did you mean".
