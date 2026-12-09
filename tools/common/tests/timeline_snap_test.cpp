@@ -79,6 +79,8 @@ struct Fixture {
         cfg.projectDir = tmp.str();
         cfg.headless = true;
         cfg.hotReload = false;
+        cfg.graphics = false;  // timelines need no graphics device: several Fixtures may be alive in one case
+        cfg.audioDevice = false;
         std::string err;
         REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
         register_audio_beats_commands(e.commands(), tmp.str());
