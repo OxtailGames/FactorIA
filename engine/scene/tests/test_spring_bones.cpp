@@ -307,7 +307,7 @@ TEST_CASE("spring bones: stiffness 1 follows the animated pose exactly, and so d
 
 TEST_CASE("spring bones: a collider sphere keeps the chain out") {
     // The tail runs along -Z at the height of the body; a ball under it at z = -1.2 whose top is 0.05 above the animated tail.
-    const Vec3 ball{0.0f, 0.5f - 0.5f, -1.2f};
+    const Vec3 ball{0.0f, 0.0f, -1.2f};  // its top (radius 0.55) is 0.05 above the tail at y 0.5
     const float radius = 0.55f;
     auto sink = [&](bool withCollider, float& nearest) {
         SpringScene s;
