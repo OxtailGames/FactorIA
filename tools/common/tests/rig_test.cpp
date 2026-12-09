@@ -448,6 +448,88 @@ TEST_CASE("rig.add_chain: a part called like the template's own chain gets anoth
     CHECK(named.error.dump().find("Choose another `name`") != std::string::npos);
 }
 
+namespace {
+
+// kPerson with one more part: `extra` is the node text
+std::string person_with(const std::string& extra) {
+    std::string text = kPerson;
+    text.replace(text.rfind("]}"), 2, "," + extra + "]}");
+    return text;
+}
+
+}  // namespace
+
+TEST_CASE("rig.add_chain: a flat part is a row of strands side by side, a tiny part stays finite, a part on the right "
+          "side still gets both sides") {
+    AssetsProject p;
+    // a cape: flat (0.8 wide, 0.6 tall, 1 cm thick), three strands in a row across its width; a dot; an ear on the right
+    write_all(p.file(kModel), person_with(R"({"op":"box","size":[0.8,0.6,0.01],"position":[0,1.3,-0.2],"part":"cape"},
+        {"op":"box","size":[0.001,0.001,0.001],"position":[0,1.3,-0.2],"part":"dot"},
+        {"op":"box","size":[0.1,0.4,0.1],"position":[-0.6,1.8,0],"part":"ear"})"));
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}, {"bake", false}});
+    const Json row = p.ok("rig.add_chain", {{"path", kRig}, {"part", "cape"}, {"from", "spine_3"}, {"segments", 2},
+                                            {"count", 3}, {"bake", false}});
+    CHECK(row["chain"]["bones"].size() == 6);
+    CHECK(row["bake"]["state"] != "baked");  // bake:false writes the document only
+    CHECK_FALSE(std::filesystem::exists(p.file(kGlb)));
+    std::vector<double> xs, ys, zs;
+    for (const Json& b : row["fit"]["bones"])
+        if (b.value("chain", std::string()) == "cape" && b["segment"] == 1) {
+            xs.push_back(b["head"][0].get<double>());
+            ys.push_back(b["head"][1].get<double>());
+            zs.push_back(b["head"][2].get<double>());
+        }
+    REQUIRE(xs.size() == 3);
+    std::sort(xs.begin(), xs.end());
+    CHECK(xs[1] - xs[0] > 0.15);  // spread across the width...
+    CHECK(xs[2] - xs[1] > 0.15);
+    CHECK(xs[2] - xs[0] < 0.8);  // ...inside the cape
+    CHECK(std::fabs(ys[0] - ys[1]) < 1e-4);  // and all at the same height and depth
+    CHECK(std::fabs(zs[0] - zs[2]) < 1e-4);
+
+    // the smallest part a model can have (a 1 mm box; the fit's "no length" guard, 0.1 mm, is out of reach of the model
+    // ops): a chain along it is accepted and every bone is a finite number, not a NaN
+    const Json dot = p.ok("rig.add_chain", {{"path", kRig}, {"part", "dot"}, {"from", "head"}, {"segments", 3}, {"bake", false}});
+    for (const Json& b : dot["fit"]["bones"])
+        if (b.value("chain", std::string()) == "dot")
+            for (const char* end : {"head", "tail"})
+                for (int k = 0; k < 3; ++k) CHECK(std::isfinite(b[end][std::size_t(k)].get<double>()));
+
+    // every part on the right (-X): the chain with `mirror` still has a strand on each side, the left one at +X
+    const Json both = p.ok("rig.add_chain", {{"path", kRig}, {"part", "ear"}, {"from", "head"}, {"segments", 2},
+                                             {"mirror", true}, {"bake", false}});
+    const double plane = both["fit"]["symmetryX"].get<double>();
+    int left = 0, right = 0;
+    for (const Json& b : both["fit"]["bones"])
+        if (b.value("chain", std::string()) == "ear" && b["segment"] == 1) {
+            if (b["side"] == "l") {
+                CHECK(b["head"][0].get<double>() > plane);
+                ++left;
+            } else {
+                CHECK(b["head"][0].get<double>() < plane);
+                ++right;
+            }
+        }
+    CHECK(left == 1);
+    CHECK(right == 1);
+}
+
+TEST_CASE("rig.add_chain: a .glb that no rig document baked is not replaced unless overwrite is true") {
+    AssetsProject p;
+    write_all(p.file(kModel), person_with(R"({"op":"box","size":[0.26,0.4,0.1],"position":[0,1.85,-0.12],"part":"hair"})"));
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}, {"bake", false}});
+    write_all(p.file(kGlb), "not mine");
+    const Json r = p.ok("rig.add_chain", {{"path", kRig}, {"part", "hair"}, {"from", "head"}});
+    CHECK(r["written"] == true);  // the document is written, the bake says why it did not happen
+    CHECK(r["bake"]["state"] == "failed");
+    CHECK(r["bake"].dump().find("overwrite") != std::string::npos);  // the hint says what to pass
+    CHECK(read_all(p.file(kGlb)) == "not mine");
+    p.ok("rig.remove_chain", {{"path", kRig}, {"name", "hair"}, {"bake", false}});
+    const Json again = p.ok("rig.add_chain", {{"path", kRig}, {"part", "hair"}, {"from", "head"}, {"overwrite", true}});
+    CHECK(again["bake"]["state"] == "baked");
+    CHECK(read_all(p.file(kGlb)).substr(0, 4) == "glTF");
+}
+
 TEST_CASE("project.validate: a rig document with mistakes is an error per issue; one not baked yet is a warning") {
     AssetsProject p;
     write_all(p.file(kModel), kPerson);

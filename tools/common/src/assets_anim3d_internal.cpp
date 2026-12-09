@@ -398,10 +398,14 @@ double time_arg(const char* command, const Json& a, const Anim3DClip& clip) {
                     4);
 }
 
+namespace {
+
 bool in_contact(const Anim3DContact& c, float t) {
     if (c.from <= c.to) return t >= c.from && t <= c.to;
     return t >= c.from || t <= c.to;  // wraps through the end of a looping clip
 }
+
+}  // namespace
 
 // A baked rig with its bind mesh, or a CommandError that says what is wrong with it.
 std::shared_ptr<Anim3DRigModel> rig_model_arg(const char* command, const std::string& projectDir,
