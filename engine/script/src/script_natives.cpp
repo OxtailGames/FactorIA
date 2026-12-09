@@ -4001,7 +4001,9 @@ static void set_caption_words(CaptionLine& line, const Json& words, double now) 
         if (line.words.size() >= std::size_t(kTimelineMaxWords)) break;
         if (!w.is_object() || !w.contains("t") || !w["t"].is_number() || !w.contains("text") || !w["text"].is_string())
             continue;
-        if (all.size() + 1 + w["text"].get<std::string>().size() > std::size_t(kTimelineMaxTextBytes)) break;
+        if (all.size() + (all.empty() ? 0 : 1) + w["text"].get<std::string>().size() >
+            std::size_t(kTimelineMaxTextBytes))
+            break;
         CaptionWord word;
         word.t = std::max(0.0, w["t"].get<double>());
         word.text = w["text"].get<std::string>();

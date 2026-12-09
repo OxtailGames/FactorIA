@@ -1745,7 +1745,7 @@
       if (w === null || typeof w !== "object" || typeof w.text !== "string" || w.text === "")
         throw new Error(`${where}: words[${i}] must be { t: seconds, text: "word" } with a non-empty text, but got ${inspect(w)}`);
       bytes += utf8Length(w.text) + (i > 0 ? 1 : 0);
-      if (bytes > 4000) throw new Error(`${where}: the words of a caption have at most 4000 bytes of text together (a word of ${utf8Length(w.text)} bytes ends at words[${i}] with ${bytes}); split it into two lines`);
+      if (bytes > 4000) throw new Error(`${where}: the words of a caption have at most 4000 bytes of text together (words[${i}] has ${utf8Length(w.text)} bytes and brings the running total to ${bytes}); split it into two lines`);
       if (typeof w.t !== "number" || !Number.isFinite(w.t) || w.t < 0)
         throw new Error(`${where}: words[${i}].t must be the seconds from the start of the line, 0 or more, but got ${inspect(w.t)}`);
       if (w.t < last) throw new Error(`${where}: words[${i}].t (${w.t}) is before the previous word's (${last}); words are in the order they are said, ascending t`);

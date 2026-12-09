@@ -446,3 +446,38 @@ TEST_CASE("decode_audio: an Ogg whose codebook entries times dimensions overflow
     CHECK_FALSE(decode_audio(bad, ".ogg", 4.0).ok());
     CHECK(fa_vorbis_live_blocks() == before);
 }
+
+TEST_CASE("decode_audio: mono keeps the mean of the first two channels, and the beats found are the same") {
+    // A stereo clip with clicks every half second, louder on the left.
+    const int rate = 22050;
+    std::vector<float> stereo(std::size_t(rate) * 12 * 2, 0.0f);
+    for (int beat = 0; beat < 24; ++beat)
+        for (int k = 0; k < 400; ++k) {
+            const std::size_t frame = std::size_t(beat) * rate / 2 + std::size_t(k);
+            const float v = 0.9f * std::sin(float(k) * 0.3f) * (1.0f - float(k) / 400.0f);
+            stereo[frame * 2] = v;
+            stereo[frame * 2 + 1] = 0.25f * v;
+        }
+    const auto wav = wav_bytes(stereo, 2, rate);
+    const auto both = decode_audio(wav, ".wav");
+    const auto mono = decode_audio(wav, ".wav", 0.0, true);
+    REQUIRE(both.ok());
+    REQUIRE(mono.ok());
+    CHECK(both->channels == 2);
+    CHECK(mono->channels == 1);
+    REQUIRE(mono->frames() == both->frames());
+    CHECK(mono->samples.size() * 2 == both->samples.size());
+    double worst = 0.0;
+    for (std::size_t i = 0; i < mono->frames(); ++i)
+        worst = std::max(worst, std::fabs(double(mono->samples[i]) -
+                                          (double(both->samples[i * 2]) + double(both->samples[i * 2 + 1])) / 2.0));
+    CHECK(worst < 1e-6);
+    BeatOptions options;
+    auto a = detect_beats(both->samples, 2, rate, options);
+    auto b = detect_beats(mono->samples, 1, rate, options);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a->beats == b->beats);
+    CHECK(a->downbeats == b->downbeats);
+    CHECK(std::lround(a->bpm * 100) == std::lround(b->bpm * 100));
+}

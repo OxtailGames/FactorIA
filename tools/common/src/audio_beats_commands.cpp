@@ -93,7 +93,8 @@ Json beats_command(const std::string& projectDir, const Json& args) {
             throw CommandError(file.error().message.find("not found") != std::string::npos ? "not_found" : "failed",
                                file.error().message, file.error().hint);
         // One second more than the cap, so a file longer than it is known to be (and reported as) cut.
-        auto decoded = decode_audio(file->bytes, fs::extension(file->path), options.maxSeconds + 1.0);
+        auto decoded = decode_audio(file->bytes, fs::extension(file->path), options.maxSeconds + 1.0,
+                                    true);  // the analysis uses the mean of the channels: one mono buffer
         if (!decoded) throw CommandError("failed", path + ": " + decoded.error().message, decoded.error().hint);
         auto found = detect_beats(decoded->samples, decoded->channels, decoded->rate, options);
         if (!found) throw CommandError("invalid_argument", found.error().message, found.error().hint);

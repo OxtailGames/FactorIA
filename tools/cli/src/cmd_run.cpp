@@ -106,7 +106,9 @@ Command make_run_command() {
          "Headless: write every frame (drawn at --render-scale, at the project's fixedHz fps) and the audio to a "
          "video. .avi (Motion-JPEG + PCM) needs nothing; .mp4 (H.264 + AAC) needs ffmpeg (FACTORIA_FFMPEG, "
          "publish.ffmpeg in ~/.factoria/export.json, or PATH). Relative to the current directory. Prints its progress "
-         "(frames written of the total) on stderr about every tenth of the run."},
+         "(frames written of the total) on stderr about every tenth of the run. A video that reaches the 2 GB limit of "
+         "an AVI "
+         "is closed with the frames it has, the report says `videoCutAtFrame`, and the run exits with code 2."},
         {"timeline", "FILE",
          "Headless: play this timeline document (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md) from frame 0. "
          "Without "

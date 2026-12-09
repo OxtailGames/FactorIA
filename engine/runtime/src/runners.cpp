@@ -994,9 +994,15 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         const bool audible =
             std::any_of(pcm.begin(), pcm.end(), [](std::int16_t v) { return v != 0; });  // a silent run has no track
         const int videoFrames = avi.frame_count();
+        // A video that stopped early (the size cap, a changed picture size) has less picture than the run had sound: the
+        // audio is cut to the frames kept, so it is not longer than the video and fits under the AVI cap with them.
+        std::size_t pcmFrames = pcm.size() / 2;
+        if (videoStopped && videoFrames > 0 && pcmRate > 0)
+            pcmFrames =
+                std::min(pcmFrames, std::size_t(std::llround(double(videoFrames) * engine.fixed_dt() * pcmRate)));
         auto w = videoFrames == 0
                      ? Result<void>(make_error("the run drew no frame (--frames 0?)", "Run at least one frame."))
-                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcm.size() / 2 : 0, pcmRate);
+                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcmFrames : 0, pcmRate);
         if (!w.ok()) {
             video_fail(w.error().to_string());
         } else if (videoExt == ".mp4") {

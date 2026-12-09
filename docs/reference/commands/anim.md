@@ -970,10 +970,10 @@ The music starts at `musicAt` seconds on the timeline (default: the `at` of the 
 | `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
 | `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
 | `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
-| `tracks` | any | no | Tracks to snap, by name or index (default: every track except music tracks). |
+| `tracks` | any | no | Array or null. Tracks to snap, by name or index (default: every track except music tracks). |
 | `what` | array | no | What to move (default: items, keys and markers). |
 | `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
-| `dryRun` | any | no | Report what would move and write nothing. Default false. |
-| `extendDuration` | any | no | Raise the duration when something ends past it. Default false. |
+| `dryRun` | any | no | Boolean or null (false). Report what would move and write nothing. Default false. |
+| `extendDuration` | any | no | Boolean or null (false). Raise the duration when something ends past it. Default false. |
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 

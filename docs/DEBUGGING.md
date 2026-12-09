@@ -330,6 +330,10 @@ factoria run --headless --frames 600 --input replays/run.json --record-video out
 factoria call video.check '{"path":"out/run.avi","store":"steam","intended":[{"t0":0,"t1":1}]}'
 ```
 
+A recording that reaches the 2 GB limit of an AVI is not lost: the file is closed with the frames it has (the sound is cut to
+them), the run's report has `videoCutAtFrame` (the frame where it stopped) and a line in `problems`, and the run exits with code 2
+(the same code as any video that stopped early).
+
 It reads an `.avi` (the recording `--record-video x.avi` writes) with nothing else installed. An `.mp4`, `.mov`, `.webm`,
 `.mkv` or `.m4v` is turned into a temporary Motion-JPEG `.avi` by ffmpeg first (`factoria setup ffmpeg` installs one; without
 it the error says so and that an `.avi` needs none). The copy lives under `.factoria/tmp` and is deleted when the check ends;

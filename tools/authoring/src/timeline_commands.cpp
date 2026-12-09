@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <ctime>
 #include <mutex>
 
 #include "authoring_internal.h"
@@ -218,8 +219,13 @@ CommandResult beats_of(CommandRegistry& commands, const std::string& music, cons
     static std::mutex mutex;
     static std::vector<std::pair<std::string, CommandResult>> cache;
     const std::string file = fs::resolve(music).generic_string();
-    const std::string key = file + "|" + std::to_string(fs::file_size(music)) + "|" +
-                            std::to_string(fs::modified_time(music)) + "|" + args.dump();
+    // A file written a moment ago may be rewritten with the same size within the clock step of the file system (about 16 ms on
+    // Windows): it is analysed again every time until it is a few seconds old.
+    const std::int64_t mtime = fs::modified_time(music);
+    const std::int64_t nowSeconds = std::int64_t(std::time(nullptr));
+    const bool fresh = std::llabs(nowSeconds - mtime) < 3;
+    const std::string key =
+        file + "|" + std::to_string(fs::file_size(music)) + "|" + std::to_string(mtime) + "|" + args.dump();
     {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& e : cache)
@@ -229,7 +235,7 @@ CommandResult beats_of(CommandRegistry& commands, const std::string& music, cons
             }
     }
     CommandResult r = commands.call("audio.beats", args);
-    if (r.ok) {
+    if (r.ok && !fresh) {
         std::lock_guard<std::mutex> lock(mutex);
         if (cache.size() >= 4) cache.erase(cache.begin());
         cache.emplace_back(key, r);
@@ -1054,11 +1060,11 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                "minBpm":{"type":"number","description":"Sounds only: the slowest tempo to look for (audio.beats)."},
                "maxBpm":{"type":"number","description":"Sounds only: the fastest tempo to look for (audio.beats)."},
                "meter":{"type":"integer","description":"Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses)."},
-               "tracks":{"type":["array","null"],"items":{"type":["string","integer"]},"description":"Tracks to snap, by name or index (default: every track except music tracks)."},
+               "tracks":{"type":["array","null"],"items":{"type":["string","integer"]},"description":"Array or null. Tracks to snap, by name or index (default: every track except music tracks)."},
                "what":{"type":"array","items":{"type":"string","enum":["items","keys","markers"]},"description":"What to move (default: items, keys and markers)."},
                "tolerance":{"type":"number","minimum":0,"description":"Seconds: what is farther than this from the grid stays where it is."},
-               "dryRun":{"type":["boolean","null"],"default":false,"description":"Report what would move and write nothing."},
-               "extendDuration":{"type":["boolean","null"],"default":false,"description":"Raise the duration when something ends past it."})",
+               "dryRun":{"type":["boolean","null"],"default":false,"description":"Boolean or null (false). Report what would move and write nothing."},
+               "extendDuration":{"type":["boolean","null"],"default":false,"description":"Boolean or null (false). Raise the duration when something ends past it."})",
              R"("path","to")"),
          false, "anim"},
         [&I](const Json& a) {
