@@ -564,6 +564,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 - [`play.auto`](commands/play.md#playauto-modifies-state): Let the game play itself, headless and fast, and write the run as a play session: phases, score, how it ended, problems found, pictures. _Since 0.18.0._
 - [`play.best_window`](commands/play.md#playbest_window-modifies-state): Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers). _Not released yet._
+- [`play.check`](commands/play.md#playcheck-modifies-state): Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins. _Not released yet._
 - [`play.report`](commands/play.md#playreport): What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
 - [`play.sessions`](commands/play.md#playsessions): List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
 - [`play.to_test`](commands/play.md#playto_test-modifies-state): Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees. _Since 0.49.0._
@@ -627,6 +628,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`review.list`](commands/review.md#reviewlist): List the review sheets of the project, newest first, with what was picked. _Since 0.18.0._
 - [`review.pick`](commands/review.md#reviewpick-modifies-state): Record which numbered thumbnail of a review sheet the person chose, and move the other candidates' files away (the pick itself deletes nothing; review.cleanup deletes the dropped files after 7 days, or never with droppedDays 0). _Since 0.18.0._
 - [`review.sheet`](commands/review.md#reviewsheet-modifies-state): Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects, model variants) so a person can answer with one number. _Since 0.18.0._
+- [`video.check`](commands/review.md#videocheck-modifies-state): Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent. _Not released yet._
 
 ### [scene](commands/scene.md)
 

@@ -43,6 +43,25 @@ The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action
 | `seconds` | integer | no | Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session. Default 5. |
 | `frames` | integer | no | How many pictures the grid has, evenly spaced in the window and each labelled with its time. Default 12. |
 
+## `play.check` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins.
+
+Capabilities: read, state
+
+Runs the checks of video.check on the pictures a play session took: its marks, its phases (play.auto) and the end of the run. Each finding names the mark, phase or end picture that shows it (`at`) and has a PNG with the rectangle drawn. With `replay: true` it also replays the session's input.json headless (the same frames and seed, `factoria run --headless --record-video`) and runs video.check on that recording, so black and frozen stretches and the sound are checked too; that needs the `process` capability and a graphics device, and is bounded by the session's frames. `session` defaults to the latest (play.sessions lists them). Example: {"session":"20260131-142500","replay":true}.
+
+The pictures are single moments, not a recording, so a black or frozen stretch is only found in the replay. A replay that fails (no graphics device, the game quit early) is reported under `replay.error` with its hint and makes the verdict "incomplete"; the pictures' result is kept. A session longer than 36000 frames is replayed up to there. Returns {session, store, verdict (clean, problems or incomplete), findingCount, screenshots: {pictures, findings: [{kind, ..., at: {kind, n, label, time, note, screenshot}, picture}], counts, notes, folder}, replay?: {the report of video.check, or error}, $image}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Session folder name from play.sessions. Default: the latest. |
+| `store` | string | no | Where the game's video goes: youtube, steam, app_store, google_play, tiktok, vertical or broadcast. Default "youtube". |
+| `replay` | boolean | no | Also replay the session's input headless, record it and run video.check on the recording. Default false. |
+| `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<session>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
 ## `play.report`
 
 What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
