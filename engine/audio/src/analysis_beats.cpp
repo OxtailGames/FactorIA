@@ -407,11 +407,11 @@ Result<BeatGrid> detect_beats(std::span<const float> samples, int channels, int 
         }
     }
     const double binSeconds = double(bin) / rate, windowSeconds = double(onsets.window) / rate;
-    // The sharpest rise of the envelope in [from, to] seconds (before the start of the file it is silence), if it rises by
+    // The sharpest rise of the envelope in [t0, t1] seconds (before the start of the file it is silence), if it rises by
     // at least `minRise` dB: the time of the attack.
-    auto attack_in = [&](double from, double to, double minRise) -> std::optional<double> {
-        const std::int64_t lo = std::max<std::int64_t>(0, std::int64_t(from / binSeconds)),
-                           hi = std::min<std::int64_t>(std::int64_t(bins) - 1, std::int64_t(to / binSeconds));
+    auto attack_in = [&](double t0, double t1, double minRise) -> std::optional<double> {
+        const std::int64_t lo = std::max<std::int64_t>(0, std::int64_t(t0 / binSeconds)),
+                           hi = std::min<std::int64_t>(std::int64_t(bins) - 1, std::int64_t(t1 / binSeconds));
         double bestRise = minRise;
         std::optional<double> at;
         for (std::int64_t k = lo; k <= hi; ++k) {
