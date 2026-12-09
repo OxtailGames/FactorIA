@@ -50,7 +50,10 @@ void Editor::open_ai_memory() {
     }
     showAiMemory_ = true;
     aiMemoryFocus_ = true;
-    if (aiMemory_ && aiMemory_->project_dir() == projectDir_ && !aiMemory_->tidy_running()) aiMemory_->refresh();
+    if (aiMemory_ && aiMemory_->project_dir() == projectDir_ && !aiMemory_->tidy_running()) {
+        aiMemory_->refresh();
+        aiMemory_->dismiss_tidy();  // a preview from an earlier visit describes a file that may be different now
+    }
 }
 
 void Editor::reset_ai_memory_state() {
@@ -70,7 +73,9 @@ void Editor::draw_ai_memory_window() {
         aiMemory_.reset();
         aiMemoryUi_ = AiMemoryUi{};
         ai::AiCommandOptions ao;
-        ao.loadConfig = [this]() -> Result<ai::AiConfig> { return ai_project_config(true); };  // also from Tidy's thread
+        ao.loadConfig = [this]() -> Result<ai::AiConfig> {
+            return ai_project_config(true);
+        };  // also from Tidy's thread
         ao.providerFactory = aiFactory_;
         aiMemory_ = std::make_unique<AiMemoryModel>(projectDir_, std::move(ao));
         aiMemory_->refresh();
@@ -98,34 +103,48 @@ void Editor::draw_ai_memory_window() {
         return;
     }
     const bool busy = m.tidy_running();
-    std::function<void()> later;  // the one change of this frame: made after the lists are drawn (it reads the file again)
+    std::function<void()>
+        later;  // the one change of this frame: made after the lists are drawn (it reads the file again)
     const long long nowSec = now_epoch();
 
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled(
         "What the assistant remembers about this project between chats. It is kept in .factoria/ai/memory.json on this "
-        "computer (not in the project's git); the newest entries go into each chat's prompt. Text between <private> and "
+        "computer (not in the project's git); the newest entries go into each chat's prompt. Text between <private> "
+        "and "
         "</private> is never stored.");
     ImGui::PopTextWrapPos();
 
-    // ---- search, refresh, undo, tidy
-    ImGui::SetNextItemWidth(220);
+    // ---- search, refresh, undo, tidy. In a narrow window a control that does not fit goes to the next line instead of past the edge.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    auto next_control = [&style](const char* label, bool checkbox = false) {
+        const float w = ImGui::CalcTextSize(label, nullptr, true).x +
+                        (checkbox ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x : style.FramePadding.x * 2);
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
+    };
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x * 0.4f, 100.0f, 220.0f));
     ImGui::InputTextWithHint("##memsearch", "Search the memory", &ui.search);
     at_track("mem:search");
-    ImGui::SameLine();
+    next_control("Refresh");
+    ImGui::BeginDisabled(busy);  // the file is being read and maybe rewritten by Tidy
     if (ImGui::SmallButton("Refresh")) later = [&m] { m.refresh(); };
-    at_track("mem:refresh");
-    ImGui::SetItemTooltip("Read the file again (the assistant may have changed it).");
-    ImGui::SameLine();
+    at_track("mem:refresh", !busy);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("%s", busy ? "Tidy is running: wait for it to finish."
+                                     : "Read the file again (the assistant may have changed it).");
+    next_control("Undo");
     ImGui::BeginDisabled(!m.can_undo() || busy);
     if (ImGui::SmallButton("Undo")) later = [&m] { m.undo(); };
     at_track("mem:undo", m.can_undo() && !busy);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", m.can_undo() ? ("Take back the " + m.undo_label() + " made in this window.").c_str()
-                                             : "Nothing to take back: Undo covers the edits, adds and deletes made in this window.");
+        ImGui::SetTooltip(
+            "%s", m.can_undo() ? ("Take back the " + m.undo_label() + " made in this window.").c_str()
+                               : "Nothing to take back: Undo covers the edits, adds and deletes made in this window.");
     if (m.tidy_available()) {
-        ImGui::SameLine();
+        next_control("Tidy");
         ImGui::BeginDisabled(busy);
         if (ImGui::SmallButton("Tidy")) later = [&m, &ui] { m.start_tidy(true, ui.tidyModel); };
         at_track("mem:tidy", !busy);
@@ -135,7 +154,7 @@ void Editor::draw_ai_memory_window() {
                 "Merge duplicates, drop facts about files and commands that are gone, and link related entries.\n"
                 "It shows what it would do first; nothing changes until you press Apply. The old file is kept as "
                 "memory.json.bak.");
-        ImGui::SameLine();
+        next_control("Ask the AI model too", true);
         ImGui::BeginDisabled(busy);
         ImGui::Checkbox("Ask the AI model too##tidymodel", &ui.tidyModel);
         at_track("mem:tidy:model", !busy);
@@ -198,14 +217,20 @@ void Editor::draw_ai_memory_window() {
         } else {
             const bool changed = rep.result.value("changed", false);
             const std::string summary = rep.result.value("summary", std::string());
-            ImGui::TextColored(kProjectBlue, "%s %s", rep.dryRun ? "Tidy preview (nothing is changed yet):" : "Tidied:",
-                               summary.c_str());
+            ImGui::TextColored(kProjectBlue, "%s %s",
+                               rep.dryRun ? "Tidy preview (nothing is changed yet):" : "Tidied:", summary.c_str());
             at_track("mem:tidy:summary");
             for (const std::string& line : memory_tidy_lines(rep.result)) ImGui::BulletText("%s", line.c_str());
             const std::string modelNote = rep.result.value("modelNote", std::string());
             if (!modelNote.empty()) ImGui::TextDisabled("Model: %s", modelNote.c_str());
             if (rep.dryRun) {
-                if (changed) {
+                if (m.tidy_preview_stale()) {
+                    ImGui::TextColored(
+                        kStatusWarn,
+                        "The memory changed since this preview (the assistant or another program wrote it). "
+                        "Press Tidy again to see what it would do now.");
+                    at_track("mem:tidy:stale");
+                } else if (changed) {
                     if (ImGui::Button("Apply")) later = [&m, rep = rep] { m.start_tidy(false, rep.useModel); };
                     at_track("mem:tidy:apply");
                     ImGui::SetItemTooltip("Make these changes. The old file is kept as memory.json.bak; what a merge "
@@ -223,7 +248,7 @@ void Editor::draw_ai_memory_window() {
             }
         }
         ImGui::PopTextWrapPos();
-        if (rep.ok && rep.dryRun && rep.result.value("changed", false)) ImGui::SameLine();
+        if (rep.ok && rep.dryRun && rep.result.value("changed", false) && !m.tidy_preview_stale()) ImGui::SameLine();
         if (ImGui::Button("Dismiss##tidy")) later = [&m] { m.dismiss_tidy(); };
         at_track("mem:tidy:dismiss");
         ImGui::Separator();
@@ -232,9 +257,13 @@ void Editor::draw_ai_memory_window() {
     const std::vector<MemoryGroup> groups = memory_groups(m.entries(), ui.search);
     if (groups.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled(m.entries().empty() ? "Nothing is remembered yet. Add an entry above, or ask the assistant to "
-                                                  "remember something."
-                                                : "No entry matches the search.");
+        ImGui::TextDisabled(
+            "%s", m.unreadable() ? "The memory file cannot be read (the message is above), so no entry is shown. "
+                                   "The first change moves the file aside as memory.json.broken (and says so), then "
+                                   "the memory starts empty."
+                  : m.entries().empty() ? "Nothing is remembered yet. Add an entry above, or ask the assistant to "
+                                          "remember something."
+                                        : "No entry matches the search.");
         ImGui::PopTextWrapPos();
         at_track("mem:empty");
     }
@@ -288,7 +317,8 @@ void Editor::draw_ai_memory_window() {
                     ImGui::SetKeyboardFocusHere();
                     ui.focusEdit = false;
                 }
-                ImGui::InputTextMultiline("##edittext", &ui.editText, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.5f));
+                ImGui::InputTextMultiline("##edittext", &ui.editText,
+                                          ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.5f));
                 at_track("mem:edit:text:" + e.id);
                 const std::string problem = memory_text_problem(ui.editText);
                 if (!problem.empty()) ImGui::TextColored(kStatusWarn, "%s", problem.c_str());
@@ -304,7 +334,8 @@ void Editor::draw_ai_memory_window() {
                 if (ImGui::Button("Cancel")) ui.editId.clear();
                 at_track("mem:edit:cancel:" + e.id);
                 ImGui::SameLine();
-                ImGui::TextDisabled("Saving makes the entry yours (source user); the assistant's Tidy never rewrites it.");
+                ImGui::TextDisabled(
+                    "Saving makes the entry yours (source user); the assistant's Tidy never rewrites it.");
             } else {
                 ImGui::PushTextWrapPos(0);
                 ImGui::TextUnformatted(e.text.c_str());
@@ -371,8 +402,9 @@ void Editor::draw_ai_memory_window() {
         at_track("mem:removed");
         if (open) {
             ImGui::PushTextWrapPos(0);
-            ImGui::TextDisabled("Deleted entries, and the ones Tidy merged or dropped. Restore brings one back with its id; the "
-                                "links other entries had to it do not come back.");
+            ImGui::TextDisabled(
+                "Deleted entries, and the ones Tidy merged or dropped. Restore brings one back with its id; the "
+                "links other entries had to it do not come back.");
             ImGui::PopTextWrapPos();
             int index = 0;
             for (const ai::MemoryDeleted& d : m.removed()) {

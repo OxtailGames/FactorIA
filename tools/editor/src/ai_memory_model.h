@@ -54,9 +54,21 @@ std::vector<std::string> memory_tidy_lines(const Json& result);
 // What the window can take back with Undo: the window's own edits, newest last.
 struct MemoryUndoStep {
     enum class Op { Edit, Add, Delete } op = Op::Edit;
-    std::string label;          // "edit of mem-3", "added mem-4", "delete of mem-2"
-    ai::MemoryEntry before;     // Edit: the entry as it was; Delete: the entry that was removed
-    std::string id;             // Edit/Add: the entry
+    std::string label;       // "edit of mem-3", "added mem-4", "delete of mem-2"
+    ai::MemoryEntry before;  // Edit: the entry as it was; Delete: the entry that was removed
+    std::string id;          // Edit/Add: the entry
+    // Edit/Add: the entry as the step left it. Undo refuses when the entry is different now (the assistant or another program
+    // changed it since), because putting the old text back would overwrite that change.
+    ai::MemoryEntry after;
+    bool hasAfter = false;
+};
+
+// The size and time of the memory file, to tell that it changed (one stat call).
+struct MemoryStamp {
+    bool exists = false;
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type time{};
+    bool operator==(const MemoryStamp& o) const { return exists == o.exists && size == o.size && time == o.time; }
 };
 
 struct MemoryTidyReport {
@@ -66,6 +78,7 @@ struct MemoryTidyReport {
     Json result;        // ai.memory_consolidate's answer (when ok)
     std::string error;  // message and hint when not ok
     std::string project;
+    MemoryStamp stamp;  // the file when the pass started: a preview of a file that changed since is out of date
 };
 
 class AiMemoryModel {
@@ -87,6 +100,8 @@ public:
     const std::vector<ai::MemoryDeleted>& removed() const { return removed_; }
     const ai::MemoryEntry* find(std::string_view id) const;
     // The text of the last failure (message and hint), "" after a success; and the last success's note.
+    // The file exists but could not be read (not JSON, a wrong shape): the lists are empty because of that, not because nothing is kept.
+    bool unreadable() const { return !readError_.empty(); }
     const std::string& error() const { return readError_.empty() ? error_ : readError_; }
     const std::string& notice() const { return notice_; }
     void clear_messages() {
@@ -112,7 +127,14 @@ public:
     bool tidy_running() const { return tidyRunning_.load(); }
     bool poll_tidy();
     const std::optional<MemoryTidyReport>& tidy_report() const { return report_; }
-    void dismiss_tidy() { report_.reset(); }
+    void dismiss_tidy() {
+        report_.reset();
+        previewStale_ = false;
+    }
+    // A Tidy preview whose memory file changed after it was made (an agent wrote it, or a change from this window): its Apply would
+    // not do what the preview says, so the window offers a new Tidy instead. Set by refresh(), which the window runs when the file's
+    // stamp changes.
+    bool tidy_preview_stale() const { return previewStale_; }
     void wait_tidy();  // tests: blocks until the worker is done
 
     // Counts how many entries link to `id`.
@@ -121,7 +143,9 @@ public:
 private:
     CommandResult call(const std::string& name, const Json& args);
     bool fail(const CommandResult& r, const std::string& what);
-    void read_stamp();
+    MemoryStamp stamp_of_file() const;
+    void drop_preview();  // a change made in the window: the dry run on screen no longer describes the file
+    void record_after(MemoryUndoStep& step) const;
 
     std::string projectDir_;
     CommandRegistry registry_;
@@ -131,9 +155,8 @@ private:
     std::string error_, readError_, notice_;
     std::vector<MemoryUndoStep> undo_;
 
-    std::uintmax_t stampSize_ = 0;
-    std::filesystem::file_time_type stampTime_{};
-    bool stampExists_ = false;
+    MemoryStamp stamp_;
+    bool previewStale_ = false;
 
     std::thread tidyThread_;
     std::atomic<bool> tidyRunning_{false};
