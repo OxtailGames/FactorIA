@@ -60,7 +60,7 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 
 ## `assets.bake_directions` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
 
@@ -166,7 +166,7 @@ Rules: loudness_target / loudness_spread (loudness of each sound against the tar
 
 ## `assets.check_set` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix.
 
@@ -322,7 +322,7 @@ Layer types: rect {x,y,w,h} (x,y = top-left), roundRect {x,y,w,h,radius}, circle
 
 ## `assets.export_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check.
 
@@ -633,7 +633,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 
 ## `assets.import_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.
 
@@ -656,7 +656,7 @@ Reads the GIF at `path` (an absolute path on this machine, or relative to the pr
 
 ## `assets.inspect`
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.
 
@@ -1615,7 +1615,7 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 
 ## `image.palette.generate` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file.
 
@@ -2167,7 +2167,7 @@ Reads the tileset layer of the document at `path`, reports every part that is mi
 
 ## `image.tileset.extract` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.
 
