@@ -939,7 +939,7 @@ TEST_CASE(
     // anim3d.clean's output is the fix: the check no longer finds foot_skate.
     const CommandResult fixed = p.call(
         "anim3d.clean", {{"path", "anim/slide.anim.json"}, {"out", "anim/slide_clean.anim.json"}, {"lockFeet", true}});
-    if (fixed.ok) {
+    if (fixed.ok) {  // TODO(K3b merged): this is a REQUIRE once anim3d.clean exists in this branch
         const Json again = check({{"path", "anim/slide_clean.anim.json"}, {"rig", kHero}});
         for (const Json& f : again["findings"]) CHECK(f["kind"] != "foot_skate");
     }
@@ -950,7 +950,7 @@ TEST_CASE(
     odd["contacts"].push_back({{"bone", "tentacle_l"}, {"from", 0.1}, {"to", 0.3}});
     write_all(p.file("anim/odd.anim.json"), odd.dump(1));
     const Json norig = check({{"path", "anim/odd.anim.json"}});
-    CHECK(contains(norig["notes"].dump(), "no rig was found"));
+    CHECK(contains(norig["notes"].dump(), "no rig found"));
     const Json unk = check({{"path", "anim/odd.anim.json"}, {"rig", kHero}});
     CHECK(contains(unk["notes"].dump(), "tentacle_l"));
     for (const Json& f : unk["findings"]) CHECK(f["kind"] != "foot_skate");
@@ -960,4 +960,116 @@ TEST_CASE(
         engine.commands().call("anim.check", {{"path", "anim/slide.anim.json"}, {"rig", "assets/models/nope.rig.glb"}});
     REQUIRE_FALSE(bad.ok);
     CHECK(contains(bad.error.dump(), "is not a baked rig"));
+}
+
+TEST_CASE("anim.check on 3D clips: loop_jump across +-180 and with a flipped quaternion sign, no_change, unknown_part "
+          "once per "
+          "bone, the rig of an entity's mesh, a note when there is no rig, and a hint that parses as JSON") {
+    RigProject p;
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
+    authoring::install();
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"Check","id":"com.example.check","mainScene":"scenes/main.scene.json"})");
+    write_all(p.file("scenes/main.scene.json"),
+              R"({"format":"factoria.scene/1","entities":[{"id":"hero","name":"hero","components":{
+                  "Animator":{},"MeshRenderer":{"mesh":"assets/models/hero.rig.glb"}}}]})");
+    EngineConfig cfg;
+    cfg.projectDir = p.dir;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    Engine engine;
+    std::string initError;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &initError), initError);
+    auto check = [&](const Json& args) {
+        CommandResult r = engine.commands().call("anim.check", args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result;
+    };
+    auto kinds = [](const Json& r, const std::string& kind, const std::string& track = "") {
+        int n = 0;
+        for (const Json& f : r["findings"])
+            if (f["kind"] == kind && (track.empty() || f["track"] == track)) ++n;
+        return n;
+    };
+
+    const Json walk = p.clip("anim/hero_walk.anim.json");
+    const std::string bone = walk["tracks"][0]["bone"].get<std::string>();
+    const double d = walk["duration"].get<double>();
+    auto track = [&](const std::string& channel, std::initializer_list<std::pair<double, Json>> keys) {
+        Json k = Json::array();
+        for (const auto& [t, v] : keys) k.push_back({{"t", t}, {"value", v}});
+        return Json{{"bone", bone}, {"channel", channel}, {"keys", k}};
+    };
+    auto write_clip = [&](const std::string& rel, Json tracks, bool quat) {
+        Json c = walk;
+        c["tracks"] = tracks;
+        c["contacts"] = Json::array();
+        c["events"] = Json::array();
+        c["groundSpeed"] = 0.0;
+        c["loop"] = true;
+        c.erase("rig");
+        if (quat) c["rotation"] = "quat";
+        write_all(p.file(rel), c.dump(1));
+    };
+
+    // euler: 178 -> -177 is a 5 degree jump across +-180; 180 -> -180 is none.
+    write_clip("anim/euler.anim.json",
+               Json::array({track("rotation", {{0.0, Json::array({178, 0, 0})},
+                                               {d * 0.5, Json::array({-170, 0, 0})},
+                                               {d, Json::array({-177, 0, 0})}})}),
+               false);
+    CHECK(kinds(check({{"path", "anim/euler.anim.json"}, {"rig", kHero}}), "loop_jump") == 1);
+    write_clip("anim/euler_ok.anim.json",
+               Json::array({track("rotation", {{0.0, Json::array({180, 0, 0})},
+                                               {d * 0.5, Json::array({170, 0, 0})},
+                                               {d, Json::array({-180, 0, 0})}})}),
+               false);
+    CHECK(kinds(check({{"path", "anim/euler_ok.anim.json"}, {"rig", kHero}}), "loop_jump") == 0);
+    // quaternion: q and -q are the same rotation, so a sign flip at the end is no jump.
+    write_clip("anim/quat.anim.json",
+               Json::array({track("rotation", {{0.0, Json::array({0, 0, 0, 1})},
+                                               {d * 0.5, Json::array({0, 0.38268343, 0, 0.92387953})},
+                                               {d, Json::array({0, 0, 0, -1})}})}),
+               true);
+    CHECK(kinds(check({{"path", "anim/quat.anim.json"}, {"rig", kHero}}), "loop_jump") == 0);
+
+    // no_change, and one unknown_part per bone however many tracks name it.
+    Json tracks = Json::array({track("translation", {{0.0, Json::array({0, 1, 0})}, {d, Json::array({0, 1, 0})}}),
+                               track("rotation", {{0.0, Json::array({0, 0, 0})}, {d, Json::array({0, 0, 0})}})});
+    for (const char* channel : {"rotation", "translation"}) {
+        Json t = track(channel, {{0.0, Json::array({0, 0, 0})}, {d, Json::array({1, 0, 0})}});
+        t["bone"] = "tentacle";
+        tracks.push_back(t);
+    }
+    write_clip("anim/odd.anim.json", tracks, false);
+    const Json odd = check({{"path", "anim/odd.anim.json"}, {"rig", kHero}});
+    CHECK(kinds(odd, "no_change") == 2);
+    CHECK(kinds(odd, "unknown_part") == 1);
+    for (const Json& f : odd["findings"])
+        if (f["kind"] == "unknown_part") CHECK(f["part"] == "tentacle");
+
+    // no rig anywhere: a note, also for a clip without contacts.
+    const Json norig = check({{"path", "anim/odd.anim.json"}});
+    CHECK(contains(norig["notes"].dump(), "no rig found"));
+    CHECK(kinds(norig, "unknown_part") == 0);
+
+    // The entity path: no rig argument, no rig in the clip, Animator.model empty: the MeshRenderer's model is the rig.
+    Json slide = walk;
+    slide.erase("rig");
+    slide["groundSpeed"] = 0.0;
+    write_all(p.file("anim/slide.anim.json"), slide.dump(1));
+    const Json viaMesh = check({{"entity", "hero"}, {"path", "anim/slide.anim.json"}});
+    CHECK(viaMesh["notes"].empty());
+    REQUIRE(kinds(viaMesh, "foot_skate") > 0);
+    for (const Json& f : viaMesh["findings"])
+        if (f["kind"] == "foot_skate") {
+            const std::string hint = f["hint"].get<std::string>();
+            const std::size_t brace = hint.find('{');
+            REQUIRE(brace != std::string::npos);
+            const Json call = Json::parse(hint.substr(brace, hint.rfind('}') - brace + 1));
+            CHECK(call["path"] == "anim/slide.anim.json");
+            CHECK(call["rig"] == kHero);  // the rig that was measured, since the clip names none
+            CHECK(call["lockFeet"] == true);
+        }
 }

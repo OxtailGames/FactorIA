@@ -270,6 +270,10 @@ are `{kind, severity, clip, track?, part?, message, hint}`:
   an `error` from 25%. The hint is the call that fixes it: `anim3d.clean {path, out, lockFeet: true}` writes a cleaned copy and leaves the
   original alone.
 
-The rig is `rig`, else the clip's own `rig` (a `.rig.json` stands for the `.rig.glb` next to it), else the `Animator.model` of `entity`.
-Without a rig only `no_change` and `loop_jump` run and `notes` says so. A contact on a bone the rig lacks cannot be measured: `notes` names
+The rig is the first of these that loads: `rig`, the clip's own `rig`, the `Animator.model` of `entity`, the `MeshRenderer.mesh` of `entity`
+when it is a model file, the model the Animator has loaded. A `.rig.json` stands for the file its `output.path` names, else for the `.rig.glb`
+next to it (the suffix in any case). A `rig` that does not load is an error; the others are skipped. Without a rig only `no_change` and
+`loop_jump` run, and `notes` always says "no rig found" with what was tried. `unknown_part` is reported once per bone. The `foot_skate` hint
+carries `rig` whenever the rig measured is not the clip's own, and `overwrite` when the cleaned file already exists.
+A contact on a bone the rig lacks cannot be measured: `notes` names
 the bone and the contact is left out of `foot_skate`.
