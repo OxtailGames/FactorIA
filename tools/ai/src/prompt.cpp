@@ -564,7 +564,8 @@ std::string build_system_prompt(const PromptContext& ctx) {
         if (!manifest.empty()) out += "\nfactoria.json:\n" + fence_content(manifest) + "\n";
         out += "\nFiles:\n" + fence_content(file_listing(root, 150));
         out += "\n" + fence_content(feedback_summary(root)) + "\n";
-        out += memory_prompt_section(ctx.memory);  // data, like REVIEW.md: fenced, never instructions
+        out += memory_prompt_section(ctx.memory, kMemoryPromptBytes,
+                                     ctx.memoryProblem);  // data, like REVIEW.md: fenced, never instructions
         if (ctx.role == kRoleArtist || ctx.role == kRoleArtCritic) {
             out += style_references_section(root);
         }

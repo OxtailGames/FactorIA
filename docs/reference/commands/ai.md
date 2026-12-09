@@ -84,23 +84,39 @@ List the project memory: the facts, decisions and preferences the AI keeps about
 
 Capabilities: read
 
-The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. A memory file that cannot be read is an error with the JSON pointer of the problem; it is moved aside as memory.json.broken and the memory starts empty. Read-only. Example: {"kind":"decision","query":"palette","limit":10}
+The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. With deleted:true it lists the entries that were deleted lately (the last 200, newest deletion first) instead, each with deletedAt and reason; ai.memory_set {restore:id} brings one back. A memory file that cannot be read is an error with the JSON pointer of the problem; this command only reads and leaves the file where it is (the next ai.memory_set moves it aside as memory.json.broken and starts empty). Read-only. Example: {"kind":"decision","query":"palette","limit":10}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `kind` | string ["fact","decision","preference"] | no | Only entries of this kind. |
 | `query` | string | no | Only entries whose text contains this (case-insensitive). |
 | `limit` | integer | no | At most this many entries (default: all). |
+| `deleted` | boolean | no | List the deleted entries (what ai.memory_set restore can bring back) instead of the live ones. Default false. |
+
+## `ai.memory_consolidate` (modifies state)
+
+Not released yet (on main after 0.52.0).
+
+Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries.
+
+Capabilities: read, writeProject, network, process, spend
+
+One pass over .factoria/ai/memory.json. Rules, no model: entries of the same kind and source with the same text, or one inside the other as whole words, are merged (the older id stays; what a merge removes or rewrites is kept as deleted "merged into mem-N", restorable); a FACT that names a project file or command that is gone is dropped (skipped, with a note, when there is no factoria.json or most files are missing); entries naming the same file, command or `entity` are linked. With model:true (default) and an AI role, a text model also proposes merges and links, checked against the store (an invented or unseen id, or removing a user entry, is ignored and listed in `ignored`; a user's text never changes). The five newest old files are kept (memory.json.bak, .bak.1 ...). dryRun:true writes nothing. It also runs by itself every `memory.consolidateEveryRuns` finished runs (rules only unless `memory.consolidateWithModel`); agents do not get it (tokens). Returns {dryRun, changed, backup, merged, dropped, linked, ignored, notes, counts, modelUsed, modelNote, model, summary}. Example: {"dryRun":true}. Details: docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "Consolidating the memory".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean | no | Only report what would change: no file is written, no backup. Default false. |
+| `model` | boolean | no | Also ask a text model for merges and links when an AI role can be reached. false: the rules only (free). Default true. |
 
 ## `ai.memory_delete` (modifies state)
 
 Not released yet (on main after 0.52.0).
 
-Delete an entry of the project memory (and the links to it).
+Delete an entry of the project memory (and the links to it); it can be restored.
 
 Capabilities: read, writeProject
 
-Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. An unknown id is an error with a did-you-mean. Returns {id, deleted}. Example: {"id":"mem-3"}
+Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. The entry is kept in the file's list of deleted entries (the last 200): ai.memory with deleted:true lists them and ai.memory_set {restore:id} brings one back. An unknown id is an error with a did-you-mean. Returns {id, deleted, restorable}. Example: {"id":"mem-3"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -110,19 +126,20 @@ Removes the entry `id` from .factoria/ai/memory.json and the links other entries
 
 Not released yet (on main after 0.52.0).
 
-Remember a fact, decision or preference about this project, or edit an entry of the memory.
+Remember a fact, decision or preference about this project, edit an entry of the memory, or restore a deleted one.
 
 Capabilities: read, writeProject
 
-Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
+Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | no | Edit this entry (an id from ai.memory). Leave out to add a new one. |
-| `kind` | string ["fact","decision","preference"] | yes | fact: true about the project; decision: the user chose it; preference: how the user likes things done. |
-| `text` | string | yes | The statement, at most 1000 bytes. <private>...</private> spans are removed. |
-| `links` | array | no | Ids of related entries. |
-| `source` | string ["user","ai"] | no | Who said it (default ai; an edit keeps the entry's source). |
+| `kind` | string ["fact","decision","preference"] | no | fact: true about the project; decision: the user chose it; preference: how the user likes things done. Required unless restore is given. |
+| `text` | string | no | The statement, at most 1000 bytes. <private>...</private> spans are removed. Required unless restore is given. |
+| `links` | array | no | Ids of related entries. Left out on an edit: the links stay. []: no links. |
+| `source` | string ["user","ai"] | no | Who said it (default ai; an edit keeps the entry's source). An AI caller always gets ai. |
+| `restore` | string | no | The id of a deleted entry to bring back (ai.memory with deleted:true lists them). No other field is used. |
 
 ## `ai.models` (modifies state)
 

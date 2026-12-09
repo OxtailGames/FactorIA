@@ -882,18 +882,25 @@ Result<RetrospectiveResult> run_retrospective(const AiConfig& cfg, const Retrosp
             Json spans = Json::array();
             for (const EfficiencySpan& sp : c->spans) spans.push_back(sp.to_json());
             const double share = std::clamp(num(e, "saveShare", c->maxShare), 0.01, c->maxShare);
-            Json args = Json::object(
-                {{"waste", str(e, "waste")},
-                 {"evidence", spans},
-                 {"fixType", str(e, "fixType")},
-                 {"appliesTo", str(e, "appliesTo")},
-                 {"expectedSaving", Json::object({{"share", round2(share)}, {"why", str(e, "saveWhy")}})}});
-            if (!str(e, "whyNotCheaper").empty()) args["whyNotCheaper"] = str(e, "whyNotCheaper");
-            if (const Json* s = child(e, "searched"); s && s->is_array()) args["searched"] = *s;
+            // The model read transcripts: whatever it copied out of a <private> span stays out of ENGINE_FEEDBACK.json too.
+            const auto clean = [&](const char* key) { return strip_private(str(e, key)); };
+            Json args =
+                Json::object({{"waste", clean("waste")},
+                              {"evidence", spans},
+                              {"fixType", str(e, "fixType")},
+                              {"appliesTo", str(e, "appliesTo")},
+                              {"expectedSaving", Json::object({{"share", round2(share)}, {"why", clean("saveWhy")}})}});
+            if (!clean("whyNotCheaper").empty()) args["whyNotCheaper"] = clean("whyNotCheaper");
+            if (const Json* s = child(e, "searched"); s && s->is_array()) {
+                Json searched = Json::array();
+                for (const Json& item : *s)
+                    searched.push_back(item.is_string() ? Json(strip_private(item.get<std::string>())) : item);
+                args["searched"] = std::move(searched);
+            }
             FeedbackInput base;
             base.category = str(e, "category");
-            base.title = str(e, "title");
-            base.suggestion = str(e, "suggestion");
+            base.title = clean("title");
+            base.suggestion = clean("suggestion");
             base.reporter = Json::object({{"kind", "ai"}, {"agent", "retrospective"}, {"model", modelInfo.model}});
             // The pattern is kept on the entry, so a later retrospective can compare it after a fix; a pattern an earlier fix did not remove
             // says so (afterFix), and that is what tells the engine developer the fix saved less than expected.

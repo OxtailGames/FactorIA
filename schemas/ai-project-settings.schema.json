@@ -70,6 +70,15 @@
       },
       "additionalProperties": false
     },
+    "memory": {
+      "type": "object",
+      "description": "How this project's memory (.factoria/ai/memory.json) looks after itself (the keys of ai.json's memory).",
+      "properties": {
+        "consolidateEveryRuns": { "type": "integer", "minimum": 0, "description": "Tidy the memory after every this many finished AI runs of this project (default 20; 0 = never)." },
+        "consolidateWithModel": { "type": "boolean", "description": "Let the automatic pass ask a text model too (costs tokens; default false: the rules only)." }
+      },
+      "additionalProperties": false
+    },
     "savers": {
       "type": "object",
       "description": "The engine's token savers for this project, switch by switch (the keys of ai.json's savers).",

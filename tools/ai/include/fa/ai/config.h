@@ -224,6 +224,19 @@ struct Savers {
     bool is_default() const { return *this == Savers{}; }
 };
 
+// ai.json "memory": how the project memory (memory.h) looks after itself.
+struct MemorySettings {
+    // Every this many finished AI runs of a project the engine tidies its memory (memory_consolidate.h: merge duplicates, drop stale
+    // facts, link related entries; a text model also helps when a role can be reached). 0 = never; `ai.memory_consolidate` still works.
+    int consolidateEveryRuns = 20;
+    // The automatic pass asks a text model for more merges and links too (a short call that costs tokens). false (the default): the
+    // rules only, which cost nothing. `ai.memory_consolidate` called by hand asks the model unless it is given model:false.
+    bool consolidateWithModel = false;
+
+    bool operator==(const MemorySettings&) const = default;
+    bool is_default() const { return *this == MemorySettings{}; }
+};
+
 inline constexpr const char* kRoleOrchestrator = "orchestrator";
 inline constexpr const char* kRoleWorker = "worker";
 inline constexpr const char* kRoleFast = "fast";
@@ -370,6 +383,7 @@ struct AiConfig {
     ExtensionsConfig
         extensions;  // plugins, skills and hooks the CLI agents load; empty unless the file sets "extensions"
     Limits limits;
+    MemorySettings memory;   // the project memory's upkeep (ai.json "memory")
     Savers savers;           // the token savers of the built-in loop; all on (no judge) unless the file sets "savers"
     std::string sourcePath;  // "" when defaults only
     std::vector<std::string> warnings;

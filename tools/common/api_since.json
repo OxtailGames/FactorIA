@@ -1298,6 +1298,7 @@
     "ai.hooks": "0.11.0",
     "ai.hooks_test": "0.11.0",
     "ai.memory": "unreleased",
+    "ai.memory_consolidate": "unreleased",
     "ai.memory_delete": "unreleased",
     "ai.memory_set": "unreleased",
     "ai.models": "0.1.0",

@@ -160,7 +160,9 @@ The height is kept with the layout.
 - **Project memory.** The assistant remembers short facts, decisions and preferences about the project between chats (when you say
   "always use the pixel font" it can keep that with `ai.memory_set`). They are stored in `.factoria/ai/memory.json` on this computer
   (not in the project's git), the newest go into each chat's system prompt as data, and `ai.memory` lists them all. Put text between
-  `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. Details:
+  `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. A deleted entry can be
+  brought back (`ai.memory_set {restore}`), and every 20 finished runs the memory is tidied (duplicates merged, facts about files that are
+  gone dropped, related entries linked; the five newest old files stay as `memory.json.bak`, `.bak.1` ...; what a merge replaces can be restored; `ai.memory_consolidate` does it on demand). Details:
   [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory).
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
 
