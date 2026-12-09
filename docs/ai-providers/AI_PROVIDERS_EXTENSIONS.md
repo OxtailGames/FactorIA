@@ -135,6 +135,32 @@ The state and the answers go through commands, so the CLI and MCP can use them:
 `ai.savers` (read-only: switches, thresholds, counts and proposals), `ai.saver_group {role, group, answer}` and
 `ai.saver_fact {id, answer, line?}` with `answer` of `accept`, `decline` or `forget` (`line` replaces the proposed text when accepting).
 
+## Project memory
+
+The editor's AI keeps short entries about the project between chats, in `<project>/.factoria/ai/memory.json` (the `.factoria/` folder
+is gitignored: the memory belongs to this computer). An entry is `{id, kind, text, links, source, created, lastSeen}`:
+
+* `kind`: `fact` (true about the project), `decision` (something the user chose) or `preference` (how the user likes things done).
+* `text`: one short statement, at most 1000 bytes; a project holds at most 500 entries (past a cap the error says what to delete).
+* `links`: ids of related entries (an unknown id is an error with a "did you mean"). `source`: `user`, `ai` or `savers`.
+* `lastSeen`: when the entry was last written by `ai.memory_set`; reading the memory never changes it.
+
+The newest entries go into the system prompt, in the "Project context" part, as fenced **data** like `REVIEW.md` (never as
+instructions): grouped by kind (decisions, preferences, facts), the newest first, at most 6 KB; a last line says how many entries
+were left out and that `ai.memory` lists them. The built-in agent and the CLI agents get the same section. The AI remembers with
+`ai.memory_set` when the user states a decision or a preference.
+
+**`<private>...</private>`.** Text inside a `<private>` tag is cut out before anything is written to the memory, and out of the
+project-fact lines the savers and the retrospective propose and the ones you accept into `AGENTS.md` (an unclosed tag cuts to the end
+of the text). A text that is only private stores nothing, and the answer says so.
+
+A memory file that cannot be read (not JSON, or a wrong shape) is reported with the JSON pointer of the first problem and moved
+aside as `memory.json.broken`; the memory then starts empty, and nothing is lost.
+
+Commands: `ai.memory {kind?, query?, limit?}` (read-only; `query` is a case-insensitive substring of the text),
+`ai.memory_set {id?, kind, text, links?, source?}` (adds, or edits the entry `id`; returns the id) and `ai.memory_delete {id}`
+(removes the entry and the links to it). The agent may call all three; the other `ai.*` commands are not offered to it.
+
 ## Retrospective
 
 Efficiency feedback without writing the report by hand ([ENGINE_FEEDBACK.md](../ENGINE_FEEDBACK.md), "Efficiency feedback"). The

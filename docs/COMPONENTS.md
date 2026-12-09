@@ -1940,6 +1940,54 @@ Try a hook before relying on it: runs the handlers configured for `event` whose 
 | `input` | object | no | The event's own fields, e.g. {tool_name, tool_input} for PreToolUse, {command, args} for beforeCommand, {prompt} for UserPromptSubmit. Default {}. |
 | `role` | string | no | Whose entries count for the AI events (the engine's command events use every role's). Default "orchestrator". |
 
+### `ai.memory`
+
+Not released yet (on main after 0.52.0).
+
+List the project memory: the facts, decisions and preferences the AI keeps about this project.
+
+Capabilities: read
+
+The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. A memory file that cannot be read is an error with the JSON pointer of the problem; it is moved aside as memory.json.broken and the memory starts empty. Read-only. Example: {"kind":"decision","query":"palette","limit":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string ["fact","decision","preference"] | no | Only entries of this kind. |
+| `query` | string | no | Only entries whose text contains this (case-insensitive). |
+| `limit` | integer | no | At most this many entries (default: all). |
+
+### `ai.memory_delete` (modifies state)
+
+Not released yet (on main after 0.52.0).
+
+Delete an entry of the project memory (and the links to it).
+
+Capabilities: read, writeProject
+
+Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. An unknown id is an error with a did-you-mean. Returns {id, deleted}. Example: {"id":"mem-3"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The entry's id, as ai.memory shows it. |
+
+### `ai.memory_set` (modifies state)
+
+Not released yet (on main after 0.52.0).
+
+Remember a fact, decision or preference about this project, or edit an entry of the memory.
+
+Capabilities: read, writeProject
+
+Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | no | Edit this entry (an id from ai.memory). Leave out to add a new one. |
+| `kind` | string ["fact","decision","preference"] | yes | fact: true about the project; decision: the user chose it; preference: how the user likes things done. |
+| `text` | string | yes | The statement, at most 1000 bytes. <private>...</private> spans are removed. |
+| `links` | array | no | Ids of related entries. |
+| `source` | string ["user","ai"] | no | Who said it (default ai; an edit keeps the entry's source). |
+
 ### `ai.models` (modifies state)
 
 List the models each AI provider offers (the values for roles.<role>.model).

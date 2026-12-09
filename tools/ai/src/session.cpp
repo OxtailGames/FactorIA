@@ -158,7 +158,9 @@ Conversation Conversation::from_json(const Json& j) {
 // The ai.* commands are for people (they start other agents or spend money); ai.review_feedback is the exception: the agent that
 // writes a feedback entry's `share` text checks it with it.
 bool is_agent_tool_excluded(std::string_view name) {
-    return fa::starts_with(name, "ai.") && name != "ai.review_feedback";
+    // The project memory is the one part of ai.* an agent uses: it remembers what the user decides (ai.memory_set).
+    return fa::starts_with(name, "ai.") && name != "ai.review_feedback" && name != "ai.memory" &&
+           name != "ai.memory_set" && name != "ai.memory_delete";
 }
 
 std::string tool_name_for_command(std::string_view name) {
@@ -475,6 +477,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
                        "ai_run",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
+    pctx.memory = memory_for_prompt(opt_.projectDir);
     // The user's external tool servers for this role: the CLI connects to them itself (Claude Code through the MCP config
     // file, Codex through -c arguments, a generic CLI through {mcp_config}). A server whose key is missing is left out.
     std::vector<ResolvedToolServer> resolvedServers;
@@ -965,6 +968,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                        "",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
+    pctx.memory = memory_for_prompt(opt_.projectDir);
     // The user's external tool servers for this role: connect now (a program is started, a service is asked for its tools);
     // the ones that fail only give a note, the run goes on without them. They close when this function returns.
     McpToolSet toolServers;

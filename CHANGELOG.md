@@ -6,6 +6,12 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
 
 ## Unreleased
 
+- **Project memory for the AI (M87).** The editor AI keeps facts, decisions and preferences about the project in
+  `.factoria/ai/memory.json` (gitignored): the newest go into its system prompt as fenced data, grouped by kind and capped at 6 KB, and
+  the commands `ai.memory`, `ai.memory_set` and `ai.memory_delete` read and change it (the agent may call them). Text inside
+  `<private>...</private>` is never stored, nor proposed or accepted as a project fact. A broken file is reported with its JSON pointer
+  and kept as `memory.json.broken`.
+
 ## 0.52.0
 
 Timelines (M86): a `*.timeline.json` document that puts camera and entity moves, animations, text cards with per-word timing, fades, sounds, music, script events and allowed commands on one clock; it plays in the game and records to video, and the editor's Timeline panel edits it with undo. `audio.beats` finds the beats and bars of any music, `timeline.snap` moves cuts onto them, and `video.check` and `play.check` find black or frozen stretches, unreadable text, unsafe margins and bad sound levels in a recording without anyone watching.

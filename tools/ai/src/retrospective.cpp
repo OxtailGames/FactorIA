@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include "fa/ai/memory.h"
 #include "fa/ai/savers.h"
 #include "fa/ai/text_model.h"
 #include "fa/core/build_info.h"
@@ -851,12 +852,16 @@ Result<RetrospectiveResult> run_retrospective(const AiConfig& cfg, const Retrosp
             return;
         }
         const std::string id = "retro:" + slug(c.id);
+        if (strip_private(line).find_first_not_of(" \t\r\n") == std::string::npos) {
+            drop(c.id, "private", "the line is only <private> text, so nothing is proposed");
+            return;
+        }
         if (!propose_fact(projectDir, id, c.command, line)) {
             drop(c.id, "failed", "the project's .factoria/ai/savers.json could not be written");
             return;
         }
         ++factCount;
-        result.facts.push_back(Json::object({{"candidate", c.id}, {"id", id}, {"line", line}}));
+        result.facts.push_back(Json::object({{"candidate", c.id}, {"id", id}, {"line", strip_private(line)}}));
     };
 
     if (const Json* list = child(reply, "entries"); list && list->is_array()) {
