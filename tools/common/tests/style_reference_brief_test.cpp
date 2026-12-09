@@ -154,3 +154,39 @@ TEST_CASE("reference_brief_dir: a long name is clipped, the hash keeps two of th
     CHECK(dir != reference_brief_dir(other));
     CHECK(reference_brief_dir("assets/style/mood.png").find("/mood-") != std::string::npos);
 }
+
+TEST_CASE(
+    "style references: paths are compared without regard to case only where the file system is not case-sensitive") {
+    CHECK(style_reference_key("assets/a.png") == "assets/a.png");
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK(style_reference_key("Assets/A.png") == "assets/a.png");
+    const StyleParse twice = parse_style(Json::parse(R"({"references":["assets/a.png","Assets/A.png"]})"));
+    REQUIRE(twice.problems.size() == 1);
+    CHECK(twice.problems[0].pointer == "/style/references/1");
+    CHECK(twice.problems[0].message.find("listed twice") != std::string::npos);
+#else
+    CHECK(style_reference_key("Assets/A.png") == "Assets/A.png");
+    const StyleParse two = parse_style(Json::parse(R"({"references":["assets/a.png","Assets/A.png"]})"));
+    CHECK(two.problems.empty());  // two files on a case-sensitive file system
+    CHECK(two.guide.references.size() == 2);
+#endif
+    const StyleParse same = parse_style(Json::parse(R"({"references":["assets/a.png","assets/a.png"]})"));
+    CHECK(same.problems.size() == 1);
+}
+
+TEST_CASE("style.reference_brief: a brief made by an earlier version of the brief format is made again") {
+    AssetsProject p;
+    write_png(p.file("assets/style/mood.png"), make_image(16, 16, {200, 60, 40, 255}));
+    write_manifest(p, Json::array({"assets/style/mood.png"}));
+    const Json first = p.ok("style.reference_brief", {})["briefs"][0];
+    const std::string briefFile = first["dir"].get<std::string>() + "/brief.json";
+    CHECK(p.ok("style.reference_brief", {})["briefs"][0]["reused"] == true);
+    // The stamp starts with the format version: an old one ("v1:") is not up to date.
+    Json saved = Json::parse(read_all(p.file(briefFile)));
+    const std::string stamp = saved["stamp"].get<std::string>();
+    REQUIRE(stamp.rfind("v", 0) == 0);
+    saved["stamp"] = "v1" + stamp.substr(stamp.find(':'));
+    write_all(p.file(briefFile), saved.dump());
+    CHECK(p.ok("style.reference_brief", {})["briefs"][0]["reused"] == false);
+    CHECK(p.ok("style.reference_brief", {})["briefs"][0]["reused"] == true);
+}

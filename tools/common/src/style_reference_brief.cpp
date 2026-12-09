@@ -36,7 +36,8 @@ constexpr int kThumbWidth = 64;     // the frames are compared and measured at t
 constexpr int kCellWidth = 160;     // a cell of the sheet
 constexpr int kCellPad = 6;
 constexpr float kFont = 12.0f;
-constexpr int kBriefVersion = 1;
+constexpr int kBriefVersion =
+    2;  // 2: the summary no longer names the authority; a stem over 40 characters is cut (new folder)
 constexpr int kMaxPalette = 6;
 
 bool is_video_path(const std::string& rel) {
@@ -495,8 +496,10 @@ void register_reference_brief_command(CommandRegistry& registry, const std::stri
         "measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared "
         "every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least "
         "0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one "
-        "frame with the same palette and no cuts. The `summary` is plain text written from the numbers (authority, "
-        "palette in words and hex, value range, cut rhythm); no model is called. The artist and the art critic roles "
+        "frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in "
+        "words and hex, "
+        "value range, cut rhythm); the authority and the note are fields of brief.json next to it, and the prompts "
+        "print them beside the summary; no model is called. The artist and the art critic roles "
         "list the references with their authority and this summary. A brief that is up to date (same file size and "
         "time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never "
         "copied into the game. Example: {\"path\":\"assets/style/trailer.mpg\",\"frames\":16}.";

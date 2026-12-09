@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <set>
 
 #include "assets_internal.h"
 #include "assets_shots.h"
@@ -365,14 +366,17 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         double usedSteps = 0;
         // What the scripts reported while the game ran to a moment, once each, as warnings: a script that fails leaves an empty or
         // half-made frame, which must not be compared as if the game were fine.
+        // The same error from a script that keeps failing is named once, at the first moment it was seen (its first error is the key).
+        std::set<std::string> scriptErrorsSeen;
         auto note_script_errors = [&](double at) {
             const auto& errors = engine.scripts().errors();
             if (errors.empty()) return;
+            if (!scriptErrorsSeen.insert(errors.front().to_string()).second) return;
             const std::string text = std::format(
                 "A script failed by {:g} s: {}{} The picture may not show the game as intended.", at,
                 errors.front().to_string(),
                 errors.size() > 1 ? std::format(" (and {} more errors)", errors.size() - 1) : std::string());
-            if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(text);
+            warnings.push_back(text);
         };
         for (std::size_t i = 0; i < ats.size(); ++i) {
             if (command_cancelled())

@@ -276,7 +276,7 @@ struct Parser {
             return;
         }
         for (const StyleReference& other : g.references)
-            if (other.path == ref.path) {
+            if (style_reference_key(other.path) == style_reference_key(ref.path)) {
                 problem(pointer, "The reference '" + ref.path + "' is listed twice.",
                         "Keep one entry per path and give it every authority it has.");
                 return;
@@ -462,6 +462,14 @@ std::string light_direction_label(double degrees) {
         }
     }
     return best->first;
+}
+
+std::string style_reference_key(const std::string& normalizedPath) {
+#if defined(_WIN32) || defined(__APPLE__)
+    return to_lower(normalizedPath);
+#else
+    return normalizedPath;
+#endif
 }
 
 std::string reference_brief_dir(const std::string& path) {

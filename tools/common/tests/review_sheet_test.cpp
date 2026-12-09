@@ -3,6 +3,7 @@
 // device and skip (with a message) where the engine finds none. No golden hashes: structure, sizes and a few pixels with tolerance.
 #include <doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <thread>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -1673,6 +1675,33 @@ TEST_CASE("review.compare: a video gives the frame at the same moment, an author
     CHECK_MESSAGE((b.b > 150 && b.r < 90 && b.g < 90), "at 0.9 s: ", int(b.r), ",", int(b.g), ",", int(b.b));
 }
 
+TEST_CASE("review.compare: a cancel while the game runs ends it with `cancelled` and writes no sheet") {
+    ReviewProject p;
+    write_compare_scene(p);
+    // The request is cancelled 20 ms in; the first moment alone is 36000 fixed steps, far more than that, and the check between the
+    // moments (or inside the steps) sees the flag. (A flag set before the call is refused by the registry before the command runs.)
+    std::atomic<bool> cancel{false};
+    std::thread canceller([&cancel] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        cancel.store(true);
+    });
+    CommandResult r;
+    {
+        CommandCancelScope scope(&cancel);
+        r = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                          {"scene", "scenes/level.scene.json"},
+                                          {"at", Json::array({600, 300})}});
+    }
+    canceller.join();
+    REQUIRE_FALSE(r.ok);
+    if (no_gpu(r)) return;  // no graphics device here: the command stops earlier, with its own error
+    INFO(r.error.dump());
+    CHECK(r.error["code"] == "cancelled");
+    CHECK(contains(message(r), "nothing was written"));
+    CHECK_FALSE(p.exists(".factoria/review/sheet-0001"));
+    CHECK(p.ok("review.list", Json::object())["total"] == 0);
+}
+
 TEST_CASE("review.compare: a script that fails is named in the warnings, and a moment over the budget is missing") {
     ReviewProject p;
     write_compare_scene(p);
@@ -1687,6 +1716,10 @@ TEST_CASE("review.compare: a script that fails is named in the warnings, and a m
     if (no_gpu(r)) return;
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     REQUIRE_MESSAGE(r.result["warnings"].size() >= 1, r.result.dump());
+    CHECK(contains(r.result["warnings"][0].get<std::string>(), "boom in start"));
+    // the script fails again when the scene is loaded for the second moment: the same error is named once, at the first moment
+    CHECK(r.result["warnings"].size() == 1);
+    INFO(r.result["warnings"].dump());
     CHECK(contains(r.result["warnings"][0].get<std::string>(), "boom in start"));
     bool told = false;
     for (const Json& n : r.result["nextSteps"]) told = told || contains(n.get<std::string>(), "script failed");
