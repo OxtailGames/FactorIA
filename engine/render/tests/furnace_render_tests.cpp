@@ -17,9 +17,8 @@
 //             a uniform sky; the sphere is black without them) and a lightmap page; a realtime reflection probe (dielectric and metal);
 //             realtime GI inside a closed emissive room; the material layers (clear coat, sheen, transmission, subsurface, specular 0,
 //             anisotropy, hair); screen-space AO and reflections on; the draw-distance fog of the furnace's colour; the volumetric fog
-//             (no gain at any density; thin fog within its own known loss); the progressive path tracer on a device that traces rays.
-//   skipped:  the volumetric fog at density 0.1 (a known loss of 14 percent, MESSAGE with the number: the quadrature in
-//             shaders/volumetric.glsl); a metal under the analytic ambient light (the gradient sky is darker below the horizon by design:
+//             (no gain and no loss at any density); the progressive path tracer on a device that traces rays.
+//   skipped:  a metal under the analytic ambient light (the gradient sky is darker below the horizon by design:
 //             the environment-map case is the metal's furnace); the physical sky (not uniform by design: only "not black" is checked);
 //             area lights (an intensity and a size, no uniform environment: area_light_render_tests.cpp); the directional, point and
 //             spot lights (not an environment; rt_pathtrace_metal_tests.cpp sums them against a CPU reference); ray-traced GI, AO,
@@ -618,21 +617,10 @@ TEST_CASE("furnace: the volumetric fog scatters the furnace's ambient light back
         // What the fog adds over the sphere (3 m of it) and over the sky (the whole 100 m, all scattered) is the ambient light: no gain.
         CHECK(s.c[0].bg / L <= 1.02);
         CHECK(s.c[0].mean / L <= 1.06);
-        if (density <= 0.02f) {
-            // At 0.02 the loss below is still e^(-0.02 * 3.1 / 2) = 0.97: the bound is the model of the known loss, not a tolerance for it.
-            CHECK(s.c[0].bg / L >= 0.94);
-            CHECK(s.c[0].mean / L >= 0.99);
-        } else {
-            // SKIPPED, a known loss of the engine (reported, not asserted): the march takes 32 samples over the 100 m and weighs each stretch with
-            // the transmittance at its jittered position inside it, not at its start, so the stretches scatter exp(-sigma * dt / 2) of what the
-            // medium scatters (dt = 100 / 32 m). At sigma 0.1 that is 0.86: a dense fog of albedo 1 is darker than the light it scatters.
-            // shaders/volumetric.glsl, the loop over the steps ("acc += lit * (absorb * exp(-tau_at(t, r.y)))").
-            MESSAGE("SKIPPED (known loss of the volumetric fog): density "
-                    << density << " returns " << s.c[0].bg / L
-                    << " of the furnace's light, the exact value is 1 (quadrature: the transmittance is taken at the "
-                       "jittered sample, "
-                       "not at the start of its stretch)");
-        }
+        // The march weighs each stretch with the exact transmittance difference T(start) - T(end), so the stretches add up to
+        // 1 - T(100 m) and a fog of albedo 1 returns the furnace's light at every density (8-bit rounding and the jitter's noise only).
+        CHECK(s.c[0].bg / L >= 0.985);
+        CHECK(s.c[0].mean / L >= 0.985);
     }
 }
 
