@@ -950,6 +950,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 if (!hit) return std::nullopt;
                 return Vec2{hit->point.x, hit->point.y};
             });
+            // SpringBones2D swing the Bone2D chains on top of what the clips and IK2D posed (docs/animation/ANIMATION_2D.md,
+            // "Spring bones"); the editor's bone tools call update_ik2d alone and never run it.
+            update_spring_bones2d(world, float(fixedDt * scale));
             // IK3D rewrites the palettes of the skinned models after their clips (docs/ANIMATION.md, "3D IK"); its foot rays
             // ask the physics world, which has just stepped.
             update_ik3d(world, float(fixedDt * scale),

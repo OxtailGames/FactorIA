@@ -35,7 +35,7 @@ TEST_CASE("spring bones: both components are registered, every field has a doc s
     ensure_builtin_components();
     const std::vector<std::pair<const char*, std::vector<std::string>>> expected = {
         {"SpringBones", {"enabled", "stiffness", "damping", "gravity", "chains", "colliders", "status"}},
-        {"SpringBones2D", {"enabled", "root", "stiffness", "damping", "gravity", "status"}},
+        {"SpringBones2D", {"enabled", "root", "stiffness", "damping", "gravity", "colliders", "status"}},
     };
     for (const auto& [type, fields] : expected) {
         const TypeInfo* t = TypeRegistry::global().find(type);
