@@ -291,7 +291,7 @@ TEST_CASE("alpha clip: with MSAA the edge is alpha to coverage, without it a dit
     REQUIRE(g.ok);
     // The ramp crosses the cutoff on one pixel column, the same in every row, so whether that column is a partial coverage depends on where the
     // cutoff falls inside the pixel (and on how the backend rounds a coverage to its samples: Metal, llvmpipe and WARP differ). A few cutoffs
-    // spread over about five pixels of the ramp (it changes 0.0085 per pixel) put the cut at every fraction of a pixel, so one of them always has
+    // spread over about nine pixels of the ramp (it changes 0.0085 per pixel) put the cut at every fraction of a pixel, so one of them always has
     // an edge pixel, whatever the rounding; the quad's own border is outside the box looked at.
     const float cutoffs[] = {0.40f, 0.42f, 0.44f, 0.46f, 0.48f};
     OwnRenderer msaa(g, 4);
@@ -308,8 +308,8 @@ TEST_CASE("alpha clip: with MSAA the edge is alpha to coverage, without it a dit
         // Four samples: the alpha is the coverage of the pixel, so the edge pixels have some of the four samples.
         const Image smooth = msaa.draw(w);
         smoothGrey += grey_pixels(smooth, 120, 50, 200, 130);
-        smoothHoles += smooth.pixel(160 - 40, 90).r < 0.05f ? 1 : 0;  // alpha 0.33: cut for every cutoff above
-        smoothKept += smooth.pixel(160 + 40, 90).r > 0.9f ? 1 : 0;    // alpha 0.67: kept
+        smoothHoles += smooth.pixel(160 - 40, 90).r < 0.05f ? 1 : 0;  // alpha about 0.16: cut for every cutoff above
+        smoothKept += smooth.pixel(160 + 40, 90).r > 0.9f ? 1 : 0;    // alpha about 0.84: kept
     }
     INFO("edge pixels with a partial coverage, summed over the cutoffs: " << smoothGrey);
     CHECK(plainGrey == 0);

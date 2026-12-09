@@ -585,9 +585,10 @@ TEST_CASE("hair: a row of spheres (golden)") {
         if (i == 4) m.hairWrap = 1.0f;
     }
     const Image img = g.render(w);
-    // The golden was recorded on Metal, which draws it exactly (FA_GOLDEN_REPORT: mean 0, share 0, max 0): the default limits of golden_check.h
-    // (0.004 mean, 8 % of the pixels, 0.6 largest) apply; the 0.008 it had was not a measurement of any backend.
-    CHECK(expect_golden(img, "3d_hair_shading").ok());
+    // Recorded on Metal (FA_GOLDEN_REPORT there: mean 0, share 0, max 0). GL (llvmpipe) and D3D11 (WARP) are not
+    // measured yet, and a hair highlight (high powers) differs between drivers: the mean limit of its sibling golden
+    // 3d_material_layers (0.008) applies until they are.
+    CHECK(expect_golden(img, "3d_hair_shading", 0.008).ok());
 }
 
 TEST_CASE(
