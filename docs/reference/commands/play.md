@@ -54,7 +54,7 @@ Each session is a folder .factoria/sessions/<yyyymmdd-hhmmss>/ written when the 
 
 ## `play.to_test` (modifies state)
 
-Not released yet (on main after 0.48.0).
+Since 0.49.0.
 
 Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees.
 
