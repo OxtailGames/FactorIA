@@ -122,6 +122,46 @@ TEST_CASE("avi reader: a file AviWriter wrote reads back with its frames, rate a
     CHECK(std::equal(half->samples.begin(), half->samples.end(), pcm.begin()));
 }
 
+TEST_CASE("avi writer: at its size limit it refuses the frame, and finish keeps the frames before") {
+    TempDir t;
+    const std::string path = (t.dir / "cut.avi").generic_string();
+    AviWriter w;
+    REQUIRE(w.begin(path, 64, 48, 25.0).ok());
+    const auto jpeg = encode_jpeg(flat(64, 48, 200, 30, 30), 95);
+    // Room for three frames, not four: each frame needs its chunk, its index entry and 1/25 s of the audio reserve (7680 bytes).
+    w.set_size_limit(3 * (8 + jpeg.size() + 1) + 3 * 32 + 3 * 7680 + 4096 + 100);
+    int added = 0;
+    while (added < 10 && w.add_frame(jpeg).ok()) ++added;
+    CHECK(added == 3);
+    CHECK(w.hit_size_limit());
+    CHECK(w.frame_count() == 3);
+    // The sound of the whole run does not fit next to the three frames (the AVI would be over its limit); the part that goes with
+    // the frames does, which is what a recording that was cut passes to finish.
+    const int rate = 44100;
+    std::vector<std::int16_t> pcm(std::size_t(rate) * 2 * 2, 1000);  // two seconds, stereo
+    // Cap just over the video plus its own audio: 3 frames of 1/25 s.
+    w.set_size_limit(3 * (8 + jpeg.size() + 1) + 3 * 32 + 3 * 7680 + 4096 + 100 + 3 * 8);
+    const std::size_t kept = std::size_t(std::llround(3 / 25.0 * rate));
+    REQUIRE(w.finish(pcm.data(), kept, rate).ok());
+    auto r = AviReader::open(path);
+    REQUIRE(r.ok());
+    CHECK(r->info().frameCount == 3);
+    CHECK(r->read_frame(2).ok());
+    auto audio = r->read_audio();
+    REQUIRE(audio.ok());
+    CHECK(audio->frames() == kept);
+}
+
+TEST_CASE("avi writer: the sound of a whole run over the limit is refused by finish") {
+    TempDir t;
+    AviWriter w;
+    REQUIRE(w.begin((t.dir / "over.avi").generic_string(), 64, 48, 25.0).ok());
+    REQUIRE(w.add_frame(encode_jpeg(flat(64, 48, 200, 30, 30), 95)).ok());
+    w.set_size_limit(40000);
+    std::vector<std::int16_t> pcm(44100 * 2 * 2, 1000);
+    CHECK_FALSE(w.finish(pcm.data(), 44100 * 2, 44100).ok());
+}
+
 TEST_CASE("avi reader: a video without audio, and the same file read from memory") {
     TempDir t;
     const std::string path = t.file("v.avi");

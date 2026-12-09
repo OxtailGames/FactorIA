@@ -110,6 +110,9 @@ public:
     bool start(const MusicSource* src, int section, float intensity, std::string* error, double startFrame = -1.0);
     // What start() refuses, checked ahead (the game side validates before it queues the command): false with `error` set.
     static bool check_start(const MusicSource* src, int section, std::string* error);
+    // The frame `start` plays from when asked for `startFrame`: wrapped into the loop (or the song when it has none) while `loop` is
+    // set, and never past the end. The music thread primes the streamed chunks of this frame, so it must be the one `start` uses.
+    static double start_position(const MusicSource* src, double startFrame, bool loop);
     // Fades the music out over `fade` seconds when the boundary comes (None: now).
     void stop(MusicQuantize q, float fade);
     // The layers follow `intensity` from the boundary on, each fading over the layer fade.

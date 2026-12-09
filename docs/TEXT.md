@@ -436,7 +436,7 @@ them (`color`, `padding`). Text uses `font`, `fontSize`, `textColor` and, before
   after the line started (when the line was added, or the sound started, on the engine clock), ascending, and the `Captions`
   component receives only the words that have started (a line whose first word is later shows nothing until then);
   `game.captions()` lists the whole line. `text`, when given, must be the words joined with a space. A word list that is not
-  ascending, a word at or after the line's end (`seconds`), or `captionKey` together with `words` throws with the fix. A
+  ascending, a word at or after the line's end (`seconds`), or `captionKey` together with `words` throws with the fix. A line has at most 400 words and 4000 bytes of text. A
   Timeline card does the same with its own `words` (docs/animation/ANIMATION_TIMELINE.md); the `ui.caption` command has no words.
 - With no `Captions` entity the lines are still tracked (`game.captions()` in tests lists them) but not drawn, and the
   log says so once. An inactive `Captions` entity draws nothing: switch it off for a "Subtitles" option

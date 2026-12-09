@@ -53,7 +53,12 @@ Json beats_command(const std::string& projectDir, const Json& args) {
                            std::format("audio.beats /maxBpm: {} is not at least 1.2 times /minBpm ({}).",
                                        options.maxBpm, options.minBpm),
                            "Leave room for a tempo between them: the default range is 60 to 200 BPM.");
-    options.meter = int(number_arg(args, "meter", 4.0, 0.0, 12.0));
+    const double meterAsked = number_arg(args, "meter", 4.0, 0.0, 12.0);
+    if (meterAsked != std::floor(meterAsked))
+        throw CommandError("invalid_argument",
+                           std::format("audio.beats /meter: {} is not a whole number of beats per bar.", meterAsked),
+                           "Use 2 to 12 beats per bar (3 for waltz time), or 0 to let the analysis guess 2, 3 or 4.");
+    options.meter = int(meterAsked);
     if (options.meter == 1)
         throw CommandError("invalid_argument", "audio.beats /meter: 1 is not a bar length.",
                            "Use 2 to 12 beats per bar, or 0 to let the analysis guess 2, 3 or 4.");
@@ -88,7 +93,8 @@ Json beats_command(const std::string& projectDir, const Json& args) {
             throw CommandError(file.error().message.find("not found") != std::string::npos ? "not_found" : "failed",
                                file.error().message, file.error().hint);
         // One second more than the cap, so a file longer than it is known to be (and reported as) cut.
-        auto decoded = decode_audio(file->bytes, fs::extension(file->path), options.maxSeconds + 1.0);
+        auto decoded = decode_audio(file->bytes, fs::extension(file->path), options.maxSeconds + 1.0,
+                                    true);  // the analysis uses the mean of the channels: one mono buffer
         if (!decoded) throw CommandError("failed", path + ": " + decoded.error().message, decoded.error().hint);
         auto found = detect_beats(decoded->samples, decoded->channels, decoded->rate, options);
         if (!found) throw CommandError("invalid_argument", found.error().message, found.error().hint);
@@ -135,7 +141,9 @@ void register_audio_beats_commands(CommandRegistry& registry, const std::string&
         "Where the beats fall in time, in seconds. A `.song.json` gives an exact grid from its data (`source` "
         "\"song\", "
         "`confidence` 1): a beat at every strong pulse of its meter and a bar at every bar line. A sound (.wav, .ogg, "
-        ".mp3, .qoa) is estimated (`source` \"audio\"). Returns {path, source, exact, bpm, confidence, meter, "
+        ".mp3, .qoa) is estimated (`source` \"audio\"; the mean of its first two channels is analysed, so the centre "
+        "and "
+        "LFE of a 5.1 file do not count). Returns {path, source, exact, bpm, confidence, meter, "
         "beatsPerBar, meterGuess, offset, seconds, truncated, beatCount, barCount, beats, bars, message, ignored, "
         "nextSteps}; `beats` and `bars` are rounded to the millisecond. Silence and music with no steady beat are not "
         "errors: the lists are empty and `message` says why. Read-only and deterministic. Details: docs/assets/"

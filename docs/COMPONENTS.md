@@ -1401,7 +1401,7 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 | `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false. |
 | `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false). Range 0.05..20.0. |
 | `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
-| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts from its beginning. Range 0.0..1000000.0. Runtime-only (not saved). |
+| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`. Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
 
 ## UI
@@ -3913,7 +3913,7 @@ Find the beats and bars of a song or any music file, in seconds, to cut or anima
 
 Capabilities: read
 
-Where the beats fall in time, in seconds. A `.song.json` gives an exact grid from its data (`source` "song", `confidence` 1): a beat at every strong pulse of its meter and a bar at every bar line. A sound (.wav, .ogg, .mp3, .qoa) is estimated (`source` "audio"). Returns {path, source, exact, bpm, confidence, meter, beatsPerBar, meterGuess, offset, seconds, truncated, beatCount, barCount, beats, bars, message, ignored, nextSteps}; `beats` and `bars` are rounded to the millisecond. Silence and music with no steady beat are not errors: the lists are empty and `message` says why. Read-only and deterministic. Details: docs/assets/ASSETS_GENERATE.md, "Beats and bars of any music: audio.beats". Example: {"path":"assets/music/theme.ogg","minBpm":70,"maxBpm":180,"meter":3}
+Where the beats fall in time, in seconds. A `.song.json` gives an exact grid from its data (`source` "song", `confidence` 1): a beat at every strong pulse of its meter and a bar at every bar line. A sound (.wav, .ogg, .mp3, .qoa) is estimated (`source` "audio"; the mean of its first two channels is analysed, so the centre and LFE of a 5.1 file do not count). Returns {path, source, exact, bpm, confidence, meter, beatsPerBar, meterGuess, offset, seconds, truncated, beatCount, barCount, beats, bars, message, ignored, nextSteps}; `beats` and `bars` are rounded to the millisecond. Silence and music with no steady beat are not errors: the lists are empty and `message` says why. Read-only and deterministic. Details: docs/assets/ASSETS_GENERATE.md, "Beats and bars of any music: audio.beats". Example: {"path":"assets/music/theme.ogg","minBpm":70,"maxBpm":180,"meter":3}
 
 How a sound is analysed: the onsets of the music (spectral flux of a log-magnitude spectrum), the tempo from their autocorrelation inside minBpm..maxBpm (default 60 to 200; a tempo and its double are told apart by preferring 90 to 160 BPM), the beats by dynamic programming (a steady grid is followed through a weak onset, drift is penalised), each beat moved onto its attack (accurate to a few milliseconds on clear music), and the bars from the accent of the beats on each bar phase. `meter` is the beats per bar for `bars` (default 4; 0 guesses among 2, 3 and 4; `meterGuess` reports the guess either way). `confidence` (0 to 1) is how regularly the onsets repeat at `bpm`; `offset` is the time of the first beat. For a song, a beat is every strong pulse of its meter (every beat; every third eighth in 6/8, 9/8 and 12/8), up to the end of the arrangement; minBpm, maxBpm and meter do not apply to it and are listed in `ignored`. Music too short for the range (4 beats at minBpm) has no beats and says so. Only the first 10 minutes of a file are analysed (`truncated` is true and `message` says so).
 
@@ -11228,7 +11228,7 @@ Add a track to a timeline: a property track (keys) or a track of items (cards, f
 
 Capabilities: read, writeProject
 
-`kind` is property, animation, card, fade, sound, music, event or command. A property track animates ONE field: give `entity` (an entity id, or names below the entity with the Timeline joined with '/'; "" or none = the Timeline's own entity), `component`, `field` ("position", "rotation.z", "orthoSize") and `keys` [{t, value, interp?}]; a camera move is a property track on the camera entity. The other kinds take `items` (see timeline.add_item for the keys of each kind) and an `entity` only for animation tracks. `name` must be unique (default: the kind and its index, "card2"). The track goes at the end, or at `index`. Result: {path, track (index), name, undo}. Example: timeline.add_track {"path":"assets/timelines/trailer.timeline.json","kind":"card","name":"titles","items":[{"at":2,"duration":4,"text":"Coming 2027","fadeIn":1,"fadeOut":1}]}
+`kind` is property, animation, card, fade, sound, music, event or command. A property track animates ONE field: give `entity` (an entity id, or names below the entity with the Timeline joined with '/'; "" or none = the Timeline's own entity), `component`, `field` ("position", "rotation.z", "orthoSize") and `keys` [{t, value, interp?}]; a camera move is a property track on the camera entity. The other kinds take `items` (see timeline.add_item for the keys of each kind) and an `entity` only for animation tracks. `name` must be unique (default: the kind and its index, "card2"). The track goes at the end, or at `index`; the unnamed tracks that move up keep the name they had (it is written into the file and listed in `pinnedNames`), and an unnamed new track whose kind + index is such a name gets the first free kind + number. Result: {path, track (index), name, pinnedNames, undo}. Example: timeline.add_track {"path":"assets/timelines/trailer.timeline.json","kind":"card","name":"titles","items":[{"at":2,"duration":4,"text":"Coming 2027","fadeIn":1,"fadeOut":1}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -11252,12 +11252,12 @@ Read a timeline file and list every problem, with its JSON pointer and the fix.
 
 Capabilities: read
 
-Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{pointer, message, fix}], warnings: [...], entities}. The errors are everything the game's parser refuses (a typo with its "did you mean", a command outside the allowed list, overlapping fades or music, an item that ends after the duration), a sound, music or font file that is not in the project, and an entity that does not resolve. Entities are checked in a scene: `scene` (a project path; default the scene that is loaded) and the entity that plays the file: `root` (an entity id), else the first entity whose Timeline.path is this file (compared as project paths: ./ and backslashes ignored). `ok` says whether the FILE is valid; `entities.checked` says whether the entities were checked at all: with no scene loaded and no `scene`, or no entity that plays the file, `entities` is `{checked:false, reason}` and only the file is checked, so ok:true then does not mean the entities resolve. Read-only. Example: timeline.check {"path":"assets/timelines/trailer.timeline.json","scene":"scenes/main.scene.json"}
+Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{pointer, message, fix}], warnings: [...], entities}. The errors are everything the game's parser refuses (a typo with its "did you mean", a command outside the allowed list, overlapping fades or music, an item that ends after the duration), a sound, music or font file that is not in the project, and an entity that does not resolve. Entities are checked in a scene: `scene` (a project path; default the scene that is loaded) and the entity that plays the file: `root` (an entity id), else the first entity whose Timeline.path is this file (compared as project paths, ./ and backslashes ignored, or as the same file on disk). A file that does not exist is refused with a did-you-mean. `ok` says whether the FILE is valid; `entities.checked` says whether the entities were checked at all: with no scene loaded and no `scene`, or no entity that plays the file, `entities` is `{checked:false, reason}` and only the file is checked, so ok:true then does not mean the entities resolve. Read-only. Example: timeline.check {"path":"assets/timelines/trailer.timeline.json","scene":"scenes/main.scene.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Project path of the timeline, e.g. "assets/timelines/trailer.timeline.json". |
-| `scene` | string | no | Project path of the scene to check the entities against (default: the loaded scene). |
+| `path` | string | yes | Project path of the timeline, e.g. "assets/timelines/trailer.timeline.json". Path the command reads. |
+| `scene` | string | no | Project path of the scene to check the entities against (default: the loaded scene). Path the command reads. |
 | `root` | string | no | Id of the entity that has the Timeline (default: the first Timeline whose path is this file). |
 
 ### `timeline.create` (modifies state)
@@ -11360,7 +11360,7 @@ Remove a whole track (all its keys or items) from a timeline.
 
 Capabilities: read, writeProject
 
-`track` is the track's name or index. Result: {path, removed (the track as it was), undo}. Example: timeline.remove_track {"path":"assets/timelines/trailer.timeline.json","track":"titles"}
+`track` is the track's name or index. The unnamed tracks after it keep the name they had (kind + old index): it is written into the file and listed in `pinnedNames`. Result: {path, removed (the track as it was), pinnedNames, undo}. Example: timeline.remove_track {"path":"assets/timelines/trailer.timeline.json","track":"titles"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -11483,7 +11483,7 @@ Capabilities: read, writeProject
 
 Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a grid, keeping every duration. `to` is "beat", "bar" (the first beat of each bar), "half" (every beat and the middle between two) or "marker" (the timeline's own markers). The grid comes from `music` (a .song.json or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and `tolerance` limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration (unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: docs/animation/ANIMATION_TIMELINE.md, "Cuts on the beat". Example: timeline.snap {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.5}
 
-The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.
+The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt, cached} for beat, bar and half, and {markers, points} (the number of markers) for "marker". The beats of one music file are analysed once and kept while the file and the options stay the same, so a `dryRun` followed by the real snap decodes once.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -11493,11 +11493,11 @@ The music starts at `musicAt` seconds on the timeline (default: the `at` of the 
 | `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
 | `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
 | `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
-| `tracks` | array | no | Tracks to snap, by name or index (default: every track except music tracks). |
+| `tracks` | any | no | Array or null. Tracks to snap, by name or index (default: every track except music tracks). |
 | `what` | array | no | What to move (default: items, keys and markers). |
 | `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
-| `dryRun` | boolean | no | Report what would move and write nothing. Default false. |
-| `extendDuration` | boolean | no | Raise the duration when something ends past it. Default false. |
+| `dryRun` | any | no | Boolean or null (false). Report what would move and write nothing. Default false. |
+| `extendDuration` | any | no | Boolean or null (false). Raise the duration when something ends past it. Default false. |
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
 ## game
@@ -24559,7 +24559,7 @@ declare module "factoria" {
      */
     playing: boolean;
     /**
-     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts from its beginning.
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`.
      * @since unreleased
      */
     time: number;

@@ -252,7 +252,7 @@ TEST_CASE(
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
     const double start = e.world().time();
     eval(e, "audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 0.2, text: 'Hello' }, { t: 0.4, text: 'there' "
-            "}] } })");
+            "}], seconds: 3 } })");  // `seconds` makes the line independent of how long the sound is
     e.step(1);
     CHECK(drawn(e).empty());
     while (e.world().time() < start + 0.25) e.step(1);
@@ -290,6 +290,15 @@ TEST_CASE("captions: a word list that is not ascending, past the end or malforme
           "3 } })",
           "would never show");
     fails("audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 0, text: 'a' }], speed: 2 } })", "unknown key");
+    // The caps of a Timeline card: 400 words, 4000 bytes of text.
+    fails("ui.caption('', 100, { words: Array.from({ length: 401 }, (_, i) => ({ t: i * 0.1, text: 'w' })) })",
+          "at most 400 words");
+    fails("ui.caption('', 100, { words: [{ t: 0, text: 'x'.repeat(4001) }] })", "at most 4000 bytes");
+    fails("ui.caption('', 100, { words: Array.from({ length: 300 }, (_, i) => ({ t: i * 0.1, text: 'abcdefghijklmn' "
+          "})) })",
+          "at most 4000 bytes");
     CHECK(e.captions().size() == 0);  // nothing was added by a refused call
+    eval(e, "ui.caption('', 100, { words: Array.from({ length: 400 }, (_, i) => ({ t: i * 0.1, text: 'w' })) })");
+    CHECK(e.captions().size() == 1);  // exactly 400 words is allowed
     e.shutdown();
 }

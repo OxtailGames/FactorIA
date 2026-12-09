@@ -722,9 +722,17 @@ TEST_CASE("timeline: load_timeline reads a file once and again after it changes"
         const auto stamp = std::filesystem::last_write_time(fs::path_from_utf8(path));
         REQUIRE(fs::write_text(path, two).ok());
         std::filesystem::last_write_time(fs::path_from_utf8(path), stamp);
-        auto second = load_timeline(path);
+        // The clock is given, so the decision does not depend on how long this test took: one second after the file's time it is
+        // compared (read again), and a day later it is trusted (the cached document, by its size and time).
+        const std::int64_t mtimeNs = fs::modified_time(path);
+        auto second = load_timeline_at(path, nullptr, mtimeNs + 1'000'000'000);
         REQUIRE(second.ok());
         CHECK((*second)->tracks[0].items[0].name == "bbb");
+        REQUIRE(fs::write_text(path, one).ok());
+        std::filesystem::last_write_time(fs::path_from_utf8(path), stamp);
+        auto trusted = load_timeline_at(path, nullptr, mtimeNs + 86'400'000'000'000);
+        REQUIRE(trusted.ok());
+        CHECK((*trusted)->tracks[0].items[0].name == "bbb");  // settled: not even read
     }
 
     REQUIRE(fs::write_text(path, one_track(R"({"kind": "event", "items": [{"at": 1}]})").dump()).ok());
@@ -1256,4 +1264,20 @@ TEST_CASE("timeline: music starts as far into its file as the picture is after a
     update_timeline(s.w, 0.5f, host);
     REQUIRE(s.rec.musicStarts.size() == 5);
     CHECK(s.rec.musicStarts[4] > 6.0);
+}
+
+TEST_CASE("timeline: a card with words and no duration gives exactly one error, at its /duration") {
+    std::vector<TimelineIssue> issues;
+    auto r = parse_timeline(
+        one_track(
+            R"({"kind": "card", "items": [{"at": 1, "words": [{"t": 0, "text": "Find"}, {"t": 1, "text": "light"}]}]})"),
+        "t.timeline.json", &issues);
+    CHECK_FALSE(r.ok());
+    int errors = 0;
+    for (const TimelineIssue& i : issues)
+        if (i.error) ++errors;
+    CHECK(errors == 1);
+    const TimelineIssue* d = find_issue(issues, "/tracks/0/items/0/duration");
+    REQUIRE(d != nullptr);
+    CHECK(d->error);
 }

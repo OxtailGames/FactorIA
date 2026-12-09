@@ -1721,15 +1721,31 @@
   const lastVariant = new Map();
   // The per-word timing of a caption: [{ t, text }], t in seconds from the start of the line, ascending. `seconds` (when the
   // line's length is known) is where it ends: a word that starts there or later would never show.
+  // Bytes of a string in UTF-8 (a lone surrogate counts as the 3 bytes of U+FFFD).
+  function utf8Length(str) {
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c < 0xdc00 && i + 1 < str.length && (str.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
   function captionWords(words, where, seconds) {
     const example = `e.g. [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }]`;
     if (!Array.isArray(words) || words.length === 0) throw new Error(`${where}: words must be a non-empty array of { t, text }, ${example}, but got ${inspect(words)}`);
-    if (words.length > 1000) throw new Error(`${where}: a caption has at most 1000 words, this one has ${words.length}; split it into two lines`);
+    // The same limits as a Timeline card (kTimelineMaxWords, kTimelineMaxTextBytes): the words of a line, and their text together.
+    if (words.length > 400) throw new Error(`${where}: a caption has at most 400 words, this one has ${words.length}; split it into two lines`);
     const out = [];
     let last = 0;
+    let bytes = 0;
     words.forEach((w, i) => {
       if (w === null || typeof w !== "object" || typeof w.text !== "string" || w.text === "")
         throw new Error(`${where}: words[${i}] must be { t: seconds, text: "word" } with a non-empty text, but got ${inspect(w)}`);
+      bytes += utf8Length(w.text) + (i > 0 ? 1 : 0);
+      if (bytes > 4000) throw new Error(`${where}: the words of a caption have at most 4000 bytes of text together (words[${i}] has ${utf8Length(w.text)} bytes and brings the running total to ${bytes}); split it into two lines`);
       if (typeof w.t !== "number" || !Number.isFinite(w.t) || w.t < 0)
         throw new Error(`${where}: words[${i}].t must be the seconds from the start of the line, 0 or more, but got ${inspect(w.t)}`);
       if (w.t < last) throw new Error(`${where}: words[${i}].t (${w.t}) is before the previous word's (${last}); words are in the order they are said, ascending t`);

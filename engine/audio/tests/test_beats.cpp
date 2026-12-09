@@ -359,3 +359,45 @@ TEST_CASE("detect_beats: the meter that was asked is kept when no beat is found"
     CHECK(n->beats.empty());
     CHECK(n->beatsPerBar == 6);
 }
+
+TEST_CASE(
+    "detect_beats: a soft pulse under a sustained pad and off-beat notes is found, pink and low-passed noise are not") {
+    // Soft hits (amplitude 0.06) on a steady pad, with off-beat notes of the same loudness between them.
+    {
+        Track t = make_track(110.0, 24.0);
+        for (float& s : t.samples) s *= 0.17f;
+        const double period = 60.0 / 110.0;
+        for (double at = period / 2; at < 23.0; at += period) add_hit(t.samples, at, 330.0, 0.02);
+        for (std::size_t i = 0; i < t.samples.size(); ++i)
+            t.samples[i] += float(0.05 * std::sin(2.0 * std::numbers::pi * 220.0 * double(i) / kRate) +
+                                  0.04 * std::sin(2.0 * std::numbers::pi * 277.0 * double(i) / kRate));
+        const BeatGrid g = detect(t);
+        // measured 0.81 against the threshold 0.35 (kMinConfidence): a margin that a compiler or FMA difference does not cross
+        CHECK(g.confidence > 0.6);
+        CHECK(g.bpm == doctest::Approx(110.0).epsilon(0.02));
+        CHECK_FALSE(g.beats.empty());
+    }
+    // Pink noise (a running sum of white noise, leaky) and noise through a low-pass: no steady beat, at several seeds.
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        CAPTURE(seed);
+        Lcg rng;
+        rng.state = seed * 104729;
+        std::vector<float> pink(std::size_t(30 * kRate)), low(pink.size());
+        double a = 0, b = 0, c = 0, lp = 0;
+        for (std::size_t i = 0; i < pink.size(); ++i) {
+            const double w = rng.next();
+            a = 0.99886 * a + w * 0.0555179;
+            b = 0.99332 * b + w * 0.0750759;
+            c = 0.96900 * c + w * 0.1538520;
+            pink[i] = float(0.5 * (a + b + c + w * 0.1848));
+            lp += 0.02 * (w - lp);
+            low[i] = float(3.0 * lp);
+        }
+        for (const auto* noise : {&pink, &low}) {
+            auto r = detect_beats(*noise, 1, kRate);
+            REQUIRE(bool(r));
+            CHECK(r->confidence < 0.2);  // measured 0.00 for pink and low-passed noise, at every seed
+            CHECK(r->beats.empty());
+        }
+    }
+}

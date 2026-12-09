@@ -137,14 +137,14 @@ Result<Loudness> measure_loudness(std::span<const std::uint8_t> encoded, std::st
     return out;
 }
 
-Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::string_view extension,
-                                  double maxSeconds) {
+Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::string_view extension, double maxSeconds,
+                                  bool mono) {
     std::string problem;
     auto dec = audio_detail::open_decoder(encoded.data(), encoded.size(), extension, &problem);
     if (!dec) return make_error("the audio file " + problem);
     const std::size_t channels = std::size_t(dec->channels());
     DecodedAudio out;
-    out.channels = channels > 1 ? 2 : 1;
+    out.channels = channels > 1 && !mono ? 2 : 1;
     out.rate = dec->rate();
     const std::uint64_t limit = maxSeconds > 0.0 ? std::uint64_t(maxSeconds * out.rate) : ~std::uint64_t(0);
     // The length comes from the file's header, which may lie: reserve at most 8 million frames (the vector grows past that).
@@ -154,8 +154,12 @@ Result<DecodedAudio> decode_audio(std::span<const std::uint8_t> encoded, std::st
     std::uint64_t frames = 0;
     for (std::size_t n; frames < limit && (n = dec->read(buffer.data(), 4096)) > 0;) {
         n = std::size_t(std::min<std::uint64_t>(n, limit - frames));
-        for (std::size_t i = 0; i < n; ++i)
-            for (int c = 0; c < out.channels; ++c) out.samples.push_back(buffer[i * channels + std::size_t(c)]);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (mono && channels > 1)
+                out.samples.push_back(float((double(buffer[i * channels]) + double(buffer[i * channels + 1])) / 2.0));
+            else
+                for (int c = 0; c < out.channels; ++c) out.samples.push_back(buffer[i * channels + std::size_t(c)]);
+        }
         frames += n;
     }
     if (frames == 0) return make_error("the audio file contains no audio samples");

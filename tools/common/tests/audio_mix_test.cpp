@@ -390,6 +390,19 @@ std::vector<double> hits(double period, double seconds, double offset = 0.0) {
 
 }  // namespace
 
+TEST_CASE("audio.beats: a meter that is not a whole number is refused, not cut to one") {
+    Project p;
+    p.write("assets/music/clicks.wav", wav_of(hits(0.5, 14.0, 0.2)));
+    for (double meter : {2.5, 0.9, 3.01}) {
+        CommandResult r = p.registry.call("audio.beats", {{"path", "assets/music/clicks.wav"}, {"meter", meter}});
+        INFO(meter);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["message"].get<std::string>().find("meter") != std::string::npos);
+        CHECK_FALSE(r.error["hint"].get<std::string>().empty());
+    }
+    CHECK(p.registry.call("audio.beats", {{"path", "assets/music/clicks.wav"}, {"meter", 3.0}}).ok);
+}
+
 TEST_CASE("audio.beats: the beats and bars of a click track, in seconds rounded to the millisecond") {
     Project p;
     p.write("assets/music/clicks.wav", wav_of(hits(0.5, 14.0, 0.2)));

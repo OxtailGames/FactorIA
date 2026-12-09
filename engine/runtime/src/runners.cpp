@@ -877,9 +877,20 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                     if (auto b = avi.begin(aviPath, frameImg.width, frameImg.height, 1.0 / engine.fixed_dt()); !b.ok())
                         video_fail(b.error().to_string());
                 if (!videoFailed)
-                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok())
-                        video_fail(a.error().to_string() + " The video stops here (" +
-                                   std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok()) {
+                        if (avi.hit_size_limit() && avi.frame_count() > 0) {
+                            // The size cap of an AVI is not a failure of the recording: the file is closed with the frames it
+                            // has, and the report says where it was cut.
+                            replayProblems.push_back(
+                                "video: " + a.error().to_string() + " The video was cut at frame " + std::to_string(f) +
+                                " and keeps its " + std::to_string(avi.frame_count()) + " frames; the run goes on.");
+                            report["videoCutAtFrame"] = f;
+                            videoStopped = true;
+                        } else {
+                            video_fail(a.error().to_string() + " The video stops here (" +
+                                       std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                        }
+                    }
                 if (!videoFailed && options.videoProgress) options.videoProgress(avi.frame_count(), frameLimit);
             }
         }
@@ -983,9 +994,15 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         const bool audible =
             std::any_of(pcm.begin(), pcm.end(), [](std::int16_t v) { return v != 0; });  // a silent run has no track
         const int videoFrames = avi.frame_count();
+        // A video that stopped early (the size cap, a changed picture size) has less picture than the run had sound: the
+        // audio is cut to the frames kept, so it is not longer than the video and fits under the AVI cap with them.
+        std::size_t pcmFrames = pcm.size() / 2;
+        if (videoStopped && videoFrames > 0 && pcmRate > 0)
+            pcmFrames =
+                std::min(pcmFrames, std::size_t(std::llround(double(videoFrames) * engine.fixed_dt() * pcmRate)));
         auto w = videoFrames == 0
                      ? Result<void>(make_error("the run drew no frame (--frames 0?)", "Run at least one frame."))
-                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcm.size() / 2 : 0, pcmRate);
+                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcmFrames : 0, pcmRate);
         if (!w.ok()) {
             video_fail(w.error().to_string());
         } else if (videoExt == ".mp4") {

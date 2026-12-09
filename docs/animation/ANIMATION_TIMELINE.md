@@ -82,7 +82,7 @@ This page describes the document and the rules that sampling and stepping follow
 
 An AI (or the editor) makes and edits a timeline with commands. Each one reads the file, changes it, puts it in canonical order (items and keys sorted by time),
 checks the result with the same parser the game uses and only then writes it, so a mistake is an error with the JSON pointer and the fix, and the file stays
-exactly as it was. Every edit returns `undo` (`{command: "timeline.restore", args}`): run it to go back, and its own result is the redo.
+exactly as it was. `timeline.add_track {index}` and `timeline.remove_track` move the tracks after them: the ones with no `name` keep the name they had (it is written into the file and listed in `pinnedNames`). Every edit returns `undo` (`{command: "timeline.restore", args}`): run it to go back, and its own result is the redo.
 
 | command | what it does |
 | --- | --- |
@@ -146,8 +146,10 @@ earlier one.
   to raise it), when two keys of a track would land on the same time, or when the result is a timeline the parser refuses
   (two fades or two music items that now overlap). The error names the track and the fix.
 - `dryRun: true` returns what would move and writes nothing. The result is `{moved, unchanged, farther, snapped: [{track, what,
-  index, from, to}], grid: {path, source, bpm, meter, beatCount, barCount, points, musicAt}, undo}`; `undo` is a `timeline.restore`
-  call, like the other edits. `audio.beats` is part of the factoria CLI, the editor and MCP; in a program without it the command
+  index, from, to}], grid: {...}, undo}`. `grid` is `{path, source, bpm, meter, beatCount, barCount, points, musicAt, cached}` for a
+  beat grid and `{markers, points}` for `to: "marker"`; `cached` says the beat grid of an unchanged file came from the last four
+  snaps instead of a new `audio.beats`. `tracks: null` means no `tracks`, `dryRun` and `extendDuration` null mean false. `undo` is
+  a `timeline.restore` call, like the other edits. `audio.beats` is part of the factoria CLI, the editor and MCP; in a program without it the command
   says so.
 
 Worked example, a trailer whose titles and camera moves land on the bars of its song (120 BPM in 4/4: a bar every 2 seconds):

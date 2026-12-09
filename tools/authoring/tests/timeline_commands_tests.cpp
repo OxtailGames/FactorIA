@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -418,7 +419,9 @@ TEST_CASE("timeline.check says so when no scene is loaded, and matches the Timel
     auto spelled = f.e.commands().call("timeline.check", Json{{"path", "./assets\\t.timeline.json"}});
     REQUIRE_MESSAGE(spelled.ok, spelled.error.dump());
     CHECK(spelled.result["entities"]["checked"] == true);
+}
 
+TEST_CASE("timeline.check names the reason when no entity was checked: no scene, or a scene with no entities") {
     TempProject p("checknoscene2");
     stdfs::remove(p.dir / "scenes/main.scene.json");
     std::ofstream(p.dir / "factoria.json", std::ios::binary | std::ios::trunc)
@@ -432,4 +435,136 @@ TEST_CASE("timeline.check says so when no scene is loaded, and matches the Timel
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["entities"]["checked"] == false);
     CHECK(r.result["entities"]["reason"].get<std::string>().find("No scene is loaded") != std::string::npos);
+
+    // A scene that is loaded but has no entity is another reason.
+    std::ofstream(p.dir / "scenes/empty.scene.json", std::ios::binary)
+        << R"({"format":"factoria.scene/1","entities":[]})";
+    auto loaded = e.commands().call("scene.load", Json{{"path", "scenes/empty.scene.json"}});
+    REQUIRE_MESSAGE(loaded.ok, loaded.error.dump());
+    auto empty = e.commands().call("timeline.check", Json{{"path", kPath}});
+    REQUIRE_MESSAGE(empty.ok, empty.error.dump());
+    CHECK(empty.result["entities"]["checked"] == false);
+    const std::string reason = empty.result["entities"]["reason"].get<std::string>();
+    CHECK(reason.find("has no entities") != std::string::npos);
+    CHECK(reason.find("No scene is loaded") == std::string::npos);
+}
+
+TEST_CASE(
+    "timeline.check: a missing file has a did-you-mean, a path outside the project is refused, other spellings work") {
+    Fixture f("checkpath");
+    auto missing = f.e.commands().call("timeline.check", Json{{"path", "assets/t.timelin.json"}});
+    REQUIRE_FALSE(missing.ok);
+    CHECK(missing.error["code"] == "not_found");
+    CHECK(missing.error["message"].get<std::string>().find("assets/t.timeline.json") != std::string::npos);
+    auto outside = f.e.commands().call("timeline.check", Json{{"path", "../t.timeline.json"}});
+    REQUIRE_FALSE(outside.ok);
+    CHECK(outside.error["code"] == "invalid_argument");
+
+    // CRLF line ends, a file name in another case (where the disk ignores case), explicit scene and root.
+    std::string text = read_text_file(f.p, kPath);
+    std::string crlf;
+    for (char c : text) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    std::ofstream(f.p.dir / kPath, std::ios::binary | std::ios::trunc) << crlf;
+    auto explicitArgs = f.e.commands().call(
+        "timeline.check", Json{{"path", kPath}, {"scene", "scenes/main.scene.json"}, {"root", "director"}});
+    REQUIRE_MESSAGE(explicitArgs.ok, explicitArgs.error.dump());
+    CHECK(explicitArgs.result["ok"] == true);
+    CHECK(explicitArgs.result["entities"]["checked"] == true);
+    CHECK(explicitArgs.result["entities"]["root"] == "director");
+    auto badRoot = f.e.commands().call("timeline.check", Json{{"path", kPath}, {"root", "nobody"}});
+    CHECK_FALSE(badRoot.ok);
+    std::error_code ec;
+    if (stdfs::exists(f.p.dir / "ASSETS/T.TIMELINE.JSON",
+                      ec)) {  // a case-insensitive disk: the same file in the scene's spelling
+        auto upper = f.e.commands().call("timeline.check", Json{{"path", "ASSETS/T.TIMELINE.JSON"}});
+        REQUIRE_MESSAGE(upper.ok, upper.error.dump());
+        CHECK(upper.result["entities"]["checked"] == true);
+    }
+}
+
+TEST_CASE("timeline.set_item and remove_item index the sorted items of a hand-written, unsorted file") {
+    Fixture f("unsorted");
+    // The file lists the later item first; the docs say `item` is the index in the items sorted by `at`.
+    std::ofstream(f.p.dir / kPath, std::ios::binary | std::ios::trunc)
+        << R"({"format":"factoria.timeline/1","duration":30,"tracks":[{"kind":"card","name":"titles","items":[
+              {"at":8,"duration":3,"text":"late"},{"at":2,"duration":4,"text":"early"}]}]})";
+    auto set = f.call("timeline.set_item", Json{{"track", "titles"}, {"item", 0}, {"set", Json{{"text", "EARLY"}}}});
+    REQUIRE_MESSAGE(set.ok, set.error.dump());
+    Json doc = read_file_json(f.p, kPath);
+    CHECK(doc["tracks"][0]["items"][0]["text"] == "EARLY");
+    CHECK(doc["tracks"][0]["items"][1]["text"] == "late");
+    std::ofstream(f.p.dir / kPath, std::ios::binary | std::ios::trunc)
+        << R"({"format":"factoria.timeline/1","duration":30,"tracks":[{"kind":"card","name":"titles","items":[
+              {"at":8,"duration":3,"text":"late"},{"at":2,"duration":4,"text":"early"}]}]})";
+    auto removed = f.call("timeline.remove_item", Json{{"track", "titles"}, {"item", 0}});
+    REQUIRE_MESSAGE(removed.ok, removed.error.dump());
+    CHECK(removed.result["removed"]["text"] == "early");
+    CHECK(read_file_json(f.p, kPath)["tracks"][0]["items"].size() == 1);
+}
+
+TEST_CASE("timeline.add_track with an index and remove_track keep the names of the unnamed tracks they move") {
+    Fixture f("implicitnames");
+    REQUIRE(f.call("timeline.add_track", Json{{"kind", "fade"}}).ok);   // fade2, unnamed
+    REQUIRE(f.call("timeline.add_track", Json{{"kind", "sound"}}).ok);  // sound3, unnamed
+    // At index 2 the new fade would be "fade2", the name the unnamed fade (now at 3) has to keep: it gets the first free one.
+    auto added = f.call("timeline.add_track", Json{{"kind", "fade"}, {"index", 2}});
+    REQUIRE_MESSAGE(added.ok, added.error.dump());
+    CHECK(added.result["pinnedNames"] == Json::array({"fade2", "sound3"}));
+    CHECK(added.result["name"] == "fade4");
+    // The tracks that moved are still found by the names they had.
+    CHECK(f.call("timeline.set_track", Json{{"track", "fade2"}, {"muted", true}}).ok);
+    CHECK(f.call("timeline.set_track", Json{{"track", "sound3"}, {"muted", true}}).ok);
+    auto front = f.call("timeline.add_track", Json{{"kind", "sound"}, {"index", 0}});
+    REQUIRE_MESSAGE(front.ok, front.error.dump());
+    std::set<std::string> names;
+    for (const Json& t : read_file_json(f.p, kPath)["tracks"]) {
+        const std::string n = t.value("name", std::string());
+        CHECK_FALSE(n.empty());
+        CHECK(names.insert(n).second);
+    }
+
+    auto removed = f.call("timeline.remove_track", Json{{"track", "titles"}});
+    REQUIRE_MESSAGE(removed.ok, removed.error.dump());
+    CHECK(f.call("timeline.set_track", Json{{"track", "fade2"}, {"muted", false}}).ok);
+    CHECK(f.call("timeline.set_track", Json{{"track", "sound3"}, {"muted", false}}).ok);
+}
+
+TEST_CASE("timeline.move_keys finds a collision among thousands of keys, and writes nothing") {
+    Fixture f("manykeys");
+    Json keys = Json::array();
+    for (int i = 0; i < 2000; ++i)
+        keys.push_back(Json::object({{"t", i * 0.5}, {"value", Json::array({double(i), 0, 0})}}));
+    auto made = f.call("timeline.add_track", Json{{"kind", "property"},
+                                                  {"name", "many"},
+                                                  {"entity", "cam"},
+                                                  {"component", "Transform"},
+                                                  {"field", "scale"},
+                                                  {"keys", keys},
+                                                  {"extendDuration", true}});
+    REQUIRE_MESSAGE(made.ok, made.error.dump());
+    const std::string before = read_text_file(f.p, kPath);
+    auto meet = f.call("timeline.move_keys", Json{{"track", "many"}, {"times", Json::array({0.0})}, {"offset", 0.5}});
+    REQUIRE_FALSE(meet.ok);
+    CHECK(meet.error["message"].get<std::string>().find("Two keys would land on t=0.5") != std::string::npos);
+    CHECK(read_text_file(f.p, kPath) == before);
+    auto fine = f.call("timeline.move_keys", Json{{"track", "many"}, {"offset", 0.25}, {"extendDuration", true}});
+    CHECK_MESSAGE(fine.ok, fine.error.dump());
+}
+
+TEST_CASE("timeline commands refuse a path outside the project, and restore writes a non-canonical document in order") {
+    Fixture f("paths");
+    auto outside = f.e.commands().call("timeline.create", Json{{"path", "../escape.timeline.json"}, {"duration", 3.0}});
+    CHECK_FALSE(outside.ok);
+    auto backslash =
+        f.e.commands().call("timeline.create", Json{{"path", "assets\\b.timeline.json"}, {"duration", 3.0}});
+    CHECK_MESSAGE(backslash.ok, backslash.error.dump());
+    CHECK(file_exists(f.p, "assets/b.timeline.json"));
+
+    Json messy = Json::parse(R"({"duration":30,"format":"factoria.timeline/1","tracks":[{"items":[
+        {"text":"b","duration":1,"at":9},{"text":"a","duration":1,"at":1}],"name":"titles","kind":"card"}]})");
+    auto restored = f.call("timeline.restore", Json{{"timeline", messy}});
+    REQUIRE_MESSAGE(restored.ok, restored.error.dump());
+    const Json doc = read_file_json(f.p, kPath);
+    CHECK(doc["tracks"][0]["items"][0]["text"] == "a");
+    CHECK(doc["tracks"][0]["items"][1]["text"] == "b");
 }
